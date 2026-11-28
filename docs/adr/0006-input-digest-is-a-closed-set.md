@@ -1,3 +1,7 @@
+---
+title: "ADR 0006: inputDigest covers a closed set of files"
+---
+
 # ADR 0006: `inputDigest` covers a closed set of files, and the loader refuses anything else
 
 ## Status

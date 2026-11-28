@@ -1,3 +1,7 @@
+---
+title: "ADR 0003: aggregate-only calibration, no fitting to records"
+---
+
 # ADR 0003: aggregate-only calibration; no SDV, no record-level fitting in the v0.1/v0.2 build
 
 ## Status

@@ -1,3 +1,7 @@
+---
+title: "ADR 0021: noisy clique marginals through a junction tree"
+---
+
 # ADR 0021: noisy clique marginals are drawn through a junction tree
 
 ## Status

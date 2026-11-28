@@ -1,3 +1,7 @@
+---
+title: "ADR 0029: forecast the next state and score every forecast"
+---
+
 # ADR 0029: response families forecast the next committed state, and the outcome-accuracy record scores every forecast
 
 ## Status

@@ -1,3 +1,7 @@
+---
+title: "ADR 0004: adapt Concordia and TinyTroupe, depend on neither"
+---
+
 # ADR 0004: adapt Concordia and TinyTroupe's patterns; depend on neither
 
 ## Status

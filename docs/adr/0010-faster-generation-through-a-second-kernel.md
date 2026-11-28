@@ -1,3 +1,7 @@
+---
+title: "ADR 0010: faster generation through a second kernel"
+---
+
 # ADR 0010: faster generation comes from a second kernel, not from a port of the first
 
 ## Status

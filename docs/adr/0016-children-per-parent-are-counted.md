@@ -1,3 +1,7 @@
+---
+title: "ADR 0016: children per parent are counted, not drawn"
+---
+
 # ADR 0016: children per parent are counted, not drawn: the counted layout, a minimum, a parent condition, parent aggregates and exact allocation
 
 ## Status

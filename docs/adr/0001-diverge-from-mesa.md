@@ -1,3 +1,7 @@
+---
+title: "ADR 0001: diverge from Mesa for the simulation substrate"
+---
+
 # ADR 0001: diverge from Mesa for the simulation substrate
 
 ## Status

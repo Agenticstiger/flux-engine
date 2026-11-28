@@ -1,3 +1,7 @@
+---
+title: "ADR 0035: number columns are drawn through a Gaussian copula"
+---
+
 # ADR 0035: number columns are drawn together through a Gaussian copula of published rank correlations, and a profile states how its cliques were selected
 
 ## Status

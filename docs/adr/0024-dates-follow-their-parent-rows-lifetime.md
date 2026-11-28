@@ -1,3 +1,7 @@
+---
+title: "ADR 0024: dates follow their parent row's lifetime"
+---
+
 # ADR 0024: dates follow their parent row's lifetime: hidden columns and tables, lifetimes, dates within a linked row's lifetime, and measured violation shares
 
 ## Status

@@ -1,3 +1,7 @@
+---
+title: "ADR 0032: a generator plugin is declared, graded and stored"
+---
+
 # ADR 0032: a generator plugin loads only from a declared entry point, its run is graded, and its bytes are stored
 
 ## Status

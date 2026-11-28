@@ -1,3 +1,7 @@
+---
+title: "ADR 0039: an association table pairs two counted sides"
+---
+
 # ADR 0039: an association table pairs two counted sides stub by stub
 
 ## Status

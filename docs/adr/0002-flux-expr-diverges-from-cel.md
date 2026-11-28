@@ -1,3 +1,7 @@
+---
+title: "ADR 0002: flux-expr/1 diverges from CEL"
+---
+
 # ADR 0002: flux-expr/1 diverges from CEL
 
 ## Status

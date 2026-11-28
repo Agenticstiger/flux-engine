@@ -31,6 +31,13 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   tracks no column may now declare `u` there. A history without the key keeps its plan and its bytes. ADR 0017
   and ADR 0027 amendments of 2026-11-27.
 
+### Changed
+
+- Error pages and decision records carry short page titles. An error page is titled with its code and what it
+  means (`FLX-3403: the related tables cannot be generated as declared`), where it was titled with the code
+  alone. A decision record carries a title of 60 characters at most, such as `ADR 0017: an entity is a chain
+  of versions`, and keeps its whole heading, which can pass 200 characters. A test holds both.
+
 ### Fixed
 
 - `init` wrote no history for any table of a bundle when a history candidate was drawn given another column, and

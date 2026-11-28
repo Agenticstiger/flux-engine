@@ -1,3 +1,7 @@
+---
+title: "ADR 0020: a run is graded from the profile it pins"
+---
+
 # ADR 0020: a run is graded from the profile it pins
 
 ## Status

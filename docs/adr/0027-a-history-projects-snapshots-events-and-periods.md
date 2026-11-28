@@ -1,3 +1,7 @@
+---
+title: "ADR 0027: a history projects snapshots, events and periods"
+---
+
 # ADR 0027: a history projects a snapshot, change events and periodic rows: row counts derived at plan time, Debezium's `c`, `u` and `d`, periods laid from the window's start, and a longer window that appends periods
 
 ## Status

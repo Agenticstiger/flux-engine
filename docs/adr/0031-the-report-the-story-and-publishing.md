@@ -1,3 +1,7 @@
+---
+title: "ADR 0031: the report, the story and publishing"
+---
+
 # ADR 0031: the report draws the population, `fluxsim story` tells one entity's history, and publishing writes to object storage and a catalogue
 
 ## Status

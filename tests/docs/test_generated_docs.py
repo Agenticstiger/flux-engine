@@ -23,6 +23,7 @@ from types import ModuleType
 from typing import List
 
 import pytest
+import yaml
 
 from flux_engine._links import DOCS_URL, command_url, error_url
 from flux_engine.api.stages import StageResult
@@ -184,6 +185,8 @@ def test_every_code_in_the_catalog_has_a_page_and_every_page_has_a_code() -> Non
 @pytest.mark.parametrize("entry", catalog(), ids=CODES)
 def test_a_code_page_carries_the_catalog_title_and_explanation(entry) -> None:
     text = (DOCS / "reference" / "errors" / f"{entry.code}.md").read_text(encoding="utf-8")
+    # The page title names the error, not only its code.
+    assert yaml.safe_load(text.split("---\n")[1])["title"] == f"{entry.code}: {entry.title}"
     assert f"# {entry.code}: " in text
     assert entry.title.split()[0] in text
     assert f"$ fluxsim explain {entry.code}" in text

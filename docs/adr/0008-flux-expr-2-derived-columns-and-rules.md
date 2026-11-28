@@ -1,3 +1,7 @@
+---
+title: "ADR 0008: flux-expr/2 is FLUID SQL/1 with FLUX's extensions"
+---
+
 # ADR 0008: flux-expr/2 implements FLUID SQL/1 and adds FLUX's extensions; flux-expr/1 unchanged
 
 ## Status
