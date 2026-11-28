@@ -1165,14 +1165,27 @@ def _adds_1_4(register: ParameterRegister) -> bool:
     )
 
 
-def _within(prefix: Tuple[str, ...], path: Tuple[str, ...]) -> bool:
-    return path[: len(prefix)] == prefix
+#: A place in a document of the run: the document's id and a pointer's tokens.
+_Place = Tuple[str, Tuple[str, ...]]
+
+
+def _places_under(numbers: Sequence[DeclaredNumber]) -> FrozenSet[_Place]:
+    """Every place a counted number lies under, its own included, as one set.
+
+    An entry is then checked with one lookup rather than compared with every number, which
+    matters for a wide bundle: a junction tree's weight tables declare one number per cell.
+    """
+    return frozenset(
+        (number.document, number.tokens[:depth])
+        for number in numbers
+        for depth in range(len(number.tokens) + 1)
+    )
 
 
 def _require_counted(
     entry: RegisterEntry,
     documents: Mapping[str, Mapping[str, Any]],
-    numbers: Sequence[DeclaredNumber],
+    under: FrozenSet[_Place],
     *,
     at: str,
     code: ErrorCode,
@@ -1180,8 +1193,9 @@ def _require_counted(
     """Refuse *entry* unless it names a number the register counts.
 
     Its document has to be one the run reads, its pointer has to reach
-    something in it, and one of *numbers*, the counted numbers of that
-    document, has to lie under the pointer.
+    something in it, and a counted number of that document has to lie under
+    the pointer: *under* holds every place a counted number lies under
+    (:func:`_places_under`).
     """
     if entry.document not in documents:
         raise FluxError(
@@ -1197,7 +1211,7 @@ def _require_counted(
             f"{at}.pointer reaches nothing in {printable(entry.document)!r}: "
             f"{_where_it_stops(documents[entry.document], entry.tokens)}",
         ) from None
-    if not any(_within(entry.tokens, number.tokens) for number in numbers):
+    if (entry.document, entry.tokens) not in under:
         raise FluxError(
             code,
             f"{at}.pointer reaches no number the register counts in "
@@ -1206,19 +1220,29 @@ def _require_counted(
         )
 
 
+def _first_at(entries: Sequence[RegisterEntry]) -> Dict[_Place, RegisterEntry]:
+    """The first entry at each place: of two entries as specific, the first decides."""
+    first: Dict[_Place, RegisterEntry] = {}
+    for entry in entries:
+        first.setdefault((entry.document, entry.tokens), entry)
+    return first
+
+
 def _deciding_entry(
-    number: DeclaredNumber, entries: Sequence[RegisterEntry]
+    number: DeclaredNumber, first: Mapping[_Place, RegisterEntry]
 ) -> Optional[RegisterEntry]:
     """The entry whose pointer reaches *number* most specifically; ``None`` when none does.
 
-    Of two entries as specific, the first decides.
+    *first* is the first entry at each place (:func:`_first_at`). The places above the number
+    are tried from its own up to the whole document, so the first one that holds an entry is
+    the most specific, and of two entries as specific the first decides. This is a
+    longest-prefix match, one lookup per step of the pointer.
     """
-    deciding: Optional[RegisterEntry] = None
-    for entry in entries:
-        if entry.document == number.document and _within(entry.tokens, number.tokens):
-            if deciding is None or len(entry.tokens) > len(deciding.tokens):
-                deciding = entry
-    return deciding
+    for depth in range(len(number.tokens), -1, -1):
+        found = first.get((number.document, number.tokens[:depth]))
+        if found is not None:
+            return found
+    return None
 
 
 def build_parameter_register(
@@ -1242,17 +1266,16 @@ def build_parameter_register(
     entry reaches is a ``default`` the engine decided.
     """
     numbers = declared_numbers(documents, simulation_id=simulation_id, namespace=namespace)
-    by_document: Dict[str, List[DeclaredNumber]] = {}
-    for number in numbers:
-        by_document.setdefault(number.document, []).append(number)
+    under = _places_under(numbers)
     for entry in entries:
         at = entry.label or f"{simulation_id}: parameters[{entry.index}]"
-        _require_counted(entry, documents, by_document.get(entry.document, ()), at=at, code=code)
+        _require_counted(entry, documents, under, at=at, code=code)
         if entry.calibration is not None:
             _require_calibrated_value(entry, documents[entry.document], at=at, code=code)
+    first = _first_at(entries)
     registered = []
     for number in numbers:
-        deciding = _deciding_entry(number, entries)
+        deciding = _deciding_entry(number, first)
         registered.append(
             RegisteredNumber(
                 number=number,

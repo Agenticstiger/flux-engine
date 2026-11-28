@@ -12,7 +12,9 @@ in ``tests/stages/test_parameter_register.py``.
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
+import random
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Tuple
@@ -785,6 +787,72 @@ def test_a_pointer_to_a_whole_document_names_every_number_in_it() -> None:
     assert [r.number.pointer for r in decided] == [
         "/spec/personaReactions/persona-pragmatic-family/successProbability"
     ]
+
+
+def _scanned(number: Any, entries: Tuple[Any, ...]) -> Any:
+    """The rule as a scan of every entry: the most specific decides, and the first of equals."""
+    deciding = None
+    for entry in entries:
+        reaches = number.tokens[: len(entry.tokens)] == entry.tokens
+        if entry.document == number.document and reaches:
+            if deciding is None or len(entry.tokens) > len(deciding.tokens):
+                deciding = entry
+    return deciding
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_each_number_is_decided_by_the_entry_a_scan_of_every_entry_finds(seed: int) -> None:
+    """The register finds a number's entry by the places its pointer passes, one lookup each.
+
+    Entries stand at a third of the places the counted numbers lie under, in every document and
+    at every depth, in a shuffled order; each number's entry is the one a scan of them all finds.
+    (Two entries at one place are refused when the block is read, so no two are as specific.)
+    """
+    cast, documents = _documents(STARTER)
+    numbers = declared_numbers(
+        documents, simulation_id=cast.simulation_id, namespace=EXTENSION_NAMESPACE
+    )
+    places = sorted(
+        {(n.document, n.tokens[:depth]) for n in numbers for depth in range(len(n.tokens) + 1)}
+    )
+    chooser = random.Random(seed)
+    chosen = chooser.sample(places, k=len(places) // 3)
+    entries = _read(
+        [
+            {
+                "document": document,
+                "pointer": render_pointer(tokens),
+                "source": "assumption",
+                "reason": f"Place {index}.",
+            }
+            for index, (document, tokens) in enumerate(chosen)
+        ]
+    )
+    register = _register(documents, entries, cast.simulation_id)
+    assert len(register.numbers) == len(numbers) == 20
+    for registered in register.numbers:
+        expected = _scanned(registered.number, entries)
+        assert registered.entry is expected, registered.number.pointer
+        assert registered.source is (Source.DEFAULT if expected is None else Source.ASSUMPTION)
+
+
+def test_of_two_entries_at_one_place_the_first_decides() -> None:
+    """The block's reader refuses two entries at one place; two built directly, the first decides."""
+    cast, documents = _documents(STARTER)
+    (first,) = _read(
+        [
+            {
+                "document": "persona-pragmatic-family",
+                "pointer": "/spec/traits",
+                "source": "assumption",
+                "reason": "A workshop.",
+            }
+        ]
+    )
+    second = dataclasses.replace(first, index=1, reason="A survey.")
+    register = _register(documents, (first, second), cast.simulation_id)
+    decided = [registered.entry for registered in register.numbers if registered.entry is not None]
+    assert decided and all(entry is first for entry in decided)
 
 
 # ---------------------------------------------------------------------------

@@ -82,6 +82,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   drawn lengths fit it before `until`, so the validity start's histogram over versions now follows the profile's
   where the counts do not follow the start (ADR 0017, the amendment of 2026-11-28). A recorded plan without the key
   replays as it was made, and a run with workers works the layout out once.
+- Building the parameter register no longer compares every number with every entry. Each entry is checked with one
+  lookup in the set of places the counted numbers lie under, and the entry that decides a number is found by the
+  places its pointer passes, from the number's own up to its document. The answers, and every byte of a bundle, a
+  plan or a record, are as before. A bundle of 17,222 numbers and 17,219 entries took about 66 seconds of CPU per
+  build, and `fluxsim init` builds its register three times; `plan` and `run` of a wide bundle gain the same.
 
 ## 0.13.1 - 2026-11-28
 
