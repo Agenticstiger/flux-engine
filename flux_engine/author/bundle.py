@@ -6830,9 +6830,9 @@ def _refuse_past_the_file_bound(files: Sequence[StarterFile], profile: Mapping[s
     """Refuse, naming its cause, a Simulation drawn from cliques that is too large to load.
 
     The loader holds a bundle file to ``MAX_FILE_BYTES`` (``FLX-3105``). The weight tables a junction
-    tree draws grow with its cliques' cells, about 70 bytes a cell with their register entries, so a
-    release of many clique cells can write a Simulation past that bound. Init says so, and what to
-    change, rather than leave the check that follows to refuse the file with the bound alone. Only
+    tree draws grow with its cliques' cells, 80 to 110 bytes a cell with their register entries,
+    so a release of many clique cells can write a Simulation past that bound. Init says so, and what
+    to change, rather than leave the check that follows to refuse the file with the bound alone. Only
     the Simulation grows with the cliques, so another file past the bound, and any file of a bundle
     whose profile holds no clique, is left to that check, as before.
     """

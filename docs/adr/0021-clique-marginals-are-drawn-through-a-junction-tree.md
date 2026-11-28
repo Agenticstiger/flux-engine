@@ -99,10 +99,11 @@ builds three times and `run` builds again.
   in 15 seconds of CPU, where the bundle written before took 245 with the bound lifted. Its run
   draws the same rows as the run of that bundle, and its run digest is the same at one job and at
   four.
-- The register grows with a table's rows that have no mass, not with its cells. The weight tables
-  still grow with the cells: for that release, about 54 bytes a cell for the tables and about 15 for
-  the entries of its rows with no mass. A release of that shape reaches the 4 MiB bound near 58,000
-  cells, which init now refuses, as the last point above says. Lifting it takes a denser form for
-  the tables, under a key present only when cliques are, which is left for a later change.
+- The register grows with a table's rows that have no mass and with the properties the cliques
+  answer, not with every cell. The Simulation still grows with the cells: that release's holds about
+  80 bytes a cell, 54 of them in the weight tables, and a release of twelve cliques with more rows
+  of no mass about 110. At those rates the 4 MiB bound is reached near 53,000 and 38,000 cells,
+  which init now refuses, as the last point above says. Lifting it takes a denser form for the
+  tables, under a key present only when cliques are, which is left for a later change.
 - For each statistic that would replace an assumption, init counts the register entries it would
   replace. For a clique's table that count is now one per row with no mass, not one per cell.

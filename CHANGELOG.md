@@ -93,8 +93,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   the loader refused as above its 4 MiB bound (`FLX-3105`); with the bound lifted, init took 245 seconds of CPU.
   Init now cites a table once, and each of its rows with no mass once, so every number keeps its source and the
   counts by source are the same. That release inits to 1,245,482 bytes in 15 seconds and draws the same rows. A
-  release whose cliques would still write a file past the bound, near 58,000 cells for one of that shape, is
-  refused by init itself, naming the cliques' cells and asking for fewer or smaller cliques. For each statistic
+  release whose cliques would still write a file past the bound, from about 38,000 to 53,000 cells by its shape,
+  is refused by init itself, naming the cliques' cells and asking for fewer or smaller cliques. For each statistic
   that would replace an assumption, init counts the register entries it replaces, now one per such row rather than
   one per cell. A bundle without cliques keeps its bytes. ADR 0021 amendment of 2026-11-28.
 
