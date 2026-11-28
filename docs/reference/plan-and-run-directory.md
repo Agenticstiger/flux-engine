@@ -105,7 +105,7 @@ directory, so do not edit a file in it.
 | `counts` | How many statistics are used, unused and withheld. |
 | `statistics` | Every statistic, by its JSON Pointer, with its state. |
 | `unused` | What an owner can leave out of the profile: a pointer, its definition and the reason. An entry whose members are all unused is named whole. |
-| `replacedBy` | One entry for each statistic that would replace assumed numbers: its pointer, its definition and `assumptions`, the count of numbers it replaces. |
+| `replacedBy` | One entry for each statistic that would replace assumed numbers: its pointer, its definition and `assumptions`, the count of register entries it replaces. An entry names one number, or every number under a mapping or a list, such as a row of a clique's weight table whose counts hold no mass. |
 
 Beside `ledger`, `gaps` lists the assumptions that stand in for what the profile did not publish, and `historyFile`
 names the file given to `--history`, when there is one. A profile with a noisy history or `nullCount/2` adds its
