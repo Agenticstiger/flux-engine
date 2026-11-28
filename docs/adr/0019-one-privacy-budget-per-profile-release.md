@@ -1,3 +1,7 @@
+---
+title: "ADR 0019: one privacy budget per profile release"
+---
+
 # ADR 0019: one privacy budget per profile release, split across its statistics
 
 ## Status

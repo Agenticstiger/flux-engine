@@ -1,3 +1,7 @@
+---
+title: "ADR 0038: a Kafka sink with keyed, exactly-once streams"
+---
+
 # ADR 0038: a Kafka sink keys every record by its entity, delivers each stream exactly once in event time, writes a history's changes in Debezium's envelope, paces outside the digest, and sends only what its audience may see
 
 ## Status

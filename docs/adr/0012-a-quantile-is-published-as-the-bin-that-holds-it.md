@@ -1,3 +1,7 @@
+---
+title: "ADR 0012: a quantile is published as the bin that holds it"
+---
+
 # ADR 0012: a quantile is published as the bin that holds it
 
 ## Status

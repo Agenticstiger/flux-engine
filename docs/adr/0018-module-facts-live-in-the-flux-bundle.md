@@ -1,3 +1,7 @@
+---
+title: "ADR 0018: module facts live in the FLUX bundle"
+---
+
 # ADR 0018: module facts are declared in the FLUX bundle, never in the FLUID contract
 
 ## Status

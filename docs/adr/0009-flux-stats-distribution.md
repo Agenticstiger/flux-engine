@@ -1,3 +1,7 @@
+---
+title: "ADR 0009: flux-stats, the statistics' own distribution"
+---
+
 # ADR 0009: the statistics are a distribution of their own, flux-stats
 
 ## Status

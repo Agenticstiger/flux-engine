@@ -1,3 +1,7 @@
+---
+title: "ADR 0028: consumer queries feed requirements and calibration"
+---
+
 # ADR 0028: consumer queries are declared in the bundle, run in a locked DuckDB, compile into requirements, and fit a calibration patch
 
 ## Status

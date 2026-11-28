@@ -1,3 +1,7 @@
+---
+title: "ADR 0017: an entity is a chain of versions"
+---
+
 # ADR 0017: an entity is a chain of versions: two counted layouts, chained validity before a fixed horizon, tracked columns and their transitions, `previous`, as-of links, and a window that grows without rewriting
 
 ## Status

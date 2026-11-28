@@ -1,3 +1,7 @@
+---
+title: "ADR 0023: a catalogue and the rows that follow it"
+---
+
 # ADR 0023: a catalogue and the rows that follow it: reference exposes, groupings across a link, weighted picks and stable traits
 
 ## Status

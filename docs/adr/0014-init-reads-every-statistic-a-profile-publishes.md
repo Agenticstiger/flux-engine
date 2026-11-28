@@ -1,3 +1,7 @@
+---
+title: "ADR 0014: init reads every statistic a profile publishes"
+---
+
 # ADR 0014: init reads every statistic a profile publishes
 
 ## Status

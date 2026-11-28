@@ -1,3 +1,7 @@
+---
+title: "ADR 0030: identifiers, text cells and profile overlays"
+---
+
 # ADR 0030: identifiers follow their format, text cells come from a pinned Faker, and each profile overlay makes one bundle
 
 ## Status

@@ -1,3 +1,7 @@
+---
+title: "ADR 0025: seasonal rates, dwell times and exposure"
+---
+
 # ADR 0025: dates follow seasonal rates, dwell times follow a state, and children follow their parent's exposure
 
 ## Status

@@ -1,3 +1,7 @@
+---
+title: "ADR 0015: one generation per run"
+---
+
 # ADR 0015: one generation per run
 
 ## Status

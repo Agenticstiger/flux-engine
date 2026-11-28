@@ -1,3 +1,7 @@
+---
+title: "ADR 0011: rows follow their key, entity and parent"
+---
+
 # ADR 0011: synthetic rows follow their key, their entity and their parent through declared rules
 
 ## Status

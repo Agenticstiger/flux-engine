@@ -1,3 +1,7 @@
+---
+title: "ADR 0036: binned number columns join clique marginals"
+---
+
 # ADR 0036: binned number columns join clique marginals beside categorical ones, and a column may be drawn given the bin of another
 
 ## Status

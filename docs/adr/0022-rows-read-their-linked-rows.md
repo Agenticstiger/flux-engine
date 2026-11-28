@@ -1,3 +1,7 @@
+---
+title: "ADR 0022: rows read their linked rows"
+---
+
 # ADR 0022: rows read their linked rows: copies, conditional links, sentinels, sibling windows and bridge pairs
 
 ## Status

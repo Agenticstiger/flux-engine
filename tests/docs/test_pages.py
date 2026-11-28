@@ -5,7 +5,8 @@
 """The written pages of the documentation: shape, links and safety for VuePress.
 
 What is held here needs no engine. Every page says what it is (front matter that
-parses as YAML) and opens with one title. Every link, image and heading anchor leads
+parses as YAML) and opens with one title. A decision record carries a short title of its
+own beside its whole heading. Every link, image and heading anchor leads
 somewhere. Every section index lists every page of its section. No page holds text
 that a Vue template compiler would read as code. The commands and files on the pages
 are run by ``test_run_pages.py``.
@@ -213,6 +214,29 @@ def test_page_titles_are_unique() -> None:
     clashes = {title: where for title, where in titles.items() if len(where) > 1}
     # The generated reference pages are titled by their code or command, never alike.
     assert clashes == {}, clashes
+
+
+#: The decision records, one page each, named by their number.
+DECISIONS = sorted((DOCS / "adr").glob("[0-9][0-9][0-9][0-9]-*.md"))
+
+#: The longest title a decision record's page may carry.
+DECISION_TITLE_LIMIT = 60
+
+
+def test_there_are_decision_records() -> None:
+    assert len(DECISIONS) > 30
+
+
+@pytest.mark.parametrize("page", DECISIONS, ids=_name)
+def test_a_decision_record_has_a_short_title_and_keeps_its_whole_heading(page: Path) -> None:
+    # The heading states the whole decision and can pass 200 characters, more than a
+    # browser tab or a search result shows, so the page carries a short title.
+    prefix = f"ADR {page.name[:4]}: "
+    title = _front_matter(page).get("title")
+    assert isinstance(title, str) and title.startswith(prefix), f"{_name(page)}: {title!r}"
+    assert len(title) <= DECISION_TITLE_LIMIT, f"{_name(page)}: {len(title)} characters"
+    headings = [text for level, text in _headings(page) if level == 1]
+    assert len(headings) == 1 and headings[0].startswith(prefix), f"{_name(page)}: {headings}"
 
 
 @pytest.mark.parametrize("page", _pages(), ids=_name)

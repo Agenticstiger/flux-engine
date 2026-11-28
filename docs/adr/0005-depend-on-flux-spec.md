@@ -1,3 +1,7 @@
+---
+title: "ADR 0005: depend on flux_spec rather than reimplement it"
+---
+
 # ADR 0005: depend on flux_spec, vendored fallback until it ships
 
 ## Status

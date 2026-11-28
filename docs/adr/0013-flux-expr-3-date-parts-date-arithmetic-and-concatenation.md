@@ -1,3 +1,7 @@
+---
+title: "ADR 0013: flux-expr/3 adds date operations and concatenation"
+---
+
 # ADR 0013: flux-expr/3 adds a date part, date arithmetic and string concatenation to flux-expr/2
 
 ## Status

@@ -106,7 +106,7 @@ def error_pages() -> Dict[str, str]:
     for entry in entries:
         pages[f"reference/errors/{entry.code}.md"] = "\n".join(
             [
-                _front_matter(entry.code, entry.title),
+                _front_matter(f"{entry.code}: {entry.title}", entry.title),
                 _GENERATED.format(source=source),
                 "",
                 f"# {entry.code}: {prose(entry.title)}",

@@ -1,3 +1,7 @@
+---
+title: "ADR 0037: child counts are drawn given a parent column"
+---
+
 # ADR 0037: a parent's number of children is drawn given one of its columns, relational statistics may be released with noise, and a unit of privacy can take its child rows with it
 
 ## Status

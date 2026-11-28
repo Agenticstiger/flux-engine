@@ -1,3 +1,7 @@
+---
+title: "ADR 0033: agent skills for fluxsim, kept in step by a check"
+---
+
 # ADR 0033: agent skills drive `fluxsim`, a plugin installs them from this repository, and a check keeps them in step with the engine
 
 ## Status
