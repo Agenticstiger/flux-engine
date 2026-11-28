@@ -6810,6 +6810,47 @@ def _columns_set_by_dates(dated: Any) -> Dict[str, Set[str]]:
     return set_by_dates
 
 
+#: The file of the bundle the cliques' weight tables and their register entries are written in.
+_SIMULATION_FILE = "simulation.flux.yml"
+
+
+def _clique_cells(profile: Mapping[str, Any]) -> int:
+    """How many cells the noisy cliques of *profile* hold, over every table."""
+    tables = profile.get("tables")
+    return sum(
+        len(clique.get("noisyCounts") or ())
+        for table in (tables.values() if isinstance(tables, Mapping) else ())
+        if isinstance(table, Mapping)
+        for clique in (table.get("cliques") or ())
+        if isinstance(clique, Mapping)
+    )
+
+
+def _refuse_past_the_file_bound(files: Sequence[StarterFile], profile: Mapping[str, Any]) -> None:
+    """Refuse, naming its cause, a Simulation drawn from cliques that is too large to load.
+
+    The loader holds a bundle file to ``MAX_FILE_BYTES`` (``FLX-3105``). The weight tables a junction
+    tree draws grow with its cliques' cells, about 70 bytes a cell with their register entries, so a
+    release of many clique cells can write a Simulation past that bound. Init says so, and what to
+    change, rather than leave the check that follows to refuse the file with the bound alone. Only
+    the Simulation grows with the cliques, so another file past the bound, and any file of a bundle
+    whose profile holds no clique, is left to that check, as before.
+    """
+    from flux_engine.seam import resolve
+
+    cells = _clique_cells(profile)
+    if not cells:
+        return
+    for entry in files:
+        if entry.name == _SIMULATION_FILE and len(entry.data) > resolve.MAX_FILE_BYTES:
+            raise AuthorError(
+                f"{entry.name} would hold {len(entry.data)} bytes, above the "
+                f"{resolve.MAX_FILE_BYTES} bytes a bundle file may hold (FLX-3105): the weight "
+                f"tables drawn from the profile's cliques grow with their {cells} cells; release "
+                "fewer or smaller cliques"
+            )
+
+
 def _check(
     files: Sequence[StarterFile],
     profile: Mapping[str, Any],
@@ -6839,6 +6880,7 @@ def _check(
         parameter_register_of,
     )
 
+    _refuse_past_the_file_bound(files, profile)
     with tempfile.TemporaryDirectory(prefix="fluxsim-init-") as scratch:
         directory = Path(scratch)
         for entry in files:

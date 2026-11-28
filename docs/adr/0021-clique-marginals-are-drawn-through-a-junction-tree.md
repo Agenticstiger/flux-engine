@@ -9,7 +9,9 @@ title: "ADR 0021: noisy clique marginals through a junction tree"
 Accepted 2026-11-21. Builds on [ADR 0019](./0019-one-privacy-budget-per-profile-release.md), which
 lets a profile carry noisy clique marginals and checks that they agree, and on
 [ADR 0014](./0014-init-reads-every-statistic-a-profile-publishes.md), whose Chow-Liu forest is the
-degree-one case of this record.
+degree-one case of this record. **Amended 2026-11-28:** a weight table a clique draws given other
+columns is cited once in the register, and each of its rows with no mass once
+([the amendment](#amendment-of-2026-11-28-a-weight-table-is-cited-once)).
 
 ## Context
 
@@ -56,3 +58,51 @@ reused: Kruskal's rule with deterministic ties and a walk from a root.
   a negative count is the one place where it need not.
 - A table with cliques and a table with grouped statistics are drawn by separate rules: columns
   in a clique are never drawn by the Chow-Liu forest.
+
+## Amendment of 2026-11-28: a weight table is cited once
+
+### Context
+
+`fluxsim init` wrote one register entry for every cell of a weight table that a clique draws given
+other columns, and every one of them cited the same clique. A private release of ten cliques of up
+to five columns, 15,676 cells in all, made a `simulation.flux.yml` of 6,609,382 bytes. Of those, the
+register's 17,219 entries took 5.75 MB and the weight tables 0.85 MB. The loader refuses a bundle
+file above 4 MiB (`FLX-3105`). The register was also built by comparing every number with every
+entry, so its cost grew with their product: about 66 seconds per build for that bundle, which init
+builds three times and `run` builds again.
+
+### Decision
+
+1. **A table is cited once.** A column a clique draws given other columns cites the clique's noisy
+   counts once, at its whole weight table (`levelWeightsGiven`, or `binWeightsGiven` for a binned
+   column). A combination whose counts hold no mass is cited once more, at its row, as an
+   assumption with the reason the record gives for it, equal shares. The most specific entry
+   decides a number (PARAMETER-REGISTER-SPEC.md section 1), so every number keeps the source it
+   had, and the register's counts by source do not change. A table whose every row has no mass
+   rests on no count, so it cites the clique nowhere.
+2. **Nothing else moves.** The weight tables, the draws and the formats stay as they are: no key and
+   no counted position is added. A bundle without cliques keeps its bytes. The first column of a
+   root clique, drawn given nothing, still cites its levels one by one: they are few.
+3. **The register is found by lookup.** The entry that decides a number is found by the places its
+   pointer passes, from the number's own up to its document, one lookup each: a longest-prefix
+   match. Whether an entry names a counted number is one lookup in the set of places the counted
+   numbers lie under. The answers are those of the comparison they replace, since no two entries may
+   share a pointer.
+4. **A Simulation too large to load is refused by init.** When the profile holds cliques and the
+   Simulation's file would be past the bound the loader holds it to, init refuses it before checking
+   the bundle, naming the bytes, the cliques' cells and the remedy: release fewer or smaller cliques. A
+   profile without cliques meets the check that follows, as before.
+
+### Consequences
+
+- The release above inits to a `simulation.flux.yml` of 1,245,482 bytes with 1,039 register entries,
+  in 15 seconds of CPU, where the bundle written before took 245 with the bound lifted. Its run
+  draws the same rows as the run of that bundle, and its run digest is the same at one job and at
+  four.
+- The register grows with a table's rows that have no mass, not with its cells. The weight tables
+  still grow with the cells: for that release, about 54 bytes a cell for the tables and about 15 for
+  the entries of its rows with no mass. A release of that shape reaches the 4 MiB bound near 58,000
+  cells, which init now refuses, as the last point above says. Lifting it takes a denser form for
+  the tables, under a key present only when cliques are, which is left for a later change.
+- For each statistic that would replace an assumption, init counts the register entries it would
+  replace. For a clique's table that count is now one per row with no mass, not one per cell.

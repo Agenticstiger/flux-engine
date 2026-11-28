@@ -87,6 +87,16 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   places its pointer passes, from the number's own up to its document. The answers, and every byte of a bundle, a
   plan or a record, are as before. A bundle of 17,222 numbers and 17,219 entries took about 66 seconds of CPU per
   build, and `fluxsim init` builds its register three times; `plan` and `run` of a wide bundle gain the same.
+- `fluxsim init` writes a bundle the loader reads for a private release with large cliques. Init wrote one register
+  entry for every cell of a weight table a clique draws given other columns, all citing the same clique. A release
+  of ten cliques of up to five columns, 15,676 cells in all, made a `simulation.flux.yml` of 6,609,382 bytes, which
+  the loader refused as above its 4 MiB bound (`FLX-3105`); with the bound lifted, init took 245 seconds of CPU.
+  Init now cites a table once, and each of its rows with no mass once, so every number keeps its source and the
+  counts by source are the same. That release inits to 1,245,482 bytes in 15 seconds and draws the same rows. A
+  release whose cliques would still write a file past the bound, near 58,000 cells for one of that shape, is
+  refused by init itself, naming the cliques' cells and asking for fewer or smaller cliques. For each statistic
+  that would replace an assumption, init counts the register entries it replaces, now one per such row rather than
+  one per cell. A bundle without cliques keeps its bytes. ADR 0021 amendment of 2026-11-28.
 
 ## 0.13.1 - 2026-11-28
 

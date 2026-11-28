@@ -176,6 +176,31 @@ def test_a_number_column_given_a_number_column_keys_its_weights_by_the_lower_edg
     assert any("#bins" in key for key in rows)
 
 
+def test_a_binned_table_is_cited_once_and_a_bin_with_no_mass_once(
+    tmp_path: Path, data: List[rp.Row]
+) -> None:
+    document = _document(data, ["amount", "balance"])
+    clique = document["tables"]["account"]["cliques"][0]
+    width = len(clique["domains"][1]["bins"]) - 1
+    # The first bin of amount holds no mass: each of its cells is zero.
+    clique["noisyCounts"][:width] = ["0"] * width
+    result = _init(tmp_path, document)
+    assert result.exit_code == 0, result.stderr
+    first = _canon(clique["domains"][0]["bins"])[0]
+    assert len(set(_columns(tmp_path)["balance"]["binWeightsGiven"][first])) == 1  # equal shares
+    table = (
+        f"/extensions/{NAMESPACE.replace('/', '~1')}"
+        "/emits/account/fidelity/columns/balance/binWeightsGiven"
+    )
+    text = (tmp_path / "bundle" / "simulation.flux.yml").read_text(encoding="utf-8")
+    entries = [
+        (entry["pointer"], entry["source"])
+        for entry in yaml.safe_load(text)["extensions"][NAMESPACE]["parameters"]
+        if entry["pointer"].startswith(table)
+    ]
+    assert entries == [(table, "profile"), (f"{table}/{first}", "assumption")]
+
+
 def test_a_timestamp_parent_is_keyed_by_its_bins_as_they_are_spelled(
     tmp_path: Path, data: List[rp.Row]
 ) -> None:

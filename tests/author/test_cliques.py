@@ -22,6 +22,11 @@ import pytest
 import yaml
 
 from flux_engine.cli._init import run_init
+from flux_engine.runtime import resolve_cast
+from flux_engine.seam import resolve
+from flux_engine.seam.parameters import Source
+from flux_engine.seam.resolve import load_bundle
+from flux_engine.stages.pipeline import parameter_register_of
 from flux_engine.stages.run import run
 from tests.bundles import init_from_texts
 
@@ -241,6 +246,124 @@ def test_a_clique_of_three_columns_draws_the_last_given_the_other_two(tmp_path: 
     assert row == {"online": "1", "store": "0"}
     row = columns["channel"]["levelWeightsGiven"]["east"]["basic"]
     assert float(row["online"]) == pytest.approx(2000 / 2700, abs=1e-9)
+
+
+def test_a_table_is_cited_once_and_a_row_with_no_mass_once(tmp_path: Path) -> None:
+    """The register cites a table drawn given other columns once, and each row with no mass once.
+
+    The most specific entry decides a number, so every cell keeps its own source: the cells of a
+    combination whose noisy counts hold no mass are assumed, and every other cell rests on the
+    clique. The register holds an entry per table and per empty row, not one per cell.
+    """
+    profile = _triple()
+    cliques = profile["tables"]["subscriber"]["cliques"]
+    # (north, pro) holds no mass: both of its cells are noise below zero (they were 500 and 300).
+    cliques[0]["noisyCounts"][6:8] = ["-3", "-2"]
+    # The other clique still agrees on channel: online 6100 - 503, store 3095 - 302.
+    cliques[1]["noisyCounts"] = ["3700", "1897", "900", "1893"]
+    result = init_from_texts(
+        tmp_path, TRIPLE_CONTRACT, profile, ("telco.fluid.yaml", "telco.profile.json")
+    )
+    assert result.exit_code == 0, result.stderr
+    columns = _fidelity(tmp_path)["columns"]
+    assert columns["channel"]["levelWeightsGiven"]["north"]["pro"] == {
+        "online": "0.5",
+        "store": "0.5",
+    }
+    table = (
+        f"/extensions/{NAMESPACE.replace('/', '~1')}"
+        "/emits/subscriber/fidelity/columns/channel/levelWeightsGiven"
+    )
+    text = (tmp_path / "bundle" / "simulation.flux.yml").read_text(encoding="utf-8")
+    entries = [
+        entry
+        for entry in yaml.safe_load(text)["extensions"][NAMESPACE]["parameters"]
+        if entry["pointer"].startswith(table)
+    ]
+    assert [(entry["pointer"], entry["source"]) for entry in entries] == [
+        (table, "profile"),
+        (f"{table}/north/pro", "assumption"),
+    ]
+    assert entries[0]["statistic"] == {
+        "pointer": "/tables/subscriber/cliques/0/noisyCounts",
+        "definition": "cliqueMarginal/1",
+    }
+    # The row's assumption names the statistic that would replace it, as each of its cells did.
+    assert entries[1]["replacedBy"] == {
+        "pointer": "/tables/subscriber/columns/channel/statistics/0",
+        "definition": "levelHistogram/1",
+    }
+    loaded = load_bundle(tmp_path / "bundle")
+    register = parameter_register_of(loaded, resolve_cast(loaded.flux_documents))
+    assert register is not None
+    sources = {
+        registered.number.pointer: registered.source
+        for registered in register.numbers
+        if registered.number.pointer.startswith(f"{table}/")
+    }
+    assumed = {f"{table}/north/pro/online", f"{table}/north/pro/store"}
+    assert len(sources) == 12  # three regions by two plans, two channels each
+    assert {
+        pointer for pointer, source in sources.items() if source is Source.ASSUMPTION
+    } == assumed
+    assert {source for pointer, source in sources.items() if pointer not in assumed} == {
+        Source.PROFILE
+    }
+
+
+def test_a_table_whose_every_row_has_no_mass_cites_its_clique_nowhere(tmp_path: Path) -> None:
+    profile = _triple()
+    cliques = profile["tables"]["subscriber"]["cliques"]
+    cliques[0]["noisyCounts"] = ["0"] * 12
+    cliques[1]["noisyCounts"] = ["0"] * 4
+    result = init_from_texts(
+        tmp_path, TRIPLE_CONTRACT, profile, ("telco.fluid.yaml", "telco.profile.json")
+    )
+    assert result.exit_code == 0, result.stderr
+    table = (
+        f"/extensions/{NAMESPACE.replace('/', '~1')}"
+        "/emits/subscriber/fidelity/columns/channel/levelWeightsGiven"
+    )
+    text = (tmp_path / "bundle" / "simulation.flux.yml").read_text(encoding="utf-8")
+    entries = [
+        (entry["pointer"], entry["source"])
+        for entry in yaml.safe_load(text)["extensions"][NAMESPACE]["parameters"]
+        if entry["pointer"].startswith(table)
+    ]
+    rows = [
+        f"{table}/{region}/{plan}"
+        for region in ("east", "north", "west")
+        for plan in ("basic", "pro")
+    ]
+    assert entries == [(row, "assumption") for row in rows]
+
+
+def test_a_file_past_the_bound_is_refused_naming_the_cliques(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Init refuses a bundle with cliques whose file the loader would refuse, saying what to change."""
+    monkeypatch.setattr(resolve, "MAX_FILE_BYTES", 4096)
+    result = _init_triple(tmp_path)
+    assert result.exit_code != 0
+    assert "simulation.flux.yml would hold" in result.stderr
+    assert "above the 4096 bytes a bundle file may hold (FLX-3105)" in result.stderr
+    assert "their 16 cells; release fewer or smaller cliques" in result.stderr
+
+
+def test_a_bundle_without_cliques_past_the_bound_meets_the_check_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "small-catalogue"
+    monkeypatch.setattr(resolve, "MAX_FILE_BYTES", 2048)
+    result = run_init(
+        str(tmp_path / "bundle"),
+        contract=str(fixture / "catalogue.fluid.yaml"),
+        profile=str(fixture / "catalogue.profile.json"),
+    )
+    assert result.exit_code != 0
+    assert "does not validate" in result.stderr
+    assert "above the 2048 bytes a bundle file may hold" in result.stderr
+    assert "cliques" not in result.stderr
 
 
 def test_the_run_of_a_three_column_clique_verifies_and_is_the_same_at_any_jobs(

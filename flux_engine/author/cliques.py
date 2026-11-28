@@ -447,6 +447,13 @@ def _draw(
     else:
         table: Dict[str, Any] = {}
         weights_key = "binWeightsGiven" if binned else "levelWeightsGiven"
+        # The clique is cited once for the whole table, and a combination with no mass once for
+        # its row of equal shares: the most specific entry decides a number, so every cell keeps
+        # its source while the register holds an entry per table and per empty row, not per cell.
+        # A table whose every row has no mass rests on no count, so it cites the clique nowhere.
+        no_mass = set(empty)
+        if len(no_mass) < len(rows):
+            plan.labels.append(Label((weights_key,), basis))
         for combination, texts in rows.items():
             named = tuple(
                 classes[parent][level] for parent, level in zip(given, combination, strict=True)
@@ -458,14 +465,8 @@ def _draw(
                 node[named[-1]] = list(texts)
             else:
                 node[named[-1]] = dict(zip(levels, texts, strict=True))
-            for index, level in enumerate(levels):
-                tail = str(index) if binned else level
-                plan.labels.append(
-                    Label(
-                        (weights_key, *named, tail),
-                        assumed(_NO_MASS_REASON) if combination in empty else basis,
-                    )
-                )
+            if combination in no_mass:
+                plan.labels.append(Label((weights_key, *named), assumed(_NO_MASS_REASON)))
         # One parent is a name, as it always was; several are a list, the order the tables nest in.
         plan.declaration["given"] = given[0] if len(given) == 1 else list(given)
         plan.declaration[weights_key] = table
