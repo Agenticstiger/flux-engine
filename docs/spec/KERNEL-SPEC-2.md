@@ -566,9 +566,15 @@ at (`until`, or, where the entry keeps to its parent's lifetime or the validity 
 
 The result is the count of each entity, whose offsets and child rows are those of a counted layout. The assignment
 draws nothing new: `d_(e,j)` is the draw of the next paragraph. The capacity reads it for versions past the entity's own
-count too, at the entity's own `change` addresses, which no counter reads or moves. Kernel `0.1.0`
-refuses a history, so no plan made under it records the marker. A plan with a history cut by `parent.lifetime` or a
-range applies the cap and pass of the room below to the result, as it does to the rank coupling's.
+count too, at the entity's own `change` addresses, which no counter reads or moves. Working `cap_e` out needs only
+`d_(e,0)`, `d_(e,1)`, ... up to the first that takes the sum past `r_e - 1 - z`, and at most `(r_e - 1 - z) // m` of
+them fit, `m` being the least length `length` gives. So the capacities read at most
+`W = E * min(c - 1, (until - timeBounds.start - 1 - z) // m)` lengths, `until - timeBounds.start` in the chain's unit
+being the widest room the declared values allow. When `W` is above `max(2^24, 512 * N)`, the counts are not fitted:
+they are the rank coupling's above, and the history's member of the plan document says `versionCounts: "rank"`, so its
+digest differs from the fit's and from a plan without `versionCounts`. Kernel `0.1.0` refuses a history, so no plan
+made under it records the marker. A plan with a history cut by `parent.lifetime` or a range applies the cap and pass
+of the room below to the result, as it does to the rank coupling's.
 
 Version row `i` is version `j = i - V.offsets[e]` of entity `e = V.parent_of(i)`, and entity `e` is a child of parent
 row `A.parent_of(e)`. An entity's versions are consecutive rows and so are a parent's entities, so the rows run in

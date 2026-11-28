@@ -1,0 +1,23 @@
+{
+  "components": {
+    "assignment": "sha256:832e767323d67f521e63c0e7c596b38b6b4a802ebca2ee59c7e92e04b1432c5d",
+    "decisions": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "delivery": "sha256:8cb7bc3b220c4dc3133c30b0fefb2908d97bff2ac987cee033d5b3dd42af9db6",
+    "emits": {
+      "depot": "sha256:021435f7a48b4dbcdd2cbdd57bbcbaa07403fef650c35eee0d1e7befef24a60a",
+      "service_visit": "sha256:28e0c3a207fac7c4d3b84eaefd37bcfc7d0d7c24f8a5d088d497a1388a2a4fe8",
+      "vehicle_change": "sha256:68cc6f4c735d2cfaea30e060a964342f4ec388bc0f240db85ddb936c299032b6",
+      "vehicle_current": "sha256:6a5555cd01f7ed5cccf09dd7031bc3c3750b070fbc2e4ef837997f18aeb44ce2",
+      "vehicle_month": "sha256:3a7c3157bbfe889c36a474befa924057f4de74f70bade0fb4342f4cfade48a25",
+      "vehicle_version": "sha256:7510755b6bda1db665afcdc46bf8e3d1a53e3b58bfebce941a4ba39ab968adf8"
+    },
+    "events": "sha256:a45bfe9c75c6ee09b0cf0f1ff539d40e10d5d001072b5590e1b48c63df511dff",
+    "journeys": "sha256:4ab92b80ec8618957b41e9d08a1da8d107af13afba037bd3c4dcc53c7a5561b3",
+    "population": "sha256:a1c9f43b27089859b4af1c5dd4bedcaa52d62ad78968f21045fc56a566334800"
+  },
+  "inputDigest": "sha256:7187981a09f2396fc7e6df51b57fbc01170f960198be704a5c07be0262c3f605",
+  "kernelVersion": "0.2.0",
+  "planDigest": "sha256:aab02235d73a58e0b836c499ac4aa70e8d3b1af684d2f1c1455bef0847ae44a8",
+  "runFormatVersion": 1,
+  "traceVersion": "flux-trace/1"
+}

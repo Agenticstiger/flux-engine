@@ -132,6 +132,7 @@ from flux_engine.generator.history import (
     HistoryPick,
     HistoryPlan,
     end_share_note,
+    fit_fallback_note,
     parent_bound_notes,
 )
 from flux_engine.generator.plugin import PluginExpose, check_rows, generate_values, request_of
@@ -350,6 +351,7 @@ __all__ = [
     "compile_declared_fidelity",
     "end_share_notes",
     "execute",
+    "fit_fallback_notes",
     "parent_bound_history_notes",
     "input_digest_of",
     "parameter_register_of",
@@ -791,6 +793,15 @@ def parent_bound_history_notes(
     )
 
 
+def fit_fallback_notes(plans: Sequence[GeneratorPlan]) -> Tuple[str, ...]:
+    """The note of each history whose fit's work passes its budget, so its counts are dealt by rank."""
+    notes = (
+        fit_fallback_note(plan.expose.expose_id, None if pick is None else pick.fit_work)
+        for plan, pick in ((plan, history_pick_of(plan)) for plan in plans)
+    )
+    return tuple(note for note in notes if note is not None)
+
+
 def _ends(pick: HistoryPick) -> bool:
     """Whether *pick*'s history declares an ``end``."""
     return pick.entry.end is not None
@@ -848,6 +859,7 @@ def advice_notes(result: PipelineResult) -> Tuple[str, ...]:
         period_end_null_notes(emits)
         + end_share_notes(plans, result.root, result.history_layouts)
         + parent_bound_history_notes(plans, result.root, result.history_layouts)
+        + fit_fallback_notes(plans)
         + association_notes(plans, result.root)
         + tuple(note for plan in plans for note in fallback_notes(plan))
         + tuple(

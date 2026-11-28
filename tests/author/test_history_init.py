@@ -542,3 +542,22 @@ def test_an_overlay_may_change_a_table_without_a_history_or_restate_the_rows_of_
 ) -> None:
     result = _overlaid(tmp_path, {"account": 1200, "plan_version": 1850})
     assert result.exit_code == 0, result.stderr
+
+
+def test_a_history_whose_fit_would_pass_its_budget_says_its_counts_go_by_rank(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from flux_engine.generator import history_fit
+
+    source = _source(CONTRACT.read_text(encoding="utf-8"), _profile()["tables"]["plan_version"])
+    written = write_history(source)
+    assert written.entry is not None and "versions" in written.entry
+    assert [subject for subject, _ in written.notes if subject == "history versions"] == []
+    # A budget of nothing: any work the fit could do passes it, and the note says what goes by rank.
+    monkeypatch.setattr(history_fit, "LEAST_FIT_WORK", 0)
+    monkeypatch.setattr(history_fit, "FIT_WORK_PER_ROW", 0)
+    notes = dict(write_history(source).notes)
+    said = notes["history versions"]
+    assert said.startswith("Fitting the version counts to the rooms could read ")
+    assert "past the history's budget of 0, so its counts are dealt by rank" in said
+    assert said.endswith("so its counts are dealt by rank, as a plan without the fit deals them.")

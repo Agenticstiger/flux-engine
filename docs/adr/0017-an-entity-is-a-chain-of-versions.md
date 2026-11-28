@@ -1151,25 +1151,60 @@ close to -1 where the source's was close to 0.
 - **What it costs.**
   - Every new plan of a history with a shape writes new bytes: its golden files are re-pinned, and new vectors pin
     the rule.
-  - The plan reads `c - 1` lengths per entity and orders the entities once. A run with workers works the layout out
-    once, in the process that starts them, and hands it to each worker, as an association's pairing is. The layouts
-    handed over are the ones the run's own plans' histories returned, each under the whole key it was worked out
-    under (the parents' lifetimes of a history that keeps to them included), so a layout the process holds for
-    another key is never what a worker is given. A run keeps up to 64 layouts and its memos, layouts included,
-    are cleared as it ends, so a long-lived process holds none between runs. What the plan stage writes after the
-    run reads the layout the run's result carries, so the layout is worked out once. The hand-over is a pickle of
-    the counts (33 MB at a million entities); a memory-mapped counts array is the later route for much larger entity
-    counts.
+  - The plan reads, for each entity, only as far as its room can fit, and orders the entities once.
+    - No length is below the shortest the `length` bins give, so an entity fits at most its room less one (and one
+      more under `closeLast`) over that length, and never more than `c - 1`. It reads no further, and it stops once
+      a length takes it past its room.
+    - The lengths are read in blocks over the entities still inside their room, each block twice as long as the one
+      before, up to `1 << 13` lengths, and in pieces of at most that many. So what is held at once is bounded whatever
+      `c` is, and an entity reads at most about twice the lengths it fits, and one more. A length is held at one unit
+      past the room left, and a block is never longer than such lengths can be summed over in 64-bit integers, so
+      every sum is exact even for a TIMESTAMP room of thousands of years.
+    - Before, every entity read `c - 1` lengths, so a shape with one long count made every entity pay for it: at
+      20,000 entities and 200,000 rows with a level of 100,000 versions (`c` = 90,001, TIMESTAMP, lengths of 30 to 90
+      days over three years) the plan took 255 s against 0.10 s under the rank coupling.
+    - **The budget.** The capacities read at most `W = E * min(c - 1, (until - timeBounds.start - 1 - z) // m)`
+      lengths, `m` being the shortest length: `until - timeBounds.start` is the widest room the declared values allow,
+      and a block never runs past the furthest reach of an entity still reading. So `W` is known before any start or
+      length is drawn. When it is above `max(2^24, 512 * N)`, the counts are not fitted: they are dealt by rank, as a
+      plan without `versionCounts` deals them, and `plan` and `init` say so in a note. The history's member of the
+      plan document says `versionCounts: "rank"`, so its generator digest differs from the fit's and from a plan
+      without `versionCounts`; `plan.json` keeps `versionCounts: "fit"`, the rule the plan was made under. The fit's
+      work stays in proportion to the rows it lays out, and no plan is refused for it.
+    - **Why 512.** A million entities whose ten-year rooms reach the largest count of 521 with lengths of one to
+      fourteen days have `W = 520 * E`; they stay on the fit while `N` is above about `1.02 * E`, that is while they
+      hold more than about 1.02 versions an entity on average. The capacities of 100,000 of them take 6 to 9 s. A
+      crafted shape, 20,000 entities and 200,000 rows with one long level (`c` = 90,001) on a TIMESTAMP chain, with
+      versions of one or two days back to 1900, has `W` = 920,380,000 against a budget of 102,400,000 and is dealt by
+      rank, in 0.05 s. The same shape over three years with versions of 30 to 90 days has `W` = 720,000 and stays on
+      the fit (0.21 s). A length costs about 174 ns to read for a DATE chain and 310 ns for a TIMESTAMP one, so at the
+      budget the fit costs at most about 89 to 159 microseconds for each version row, against about 7.4 for a whole
+      plan at a million entities: a smaller `k`, 32 or 64, would keep the fit near the plan's own cost and send more
+      long-tailed shapes to rank. The `2^24` floor allows about 3 s (DATE) or 5 s (TIMESTAMP) whatever the rows.
+    - **Not chosen: a refusal.** Refusing a history whose fit would read more than a fixed `2^28` lengths bounds the
+      work too, but a fixed bound refuses plans that 0.13.1 makes in seconds, such as a million entities with a tail
+      to 520 versions, and the rank coupling is always there to fall back to. `W` reads the whole window and the
+      shortest length, so a window back to 1900 or a length bin from one day sends shapes to rank whose real fit is
+      small. Dealing the counts in priority order, reading an entity only as far as the counts offered to it need, is
+      the later route to keep more such plans on the fit.
+  - A run with workers works the layout out once, in the process that starts them, and hands it to each worker, as
+    an association's pairing is. The layouts handed over are the ones the run's own plans' histories returned, each
+    under the whole key it was worked out under (the parents' lifetimes of a history that keeps to them included), so
+    a layout the process holds for another key is never what a worker is given. A run keeps up to 64 layouts and its
+    memos, layouts included, are cleared as it ends, so a long-lived process holds none between runs. What the plan
+    stage writes after the run reads the layout the run's result carries, so the layout is worked out once. The
+    hand-over is a pickle of the counts (33 MB at a million entities); a memory-mapped counts array is the later
+    route for much larger entity counts.
   - At a million entities (about three million rows) with one job, a plan takes about 9% less time than under the
     rank coupling (22.3 s against 24.5 s) and about 3% more peak memory (1.84 GB against 1.78 GB, 58 MB); with 16
     jobs it takes 12.0 s against 38.7 s and 1.56 GB against 1.54 GB. At 100,000 entities the same plan takes 3.05 s
     against 3.41 s and 0.285 GB against 0.273 GB, a residual of 12 MB, which is inside the spread of the rank
     coupling's own runs (0.261 to 0.276 GB). These are the medians of three runs each. The memory the plan holds above
-    the rank coupling grows with the entities and was not traced further. What is held at once for the capacities is
-    bounded in words, `1 << 13` lengths at a time, and the permutation is made in numpy arrays (`permute2_ndarray`:
-    the same rounds as `permute2_array`, split and joined in numpy), since its cost was large only while its indexes
-    and images were Python integers, a list of a million of each. `permute2_array` returns the array's images as a
-    list, so one implementation is pinned by the permutation vectors and by a test against the form it replaced.
+    the rank coupling grows with the entities and was not traced further. The permutation is made in numpy arrays
+    (`permute2_ndarray`: the same rounds as `permute2_array`, split and joined in numpy), since its cost was large
+    only while its indexes and images were Python integers, a list of a million of each. `permute2_array` returns the
+    array's images as a list, so one implementation is pinned by the permutation vectors and by a test against the
+    form it replaced.
   - Where the cut binds, the entities whose drawn lengths are shorter take the longer chains. A table cut at a
     calendar date shows the same lean, so the closed lengths read a little shorter than the drawn ones.
   - A source whose counts follow something other than the cut, such as a cohort that changes more often, is not

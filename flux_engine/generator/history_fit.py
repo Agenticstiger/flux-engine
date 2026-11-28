@@ -24,24 +24,74 @@ import numpy as np
 
 from flux_engine.core import kernel2
 
-__all__ = ["assign_counts", "capacities", "priorities"]
+__all__ = [
+    "FIT_WORK_PER_ROW",
+    "LEAST_FIT_WORK",
+    "assign_counts",
+    "capacities",
+    "fit_budget",
+    "fit_work",
+    "priorities",
+]
 
-#: How many lengths :func:`capacities` holds at once: each chunk draws its lengths, reduces them to
-#: a capacity per entity and drops them, so the run holds this many words at most (and an entity at
-#: least, whatever ``c`` is).
+#: How many lengths :func:`capacities` holds at once: each piece draws its lengths, reduces them to
+#: what each entity fits and drops them, so the pass holds this many words at most, whatever ``c``
+#: and the rooms are.
 _CHUNK_WORDS = 1 << 13
+#: The largest int64. A block of lengths is never longer than its sums can be held in.
+_TOP = (1 << 63) - 1
+#: The fit's budget, in lengths: the larger of :data:`LEAST_FIT_WORK` and :data:`FIT_WORK_PER_ROW`
+#: for each of the history's version rows (:func:`fit_budget`). A history whose capacities may read
+#: more (:func:`fit_work`) has its counts dealt by rank, as a plan without ``versionCounts`` deals
+#: them, so the fit's work stays in proportion to the rows it lays out.
+LEAST_FIT_WORK = 1 << 24
+FIT_WORK_PER_ROW = 512
+
+
+def fit_budget(rows: int) -> int:
+    """The most lengths the capacities of a history of *rows* version rows may read."""
+    return max(LEAST_FIT_WORK, FIT_WORK_PER_ROW * rows)
+
+
+def fit_work(entities: int, largest: int, span: int, closing: int, shortest: int) -> int:
+    """The most lengths :func:`capacities` can count, from declared values alone.
+
+    Every room is at most *span*, from the window's start to ``until``, so an entity reaches at
+    most ``min(c - 1, (span - 1 - closing) // shortest)`` lengths, and the entities at most
+    *entities* times that. A block of :func:`capacities` never runs past the furthest reach of an
+    entity still reading, so the pass reads no more lengths than this.
+    """
+    steps = largest - 1
+    if entities <= 0 or steps <= 0:
+        return 0
+    return entities * min(steps, max(span - 1 - closing, 0) // max(1, shortest))
 
 
 def capacities(
-    key: kernel2.Key, table: Any, rooms: "np.ndarray", closing: int, largest: int
+    key: kernel2.Key,
+    table: Any,
+    rooms: "np.ndarray",
+    closing: int,
+    largest: int,
+    shortest: int = 1,
 ) -> "np.ndarray":
     """Each entity's capacity: the most versions its drawn lengths fit before its limit.
 
     *rooms* is each entity's limit less its first start; *closing* is 1 under ``closeLast`` and 0
-    otherwise; *largest* is ``c``. With ``d_j`` the length drawn at position 0 of version ``j``'s
-    ``change`` path (``table.values`` reads it as the chain does), the capacity is
-    ``1 + max {k <= c - 1 : d_0 + ... + d_(k-1) <= room - 1 - closing}``, and 1 where no ``k``
-    qualifies. A length is held at the room it can no longer exceed, so the sums never overflow.
+    otherwise; *largest* is ``c``; *shortest* is the least length *table* gives (a length is one
+    unit or more). With ``d_j`` the length at position 0 of version ``j``'s ``change`` path, the
+    capacity is ``1 + max {k <= c - 1 : d_0 + ... + d_(k-1) <= room - 1 - closing}``, and 1 where
+    no ``k`` qualifies.
+
+    Only lengths that can count are drawn: an entity fits at most ``(room - 1 - closing) //
+    shortest`` of them and never more than ``c - 1`` (its reach), and it stops at the first length
+    that takes it past its room. The entities still inside their room and reach are read in blocks
+    that double up to :data:`_CHUNK_WORDS` lengths (the doubling of an exponential search, Bentley
+    and Yao 1976), drawn in pieces of at most that many, as
+    :func:`~flux_engine.core.kernel2.column_bounded` draws again only the rows still pending. A
+    length is held at one unit past the room left, and a block is never longer than such lengths
+    sum to in int64, so every sum is exact. An entity reads at most twice the lengths it fits, and
+    one more.
     """
     entities = int(rooms.shape[0])
     found = np.ones(entities, dtype=np.int64)
@@ -49,25 +99,42 @@ def capacities(
     if entities == 0 or steps <= 0:
         return found
     bound = rooms.astype(np.int64) - 1 - closing
-    chunk = max(1, _CHUNK_WORDS // steps)
-    versions = np.arange(steps, dtype=np.uint64)
-    for low in range(0, entities, chunk):
-        high = min(entities, low + chunk)
-        size = high - low
-        zero = np.zeros(size * steps, dtype=np.uint64)
-        words = kernel2.philox_arrays(
-            np.repeat(np.arange(low, high, dtype=np.uint64), steps),
-            np.tile(versions, size),
-            zero,
-            zero,
-            key,
-        )[0]
-        lengths = table.values(words >> np.uint64(11)).reshape(size, steps)
-        here = bound[low:high]
-        lengths = np.minimum(lengths, np.maximum(here, 0)[:, None] + 1)
-        reached = np.cumsum(lengths, axis=1) <= here[:, None]
-        found[low:high] = 1 + reached.sum(axis=1)
+    reach = np.minimum(np.maximum(bound, 0) // max(1, int(shortest)), steps)
+    # The entities still reading, the room each has left, and how far each can reach.
+    who = np.flatnonzero(reach > 0)
+    left, far = bound[who], reach[who]
+    done, width = 0, 1
+    while who.shape[0]:
+        span = min(width, int(far.max()) - done, _TOP // (int(left.max()) + 1))
+        at = np.arange(done, done + span, dtype=np.int64)
+        going = np.zeros(who.shape[0], dtype=bool)
+        per = max(1, _CHUNK_WORDS // span)
+        for low in range(0, who.shape[0], per):
+            piece = slice(low, low + per)
+            room, reached = left[piece], far[piece]
+            sums = np.cumsum(np.minimum(_drawn(key, table, who[piece], at), room[:, None] + 1), 1)
+            more = ((sums <= room[:, None]) & (at[None, :] < reached[:, None])).sum(axis=1)
+            found[who[piece]] += more
+            left[piece] = room - sums[:, -1]
+            going[piece] = (more == span) & (reached > done + span)
+        who, left, far = who[going], left[going], far[going]
+        done += span
+        width = min(2 * span, _CHUNK_WORDS)
     return found
+
+
+def _drawn(key: kernel2.Key, table: Any, who: "np.ndarray", at: "np.ndarray") -> "np.ndarray":
+    """The lengths of versions *at* of each entity of *who*, a row each, as its chain draws them.
+
+    A counter-based draw is a function of its address alone, so a length read here is the one the
+    chain reads, whichever block reads it.
+    """
+    size, span = int(who.shape[0]), int(at.shape[0])
+    zero = np.zeros(size * span, dtype=np.uint64)
+    entity = np.repeat(who.astype(np.uint64), span)
+    words = kernel2.philox_word0(entity, np.tile(at.astype(np.uint64), size), zero, zero, key)
+    lengths: "np.ndarray" = table.values(words >> np.uint64(11)).reshape(size, span)
+    return lengths
 
 
 def priorities(key: bytes, entities: int) -> "np.ndarray":
