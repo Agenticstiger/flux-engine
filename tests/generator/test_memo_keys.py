@@ -914,6 +914,9 @@ def test_a_cache_over_a_plan_is_caught() -> None:
         "@lru_cache\ndef built(made: ProjectionPlan):\n    return 1\n",
         "def built(plan):\n    return 1\n\n\nmade = functools.cache(built)\n",
         "def built(plan):\n    return 1\n\n\nmade = lru_cache(maxsize=4)(built)\n",
+        "def _built(rows):\n    return 1\n\n\nclass Reader:\n    def __init__(self):\n"
+        "        self.built = functools.cache(self._built)\n\n"
+        "    def _built(self, plan):\n        return 1\n",
         "@lru_cache\ndef built(plan):\n    return 1\n\n\nclass Reader:\n    def built(self, rows):\n        return 1\n",
         "@lru_cache\nasync def built(made: HistoryEntry):\n    return 1\n",
         *(
