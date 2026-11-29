@@ -226,8 +226,11 @@ FLX_3403 = register(
     "untracked share is not above 0 and below 1 or sits beside no tracked column, when a tracked "
     "foreign key has a level that is no key its parent holds in the plan (an identifier key holds "
     "a level only when its rows fill every identifier of its length in the plan and the level is "
-    "one, in lower case hex), or when its parent is not a to-one relationship. A history's "
-    "parent.lifetime is refused when the parent emit declares no lifetimes entry, or declares a history of its own that sets a lifetime column (a "
+    "one, in lower case hex), or when its parent is not a to-one relationship. A history is never "
+    'refused for the work of fitting its counts to its rooms (`versionCounts: "fit"`): when that '
+    "could read more lengths than the larger of 2^24 and 512 for each version row, its counts are "
+    'dealt by rank, its generator digest covers `versionCounts: "rank"`, and plan and init say so. '
+    "A history's parent.lifetime is refused when the parent emit declares no lifetimes entry, or declares a history of its own that sets a lifetime column (a "
     "validity, tracked, end or rule-set column), which differs between versions; when the parent's "
     "lifetime leaves no room for one version of an entity (the message names "
     "`history(<emit>).parent.lifetime`, the entities and their lifetimes); or when the rows of the "

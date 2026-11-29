@@ -58,6 +58,7 @@ from flux_engine.author.gap_fit import GAP_FIT_ITERATIONS, GapFit, Interval, fit
 from flux_engine.author.order_activation import OrderedBy, ordered_activation
 from flux_engine.core.canonical import nfc
 from flux_engine.core.clock import format_rfc3339_ms, parse_rfc3339_ms
+from flux_engine.core.errors import FluxError, get
 from flux_engine.seam.contract import LogicalKind
 from flux_engine.seam.keys import ExposeKeys, window_ends
 from flux_stats.definitions import LEVEL_HISTOGRAM, MARGINAL_HISTOGRAM, MEAN
@@ -2409,7 +2410,43 @@ def write_history(source: HistorySource) -> HistoryWritten:
         return HistoryWritten(
             used=read, unused=[(pointer, str(skipped)) for pointer in _pointers(base, history)]
         )
+    _note_fit_fallback(source, written)
     return written
+
+
+def _note_fit_fallback(source: HistorySource, written: HistoryWritten) -> None:
+    """Say so when the written history's fit would read past its budget, so its counts go by rank.
+
+    The work and the budget are the plan's (:func:`~flux_engine.generator.history.fit_work_of`) at
+    the bundle's own size; a plan under ``--scale`` works them out again. An entry the seam would
+    refuse says nothing here: the refusal comes when the bundle is planned.
+    """
+    start = written.start_column
+    if written.entry is None or start is None or start not in source.kinds:
+        return
+    from flux_engine.generator.history import fit_fallback_sentence, fit_work_of
+    from flux_engine.seam.history import read_history_block
+
+    try:
+        (entry,) = read_history_block(
+            [written.entry],
+            emits=frozenset({source.expose_id}),
+            where="init",
+            code=get("FLX-3105"),
+            refusal=get("FLX-3403"),
+        )
+        work = fit_work_of(
+            entry,
+            source.kinds[start],
+            source.rows,
+            entry.entities,
+            parse_rfc3339_ms(source.window[0]),
+        )
+    except FluxError:
+        return
+    said = fit_fallback_sentence(work)
+    if said is not None:
+        written.notes.append(("history versions", said[0].upper() + said[1:] + "."))
 
 
 def decline_history(source: HistorySource, reason: str) -> HistoryWritten:

@@ -76,7 +76,13 @@ from flux_engine.generator.counts import (
     digest_key,
     pass_excess,
 )
-from flux_engine.generator.history_fit import assign_counts, capacities, priorities
+from flux_engine.generator.history_fit import (
+    assign_counts,
+    capacities,
+    fit_budget,
+    fit_work,
+    priorities,
+)
 from flux_engine.generator.paths import (
     CHANGE_PATH_SHAPE,
     ENDED_PATH_SHAPE,
@@ -98,6 +104,7 @@ from flux_engine.seam.counts import ChildShape
 from flux_engine.seam.history import (
     END_SHARE_OF_ELIGIBLE,
     VERSION_COUNTS_FIT,
+    VERSION_COUNTS_RANK,
     Histogram,
     HistoryEntry,
     HistoryTracked,
@@ -105,6 +112,7 @@ from flux_engine.seam.history import (
 
 __all__ = [
     "Chain",
+    "FitWork",
     "HistoryBinding",
     "HistoryPick",
     "HistoryPlan",
@@ -116,6 +124,9 @@ __all__ = [
     "ReasonPlan",
     "TrackedSpec",
     "chain_unit_kind",
+    "fit_fallback_note",
+    "fit_fallback_sentence",
+    "fit_work_of",
     "build_chain",
     "chain_builds",
     "chain_columns",
@@ -308,11 +319,18 @@ class HistoryPick:
         if self.ranged is not None:
             # Only a history its validity columns' ranges cut says where (ADR 0024, 2026-11-25).
             document["validityRange"] = list(self.ranged)
-        if self.entry.versions is not None and self.entry.version_counts == VERSION_COUNTS_FIT:
-            # Only a shaped history that gives each entity the count its room fits says so (ADR
-            # 0017, the amendment of 2026-11-28); a plan of the rank coupling keeps its digest.
-            document["versionCounts"] = VERSION_COUNTS_FIT
+        work = self.fit_work
+        if work is not None:
+            # Only a shaped history of the fit says how its counts are dealt (ADR 0017, the
+            # amendment of 2026-11-28): by fit, or by rank when the fit's work passes its budget. A
+            # plan of the rank coupling keeps its digest.
+            document["versionCounts"] = VERSION_COUNTS_RANK if work.over else VERSION_COUNTS_FIT
         return document
+
+    @property
+    def fit_work(self) -> Optional["FitWork"]:
+        """What fitting this history's counts may read, and its budget; ``None`` outside the fit."""
+        return fit_work_of(self.entry, self.kind, self.laid_rows, self.entities, self.window_start)
 
 
 @dataclass(frozen=True)
@@ -583,18 +601,87 @@ def _count_multiset(entities: int, rows: int, versions: Optional[ChildShape]) ->
     return layout.counts
 
 
+@lru_cache(maxsize=1024)
 def largest_count(entities: int, rows: int, versions: Optional[ChildShape]) -> int:
     """``c``: the largest number of versions an entity takes, from declared values alone.
 
     Without a shape every entity counts alike, so it is ``ceil(rows / entities)``. With one it is
     the layout of section 8.1 over ranks that take the slots in order, ties going to the larger
-    slot. ``0`` when there are no entities.
+    slot. ``0`` when there are no entities. Worked out once for the refusals, the fit's work and
+    the layout, since with a shape it reads a count for every entity.
     """
     if entities == 0:
         return 0
     if versions is None:
         return -(-rows // entities)
     return int(_count_multiset(entities, rows, versions).max())
+
+
+@dataclass(frozen=True)
+class FitWork:
+    """What fitting a history's counts to its rooms may read, in lengths, and its budget.
+
+    *lengths* is :func:`~flux_engine.generator.history_fit.fit_work` at the widest room the
+    declared values allow, so it is known before any start or length is drawn, and the pass reads
+    no more lengths than it. *budget* is :func:`~flux_engine.generator.history_fit.fit_budget` of
+    the version rows.
+    """
+
+    lengths: int
+    budget: int
+
+    @property
+    def over(self) -> bool:
+        """Whether the fit would read more than its budget, so the counts are dealt by rank."""
+        return self.lengths > self.budget
+
+
+def fit_work_of(
+    entry: HistoryEntry, kind: LogicalKind, rows: int, entities: int, window: int
+) -> Optional[FitWork]:
+    """The fit's work and budget for a shaped history of the fit, ``None`` for any other.
+
+    *rows* is ``N`` and *entities* ``E`` as the layout reads them, *window* ``timeBounds.start``
+    in milliseconds. Every entity's room is at most ``until`` less the window's start in the
+    chain's unit, its limit being ``until`` or earlier and its first start the window's start or
+    later, and no length is below the length table's shortest.
+    """
+    lengths = _fit_lengths(entry, kind, rows, entities, window)
+    return None if lengths is None else FitWork(lengths, fit_budget(rows))
+
+
+@lru_cache(maxsize=1024)
+def _fit_lengths(
+    entry: HistoryEntry, kind: LogicalKind, rows: int, entities: int, window: int
+) -> Optional[int]:
+    """:func:`fit_work_of`'s lengths, worked out once: ``c`` reads the counts of every entity."""
+    if not entities or entry.versions is None or entry.version_counts != VERSION_COUNTS_FIT:
+        return None
+    span = unit_of(entry.until, kind) - _in_unit(window, kind)
+    return fit_work(
+        entities,
+        largest_count(entities, rows, entry.versions),
+        span,
+        1 if _closes_last(entry) else 0,
+        min(length_table(entry, kind).firsts),
+    )
+
+
+def fit_fallback_sentence(work: Optional[FitWork]) -> Optional[str]:
+    """Why a history's counts are dealt by rank, its fit's work past its budget, or ``None``."""
+    if work is None or not work.over:
+        return None
+    return (
+        f"fitting the version counts to the rooms could read {work.lengths} lengths, past the "
+        f"history's budget of {work.budget}, so its counts are dealt by rank, as a plan without "
+        "the fit deals them"
+    )
+
+
+def fit_fallback_note(expose_id: str, work: Optional[FitWork]) -> Optional[str]:
+    """What ``plan`` says of a history whose fit's work passes its budget, or ``None``."""
+    said = fit_fallback_sentence(work)
+    return None if said is None else f"note: history ({expose_id}): {said}"
 
 
 def parent_bound_notes(
@@ -718,8 +805,7 @@ def check_layout(
     _check_sizes(entry, rows, entities, parent_rows)
     if not entities:
         return 0
-    counts = _count_multiset(entities, rows, entry.versions)
-    c = int(counts.max())
+    c = largest_count(entities, rows, entry.versions)
     _first_start_interval(entry, kind, window, c)
     return c
 
@@ -1501,7 +1587,8 @@ def _chain(
             span = (first, last, until, c)
             held = (*_bound_rows(entities, bounds[0]), bounds[1])
             starts, cut = _bounded_chain(root, sim_id, expose_id, (entry, kind), span, held)
-    if entities and entry.versions is not None and entry.version_counts == VERSION_COUNTS_FIT:
+    work = fit_work_of(entry, kind, rows, entities, window)
+    if work is not None and not work.over:
         versions = _fitted_layout(
             root, sim_id, expose_id, (entry, kind, rows, c), starts, cut, until
         )
@@ -1669,7 +1756,8 @@ def _fitted_layout(
     *declared* is the entry, the chain's kind, ``N`` and ``c``. The counts as a multiset are the
     counted layout's, which the declared values alone settle; :mod:`~flux_engine.generator.history_fit`
     says who takes which, from each entity's capacity, the versions its own drawn lengths fit
-    before its limit, and a permutation under ``K_fit``.
+    before its limit, and a permutation under ``K_fit``. :func:`_chain` takes it only when the
+    fit's work is within its budget (:func:`fit_work_of`).
     """
     entry, kind, rows, largest = declared
     assert entry.versions is not None
@@ -1682,12 +1770,14 @@ def _fitted_layout(
         minimum=1,
     ).counts
     rooms = (until if cut is None else cut.limits) - starts
+    lengths = length_table(entry, kind)
     capacity = capacities(
         _change_key(root, sim_id, expose_id),
-        length_table(entry, kind),
+        lengths,
         rooms,
         1 if _closes_last(entry) else 0,
         largest,
+        min(lengths.firsts),
     )
     counts = assign_counts(
         multiset, capacity, priorities(fit_key(root, sim_id, expose_id), entities)

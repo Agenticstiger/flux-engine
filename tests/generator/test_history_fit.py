@@ -183,7 +183,8 @@ class _Table:
         return (draws.astype(np.int64) % 5) + 1
 
 
-def _lengths(key: Any, entities: int, steps: int) -> Any:
+def _lengths(key: Any, entities: int, steps: int, table: Any = None) -> Any:
+    """The lengths of versions ``0 .. steps - 1`` of each entity, a row each, from *table* (``_Table``)."""
     zero = np.zeros(entities * steps, dtype=np.uint64)
     words = kernel2.philox_arrays(
         np.repeat(np.arange(entities, dtype=np.uint64), steps),
@@ -192,7 +193,7 @@ def _lengths(key: Any, entities: int, steps: int) -> Any:
         zero,
         key,
     )[0]
-    return _Table().values(words >> np.uint64(11)).reshape(entities, steps)
+    return (table or _Table()).values(words >> np.uint64(11)).reshape(entities, steps)
 
 
 @pytest.fixture(name="key")
