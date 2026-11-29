@@ -769,6 +769,9 @@ class StoredGenerator:
     editable: bool
     reproducibility: str
     environment_digest: str
+    #: The sandbox the plugin ran under, ``none`` for the engine's own process, ``None`` when the
+    #: plan does not say (a plan made before the worker existed).
+    sandbox: Optional[str] = None
 
 
 #: What each recorded reproducibility means for a stored plugin run, in a replay's terms.
@@ -780,6 +783,21 @@ _REPRODUCIBILITY_MEANS = {
     "none": "no promise that another generation gives the same values, so a replay reports the "
     "stored bytes as the run of record",
 }
+
+
+#: What the plan records of how each plugin ran, in ``EVIDENCE.md``'s words.
+_SANDBOX_MEANS = {
+    "seatbelt": "It ran in a worker process under macOS's Seatbelt sandbox: no network, no write, "
+    "and no file beyond the interpreter, its installed packages and the plugin's own.",
+    "bubblewrap": "It ran in a worker process under bubblewrap, in namespaces of its own, with the "
+    "worker's seccomp filter: no network, no write, and no file beyond the interpreter, its "
+    "installed packages and the plugin's own.",
+    "landlock": "It ran in a worker process confined by Landlock and seccomp: no network, no "
+    "write, and no file beyond the interpreter, its installed packages and the plugin's own.",
+    "none": "It ran in the engine's own process, without a sandbox and with the rights of the "
+    "person who ran it, because the command said `--generator-sandbox none`.",
+}
+_SANDBOX_UNKNOWN = "The plan does not record whether it ran in a sandbox."
 
 
 def render_reproducibility_section(
@@ -817,6 +835,9 @@ def render_reproducibility_section(
                 "can change without a new version, and the engine records its run as `none` "
                 "whatever the bundle declares."
             )
+        line += " " + _SANDBOX_MEANS.get(
+            item.sandbox if item.sandbox is not None else "", _SANDBOX_UNKNOWN
+        )
         lines.append(line)
     blocks.append("\n".join(lines))
     environments = sorted({item.environment_digest for item in stored if item.environment_digest})

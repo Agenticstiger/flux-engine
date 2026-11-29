@@ -1,0 +1,80 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""A generator plugin runs in a worker of its own, under the platform's deny-default sandbox.
+
+``--generator-sandbox`` says how a plugin runs, and the person running ``fluxsim`` decides it:
+
+* ``auto``, the default: in a worker process the engine starts under macOS's Seatbelt, or on Linux under
+  bubblewrap when a probe run of it works, else under the worker's own Landlock and seccomp
+  confinement. The worker may read the interpreter, its installation directories, the engine's package
+  and the plugin's own directory, may write nothing but ``/dev/null``, and has no network, no other
+  process and no environment beyond ``PATH``, ``LC_ALL`` and ``TZ``. Where none of them can be applied
+  (Windows, or a machine where every probe fails) the command is refused before any plugin code runs.
+* ``none``: in the engine's own process, with the rights of the person running it, as before. The plan
+  records it, and so does ``EVIDENCE.md``.
+
+There is no environment variable and no bundle key for it: like ``--allow-generator`` it is the word of
+the person on their own command line. The choice travels with the allowed names, as
+:class:`AllowedGenerators`, so every stage hands it on unchanged; a plain sequence of names means
+``auto``.
+
+The worker (:mod:`._worker`), its protocol (:mod:`._wire`, :mod:`._limits`) and the Linux confinement
+(:mod:`._linux`) import the standard library only. This module imports nothing heavier, so the worker
+loads it first; :mod:`._host`, which starts and talks to the worker, loads only when a plugin runs.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Iterable, Optional, Tuple
+
+__all__ = [
+    "AUTO",
+    "MODES",
+    "NONE",
+    "AllowedGenerators",
+    "mode_of",
+]
+
+#: Run the plugin in a sandboxed worker, refusing where none can be applied.
+AUTO = "auto"
+#: Run the plugin in the engine's own process, unconfined.
+NONE = "none"
+#: What ``--generator-sandbox`` takes.
+MODES: Tuple[str, ...] = (AUTO, NONE)
+
+#: What a sequence of allowed names that says nothing more means. A test that reads a plugin's
+#: state in this process replaces it; nothing else does.
+DEFAULT_MODE = AUTO
+
+
+class AllowedGenerators(Tuple[str, ...]):
+    """The plugins a command allows (``--allow-generator``) and how they run (``--generator-sandbox``).
+
+    A tuple of entry-point names, so every stage that takes a sequence of names takes it, with the
+    sandbox mode beside them. ``sandbox`` ``None`` means the default (:data:`DEFAULT_MODE`).
+    """
+
+    sandbox: Optional[str]
+
+    def __new__(
+        cls, names: Iterable[str] = (), sandbox: Optional[str] = None
+    ) -> "AllowedGenerators":
+        if sandbox is not None and sandbox not in MODES:
+            raise ValueError(f"the generator sandbox is one of {', '.join(MODES)}, not {sandbox!r}")
+        made = super().__new__(cls, tuple(names))
+        made.sandbox = sandbox
+        return made
+
+    def __reduce__(self) -> Any:
+        return (AllowedGenerators, (tuple(self), self.sandbox))
+
+    def __repr__(self) -> str:
+        return f"AllowedGenerators({tuple(self)!r}, sandbox={self.sandbox!r})"
+
+
+def mode_of(allowed: Iterable[str]) -> str:
+    """``auto`` or ``none``: what *allowed* says, or the default when it says nothing."""
+    mode = getattr(allowed, "sandbox", None)
+    return mode if mode in MODES else DEFAULT_MODE
