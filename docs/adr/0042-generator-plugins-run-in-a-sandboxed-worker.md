@@ -12,6 +12,9 @@ record's first "What would change this decision": a plugin's request and its ret
 the checks of its section 5 stay. The privacy account a plugin states is [ADR 0041](./0041-one-privacy-ledger-per-set-of-records.md)'s;
 the model bytes a plugin is handed are read as [ADR 0040](./0040-an-artefact-store-read-by-size-then-digest.md) reads a blob.
 
+**Amended 2026-11-29:** section 3 now says what section 5 decides: the limits change no row byte and are
+recorded and digested with the mechanism in the plan's `generators` member, beside `environmentDigest`.
+
 ## Context
 
 **What a plugin can do today.** ADR 0032 decides which code loads (one pinned entry point in an installed
@@ -117,7 +120,8 @@ is the person's: it is read only from the command line, never from a bundle, a p
 - **Use**, at most, the limits the engine sets: wall-clock time, CPU time, memory, and a file size equal to the error
   file's cap, with core dumps off. Linux enforces memory through `RLIMIT_AS`; on macOS, where it is not enforced, the engine reads the worker's
   footprint and ends the worker past the limit. A worker that passes a limit is ended and the run is refused. The
-  limits change no byte, so they are recorded outside every digest.
+  limits change no row byte; they are recorded with the mechanism and digested in the plan's `generators` member,
+  as section 5 states.
 
 The macOS profile is adapted from the Codex base policy named above. The adapted file carries SPDX headers with
 OpenAI's copyright and the engine's, a comment that names the source path and commit and lists every change
