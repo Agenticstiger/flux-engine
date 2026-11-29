@@ -64,7 +64,9 @@ def _lines(result: pipeline.PipelineResult, expose_id: str = EXPOSE) -> bytes:
 
 
 def _run(bundle: Path, **options: Any) -> pipeline.PipelineResult:
-    return pipeline.execute(bundle, allow_generators=["learned"], **options)
+    return pipeline.execute(
+        bundle, allow_generators=["learned"], generator_path=bundle.parent / "site", **options
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -77,7 +79,21 @@ def test_plan_apply_and_verify_a_plugin_expose(
 ) -> None:
     bundle = str(plugin_bundle(tmp_path, options={"temperature": "1"}))
     state = ["--state-dir", str(tmp_path / "state")]
-    assert main(["--json", "plan", bundle, *state, "--allow-generator", "learned"]) == 0
+    assert (
+        main(
+            [
+                "--json",
+                "plan",
+                bundle,
+                *state,
+                "--allow-generator",
+                "learned",
+                "--generator-path",
+                str(installed),
+            ]
+        )
+        == 0
+    )
     artifacts = json.loads(capsys.readouterr().out)["artifacts"]
     run_id = artifacts["run_id"]
     assert main(["apply", bundle, *state, "--run-id", run_id]) == 0
@@ -174,7 +190,12 @@ def test_a_value_the_column_does_not_accept_is_refused_naming_plugin_column_and_
     installed: Path, tmp_path: Path, mode: str, column: str, needle: str
 ) -> None:
     bundle = plugin_bundle(tmp_path, options={"misbehave": mode, "at": "3"})
-    outcome = plan(bundle, state_dir=tmp_path / "state", allow_generators=("learned",))
+    outcome = plan(
+        bundle,
+        state_dir=tmp_path / "state",
+        allow_generators=("learned",),
+        generator_path=installed,
+    )
     assert (outcome.exit_code, outcome.error_code) == (1, "FLX-3121")
     assert f"{LABEL} for 'payment_recovery_moment': column '{column}', {needle}" in outcome.stderr
     assert not list((tmp_path / "state").glob("runs/*"))
@@ -191,14 +212,24 @@ def test_a_list_of_the_wrong_length_is_refused(
     installed: Path, tmp_path: Path, mode: str, needle: str
 ) -> None:
     bundle = plugin_bundle(tmp_path, options={"misbehave": mode})
-    outcome = plan(bundle, state_dir=tmp_path / "state", allow_generators=("learned",))
+    outcome = plan(
+        bundle,
+        state_dir=tmp_path / "state",
+        allow_generators=("learned",),
+        generator_path=installed,
+    )
     assert (outcome.exit_code, outcome.error_code) == (1, "FLX-3121")
     assert needle in outcome.stderr and LABEL in outcome.stderr
 
 
 def test_a_refusal_never_quotes_a_value(installed: Path, tmp_path: Path) -> None:
     bundle = plugin_bundle(tmp_path, options={"misbehave": "levels", "at": "3"})
-    outcome = plan(bundle, state_dir=tmp_path / "state", allow_generators=("learned",))
+    outcome = plan(
+        bundle,
+        state_dir=tmp_path / "state",
+        allow_generators=("learned",),
+        generator_path=installed,
+    )
     assert outcome.error_code == "FLX-3121" and "ZZ" not in outcome.stderr
 
 
@@ -335,7 +366,15 @@ def test_a_check_the_plugin_s_values_satisfy_is_enforced_and_plans(
 ) -> None:
     bundle = plugin_bundle(tmp_path)
     add_invariants(bundle, '        - id: positive\n          check: "amount >= 1"\n')
-    assert plan(bundle, state_dir=tmp_path / "state", allow_generators=("learned",)).exit_code == 0
+    assert (
+        plan(
+            bundle,
+            state_dir=tmp_path / "state",
+            allow_generators=("learned",),
+            generator_path=installed,
+        ).exit_code
+        == 0
+    )
 
 
 def test_a_check_a_row_fails_is_refused_naming_plugin_rule_columns_and_row(
@@ -343,7 +382,12 @@ def test_a_check_a_row_fails_is_refused_naming_plugin_rule_columns_and_row(
 ) -> None:
     bundle = plugin_bundle(tmp_path)
     add_invariants(bundle, '        - id: large\n          check: "amount > 9000"\n')
-    outcome = plan(bundle, state_dir=tmp_path / "state", allow_generators=("learned",))
+    outcome = plan(
+        bundle,
+        state_dir=tmp_path / "state",
+        allow_generators=("learned",),
+        generator_path=installed,
+    )
     assert (outcome.exit_code, outcome.error_code) == (1, "FLX-3121")
     assert re.search(
         r"learned \(fxgen-plugin 1\.0\) for 'payment_recovery_moment': row \d+ does not satisfy "
@@ -360,7 +404,15 @@ def test_a_check_with_when_covers_only_the_rows_its_condition_selects(
         bundle,
         '        - id: only_ie\n          when: "market = \'ZZ\'"\n          check: "amount > 99999"\n',
     )
-    assert plan(bundle, state_dir=tmp_path / "state", allow_generators=("learned",)).exit_code == 0
+    assert (
+        plan(
+            bundle,
+            state_dir=tmp_path / "state",
+            allow_generators=("learned",),
+            generator_path=installed,
+        ).exit_code
+        == 0
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -428,11 +480,25 @@ def test_apply_shard_of_a_stored_run_is_refused_and_generates_nothing(
 ) -> None:
     bundle = str(plugin_bundle(tmp_path))
     state = ["--state-dir", str(tmp_path / "state")]
-    assert main(["--json", "plan", bundle, *state, "--allow-generator", "learned"]) == 0
+    assert (
+        main(
+            [
+                "--json",
+                "plan",
+                bundle,
+                *state,
+                "--allow-generator",
+                "learned",
+                "--generator-path",
+                str(installed),
+            ]
+        )
+        == 0
+    )
     run_id = json.loads(capsys.readouterr().out)["artifacts"]["run_id"]
     sys.modules[f"{PACKAGE}.plugin"].CALLS.clear()
     layout = RunLayout.for_state_dir(tmp_path / "state", run_id)
-    for flags in ([], ["--allow-generator", "learned"]):
+    for flags in ([], ["--allow-generator", "learned", "--generator-path", str(installed)]):
         for index in (1, 2, 3):
             command = ["apply", bundle, *state, "--run-id", run_id, "--shard", f"{index}/3"]
             assert main([*command, *flags]) == 1
@@ -451,11 +517,9 @@ def test_a_range_of_a_bytes_plugin_is_the_same_however_it_is_split(
     result = _run(plugin_bundle(tmp_path))
     outcome = result.emit(EXPOSE)
     assert outcome.plan is not None and outcome.plan.plugin is not None
-    sys.path.insert(0, str(installed))
-    try:
-        loaded = registry.load(registry.resolve("learned", "fxgen-plugin", "1.0"))
-    finally:
-        sys.path.remove(str(installed))
+    loaded = registry.load(
+        registry.resolve("learned", "fxgen-plugin", "1.0", generator_path=installed)
+    )
     plugin = loaded({})
     request = request_of(outcome.plan.plugin, EXPOSE, n=64, seed=bytes(range(32)), options={})
 

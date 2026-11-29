@@ -1,8 +1,8 @@
 usage: fluxsim plan [-h] [--simulation-id SIMULATION_ID] [--zone ZONE]
                     [--kernel VERSION] [--no-stage] [--max-rows N]
-                    [--allow-generator NAME] [--scale F] [--timings]
-                    [--jobs N] [--strict-coverage] [--profile PATH]
-                    [--state-dir STATE_DIR] [-j]
+                    [--allow-generator NAME] [--generator-path DIR]
+                    [--scale F] [--timings] [--jobs N] [--strict-coverage]
+                    [--profile PATH] [--state-dir STATE_DIR] [-j]
                     bundle
 
 Execute the whole pipeline once, in memory, and write down what it saw:
@@ -67,6 +67,13 @@ options:
                         trusted code that runs with your rights, so name only
                         plugins you have reviewed; no environment variable and
                         no bundle key allows one
+  --generator-path DIR  the plugin directory that holds generator plugins,
+                        filled with 'pip install --only-binary :all: --target
+                        DIR <plugin>'; a plugin is found only there, never in
+                        this environment, and DIR is never a site directory,
+                        so no .pth file in it runs; read from this flag alone,
+                        never from a bundle, a profile or an environment
+                        variable
   --scale F             multiply every emit's rows, the records bounds of its
                         fidelity block and the span of every integer or
                         decimal key column that declares a range, by F (above

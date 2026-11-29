@@ -2101,6 +2101,7 @@ def execute(
     profile: Union[str, Path, None] = None,
     references: Optional[Mapping[str, Any]] = None,
     allow_generators: Sequence[str] = (),
+    generator_path: Optional[Path] = None,
     state_dir: Union[str, Path, None] = None,
     require_staged: bool = False,
     stored_probe: Optional[Callable[[PipelineResult], bool]] = None,
@@ -2165,7 +2166,9 @@ def execute(
     *allow_generators* names the generator plugins the person allows to load (``--allow-generator``,
     ADR 0032 section 3): a plugin the bundle declares and this does not name is refused
     (``FLX-3119``) before anything is looked up or imported. *state_dir* is the run-state
-    directory, which no plugin's code may lie under; it is read for nothing else.
+    directory, which no plugin's code may lie under; it is read for nothing else. *generator_path* is
+    the plugin directory the person named with ``--generator-path``, the only place a plugin is
+    looked for (``None`` when none was named).
 
     *require_staged* is a plan made with ``--no-stage`` (ADR 0032 section 6): a plugin's run is
     stored and never generated again, so a Simulation that declares a plugin is refused
@@ -2261,6 +2264,7 @@ def execute(
                 "profile": profile,
                 "references": references,
                 "allow_generators": allow_generators,
+                "generator_path": generator_path,
                 "state_dir": state_dir,
                 "require_staged": require_staged,
                 "responses": responses,
@@ -2313,6 +2317,7 @@ def execute(
         loaded_generators = load_declared(
             declared_plugins,
             allow_generators,
+            generator_path=generator_path,
             forbidden_roots=forbidden_roots(directory, Path(state_dir) if state_dir else None),
         )
         plugins = plugin_exposes(resolved_emits, declared_plugins)

@@ -108,6 +108,7 @@ async def plan(
     scale: Any = None,
     timings: bool = False,
     allow_generators: Sequence[str] = (),
+    generator_path: Optional[Path] = None,
     max_rows: Optional[int] = None,
     timeout: Optional[float] = None,
 ) -> StageResult:
@@ -132,6 +133,7 @@ async def plan(
         scale=scale,
         timings=timings,
         allow_generators=allow_generators,
+        generator_path=generator_path,
         max_rows=max_rows,
     )
 
@@ -154,6 +156,7 @@ async def apply(
     sink: Optional[str] = None,
     sink_options: Optional[Mapping[str, str]] = None,
     allow_generators: Sequence[str] = (),
+    generator_path: Optional[Path] = None,
     max_rows: Optional[int] = None,
     timeout: Optional[float] = None,
 ) -> StageResult:
@@ -181,6 +184,7 @@ async def apply(
         sink=sink,
         sink_options=sink_options,
         allow_generators=allow_generators,
+        generator_path=generator_path,
         max_rows=max_rows,
     )
 
@@ -209,6 +213,7 @@ async def run(
     scale: Any = None,
     timings: bool = False,
     allow_generators: Sequence[str] = (),
+    generator_path: Optional[Path] = None,
     most_rows: Optional[int] = None,
     max_rows: Optional[int] = None,
     timeout: Optional[float] = None,
@@ -245,6 +250,7 @@ async def run(
         scale=scale,
         timings=timings,
         allow_generators=allow_generators,
+        generator_path=generator_path,
         most_rows=most_rows,
         max_rows=max_rows,
     )
@@ -348,6 +354,7 @@ async def replay(
     zone: Optional[str] = None,
     jobs: int = 1,
     allow_generators: Sequence[str] = (),
+    generator_path: Optional[Path] = None,
     timeout: Optional[float] = None,
 ) -> StageResult:
     """``fluxsim replay --assert-digest``, off the event loop.
@@ -366,4 +373,5 @@ async def replay(
         zone=zone,
         jobs=jobs,
         allow_generators=allow_generators,
+        generator_path=generator_path,
     )

@@ -112,11 +112,13 @@ def make_distribution(
     dist: str = "fxgen-plugin",
     version: str = "1.0",
     entry: str = "learned",
-    value: str = f"{PACKAGE}.plugin:factory",
+    value: Optional[str] = None,
+    package: str = PACKAGE,
     package_dir: Optional[Path] = None,
     record: bool = True,
     record_skips: Sequence[str] = (),
     editable: bool = False,
+    extra_record: Sequence[str] = (),
     metadata_dir: Optional[Path] = None,
     source_url: Optional[str] = None,
     plugin_source: Optional[str] = None,
@@ -127,13 +129,16 @@ def make_distribution(
     tree), and *metadata_dir* puts the ``.dist-info`` directory elsewhere. An editable install
     records the directory above the package as its source, in ``direct_url.json``, unless
     *source_url* says another.
+    *extra_record* adds paths to the ``RECORD`` (nothing is written for them).
     *plugin_source* replaces the module the entry point names, for a test that runs a
     plugin (:data:`GENERATING_PLUGIN`).
     """
-    package = package_dir if package_dir is not None else site / PACKAGE
-    package.mkdir(parents=True, exist_ok=True)
-    (package / "__init__.py").write_text("", encoding="utf-8")
-    (package / "plugin.py").write_text(
+    value = value if value is not None else f"{package}.plugin:factory"
+    package_dir = package_dir if package_dir is not None else site / package
+    package_path = package_dir
+    package_path.mkdir(parents=True, exist_ok=True)
+    (package_path / "__init__.py").write_text("", encoding="utf-8")
+    (package_path / "plugin.py").write_text(
         (
             plugin_source
             if plugin_source is not None
@@ -152,7 +157,7 @@ def make_distribution(
         (info / "direct_url.json").write_text(
             json.dumps(
                 {
-                    "url": source_url if source_url is not None else package.parent.as_uri(),
+                    "url": source_url if source_url is not None else package_path.parent.as_uri(),
                     "dir_info": {"editable": True},
                 }
             ),
@@ -160,14 +165,14 @@ def make_distribution(
         )
     if record:
         listed = [
-            f"{PACKAGE}/__init__.py",
-            f"{PACKAGE}/plugin.py",
+            f"{package}/__init__.py",
+            f"{package}/plugin.py",
             f"{info.name}/METADATA",
             f"{info.name}/entry_points.txt",
         ]
-        lines = [f"{path},," for path in listed if path not in record_skips]
+        lines = [f"{path},," for path in [*listed, *extra_record] if path not in record_skips]
         (info / "RECORD").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return package
+    return package_path
 
 
 def _forget_package() -> None:
@@ -183,22 +188,20 @@ def _clean_modules() -> Iterator[None]:
     _forget_package()
 
 
+@pytest.fixture(autouse=True)
+def _restore_sys_path() -> Iterator[None]:
+    """A plugin load appends its plugin directory to ``sys.path``; no test leaks that to another."""
+    saved = list(sys.path)
+    yield
+    sys.path[:] = saved
+    importlib.invalidate_caches()
+
+
 @pytest.fixture
-def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A fake site directory on ``sys.path`` that counts as the installation directory."""
+def site(tmp_path: Path) -> Path:
+    """An empty plugin directory: never on ``sys.path`` until a plugin in it loads."""
     directory = tmp_path / "site"
     directory.mkdir()
-    monkeypatch.syspath_prepend(str(directory))
-    monkeypatch.setattr(registry, "installation_directories", lambda: (directory.resolve(),))
-    return directory
-
-
-@pytest.fixture
-def elsewhere(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Another directory on ``sys.path`` that is not an installation directory."""
-    directory = tmp_path / "elsewhere"
-    directory.mkdir()
-    monkeypatch.syspath_prepend(str(directory))
     return directory
 
 

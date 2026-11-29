@@ -28,7 +28,16 @@ def _refusal(site: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], sou
     make_distribution(site, plugin_source=source)
     bundle = str(plugin_bundle(tmp_path))
     code = main(
-        ["plan", bundle, "--state-dir", str(tmp_path / "state"), "--allow-generator", "learned"]
+        [
+            "plan",
+            bundle,
+            "--state-dir",
+            str(tmp_path / "state"),
+            "--allow-generator",
+            "learned",
+            "--generator-path",
+            str(site),
+        ]
     )
     err = capsys.readouterr().err
     assert code == 1, err
@@ -73,7 +82,16 @@ def test_a_missing_module_of_the_plugin_is_named_as_its_own(
     make_distribution(site, value=f"{PACKAGE}.absent:factory")
     bundle = str(plugin_bundle(tmp_path))
     code = main(
-        ["plan", bundle, "--state-dir", str(tmp_path / "state"), "--allow-generator", "learned"]
+        [
+            "plan",
+            bundle,
+            "--state-dir",
+            str(tmp_path / "state"),
+            "--allow-generator",
+            "learned",
+            "--generator-path",
+            str(tmp_path / "site"),
+        ]
     )
     err = capsys.readouterr().err
     assert code == 1 and "FLX-3124" in err, err

@@ -30,7 +30,8 @@ from __future__ import annotations
 import platform
 import sys
 from importlib import metadata
-from typing import Any, Dict, List
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
 from flux_engine.core.digest import digest_of_document
 from flux_engine.generators.registry import normalize_distribution
@@ -38,10 +39,17 @@ from flux_engine.generators.registry import normalize_distribution
 __all__ = ["environment_digest", "environment_document"]
 
 
-def _distributions() -> List[List[str]]:
-    """Every installed distribution as ``[normalized name, version]``, sorted, each pair once."""
+def _distributions(generator_path: Optional[Path] = None) -> List[List[str]]:
+    """Every installed distribution as ``[normalized name, version]``, sorted, each pair once.
+
+    The distributions of the plugin directory count whether or not it is on ``sys.path`` yet, so
+    the digest does not depend on whether a plugin has loaded.
+    """
     found = set()
-    for item in metadata.distributions():
+    items = list(metadata.distributions())
+    if generator_path is not None and Path(generator_path).is_dir():
+        items.extend(metadata.distributions(path=[str(Path(generator_path).resolve())]))
+    for item in items:
         name = item.metadata["Name"]
         if not name:
             continue  # metadata with no name cannot be told apart from another
@@ -49,7 +57,7 @@ def _distributions() -> List[List[str]]:
     return [[name, version] for name, version in sorted(found)]
 
 
-def environment_document() -> Dict[str, Any]:
+def environment_document(generator_path: Optional[Path] = None) -> Dict[str, Any]:
     """The interpreter, the platform and every installed distribution, as a plain document."""
     return {
         "interpreter": {
@@ -57,13 +65,15 @@ def environment_document() -> Dict[str, Any]:
             "version": platform.python_version(),
         },
         "platform": {"system": platform.system(), "machine": platform.machine()},
-        "distributions": _distributions(),
+        "distributions": _distributions(generator_path),
     }
 
 
-def environment_digest() -> str:
+def environment_digest(generator_path: Optional[Path] = None) -> str:
     """The ``jcs-document`` digest of :func:`environment_document`, as ``sha256:`` and 64 hex digits.
 
     The one function ``plan`` records it with and ``replay`` measures it with.
     """
-    return digest_of_document(environment_document(), subject="generatorEnvironment").value
+    return digest_of_document(
+        environment_document(generator_path), subject="generatorEnvironment"
+    ).value

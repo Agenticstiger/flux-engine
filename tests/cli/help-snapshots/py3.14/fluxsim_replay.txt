@@ -1,7 +1,7 @@
 usage: fluxsim replay [-h] --run-id RUN_ID --assert-digest sha256:HEX
                       [--simulation-id SIMULATION_ID] [--zone ZONE]
-                      [--allow-generator NAME] [--jobs N]
-                      [--state-dir STATE_DIR] [-j]
+                      [--allow-generator NAME] [--generator-path DIR]
+                      [--jobs N] [--state-dir STATE_DIR] [-j]
                       bundle
 
 Re-execute a recorded plan and refuse unless the run digest it produces is the
@@ -36,6 +36,13 @@ options:
                         plugin is trusted code that runs with your rights, so
                         name only plugins you have reviewed; no environment
                         variable and no bundle key allows one
+  --generator-path DIR  the plugin directory that holds generator plugins,
+                        filled with 'pip install --only-binary :all: --target
+                        DIR <plugin>'; a plugin is found only there, never in
+                        this environment, and DIR is never a site directory,
+                        so no .pth file in it runs; read from this flag alone,
+                        never from a bundle, a profile or an environment
+                        variable
   --jobs N              the most processes that may generate the rows of an
                         emit declared by statistics: a number (never more than
                         one per CPU) or auto for one per CPU; the run summary

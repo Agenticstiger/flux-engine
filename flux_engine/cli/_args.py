@@ -11,6 +11,7 @@ import os
 import re
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
+from pathlib import Path
 from typing import Any, Dict, Optional, Sequence
 
 from flux_engine.core.target_label import target_label
@@ -483,6 +484,23 @@ def _add_allow_generator(parser: argparse.ArgumentParser, *, when: str) -> None:
             "it the command is refused, FLX-3119, before anything is imported); a plugin is "
             "trusted code that runs with your rights, so name only plugins you have reviewed; "
             "no environment variable and no bundle key allows one"
+        ),
+    )
+
+
+def _add_generator_path(parser: argparse.ArgumentParser) -> None:
+    """``--generator-path DIR``, the one place a generator plugin is looked for."""
+    parser.add_argument(
+        "--generator-path",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help=(
+            "the plugin directory that holds generator plugins, filled with "
+            "'pip install --only-binary :all: --target DIR <plugin>'; a plugin is found only "
+            "there, never in this environment, and DIR is never a site directory, so no .pth "
+            "file in it runs; read from this flag alone, never from a bundle, a profile or an "
+            "environment variable"
         ),
     )
 

@@ -9,8 +9,8 @@ code it guards runs:
 
 1. :func:`require_allowed`: a plugin the bundle names and the person did not name with
    ``--allow-generator`` is refused (``FLX-3119``). Nothing was looked up.
-2. :func:`load_declared` resolves every declared plugin to one installed entry point whose code
-   lies in an installation directory and outside the bundle directory, the state directory and the
+2. :func:`load_declared` resolves every declared plugin to one entry point of the plugin directory
+   (``--generator-path``) whose code lies in it and outside the bundle directory, the state directory and the
    current directory (``FLX-3114`` to ``FLX-3117``), before it imports any of them.
 3. It then loads each entry point (``FLX-3118`` when the code that loaded is not the code that was
    checked) and calls ``factory(options)``.
@@ -18,8 +18,8 @@ code it guards runs:
    any part that differs from the declaration: the grade, the privacy account (its unit, its loss
    and its accounting), the model digest and the reproducibility.
 
-The editable flag :func:`~flux_engine.generators.registry.resolve` found travels on the loaded
-plugin, so the stage that records the run can say the plugin's code lies in a source tree.
+A plugin directory holds wheels only, so a loaded plugin is never an editable install; the flag
+is still carried, because a plan records it.
 """
 
 from __future__ import annotations
@@ -53,8 +53,7 @@ _SHOWN = 60
 class LoadedGenerator:
     """A declared plugin that was allowed, resolved and loaded: the object ``factory`` returned.
 
-    ``editable`` is what :func:`~flux_engine.generators.registry.resolve` found: the plugin's code
-    lies in a source tree, so the run it generates is recorded as not reproducible.
+    ``editable`` is always false: a plugin directory holds wheels only.
     """
 
     declaration: GeneratorDeclaration
@@ -97,6 +96,7 @@ def load_declared(
     declarations: Sequence[GeneratorDeclaration],
     allowed: Sequence[str],
     *,
+    generator_path: Optional[Path] = None,
     forbidden_roots: Sequence[Path],
 ) -> Dict[str, LoadedGenerator]:
     """Every declared plugin, loaded, by the ``exposeId`` it generates; ``{}`` when none is declared.
@@ -110,7 +110,11 @@ def load_declared(
     require_allowed(declarations, allowed)
     resolved: List[ResolvedGenerator] = [
         registry.resolve(
-            item.plugin, item.distribution, item.version, forbidden_roots=forbidden_roots
+            item.plugin,
+            item.distribution,
+            item.version,
+            generator_path=generator_path,
+            forbidden_roots=forbidden_roots,
         )
         for item in declarations
     ]

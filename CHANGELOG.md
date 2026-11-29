@@ -33,6 +33,16 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - `init` said "a rule of the contract sets" a column that a noisy clique draws, in the ledger note of a grouped
   statistic it leaves unused because of it. The note now says that a clique draws the column.
 
+### Security
+
+- A generator plugin is installed, wheels only, into a plugin directory named with the new `--generator-path DIR`
+  flag (`pip install --only-binary :all: --target DIR <plugin>`). The directory is read as metadata and never run as
+  a site directory, so no `.pth` file in it runs. A distribution whose `RECORD` lists a `.pth` file, a
+  `sitecustomize` or `usercustomize` module or an unsafe path, an editable install, and a plugin installed in the
+  engine's own environment are refused (`FLX-3117`). While a plugin loads in the engine's process, a distribution in
+  the directory that provides a top-level name the engine's environment can import, or that is a dependency of the
+  engine, is refused as well, so the directory cannot replace a module the engine uses.
+
 ## 0.14.0 - 2026-11-29
 
 Version counts fitted to each entity's room, changes that move no tracked column, and fixes to the bundles

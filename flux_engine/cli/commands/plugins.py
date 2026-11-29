@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 from typing import TYPE_CHECKING, Dict, List, Sequence, Tuple
 
-from flux_engine.cli._args import _add_json_flag
+from flux_engine.cli._args import _add_generator_path, _add_json_flag
 from flux_engine.cli._output import _print_result
 from flux_engine.cli._parser import Example
 from flux_engine.seam.coverage import printable
@@ -34,13 +34,15 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         description=(
             "List the vertical packs, the output sinks and the generator plugins available "
             "in this environment, with the extra each sink needs and whether it is "
-            "installed, and for each generator plugin its distribution and whether it is "
-            "an editable install or lies outside an installation directory. Nothing is "
+            "installed, and for each generator plugin its distribution and, when it is "
+            "refused, why. Generator plugins are read from the directory --generator-path "
+            "names; one found in this environment is listed as refused. Nothing is "
             "imported to find them. A generator plugin is your own code: it runs with your "
             "rights, and FLUX does not sandbox its network or file access, so allow only "
             "plugins you trust (docs/explanation/offline.md)."
         ),
     )
+    _add_generator_path(plugins_p)
     _add_json_flag(plugins_p)
 
     plugins_p.set_defaults(stage_name="plugins")
@@ -61,13 +63,8 @@ def _sink_lines(sinks: Sequence["SinkInfo"]) -> List[str]:
 
 
 def _generator_markers(generator: "GeneratorInfo") -> str:
-    """``  (editable, outside an installation directory)`` for the markers that apply, else empty."""
-    markers = []
-    if generator.editable:
-        markers.append("editable")
-    if generator.outside:
-        markers.append("outside an installation directory")
-    return f"  ({', '.join(markers)})" if markers else ""
+    """``  (refused: why)`` for a plugin that cannot be used, else empty."""
+    return f"  (refused: {printable(generator.refusal)})" if generator.refusal else ""
 
 
 def _generator_lines(generators: Sequence["GeneratorInfo"]) -> List[str]:
@@ -77,7 +74,7 @@ def _generator_lines(generators: Sequence["GeneratorInfo"]) -> List[str]:
     terminal must not be handed raw.
     """
     if not generators:
-        return ["  none installed"]
+        return ["  none found"]
     width = max(len(printable(generator.name)) for generator in generators)
     return [
         f"  {printable(generator.name).ljust(width)}  {printable(generator.source)}  "
@@ -94,12 +91,14 @@ def _cmd_plugins(args: argparse.Namespace) -> int:
 
     names = list(pack_names())
     sinks = available()
-    generators = available_generators()
+    generators = available_generators(args.generator_path)
     lines = ["vertical packs:"]
     lines.extend(f"  {name}" for name in names)
     lines.append("sinks (fluxsim run --sink NAME:TARGET):")
     lines.extend(_sink_lines(sinks))
-    lines.append("generators (entry points of flux_engine.generators, none imported):")
+    lines.append(
+        "generators (entry points of flux_engine.generators in the plugin directory, none imported):"
+    )
     lines.extend(_generator_lines(generators))
     return _print_result(
         StageResult(

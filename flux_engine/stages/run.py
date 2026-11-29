@@ -183,6 +183,7 @@ def run(
     scale: Any = None,
     timings: bool = False,
     allow_generators: Sequence[str] = (),
+    generator_path: Optional[Path] = None,
     most_rows: Optional[int] = None,
     max_rows: Optional[int] = None,
 ) -> StageResult:
@@ -242,6 +243,7 @@ def run(
             profile=profile,
             scale=scale,
             allow_generators=allow_generators,
+            generator_path=generator_path,
             common_draws_of=None,
             most_rows=most_rows,
             max_rows=max_rows,
@@ -286,6 +288,7 @@ def run_on_common_draws(
         profile=profile,
         scale=scale,
         allow_generators=(),
+        generator_path=None,
         common_draws_of=common_draws_of,
     )
 
@@ -313,6 +316,7 @@ def _run(
     profile: Union[str, Path, None],
     scale: Any,
     allow_generators: Sequence[str],
+    generator_path: Optional[Path],
     common_draws_of: Union[str, Path, None],
     most_rows: Optional[int] = None,
     max_rows: Optional[int] = None,
@@ -345,6 +349,7 @@ def _run(
         profile=profile,
         scale=scale,
         allow_generators=allow_generators,
+        generator_path=generator_path,
         reuse_committed=True,
         common_draws_of=None if common_draws_of is None else Path(common_draws_of),
         most_rows=most_rows,
@@ -382,6 +387,7 @@ def _run(
         # apply refuses the flag for it, as it does when asked directly.
         strict_coverage=strict_coverage,
         allow_generators=allow_generators,
+        generator_path=generator_path,
     )
     artifacts["apply"] = dict(applied.artifacts)
     if applied.stdout:

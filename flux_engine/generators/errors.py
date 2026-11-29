@@ -68,16 +68,17 @@ FLX_3116: ErrorCode = register(
 FLX_3117: ErrorCode = register(
     "FLX-3117",
     "a generator plugin is not installed where its code is",
-    "A plugin loads only from an installation directory of this interpreter: the "
-    "purelib and platlib directories of its sysconfig, and the user site when it is "
-    "enabled. The distribution's metadata directory must lie under one of them. Unless "
-    "the distribution is an editable install, the origin of the entry point's top-level "
-    "module must lie under the same directory, be listed in the distribution's RECORD, "
-    "and lie under none of the bundle directory, the state directory and the current "
-    "directory, so that a .dist-info folder beside a bundle, or a module that python "
-    "finds first in the current directory, cannot stand in for an installed plugin. The "
-    "message names the paths found. Install the plugin with a package installer into "
-    "this interpreter, and run the command from another directory. Nothing was imported.",
+    "A plugin loads only from the plugin directory that --generator-path names, filled "
+    "with pip install --only-binary :all: --target DIR. Every distribution in it must have "
+    "a RECORD that lists no .pth file, no sitecustomize or usercustomize module and no "
+    "path that is absolute, holds a .. component or leaves the directory, must not be an "
+    "editable install, and must not provide a top-level name the engine's own environment "
+    "can import or one of the engine's dependencies. The plugin's top-level module must "
+    "lie in the directory, be listed in its RECORD, and lie under none of the bundle "
+    "directory, the state directory and the current directory unless that directory holds "
+    "the whole plugin directory. A plugin found in the engine's own environment is refused "
+    "too: its .pth files would run in every interpreter of it. The message names the "
+    "distribution and the reason. Nothing was imported.",
 )
 
 FLX_3118: ErrorCode = register(

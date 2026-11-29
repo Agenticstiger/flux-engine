@@ -626,6 +626,7 @@ def apply(
     sink: Optional[str] = None,
     sink_options: Optional[Mapping[str, str]] = None,
     allow_generators: Sequence[str] = (),
+    generator_path: Optional[Path] = None,
     max_rows: Optional[int] = None,
 ) -> StageResult:
     """Apply the plan at ``<state_dir>/runs/<run_id>/plan.json``.
@@ -722,6 +723,7 @@ def apply(
                 scale=scale,
                 shard=shard,
                 allow_generators=allow_generators,
+                generator_path=generator_path,
                 max_rows=max_rows,
             ),
         ),
@@ -800,6 +802,7 @@ def _apply(
     scale: Any,
     shard: Any,
     allow_generators: Sequence[str],
+    generator_path: Optional[Path],
     max_rows: Optional[int] = None,
 ) -> StageResult:
     if run_id is not None and profile is not None:
@@ -837,6 +840,7 @@ def _apply(
             scale=scale,
             shard=shares,
             allow_generators=allow_generators,
+            generator_path=generator_path,
             reuse_committed=shares is None,
             max_rows=max_rows,
         )
@@ -964,6 +968,7 @@ def _apply(
                 shard=shares,
                 references=plan_document.get(REFERENCES_PLAN_KEY),
                 allow_generators=allow_generators,
+                generator_path=generator_path,
                 state_dir=state,
                 responses=plan_document.get(RESPONSES_PLAN_KEY),
                 replicate=(

@@ -55,7 +55,13 @@ def _calls() -> List[Any]:
 
 
 def _planned(bundle: Path, tmp_path: Path, **options: Any) -> str:
-    outcome = plan(bundle, state_dir=tmp_path / "state", allow_generators=("learned",), **options)
+    outcome = plan(
+        bundle,
+        state_dir=tmp_path / "state",
+        allow_generators=("learned",),
+        generator_path=tmp_path / "site",
+        **options,
+    )
     assert outcome.exit_code == 0, outcome.stderr
     return str(outcome.artifacts["run_id"])
 
@@ -71,24 +77,6 @@ def _state(tmp_path: Path) -> List[str]:
     return ["--state-dir", str(tmp_path / "state")]
 
 
-def _install_editable(site: Path, tmp_path: Path) -> None:
-    import importlib
-
-    source = tmp_path / "source"
-    make_distribution(
-        site, plugin_source=GENERATING_PLUGIN, package_dir=source / PACKAGE, editable=True
-    )
-    sys.path.insert(0, str(source))
-    importlib.invalidate_caches()
-
-
-@pytest.fixture
-def editable_installed(site: Path, tmp_path: Path) -> Any:
-    _install_editable(site, tmp_path)
-    yield site
-    sys.path.remove(str(tmp_path / "source"))
-
-
 # ---------------------------------------------------------------------------
 # plan --no-stage is refused
 # ---------------------------------------------------------------------------
@@ -98,13 +86,19 @@ def test_plan_no_stage_is_refused_before_any_plugin_code_runs(
     installed: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     bundle = plugin_bundle(tmp_path)
-    outcome = plan(bundle, state_dir=tmp_path / "state", stage=False, allow_generators=("learned",))
+    outcome = plan(
+        bundle,
+        state_dir=tmp_path / "state",
+        stage=False,
+        allow_generators=("learned",),
+        generator_path=installed,
+    )
     assert (outcome.exit_code, outcome.error_code) == (1, "FLX-3122")
     assert "plan without --no-stage" in outcome.stderr and EXPOSE in outcome.stderr
     assert f"{PACKAGE}.plugin" not in sys.modules
     assert not list((tmp_path / "state").glob("runs/*"))
     # The command line says the same, with or without the permission to load the plugin.
-    for extra in ([], ["--allow-generator", "learned"]):
+    for extra in ([], ["--allow-generator", "learned", "--generator-path", str(installed)]):
         assert main(["plan", str(bundle), *_state(tmp_path), "--no-stage", *extra]) == 1
         assert "FLX-3122" in capsys.readouterr().err
     assert not list((tmp_path / "state").glob("runs/*"))
@@ -215,7 +209,17 @@ def test_fluxsim_run_holds_its_execution_in_memory_and_writes_it_once(
     installed: Path, tmp_path: Path
 ) -> None:
     bundle = plugin_bundle(tmp_path)
-    code = main(["run", str(bundle), *_state(tmp_path), "--allow-generator", "learned"])
+    code = main(
+        [
+            "run",
+            str(bundle),
+            *_state(tmp_path),
+            "--allow-generator",
+            "learned",
+            "--generator-path",
+            str(installed),
+        ]
+    )
     assert code == 0
     assert _calls() == [(0, 64)]
     (run_dir,) = (tmp_path / "state" / "runs").iterdir()
@@ -266,11 +270,37 @@ def test_run_and_apply_again_keep_a_none_plugin_run_and_never_ask_it_again(
     before = _snapshot(tmp_path)
     receipt = layout.receipt_path.read_bytes()
 
-    assert main(["run", str(bundle), *_state(tmp_path), "--allow-generator", "learned"]) == 0
+    assert (
+        main(
+            [
+                "run",
+                str(bundle),
+                *_state(tmp_path),
+                "--allow-generator",
+                "learned",
+                "--generator-path",
+                str(tmp_path / "site"),
+            ]
+        )
+        == 0
+    )
     out = capsys.readouterr().out
     assert f"run {run_id} keeps its stored plugin output" in out and "another seed" in out
     assert f"run {run_id} complete" in out
-    assert main(["apply", str(bundle), *_state(tmp_path), "--allow-generator", "learned"]) == 0
+    assert (
+        main(
+            [
+                "apply",
+                str(bundle),
+                *_state(tmp_path),
+                "--allow-generator",
+                "learned",
+                "--generator-path",
+                str(tmp_path / "site"),
+            ]
+        )
+        == 0
+    )
     assert f"run {run_id} keeps its stored plugin output" in capsys.readouterr().out
 
     assert _calls() == [(0, 64)]
@@ -284,7 +314,16 @@ def test_run_again_still_verifies_and_delivers_the_kept_run(
     bundle, run_id, layout = _applied_none(tmp_path, capsys)
     before = _snapshot(tmp_path)
     target = tmp_path / "parquet"
-    args = ["run", str(bundle), *_state(tmp_path), "--allow-generator", "learned", "--verify"]
+    args = [
+        "run",
+        str(bundle),
+        *_state(tmp_path),
+        "--allow-generator",
+        "learned",
+        "--generator-path",
+        str(tmp_path / "site"),
+        "--verify",
+    ]
     assert main([*args, "--sink", f"parquet:{target}"]) == 0
     out = capsys.readouterr().out
     assert "rows: ok" in out and "delivered" in out
@@ -319,8 +358,24 @@ def test_a_committed_plugin_run_whose_files_moved_is_refused_and_never_generated
     tampered = stream.read_bytes()
     for args in (
         ["apply", str(bundle), *_state(tmp_path), "--run-id", run_id],
-        ["apply", str(bundle), *_state(tmp_path), "--allow-generator", "learned"],
-        ["run", str(bundle), *_state(tmp_path), "--allow-generator", "learned"],
+        [
+            "apply",
+            str(bundle),
+            *_state(tmp_path),
+            "--allow-generator",
+            "learned",
+            "--generator-path",
+            str(tmp_path / "site"),
+        ],
+        [
+            "run",
+            str(bundle),
+            *_state(tmp_path),
+            "--allow-generator",
+            "learned",
+            "--generator-path",
+            str(tmp_path / "site"),
+        ],
     ):
         assert main(args) == 1
         err = capsys.readouterr().err
@@ -337,8 +392,24 @@ def test_a_committed_plugin_run_without_its_run_digest_is_refused_like_verify_an
     before = _snapshot(tmp_path)
     for args in (
         ["apply", str(bundle), *_state(tmp_path), "--run-id", run_id],
-        ["apply", str(bundle), *_state(tmp_path), "--allow-generator", "learned"],
-        ["run", str(bundle), *_state(tmp_path), "--allow-generator", "learned"],
+        [
+            "apply",
+            str(bundle),
+            *_state(tmp_path),
+            "--allow-generator",
+            "learned",
+            "--generator-path",
+            str(tmp_path / "site"),
+        ],
+        [
+            "run",
+            str(bundle),
+            *_state(tmp_path),
+            "--allow-generator",
+            "learned",
+            "--generator-path",
+            str(tmp_path / "site"),
+        ],
     ):
         assert main(args) == 1
         err = capsys.readouterr().err
@@ -354,7 +425,15 @@ def test_strict_coverage_on_a_committed_plugin_run_is_refused_the_same_on_run_an
 ) -> None:
     bundle, run_id, layout = _applied_none(tmp_path, capsys)
     before = _snapshot(tmp_path)
-    args = [command, str(bundle), *_state(tmp_path), "--allow-generator", "learned"]
+    args = [
+        command,
+        str(bundle),
+        *_state(tmp_path),
+        "--allow-generator",
+        "learned",
+        "--generator-path",
+        str(tmp_path / "site"),
+    ]
     assert main([*args, "--strict-coverage"]) == 1
     err = capsys.readouterr().err
     assert "FLX-3123" in err and "--strict-coverage" in err
@@ -380,6 +459,7 @@ def test_the_facade_does_not_generate_a_stored_plugin_run_again(
         state_dir=tmp_path / "state",
         use_stage=False,
         allow_generators=("learned",),
+        generator_path=tmp_path / "site",
     )
     assert outcome.exit_code == 0 and "keeps its stored plugin output" in outcome.stdout
     assert _calls() == [(0, 64)]
@@ -458,11 +538,21 @@ def test_the_environment_digest_is_the_jcs_document_digest_and_stable_in_a_proce
 
 
 def test_the_environment_digest_moves_with_an_installed_distribution(site: Path) -> None:
-    before = environment.environment_digest()
+    before = environment.environment_digest(site)
     make_distribution(site, dist="Fx_Extra.Dist", version="3.1")
-    document = environment.environment_document()
+    document = environment.environment_document(site)
     assert ["fx-extra-dist", "3.1"] in document["distributions"]
-    assert environment.environment_digest() != before
+    assert ["fx-extra-dist", "3.1"] not in environment.environment_document()["distributions"]
+    assert environment.environment_digest(site) != before
+
+
+def test_the_environment_digest_is_the_same_before_and_after_the_directory_is_on_sys_path(
+    site: Path,
+) -> None:
+    make_distribution(site, dist="Fx_Extra.Dist", version="3.1")
+    before = environment.environment_digest(site)
+    sys.path.append(str(site.resolve()))
+    assert environment.environment_digest(site) == before
 
 
 # ---------------------------------------------------------------------------
@@ -524,25 +614,30 @@ def test_the_plan_digest_moves_with_the_environment_only_for_a_bundle_that_decla
     installed: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bundle = plugin_bundle(tmp_path)
-    first = plan(bundle, state_dir=tmp_path / "state", allow_generators=("learned",))
-    monkeypatch.setattr(environment, "environment_digest", lambda: "sha256:" + "1" * 64)
-    second = plan(bundle, state_dir=tmp_path / "state", allow_generators=("learned",))
+    first = plan(
+        bundle,
+        state_dir=tmp_path / "state",
+        allow_generators=("learned",),
+        generator_path=installed,
+    )
+    monkeypatch.setattr(
+        environment, "environment_digest", lambda generator_path=None: "sha256:" + "1" * 64
+    )
+    second = plan(
+        bundle,
+        state_dir=tmp_path / "state",
+        allow_generators=("learned",),
+        generator_path=installed,
+    )
     assert first.artifacts["plan_digest"] != second.artifacts["plan_digest"]
     # A bundle that declares none records no member and is not moved by the environment.
     plain = plan(FIXTURE, state_dir=tmp_path / "plain", stage=False)
-    monkeypatch.setattr(environment, "environment_digest", lambda: "sha256:" + "2" * 64)
+    monkeypatch.setattr(
+        environment, "environment_digest", lambda generator_path=None: "sha256:" + "2" * 64
+    )
     again = plan(FIXTURE, state_dir=tmp_path / "plain", stage=False)
     assert "generators" not in plain.artifacts["plan_document"]
     assert plain.artifacts["plan_digest"] == again.artifacts["plan_digest"]
-
-
-def test_an_editable_plugin_is_recorded_as_none_whatever_the_bundle_declares(
-    editable_installed: Path, tmp_path: Path
-) -> None:
-    bundle = plugin_bundle(tmp_path, reproducibility="bytes")
-    document = _recorded(tmp_path, _planned(bundle, tmp_path))
-    entry = document["generators"][EXPOSE]
-    assert entry["editable"] is True and entry["reproducibility"] == "none"
 
 
 # ---------------------------------------------------------------------------
@@ -579,11 +674,34 @@ def test_replay_of_a_bytes_plugin_generates_again_and_compares(
 ) -> None:
     bundle = plugin_bundle(tmp_path)
     applied = _applied(bundle, tmp_path, capsys)
-    assert _replay(bundle, tmp_path, applied, "--allow-generator", "learned") == 0
+    assert (
+        _replay(
+            bundle,
+            tmp_path,
+            applied,
+            "--allow-generator",
+            "learned",
+            "--generator-path",
+            str(installed),
+        )
+        == 0
+    )
     assert "matches asserted digest" in capsys.readouterr().out
     assert _calls() == [(0, 64), (0, 64)]
     wrong = "sha256:" + "0" * 64
-    assert _replay(bundle, tmp_path, applied, "--allow-generator", "learned", digest=wrong) == 1
+    assert (
+        _replay(
+            bundle,
+            tmp_path,
+            applied,
+            "--allow-generator",
+            "learned",
+            "--generator-path",
+            str(installed),
+            digest=wrong,
+        )
+        == 1
+    )
     assert "FLX-2106" in capsys.readouterr().err
 
 
@@ -596,7 +714,18 @@ def test_replay_of_a_bytes_plugin_never_writes_into_the_stored_run(
     assert any(name.endswith("plan.json") for name in before)
     assert any(name.endswith("receipt.json") for name in before)
     assert any("emits" in name for name in before)
-    assert _replay(bundle, tmp_path, applied, "--allow-generator", "learned") == 0
+    assert (
+        _replay(
+            bundle,
+            tmp_path,
+            applied,
+            "--allow-generator",
+            "learned",
+            "--generator-path",
+            str(installed),
+        )
+        == 0
+    )
     assert _calls() == [(0, 64), (0, 64)]
     # The lineage file carries a wall-clock time a rewrite would have moved: nothing was rewritten.
     assert _snapshot(tmp_path) == before
@@ -615,7 +744,18 @@ def test_replay_of_a_plugin_that_gives_other_rows_reports_the_mismatch_and_keeps
     bundle = plugin_bundle(tmp_path)
     applied = _applied(bundle, tmp_path, capsys)
     before = _snapshot(tmp_path)
-    assert _replay(bundle, tmp_path, applied, "--allow-generator", "learned") == 1
+    assert (
+        _replay(
+            bundle,
+            tmp_path,
+            applied,
+            "--allow-generator",
+            "learned",
+            "--generator-path",
+            str(tmp_path / "site"),
+        )
+        == 1
+    )
     assert _calls() == [(0, 64), (0, 64)]
     err = capsys.readouterr().err
     assert "FLX-2106" in err and applied["digest"] in err
@@ -630,7 +770,18 @@ def test_replay_of_an_environment_plugin_compares_where_the_environment_is_the_r
 ) -> None:
     bundle = _bundle(tmp_path, "environment")
     applied = _applied(bundle, tmp_path, capsys)
-    assert _replay(bundle, tmp_path, applied, "--allow-generator", "learned") == 0
+    assert (
+        _replay(
+            bundle,
+            tmp_path,
+            applied,
+            "--allow-generator",
+            "learned",
+            "--generator-path",
+            str(installed),
+        )
+        == 0
+    )
     assert "matches asserted digest" in capsys.readouterr().out
     assert _calls() == [(0, 64), (0, 64)]
 
@@ -654,12 +805,33 @@ def test_replay_of_an_environment_plugin_in_another_environment_is_refused(
 ) -> None:
     bundle = _bundle(tmp_path, "environment")
     applied = _applied(bundle, tmp_path, capsys)
-    monkeypatch.setattr(environment, "environment_digest", lambda: "sha256:" + "9" * 64)
+    monkeypatch.setattr(
+        environment, "environment_digest", lambda generator_path=None: "sha256:" + "9" * 64
+    )
     # Nothing is imported for the refusal, but the plugin is allowed: replay would generate it.
-    code = _replay(bundle, tmp_path, applied, "--allow-generator", "learned")
+    code = _replay(
+        bundle,
+        tmp_path,
+        applied,
+        "--allow-generator",
+        "learned",
+        "--generator-path",
+        str(installed),
+    )
     _refused_replay(capsys, code, EXPOSE, "environment")
     # The asserted digest is not compared with the stored run's: the right one is refused as well.
-    assert _replay(bundle, tmp_path, applied, "--allow-generator", "learned") == 1
+    assert (
+        _replay(
+            bundle,
+            tmp_path,
+            applied,
+            "--allow-generator",
+            "learned",
+            "--generator-path",
+            str(installed),
+        )
+        == 1
+    )
     assert _calls() == [(0, 64)]
 
 
@@ -672,16 +844,6 @@ def test_replay_of_a_none_plugin_is_refused_and_never_reports_the_stored_run(
     for digest in ("", "sha256:" + "0" * 64):
         code = _replay(bundle, tmp_path, applied, digest=digest)
         _refused_replay(capsys, code, "declared none")
-    assert _calls() == [(0, 64)]
-
-
-def test_replay_of_an_editable_plugin_is_refused(
-    editable_installed: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    bundle = plugin_bundle(tmp_path, reproducibility="bytes")
-    applied = _applied(bundle, tmp_path, capsys)
-    code = _replay(bundle, tmp_path, applied, "--allow-generator", "learned")
-    _refused_replay(capsys, code, "an editable install")
     assert _calls() == [(0, 64)]
 
 
@@ -716,7 +878,15 @@ def test_replay_of_a_bundle_without_generators_is_unchanged(
 def _evidence(bundle: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> str:
     edit_emit(bundle, lambda emit: emit.pop("fidelity"))  # ship needs a slice for a fidelity block
     code = main(
-        ["run", str(bundle), *_state(tmp_path), "--allow-generator", "learned"]
+        [
+            "run",
+            str(bundle),
+            *_state(tmp_path),
+            "--allow-generator",
+            "learned",
+            "--generator-path",
+            str(tmp_path / "site"),
+        ]
         + ["--ship", "-o", str(tmp_path / "out")]
     )
     captured = capsys.readouterr()
@@ -739,16 +909,6 @@ def test_the_report_says_which_exposes_were_stored_and_not_regenerated(
     )
     assert "editable" not in section
     assert DIGEST.search(section)
-
-
-def test_the_report_says_why_an_editable_install_is_recorded_none(
-    editable_installed: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    bundle = _bundle(tmp_path)
-    section = _evidence(bundle, tmp_path, capsys)
-    assert f"- `{EXPOSE}`: plugin `learned` from `fxgen-plugin` `1.0`, recorded `none`" in section
-    assert "editable install" in section and "source tree" in section
-    assert "whatever the bundle declares" in section
 
 
 def test_the_report_of_a_bundle_without_generators_keeps_its_reproducibility_section(
@@ -807,7 +967,10 @@ def test_apply_of_a_plan_whose_generators_member_was_deleted_is_refused_before_a
     _forget_plugin()
     capsys.readouterr()
     args = ["apply", str(bundle), *_state(tmp_path), "--run-id", forged]
-    assert main([*args, "--allow-generator", "learned", *extra]) == 1
+    assert (
+        main([*args, "--allow-generator", "learned", "--generator-path", str(installed), *extra])
+        == 1
+    )
     err = capsys.readouterr().err
     assert "FLX-3123" in err and "not the ones its bundle declares" in err
     assert f"{PACKAGE}.plugin" not in sys.modules
@@ -857,7 +1020,9 @@ def test_replay_of_a_plan_whose_reproducibility_was_set_to_none_generates_again(
         document["generators"][EXPOSE]["reproducibility"] = "none"
 
     forged = {"run_id": _forged(tmp_path, applied["run_id"], to_none), "digest": applied["digest"]}
-    code = _replay(bundle, tmp_path, forged, "--allow-generator", "learned")
+    code = _replay(
+        bundle, tmp_path, forged, "--allow-generator", "learned", "--generator-path", str(installed)
+    )
     captured = capsys.readouterr()
     assert "did not generate the rows again" not in captured.out + captured.err
     assert _calls() == [(0, 64), (0, 64)]  # it generated again, and compared that
@@ -876,7 +1041,13 @@ def test_replay_of_a_plan_whose_environment_digest_was_forged_is_refused(
 
         run_id = _forged(tmp_path, applied["run_id"], forge)
         code = _replay(
-            bundle, tmp_path, {**applied, "run_id": run_id}, "--allow-generator", "learned"
+            bundle,
+            tmp_path,
+            {**applied, "run_id": run_id},
+            "--allow-generator",
+            "learned",
+            "--generator-path",
+            str(installed),
         )
         captured = capsys.readouterr()
         assert code == 1 and captured.out == "" and "FLX-3123" in captured.err
@@ -998,7 +1169,17 @@ def test_plan_of_a_committed_plugin_run_asks_the_plugin_for_nothing_and_writes_n
     plan_bytes = layout.plan_path.read_bytes()
     assert _calls() == [(0, 64)]
 
-    code = main(["plan", str(bundle), *_state(tmp_path), "--allow-generator", "learned"])
+    code = main(
+        [
+            "plan",
+            str(bundle),
+            *_state(tmp_path),
+            "--allow-generator",
+            "learned",
+            "--generator-path",
+            str(tmp_path / "site"),
+        ]
+    )
     out = capsys.readouterr().out
     assert code == 0
     assert f"run {run_id} keeps its stored plugin output" in out and "another seed" in out

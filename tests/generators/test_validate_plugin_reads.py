@@ -68,7 +68,20 @@ def _refusals(
     assert main(["validate", str(bundle)]) == 1
     validated = capsys.readouterr().err
     state = ["--state-dir", str(tmp_path / "state")]
-    assert main(["plan", str(bundle), *state, "--allow-generator", "learned"]) == 1
+    assert (
+        main(
+            [
+                "plan",
+                str(bundle),
+                *state,
+                "--allow-generator",
+                "learned",
+                "--generator-path",
+                str(tmp_path / "site"),
+            ]
+        )
+        == 1
+    )
     planned = capsys.readouterr().err
     return validated, planned
 

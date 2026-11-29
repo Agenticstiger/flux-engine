@@ -59,7 +59,7 @@ The `adbc` sink and Iceberg catalogues are configured by your own settings and a
 
 ## Plugins
 
-A generator plugin, declared in a bundle, is your own code. It runs with your privileges, and FLUX does not sandbox its network or its file access. A plugin is imported only when you allow it by name with `--allow-generator NAME`, and `FLX-3119` is the refusal when you have not.
+A generator plugin, declared in a bundle, is your own code. It runs with your privileges, and FLUX does not sandbox its network or its file access. A plugin is imported only when you allow it by name with `--allow-generator NAME`, and `FLX-3119` is the refusal when you have not. It is found only in a plugin directory you name on the command line: install it there with `pip install --only-binary :all: --target DIR <plugin>` and pass `--generator-path DIR`. A plugin installed in the environment that runs FLUX is refused (`FLX-3117`), because its `.pth` files would run in every interpreter of that environment, and so is a plugin directory whose `RECORD` files list a `.pth` file, a `sitecustomize` or `usercustomize` module, or a path that leaves the directory.
 
 So allow only plugins you trust, and run a bundle you did not write in a container with no network.
 
