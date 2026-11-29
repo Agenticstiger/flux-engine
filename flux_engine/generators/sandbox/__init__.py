@@ -31,18 +31,22 @@ from typing import Any, Iterable, Optional, Tuple
 
 __all__ = [
     "AUTO",
+    "MECHANISMS",
     "MODES",
     "NONE",
     "AllowedGenerators",
     "mode_of",
 ]
 
-#: Run the plugin in a sandboxed worker, refusing where none can be applied.
+#: Run the plugin in a sandboxed worker, under the first sandbox a probe shows working here.
 AUTO = "auto"
 #: Run the plugin in the engine's own process, unconfined.
 NONE = "none"
-#: What ``--generator-sandbox`` takes.
-MODES: Tuple[str, ...] = (AUTO, NONE)
+#: The sandboxes a worker runs under, as ``--generator-sandbox``, the plan and ``EVIDENCE.md`` name them.
+MECHANISMS: Tuple[str, ...] = ("seatbelt", "bubblewrap", "landlock")
+#: What ``--generator-sandbox`` takes: ``auto``, one sandbox by name (refused where it does not work),
+#: or ``none``.
+MODES: Tuple[str, ...] = (AUTO, *MECHANISMS, NONE)
 
 #: What a sequence of allowed names that says nothing more means. A test that reads a plugin's
 #: state in this process replaces it; nothing else does.
@@ -75,6 +79,6 @@ class AllowedGenerators(Tuple[str, ...]):
 
 
 def mode_of(allowed: Iterable[str]) -> str:
-    """``auto`` or ``none``: what *allowed* says, or the default when it says nothing."""
+    """One of :data:`MODES`: what *allowed* says, or the default when it says nothing."""
     mode = getattr(allowed, "sandbox", None)
     return mode if mode in MODES else DEFAULT_MODE

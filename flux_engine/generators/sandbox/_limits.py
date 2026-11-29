@@ -14,8 +14,9 @@ from typing import Any, Dict, Mapping, Optional
 
 __all__ = ["PROTOCOL", "REPLY_LIMIT", "REQUEST_LIMIT", "apply"]
 
-#: The version of the worker's protocol; both ends refuse any other.
-PROTOCOL = 1
+#: The worker's protocol, named in the engine's first frame and in the worker's first reply; both
+#: ends refuse any other.
+PROTOCOL = "flux-generator-worker/1"
 
 #: The most bytes of one frame the engine sends the worker: a request, its columns and levels.
 REQUEST_LIMIT = 4 << 20

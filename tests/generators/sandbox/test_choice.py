@@ -22,7 +22,6 @@ from flux_engine.generators.sandbox import AllowedGenerators, _host
 
 from ..conftest import plugin_bundle
 
-
 #: The probes as the module defines them, before any test replaces one.
 _PROBES = (_host.seatbelt_problem, _host.bubblewrap_problem, _host.landlock_problem)
 
@@ -136,4 +135,39 @@ def test_every_command_that_allows_a_plugin_takes_the_flag(
     with pytest.raises(SystemExit) as shown:
         main([command, "--help"])
     assert shown.value.code == 0
-    assert "--generator-sandbox {auto,none}" in capsys.readouterr().out
+    assert "--generator-sandbox {auto,seatbelt,bubblewrap,landlock,none}" in capsys.readouterr().out
+
+
+def test_no_environment_variable_turns_the_sandbox_off(
+    installed: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Only the command line says ``none``: a variable that looks like the flag changes nothing."""
+    monkeypatch.setattr(sandbox, "DEFAULT_MODE", sandbox.AUTO)
+    monkeypatch.setattr(_host.sys, "platform", "win32")
+    for name in ("FLUX_GENERATOR_SANDBOX", "FLUXSIM_GENERATOR_SANDBOX", "GENERATOR_SANDBOX"):
+        monkeypatch.setenv(name, "none")
+    bundle = str(plugin_bundle(tmp_path))
+    state = ["--state-dir", str(tmp_path / "state")]
+    assert main(["plan", bundle, *state, "--allow-generator", "learned"]) != 0
+    assert "FLX-3126" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("named", ["seatbelt", "bubblewrap", "landlock"])
+def test_a_named_sandbox_that_cannot_work_here_is_refused(
+    named: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_host.sys, "platform", "win32")
+    with pytest.raises(FluxError) as refused:
+        _host.choose(["learned"], named)
+    assert refused.value.code.code == "FLX-3126"
+    assert f"the {named} sandbox the command names cannot be used here" in str(refused.value)
+
+
+def test_a_named_sandbox_that_works_is_the_one_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_host.sys, "platform", "linux")
+    monkeypatch.setattr(_host, "bubblewrap_problem", lambda: None)
+    monkeypatch.setattr(_host, "landlock_problem", lambda: None)
+    assert _host.choose(["learned"], "landlock") == _host.LANDLOCK

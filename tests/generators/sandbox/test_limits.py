@@ -35,7 +35,7 @@ class Generator:
         elif self.how == "grow":
             hold = []
             while True:
-                hold.append(bytearray(32 << 20))
+                hold.append(b"x" * (32 << 20))  # written, so resident, not a lazily mapped zero page
         return {}
 
     def generate(self, request, start, stop):

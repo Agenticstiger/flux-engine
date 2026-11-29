@@ -812,8 +812,16 @@ def render_reproducibility_section(
     head = f"reproducibility: {reproducibility.value}"
     if not stored:
         return head
-    blocks = [
-        head,
+    unconfined = [item.expose_id for item in stored if item.sandbox == "none"]
+    blocks = [head]
+    if unconfined:
+        names = ", ".join(_cell(name, f"expose {n}") for n, name in enumerate(unconfined, 1))
+        blocks.append(
+            f"Unsandboxed: the generator plugin of {names} ran in the engine's own process, without "
+            "a sandbox and with the rights of the person who ran it, because the command said "
+            "`--generator-sandbox none`."
+        )
+    blocks += [
         "Stored, not regenerated: the exposes below were made by a generator plugin, once, when "
         "the run was planned, and the run holds those bytes as they were stored. Applying the run "
         "commits them and never asks the plugin for them again. The reproducibility recorded for "

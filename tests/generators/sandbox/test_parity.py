@@ -27,9 +27,12 @@ from .conftest import LABEL, mechanism
 pytestmark = pytest.mark.integration
 
 
-def _plan(bundle: Path, state: Path, mode: str) -> Any:
+def _plan(bundle: Path, state: Path, mode: str, jobs: int = 1) -> Any:
     return plan(
-        bundle, state_dir=state, allow_generators=AllowedGenerators(("learned",), sandbox=mode)
+        bundle,
+        state_dir=state,
+        jobs=jobs,
+        allow_generators=AllowedGenerators(("learned",), sandbox=mode),
     )
 
 
@@ -38,20 +41,23 @@ def _receipt(state: Path) -> Dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _run(installed: Path, tmp_path: Path, mode: str, name: str) -> Tuple[Dict[str, Any], str]:
+def _run(
+    installed: Path, tmp_path: Path, mode: str, name: str, jobs: int = 1
+) -> Tuple[Dict[str, Any], str]:
     bundle = plugin_bundle(tmp_path, name=name, options={"temperature": "1"})
     state = tmp_path / f"state-{name}"
-    planned = _plan(bundle, state, mode)
+    planned = _plan(bundle, state, mode, jobs)
     assert planned.exit_code == 0, planned.stderr
     plan_document = json.loads(next(state.glob("**/plan.json")).read_text(encoding="utf-8"))
     return plan_document, str(bundle)
 
 
+@pytest.mark.parametrize("jobs", [1, 4])
 def test_the_worker_gives_the_bytes_the_engine_s_own_process_gives(
-    installed: Path, tmp_path: Path
+    installed: Path, tmp_path: Path, jobs: int
 ) -> None:
-    here, _ = _run(installed, tmp_path, "none", "here")
-    boxed, _ = _run(installed, tmp_path, "auto", "boxed")
+    here, _ = _run(installed, tmp_path, "none", "here", jobs)
+    boxed, _ = _run(installed, tmp_path, "auto", "boxed", jobs)
     assert here["generators"]["payment_recovery_moment"]["sandbox"] == "none"
     assert boxed["generators"]["payment_recovery_moment"]["sandbox"] == mechanism()
     # Every digest of the run is the same; only the record of how the plugin ran differs.

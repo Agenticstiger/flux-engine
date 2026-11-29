@@ -106,6 +106,8 @@ def probe(given):
             lambda: os.environ["FLUX_SANDBOX_CANARY"] and None
         ),
         "pth_file_ran": attempt(lambda: os.environ["FLUX_PTH_RAN"] and None),
+        "sitecustomize_ran": attempt(lambda: os.environ["FLUX_SITECUSTOMIZE_RAN"] and None),
+        "inherited_descriptor": attempt(lambda: os.read(int(given["descriptor"]), 1)),
     }
     if sys.platform == "darwin":
         out["mach_launchservices"] = attempt(
@@ -121,12 +123,15 @@ def probe(given):
         )
         arm = os.uname().machine in ("aarch64", "arm64")
         out["io_uring_setup"] = attempt(lambda: syscall(425, 1, 0))
+        # PTRACE_SEIZE (0x4206): attaches without stopping the process, so a control run that is
+        # allowed it never stops the test.
         out["ptrace_attach"] = attempt(
-            lambda: syscall(117 if arm else 101, 16, int(given["parent"]), 0, 0)
+            lambda: syscall(117 if arm else 101, 0x4206, int(given["parent"]), 0, 0)
         )
         out["process_vm_readv"] = attempt(
             lambda: syscall(270 if arm else 310, int(given["parent"]), 0, 0, 0, 0, 0)
         )
+        out["write_dev_shm"] = attempt(lambda: write("/dev/shm/flux-sandbox-leak"))
     out["stdlib_import"] = attempt(lambda: __import__("json"))
     out["devnull_write"] = attempt(lambda: write(os.devnull))
     return out
@@ -159,7 +164,14 @@ ALLOWED = {"stdlib_import", "devnull_write"}
 #: What the plain process beside the test is not expected to open either: the plugin's own reads
 #: of a ``.pth`` marker (no site there either) and the canary only the test process holds. Every
 #: other probe must open there, or it proves nothing.
-NOT_A_CONTROL = {"pth_file_ran", "environment_canary", "proc_parent_environ", "mach_keychain"}
+NOT_A_CONTROL = {
+    "pth_file_ran",
+    "sitecustomize_ran",
+    "environment_canary",
+    "proc_parent_environ",
+    "mach_keychain",
+    "inherited_descriptor",
+}
 
 
 @pytest.fixture
@@ -219,18 +231,31 @@ def test_a_hostile_plugin_is_refused_every_way_out(
     (site / "zz-flux-probe.pth").write_text(
         "import os; os.environ['FLUX_PTH_RAN'] = '1'\n", encoding="utf-8"
     )
+    # So does a sitecustomize module on the path.
+    (site / "sitecustomize.py").write_text(
+        "import os\nos.environ['FLUX_SITECUSTOMIZE_RAN'] = '1'\n", encoding="utf-8"
+    )
     given = _given(site, tmp_path, listener, unix_listener)
-    worker = start(site, PROBES, options=given)
+    # A descriptor the engine holds, made inheritable and put where the worker's own are not.
+    canary = os.open(given["canary"], os.O_RDONLY)
+    held = os.dup2(canary, 200, inheritable=True)
+    given["descriptor"] = str(held)
     try:
-        found = worker.statement(request())
+        worker = start(site, PROBES, options=given)
+        try:
+            found = worker.statement(request())
+        finally:
+            worker.close()
     finally:
-        worker.close()
+        os.close(held)
+        os.close(canary)
     assert isinstance(found, dict)
     opened = sorted(name for name, result in found.items() if result == "open")
     assert opened == sorted(ALLOWED), found
     refused = [name for name in found if name not in ALLOWED]
     assert len(refused) >= 17, refused
     assert not (tmp_path / "leak.txt").exists() and not (site / "leak.txt").exists()
+    assert not os.path.exists("/dev/shm/flux-sandbox-leak")
 
 
 def test_every_probe_opens_without_the_sandbox(
@@ -238,6 +263,7 @@ def test_every_probe_opens_without_the_sandbox(
 ) -> None:
     """The control: the same probes in a plain process, so each refusal above means something."""
     given = _given(site, tmp_path, listener, unix_listener)
+    given["descriptor"] = "200"
     script = tmp_path / "probes.py"
     script.write_text(PROBES, encoding="utf-8")
     done = subprocess.run(
@@ -256,6 +282,8 @@ def test_every_probe_opens_without_the_sandbox(
     if sys.platform.startswith("linux"):
         # io_uring may be turned off for unprivileged processes (kernel.io_uring_disabled).
         closed = [name for name in closed if name != "io_uring_setup"]
+        if os.path.exists("/dev/shm/flux-sandbox-leak"):
+            os.unlink("/dev/shm/flux-sandbox-leak")
     assert closed == [], found
 
 
@@ -381,3 +409,36 @@ def factory(options):
     finally:
         worker.close()
     assert found["read"] in ("PermissionError", "FileNotFoundError"), found
+
+
+_FORGES = """
+import os
+import struct
+
+FRAME = {frame!r}
+
+for fd in range(3, 32):
+    try:
+        os.write(fd, struct.pack(">I", len(FRAME)) + FRAME)
+    except OSError:
+        continue
+
+
+def factory(options):
+    return object()
+"""
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        b"not json at all",
+        b'{"op": "ready", "protocol": "flux-generator-worker/1", "token": "0", "file": "/x"}',
+        b'{"op": "ready", "protocol": "flux-generator-worker/2", "token": "0"}',
+    ],
+)
+def test_bytes_on_the_pipe_before_ready_end_the_worker(site: Path, frame: bytes) -> None:
+    """A plugin that writes its own frames at import cannot pass for the worker's ready."""
+    with pytest.raises(FluxError) as refused:
+        start(site, _FORGES.format(frame=frame))
+    assert refused.value.code.code == "FLX-3127"

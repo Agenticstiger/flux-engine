@@ -40,6 +40,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 __all__ = [
     "ARCHITECTURES",
+    "SYSTEM_READS",
     "ConfineError",
     "architecture",
     "confine",
@@ -143,6 +144,19 @@ _SIGNALS = {
     "aarch64": (129, 131, 138, 240),
 }
 _LANDLOCK = (444, 445, 446)  # create_ruleset, add_rule, restrict_self: one number on both
+
+#: What the worker may read of the system beside what the engine names: the shared libraries a
+#: module of the standard library or of an installed package loads, and the random devices.
+SYSTEM_READS = (
+    "/usr/lib",
+    "/usr/lib64",
+    "/lib",
+    "/lib64",
+    "/etc/ld.so.cache",
+    "/dev/urandom",
+    "/dev/random",
+    "/dev/zero",
+)
 
 _CLONE_THREAD = 0x00010000
 _EPERM = 1
@@ -366,7 +380,7 @@ def confine(readable: Sequence[str], *, require_landlock: bool) -> Dict[str, Opt
         raise _fail("prctl(PR_SET_PDEATHSIG)")
     abi = landlock_abi()
     if abi >= 1:
-        _landlock(libc, abi, [*readable, "/proc/self"], ["/dev/null"])
+        _landlock(libc, abi, [*readable, *SYSTEM_READS, "/proc/self"], ["/dev/null"])
     elif require_landlock:
         raise ConfineError(0, "the kernel offers no Landlock ABI")
     _seccomp(libc, arch)

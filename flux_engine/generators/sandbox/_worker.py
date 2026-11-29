@@ -15,10 +15,11 @@ nothing else, in this order:
 2. Read ``init``: the protocol, the token, the limits, the path and the plugin.
 3. Lower the resource limits, and on Linux confine itself (:mod:`._linux`), before any code that is not
    the engine's or the standard library's is imported.
-4. Answer ``hello``: the protocol, the token, the interpreter, what was applied, the keys of its
-   environment (never a value).
-5. Check that the plugin's top-level module is the file the engine checked, import the entry point,
-   call ``factory(options)`` and answer ``loaded`` with the module file, or ``failed``.
+4. Check that the plugin's top-level module is the file the engine checked, import the entry point
+   and call ``factory(options)``.
+5. Answer ``ready`` (the protocol, the token, the interpreter, what was applied, the keys of its
+   environment and never a value, the loaded module's file), or ``failed`` naming the phase
+   (``confine``, ``origin``, ``import``, ``factory``): that is its first and only first reply.
 6. Answer ``statement`` and ``generate`` until ``stop`` or the end of the pipe.
 
 What the plugin returns is sent as it is (:mod:`._wire`); the engine checks every value. A plugin's
@@ -234,33 +235,36 @@ def main() -> int:
         _send(writer, {"op": "failed", "phase": "confine", "error": _failure(error)})
         return 3
     sys.path[:] = [*sys.path, *[str(path) for path in init.get("path", [])]]
-    _send(
-        writer,
-        {
-            "op": "hello",
-            "protocol": _limits.PROTOCOL,
-            "token": init.get("token"),
-            "python": ".".join(str(part) for part in sys.version_info[:3]),
-            "applied": applied,
-            "environment": sorted(os.environ),
-        },
-    )
+    token = init.get("token")
     plugin_spec = init.get("plugin") or {}
     found = _origin(str(plugin_spec.get("top", "")))
     if found != plugin_spec.get("origin"):
-        _send(writer, {"op": "failed", "phase": "origin", "origin": found})
+        _send(writer, {"op": "failed", "token": token, "phase": "origin", "origin": found})
         return 4
     try:
         loaded = _load(str(plugin_spec.get("value", "")))
     except BaseException as error:  # noqa: BLE001
-        _send(writer, {"op": "failed", "phase": "import", "error": _failure(error)})
+        failure = {"op": "failed", "token": token, "phase": "import", "error": _failure(error)}
+        _send(writer, failure)
         return 5
     try:
         plugin = loaded(_wire.decode_value(init.get("options")))
     except BaseException as error:  # noqa: BLE001
-        _send(writer, {"op": "failed", "phase": "factory", "error": _failure(error)})
+        failure = {"op": "failed", "token": token, "phase": "factory", "error": _failure(error)}
+        _send(writer, failure)
         return 6
-    _send(writer, {"op": "loaded", "file": _module_file(loaded)})
+    _send(
+        writer,
+        {
+            "op": "ready",
+            "protocol": _limits.PROTOCOL,
+            "token": token,
+            "python": ".".join(str(part) for part in sys.version_info[:3]),
+            "applied": applied,
+            "environment": sorted(os.environ),
+            "file": _module_file(loaded),
+        },
+    )
     _serve(reader, writer, plugin)
     return 0
 
