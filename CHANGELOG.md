@@ -38,8 +38,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   alone. A decision record carries a title of 60 characters at most, such as `ADR 0017: an entity is a chain
   of versions`, and keeps its whole heading, which can pass 200 characters. A test holds both.
 - A history's fit is kept to a budget, and a history past it has its counts dealt by rank. When fitting the version
-  counts to the rooms could read more lengths than the larger of 2^24 and 512 for each of the history's version rows (and never more than 2^30),
-  worked out from declared values before any length is drawn, the counts are dealt by rank, as 0.13.1 deals every
+  counts to the rooms could read more lengths than the larger of 2^24 and 512 for each of the history's version rows,
+  and never more than 2^30, worked out from declared values before any length is drawn, the counts are dealt by rank, as 0.13.1 deals every
   history, and `plan` and `init` say so in a note. That history's generator digest covers `versionCounts: "rank"`.
   No plan is refused for the fit's work, so every plan 0.13.1 makes is still made. A history past its budget gives up
   the fit's closer start dates: 20,000 entities and 200,000 rows with one long level (`c` = 90,001) on a TIMESTAMP
@@ -117,7 +117,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   entity with a count near ten million held about 1.6 GB. An entity now reads, in blocks, only as far as its room can
   fit: at most twice the lengths that fit and one more. At most 8,192 lengths are held at once, and every sum is
   exact: before, a TIMESTAMP room of thousands of years with tens of thousands of versions could wrap a sum past 64
-  bits and give an entity a count its room does not fit. Plans recorded by the unreleased fit before this range replay to new bytes when their fit is past the budget or their old sums wrapped; every other history the fit deals keeps its bytes.
+  bits and give an entity a count its room does not fit. Plans recorded by an unreleased build of the fit replay to
+  new bytes when their fit is past the budget or their old sums wrapped; every other history the fit deals keeps its
+  bytes.
 
 ## 0.13.1 - 2026-11-28
 

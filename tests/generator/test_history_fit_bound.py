@@ -15,7 +15,7 @@ The pass that works the capacities out:
 * **sums exactly.** A sum past the int64 range never wraps into a capacity.
 * **keeps to a budget.** What the pass can read is known from declared values before any length
   is drawn. A history whose work passes its budget, the larger of ``2**24`` and 512 lengths for
-  each version row, has its counts dealt by rank, says so, and records it; one within it keeps
+  each version row but never more than ``2**30``, has its counts dealt by rank, says so, and records it; one within it keeps
   the fit's bytes. The budget is lowered to test both sides: the real one is never reached here.
 
 Each capacity is the one the rule gives, checked against a plain sum over Python integers.
@@ -285,7 +285,9 @@ def test_the_pass_is_the_rule_on_random_rooms_and_tables(key: Any, seed: int) ->
     assert counted.most <= PIECE
 
 
-def test_the_budget_is_the_larger_of_a_floor_and_a_share_of_the_rows() -> None:
+def test_the_budget_is_the_larger_of_a_floor_and_a_share_of_the_rows_and_never_above_the_ceiling() -> (
+    None
+):
     assert history_fit.fit_budget(0) == history_fit.fit_budget(1 << 15) == 1 << 24
     assert history_fit.fit_budget(1 << 16) == 1 << 25
     assert history_fit.fit_budget(1_000_000) == 512_000_000
