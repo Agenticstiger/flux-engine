@@ -15,6 +15,8 @@ spends is accepted. The
 [second amendment of 2026-11-25](#amendment-of-2026-11-25-a-released-date-histogram-is-read-where-it-stands-clear-of-the-noise)
 says how `init` reads a released date histogram: only where its counts stand clear of the noise.
 
+**Amended 2026-11-29:** the releases of the same records add up in one ledger, in Rényi DP, converted once ([ADR 0041](./0041-one-privacy-ledger-per-set-of-records.md); see the last amendment).
+
 ## Context
 
 Borrow-before-build search: "OpenDP composition privacy loss add" (2026-11-21); fetched
@@ -399,3 +401,12 @@ histogram's whole grid.
 - That even draw is one bin, so a children-per-parent histogram grouped by the column's bins is
   not used for it, and the ledger says so. A published exact `min` or `max` inside a bin that
   carries no weight stays unreached by the draw.
+
+## Amendment of 2026-11-29: one ledger across the releases of the same records
+
+This record keeps one budget per profile release and its checks. [ADR 0041](./0041-one-privacy-ledger-per-set-of-records.md)
+adds what it left open: a release's account becomes an entry in one ledger per set of records and unit, beside the
+accounts of every other release of the same records; full-cover entries compose in Rényi DP and convert to an
+epsilon and a delta once, by the conversion that record names; and an account that covers only part of a release is
+stated apart. The checks of this record on each part, and `flux_stats.noise`'s conversion
+`rho + 2 sqrt(rho ln(1/delta))` for the epsilon one release states, are unchanged.

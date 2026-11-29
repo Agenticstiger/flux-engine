@@ -14,6 +14,8 @@ release is accounted for). Amended by
 private model from a generator plugin and no longer reserved, `P5` is added, and the run's grade is
 the weakest of the profile's and every declared plugin's.
 
+**Amended 2026-11-29:** a floor of `P3` or `P4` is met only within a ceiling, and a release whose account covers part of it is graded `P1` with its account stated ([ADR 0041](./0041-one-privacy-ledger-per-set-of-records.md); see the last amendment).
+
 ## Context
 
 Borrow-before-build search: "NIST SP 800-226 differential privacy guarantees" (2026-11-21); fetched
@@ -169,3 +171,11 @@ criteria say what a risk assessment tests. None says what stands behind a number
 - **Map patterns to the ONS spectrum.** Rejected: the spectrum measures closeness to the original,
   which a scorecard already reports, and a mapping would imply a risk statement this engine does not
   make.
+
+## Amendment of 2026-11-29: a ceiling, and the grade of a partial account
+
+[ADR 0041](./0041-one-privacy-ledger-per-set-of-records.md) changes two things here. A run meets a floor of `P3` or
+`P4` (section 7, or a floor a bundle raised under section 9) only when its ledger's full-cover total is within a
+ceiling: the bundle's `privacy.maximumLoss`, or epsilon at most 10 at delta at most `1/N^2`; a bundle may only
+tighten it. And a release whose account covers only part of what it published is graded `P1`, with the account
+stated beside the grade, never `P3`. `FLX-4005` refuses a run outside the ceiling as it refuses a floor today.

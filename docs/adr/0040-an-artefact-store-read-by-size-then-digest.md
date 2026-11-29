@@ -1,0 +1,214 @@
+---
+title: "ADR 0040: an artefact store read by size, then digest"
+---
+
+# ADR 0040: a file too big for a bundle's YAML lives in an artefact store laid out as an OCI image layout, cited by a descriptor, and read by its size and then its digest before any parser sees a byte
+
+## Status
+
+Accepted 2026-11-29. Not built yet: the first change that stores a clique table outside the Simulation builds the
+store, and a generator's model is read from one later. Builds on [ADR 0006](./0006-input-digest-is-a-closed-set.md)
+(the closed set of inputs), [ADR 0021](./0021-clique-marginals-are-drawn-through-a-junction-tree.md) and
+[ADR 0036](./0036-binned-number-columns-join-clique-marginals.md) (clique marginals), and
+[ADR 0032](./0032-a-generator-plugin-is-declared-graded-and-stored.md) (a model pinned by its digest). The worker that
+is handed a model's bytes is [ADR 0042](./0042-generator-plugins-run-in-a-sandboxed-worker.md)'s.
+
+## Context
+
+**Two kinds of file do not fit in a bundle's YAML.** A clique table written into the Simulation costs about 80 to 110
+bytes a cell even after a clique's weight table is cited once, so a profile with a few large cliques reaches the 4 MiB
+bound on a bundle file (`MAX_FILE_BYTES` in `flux_engine/seam/resolve.py`) at a few tens of thousands of cells, and the
+YAML scanner spends most of `init`'s time reading numbers back. A learned generator's model file is megabytes of
+weights that the data owner produces and the bundle pins by `model.digest` (ADR 0032 section 2); it does not belong
+in any YAML at all.
+
+**What both need.** One place where the engine reads a file it did not write in this run, and reads it safely: the
+bytes are the ones the bundle names, a swapped, truncated or oversized file is refused before it is parsed, and the
+read cannot be steered to another file. Today there is no such place. ADR 0006 hashes the YAML documents of a bundle
+directory and refuses every other regular file at its top level; it does not descend into subdirectories.
+
+**Borrow before build.** Checked: `flux_engine/safeio.py` (opens with `O_NOFOLLOW`, checks the descriptor after the
+open, and refuses links where `O_NOFOLLOW` does not exist), `hashlib`, and the lock file (no content-addressed store).
+Read:
+
+- The OCI image specification (Apache-2.0, read on main after v1.1.1). A descriptor is `mediaType`, `digest` and
+  `size`. "Before calculating the digest, the size of the content SHOULD be verified to reduce hash collision space";
+  `size` exists "so that a client will have an expected size for the content before processing"; retrieved content
+  "SHOULD be verified against this digest when consumed via untrusted sources". An image layout is a directory with an
+  `oci-layout` file, an `index.json` entry point and a `blobs` directory, and "the content of
+  `blobs/<alg>/<encoded>` MUST match the digest". A descriptor may carry `urls` to download from. The specification
+  says nothing about links.
+- oras-go v3.0.0 (Apache-2.0), `content/oci`: its read-only storage opens the blob's path and returns the file with
+  no check of size or digest, leaving verification to the caller (`content.NewVerifyReader`, a reader limited to the
+  descriptor's size and teed into a digest verifier); it does not look for links on the read path.
+- The huggingface_hub cache (Apache-2.0): blobs named by their hash, with snapshot directories made of links to them.
+- The Git object store: objects named by their hash, checked on read by `git fsck` rather than by every reader.
+
+## Decision
+
+### 1. The layout
+
+A store is a directory laid out as an OCI image layout:
+
+- `oci-layout`, holding `{"imageLayoutVersion":"1.0.0"}`;
+- `index.json`, an OCI image index whose `manifests` list the descriptor of every blob in the store, sorted by digest;
+- `blobs/sha256/`, holding each blob under the 64 lowercase hex digits of its SHA-256, and nothing else.
+
+Only `sha256` is used. The layout lets the standard tools copy a store to and from a registry; the engine itself never
+fetches anything, and `index.json` is written for those tools only: the engine never reads it to decide what a blob
+is or whether one may be read.
+
+### 2. The descriptor
+
+A blob is cited by a descriptor, `{mediaType, digest, size}`, with optional `annotations` (strings to strings, at most
+64 entries of at most 1 KiB each). The engine accepts a descriptor only when:
+
+- `mediaType` is in the store's table of media types, closed except for the types a loaded distribution registers
+  (section 5);
+- `digest` is `sha256:` and 64 lowercase hex digits;
+- `size` is a whole number from zero to the media type's cap.
+
+A descriptor with `urls`, `data` or any member the OCI descriptor does not define is refused. These checks come
+before the store is touched.
+
+### 3. Where a descriptor comes from, and where a store lives
+
+A descriptor is read only from a document whose bytes are already bound, never from the store itself, from a file
+name or from `index.json`. A document is bound when `inputDigest` covers it, when a declaration the bundle pins names
+its digest, or when a Merkle head that a reader takes from a channel it trusts binds the digests it holds; a later
+record that keeps its own files in a store says which of the three binds them. The uses known now:
+
+| Use | The descriptor | The store |
+|---|---|---|
+| Data of a bundle, such as clique tables | in the Simulation's YAML, so `inputDigest` covers it | `store/` inside the bundle directory. ADR 0006's selection does not descend, so the store stays outside `inputDigest` by construction; the descriptors that cite it are inside. A pack ships it, since the bundle format walks the directory. |
+| A generator's model (ADR 0032) | `model.digest` in the generator's declaration, with the size and media type declared beside it | a directory the person names with `--generator-store`, never a path from a bundle |
+
+A later record that keeps files in a store says where that store lives and which bound document cites its blobs.
+
+### 4. Reading a blob
+
+One function reads a blob, given a store's root and a descriptor, and every reader in the engine goes through it:
+
+1. Check the descriptor (section 2), before any file is opened.
+2. Open the root as a directory. Its own path may pass through links the operating system resolves, as `/tmp` does on
+   macOS, but it must itself be a directory and not a link.
+3. Open `blobs`, then `sha256`, then the blob, each relative to the directory before it, with `O_NOFOLLOW`, and the
+   blob with `O_NONBLOCK` as well, so a link anywhere below the root and a FIFO in a blob's place are refused rather
+   than followed or waited on. Where the system has no `O_NOFOLLOW`, each name is checked as `safeio` checks it.
+4. `fstat` the open blob: it must be a regular file with one link (the store's writer never makes a hard link), and its
+   size must equal the descriptor's. A mismatch is refused before a byte is read.
+5. Read exactly `size` bytes into memory in bounded chunks, hashing them as they come. A short read, or a byte past
+   `size`, is refused. The SHA-256 must equal the descriptor's digest.
+6. Only then are the bytes handed on: to the media type's parser, or, for a model, to the sandboxed worker. The bytes
+   handed on are the bytes that were hashed. The file is never opened a second time, so it cannot change between the
+   check and the use.
+
+A refusal names the store, the descriptor's digest and the check that failed, and never quotes a byte of the blob,
+which may hold what a data owner released and nothing more. The refusal codes are registered by the change that
+builds the store.
+
+### 5. Media types
+
+The store holds only media types in one closed table in the store module. Each entry names its type, its cap and its
+reader. Adding one is a change to that table, which brings its parser and that parser's fuzz test.
+
+| Media type | Cap | Read by | Added by |
+|---|---|---|---|
+| the clique-table type, with its format chosen by a borrow-before-build search in the change that adds it | set by that change | the engine's parser of that format | the first change that stores clique tables |
+| `text/markdown`, UTF-8 | 1 MiB | the engine, as NFC text with no control character but line ends and tabs | the store itself |
+| a model file type | 1 GiB | nobody in the engine: its bytes go to the sandboxed worker only (ADR 0042) | the first plugin that reads a model |
+
+A distribution that the engine loads only on the person's word may register a media type of its own with the store
+module, with its cap and its reader, instead of editing the table; the rules below bind that reader as they bind the
+table's, and uninstalling the distribution removes the type. Every parser in the table imports nothing beyond the engine's core dependencies, the standard library and numpy,
+runs no code from the bytes it reads (no `pickle`, no `marshal`, no `torch.load`, no Arrow IPC, no YAML tags), and
+refuses anything its format does not define. A media type that is compressed caps its expanded size before it
+inflates a byte. A blob is never executed.
+
+### 6. Writing a blob
+
+The writer (`fluxsim init` for a bundle's store, the data owner's tools for a model) computes
+the digest and the size from the bytes in memory, then:
+
+1. creates the layout's directories when they are missing, each opened as in section 4;
+2. writes the bytes to a new temporary name in `blobs/sha256/`, opened with `O_CREAT | O_EXCL | O_NOFOLLOW` relative
+   to that directory, and syncs the file;
+3. moves it to its digest's name with `os.replace` inside the same directory, and syncs the directory. When the name is
+   already taken, the writer reads the existing blob as section 4 does instead: the same bytes are kept, and different
+   bytes under that name are refused as a damaged store;
+4. rewrites `index.json` the same way, through a temporary name and `os.replace`, and writes `oci-layout` once.
+
+Nothing is ever deleted by the engine. A blob that no document cites stays until its owner removes it.
+
+### 7. What a run records
+
+A run records the descriptor of every blob it read in its plan, so its receipt binds them, and `EVIDENCE.md` names
+each by its digest: for a model, as "the bytes the engine handed the plugin". The store's layout, its `index.json` and
+the path of its root enter no digest. Two stores holding the same blobs give the same run.
+
+### 8. Tests this record asks for
+
+- A swapped blob, a truncated one, one with a byte appended, one with a byte flipped, and one that grows during the
+  read: each refused, the size checks before a byte is read.
+- A link at the root, at `blobs`, at `sha256` and at the blob; a hard link to a file outside the store; a FIFO and a
+  directory in a blob's place: each refused, and nothing outside the root is opened.
+- Descriptors: a digest that is short, upper case or not hex; a size above the media type's cap; `urls`; `data`; an
+  unknown media type; an unknown member. Each refused before the store is touched, and the descriptor parser fuzzed
+  with Hypothesis.
+- Each parser in section 5 fuzzed with Hypothesis on every run, and with Atheris on the Linux runner; an import-linter
+  contract that the store module and its parsers import neither `pickle` nor `pyarrow` nor `torch`.
+- A writer race: two writers of the same blob, a link planted at the temporary name, a damaged blob under the name.
+- A bundle whose descriptor changes gets another `inputDigest`; the same blobs in two stores at two paths give the same
+  digests.
+
+## Threat model
+
+The four steps of OWASP's Threat Modeling Cheat Sheet (CC BY-SA 4.0): decompose the application, identify and rank
+threats with Microsoft's STRIDE categories as prompts, mitigate, then review and validate.
+
+**1. Decompose.** Principals: the bundle's author, who writes the YAML and the descriptors; the store's writer; a
+person who names a store on the command line; and someone who can write the store's directory but not the documents
+that cite it. Assets: the bytes a run reads, and the files beside the store that a run must never read. Flows: a
+descriptor from a bound document to the reader; bytes from the disk through the hash to a parser or to the worker.
+Trust boundaries: the bound document against the store's directory, and the reader against the parser.
+
+**2 and 3. Threats and mitigations.**
+
+| # | STRIDE | Threat | Mitigation | Test that proves it |
+|---|---|---|---|---|
+| A1 | Spoofing | Another file served under a blob's name | the digest of the bytes read must equal the descriptor's | the swapped-blob test |
+| A2 | Tampering | A truncated, extended or altered blob, or one that grows while it is read | size from `fstat` against the descriptor before reading; exactly `size` bytes read; the digest after | the truncate, append, flip and grow tests |
+| A3 | Tampering | A descriptor changed in the YAML | the YAML is in `inputDigest`, so a changed descriptor is another bundle | the descriptor-change test |
+| A4 | Tampering | The file changes between the check and the parse | the parser gets the bytes that were hashed, from one open and one read | a test that replaces the file after the read and shows the parser had the hashed bytes |
+| A5 | Information disclosure | A read steered outside the root: `..`, an absolute path, a link, a hard link to a secret | the path is built from checked hex only; every name opened relative to its directory with `O_NOFOLLOW`; one link per blob | the link, hard-link and descriptor tests |
+| A6 | Information disclosure | A refusal that prints what a blob holds | refusals name digests and checks only | a blob holding a canary; the canary appears in no message |
+| A7 | Denial of service | A huge size, a FIFO, a device, or a compressed bomb | a cap per media type checked before the open; regular files only, opened without blocking; expanded size capped before inflating | the cap, FIFO and directory tests; a bomb test for any compressed type |
+| A8 | Elevation of privilege | Code run by a parser: `pickle`, `torch.load`, an Arrow extension type, a YAML tag | a closed table of media types; parsers that run no code; a model's bytes parsed only inside the sandboxed worker | the parser fuzzing; the import-linter contract; an unknown or pickled type refused |
+| A9 | Tampering | A writer led by a planted link to overwrite a file outside the store, or a damaged blob kept as good | temporary names opened with `O_EXCL` and `O_NOFOLLOW` in the store's own directory; an existing blob read and checked, never trusted | the writer-race tests |
+| A10 | Repudiation | No record of which bytes a run used | every descriptor read goes into the plan and its receipt; `EVIDENCE.md` names each | an evidence test that names the digests of a run's blobs |
+| A11 | Information disclosure | A descriptor that makes the engine fetch from the network | `urls` and `data` refused; the engine has no fetch path | the descriptor tests; the offline suite |
+| A12 | Elevation of privilege | A registered media type whose reader runs code, takes over a core type, or outlives its distribution | registration only from a distribution loaded on the person's word; a registered type may not reuse a core type's name; its reader bound by section 5's rules; uninstalling the distribution removes it | a registration that reuses a core type refused; an import-linter contract over registered readers (no `pickle`, `pyarrow` or `torch`); an uninstall test that the type is gone and the core suite green |
+
+What stays outside: a person who can write both a bundle's YAML and its store can make any bundle they like, as they
+can today; the store adds no way to read a file that the bundle's own descriptors do not name.
+
+**4. Review and validate.** The change that builds the store maps each row to its test in its description and is
+reviewed against this table before it merges; each change that adds a media type adds its parser's rows.
+
+## Consequences
+
+- A clique table or a model leaves the YAML, so the 4 MiB bound applies to the documents a person reads and edits, not
+  to the numbers a profile publishes.
+- A bundle with a store is a directory with a subdirectory, and it is shipped as one; a bundle without one is
+  unchanged, and so is every digest of it.
+- Every reader of a file the run did not write goes through one function, so one set of tests covers them all.
+- The store can be pushed to and pulled from an OCI registry with the standard tools, as a way to hand a model or a
+  clique table over; the engine itself stays offline.
+
+## What would change this decision
+
+- A second hash algorithm: the layout already names the algorithm in the path, and the table of section 2 would gain it.
+- A blob too large to hold in memory: the reader would have to hash and parse in one pass over a private copy, since
+  a map of a file another process can write is not the file that was hashed. This version refuses such a blob by its
+  media type's cap.
+- A need to read a store over the network: refused in this version; it would come with its own record.
