@@ -247,7 +247,7 @@ see.
 
 **2 and 3. Threats and mitigations.**
 
-| # | STRIDE | Threat | Mitigation | Test that proves it |
+| # | STRIDE | Threat | Mitigation | Test that checks it |
 |---|---|---|---|---|
 | L1 | Spoofing | An entry that claims to be a release it is not | entries carry release digests; the profile's entry is built by the engine from the pinned profile, a model's from the account `model.digest` binds | an entry naming another release's digest is refused |
 | L2 | Tampering | An understated epsilon, rho or noise | every event recomputed; a stated loss below the recomputation refused | understatement tests; the dp-accounting comparisons of section 11 |

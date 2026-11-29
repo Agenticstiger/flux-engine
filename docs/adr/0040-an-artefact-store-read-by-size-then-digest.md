@@ -175,7 +175,7 @@ Trust boundaries: the bound document against the store's directory, and the read
 
 **2 and 3. Threats and mitigations.**
 
-| # | STRIDE | Threat | Mitigation | Test that proves it |
+| # | STRIDE | Threat | Mitigation | Test that checks it |
 |---|---|---|---|---|
 | A1 | Spoofing | Another file served under a blob's name | the digest of the bytes read must equal the descriptor's | the swapped-blob test |
 | A2 | Tampering | A truncated, extended or altered blob, or one that grows while it is read | size from `fstat` against the descriptor before reading; exactly `size` bytes read; the digest after | the truncate, append, flip and grow tests |

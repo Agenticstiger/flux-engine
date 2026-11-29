@@ -209,7 +209,7 @@ system's confinement, and the engine's value checks.
 
 **2 and 3. Threats and mitigations.**
 
-| # | STRIDE | Threat | Mitigation | Test that proves it |
+| # | STRIDE | Threat | Mitigation | Test that checks it |
 |---|---|---|---|---|
 | W1 | Elevation of privilege | Plugin code runs with the person's rights before any confinement: a `.pth` file, `sitecustomize` or `usercustomize`, an import-time hook, in the worker or in the engine's own process | plugins installed as wheels into a plugin directory that is never on the engine's `sys.path` nor a site directory; a `RECORD` with a `.pth` file or a customize module refused; a plugin in the engine's own environment refused; `python -I -S -B`; the worker confined before it imports the plugin | the `.pth` probe run against both the worker and the engine's process; a `sitecustomize` probe; a plugin in the engine's environment refused |
 | W2 | Elevation of privilege | Escape through a kernel interface or another program: `io_uring`, `ptrace`, `bpf`, a namespace, a new process, a shell from the read-only directories | on Linux the worker's own seccomp filter (`execve` and `execveat` refused outright, `clone3` answered `ENOSYS`, non-thread `clone`, `fork` and `vfork` refused) and `PR_SET_NO_NEW_PRIVS`; on macOS Seatbelt denies `process-fork` and any `process-exec` but the interpreter's | the `io_uring`, `ptrace`, `fork`, `posix_spawn`, `multiprocessing`, `clone3` and shell probes, on each system |
