@@ -1,0 +1,277 @@
+---
+title: "ADR 0043: a living clone runs a world forward on a clock"
+---
+
+# ADR 0043: a living clone is a run continued past its history's end on a clock, every value addressed by entity and version and never by tick, each tick a leaf of a Merkle tree, and changes made only through a bounded entries log
+
+## Status
+
+Accepted 2026-11-29. Not built yet. This is the deterministic mode, `fidelity: deterministic`. It relaxes section 11
+of [ADR 0017](./0017-an-entity-is-a-chain-of-versions.md) for cloned emits and adds a clone-only progress topic
+beside section 9 of [ADR 0038](./0038-a-kafka-sink-keys-records-by-entity-delivers-each-stream-exactly-once-and-sends-only-what-its-audience-may-see.md).
+The formats another tool needs to verify a clone (the clock, the `clone`, `open` and `agentic` blocks, the tick leaf,
+the tree head, the checkpoint header, the entries record and the content stores) are stated normatively in the FLUX
+specification's RFC-11, with the schema in flux-spec 0.6.0; this record is the engine's side of them. The model-assisted mode
+builds on this record in [ADR 0044](./0044-a-model-proposes-to-a-clone-the-engine-decides.md).
+
+## Context
+
+**What exists.** ADR 0017 section 10 lets a window grow without rewriting a version, and its "What would change"
+sketches a chain going on past `until`. [ADR 0027](./0027-a-history-projects-snapshots-events-and-periods.md) projects
+a history into Debezium `c`, `u` and `d` events; [ADR 0025](./0025-dates-follow-seasonal-rates-dwell-times-and-exposure.md)
+gives dwell families and seasonal rates. Kernel 0.2.0 addresses every draw by a Philox counter, so no generator state
+is ever saved. ADR 0038 sends Kafka transactions with their progress inside and paces outside the digest. Missing: an
+open horizon, continuation rules, a tick log, checkpoints, a commit per segment, and verify across windows.
+`flux_engine/core/clock.py` refuses any time outside `timeBounds`; ADR 0038 keeps a paced stream's progress in a
+consumer group offset, which brokers drop after seven days.
+
+**Borrow before build.** In the repository: the `heapq` scheduler (`core/clock.py`), addressable draws
+(`core/kernel2.py`), dwell draws (`generator/dwell.py`), atomic writes with `fsync` (`safeio.py`), replay
+(`stages/replay.py`) and the sinks. The lock file pins confluent-kafka 2.16.2, deltalake 1.6.6, pyiceberg 0.12.0,
+adbc-driver-manager 1.13.0 and pyarrow 26.0.1. Read: SimPy 4.1.2 (MIT; its real-time pacing and strict mode, adapted
+onto the engine's scheduler); Mesa, Salabim and AnyLogic (diverged from: shared random streams); RFC 9162 section 2.1.1
+(the Merkle Tree Hash: `HASH(0x00 || d)` for a leaf, `HASH(0x01 || left || right)` for a node, split at the largest
+power of two below `n`) and transparency-dev/merkle at `ff0af9a8d545` (Apache-2.0), whose `testonly/constants.go` holds
+the roots of trees of 0 to 8 leaves; Kafka's transactions (KIP-98) and exactly-once source connectors (KIP-618, which
+writes "source records and their source offsets" in one transaction); KIP-890's server-side defence against hanging
+transactions; Debezium's envelope; dbt snapshots' close-then-insert; Delta application transactions and pyiceberg's
+snapshot properties; Synthea's and SCXML's state vocabulary; Kaplan-Meier, the G-test and CUSUM for scoring windows;
+Hypothesis's rule-based state machines for start, pause, crash and resume. No new dependency.
+
+## Decision
+
+### 1. The clock
+
+- `G` is the history's `until` as an instant. Genesis is today's run: every record at or before `G`, byte for byte.
+  Tick `k`, from 1, covers `(G + (k - 1) * tick, G + k * tick]`, with `tick` from the Simulation's `spec.clock.tick`,
+  `P1D` by default.
+- No draw reads the tick, so the rows are the same at any tick size. The wall clock never enters a byte.
+- **Pace** is outside every digest: `max` backfills and catches up; `realtime` and `xN` map world time to wall time;
+  `live` catches up, then follows the wall clock. The anchor resets at each start and resume. Behind schedule, the
+  clone never skips or reorders a tick; `--behind fail` stops it once a tick is a whole tick late.
+- `--ticks N` and `--to T` are stop conditions outside every digest. A pause is a stop at a tick boundary: `SIGINT` or
+  `SIGTERM` ends the tick, commits it and writes a checkpoint.
+
+### 2. What moves after `G`
+
+| What | Rule |
+|---|---|
+| The version open at `G` | its remaining life under the dwell rule, given its age |
+| Later versions | a length from `length` or a dwell family given the state; a value from `transitions`; a reason by one draw per change over the classes used before `G`, `untracked` included |
+| Ends | an optional hazard per year by state; an end at the instant of a change wins |
+| New entities | thinning on candidate numbers at the rate times the seasonal factors, against the envelope of section 7; candidate `m`, when accepted, is entity `E + m` |
+| Events | `c`, `u` and `d` with `before` and `after`; record time is the change plus an uncut lag, never before the entity's previous record |
+
+Every draw after `G` is on a new path shape, `("sim", sim_id, "gen", exposeId, "continue", entity, version)`, at
+positions the kernel specification fixes (0, the remaining life of the version open at `G`; 1 and 2, the next length
+and reason; 3, the end hazard; `256 + c`, the tracked values), so no existing address moves. Arrivals have a path of
+their own. The new paths stay out of the seed-path ledger, as the cell path does. The continuation rules are module
+facts (ADR 0018), under `extensions["com.agentics.flux/1"].continuation`; they enter the plan digest and the clone's
+identity, never `H`, so genesis is the run of the same bundle without them.
+
+**The rule that keeps it sound: a value at time `t` reads only its own addresses and values at or before `t`.** Version
+1 refuses by name what would read the whole window: exact allocation, counts by exposure, sibling windows,
+`parent.lifetime: true`, a parent that is itself a history, `snapshots` and `periods` of a cloned history, a key
+spread over a declared range, and any rule that reads `timeBounds.end`. Records go by record time, entity, version,
+then `c`, `u`, `d`, and a `d` is followed by its tombstone, so the order is the content's and a checkpoint holds no
+scheduler counter. An untracked change draws nothing at `256 + c` and keeps every column but its validity window.
+
+**Keys and dates.** Version keys are the natural entity and the start; other keys are STRING, `uuid` or an undeclared
+INT on the row's stream position. ADR 0017 section 11 is relaxed for cloned emits: their date ranges may pass
+`timeBounds.end`. The clone's reach is the earliest range end or key room; `plan` prints it, and a step past it is
+refused. A dwell is never cut at a range end.
+
+### 3. Leaves, the head, and replay
+
+- Leaf 0 holds the genesis `runDigest`. Leaf `k` is the canonical JSON (RFC 8785) of tick `k`'s streams, each with its
+  row count and digest, and of the entries that took effect at tick `k` (section 6), by digest.
+- The leaves form an RFC 9162 Merkle tree. Its head after tick `N` is the clone's digest at `N`.
+- `fluxsim clone replay --through N --assert-head H` recomputes the head from the bundle, the seed and the entries log,
+  and refuses any other head, as `replay --assert-digest` does. The head after 1,000 ticks is the same for one run,
+  1,000 one-tick steps, any split, a resume from every checkpoint, any pace, and every CI cell.
+- The tests pin transparency-dev/merkle's roots for trees of 0 to 8 leaves as hex constants, attributed in the test
+  file, with no Go toolchain in CI, and check consistency proofs against the RFC's verification steps.
+
+### 4. Checkpoints, and what they are trusted for
+
+A checkpoint is a cache, kept as two blobs of an artefact store at `checkpoints/` in the clone directory and read only
+through [ADR 0040](./0040-an-artefact-store-read-by-size-then-digest.md)'s reader: a header, which the clone's receipt
+cites by descriptor, and a body, which the header cites, of ADR 0040's JSON record type and gzip NDJSON type. The
+receipt is not a bound document: a checkpoint's
+descriptors rest on the checkpoint trust assumption below, and only checkpoints and [ADR 0044](./0044-a-model-proposes-to-a-clone-the-engine-decides.md)'s outcome index read
+a descriptor from an unbound record. Its header holds the tick, the kernel version, the plan digest, the clone id, the arrival
+cursor, the row counters, the tree's right edge (at most `log2(N) + 1` hashes), the counts of entries and outcomes in
+force, and the digest and plain size of its body. The body is canonical NDJSON, one line per active entity sorted by
+entity: its current version and start, next change, scheduled end, last record time, the current version's final row
+and the records waiting on a lag. It is gzip on disk. Since the header is not bound, a header whose stated plain size exceeds a fixed ceiling the
+engine sets, 1 GiB, is refused before a byte is inflated; below it, the media type's reader inflates the body to at
+most the stated size and checks the digest of the plain bytes before it parses a line. One is written every 100 ticks or every 5 wall minutes, whichever comes
+first, through a temporary name and `os.replace`; three and genesis are kept, and pruning older checkpoints, which deletes only blobs
+no kept checkpoint cites, is the one deletion the clone makes in a store, an exception to ADR 0040 section 6 that this record names. A checkpoint of an unknown format is
+rebuilt from an older one.
+
+**The checkpoint trust assumption.** A checkpoint is trusted as a stage is under
+[ADR 0015](./0015-one-generation-per-run.md): it is checked against the clone's receipt and against the head the
+receipt records at its tick, and refused under another kernel, but whoever can write the clone directory can write a
+checkpoint and a receipt that agree, and so forge a continuation. Across a trust boundary, `fluxsim clone resume
+--from genesis` regenerates from the bundle instead, and `clone replay --assert-head` against a head taken from a
+channel the reader trusts detects any forgery, since the head binds every leaf. `EVIDENCE.md` states the assumption.
+
+### 5. Sinks
+
+Version 1 streams the events a history emits, which are append-only. The clone directory is the record of reference:
+NDJSON per stream and segment, the segment's manifest written last as its commit.
+
+| Sink | One commit | Resume reads |
+|---|---|---|
+| Kafka | one transaction across the clone's topics per segment, holding a progress record `{tick, record, head}` with ADR 0038 section 9's settings fingerprint, keyed by the clone id on the clone's own compacted progress topic; one `transactional.id` per clone and target | the progress record |
+| ADBC | rows and a cursor row holding the tick and the head | the cursor |
+| Delta, Iceberg | `txnAppId` the clone id, `txnVersion` the tick; the tick and the head in Delta's commit info and Iceberg's snapshot summary | the table's log |
+
+Parquet and Arrow files of a clone come from `fluxsim clone export`, a static run directory the batch sinks write as
+they write any run. A clone needs three things the emit seam's sink protocol does not hold today: a transaction that
+spans every stream of one target, a commit that carries the progress record, and a read of the last committed
+progress on resume. They belong to the sink target, not to one stream's sink, so they are optional members of the
+target, added to `flux_engine/api/emit.py` and `flux_engine/sinks/registry.py` by the change that lands the engine's
+columnar spine; each clone sink implements them, and a target without them cannot serve a clone and is refused. A
+segment is a whole number of ticks at pace `max`; a paced clone commits every second, as ADR 0038 section 10 does, and
+a commit inside a tick says in the progress record's `record` how many of that tick's records it holds, with `head`
+the head through the last whole tick.
+
+Resume takes the clone directory's single-writer lock (`flock`, as ADR 0038 section 9 does) and opens each Kafka
+producer under its `transactional.id`, which fences any earlier one, before it reads progress. The committed tick is
+the least cursor over the sinks, and every cursor carries the head through its last whole tick. The clone regenerates
+silently from the checkpoint before it, checks each leaf against the recorded one, and refuses unless its own head at
+each cursor's tick equals the head that cursor holds and the settings fingerprint is unchanged; then it sends on. A
+forged, replayed or stale cursor, a directory restored from an older backup and a lost entries log are therefore
+refused, never resent or skipped. `fluxsim run --sink kafka:` keeps ADR 0038 section 9 as it is: the
+progress topics are for clones only, beside the group offset and `sink-receipts.json`, so no shipped sink changes and a
+run needs no new topic rights. Each clone has its own progress topic, named from its clone id or by an option; resume
+refuses one whose `cleanup.policy` is not `compact` alone, and the operator grants Write on it to the clone's principal
+only, as `EVIDENCE.md` says. A clone needs the right to create that one topic. A stream goes only to an audience whose minimum grade the run meets, as ADR 0038 decides. A clone's sinks
+are the engine's sinks, behind the emit seam's sink protocol (`flux_engine/api/emit.py`); the clone adds no protocol
+of its own.
+
+**The clone id** is the digest of the plan digest, the clone block and a nonce from `os.urandom`, recorded in the
+clone's manifest. `clone start` always makes a new one and `resume` keeps it, so two clones of one bundle never share a
+`transactional.id`, a progress record or a Delta transaction id, even when their bytes are equal. The head does not read
+the id: two clones of the same world have the same head.
+
+### 6. The entries log
+
+The only way to change a running clone's law is an entry. People write entries in this mode, and models propose them
+in ADR 0044's; the kernel checks both the same way.
+
+- **What is open.** The Simulation's `spec.clone.open` names each parameter that may change, with its bounds: a
+  multiplier's range (`times`) for a rate, a hazard or a dwell, with an optional `klPerWindow`, or a divergence cap (`klPerDecision`, `klPerWindow`, in
+  nats) for a transition row, and the columns (`by`) whose levels form its groups. A group is an archetype: one
+  combination of declared levels, read when a version starts, at most 256 per parameter.
+- **An entry** is `{parameter, group, value}`, from its author, in RFC-11's form: a multiplier's value is an integer
+  in thousandths, and a transition row's is an object from each state the bundle allows to an integer weight in
+  millionths, summing to 1,000,000. The kernel sets the rest itself: `author` (`person` for an entry given on the
+  command line, or `scenario` or `archetype`, the role of the skill whose proposal it accepted), `seq`, and `from`, the first tick not yet generated, or a
+  model's cadence start in ADR 0044's mode, so no author can backdate an entry or choose how it ranks. An entry is
+  written to the clone's `entries.ndjson` and synced before the first row it shapes is drawn, and the digest of the
+  entries that take effect at a tick is bound into that tick's leaf.
+- **No composing.** The latest entry per group and parameter wins. Every value is measured from the bundle's own
+  value, never from another entry's, and ties at one `from` go by a fixed rank: a person's entry wins over a scenario
+  skill's, a scenario skill's over an archetype skill's, then the later `seq` wins. The law in force therefore stays within its bounds however many entries arrive. An
+  entry equal to the bundle's value returns its group to the bundle's law and frees its share of `klPerWindow`.
+- **Bounds.** A multiplier outside its range is refused. A transition row is a grid of integers: multipliers in
+  thousandths and row weights in millionths, every state the bundle allows at least one grid step, none for a state it
+  forbids. A row whose divergence from the bundle's row exceeds `klPerDecision` is pulled back along the exponential
+  tilt path `q_t` proportional to `p^(1-t) q^t`, whose divergence from `p` grows with `t`: a fixed 20-step bisection
+  finds the largest `t` within the cap, the row is floored at one grid step per allowed state, rounded by largest
+  remainder with ties broken by the state's name in NFC, and checked again; if it is over, the bisection's next lower
+  value is tried, and if none fits the outcome is the bundle's row exactly. The `decimal` context is pinned (28 digits,
+  `ROUND_HALF_EVEN`), sums run in canonical order, and vectors pin the results. The cap and the pull-back apply to every
+  entry, whoever wrote it.
+- **The cap per window.** `klPerWindow` caps the sum, over the groups of one parameter, of each group's divergence
+  from the bundle's law in force: `KL(q || p)` for a tilted row, and `m ln m - m + 1` for a multiplier `m`, the
+  divergence of a Poisson process per unit of its rate and exposure. The kernel checks it when it accepts an entry,
+  before any row the entry shapes is drawn: a tilted row that would pass it is pulled back along the same path to fit
+  what remains, and a multiplier that would pass it is refused. The law changes only when an entry is accepted, so the
+  cap holds at every instant and in every window, and it does not grow with the population.
+- **Versions already open** are re-timed by a change of time on their one recorded random number, with no new draw: a
+  version with recorded quantile `u` ends when its cumulative hazard, under the multiplier in force on each piece,
+  reaches `-ln(1 - u)`, computed in the kernel's own binary64 arithmetic piece by piece, so a multiplier of 1 gives the
+  kernel's draw bit for bit. A version no entry touches keeps the kernel's draw. A family the kernel does not draw by
+  inverse CDF takes entries from its next version instead. A transition's value is drawn at the change, under the law
+  then in force.
+
+### 7. The arrival envelope
+
+Arrivals thin against an envelope at the largest multiplier the `open` block allows for their rate, numbered by
+candidate, with each candidate's attributes drawn before it is thinned, so an accepted arrival is the same entity
+whatever entries say. The bounds therefore shape this mode's arrivals too, and `plan` prints the reach at the envelope.
+
+### 8. Fidelity over time
+
+- **Enforced:** `fluxsim clone verify` runs ADR 0017 section 14's and ADR 0027 section 10's lines and the record order on
+  every window, against the law in force, entries applied; one violating row fails it.
+- **Statistical:** per window, transitions by the G-test, lengths by Kaplan-Meier (many are still open), ends,
+  arrivals, and the population against its expected path (level `lambda E[T]` by Little's law), with a line of its own
+  for the window at the seam. Window scores are correlated, so the accuracy program sets the CUSUM limits by
+  simulation.
+- **Divergence:** verify recomputes `klPerWindow`'s sum from the entries log and fails a window in which it passes the
+  cap, which only a damaged log can show. It also reports the window's divergence along entity paths, in nats: for
+  tilted rows, the sum over the window's changes of the divergence of the row in force at each change, and for a rate
+  multiplier `m` on rate `lambda` over exposure `T`, `lambda T (m ln m - m + 1)`. That figure grows with the population
+  and is reported, not capped. Windows are `spec.clone.window` long, `P7D` by default. The scorecard names each entry
+  in force by digest.
+
+### 9. Commands
+
+`fluxsim clone start BUNDLE [--sink ...] [--pace ...] [--ticks N | --to T]`, `step`, `resume [--from genesis]`,
+`status`, `replay --through N --assert-head H`, `verify`, `export` (a static run directory that `verify` and `ship`
+read), and `entry add CLONE FILE`. `fluxsim init` writes the continuation block from a profile.
+
+## Threat model
+
+The four steps of OWASP's Threat Modeling Cheat Sheet (CC BY-SA 4.0): decompose the application, identify and rank
+threats with Microsoft's STRIDE categories as prompts, mitigate, then review and validate.
+
+**1. Decompose.** Principals: the bundle's author; the person who runs and steers the clone; whoever can write the
+clone directory; the brokers and tables that receive it; their consumers. Assets: the bytes of every tick, the head,
+the entries in force, and sink credentials. Flows: the bundle and the entries log into the kernel; ticks into the
+clone directory and the sinks; checkpoints out and back in on resume. Trust boundaries: the bundle (bound by
+`inputDigest`) against the clone directory, and the clone against each sink.
+
+**2 and 3. Threats and mitigations.**
+
+| # | STRIDE | Threat | Mitigation | Test that checks it |
+|---|---|---|---|---|
+| C1 | Spoofing | A forged checkpoint forges a continuation | the stated assumption; checked against the receipt, the recorded head and the kernel; `resume --from genesis`; `replay --assert-head` | forged-checkpoint tests: a changed body, header, tree edge and kernel each refused; a consistent forgery caught by `--assert-head` |
+| C2 | Tampering | A leaf, a segment or a manifest changed after its commit | the head binds every leaf; leaves bind stream digests; `verify` and `replay` recompute | a changed segment and a changed leaf each fail `replay --assert-head` |
+| C3 | Tampering | An entry outside its bounds, past its caps, backdated, or ranked by its own author | the `open` block's bounds; `klPerDecision` and `klPerWindow` checked at acceptance, with the pull-back, for every author; `from`, `author` and `seq` set by the kernel | a fuzzed entries file: no entry passes a check it should fail, none takes effect before the next tick, no window's sum passes its cap, no enforced line fails |
+| C4 | Tampering | The wall clock, the tick size or the pace leaking into a byte | no draw reads the tick or the wall clock; pace and stop conditions outside every digest | the negative kernel for wall-clock reads; rows at a 1-hour tick equal rows at 1 day; heads equal at every pace on a fake clock |
+| C5 | Repudiation | Rows shaped by an entry nobody can name | entries written ahead and bound into the leaf by digest; the scorecard and `EVIDENCE.md` name each | deleting an entry refuses `replay` at its tick |
+| C6 | Tampering | Two worlds mixed in one topic or table | the clone id with a nonce; one `transactional.id` per clone and target; each clone's own progress topic, writable by its principal only | a second clone of one bundle gets another id and another transactional id |
+| C7 | Denial of service | A hanging transaction stalls a `read_committed` topic; a checkpoint bomb; a clone past its reach | a transaction timeout and fencing by `transactional.id` on resume; a header stating more than 1 GiB refused before inflation, and inflation capped at the stated size; the reach refused | 100 `kill -9` trials in the Kafka nightly; a bomb test; a header stating 2^60 bytes refused before a byte is inflated; a step past the reach refused |
+| C8 | Information disclosure | Sink credentials in a file, a log or a digest; a stream sent to an audience its grade does not meet | ADR 0038's secret handling and audience gate, unchanged for clones | the Kafka nightly; the audience tests run on a clone |
+| C9 | Elevation of privilege | A link or a FIFO planted in the clone directory, read or written through | the directory written with `safeio`'s no-follow opens; checkpoints and outcomes read only through ADR 0040's reader; segments and logs opened without following links | link and FIFO tests on every file the clone reads |
+| C10 | Denial of service | Crash between a tick's rows and its commit | the segment manifest last; resume from the least cursor; leaves checked on regeneration | 100 `kill -9` trials: a `read_committed` consumer sees each record once and the head holds |
+| C11 | Tampering | A forged, replayed or stale cursor makes resume skip or resend ticks, or mixes two worlds after a restore | the producer fenced before progress is read; every cursor carries the head; resume refuses a head or settings fingerprint that differs from its own; the directory lock | a forged lower tick, a forged higher tick and a wrong head on the progress record and on an ADBC cursor row are each refused; a directory restored from an older backup is refused; two concurrent resumes: the second is refused |
+
+What stays outside: a person who can write both the bundle and the clone directory can make any clone they like; the
+head, taken from a trusted channel, is what binds a clone to its bytes.
+
+**4. Review and validate.** Each change that builds a part of this record maps the rows it touches to their tests in
+its description and is reviewed against this table before it merges.
+
+## Consequences
+
+- A bundle can run forward as long as its reach allows, and every byte past `G` is fixed by the bundle, the seed and
+  the entries log.
+- Genesis is unchanged, so no golden moves and `init` keeps its output. The seam at `G` is visible: before it the
+  layout sets the change rate and after it the dwell does, so records thin out for about one mean lag after `G`. `plan`
+  prints both rates, and verify has a line for the seam.
+- Until arrivals land, a clone's population can only shrink.
+- The arrival envelope makes a clone's arrivals depend on the bounds its `open` block declares.
+- Each clone needs one compacted topic of its own on its Kafka cluster.
+
+## What would change this decision
+
+- A rule that must read the whole window: it would need a design of its own before a clone could carry it.
+- A key layout with room for arrivals: a natural key laid out in bins could then be cloned beside them.
+- A broker that keeps a consumer group's offsets indefinitely: the progress topic could go.
