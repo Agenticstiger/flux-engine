@@ -72,8 +72,8 @@ archetypes, plus one per text pool due.
 ### 3. Budgets per window
 
 For a clone, a skill's `tokenBudget` caps one call, as RFC-04's `min(skill, policy)` does today, and
-`agentPolicy.tokenBudget` caps the sum of all skills' calls in one `budgetWindow`, renewing with the next. The window is
-a whole number of ticks, by default the shortest cadence. `plan` sums, per window, the per-call caps of every call
+`agentPolicy.tokenBudget` caps the sum of all skills' calls in one `budgetWindow`, renewing with the next. The window,
+`budgetWindow`, is required under `fidelity: agentic` and is a whole number of ticks. `plan` sums, per window, the per-call caps of every call
 scheduled in it and refuses a bundle whose window exceeds the policy's budget, so no archetype is starved by its
 place in the order; it prints each window's sum, since a window in which text pools fall due can be the largest. Calls
 are charged their requested tokens in canonical ordinal order, never in the order they finish, and spend is restored
@@ -93,8 +93,8 @@ vectors; the engine's pin on the specification, one line for every run, moves to
   least sink cursor has no stored outcome: regeneration never calls a model, so no row that reached a sink rests on
   an answer the clone forgot or asked for again.
 - **Bind.** Each tick's leaf binds, for every call due at it, the key, the model pin, the outcome's digest, the kernel's
-  verdict (accepted, pulled back, refused or fallback) with the digest of the entries it produced, and the tick's
-  `decisionsDigest`.
+  verdict (accepted, pulled back, refused or fallback) and `produced`, the digest of what the call produced, and the tick's
+  `decisions`, the digest of its decision records: RFC-11's leaf fields.
 - **Replay never calls a model.** `clone replay` re-runs `AIGate.call` against the stored outcomes, so
   `decisions.ndjson` comes out byte for byte; replayed flags, tokens and times go to a versioned sidecar outside every
   digest. A missing or mismatched outcome refuses the replay, naming the tick and the skill.
@@ -108,7 +108,8 @@ The outcome store is an artefact store of [ADR 0040](./0040-an-artefact-store-re
 `outcomes/` in the clone directory, read by size and then digest like any other. It holds the bytes each server
 returned, as received, or a typed record of a non-answer holding its kind and reason and never an elapsed or a wall
 time, since a leaf binds it. `outcomes.ndjson` maps each key to its outcome's descriptor, the model's identity, and the
-tokens requested and used. Checkpoints carry the index. `fluxsim clone outcomes export | import` copies both, so a
+tokens requested and used. A checkpoint's header states how many outcomes the index held at its tick ([ADR 0043](./0043-a-living-clone-runs-a-world-forward-on-a-clock.md)
+section 4), and resume refuses an index that holds fewer; the index itself stays in `outcomes.ndjson`. `fluxsim clone outcomes export | import` copies both, so a
 clone replays elsewhere offline. The index is not a bound document, so its trust rests on the head, the third kind of
 binding ADR 0040 section 3 names: each outcome's digest is bound into its tick's leaf, a replay that reads an outcome
 whose digest differs from its leaf's is refused, and across a trust boundary the head comes from a channel the reader
@@ -134,9 +135,10 @@ twin attributes differences; it promises no variance reduction.
 - **No third-party code in the call path in this version.** The package's own client sends one `POST` to the
   OpenAI-compatible chat route of one endpoint. The body is the engine-built bytes, checked against the prompt digest
   before they are sent; redirects are not followed; proxy settings from the environment are ignored; the response is
-  capped in size, the whole exchange has one deadline rather than a timeout per read, and the response is stored as
+  capped at 16 MiB, ADR 0040 section 5's record cap, and an over-cap response is recorded as a transport error with
+  reason `responseTooLarge`; the whole exchange has one deadline rather than a timeout per read, and the response is stored as
   received.
-- **Loopback only:** the endpoint is a literal loopback address, `127.0.0.1` or `::1`, with a port. A host name,
+- **Loopback only:** the endpoint is a literal loopback address, `127.0.0.1` or `[::1]`, with a port. A host name,
   `localhost` included, is refused, so name resolution cannot move the endpoint. The URL is parsed once and the
   client connects to the address it checked; userinfo, a zone id and an IPv4-mapped form such as
   `::ffff:127.0.0.1` are refused. FLUX ships no model. Where the server
@@ -204,10 +206,10 @@ outcome store against the leaves that bind it.
 | M1 | Tampering | Prompt injection through bundle text or scenario notes steers the world | a model's only output is a checked proposal: schema, bounds, the cap and pull-back, `from` set by the kernel; the client reaches one route | a fuzzing stub with 10,000 hostile answers: none passes a check it should fail, none backdates an entry, no enforced line fails |
 | M2 | Information disclosure | Records reach a prompt | prompts are built from the contract and synthetic aggregates only, never from a profile statistic, a row or a key | canaries placed in the bundle's profile statistics (a marker transition weight, count or rate) and in Simulation fields outside the contract never appear in a prompt; a prompt builder that serialises the bundle fails the test |
 | M3 | Information disclosure | Memorised or author text reaches a pool | notes kept out of text prompts; the text checks of section 8 | canaries in scenario notes never appear in a pool text |
-| M4 | Repudiation | A row rests on an answer nobody recorded | outcomes written ahead and bound into leaves; resume refuses a cursor inside a cadence without its outcome | 100 `kill -9` trials of a paced clone against a stub that answers differently on every call: no record reaches a sink built on an unrecorded answer, and resume reaches the same head; a clone directory restored from a backup older than the sink cursor is refused |
-| M5 | Spoofing, Information disclosure | Another process holds the loopback port, answers, and reads the prompts and any key sent | the stated assumption, which names what such a process sees; any key sent is one used for nothing else; the reported model identity recorded; every answer bounded and recorded | a squatter stub answering hostile proposals: nothing passes the bounds, and the evidence names the identity it reported |
+| M4 | Repudiation | A row rests on an answer nobody recorded | outcomes written ahead and bound into leaves; resume refuses when any cadence that starts at or before the least sink cursor has no stored outcome, and regeneration never calls a model | 100 `kill -9` trials of a paced clone against a stub that answers differently on every call: no record reaches a sink built on an unrecorded answer, and resume reaches the same head; a clone directory restored from a backup older than the sink cursor is refused |
+| M5 | Spoofing, Information disclosure | Another process holds the loopback port, answers, and reads the prompts and any key sent | the stated assumption, which names what such a process sees; any key sent is one used for nothing else; the reported model identity recorded; every answer bounded and recorded | a squatter stub answering hostile proposals: nothing passes the bounds, and the evidence names the identity it reported; a canary key set in the environment never appears in the outcome store, `EVIDENCE.md`, a log line or an error message |
 | M6 | Spoofing | The endpoint moved off the machine: a host name, a redirect, a proxy, DNS rebinding | literal loopback addresses only; no redirects; environment proxies ignored | endpoint tests for each; the socket-blocked suite |
-| M7 | Denial of service | A slow, endless or huge answer; a spent budget | the response cap; a timeout recorded as an outcome; `--behind fail`; the window budget, checked at `plan` | cap, timeout and window-budget tests |
+| M7 | Denial of service | A slow, endless or huge answer; a spent budget | the response cap; a timeout recorded as an outcome; `--behind fail`; the window budget, checked at `plan` | cap, timeout and window-budget tests; an over-cap response recorded as a transport error; `--behind fail` stops a clone whose model call makes a tick a whole tick late |
 | M8 | Elevation of privilege | Third-party code in the call path forges an answer or a token count | the package's own client on the standard library; later adapters only inside ADR 0042's sandbox | an import-linter forbidden contract over every third-party distribution in the lock file, for the client's modules |
 | M9 | Tampering | The outcome store changed after the fact | ADR 0040's reads; leaves bind each outcome's digest; replay refuses a mismatch | a changed outcome and a deleted one each refuse replay at their tick |
 | M10 | Information disclosure | A model trained on the records leaks them | the stated assumption; a model digest required, which the engine cannot check against the weights the server runs, and a reported identity the server attests itself, both stated in the evidence; a declaration of training on the records refused | the refusal test; the evidence test for the assumption |
@@ -225,8 +227,8 @@ its description and is reviewed against this table before it merges.
 
 - A model-assisted clone replays byte for byte and offline from its outcome store, and a rerun with live calls is a new
   clone.
-- Losing the outcome store loses replay, though not the rows already sent; checkpoints carry its index, and it can be
-  exported.
+- Losing the outcome store loses replay, though not the rows already sent; a checkpoint states how many outcomes it held, and
+  the store can be exported.
 - The grade rests on the owner's word about the model, and the evidence says so.
 - A slow model delays a tick and never reorders one.
 - Model licences are the user's to honour; FLUX ships no model.

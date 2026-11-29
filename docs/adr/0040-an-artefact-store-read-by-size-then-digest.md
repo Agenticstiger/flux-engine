@@ -13,6 +13,9 @@ store, and a generator's model is read from one later. Builds on [ADR 0006](./00
 [ADR 0032](./0032-a-generator-plugin-is-declared-graded-and-stored.md) (a model pinned by its digest). The worker that
 is handed a model's bytes is [ADR 0042](./0042-generator-plugins-run-in-a-sandboxed-worker.md)'s.
 
+**Amended 2026-11-29:** a living clone's checkpoints are the one store read from an unbound record and the one
+store the engine prunes (see the last amendment).
+
 ## Context
 
 **Two kinds of file do not fit in a bundle's YAML.** A clique table written into the Simulation costs about 80 to 110
@@ -213,3 +216,14 @@ reviewed against this table before it merges; each change that adds a media type
   a map of a file another process can write is not the file that was hashed. This version refuses such a blob by its
   media type's cap.
 - A need to read a store over the network: refused in this version; it would come with its own record.
+
+## Amendment of 2026-11-29: a living clone's checkpoints
+
+[ADR 0043](./0043-a-living-clone-runs-a-world-forward-on-a-clock.md) keeps a living clone's checkpoints in a store at `checkpoints/` in the clone
+directory. Two rules of this record change for that store only. Section 3: a checkpoint's descriptors come from the
+clone's receipt, which is not bound, and rest on that record's checkpoint trust assumption; checkpoints are the one
+exception. [ADR 0044](./0044-a-model-proposes-to-a-clone-the-engine-decides.md)'s outcome store is not one: its index rests on the head. Section 6: the clone prunes
+checkpoints older than its last three and genesis, deleting only blobs no kept checkpoint cites; that is the one
+deletion the engine makes in a store. For the gzip NDJSON row, the caller is the clone: the checkpoint header cites
+the body by a full descriptor and states the plain size and digest beside it, and since that header is not bound, a
+stated plain size over 1 GiB is refused before a byte is inflated. The clone adds no row to section 5's table.

@@ -96,18 +96,21 @@ refused. A dwell is never cut at a range end.
 
 A checkpoint is a cache, kept as two blobs of an artefact store at `checkpoints/` in the clone directory and read only
 through [ADR 0040](./0040-an-artefact-store-read-by-size-then-digest.md)'s reader: a header, which the clone's receipt
-cites by descriptor, and a body, which the header cites, of ADR 0040's JSON record type and gzip NDJSON type. The
-receipt is not a bound document: a checkpoint's
-descriptors rest on the checkpoint trust assumption below, and only checkpoints and [ADR 0044](./0044-a-model-proposes-to-a-clone-the-engine-decides.md)'s outcome index read
-a descriptor from an unbound record. Its header holds the tick, the kernel version, the plan digest, the clone id, the arrival
+cites by descriptor, and a body, which the header cites, of ADR 0040's JSON record type and gzip NDJSON type. The clone adds no row to ADR 0040 section 5's media-type
+table. The receipt is not a bound document, so a checkpoint's descriptors rest on the checkpoint trust assumption
+below: checkpoints are the one record whose descriptors come from an unbound record. [ADR 0044](./0044-a-model-proposes-to-a-clone-the-engine-decides.md)'s outcome index is no
+exception: it rests on the head, the third binding of ADR 0040 section 3, and an outcome no leaf binds yet is reused
+only under this same assumption. Its header holds the tick, the kernel version, the plan digest, the clone id, the arrival
 cursor, the row counters, the tree's right edge (at most `log2(N) + 1` hashes), the counts of entries and outcomes in
-force, and the digest and plain size of its body. The body is canonical NDJSON, one line per active entity sorted by
+force, and its body as a full ADR 0040 descriptor (the media type and the stored gzip bytes' digest and
+size), with the plain bytes' digest and size beside it. The body is canonical NDJSON, one line per active entity sorted by
 entity: its current version and start, next change, scheduled end, last record time, the current version's final row
-and the records waiting on a lag. It is gzip on disk. Since the header is not bound, a header whose stated plain size exceeds a fixed ceiling the
-engine sets, 1 GiB, is refused before a byte is inflated; below it, the media type's reader inflates the body to at
-most the stated size and checks the digest of the plain bytes before it parses a line. One is written every 100 ticks or every 5 wall minutes, whichever comes
+and the records waiting on a lag. It is gzip on disk. The reader checks the stored size and then the stored digest, as ADR 0040's reader does for every
+blob. Since the header is not bound, a header whose stated plain size exceeds a fixed ceiling the engine sets, 1 GiB,
+is refused before a byte is inflated; below it, the body is inflated to at most the stated plain size and the plain
+bytes' digest is checked before a line is parsed. One is written every 100 ticks or every 5 wall minutes, whichever comes
 first, through a temporary name and `os.replace`; three and genesis are kept, and pruning older checkpoints, which deletes only blobs
-no kept checkpoint cites, is the one deletion the clone makes in a store, an exception to ADR 0040 section 6 that this record names. A checkpoint of an unknown format is
+no kept checkpoint cites, is the one deletion the clone makes in a store, an exception to ADR 0040 section 6 that ADR 0040's amendment of 2026-11-29 names. A checkpoint of an unknown format is
 rebuilt from an older one.
 
 **The checkpoint trust assumption.** A checkpoint is trusted as a stage is under
@@ -124,15 +127,15 @@ NDJSON per stream and segment, the segment's manifest written last as its commit
 
 | Sink | One commit | Resume reads |
 |---|---|---|
-| Kafka | one transaction across the clone's topics per segment, holding a progress record `{tick, record, head}` with ADR 0038 section 9's settings fingerprint, keyed by the clone id on the clone's own compacted progress topic; one `transactional.id` per clone and target | the progress record |
-| ADBC | rows and a cursor row holding the tick and the head | the cursor |
-| Delta, Iceberg | `txnAppId` the clone id, `txnVersion` the tick; the tick and the head in Delta's commit info and Iceberg's snapshot summary | the table's log |
+| Kafka | one transaction across the clone's topics per segment, holding a progress record `{tick, record, head}` with the sink's settings fingerprint (ADR 0038 section 9's), keyed by the clone id on the clone's own compacted progress topic; one `transactional.id` per clone and target | the progress record |
+| ADBC | rows and a cursor row holding the tick, the head and the sink's settings fingerprint | the cursor |
+| Delta, Iceberg | `txnAppId` the clone id, `txnVersion` the tick; the tick, the head and the sink's settings fingerprint in Delta's commit info and Iceberg's snapshot summary | the table's log |
 
 Parquet and Arrow files of a clone come from `fluxsim clone export`, a static run directory the batch sinks write as
-they write any run. A clone needs three things the emit seam's sink protocol does not hold today: a transaction that
+they write any run: the clone has no live Parquet or Arrow sink. A clone needs three things the emit seam's sink protocol does not hold today: a transaction that
 spans every stream of one target, a commit that carries the progress record, and a read of the last committed
-progress on resume. They belong to the sink target, not to one stream's sink, so they are optional members of the
-target, added to `flux_engine/api/emit.py` and `flux_engine/sinks/registry.py` by the change that lands the engine's
+progress on resume. They belong to the sink target, not to one stream's sink, so they are optional target members of the
+existing sink protocol, added to `flux_engine/api/emit.py` and `flux_engine/sinks/registry.py` by the change that lands the engine's
 columnar spine; each clone sink implements them, and a target without them cannot serve a clone and is refused. A
 segment is a whole number of ticks at pace `max`; a paced clone commits every second, as ADR 0038 section 10 does, and
 a commit inside a tick says in the progress record's `record` how many of that tick's records it holds, with `head`
@@ -140,7 +143,8 @@ the head through the last whole tick.
 
 Resume takes the clone directory's single-writer lock (`flock`, as ADR 0038 section 9 does) and opens each Kafka
 producer under its `transactional.id`, which fences any earlier one, before it reads progress. The committed tick is
-the least cursor over the sinks, and every cursor carries the head through its last whole tick. The clone regenerates
+the least cursor over the sinks, and every cursor carries the head through its last whole tick and the sink's settings fingerprint, the
+digest of the settings that shape its records. The clone regenerates
 silently from the checkpoint before it, checks each leaf against the recorded one, and refuses unless its own head at
 each cursor's tick equals the head that cursor holds and the settings fingerprint is unchanged; then it sends on. A
 forged, replayed or stale cursor, a directory restored from an older backup and a lost entries log are therefore
@@ -149,8 +153,8 @@ progress topics are for clones only, beside the group offset and `sink-receipts.
 run needs no new topic rights. Each clone has its own progress topic, named from its clone id or by an option; resume
 refuses one whose `cleanup.policy` is not `compact` alone, and the operator grants Write on it to the clone's principal
 only, as `EVIDENCE.md` says. A clone needs the right to create that one topic. A stream goes only to an audience whose minimum grade the run meets, as ADR 0038 decides. A clone's sinks
-are the engine's sinks, behind the emit seam's sink protocol (`flux_engine/api/emit.py`); the clone adds no protocol
-of its own.
+are the engine's sinks, behind the emit seam's sink protocol (`flux_engine/api/emit.py`); its three needs are
+optional target members of that existing protocol, and the clone adds no protocol of its own.
 
 **The clone id** is the digest of the plan digest, the clone block and a nonce from `os.urandom`, recorded in the
 clone's manifest. `clone start` always makes a new one and `resume` keeps it, so two clones of one bundle never share a
@@ -246,12 +250,12 @@ clone directory and the sinks; checkpoints out and back in on resume. Trust boun
 | C3 | Tampering | An entry outside its bounds, past its caps, backdated, or ranked by its own author | the `open` block's bounds; `klPerDecision` and `klPerWindow` checked at acceptance, with the pull-back, for every author; `from`, `author` and `seq` set by the kernel | a fuzzed entries file: no entry passes a check it should fail, none takes effect before the next tick, no window's sum passes its cap, no enforced line fails |
 | C4 | Tampering | The wall clock, the tick size or the pace leaking into a byte | no draw reads the tick or the wall clock; pace and stop conditions outside every digest | the negative kernel for wall-clock reads; rows at a 1-hour tick equal rows at 1 day; heads equal at every pace on a fake clock |
 | C5 | Repudiation | Rows shaped by an entry nobody can name | entries written ahead and bound into the leaf by digest; the scorecard and `EVIDENCE.md` name each | deleting an entry refuses `replay` at its tick |
-| C6 | Tampering | Two worlds mixed in one topic or table | the clone id with a nonce; one `transactional.id` per clone and target; each clone's own progress topic, writable by its principal only | a second clone of one bundle gets another id and another transactional id |
+| C6 | Tampering | Two worlds mixed in one topic or table | the clone id with a nonce; one `transactional.id` per clone and target; each clone's own progress topic, writable by its principal only | a second clone of one bundle gets another id and another transactional id; resume refuses a progress topic whose `cleanup.policy` is not `compact` alone |
 | C7 | Denial of service | A hanging transaction stalls a `read_committed` topic; a checkpoint bomb; a clone past its reach | a transaction timeout and fencing by `transactional.id` on resume; a header stating more than 1 GiB refused before inflation, and inflation capped at the stated size; the reach refused | 100 `kill -9` trials in the Kafka nightly; a bomb test; a header stating 2^60 bytes refused before a byte is inflated; a step past the reach refused |
 | C8 | Information disclosure | Sink credentials in a file, a log or a digest; a stream sent to an audience its grade does not meet | ADR 0038's secret handling and audience gate, unchanged for clones | the Kafka nightly; the audience tests run on a clone |
 | C9 | Elevation of privilege | A link or a FIFO planted in the clone directory, read or written through | the directory written with `safeio`'s no-follow opens; checkpoints and outcomes read only through ADR 0040's reader; segments and logs opened without following links | link and FIFO tests on every file the clone reads |
 | C10 | Denial of service | Crash between a tick's rows and its commit | the segment manifest last; resume from the least cursor; leaves checked on regeneration | 100 `kill -9` trials: a `read_committed` consumer sees each record once and the head holds |
-| C11 | Tampering | A forged, replayed or stale cursor makes resume skip or resend ticks, or mixes two worlds after a restore | the producer fenced before progress is read; every cursor carries the head; resume refuses a head or settings fingerprint that differs from its own; the directory lock | a forged lower tick, a forged higher tick and a wrong head on the progress record and on an ADBC cursor row are each refused; a directory restored from an older backup is refused; two concurrent resumes: the second is refused |
+| C11 | Tampering | A forged, replayed or stale cursor makes resume skip or resend ticks, or mixes two worlds after a restore | the producer fenced before progress is read; every cursor carries the head; resume refuses a head or settings fingerprint that differs from its own; the directory lock | a forged lower tick, a forged higher tick and a wrong head on the progress record and on an ADBC cursor row are each refused; a directory restored from an older backup is refused; two concurrent resumes: the second is refused; a cursor whose settings fingerprint differs is refused, on each sink; in the Kafka integration workflow, a stale producer's commit after a new resume has read progress fails as fenced |
 
 What stays outside: a person who can write both the bundle and the clone directory can make any clone they like; the
 head, taken from a trusted channel, is what binds a clone to its bytes.
