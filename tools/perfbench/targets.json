@@ -17,7 +17,7 @@
     "0.867 of the earlier probe's 7.5 at 12, and that share does not carry over."
   ],
   "version": 1,
-  "ceiling": {"loop": "python"},
+  "ceiling": {"loop": "python", "rule": "best-launch"},
   "targets": [
     {
       "id": "big-world-speed-up",

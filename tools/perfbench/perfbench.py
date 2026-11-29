@@ -53,7 +53,8 @@ Default jobs: 1, 4, equal-cores and all-cpus.
 Milestone mode (``--check-targets targets.json``). Measures what the targets need (the
 ceiling probe, the timed cells and the probe runs at 1 job and at each target's job count) and
 judges every target; a missed target, or one that read nothing, exits 3. ``--from FILE`` judges
-a saved results file instead of measuring. A single pull request is never asked for this.
+a saved results file instead of measuring, and exits 5 when its ceiling was taken by a rule
+other than the one the targets name. A single pull request is never asked for this.
 
 Exit codes: 0 pass; 1 bytes differ across jobs or trees outside per-PR mode; 2 a byte changed
 against the baseline or the base tree; 3 a target missed or unread; 4 a world slower than its
@@ -1294,6 +1295,10 @@ def _judge_saved(args: argparse.Namespace) -> int:
     """
     targets = verdicts.load_targets(Path(args.check_targets))
     saved = json.loads(Path(args.from_file).read_text(encoding="utf-8"))
+    differs = verdicts.ceiling_rule_differs(targets, saved)
+    if differs:
+        print(f"NOT JUDGED: {args.from_file}: {differs}", file=sys.stderr)
+        return EXIT_UNMEASURED
     baseline = json.loads(Path(args.against).read_text(encoding="utf-8")) if args.against else None
     res = Results(
         problems=list(saved.get("problems", [])),

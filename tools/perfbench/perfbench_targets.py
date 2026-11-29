@@ -292,6 +292,18 @@ def _check(row: Dict[str, Any], results: Dict[str, Any], baseline: Optional[Dict
     return ("met" if all(line["met"] for line in lines) else "missed"), lines, ""
 
 
+def ceiling_rule_differs(targets: Dict[str, Any], results: Dict[str, Any]) -> Optional[str]:
+    """Why *results* cannot be judged by *targets*: a ceiling taken by another rule, or ``None``."""
+    want = targets.get("ceiling", {}).get("rule")
+    if want is None or not results.get("ceiling"):
+        return None
+    got = results["ceiling"].get("rule")
+    if got == want:
+        return None
+    took = f"by the rule {got!r}" if got else "before the rule was recorded"
+    return f"its ceiling was taken {took}; the targets need one taken by {want!r}: measure it again"
+
+
 def evaluate(
     targets: Dict[str, Any], results: Dict[str, Any], baseline: Optional[Dict[str, Any]] = None
 ) -> List[Dict[str, Any]]:

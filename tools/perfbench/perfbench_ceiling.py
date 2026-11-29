@@ -141,6 +141,11 @@ def _launch_once(
     return results
 
 
+# How a job count's ceiling is taken from its launches. Results record it, and a targets file
+# judges only a ceiling taken by its own rule: a share stated against one rule is wrong under another.
+RULE = "best-launch"
+
+
 def probe(
     python: str,
     jobs: Sequence[int],
@@ -169,6 +174,7 @@ def probe(
             for kind in kinds:
                 raw[kind].setdefault(j, []).append(_launch(python, kind, j, duration, env))
     out: Dict[str, Any] = {
+        "rule": RULE,
         "duration_s": duration,
         "repeats": repeats,
         "python_chunk_iterations": PYTHON_CHUNK,

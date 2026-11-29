@@ -811,3 +811,32 @@ def test_the_ceiling_is_the_best_launch_since_a_busy_neighbour_only_lowers_it(
     got = ceiling.probe("py", [2], repeats=3, kinds=("python",))["loops"]["python"]["jobs"]["2"]
 
     assert got["ceiling_runs"] == [4.0, 2.4, 2.0] and got["ceiling"] == 4.0
+
+
+def test_the_ceiling_records_the_rule_it_was_taken_by(monkeypatch: pytest.MonkeyPatch) -> None:
+    def launch(python: str, kind: str, jobs: int, duration: float, env: Any) -> List[Dict[str, Any]]:  # fmt: skip
+        return [{"chunks": 10, "seconds": 1.0, "cpu": 1.0, "late_s": 0.0}] * jobs
+
+    monkeypatch.setattr(ceiling, "_launch", launch)
+
+    assert ceiling.probe("py", [2], repeats=1, kinds=("python",))["rule"] == ceiling.RULE
+    assert verdicts.load_targets(TOOLS / "targets.json")["ceiling"]["rule"] == ceiling.RULE
+
+
+def test_a_saved_ceiling_taken_by_another_rule_is_not_judged(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    targets = tmp_path / "targets.json"
+    rows = _row(kind="wall", cases=["links"], jobs="all-cpus", max_lone_core_units=9)
+    targets.write_text(json.dumps({**rows, "ceiling": {"loop": "python", "rule": "best-launch"}}))
+    old, same = tmp_path / "old.json", tmp_path / "same.json"
+    old.write_text(json.dumps(_results()))  # a ceiling saved before the rule was recorded
+    now = _results()
+    now["ceiling"]["rule"] = "best-launch"
+    same.write_text(json.dumps(now))
+
+    refused = bench.main(["--check-targets", str(targets), "--from", str(old)])
+    err = capsys.readouterr().err
+
+    assert refused == bench.EXIT_UNMEASURED and "best-launch" in err
+    assert bench.main(["--check-targets", str(targets), "--from", str(same)]) == bench.EXIT_OK
