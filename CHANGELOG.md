@@ -36,12 +36,15 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 ### Security
 
 - A generator plugin is installed, wheels only, into a plugin directory named with the new `--generator-path DIR`
-  flag (`pip install --only-binary :all: --target DIR <plugin>`). The directory is read as metadata and never run as
-  a site directory, so no `.pth` file in it runs. A distribution whose `RECORD` lists a `.pth` file, a
-  `sitecustomize` or `usercustomize` module or an unsafe path, an editable install, and a plugin installed in the
-  engine's own environment are refused (`FLX-3117`). While a plugin loads in the engine's process, a distribution in
-  the directory that provides a top-level name the engine's environment can import, or that is a dependency of the
-  engine, is refused as well, so the directory cannot replace a module the engine uses.
+  flag (`pip install --only-binary :all: --target DIR <plugin>`). The directory is never a site directory and is
+  never put on the engine's `sys.path`, so no `.pth` file in it runs and no other import finds a module in it: only
+  the declared plugin and the distributions it requires can import from it. A directory that is on `sys.path` or is
+  a site directory, a distribution whose `RECORD` lists a `.pth` file, a `sitecustomize` or `usercustomize` module,
+  an unsafe path or cannot be read, an editable install, and a plugin installed in the engine's own environment are
+  refused (`FLX-3117`), as is a plugin that provides a name the engine can already import, and a plugin or a
+  dependency of it that provides a standard-library name or one that stands in for a dependency of the engine the
+  environment lacks. When a plugin needs such a dependency, install it with `--no-deps` and its own dependencies
+  only.
 
 ## 0.14.0 - 2026-11-29
 

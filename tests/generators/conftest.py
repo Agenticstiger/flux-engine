@@ -111,7 +111,7 @@ def make_distribution(
     *,
     dist: str = "fxgen-plugin",
     version: str = "1.0",
-    entry: str = "learned",
+    entry: Optional[str] = "learned",
     value: Optional[str] = None,
     package: str = PACKAGE,
     package_dir: Optional[Path] = None,
@@ -119,6 +119,8 @@ def make_distribution(
     record_skips: Sequence[str] = (),
     editable: bool = False,
     extra_record: Sequence[str] = (),
+    requires: Sequence[str] = (),
+    top_level: Optional[str] = None,
     metadata_dir: Optional[Path] = None,
     source_url: Optional[str] = None,
     plugin_source: Optional[str] = None,
@@ -129,7 +131,9 @@ def make_distribution(
     tree), and *metadata_dir* puts the ``.dist-info`` directory elsewhere. An editable install
     records the directory above the package as its source, in ``direct_url.json``, unless
     *source_url* says another.
-    *extra_record* adds paths to the ``RECORD`` (nothing is written for them).
+    *extra_record* adds paths to the ``RECORD`` (nothing is written for them). *entry* ``None``
+    registers no entry point (a dependency). *requires* adds ``Requires-Dist`` lines and
+    *top_level* writes a ``top_level.txt``.
     *plugin_source* replaces the module the entry point names, for a test that runs a
     plugin (:data:`GENERATING_PLUGIN`).
     """
@@ -149,10 +153,14 @@ def make_distribution(
     stem = dist.replace("-", "_")  # a real .dist-info folder escapes hyphens in the name
     info = (metadata_dir if metadata_dir is not None else site) / f"{stem}-{version}.dist-info"
     info.mkdir(parents=True, exist_ok=True)
+    needs = "".join(f"Requires-Dist: {line}\n" for line in requires)
     (info / "METADATA").write_text(
-        f"Metadata-Version: 2.1\nName: {dist}\nVersion: {version}\n", encoding="utf-8"
+        f"Metadata-Version: 2.1\nName: {dist}\nVersion: {version}\n{needs}", encoding="utf-8"
     )
-    (info / "entry_points.txt").write_text(f"[{GROUP}]\n{entry} = {value}\n", encoding="utf-8")
+    if entry is not None:
+        (info / "entry_points.txt").write_text(f"[{GROUP}]\n{entry} = {value}\n", encoding="utf-8")
+    if top_level is not None:
+        (info / "top_level.txt").write_text(top_level, encoding="utf-8")
     if editable:
         (info / "direct_url.json").write_text(
             json.dumps(
@@ -168,15 +176,19 @@ def make_distribution(
             f"{package}/__init__.py",
             f"{package}/plugin.py",
             f"{info.name}/METADATA",
-            f"{info.name}/entry_points.txt",
+            *([f"{info.name}/entry_points.txt"] if entry is not None else []),
         ]
         lines = [f"{path},," for path in [*listed, *extra_record] if path not in record_skips]
         (info / "RECORD").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return package_path
 
 
+#: Top-level modules the tests build; no test leaves one in ``sys.modules`` for the next.
+_BUILT = (PACKAGE, "fxdeppkg", "fxdeeppkg", "fxunrelated", "fxenvpkg", "fxrivalpkg", "fxotherpkg")
+
+
 def _forget_package() -> None:
-    for name in [m for m in sys.modules if m == PACKAGE or m.startswith(f"{PACKAGE}.")]:
+    for name in [m for m in sys.modules if m.split(".")[0] in _BUILT]:
         del sys.modules[name]
     importlib.invalidate_caches()
 
@@ -189,17 +201,19 @@ def _clean_modules() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def _restore_sys_path() -> Iterator[None]:
-    """A plugin load appends its plugin directory to ``sys.path``; no test leaks that to another."""
-    saved = list(sys.path)
+def _restore_import_state() -> Iterator[None]:
+    """A plugin load adds a finder to ``sys.meta_path``; no test leaks that to another."""
+    saved_path = list(sys.path)
+    saved_finders = list(sys.meta_path)
     yield
-    sys.path[:] = saved
+    sys.path[:] = saved_path
+    sys.meta_path[:] = saved_finders
     importlib.invalidate_caches()
 
 
 @pytest.fixture
 def site(tmp_path: Path) -> Path:
-    """An empty plugin directory: never on ``sys.path`` until a plugin in it loads."""
+    """An empty plugin directory: never on ``sys.path``."""
     directory = tmp_path / "site"
     directory.mkdir()
     return directory

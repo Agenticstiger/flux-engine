@@ -27,7 +27,7 @@ from flux_engine.cli import main
 from flux_engine.core.digest import build_plan_digest, digest_of_document
 from flux_engine.core.errors import FluxError
 from flux_engine.evidence.report import StoredGenerator, render_reproducibility_section
-from flux_engine.generators import environment
+from flux_engine.generators import environment, registry
 from flux_engine.stages.apply import plan_kernel
 from flux_engine.stages.layout import RunLayout, run_id_for
 from flux_engine.stages.plan import plan
@@ -546,13 +546,14 @@ def test_the_environment_digest_moves_with_an_installed_distribution(site: Path)
     assert environment.environment_digest(site) != before
 
 
-def test_the_environment_digest_is_the_same_before_and_after_the_directory_is_on_sys_path(
-    site: Path,
+def test_the_environment_digest_is_the_same_before_and_after_a_plugin_loads(
+    installed: Path,
 ) -> None:
-    make_distribution(site, dist="Fx_Extra.Dist", version="3.1")
-    before = environment.environment_digest(site)
-    sys.path.append(str(site.resolve()))
-    assert environment.environment_digest(site) == before
+    before = environment.environment_digest(installed)
+    resolved = registry.resolve("learned", "fxgen-plugin", "1.0", generator_path=installed)
+    registry.load(resolved)
+    assert environment.environment_digest(installed) == before
+    assert environment.environment_digest() != before
 
 
 # ---------------------------------------------------------------------------
@@ -579,7 +580,7 @@ def test_the_plan_records_each_plugin_and_the_environment_it_ran_in(
             "editable": False,
             "grade": "P5",
             "reproducibility": "environment",
-            "environmentDigest": environment.environment_digest(),
+            "environmentDigest": environment.environment_digest(installed),
         }
     }
 

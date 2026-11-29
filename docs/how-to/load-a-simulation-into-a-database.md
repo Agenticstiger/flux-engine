@@ -28,7 +28,7 @@ pip install 'flux-sim-engine[adbc]' adbc-driver-postgresql  # PostgreSQL
 | Snowflake | `adbc-driver-snowflake` |
 | BigQuery | `adbc-driver-bigquery` |
 
-`fluxsim plugins` lists the sinks and says whether what each one needs is installed. It imports none of them to find out. It lists the generator plugins the same way, from the directory `--generator-path DIR` names, and none are found here. A generator plugin is your own code: it runs with your privileges and FLUX does not sandbox it, so allow only plugins you trust ([Runs offline](../explanation/offline.md#plugins)).
+`fluxsim plugins` lists the sinks and says whether what each one needs is installed. It imports none of them to find out. It lists the generator plugins the same way, from the directory `--generator-path DIR` names (wheels installed with `pip install --only-binary :all: --target DIR`, a directory that is never on `sys.path`), and none are found here. A generator plugin is your own code: it runs with your privileges and FLUX does not sandbox it, so allow only plugins you trust ([Runs offline](../explanation/offline.md#plugins)).
 
 ```console
 $ fluxsim plugins

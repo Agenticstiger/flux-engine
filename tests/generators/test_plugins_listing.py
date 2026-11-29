@@ -65,6 +65,15 @@ def test_the_text_marks_a_refused_plugin_and_one_of_the_environment(
     assert "(refused: installed in the engine's own environment" in lines["stray"]
 
 
+def test_the_text_marks_a_plugin_whose_metadata_cannot_be_read_and_does_not_crash(
+    site: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_distribution(site)
+    (site / "fxgen_plugin-1.0.dist-info" / "RECORD").write_bytes(b"\xff\xfe\x00")
+    (line,) = generator_lines(run_plugins(capsys, path=site))
+    assert "(refused: " in line and "cannot be read" in line
+
+
 def test_the_text_says_so_when_there_is_no_generator(capsys: pytest.CaptureFixture[str]) -> None:
     assert generator_lines(run_plugins(capsys)) == ["  none found"]
 

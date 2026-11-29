@@ -649,7 +649,7 @@
         "default": "None",
         "type": "Path",
         "required": false,
-        "help": "the plugin directory that holds generator plugins, filled with 'pip install --only-binary :all: --target DIR <plugin>'; a plugin is found only there, never in this environment, and DIR is never a site directory, so no .pth file in it runs; read from this flag alone, never from a bundle, a profile or an environment variable",
+        "help": "the plugin directory that holds generator plugins, filled with 'pip install --only-binary :all: --target DIR <plugin>', with --no-deps and the plugin's own dependencies when one is an optional extra of this engine; a plugin is found only there, never in this environment; DIR is never a site directory and never goes on sys.path, so no .pth file in it runs and only the plugin and its dependencies can import from it; read from this flag alone, never from a bundle, a profile or an environment variable",
         "metavar": "DIR",
         "choices": null
       },
@@ -933,7 +933,7 @@
         "default": "None",
         "type": "Path",
         "required": false,
-        "help": "the plugin directory that holds generator plugins, filled with 'pip install --only-binary :all: --target DIR <plugin>'; a plugin is found only there, never in this environment, and DIR is never a site directory, so no .pth file in it runs; read from this flag alone, never from a bundle, a profile or an environment variable",
+        "help": "the plugin directory that holds generator plugins, filled with 'pip install --only-binary :all: --target DIR <plugin>', with --no-deps and the plugin's own dependencies when one is an optional extra of this engine; a plugin is found only there, never in this environment; DIR is never a site directory and never goes on sys.path, so no .pth file in it runs and only the plugin and its dependencies can import from it; read from this flag alone, never from a bundle, a profile or an environment variable",
         "metavar": "DIR",
         "choices": null
       },
@@ -1346,7 +1346,7 @@
         "default": "None",
         "type": "Path",
         "required": false,
-        "help": "the plugin directory that holds generator plugins, filled with 'pip install --only-binary :all: --target DIR <plugin>'; a plugin is found only there, never in this environment, and DIR is never a site directory, so no .pth file in it runs; read from this flag alone, never from a bundle, a profile or an environment variable",
+        "help": "the plugin directory that holds generator plugins, filled with 'pip install --only-binary :all: --target DIR <plugin>', with --no-deps and the plugin's own dependencies when one is an optional extra of this engine; a plugin is found only there, never in this environment; DIR is never a site directory and never goes on sys.path, so no .pth file in it runs and only the plugin and its dependencies can import from it; read from this flag alone, never from a bundle, a profile or an environment variable",
         "metavar": "DIR",
         "choices": null
       },
@@ -2149,7 +2149,7 @@
         "default": "None",
         "type": "Path",
         "required": false,
-        "help": "the plugin directory that holds generator plugins, filled with 'pip install --only-binary :all: --target DIR <plugin>'; a plugin is found only there, never in this environment, and DIR is never a site directory, so no .pth file in it runs; read from this flag alone, never from a bundle, a profile or an environment variable",
+        "help": "the plugin directory that holds generator plugins, filled with 'pip install --only-binary :all: --target DIR <plugin>', with --no-deps and the plugin's own dependencies when one is an optional extra of this engine; a plugin is found only there, never in this environment; DIR is never a site directory and never goes on sys.path, so no .pth file in it runs and only the plugin and its dependencies can import from it; read from this flag alone, never from a bundle, a profile or an environment variable",
         "metavar": "DIR",
         "choices": null
       },
@@ -3879,7 +3879,7 @@
         "default": "None",
         "type": "Path",
         "required": false,
-        "help": "the plugin directory that holds generator plugins, filled with 'pip install --only-binary :all: --target DIR <plugin>'; a plugin is found only there, never in this environment, and DIR is never a site directory, so no .pth file in it runs; read from this flag alone, never from a bundle, a profile or an environment variable",
+        "help": "the plugin directory that holds generator plugins, filled with 'pip install --only-binary :all: --target DIR <plugin>', with --no-deps and the plugin's own dependencies when one is an optional extra of this engine; a plugin is found only there, never in this environment; DIR is never a site directory and never goes on sys.path, so no .pth file in it runs and only the plugin and its dependencies can import from it; read from this flag alone, never from a bundle, a profile or an environment variable",
         "metavar": "DIR",
         "choices": null
       },

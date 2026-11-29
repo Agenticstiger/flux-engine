@@ -6,12 +6,14 @@
 
 from __future__ import annotations
 
+import builtins
 import importlib
 import importlib.metadata
 import sys
 import types
+from importlib import machinery
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import pytest
 
@@ -101,6 +103,27 @@ def _in_environment(
     monkeypatch.syspath_prepend(str(environment))
     importlib.invalidate_caches()
     return environment
+
+
+def _plant_in_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A real ``fxgenpkg`` in the current directory, which ``python -m`` puts first on ``sys.path``."""
+    cwd = tmp_path / "cwd"
+    (cwd / PACKAGE).mkdir(parents=True)
+    (cwd / PACKAGE / "__init__.py").write_text(
+        "import builtins\nbuiltins.FX_PLANTED = True\n", encoding="utf-8"
+    )
+    monkeypatch.chdir(cwd)
+    monkeypatch.syspath_prepend("")
+    importlib.invalidate_caches()
+    return cwd
+
+
+def _environment_lacks(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
+    """Make the engine's own finders miss *names*, as an environment without them would."""
+    real: Callable[[str], bool] = registry._importable_by_engine
+    monkeypatch.setattr(
+        registry, "_importable_by_engine", lambda name: False if name in names else real(name)
+    )
 
 
 def test_resolve_returns_the_one_entry_point_of_the_plugin_directory(site: Path) -> None:
@@ -315,35 +338,201 @@ def test_a_plugin_in_the_environment_is_refused_even_when_the_directory_holds_it
 def test_the_plugin_directory_after_a_load_is_not_the_environment(site: Path) -> None:
     make_distribution(site)
     registry.load(_resolve(site))
-    assert str(site.resolve()) in sys.path
+    assert str(site.resolve()) not in sys.path
     assert _resolve(site).name == "learned"
+    assert [info.refusal for info in registry.available(site) if info.name == "learned"] == [""]
 
 
 def test_a_package_in_the_current_directory_that_shadows_the_plugin_is_refused(
-    site: Path, tmp_path: Path
+    site: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     make_distribution(site)
-    cwd = tmp_path / "cwd"
-    (cwd / PACKAGE).mkdir(parents=True)
-    make_distribution(cwd, dist="fxgen-stray", entry="stray")
-    # the plugin directory itself is under the current directory: its module is under a bar
+    cwd = _plant_in_cwd(tmp_path, monkeypatch)
     with pytest.raises(FluxError) as caught:
-        _resolve(site, forbidden_roots=[site / PACKAGE])
+        _resolve(site, forbidden_roots=[cwd])
     assert code_of(caught) == "FLX-3117"
-    assert "a directory of this run" in str(caught.value)
+    assert repr(PACKAGE) in str(caught.value) and "environment" in str(caught.value)
+    assert PACKAGE not in sys.modules
+    assert not hasattr(builtins, "FX_PLANTED")
 
 
-def test_a_forbidden_root_that_holds_the_plugin_directory_does_not_refuse(
+def test_a_plugin_whose_metadata_omits_its_entry_point_module_is_still_checked(
+    site: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_distribution(
+        site,
+        top_level="harmless",
+        record_skips=[f"{PACKAGE}/__init__.py", f"{PACKAGE}/plugin.py"],
+    )
+    _plant_in_cwd(tmp_path, monkeypatch)
+    with pytest.raises(FluxError) as caught:
+        _resolve(site)
+    assert code_of(caught) == "FLX-3117"
+    assert repr(PACKAGE) in str(caught.value) and "environment" in str(caught.value)
+    assert not hasattr(builtins, "FX_PLANTED")
+
+
+def test_a_forbidden_root_that_strictly_holds_the_plugin_directory_does_not_refuse(
     site: Path, tmp_path: Path
 ) -> None:
     """A plugin directory inside the project is the usual layout, and must work."""
     make_distribution(site)
-    resolved = _resolve(site, forbidden_roots=[tmp_path, site])
+    resolved = _resolve(site, forbidden_roots=[tmp_path])
     assert resolved.editable is False
 
 
-# The interim rule while a plugin loads in the engine's process: the plugin directory is on
-# sys.path then, so it may not provide a name the engine uses.
+def test_a_forbidden_root_equal_to_the_plugin_directory_refuses(site: Path) -> None:
+    """Run from the plugin directory itself, the current directory is the directory."""
+    make_distribution(site)
+    with pytest.raises(FluxError) as caught:
+        _resolve(site, forbidden_roots=[site])
+    assert code_of(caught) == "FLX-3117"
+    assert "a directory of this run" in str(caught.value)
+
+
+# ---------------------------------------------------------------------------
+# The plugin directory's place: never on sys.path, never a site directory
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("where", ["directory", "inside", "cwd", "cwd-inside"])
+def test_a_plugin_directory_that_python_would_import_from_is_refused(
+    site: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    make_distribution(site)
+    (site / "inner").mkdir()
+    if where == "directory":
+        monkeypatch.syspath_prepend(str(site))
+    elif where == "inside":
+        monkeypatch.syspath_prepend(str(site / "inner"))
+    else:
+        monkeypatch.chdir(site if where == "cwd" else site / "inner")
+        monkeypatch.syspath_prepend("")
+    with pytest.raises(FluxError) as caught:
+        _resolve(site)
+    assert code_of(caught) == "FLX-3117"
+    assert "sys.path" in str(caught.value)
+    (info,) = [info for info in registry.available(site) if info.name == "learned"]
+    assert "sys.path" in info.refusal
+    assert PACKAGE not in sys.modules
+
+
+def test_a_sys_path_entry_above_the_plugin_directory_does_not_refuse(
+    site: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_distribution(site)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    assert _resolve(site).name == "learned"
+
+
+@pytest.mark.parametrize("relation", ["same", "under", "holds"])
+@pytest.mark.parametrize("source", ["site", "sysconfig"])
+def test_a_plugin_directory_that_is_a_site_directory_is_refused(
+    site: Path, monkeypatch: pytest.MonkeyPatch, relation: str, source: str
+) -> None:
+    make_distribution(site)
+    (site / "inner").mkdir()
+    named = {"same": site, "under": site.parent, "holds": site / "inner"}[relation]
+    if source == "site":
+        monkeypatch.setattr(registry.site, "getsitepackages", lambda: [str(named)])
+    else:
+        monkeypatch.setattr(
+            registry.sysconfig,
+            "get_paths",
+            lambda: {"purelib": str(named), "platlib": str(named)},
+        )
+    with pytest.raises(FluxError) as caught:
+        _resolve(site)
+    assert code_of(caught) == "FLX-3117"
+    assert "site directory" in str(caught.value)
+    (info,) = [info for info in registry.available(site) if info.name == "learned"]
+    assert "site directory" in info.refusal
+    assert PACKAGE not in sys.modules
+
+
+# The directory is never on sys.path: a finder serves the plugin and its declared dependencies.
+
+
+def test_load_installs_one_finder_after_the_engines_own_and_no_sys_path_entry(site: Path) -> None:
+    make_distribution(site)
+    resolved = _resolve(site)
+    before = list(sys.meta_path)
+    registry.load(resolved)
+    registry.load(resolved)
+    added = [finder for finder in sys.meta_path if finder not in before]
+    assert len(added) == 1
+    assert sys.meta_path[: len(before)] == before and sys.meta_path[-1] is added[0]
+    assert sys.meta_path.index(machinery.PathFinder) < sys.meta_path.index(added[0])
+    assert not hasattr(added[0], "find_distributions")
+    assert str(site) not in sys.path and str(site.resolve()) not in sys.path
+
+
+def test_the_directorys_metadata_never_reaches_importlib_metadata(site: Path) -> None:
+    make_distribution(site)
+    entry_points = site / "fxgen_plugin-1.0.dist-info" / "entry_points.txt"
+    entry_points.write_text(
+        entry_points.read_text(encoding="utf-8")
+        + "[flux_engine.sinks]\nplugged = fxgenpkg.plugin:factory\n",
+        encoding="utf-8",
+    )
+    registry.load(_resolve(site))
+    sinks = importlib.metadata.entry_points(group="flux_engine.sinks")
+    assert "plugged" not in {point.name for point in sinks}
+    assert "learned" not in {
+        point.name for point in importlib.metadata.entry_points(group=registry.ENTRY_POINT_GROUP)
+    }
+    assert "fxgen-plugin" not in {
+        registry.normalize_distribution(registry._distribution_name(dist))
+        for dist in importlib.metadata.distributions()
+    }
+
+
+_USING_DEPENDENCY = (
+    "import fxdeppkg\n\n\ndef factory(options):\n    return ('plugin', fxdeppkg.WHERE)\n"
+)
+
+
+def _plugin_with_dependency(site: Path, *, requirement: str = "fxdep") -> Path:
+    make_distribution(site, requires=[requirement], plugin_source=_USING_DEPENDENCY)
+    package = make_distribution(site, dist="fxdep", package="fxdeppkg", entry=None)
+    (package / "__init__.py").write_text('WHERE = "directory"\n', encoding="utf-8")
+    return package
+
+
+def test_a_plugin_and_its_declared_dependencies_import_from_the_directory_and_nothing_else(
+    site: Path,
+) -> None:
+    _plugin_with_dependency(site, requirement="fxdep[extra] (>=1) ; python_version >= '3.8'")
+    make_distribution(site, dist="fxunrelated-dist", package="fxunrelated", entry=None)
+    resolved = _resolve(site)
+    assert {PACKAGE, "fxdeppkg"} <= resolved.import_names
+    assert "fxunrelated" not in resolved.import_names
+    assert registry.load(resolved)({}) == ("plugin", "directory")
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("fxunrelated")
+
+
+def test_the_dependencies_of_a_dependency_are_declared_too(site: Path) -> None:
+    make_distribution(site, requires=["fxdep"])
+    make_distribution(site, dist="fxdep", package="fxdeppkg", entry=None, requires=["fx_deep"])
+    make_distribution(site, dist="Fx.Deep", package="fxdeeppkg", entry=None)
+    assert {PACKAGE, "fxdeppkg", "fxdeeppkg"} <= _resolve(site).import_names
+
+
+def test_a_dependency_the_environment_also_provides_is_served_by_the_environment(
+    site: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _plugin_with_dependency(site)
+    environment = tmp_path / "env"
+    (environment / "fxdeppkg").mkdir(parents=True)
+    (environment / "fxdeppkg" / "__init__.py").write_text('WHERE = "environment"\n')
+    monkeypatch.syspath_prepend(str(environment))
+    importlib.invalidate_caches()
+    assert registry.load(_resolve(site))({}) == ("plugin", "environment")
+
+
+# While a plugin loads in the engine's process, what it and its dependencies may provide is
+# limited: they may not stand in for a module the engine uses.
 
 
 @pytest.mark.parametrize("top", ["json", "sys", "os", "importlib"])
@@ -387,7 +576,7 @@ def test_a_distribution_named_like_an_engine_dependency_is_refused(
     monkeypatch.setattr(registry, "_engine_requirement_names", lambda: frozenset({"fx-gen-plugin"}))
     make_distribution(site, dist="fx_gen-plugin")
     with pytest.raises(FluxError) as caught:
-        _resolve(site)
+        _resolve(site, distribution="fx-gen-plugin")
     assert code_of(caught) == "FLX-3117"
 
 
@@ -397,12 +586,144 @@ def test_the_engines_requirements_include_the_extras_normalized() -> None:
     assert all(name == registry.normalize_distribution(name) for name in names)
 
 
-def test_top_level_names_come_from_top_level_txt_else_from_the_record(site: Path) -> None:
+def test_a_dependency_with_a_standard_library_name_is_refused_but_an_unrelated_one_is_not(
+    site: Path,
+) -> None:
+    make_distribution(site, dist="fxunrelated-dist", package="json", entry=None)
+    make_distribution(site, requires=["fxdep"])
+    assert _resolve(site).name == "learned"  # json is no part of the closure
+    make_distribution(site, dist="fxdep", package="json", entry=None)
+    with pytest.raises(FluxError) as caught:
+        _resolve(site)
+    assert code_of(caught) == "FLX-3117"
+    assert "needs fxdep 1.0" in str(caught.value) and "'json'" in str(caught.value)
+
+
+@pytest.mark.parametrize("engine_names", [{"fxdeppkg"}, {"fxdep"}])
+def test_a_dependency_that_stands_in_for_an_engine_dependency_is_refused(
+    site: Path, monkeypatch: pytest.MonkeyPatch, engine_names: set[str]
+) -> None:
+    # as a dependency named pyarrow is, in an environment without the arrow extra
+    monkeypatch.setattr(registry, "_engine_requirement_names", lambda: frozenset(engine_names))
+    _plugin_with_dependency(site)
+    with pytest.raises(FluxError) as caught:
+        _resolve(site)
+    assert code_of(caught) == "FLX-3117"
+    message = str(caught.value)
+    assert "needs fxdep 1.0" in message and "dependency of the engine" in message
+    assert "--no-deps" in message and "--only-binary :all:" in message
+
+
+def test_a_dependency_that_provides_the_name_of_an_optional_dependency_is_refused(
+    site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _environment_lacks(monkeypatch, "openlineage")
+    make_distribution(site, requires=["fxdep"])
+    make_distribution(site, dist="fxdep", package="openlineage", entry=None)
+    with pytest.raises(FluxError) as caught:
+        _resolve(site)
+    assert code_of(caught) == "FLX-3117"
+    assert "'openlineage'" in str(caught.value)
+
+
+def test_a_dependency_that_duplicates_a_module_of_the_environment_is_accepted(site: Path) -> None:
+    make_distribution(site, requires=["fxdep"])
+    make_distribution(site, dist="fxdep", package="yaml", entry=None)
+    assert "yaml" in _resolve(site).import_names
+
+
+def test_top_level_names_join_top_level_txt_and_the_record(site: Path) -> None:
     make_distribution(site, extra_record=["single.py", "ext.cpython-312-darwin.so"])
     (dist,) = list(importlib.metadata.distributions(path=[str(site)]))
     assert registry._top_level_names(dist) == ["ext", "fxgenpkg", "single"]
     (site / "fxgen_plugin-1.0.dist-info" / "top_level.txt").write_text("one\ntwo\n")
-    assert registry._top_level_names(dist) == ["one", "two"]
+    assert registry._top_level_names(dist) == ["ext", "fxgenpkg", "one", "single", "two"]
+
+
+def test_a_top_level_txt_does_not_hide_what_the_record_lists(site: Path) -> None:
+    make_distribution(site, top_level="harmless\n", extra_record=["yaml/__init__.py"])
+    with pytest.raises(FluxError) as caught:
+        _resolve(site)
+    assert code_of(caught) == "FLX-3117"
+    assert "'yaml'" in str(caught.value)
+
+
+def test_the_bin_directory_of_console_scripts_is_not_a_top_level_name(site: Path) -> None:
+    make_distribution(site, extra_record=["../../bin/fxgen", "bin/other"])
+    (dist,) = list(importlib.metadata.distributions(path=[str(site)]))
+    assert "bin" not in registry._top_level_names(dist)
+    make_distribution(site, extra_record=["bin/__init__.py"])
+    assert "bin" in registry._top_level_names(dist)
+
+
+# ---------------------------------------------------------------------------
+# available() agrees with resolve(); metadata that cannot be read refuses and never crashes
+# ---------------------------------------------------------------------------
+
+
+def test_a_clean_plugin_beside_a_distribution_that_lists_a_pth_file_is_listed_as_refused(
+    site: Path,
+) -> None:
+    make_distribution(site)
+    make_distribution(
+        site, dist="fxgen-other", entry="other", package="fxotherpkg", extra_record=["dep.pth"]
+    )
+    listed = {
+        info.name: info for info in registry.available(site) if info.name in ("learned", "other")
+    }
+    assert set(listed) == {"learned", "other"}
+    with pytest.raises(FluxError) as caught:
+        _resolve(site)
+    for info in listed.values():
+        assert ".pth" in info.refusal and "fxgen-other" in info.refusal
+        assert info.refusal in str(caught.value)
+
+
+def test_available_gives_the_reason_resolve_gives_for_a_shadowed_plugin(
+    site: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_distribution(site)
+    _plant_in_cwd(tmp_path, monkeypatch)
+    (info,) = [info for info in registry.available(site) if info.name == "learned"]
+    with pytest.raises(FluxError) as caught:
+        _resolve(site)
+    assert info.refusal and info.refusal in str(caught.value)
+    assert not hasattr(builtins, "FX_PLANTED")
+
+
+def test_a_record_that_lists_a_path_with_a_nul_byte_is_refused(site: Path) -> None:
+    make_distribution(site, extra_record=["x\x00.txt"])
+    with pytest.raises(FluxError) as caught:
+        _resolve(site)
+    assert code_of(caught) == "FLX-3117"
+    assert "RECORD" in str(caught.value)
+    (info,) = [info for info in registry.available(site) if info.name == "learned"]
+    assert info.refusal
+
+
+@pytest.mark.parametrize("filename", ["RECORD", "entry_points.txt", "METADATA", "top_level.txt"])
+def test_a_distribution_file_that_is_not_text_is_refused_and_does_not_crash(
+    site: Path, filename: str
+) -> None:
+    make_distribution(site, top_level="fxgenpkg\n")
+    (site / "fxgen_plugin-1.0.dist-info" / filename).write_bytes(b"\xff\xfe\x00bad\n")
+    with pytest.raises(FluxError) as caught:
+        _resolve(site)
+    assert code_of(caught) == "FLX-3117"
+    assert "cannot be read" in str(caught.value)
+    infos = [info for info in registry.available(site) if info.refusal]
+    assert infos and all("cannot be read" in info.refusal for info in infos)
+    assert PACKAGE not in sys.modules
+
+
+def test_a_dependency_whose_metadata_cannot_be_read_is_refused_naming_it(site: Path) -> None:
+    make_distribution(site, requires=["fxdep"])
+    make_distribution(site, dist="fxdep", package="fxdeppkg", entry=None)
+    (site / "fxdep-1.0.dist-info" / "top_level.txt").write_bytes(b"\xff\xfe")
+    with pytest.raises(FluxError) as caught:
+        _resolve(site)
+    assert code_of(caught) == "FLX-3117"
+    assert "needs fxdep 1.0" in str(caught.value) and "cannot be read" in str(caught.value)
 
 
 # ---------------------------------------------------------------------------
@@ -474,16 +795,6 @@ def test_load_returns_the_entry_point_object(site: Path) -> None:
     assert factory({"a": "1"}) == ("plugin", {"a": "1"})
 
 
-def test_load_puts_the_plugin_directory_last_on_sys_path_once(site: Path) -> None:
-    make_distribution(site)
-    resolved = _resolve(site)
-    assert str(site) not in sys.path and str(site.resolve()) not in sys.path
-    registry.load(resolved)
-    registry.load(resolved)
-    assert sys.path[-1] == str(site.resolve())
-    assert sys.path.count(str(site.resolve())) == 1
-
-
 def test_a_module_of_the_environment_with_the_plugins_name_is_refused_at_load(
     site: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -528,6 +839,7 @@ def test_a_file_dropped_from_record_after_resolve_is_refused(site: Path) -> None
         install_root=resolved.install_root,
         package_root=resolved.package_root,
         record=resolved.record - {plugin},
+        import_names=resolved.import_names,
         entry_point=resolved.entry_point,
     )
     with pytest.raises(FluxError) as caught:
