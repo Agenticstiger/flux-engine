@@ -25,7 +25,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from decimal import Decimal
 from fractions import Fraction
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import AbstractSet, Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from flux_engine.author.basis import Basis, Label, assumed, from_profile
 from flux_engine.author.columns import (
@@ -502,6 +502,7 @@ def choose_givens(
     minimum_cell: int,
     determined: Optional[Set[str]] = None,
     rounding_base: int = 1,
+    drawn_by_cliques: Optional[Set[str]] = None,
 ) -> None:
     """Draw columns given others where the profile's grouped statistics say how.
 
@@ -509,9 +510,12 @@ def choose_givens(
     table is (``/tables/<exposeId>``), and *determined* the columns a rule sets,
     which are never drawn given another nor another given them. A chosen table
     that matches the child's declaration also gives the child a grouped
-    property, which the run is scored on.
+    property, which the run is scored on. *drawn_by_cliques* are those of
+    *determined* the noisy cliques draw, which a statistic left unused names as
+    a clique's, not a rule's.
     """
     determined = set(determined or ())
+    cliqued = set(drawn_by_cliques or ())
     plans = {plan.name: plan for plan in columns}
     # An INT drawn over a few integer levels is a categorical to every rule below.
     kinds = {
@@ -530,7 +534,13 @@ def choose_givens(
                 continue
             tokens = table_tokens + ("columns", name, "statistics", str(index))
             reason = _refusal(
-                name, statistic, plans, kinds, determined, number_grouped(statistic, entries)
+                name,
+                statistic,
+                plans,
+                kinds,
+                determined,
+                number_grouped(statistic, entries),
+                cliqued,
             )
             if reason is not None:
                 plan.passed.append((tokens, reason))
@@ -731,9 +741,14 @@ def _refusal(
     kinds: Mapping[str, LogicalKind],
     determined: Set[str],
     by_number: bool = False,
+    cliqued: AbstractSet[str] = frozenset(),
 ) -> Optional[str]:
     """Why a grouped statistic can be no ``given`` of the column, or ``None`` when it can."""
     parent = str(statistic.get("groupBy"))
+    if name in cliqued:
+        return "a clique draws this column, so it is drawn given no other statistic"
+    if parent in cliqued:
+        return f"a clique draws {printable(parent)}, so no column is drawn given it"
     if name in determined:
         return "a rule of the contract sets this column, so it is not drawn"
     if parent in determined:
