@@ -8,6 +8,9 @@ title: "ADR 0004: adapt Concordia and TinyTroupe, depend on neither"
 
 Accepted
 
+**Amended 2026-11-29:** for a living clone, see the last amendment and
+[ADR 0044](./0044-a-model-proposes-to-a-clone-the-engine-decides.md).
+
 ## Context
 
 Borrow-before-build search: "google-deepmind concordia generative
@@ -68,3 +71,13 @@ Adapt, do not depend:
   adapting a pattern inside an Apache-2.0 project, with attribution
   recorded in `THIRD_PARTY_LICENSES.md` if any literal code is ever
   copied (none is, as of this decision).
+
+## Amendment of 2026-11-29: a clone's calls are written ahead and replayed from a store
+
+The decision stands, and [ADR 0044](./0044-a-model-proposes-to-a-clone-the-engine-decides.md) applies it to a living
+clone. The kernel keeps the game master's role: a skill proposes bounded entries for groups of entities, and the
+kernel checks them as it checks a person's. TinyTroupe's cache keyed by run state becomes an outcome store written and
+synced before any row rests on an answer, and bound into the clone's Merkle leaves; a replay reads it and never calls a
+model, so a miss is a refusal and not a call. The key is this record's (seed path, model pin, prompt digest, policy
+digest), with the model pin a field `SkillInvocation` gains. A skill's token budget caps one call, and the policy's caps
+each budget window across skills, for clones only.
