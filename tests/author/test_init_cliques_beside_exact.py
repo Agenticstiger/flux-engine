@@ -16,7 +16,8 @@ it carries a ``privacy`` block and two noisy cliques, ``(plan, class_type)`` and
   ``class_type``. The noisy row of the ``pro`` plan adds up to below zero, so ``pro`` is drawn
   for no member.
 * **A column outside the cliques keeps its exact statistic.** ``age`` is drawn from its own bins.
-  Its exact statistic grouped by ``plan`` is left unused.
+  Its exact statistic grouped by ``plan`` is left unused, and the ledger says why: a clique draws
+  ``plan``, so no column outside the clique is drawn given it.
 * **The run verifies.** ``class_type`` grouped by ``plan`` is scored against the exact statistic,
   which withholds the ``pro`` plan. The run holds no member of it, and a group the profile
   withheld is left out of the comparison whether or not the run holds it, so the plans the
@@ -260,6 +261,7 @@ def test_a_column_outside_the_cliques_keeps_its_exact_statistic(tmp_path: Path) 
     assert age["binWeights"] == ["300", "350", "250", "100"]
     unused = _ledger(result)["/tables/member/columns/age/statistics/1"]
     assert unused["state"] == "unused"
+    assert unused["note"] == "a clique draws plan, so no column is drawn given it"
 
 
 def test_the_run_verifies_with_a_withheld_group_it_holds_no_record_of(tmp_path: Path) -> None:

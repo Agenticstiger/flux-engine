@@ -875,6 +875,7 @@ def _settle_expose(
         minimum_cell=minimum_cell,
         determined=set(authored.derives) | set(authored.copies) | drawn,
         rounding_base=rounding_base,
+        drawn_by_cliques=set(drawn),
     )
 
 
