@@ -773,16 +773,19 @@ def begin_segment(self, segment: CloneSegment) -> None:
 def commit_segment(self, progress: CloneProgress) -> None:
     """Write the progress record inside that transaction, then commit it."""
 
-def committed(self, clone_id: str) -> CloneProgress | None:
-    """The last progress record committed for this clone, or None."""
+def committed(self, clone_id: str) -> tuple[CloneProgress, ...]:
+    """Every progress record committed for this clone, one per commit unit, or none."""
 ```
 
-`CloneProgress` is `{tick, record, head}` with the sink's settings fingerprint, keyed by the clone id.
-A target opens its writers, fencing any earlier one where it can, as Kafka's producer does under its
-`transactional.id`, before `committed` is read. A target without the three members cannot serve a
-clone and is refused when the clone starts; a run never calls them. A clone's sinks implement them and add nothing else
+`CloneProgress` is ADR 0043 section 5's progress record for the target, keyed by the clone id; that record owns its
+fields. A commit unit is the target's whole transaction for Kafka and one table for Delta, Iceberg and ADBC. A
+target opens its writers, fencing any earlier one where it can, as Kafka's producer does under its
+`transactional.id`, before `committed` is read; where a target cannot fence, the clone's single-writer lock and the
+head check on every cursor of ADR 0043 stand in. A target without the three members cannot serve a
+clone and is refused when a clone starts or resumes; a run never calls them. A clone's sinks implement them and add nothing else
 to the protocol: Kafka holds one transaction across topics; Delta and Iceberg, which commit one table at a time,
-commit each table idempotently under the same `txnVersion`, and resume takes the least cursor over them.
+commit each table idempotently, and resume takes the least tick over them and checks each cursor's head and
+fingerprint, as ADR 0043 section 5 says.
 Parquet and Arrow serve a clone through its static export, as they serve any run.
 
 ### 4. Threats and the tests that answer them
