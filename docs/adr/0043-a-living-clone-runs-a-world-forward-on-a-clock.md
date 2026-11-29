@@ -139,7 +139,8 @@ existing sink protocol, added to `flux_engine/api/emit.py` and `flux_engine/sink
 columnar spine; each clone sink implements them, and a target without them cannot serve a clone and is refused. A
 segment is a whole number of ticks at pace `max`; a paced clone commits every second, as ADR 0038 section 10 does, and
 a commit inside a tick says in the progress record's `record` how many of that tick's records it holds, with `head`
-the head through the last whole tick.
+the head through the last whole tick. Only Kafka commits inside a tick: ADBC, Delta and Iceberg commit at whole ticks
+only, so their cursors hold no `record`, and `txnVersion`, the tick, rises with every commit.
 
 Resume takes the clone directory's single-writer lock (`flock`, as ADR 0038 section 9 does) and opens each Kafka
 producer under its `transactional.id`, which fences any earlier one, before it reads progress. The committed tick is
