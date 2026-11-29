@@ -16,7 +16,7 @@ from typing import Any, Dict, Iterator, Optional, Sequence
 import pytest
 import yaml
 
-from flux_engine.generators import registry
+from flux_engine.generators import registry, sandbox
 from tests.bundles import edit_simulation
 
 PACKAGE = "fxgenpkg"
@@ -174,6 +174,17 @@ def _forget_package() -> None:
     for name in [m for m in sys.modules if m == PACKAGE or m.startswith(f"{PACKAGE}.")]:
         del sys.modules[name]
     importlib.invalidate_caches()
+
+
+@pytest.fixture(autouse=True)
+def _in_this_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run the test plugin in this process, as ``--generator-sandbox none`` does.
+
+    These tests read the plugin's module here (the calls it kept, a module swapped after the check),
+    so they need it in this process. ``tests/generators/sandbox`` runs the same journeys in the
+    sandboxed worker, and checks that both give the same bytes.
+    """
+    monkeypatch.setattr(sandbox, "DEFAULT_MODE", sandbox.NONE)
 
 
 @pytest.fixture(autouse=True)

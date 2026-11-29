@@ -29,6 +29,8 @@ __all__ = [
     "FLX_3122",
     "FLX_3123",
     "FLX_3124",
+    "FLX_3126",
+    "FLX_3127",
 ]
 
 FLX_3114: ErrorCode = register(
@@ -187,4 +189,33 @@ FLX_3124: ErrorCode = register(
     "message says whether it is the plugin's own module or one it imports. The "
     "message never quotes the plugin's options and prints no traceback. Install the "
     "plugin's dependencies, or correct the plugin, and run the command again.",
+)
+
+FLX_3126: ErrorCode = register(
+    "FLX-3126",
+    "no sandbox can be applied to a generator plugin on this machine",
+    "A generator plugin runs in a worker process of its own, under the platform's deny-default "
+    "sandbox: Seatbelt on macOS, and on Linux bubblewrap when a probe run of it works, else "
+    "Landlock and seccomp, which the worker applies to itself before any plugin code runs. None "
+    "of them could be applied here, or the worker could not confine itself, so the command was "
+    "refused before any plugin code ran. The message says what was missing: sandbox-exec, which "
+    "Apple marks deprecated, a bubblewrap of 0.12.0 or later that runs, a kernel with Landlock, "
+    "an architecture the seccomp filter knows, or a platform with a sandbox at all (Windows has "
+    "none the engine applies). Install bubblewrap, or run on a kernel with Landlock. Only the "
+    "person running fluxsim may run the plugin unconfined, in the engine's own process and with "
+    "their rights, by adding --generator-sandbox none to their own command after reviewing the "
+    "plugin; the plan and EVIDENCE.md then record the run as unsandboxed.",
+)
+
+FLX_3127: ErrorCode = register(
+    "FLX-3127",
+    "a generator plugin's sandboxed worker failed",
+    "The worker a generator plugin runs in ended before it answered, closed its pipe, sent "
+    "something that is not its protocol (a frame past its bound, a value that does not read, a "
+    "shape other than the one asked for), or passed one of its limits: an hour of wall clock or "
+    "of CPU, or half of the machine's physical memory. The engine ended the worker, and the "
+    "command stopped: nothing it would have made is written. The message names the plugin and "
+    "what happened, and quotes no value. A plugin that needs more time or memory than the limits "
+    "allow, or one that writes to its standard streams in a way the sandbox refuses, is the "
+    "plugin's to change.",
 )

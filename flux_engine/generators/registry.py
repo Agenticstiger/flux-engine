@@ -64,8 +64,10 @@ __all__ = [
     "GeneratorInfo",
     "ResolvedGenerator",
     "available",
+    "check_loaded",
     "installation_directories",
     "load",
+    "missing_module_text",
     "normalize_distribution",
     "resolve",
 ]
@@ -123,6 +125,11 @@ class ResolvedGenerator:
     #: editable install, whose files are not checked against it.
     record: FrozenSet[Path] = frozenset()
     entry_point: Any = field(default=None, compare=False, repr=False)
+    #: The file the top-level module imports from, as :func:`resolve` found it: a sandboxed worker
+    #: imports nothing until it finds the same file.
+    origin: Optional[Path] = None
+    #: An editable install's source directory, which its sandboxed worker may read whole.
+    source_root: Optional[Path] = None
 
 
 def normalize_distribution(name: str) -> str:
@@ -397,6 +404,8 @@ def resolve(
             install_root=root,
             package_root=_package_root(origin),
             entry_point=entry_point,
+            origin=origin,
+            source_root=source,
         )
 
     if origin is None:
@@ -439,6 +448,7 @@ def resolve(
         package_root=_package_root(origin),
         record=record,
         entry_point=entry_point,
+        origin=origin,
     )
 
 
@@ -496,7 +506,7 @@ def failure_text(error: BaseException) -> str:
     return printable(f"{name}: {first}" if first else name)
 
 
-def _missing_module(resolved: ResolvedGenerator, error: ModuleNotFoundError) -> str:
+def missing_module_text(resolved: ResolvedGenerator, error: ModuleNotFoundError) -> str:
     """Name the module a ``ModuleNotFoundError`` lacks, and whether it is the plugin's own."""
     missing = error.name
     if not missing:
@@ -517,17 +527,29 @@ def load(resolved: ResolvedGenerator, *, expose_id: Optional[str] = None) -> Any
     in its ``RECORD``. Anything else is ``FLX-3118``. An exception raised while
     importing is ``FLX-3124``, naming *expose_id* when it is given.
     """
-    found = f"{printable(resolved.distribution)} {printable(resolved.version)}"
     try:
         loaded = resolved.entry_point.load()
     except Exception as error:  # noqa: BLE001 (a plugin's own failure is its refusal, by name)
-        extra = _missing_module(resolved, error) if isinstance(error, ModuleNotFoundError) else ""
+        extra = (
+            missing_module_text(resolved, error) if isinstance(error, ModuleNotFoundError) else ""
+        )
         raise FluxError(
             FLX_3124,
             f"{plugin_label(resolved, expose_id)}: importing the module "
             f"{printable(resolved.value)} failed ({failure_text(error)}){extra}",
         ) from error
-    file = _module_file(loaded)
+    check_loaded(resolved, _module_file(loaded))
+    return loaded
+
+
+def check_loaded(resolved: ResolvedGenerator, file: Optional[Path]) -> None:
+    """Refuse (``FLX-3118``) a loaded entry point whose module *file* is not the code :func:`resolve` checked.
+
+    The file must lie inside the checked top-level package and, unless the distribution is editable,
+    be listed in its ``RECORD``. A sandboxed worker reports the file it loaded, and the same check
+    holds it.
+    """
+    found = f"{printable(resolved.distribution)} {printable(resolved.version)}"
     expected = resolved.package_root
     if file is None:
         raise FluxError(
@@ -545,4 +567,3 @@ def load(resolved: ResolvedGenerator, *, expose_id: Optional[str] = None) -> Any
             FLX_3118,
             f"{found}: {printable(str(file))} is not listed in its RECORD",
         )
-    return loaded

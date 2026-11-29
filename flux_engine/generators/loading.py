@@ -12,8 +12,11 @@ code it guards runs:
 2. :func:`load_declared` resolves every declared plugin to one installed entry point whose code
    lies in an installation directory and outside the bundle directory, the state directory and the
    current directory (``FLX-3114`` to ``FLX-3117``), before it imports any of them.
-3. It then loads each entry point (``FLX-3118`` when the code that loaded is not the code that was
-   checked) and calls ``factory(options)``.
+3. Unless the command said ``--generator-sandbox none``, it picks the sandbox this machine can apply
+   (``FLX-3126`` where there is none), then starts each plugin's worker under it, where the entry
+   point is loaded and ``factory(options)`` called (:mod:`flux_engine.generators.sandbox`). With
+   ``none`` it loads each entry point in this process, as before. Either way ``FLX-3118`` is the code
+   that loaded not being the code that was checked.
 4. :func:`check_statement` reads the plugin's ``statement(request)`` and refuses (``FLX-3120``)
    any part that differs from the declaration: the grade, the privacy account (its unit, its loss
    and its accounting), the model digest and the reproducibility.
@@ -30,7 +33,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from flux_engine.core.errors import FluxError
-from flux_engine.generators import registry
+from flux_engine.generators import registry, sandbox
 from flux_engine.generators.errors import FLX_3119, FLX_3120, FLX_3124
 from flux_engine.generators.registry import ResolvedGenerator
 from flux_engine.generators.request import Request
@@ -60,6 +63,9 @@ class LoadedGenerator:
     declaration: GeneratorDeclaration
     resolved: ResolvedGenerator
     plugin: Any
+    #: How it runs: ``seatbelt``, ``bubblewrap`` or ``landlock`` for a sandboxed worker, ``none``
+    #: for the engine's own process (``--generator-sandbox none``).
+    sandbox: str = "none"
 
     @property
     def editable(self) -> bool:
@@ -102,8 +108,10 @@ def load_declared(
     """Every declared plugin, loaded, by the ``exposeId`` it generates; ``{}`` when none is declared.
 
     The permission is checked for every plugin first, then every plugin is resolved (nothing is
-    imported), and only then is the first one imported, so a refusal of the third plugin never
-    follows the code of the first.
+    imported), then the sandbox is chosen, and only then is the first one imported, so a refusal of
+    the third plugin never follows the code of the first. *allowed* says how they run
+    (:class:`~flux_engine.generators.sandbox.AllowedGenerators`); a plain sequence of names means
+    ``auto``.
     """
     if not declarations:
         return {}
@@ -114,6 +122,36 @@ def load_declared(
         )
         for item in declarations
     ]
+    if sandbox.mode_of(allowed) == sandbox.NONE:
+        return _load_here(declarations, resolved)
+    from flux_engine.generators.sandbox import _host
+
+    mechanism = _host.choose([item.plugin for item in declarations])
+    loaded: Dict[str, LoadedGenerator] = {}
+    try:
+        for item, found in zip(declarations, resolved, strict=True):
+            distribution = f"{found.distribution} {found.version}"
+            worker = _host.start(
+                found,
+                expose_id=item.expose_id,
+                options=copy.deepcopy(dict(item.options)),
+                name=f"{item.plugin} ({printable(distribution)})",
+                mechanism=mechanism,
+            )
+            loaded[item.expose_id] = LoadedGenerator(
+                declaration=item, resolved=found, plugin=worker, sandbox=mechanism
+            )
+    except BaseException:
+        for done in loaded.values():
+            done.plugin.close()
+        raise
+    return loaded
+
+
+def _load_here(
+    declarations: Sequence[GeneratorDeclaration], resolved: Sequence[ResolvedGenerator]
+) -> Dict[str, LoadedGenerator]:
+    """Every plugin loaded in this process (``--generator-sandbox none``), as before the worker."""
     loaded: Dict[str, LoadedGenerator] = {}
     for item, found in zip(declarations, resolved, strict=True):
         factory = registry.load(found, expose_id=item.expose_id)

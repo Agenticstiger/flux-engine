@@ -20,6 +20,25 @@ a release.
 
 Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
+## Unreleased
+
+### Security
+
+- A generator plugin runs in a worker process of its own, under the platform's deny-default sandbox:
+  Seatbelt on macOS (a deny-default profile adapted from an Apache-2.0 policy, credited in `NOTICE`), and on
+  Linux bubblewrap 0.12.0 or later when a probe run of it works, else Landlock and seccomp, which the
+  worker applies to itself before any plugin code runs (`python -I -S`, so no `.pth` file runs). The
+  worker has no network, writes nothing but `/dev/null`, reads only the interpreter, its installation
+  directories, the engine's package and the plugin's own directory, sees `PATH`, `LC_ALL` and `TZ`
+  alone, and may not execute, fork or signal another process. It is held to an hour of wall clock and
+  of CPU and half of the machine's physical memory. Values cross two pipes as bounded, typed JSON
+  frames, nothing pickled, and the engine checks every one as before, so a run gives the same bytes
+  and every refusal the same code and words. `--generator-sandbox auto|none` on `plan`, `run`, `apply`
+  and `replay`: `auto` is the default and refuses where no sandbox can be applied (`FLX-3126`,
+  Windows among them); `none` runs the plugin in the engine's own process as before. The plan records
+  how each plugin ran (`generators.<expose>.sandbox`) and `EVIDENCE.md` says it. A worker that fails
+  or passes a limit is `FLX-3127`. A bundle that declares no plugin keeps every byte.
+
 ## 0.14.0 - 2026-11-29
 
 Version counts fitted to each entity's room, changes that move no tracked column, and fixes to the bundles

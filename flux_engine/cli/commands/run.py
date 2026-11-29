@@ -26,6 +26,7 @@ from flux_engine.cli._args import (
     _add_state_dir,
     _add_strict_coverage,
     _add_timings,
+    _allowed_generators,
     _kv_pair_type,
     _kv_pairs,
     _read_signing_key,
@@ -175,7 +176,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             timings=args.timings,
             strict_coverage=args.strict_coverage,
             profile=args.profile,
-            allow_generators=tuple(args.allow_generator or ()),
+            allow_generators=_allowed_generators(args),
             max_rows=args.max_rows,
         )
     return _finish(args, result)

@@ -24,6 +24,7 @@ from flux_engine.cli._args import (
     _add_state_dir,
     _add_strict_coverage,
     _add_timings,
+    _allowed_generators,
     _kv_pairs,
     _shard_type,
 )
@@ -122,7 +123,7 @@ def _cmd_apply(args: argparse.Namespace) -> int:
             timings=args.timings,
             sink=args.sink,
             sink_options=_kv_pairs(args.sink_opt),
-            allow_generators=tuple(args.allow_generator or ()),
+            allow_generators=_allowed_generators(args),
             max_rows=args.max_rows,
         )
     return _finish(args, result)

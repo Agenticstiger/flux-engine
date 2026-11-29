@@ -1,0 +1,795 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""The engine's side of a sandboxed generator plugin: which sandbox, the worker, and the plugin's stand-in.
+
+:func:`choose` picks the sandbox this machine can apply, or refuses (``FLX-3126``) before any plugin
+code runs. :func:`start` starts one worker for one declared plugin, under that sandbox, and returns a
+:class:`SandboxedGenerator`: an object with the plugin's two methods, ``statement`` and ``generate``,
+that sends each call to the worker and rebuilds what the plugin returned, so the engine's checks
+(:mod:`flux_engine.generator.plugin`, :func:`flux_engine.generators.loading.check_statement`) run on it
+unchanged and refuse with the codes and words they always use.
+
+**The worker's world.** Started with an environment of ``PATH``, ``LC_ALL`` and ``TZ`` alone, its two
+pipes, no standard error, no other descriptor (``close_fds``) and ``/`` as its directory. Under macOS it
+runs in ``sandbox-exec`` with :file:`seatbelt.sb` and a block that names, as parameters, the
+interpreter it may execute and the directories it may read; under bubblewrap in new namespaces of every
+kind, with those directories and the system's libraries bound read-only; under ``landlock`` it confines
+itself (:mod:`._linux`). On Linux the worker applies its seccomp filter in both cases.
+
+**Limits.** The worker lowers its CPU time, open files and file size (and its address space on Linux)
+before any plugin code runs. The engine watches it from a thread: past the wall clock, or past the
+resident memory (``proc_pid_rusage`` on macOS, ``/proc`` on Linux, the worker and its children), it
+ends the worker and the call in flight is refused (``FLX-3127``). The defaults are an hour of wall clock
+and of CPU, and half of the machine's physical memory.
+
+Standard library only.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import functools
+import os
+import secrets
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import sysconfig
+import threading
+import time
+import weakref
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+import flux_engine
+from flux_engine.consumers import _frames
+from flux_engine.core.errors import FluxError
+from flux_engine.generators import registry
+from flux_engine.generators.errors import FLX_3118, FLX_3121, FLX_3124, FLX_3126, FLX_3127
+from flux_engine.generators.registry import ResolvedGenerator
+from flux_engine.generators.sandbox import _limits, _wire
+from flux_engine.seam.coverage import printable
+
+__all__ = [
+    "BUBBLEWRAP",
+    "LANDLOCK",
+    "MECHANISMS",
+    "SEATBELT",
+    "Limits",
+    "PluginRaised",
+    "SandboxedGenerator",
+    "choose",
+    "command",
+    "default_limits",
+    "physical_memory",
+    "resident_bytes",
+    "start",
+]
+
+SEATBELT = "seatbelt"
+BUBBLEWRAP = "bubblewrap"
+LANDLOCK = "landlock"
+#: The sandboxes a worker can run under, as the plan and ``EVIDENCE.md`` name them.
+MECHANISMS = (SEATBELT, BUBBLEWRAP, LANDLOCK)
+
+_SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+#: The oldest bubblewrap used: older ones have a symlink escape (GHSA-pxhw-h44j-8pfx).
+_BUBBLEWRAP_FLOOR = (0, 12, 0)
+_ENVIRONMENT = {"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8", "TZ": "UTC"}
+_PROBE_SECONDS = 20.0
+_TICK = 0.05
+_LEAVE_SECONDS = 2.0
+_ADDRESS_SPARE = 4 << 30
+_WORKER = Path(__file__).with_name("_worker.py")
+_PROFILE = Path(__file__).with_name("seatbelt.sb")
+
+
+@dataclass(frozen=True)
+class Limits:
+    """What one worker may spend: seconds of wall clock and of CPU, resident bytes, open files."""
+
+    wall_seconds: float = 3600.0
+    cpu_seconds: int = 3600
+    memory_bytes: Optional[int] = None
+    nofile: int = 256
+
+
+def physical_memory() -> Optional[int]:
+    """The machine's physical memory in bytes, ``None`` where the platform does not say."""
+    try:
+        return int(os.sysconf("SC_PAGE_SIZE")) * int(os.sysconf("SC_PHYS_PAGES"))
+    except (AttributeError, ValueError, OSError):
+        return None
+
+
+def default_limits() -> Limits:
+    """An hour of wall clock and of CPU, and half of this machine's physical memory."""
+    memory = physical_memory()
+    return Limits(memory_bytes=None if memory is None else memory // 2)
+
+
+# ----------------------------------------------------------------------------- which sandbox
+
+
+def _python() -> Tuple[str, str]:
+    executable = sys.executable
+    return executable, os.path.realpath(executable)
+
+
+def _real(path: Any) -> Optional[str]:
+    try:
+        return os.path.realpath(str(path))
+    except (OSError, ValueError):
+        return None
+
+
+def _interpreter_roots() -> List[str]:
+    """What the interpreter needs to start: its prefixes, its directory and its standard library."""
+    paths = sysconfig.get_paths()
+    found = [
+        sys.base_prefix,
+        sys.prefix,
+        sys.base_exec_prefix,
+        sys.exec_prefix,
+        os.path.dirname(_python()[1]),
+        os.path.dirname(sys.executable),
+        paths.get("stdlib", ""),
+        paths.get("platstdlib", ""),
+    ]
+    return _unique(found)
+
+
+def _unique(paths: Sequence[Any]) -> List[str]:
+    out: List[str] = []
+    for path in paths:
+        if not path:
+            continue
+        real = _real(path)
+        if real and real not in out:
+            out.append(real)
+    return out
+
+
+def _bubblewrap_system() -> List[str]:
+    """bubblewrap's arguments for the system's libraries: each bound read-only, or its symlink kept."""
+    out: List[str] = []
+    for path in ("/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin"):
+        if os.path.islink(path):
+            out += ["--symlink", os.readlink(path), path]
+        elif os.path.isdir(path):
+            out += ["--ro-bind", path, path]
+    for path in ("/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/ld.so.conf.d"):
+        if os.path.exists(path):
+            out += ["--ro-bind", path, path]
+    return out
+
+
+def _bubblewrap_command(bwrap: str, reads: Sequence[str], tail: Sequence[str]) -> List[str]:
+    argv = [
+        bwrap,
+        "--unshare-all",
+        "--die-with-parent",
+        "--new-session",
+        "--cap-drop",
+        "ALL",
+        *_bubblewrap_system(),
+    ]
+    for path in reads:
+        if os.path.exists(path):
+            argv += ["--ro-bind", path, path]
+    return [*argv, "--proc", "/proc", "--dev", "/dev", "--chdir", "/", "--", *tail]
+
+
+def _probe(argv: Sequence[str]) -> Optional[str]:
+    """``None`` when *argv* runs and exits 0, else why not."""
+    try:
+        done = subprocess.run(
+            list(argv),
+            env=dict(_ENVIRONMENT),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            timeout=_PROBE_SECONDS,
+            cwd="/",
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"it could not be started ({type(error).__name__})"
+    return None if done.returncode == 0 else f"a probe run ended with {_describe(done.returncode)}"
+
+
+@functools.lru_cache(maxsize=None)
+def seatbelt_problem() -> Optional[str]:
+    """``None`` when ``sandbox-exec`` runs here, else why it does not (Apple marks it deprecated)."""
+    if not os.access(_SANDBOX_EXEC, os.X_OK):
+        return f"{_SANDBOX_EXEC} is not on this machine"
+    found = _probe([_SANDBOX_EXEC, "-p", "(version 1)(allow default)", "/usr/bin/true"])
+    return None if found is None else f"{_SANDBOX_EXEC} does not run: {found}"
+
+
+def _version_of(text: str) -> Optional[Tuple[int, ...]]:
+    for word in text.split():
+        parts = word.strip().split(".")
+        if len(parts) >= 2 and all(part.isdigit() for part in parts):
+            return tuple(int(part) for part in parts[:3])
+    return None
+
+
+@functools.lru_cache(maxsize=None)
+def bubblewrap_problem() -> Optional[str]:
+    """``None`` when bubblewrap 0.12.0 or later is installed and a probe run of the worker's shape works."""
+    bwrap = shutil.which("bwrap")
+    if bwrap is None:
+        return "bubblewrap (bwrap) is not installed"
+    try:
+        shown = subprocess.run(
+            [bwrap, "--version"],
+            env=dict(_ENVIRONMENT),
+            capture_output=True,
+            timeout=_PROBE_SECONDS,
+            check=False,
+        ).stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"bubblewrap could not be asked its version ({type(error).__name__})"
+    version = _version_of(shown)
+    if version is None or version < _BUBBLEWRAP_FLOOR:
+        return "bubblewrap is older than 0.12.0, which fixed a symlink escape, or says no version"
+    executable = _python()[0]
+    found = _probe(
+        _bubblewrap_command(
+            bwrap, _interpreter_roots(), [executable, "-I", "-S", "-B", "-c", "pass"]
+        )
+    )
+    return None if found is None else f"bubblewrap does not run here: {found}"
+
+
+@functools.lru_cache(maxsize=None)
+def landlock_problem() -> Optional[str]:
+    """``None`` when the kernel offers Landlock and the seccomp filter knows this architecture."""
+    from flux_engine.generators.sandbox import _linux
+
+    if _linux.architecture() is None:
+        return f"the seccomp filter has no table for this machine ({printable(os.uname().machine)})"
+    try:
+        abi = _linux.landlock_abi()
+    except (OSError, AttributeError) as error:
+        return f"Landlock could not be asked its version ({type(error).__name__})"
+    return None if abi >= 1 else "the kernel offers no Landlock (it is off or too old)"
+
+
+def _refuse(names: Sequence[str], reason: str) -> FluxError:
+    plugins = ", ".join(printable(name) for name in names)
+    return FluxError(
+        FLX_3126,
+        f"the generator plugin(s) {plugins} run in a sandboxed worker, and {reason}, so no "
+        "sandbox can be applied on this machine and nothing was imported; only the person running "
+        "fluxsim may run a plugin unconfined, in the engine's own process and with their rights, by "
+        "adding --generator-sandbox none to their own command after reviewing it, and EVIDENCE.md "
+        "then records the run as unsandboxed; an agent never adds it on its own judgement",
+    )
+
+
+def choose(names: Sequence[str]) -> str:
+    """The sandbox the workers of *names* run under here, or ``FLX-3126`` naming why there is none."""
+    if sys.platform == "darwin":
+        problem = seatbelt_problem()
+        if problem is None:
+            return SEATBELT
+        raise _refuse(names, problem)
+    if sys.platform.startswith("linux"):
+        wrapped = bubblewrap_problem()
+        if wrapped is None:
+            return BUBBLEWRAP
+        confined = landlock_problem()
+        if confined is None:
+            return LANDLOCK
+        raise _refuse(names, f"{wrapped}, and {confined}")
+    raise _refuse(
+        names, f"this platform ({printable(sys.platform)}) has no sandbox the engine applies"
+    )
+
+
+# ----------------------------------------------------------------------------- the worker
+
+
+def _describe(returncode: Optional[int]) -> str:
+    if returncode is None:
+        return "it was still running"
+    if returncode < 0:
+        try:
+            return f"signal {signal.Signals(-returncode).name}"
+        except ValueError:
+            return f"signal {-returncode}"
+    return f"exit status {returncode}"
+
+
+def _resident_darwin(pid: int) -> Optional[int]:
+    try:
+        system = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+    except OSError:
+        return None
+    buffer = ctypes.create_string_buffer(256)
+    if system.proc_pid_rusage(ctypes.c_int(pid), ctypes.c_int(0), buffer) != 0:
+        return None
+    return int(struct.unpack_from("<Q", buffer.raw, 72)[0])  # rusage_info_v0.ri_phys_footprint
+
+
+def _resident_linux(pid: int, depth: int = 0) -> Optional[int]:
+    try:
+        with open(f"/proc/{pid}/statm", "rb") as handle:
+            resident = int(handle.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError, IndexError):
+        return None
+    if depth < 4:
+        try:
+            tasks = os.listdir(f"/proc/{pid}/task")
+        except OSError:
+            tasks = []
+        for task in tasks:
+            try:
+                with open(f"/proc/{pid}/task/{task}/children", "rb") as handle:
+                    children = handle.read().split()
+            except OSError:
+                continue
+            for child in children:
+                more = _resident_linux(int(child), depth + 1)
+                resident += more or 0
+    return resident
+
+
+def resident_bytes(pid: int) -> Optional[int]:
+    """The resident memory of process *pid* and its children, ``None`` where it cannot be read."""
+    if sys.platform == "darwin":
+        return _resident_darwin(pid)
+    if sys.platform.startswith("linux"):
+        return _resident_linux(pid)
+    return None
+
+
+class _Gone(Exception):
+    """The worker ended, closed its pipe or broke the protocol; the text says how."""
+
+
+class _Worker:
+    """One worker process, its two pipes, and the thread that holds it to its limits."""
+
+    def __init__(self, argv: Sequence[str], limits: Limits) -> None:
+        self.limits = limits
+        self.reason: Optional[str] = None
+        self.process = subprocess.Popen(
+            list(argv),
+            env=dict(_ENVIRONMENT),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            cwd="/",
+        )
+        self._done = threading.Event()
+        self._started = time.monotonic()
+        self._watch = threading.Thread(target=self._watchdog, name="generator-sandbox", daemon=True)
+        self._watch.start()
+
+    def _watchdog(self) -> None:
+        memory = self.limits.memory_bytes
+        while not self._done.wait(_TICK):
+            if self.process.poll() is not None:
+                return
+            if time.monotonic() - self._started > self.limits.wall_seconds:
+                self._end(f"it ran past its wall-clock limit of {self.limits.wall_seconds:g} s")
+                return
+            if memory is not None:
+                resident = resident_bytes(self.process.pid)
+                if resident is not None and resident > memory:
+                    self._end(f"it used more than its memory limit of {memory >> 20} MiB")
+                    return
+
+    def _end(self, reason: str) -> None:
+        if self.reason is None:
+            self.reason = reason
+        self.end()
+
+    def put(self, document: Dict[str, Any]) -> None:
+        stream = self.process.stdin
+        assert stream is not None
+        try:
+            _frames.write_frame(stream, _frames.encode_header(document), _limits.REQUEST_LIMIT)
+        except (OSError, ValueError) as error:
+            raise _Gone(self.how_it_ended()) from error
+
+    def take(self) -> Dict[str, Any]:
+        stream = self.process.stdout
+        assert stream is not None
+        try:
+            return _frames.read_header(stream, _limits.REPLY_LIMIT)
+        except EOFError as error:
+            raise _Gone(self.how_it_ended()) from error
+        except _frames.FrameError as error:
+            self.end()
+            raise _Gone(f"it broke the protocol ({error})") from error
+        except (OSError, ValueError) as error:
+            raise _Gone(self.how_it_ended()) from error
+
+    def how_it_ended(self) -> str:
+        try:
+            returncode: Optional[int] = self.process.wait(timeout=_LEAVE_SECONDS)
+        except subprocess.TimeoutExpired:
+            self.end()
+            return "it closed its pipe and was ended"
+        if self.reason is not None:
+            return self.reason
+        xcpu = getattr(signal, "SIGXCPU", None)
+        if xcpu is not None and returncode == -xcpu:
+            return f"it ran past its CPU limit of {self.limits.cpu_seconds} s"
+        return f"it ended with {_describe(returncode)}"
+
+    def end(self) -> None:
+        """Stop the process now: terminate, then kill. Safe from any thread, and twice."""
+        process = self.process
+        if process.poll() is not None:
+            return
+        try:
+            process.terminate()
+            try:
+                process.wait(timeout=_LEAVE_SECONDS)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=_LEAVE_SECONDS)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+    def stop(self) -> None:
+        """Ask the worker to leave, end it if it does not, and close both pipes."""
+        self._done.set()
+        process = self.process
+        try:
+            if process.poll() is None:
+                try:
+                    self.put({"op": "stop"})
+                    assert process.stdin is not None
+                    process.stdin.close()
+                    process.wait(timeout=_LEAVE_SECONDS)
+                except (_Gone, OSError, subprocess.TimeoutExpired):
+                    pass
+            self.end()
+        finally:
+            for stream in (process.stdin, process.stdout):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+
+
+class PluginRaised(Exception):
+    """An exception the plugin raised in its worker; its class carries the plugin's class name."""
+
+
+_RAISED: Dict[str, type] = {}
+
+
+def _raised(name: Any) -> Exception:
+    shown = _wire.opaque(str(name)).__class__.__name__ if isinstance(name, str) else "Exception"
+    found = _RAISED.get(shown)
+    if found is None:
+        found = type(shown, (PluginRaised,), {})
+        if len(_RAISED) < 256:
+            _RAISED[shown] = found
+    return found()
+
+
+def _rebuilt(report: Any) -> BaseException:
+    """An exception that reads, to the engine's messages, as the one the worker reported."""
+    if not isinstance(report, dict):
+        return _raised("Exception")
+    name = report.get("class") if isinstance(report.get("class"), str) else "Exception"
+    text = report.get("text") if isinstance(report.get("text"), str) else ""
+    missing = report.get("missing")
+    if name == "ModuleNotFoundError":
+        return ModuleNotFoundError(text, name=missing if isinstance(missing, str) else None)
+    error = _raised(name)
+    error.args = (text,) if text else ()
+    return error
+
+
+def _whole(value: Any) -> int:
+    if type(value) is not int or value < 0:
+        raise _Gone("it sent a length that is not a whole number")
+    return value
+
+
+class SandboxedGenerator:
+    """A plugin in its worker, with the plugin's two methods.
+
+    ``statement(request)`` and ``generate(request, start, stop)`` return what the plugin returned,
+    rebuilt (:mod:`._wire`), and raise an exception of the plugin's class name when the plugin
+    raised. A worker that ends, breaks the protocol or passes a limit is ``FLX-3127``.
+    """
+
+    def __init__(self, worker: _Worker, label: str, mechanism: str) -> None:
+        self._worker = worker
+        self.label = label
+        self.mechanism = mechanism
+        self._finalizer = weakref.finalize(self, worker.stop)
+
+    def close(self) -> None:
+        """End the worker. The plugin's methods are refused after this."""
+        self._finalizer()
+
+    def _gone(self, error: _Gone) -> FluxError:
+        self._finalizer()
+        return FluxError(FLX_3127, f"{self.label}: the plugin's sandboxed worker failed: {error}")
+
+    def statement(self, request: Any) -> Any:
+        try:
+            self._worker.put({"op": "statement", "request": _wire.encode_request(request)})
+            reply = self._worker.take()
+            if reply.get("op") == "raised":
+                raise _raised(reply.get("class"))
+            if reply.get("op") != "stated":
+                raise _Gone("it answered a statement with something else")
+            return _wire.decode_value(reply.get("value"))
+        except _Gone as error:
+            raise self._gone(error) from None
+        except _wire.WireError as error:
+            raise self._gone(_Gone(f"it sent a statement that does not read ({error})")) from None
+
+    def generate(self, request: Any, start: int, stop: int) -> Any:
+        try:
+            self._worker.put(
+                {
+                    "op": "generate",
+                    "request": _wire.encode_request(request),
+                    "start": start,
+                    "stop": stop,
+                }
+            )
+            return self._returned(len(request.columns), start, stop, request)
+        except _Gone as error:
+            raise self._gone(error) from None
+        except _wire.WireError as error:
+            raise self._gone(_Gone(f"it sent values that do not read ({error})")) from None
+
+    def _returned(self, wanted: int, start: int, stop: int, request: Any) -> Any:
+        reply = self._worker.take()
+        if reply.get("op") == "raised":
+            raise _raised(reply.get("class"))
+        if reply.get("op") != "returned" or not isinstance(reply.get("outer"), dict):
+            raise _Gone("it answered generate with something else")
+        outer = reply["outer"]
+        if outer.get("class") not in ("list", "tuple"):
+            return _wire.opaque(str(outer.get("class")))
+        length = _whole(outer.get("length"))
+        shapes = reply.get("columns")
+        if shapes is None:
+            if length == wanted:
+                raise _Gone("it sent no columns for a list of the right length")
+            return _wire.Counted(length)
+        if length != wanted or not isinstance(shapes, list) or len(shapes) != wanted:
+            raise _Gone("it sent a shape that is not the one asked for")
+        rows = stop - start
+        columns: List[Any] = []
+        filling: Dict[int, List[Any]] = {}
+        for index, shape in enumerate(shapes):
+            kind = shape.get("class") if isinstance(shape, dict) else None
+            if kind not in ("list", "tuple"):
+                columns.append(_wire.opaque(str(kind)))
+                continue
+            size = _whole(shape.get("length"))
+            if size != rows:
+                columns.append(_wire.Counted(size))
+                continue
+            filling[index] = []
+            columns.append(kind)
+        while True:
+            message = self._worker.take()
+            op = message.get("op")
+            if op == "done":
+                break
+            if op == "tooLarge":
+                column, row = message.get("column"), message.get("row")
+                name = (
+                    request.columns[column].name
+                    if type(column) is int and 0 <= column < wanted
+                    else "?"
+                )
+                raise FluxError(
+                    FLX_3121,
+                    f"{self.label} for {request.expose_id!r}: column {name!r}, row "
+                    f"{start + _whole(row)} is larger than the {_limits.REPLY_LIMIT >> 20} MiB "
+                    "one frame of the worker may carry",
+                )
+            if op != "chunk" or message.get("column") not in filling:
+                raise _Gone("it sent a chunk of a column that was not asked for")
+            items = filling[message["column"]]
+            if message.get("offset") != len(items):
+                raise _Gone("it sent a chunk out of order")
+            values = _wire.decode_columns_value(message.get("kind"), message.get("values"))
+            if len(items) + len(values) > rows:
+                raise _Gone("it sent more values than the column has rows")
+            items.extend(values)
+        for index, items in filling.items():
+            if len(items) != rows:
+                raise _Gone("it sent fewer values than the column has rows")
+            columns[index] = list(items) if columns[index] == "list" else tuple(items)
+        return columns if outer["class"] == "list" else tuple(columns)
+
+
+# ----------------------------------------------------------------------------- starting one
+
+
+def _engine_root() -> str:
+    return os.path.realpath(os.path.dirname(flux_engine.__file__))
+
+
+def _read_roots(resolved: ResolvedGenerator) -> List[str]:
+    """Everything the worker may read: the interpreter, the engine, the installation directories,
+    the plugin's own directory (an editable install's source directory)."""
+    plugin = [resolved.source_root] if resolved.source_root is not None else []
+    return _unique(
+        [
+            *_interpreter_roots(),
+            _engine_root(),
+            *registry.installation_directories(),
+            resolved.install_root,
+            *plugin,
+        ]
+    )
+
+
+def _import_path(resolved: ResolvedGenerator) -> List[str]:
+    """The directories the worker imports from, after the standard library's."""
+    found = [str(path) for path in registry.installation_directories()]
+    if resolved.editable and resolved.package_root is not None:
+        found.append(str(resolved.package_root.parent))
+    return found
+
+
+def _seatbelt_command(reads: Sequence[str], tail: Sequence[str]) -> List[str]:
+    executable, real = _python()
+    block = ['(allow process-exec (literal (param "EXEC0")) (literal (param "EXEC1")))']
+    block.append(
+        "(allow file-read* "
+        + " ".join(f'(subpath (param "READ{index}"))' for index in range(len(reads)))
+        + ")"
+    )
+    profile = _PROFILE.read_text(encoding="utf-8") + "\n" + "\n".join(block) + "\n"
+    argv = [_SANDBOX_EXEC, "-p", profile, "-D", f"EXEC0={executable}", "-D", f"EXEC1={real}"]
+    for index, path in enumerate(reads):
+        argv += ["-D", f"READ{index}={path}"]
+    return [*argv, *tail]
+
+
+def command(mechanism: str, reads: Sequence[str]) -> List[str]:
+    """The command that starts a worker under *mechanism*, reading only *reads*."""
+    tail = [_python()[0], "-I", "-S", "-B", str(_WORKER)]
+    if mechanism == SEATBELT:
+        return _seatbelt_command(reads, tail)
+    if mechanism == BUBBLEWRAP:
+        bwrap = shutil.which("bwrap")
+        if bwrap is None:  # pragma: no cover - chosen only after the probe found it
+            raise FluxError(FLX_3126, "bubblewrap is no longer on PATH")
+        return _bubblewrap_command(bwrap, reads, tail)
+    return tail
+
+
+def _origin(resolved: ResolvedGenerator) -> Optional[str]:
+    return None if resolved.origin is None else os.path.realpath(str(resolved.origin))
+
+
+def start(
+    resolved: ResolvedGenerator,
+    *,
+    expose_id: str,
+    options: Any,
+    name: str,
+    mechanism: str,
+    limits: Optional[Limits] = None,
+) -> SandboxedGenerator:
+    """Start the worker for *resolved* under *mechanism*, import the plugin there, call its factory.
+
+    Refusals, each before the plugin's code could run in the engine's process: the worker could not
+    confine itself (``FLX-3126``), the top-level module is not the file the engine checked or the
+    loaded module is not in its ``RECORD`` (``FLX-3118``), importing it or calling its factory raised
+    (``FLX-3124``, as in the engine's own process), or the worker failed (``FLX-3127``). *name* is
+    how a message names the plugin from here on.
+    """
+    limits = limits or default_limits()
+    reads = _read_roots(resolved)
+    space = None if limits.memory_bytes is None else 2 * limits.memory_bytes + _ADDRESS_SPARE
+    token = secrets.token_hex(16)
+    label = registry.plugin_label(resolved, expose_id)
+    try:
+        worker = _Worker(command(mechanism, reads), limits)
+    except OSError as error:
+        raise FluxError(
+            FLX_3127, f"{label}: the sandboxed worker could not be started ({type(error).__name__})"
+        ) from error
+    generator = SandboxedGenerator(worker, name, mechanism)
+    top = resolved.value.split(":", 1)[0].strip().split(".")[0]
+    try:
+        worker.put(
+            {
+                "op": "init",
+                "protocol": _limits.PROTOCOL,
+                "token": token,
+                "mechanism": mechanism,
+                "limits": {
+                    "cpu": int(limits.cpu_seconds),
+                    "nofile": int(limits.nofile),
+                    "addressSpace": space,
+                },
+                "read": reads,
+                "path": _import_path(resolved),
+                "plugin": {"value": resolved.value, "top": top, "origin": _origin(resolved)},
+                "options": _wire.encode_value(options),
+            }
+        )
+        hello = worker.take()
+        if hello.get("op") == "failed" and hello.get("phase") == "confine":
+            cause = _rebuilt(hello.get("error"))
+            raise FluxError(
+                FLX_3126,
+                f"{label}: the worker could not confine itself under {mechanism} "
+                f"({registry.failure_text(cause)}), so nothing of the plugin was imported",
+            )
+        if (
+            hello.get("op") != "hello"
+            or hello.get("protocol") != _limits.PROTOCOL
+            or hello.get("token") != token
+        ):
+            raise _Gone("its first answer is not this protocol's hello")
+        reply = worker.take()
+        if reply.get("op") == "failed":
+            _refuse_failed(resolved, reply, label, top)
+        if reply.get("op") != "loaded":
+            raise _Gone("it answered the plugin's import with something else")
+        file = reply.get("file")
+        registry.check_loaded(resolved, Path(file) if isinstance(file, str) else None)
+    except _Gone as error:
+        generator.close()
+        raise FluxError(
+            FLX_3127,
+            f"{label}: the plugin's sandboxed worker failed before the plugin was loaded: {error}; "
+            f"the {mechanism} sandbox may have refused to start the interpreter",
+        ) from None
+    except BaseException:
+        generator.close()
+        raise
+    return generator
+
+
+def _refuse_failed(
+    resolved: ResolvedGenerator, reply: Dict[str, Any], label: str, top: str
+) -> None:
+    phase = reply.get("phase")
+    found = f"{printable(resolved.distribution)} {printable(resolved.version)}"
+    if phase == "origin":
+        origin = reply.get("origin")
+        shown = printable(origin) if isinstance(origin, str) else "no file"
+        raise FluxError(
+            FLX_3118,
+            f"{found}: in its sandboxed worker the top-level module {top!r} would import from "
+            f"{shown}, not from {printable(str(_origin(resolved)))}, which was checked",
+        )
+    error = _rebuilt(reply.get("error"))
+    if phase == "import":
+        extra = (
+            registry.missing_module_text(resolved, error)
+            if isinstance(error, ModuleNotFoundError)
+            else ""
+        )
+        raise FluxError(
+            FLX_3124,
+            f"{label}: importing the module {printable(resolved.value)} failed "
+            f"({registry.failure_text(error)}){extra}",
+        )
+    raise FluxError(
+        FLX_3124, f"{label}: calling the factory failed ({registry.failure_text(error)})"
+    )

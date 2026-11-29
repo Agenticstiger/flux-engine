@@ -1,0 +1,196 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""What crosses the worker's pipe reads back as the value that was written, and nothing else reads."""
+
+from __future__ import annotations
+
+import io
+import json
+from datetime import date, datetime, timedelta, timezone, tzinfo
+from decimal import Decimal
+from typing import Any
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from flux_engine.consumers import _frames
+from flux_engine.generators.request import ColumnRequest, Request
+from flux_engine.generators.sandbox import _limits, _linux, _wire
+
+_ZONES = st.builds(
+    lambda minutes: timezone(timedelta(minutes=minutes)), st.integers(-23 * 60, 23 * 60)
+)
+_SCALARS = st.one_of(
+    st.none(),
+    st.booleans(),
+    st.integers(),
+    st.text(),
+    st.decimals(allow_nan=False),
+    st.floats(allow_nan=False),
+    st.dates(),
+    st.datetimes(timezones=st.one_of(st.none(), _ZONES)),
+    st.binary(),
+)
+_VALUES = st.recursive(
+    _SCALARS,
+    lambda inner: st.one_of(
+        st.lists(inner, max_size=4),
+        st.lists(inner, max_size=4).map(tuple),
+        st.dictionaries(st.one_of(st.text(), st.integers()), inner, max_size=4),
+    ),
+    max_leaves=20,
+)
+
+
+def _through(value: Any) -> Any:
+    """*value* written, framed, read and decoded, as the two ends of the pipe do."""
+    stream = io.BytesIO()
+    _frames.write_frame(stream, _frames.encode_header({"v": _wire.encode_value(value)}), 1 << 20)
+    stream.seek(0)
+    return _wire.decode_value(_frames.read_header(stream, 1 << 20)["v"])
+
+
+@settings(max_examples=300, deadline=None)
+@given(_VALUES)
+def test_every_value_reads_back_as_it_was_written(value: Any) -> None:
+    back = _through(value)
+    assert back == value
+    assert type(back) is type(value)
+
+
+def test_a_float_crosses_as_a_float_and_never_as_json() -> None:
+    assert _wire.encode_value(0.1) == ["f", (0.1).hex()]
+    for value in (float("nan"), float("inf"), -0.0):
+        back = _through(value)
+        assert type(back) is float and back.hex() == value.hex()
+
+
+def test_a_subclass_crosses_as_its_base_and_an_unknown_class_as_its_name() -> None:
+    class Text(str):
+        def __str__(self) -> str:
+            return "not this"
+
+    class Opaque:
+        pass
+
+    assert _through(Text("kept")) == "kept" and type(_through(Text("kept"))) is str
+    back = _through(Opaque())
+    assert type(back).__name__ == "Opaque" and not isinstance(back, (str, int))
+    assert type(_through(bytearray(b"ab"))) is bytes
+
+
+def test_a_datetime_whose_zone_names_no_offset_does_not_cross_as_one() -> None:
+    class Broken(tzinfo):
+        def utcoffset(self, when: Any) -> Any:
+            raise RuntimeError("no")
+
+    class Silent(tzinfo):
+        def utcoffset(self, when: Any) -> Any:
+            return None
+
+    moment = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    assert _through(moment) == moment
+    assert _through(datetime(2026, 1, 1)).tzinfo is None
+    for zone in (Broken(), Silent()):
+        assert _wire.encode_value(datetime(2026, 1, 1, tzinfo=zone)) == ["o", "datetime"]
+    assert _wire.encode_value(date(2026, 1, 1)) == ["D", [2026, 1, 1]]
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        ["x", 1],
+        ["d", 7],
+        ["d", "not a number"],
+        ["D", [2026, 13, 1]],
+        ["T", [2026, 1, 1, 0, 0, 0, 0, 86_400_000_000, 0]],
+        ["B", "not base64!"],
+        ["m", [[["l", []], 1]]],
+        ["m", [[1]]],
+        [1, 2],
+        ["l"],
+        {"a": 1},
+    ],
+)
+def test_what_is_not_a_value_is_refused(document: Any) -> None:
+    with pytest.raises(_wire.WireError):
+        _wire.decode_value(document)
+
+
+def test_a_value_nested_past_the_bound_is_refused_both_ways() -> None:
+    deep: Any = 1
+    for _ in range(_wire.MAX_DEPTH + 5):
+        deep = [deep]
+    kind, items = _wire.encode_chunk([deep])
+    assert kind == "v" and items == [["o", "value nested too deep"]]
+    document: Any = 1
+    for _ in range(_wire.MAX_DEPTH + 5):
+        document = ["l", [document]]
+    with pytest.raises(_wire.WireError):
+        _wire.decode_value(document)
+
+
+@pytest.mark.parametrize(
+    ("values", "kind"),
+    [(["a", None, "b"], "s"), ([1, None, -2], "i"), ([1, "a"], "v"), ([True, 1], "v")],
+)
+def test_a_chunk_takes_the_plain_form_only_when_every_value_has_it(values: Any, kind: str) -> None:
+    found, items = _wire.encode_chunk(values)
+    assert found == kind
+    assert _wire.decode_columns_value(found, json.loads(json.dumps(items))) == values
+
+
+@pytest.mark.parametrize(("kind", "items"), [("s", [1]), ("i", ["1"]), ("i", [True]), ("z", [])])
+def test_a_chunk_that_lies_about_its_kind_is_refused(kind: str, items: Any) -> None:
+    with pytest.raises(_wire.WireError):
+        _wire.decode_columns_value(kind, items)
+
+
+def test_a_counted_list_has_the_length_it_was_told_and_holds_nothing() -> None:
+    counted = _wire.counted(10**9)
+    assert len(counted) == 10**9 and list.__len__(counted) == 0
+    with pytest.raises(_wire.WireError):
+        _wire.counted(-1)
+
+
+def test_a_request_reads_back_whole() -> None:
+    request = Request(
+        expose_id="e",
+        columns=(
+            ColumnRequest(
+                name="a",
+                type="DECIMAL(10,2)",
+                nullable=False,
+                constraints={"range": {"min": "0", "max": "9"}, "levels": ["x"], "length": 3},
+            ),
+        ),
+        n=10,
+        start=2,
+        stop=7,
+        seed=bytes(range(32)),
+        options={"t": Decimal("1.5"), "nested": {"k": [True, "v"]}},
+    )
+    document = json.loads(_frames.encode_header(_wire.encode_request(request)))
+    assert _wire.decode_request(document, Request, ColumnRequest) == request
+
+
+def test_a_frame_past_its_bound_is_refused_before_it_is_read() -> None:
+    stream = io.BytesIO((_limits.REPLY_LIMIT + 1).to_bytes(4, "big"))
+    with pytest.raises(_frames.FrameError):
+        _frames.read_frame(stream, _limits.REPLY_LIMIT)
+
+
+@pytest.mark.parametrize("arch", sorted(_linux.ARCHITECTURES))
+def test_the_seccomp_program_is_well_formed(arch: str) -> None:
+    program = _linux.seccomp_program(arch, 4242)
+    assert len(program) % 8 == 0 and 0 < len(program) // 8 <= 4096
+    codes = [program[index : index + 2] for index in range(0, len(program), 8)]
+    # It starts by loading the architecture and ends by allowing what no rule refused.
+    assert program[:8] == bytes.fromhex("2000000004000000")
+    assert program[-8:] == bytes.fromhex("060000000000ff7f")
+    assert all(
+        code in (b"\x20\x00", b"\x15\x00", b"\x35\x00", b"\x45\x00", b"\x06\x00") for code in codes
+    )

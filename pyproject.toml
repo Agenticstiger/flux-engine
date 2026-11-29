@@ -270,6 +270,10 @@ exclude = ["tests*"]
 flux_engine = [
   "py.typed",
 ]
+# The deny-default Seatbelt profile a generator plugin's worker runs under on macOS.
+"flux_engine.generators.sandbox" = [
+  "seatbelt.sb",
+]
 # The project `fluxsim init` writes. A wheel without these files installs fine
 # and then fails on its first command, so `make packaging-smoke` and the
 # first-run job both run `init` from the built wheel.

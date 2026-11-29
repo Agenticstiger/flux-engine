@@ -35,6 +35,7 @@ from flux_engine.stages.plan import GENERATORS_PLAN_KEY
 
 __all__ = [
     "REPRODUCIBILITY_KINDS",
+    "SANDBOX_KINDS",
     "declared_for_run",
     "require_record",
     "stored_generators",
@@ -42,6 +43,10 @@ __all__ = [
 
 #: The reproducibility a declaration, and so a record, may state (ADR 0032 section 6).
 REPRODUCIBILITY_KINDS = ("bytes", "environment", "none")
+
+#: How a plan may record that a plugin ran: a sandbox's name, or ``none`` for the engine's own
+#: process. A plan made before the worker existed records none of them.
+SANDBOX_KINDS = ("seatbelt", "bubblewrap", "landlock", "none")
 
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
@@ -144,6 +149,7 @@ def stored_generators(
         editable = entry.get("editable")
         kind = entry.get("reproducibility")
         digest = entry.get("environmentDigest")
+        sandbox = entry.get("sandbox")
         expected = "none" if editable is True else declaration.reproducibility
         if (
             not isinstance(editable, bool)
@@ -151,6 +157,7 @@ def stored_generators(
             or kind != expected
             or not isinstance(digest, str)
             or not _DIGEST.fullmatch(digest)
+            or (sandbox is not None and sandbox not in SANDBOX_KINDS)
         ):
             raise FluxError(
                 FLX_3123,
@@ -167,6 +174,7 @@ def stored_generators(
                 editable=editable,
                 reproducibility=expected,
                 environment_digest=digest,
+                sandbox=sandbox,
             )
         )
     return tuple(found)

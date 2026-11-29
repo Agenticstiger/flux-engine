@@ -18,6 +18,7 @@ from flux_engine.cli._args import (
     _add_jobs,
     _add_json_flag,
     _add_state_dir,
+    _allowed_generators,
     _digest_type,
 )
 from flux_engine.cli._output import _print_result
@@ -79,6 +80,6 @@ def _cmd_replay(args: argparse.Namespace) -> int:
             state_dir=args.state_dir,
             zone=args.zone,
             jobs=args.jobs,
-            allow_generators=tuple(args.allow_generator or ()),
+            allow_generators=_allowed_generators(args),
         )
     return _print_result(result, as_json=args.json)
