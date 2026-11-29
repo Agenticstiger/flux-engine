@@ -13,8 +13,10 @@ from typing import Any, List, Sequence
 
 import pytest
 
+from tests.pyarrow_gate import pyarrow_or_skip
+
 pytest.importorskip("duckdb")
-pa = pytest.importorskip("pyarrow")
+pa = pyarrow_or_skip()
 
 from flux_engine.api.emit import EmitHeader  # noqa: E402
 from flux_engine.consumers.runner import CountRequest, run_counts  # noqa: E402

@@ -24,9 +24,11 @@ from typing import Any, Dict, List, Optional
 
 import pytest
 
+from tests.pyarrow_gate import pyarrow_or_skip
+
 pytest.importorskip("sqlglot")
 pytest.importorskip("duckdb")
-pytest.importorskip("pyarrow")
+pyarrow_or_skip()
 pytest.importorskip("cma")
 
 from flux_engine.calibrate.fit import FitRequest, run_fit  # noqa: E402

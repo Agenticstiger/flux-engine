@@ -32,9 +32,11 @@ from typing import Any, Dict, List, Optional
 import pytest
 import yaml
 
+from tests.pyarrow_gate import pyarrow_or_skip
+
 pytest.importorskip("sqlglot")
 pytest.importorskip("duckdb")
-pytest.importorskip("pyarrow")
+pyarrow_or_skip()
 pytest.importorskip("cma")
 
 from flux_engine.api.calibration import Calibrator, Credibility, Provenance  # noqa: E402

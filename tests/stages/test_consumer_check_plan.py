@@ -25,9 +25,11 @@ from typing import Any, Dict, List, Optional, Tuple
 import pytest
 import yaml
 
+from tests.pyarrow_gate import pyarrow_or_skip
+
 pytest.importorskip("sqlglot")
 pytest.importorskip("duckdb")
-pytest.importorskip("pyarrow")
+pyarrow_or_skip()
 
 from flux_engine.cli import main  # noqa: E402
 from flux_engine.consumers import check  # noqa: E402

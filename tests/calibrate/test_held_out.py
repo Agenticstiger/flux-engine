@@ -28,9 +28,11 @@ from typing import Any, Dict, List, Optional, Tuple
 import pytest
 import yaml
 
+from tests.pyarrow_gate import pyarrow_or_skip
+
 pytest.importorskip("sqlglot")
 pytest.importorskip("duckdb")
-pytest.importorskip("pyarrow")
+pyarrow_or_skip()
 pytest.importorskip("cma")
 
 from flux_engine.calibrate import fit as fit_module  # noqa: E402

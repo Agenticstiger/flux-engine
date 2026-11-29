@@ -14,15 +14,24 @@ from urllib.parse import quote, quote_plus
 
 import pytest
 
-from flux_engine.core.digest import digest_of_bytes
-from flux_engine.core.errors import FluxError
-from flux_engine.core.target_label import target_label
-from flux_engine.sinks import adbc, arrow_ipc, parquet, registry
-from flux_engine.sinks._secrets import credential_key, credential_url, known_strings, scrub
-from flux_engine.sinks.receipts import SinkReceipt, StreamContext
-from flux_engine.stages import deliver
+from tests.pyarrow_gate import pyarrow_or_skip
 
-from .test_registry import _points, memory_factory  # noqa: F401
+pyarrow_or_skip()  # the sinks below import pyarrow at module level
+
+from flux_engine.core.digest import digest_of_bytes  # noqa: E402
+from flux_engine.core.errors import FluxError  # noqa: E402
+from flux_engine.core.target_label import target_label  # noqa: E402
+from flux_engine.sinks import adbc, arrow_ipc, parquet, registry  # noqa: E402
+from flux_engine.sinks._secrets import (  # noqa: E402
+    credential_key,
+    credential_url,
+    known_strings,
+    scrub,
+)
+from flux_engine.sinks.receipts import SinkReceipt, StreamContext  # noqa: E402
+from flux_engine.stages import deliver  # noqa: E402
+
+from .test_registry import _points, memory_factory  # noqa: E402, F401
 
 pytestmark = pytest.mark.unit
 
@@ -423,7 +432,6 @@ def test_a_variable_name_option_is_not_a_credential(monkeypatch: pytest.MonkeyPa
 
 
 def test_a_plain_path_and_driver_target_pass(tmp_path: Path) -> None:
-    pytest.importorskip("pyarrow")
     assert registry.open_target(f"parquet:{tmp_path / 'out'}") is not None
 
 

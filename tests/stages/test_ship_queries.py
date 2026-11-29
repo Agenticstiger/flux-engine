@@ -20,9 +20,11 @@ import pytest
 import yaml
 from jsonschema import Draft202012Validator
 
+from tests.pyarrow_gate import pyarrow_or_skip
+
 pytest.importorskip("sqlglot")
 pytest.importorskip("duckdb")
-pytest.importorskip("pyarrow")
+pyarrow_or_skip()
 
 from flux_engine.cli import main  # noqa: E402
 from flux_engine.concordance.scorecard import SCORECARD_FILE  # noqa: E402
