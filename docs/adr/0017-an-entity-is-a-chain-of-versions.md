@@ -1206,12 +1206,28 @@ close to -1 where the source's was close to 0.
     rank coupling (22.3 s against 24.5 s) and about 3% more peak memory (1.84 GB against 1.78 GB, 58 MB); with 16
     jobs it takes 12.0 s against 38.7 s and 1.56 GB against 1.54 GB. At 100,000 entities the same plan takes 3.05 s
     against 3.41 s and 0.285 GB against 0.273 GB, a residual of 12 MB, which is inside the spread of the rank
-    coupling's own runs (0.261 to 0.276 GB). These are the medians of three runs each. The memory the plan holds above
-    the rank coupling grows with the entities and was not traced further. The permutation is made in numpy arrays
-    (`permute2_ndarray`: the same rounds as `permute2_array`, split and joined in numpy), since its cost was large
-    only while its indexes and images were Python integers, a list of a million of each. `permute2_array` returns the
-    array's images as a list, so one implementation is pinned by the permutation vectors and by a test against the
-    form it replaced.
+    coupling's own runs (0.261 to 0.276 GB). These are the medians of three runs each. The permutation is made in
+    numpy arrays (`permute2_ndarray`: the same rounds as `permute2_array`, split and joined in numpy), since its cost
+    was large only while its indexes and images were Python integers, a list of a million of each. `permute2_array`
+    returns the array's images as a list, so one implementation is pinned by the permutation vectors and by a test
+    against the form it replaced.
+  - Measured again once the fit kept to its budget, with the same bundle and the medians of three runs: at a million
+    entities a plan takes 20.3 s against 24.3 s under the rank coupling of engine 0.13.1, and peaks at 1.794 GB
+    against 1.782 GB, 12 MB more; at 100,000 entities it takes 2.82 s against 3.41 s and peaks at 0.279 GB against
+    0.262 GB, 17 MB more beside a spread of 16 MB in the rank coupling's own runs. On one engine the gap is larger:
+    the same plan dealt by rank peaks 153 MB below the fit at a million entities (1.666 GB against 1.819 GB) and
+    9 MB below at 100,000, and the engine's other changes since 0.13.1 lowered both deals by about as much. That
+    gap is not memory the plan holds:
+    - the fit's own step stays below the peak the run has reached by then, where the rank deal's rooms, a fraction
+      for each entity, take that peak about 70 MB higher;
+    - both deals reach their peak at the end of the run, while the rows are rendered to text, written and digested,
+      and there the traced peak (`tracemalloc`) of both is the same, 1.300 GB;
+    - turning off macOS's cache of freed large blocks (`MallocLargeCache=0`) lowers both peaks by about 155 MB and
+      leaves the gap at 153 MB.
+
+    So the gap is resident memory beyond what Python and numpy hold at that point. It was not traced to one
+    allocation, and it lies outside the fit's step, so no change there would remove it. These figures are from
+    macOS, with one job.
   - Where the cut binds, the entities whose drawn lengths are shorter take the longer chains. A table cut at a
     calendar date shows the same lean, so the closed lengths read a little shorter than the drawn ones.
   - A source whose counts follow something other than the cut, such as a cohort that changes more often, is not
