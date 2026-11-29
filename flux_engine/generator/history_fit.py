@@ -27,6 +27,7 @@ from flux_engine.core import kernel2
 __all__ = [
     "FIT_WORK_PER_ROW",
     "LEAST_FIT_WORK",
+    "MOST_FIT_WORK",
     "assign_counts",
     "capacities",
     "fit_budget",
@@ -41,16 +42,19 @@ _CHUNK_WORDS = 1 << 13
 #: The largest int64. A block of lengths is never longer than its sums can be held in.
 _TOP = (1 << 63) - 1
 #: The fit's budget, in lengths: the larger of :data:`LEAST_FIT_WORK` and :data:`FIT_WORK_PER_ROW`
-#: for each of the history's version rows (:func:`fit_budget`). A history whose capacities may read
-#: more (:func:`fit_work`) has its counts dealt by rank, as a plan without ``versionCounts`` deals
-#: them, so the fit's work stays in proportion to the rows it lays out.
+#: for each of the history's version rows, and never more than :data:`MOST_FIT_WORK`
+#: (:func:`fit_budget`). A history whose capacities may read more (:func:`fit_work`) has its counts
+#: dealt by rank, as a plan without ``versionCounts`` deals them, so the fit's work stays in
+#: proportion to the rows it lays out, and a crafted shape costs minutes of one core at most,
+#: whatever its row count.
 LEAST_FIT_WORK = 1 << 24
 FIT_WORK_PER_ROW = 512
+MOST_FIT_WORK = 1 << 30
 
 
 def fit_budget(rows: int) -> int:
     """The most lengths the capacities of a history of *rows* version rows may read."""
-    return max(LEAST_FIT_WORK, FIT_WORK_PER_ROW * rows)
+    return min(max(LEAST_FIT_WORK, FIT_WORK_PER_ROW * rows), MOST_FIT_WORK)
 
 
 def fit_work(entities: int, largest: int, span: int, closing: int, shortest: int) -> int:

@@ -570,7 +570,7 @@ count too, at the entity's own `change` addresses, which no counter reads or mov
 `d_(e,0)`, `d_(e,1)`, ... up to the first that takes the sum past `r_e - 1 - z`, and at most `(r_e - 1 - z) // m` of
 them fit, `m` being the least length `length` gives. So the capacities read at most
 `W = E * min(c - 1, (until - timeBounds.start - 1 - z) // m)` lengths, `until - timeBounds.start` in the chain's unit
-being the widest room the declared values allow. When `W` is above `max(2^24, 512 * N)`, the counts are not fitted:
+being the widest room the declared values allow. When `W` is above `min(max(2^24, 512 * N), 2^30)`, the counts are not fitted:
 they are the rank coupling's above, and the history's member of the plan document says `versionCounts: "rank"`, so its
 digest differs from the fit's and from a plan without `versionCounts`. Kernel `0.1.0` refuses a history, so no plan
 made under it records the marker. A plan with a history cut by `parent.lifetime` or a range applies the cap and pass
