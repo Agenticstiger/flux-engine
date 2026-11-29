@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import copy
 import functools
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, localcontext
 from fractions import Fraction
@@ -252,7 +252,7 @@ from flux_engine.seam.emit import (
     EmitResult,
     EmitWriter,
     SeamDigests,
-    frame_rows,
+    frame_block,
     seam_digests,
     seam_entropy_bytes,
 )
@@ -303,10 +303,11 @@ from flux_engine.seam.sinks import NullSink
 from flux_engine.stages._consumer_check import check_consumer_sql
 from flux_engine.stages._grades import require_declared_grade
 from flux_engine.stages._parallel import (
+    EarlyPool,
     FramedEmit,
-    framed_pool,
+    early_pool,
     require_jobs,
-    reserve_workers,
+    run_pool,
     workers_for,
 )
 from flux_engine.stages._plugin_exposes import plugin_exposes, refuse_plugin_combinations
@@ -2216,7 +2217,7 @@ def execute(
             raise FluxError(
                 FLX_3404, f"--shard runs on kernel 0.2.0 only, not {run_kernel.version}"
             )
-    with _memos_for_one_run(), localcontext(kernel_context()):
+    with _memos_for_one_run(), localcontext(kernel_context()), early_pool() as early_workers:
         if run_kernel.seed_tree_version == kernel2.SEED_TREE_VERSION:
             # Kernel 0.2.0's continuous draws are binary64: refuse a process that would
             # compute other bits before anything is drawn (FLX-5050).
@@ -2274,6 +2275,9 @@ def execute(
         declared_emits = resolved_emits
         if scale is not None and scale != 1:
             resolved_emits = scale_emits(resolved_emits, scale, era.scale_floors)
+        # The pool's workers start now, sized from the rows the emits declare, and wait for
+        # the plans while this process compiles, simulates and plans (stages._parallel).
+        early_workers.start(_declared_pool_rows(resolved_emits, shard), jobs)
         check_flux_side_rule_ids(resolved_emits, where=cast.simulation_id)
         check_copies_declared(
             simulation,
@@ -2484,6 +2488,7 @@ def execute(
                     era=era,
                 )
         except TrackedLevelsCut as cut:
+            early_workers.close(failed=True)  # the run is made again, with workers of its own
             return _execute_with_parent_kept(call, cut, declared_emits)
         _require_coverage(planned_emits, asked_by)
         lap("plan emits")
@@ -2510,6 +2515,7 @@ def execute(
                 shard,
                 loaded_generators,
                 defer_plugins=probing,
+                early=early_workers,
             )
         hidden_emits = tuple(
             HiddenOutcome(
@@ -4273,6 +4279,28 @@ def _counts_of(resolved: Sequence[ResolvedEmit]) -> Dict[str, Dict[str, CountsEn
     return found
 
 
+def _declared_pool_rows(
+    resolved_emits: Sequence[ResolvedEmit], shard: Optional[Tuple[int, int]]
+) -> List[int]:
+    """The rows each emit a pool may generate declares, a share of them under *shard*.
+
+    What a run's early pool is sized from (:class:`~flux_engine.stages._parallel.EarlyPool`),
+    before any emit is planned: an emit generated from statistics or a reference, written,
+    not a plugin's, and declaring its rows. An emit whose rows only its plan knows is left
+    out, so the guess can fall short; the run then starts its pool when its rows are made.
+    """
+    found: List[int] = []
+    for emit in resolved_emits:
+        rows = emit.declared_row_count
+        if rows is None or emit.is_hidden_table or emit.generated_by_plugin:
+            continue
+        if emit.fidelity is None and not emit.is_reference:
+            continue
+        start, stop = share_of(rows, shard) if shard is not None else (0, rows)
+        found.append(stop - start)
+    return found
+
+
 def _plans_by_expose(planned: Sequence[_PlannedEmit]) -> Dict[str, GeneratorPlan]:
     """One contract's generated plans, by exposeId; an expose emitted twice is refused."""
     plans: Dict[str, GeneratorPlan] = {}
@@ -4300,15 +4328,18 @@ def _generate_emits(
     shard: Optional[Tuple[int, int]] = None,
     generators: Optional[Mapping[str, LoadedGenerator]] = None,
     defer_plugins: bool = False,
+    early: Optional[EarlyPool] = None,
 ) -> Tuple[EmitOutcome, ...]:
     """Produce every planned emit's rows, in declared order, with one pool for the run.
 
     The emits worth workers (:func:`~flux_engine.stages._parallel.workers_for`)
-    are cut into slices that go to one pool together, built with every such
-    emit's plan; the others are made in this process while the workers run. Each
-    emit is then joined in declared order, so a refusal is the one the first
-    failing emit gives and the bytes are what one process makes. The workers
-    are reserved from the process's budget for as long as the pool lives.
+    are cut into slices that go to one pool together, handed every such emit's
+    plan; the others are made in this process while the workers run. Each emit is
+    then joined in declared order, so a refusal is the one the first failing emit
+    gives and the bytes are what one process makes. The workers are reserved from
+    the process's budget for as long as the pool lives. The pool is the one *early*
+    started after the load when it has the workers the plans call for
+    (:func:`~flux_engine.stages._parallel.run_pool`).
 
     An emit a generator plugin generates is never given to the pool: the plugin is called once, for
     the emit's rows (or its ``--shard`` range), in this process (ADR 0032 section 5).
@@ -4325,51 +4356,43 @@ def _generate_emits(
         and workers_for(share(planned.plan)[1] - share(planned.plan)[0], jobs) > 1
     }
     total = sum(share(plan)[1] - share(plan)[0] for plan in parallel.values())
-    with reserve_workers(workers_for(total, jobs) if parallel else 1) as processes:
-        with ExitStack() as pooled:
-            started: Dict[int, FramedEmit] = {}
-            if processes > 1:
-                pool = pooled.enter_context(
-                    framed_pool(
-                        {
-                            planned_emits[index].expose.expose_id: (
-                                plan,
-                                planned_emits[index].expose,
-                            )
-                            for index, plan in parallel.items()
-                        },
-                        root=root,
-                        workers=processes,
-                    )
-                )
-                started = {
-                    index: pool.submit(planned_emits[index].expose.expose_id, rows=share(plan))
-                    for index, plan in parallel.items()
-                }
-            return tuple(
-                _generate_emit(
-                    resolved,
-                    digests,
-                    root,
-                    scenario,
-                    planned,
-                    compiled,
-                    framed=started.get(index),
-                    processes=processes if index in started else 1,
-                    shard=shard,
-                    generator=(generators or {}).get(resolved.expose_id),
-                    defer_plugin=defer_plugins,
-                )
-                for index, (resolved, digests, planned, compiled) in enumerate(
-                    zip(
-                        resolved_emits,
-                        per_emit_digests,
-                        planned_emits,
-                        compiled_blocks,
-                        strict=True,
-                    )
+    pooled = {
+        planned_emits[index].expose.expose_id: (plan, planned_emits[index].expose)
+        for index, plan in parallel.items()
+    }
+    with run_pool(
+        pooled, root=root, workers=workers_for(total, jobs) if parallel else 1, early=early
+    ) as (pool, processes):
+        started: Dict[int, FramedEmit] = {}
+        if pool is not None:
+            started = {
+                index: pool.submit(planned_emits[index].expose.expose_id, rows=share(plan))
+                for index, plan in parallel.items()
+            }
+        return tuple(
+            _generate_emit(
+                resolved,
+                digests,
+                root,
+                scenario,
+                planned,
+                compiled,
+                framed=started.get(index),
+                processes=processes if index in started else 1,
+                shard=shard,
+                generator=(generators or {}).get(resolved.expose_id),
+                defer_plugin=defer_plugins,
+            )
+            for index, (resolved, digests, planned, compiled) in enumerate(
+                zip(
+                    resolved_emits,
+                    per_emit_digests,
+                    planned_emits,
+                    compiled_blocks,
+                    strict=True,
                 )
             )
+        )
 
 
 def _generate_emit(
@@ -4406,18 +4429,17 @@ def _generate_emit(
             rows = _plugin_rows(plan, generator, root, start, stop)
         if shard is not None:
             with span(f"frame {name}"):
-                writer = EmitWriter.from_framed(
-                    expose,
-                    resolved.contract_digest,
-                    frame_rows(rows, expose, first_row=start),
+                block, count = frame_block(rows, expose, first_row=start)
+                writer = EmitWriter.from_blocks(
+                    expose, resolved.contract_digest, [block], rows=count
                 )
     elif plan is not None:
         if framed is not None:
             with span(f"emit {name}"):
-                # The workers framed the rows and kept them: the lines are the emit.
-                _, lines = framed.join()
+                # The workers framed the rows and kept them: their blocks are the emit.
+                _, blocks, count = framed.join()
             dates = framed.dates or new_tally(plan)
-            writer = EmitWriter.from_framed(expose, resolved.contract_digest, lines)
+            writer = EmitWriter.from_blocks(expose, resolved.contract_digest, blocks, rows=count)
         elif shard is not None:
             start, stop = share_of(plan.rows, shard)
             dates = new_tally(plan)
@@ -4426,10 +4448,9 @@ def _generate_emit(
                     plan, generate_row_slice(plan, start, stop, root=root, tally=dates)
                 )
             with span(f"frame {name}"):
-                writer = EmitWriter.from_framed(
-                    expose,
-                    resolved.contract_digest,
-                    frame_rows(rows, expose, first_row=start),
+                block, count = frame_block(rows, expose, first_row=start)
+                writer = EmitWriter.from_blocks(
+                    expose, resolved.contract_digest, [block], rows=count
                 )
         else:
             dates = new_tally(plan)

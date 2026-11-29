@@ -52,7 +52,7 @@ import os
 import secrets
 import stat
 from pathlib import Path
-from typing import IO, Any, BinaryIO, List, Tuple, Union
+from typing import IO, Any, BinaryIO, List, Sequence, Tuple, Union
 
 from flux_engine.core.errors import ErrorCode, FluxError, register
 
@@ -68,6 +68,7 @@ __all__ = [
     "read_text_nofollow",
     "refuse_links_within",
     "require_real_directory",
+    "write_blocks_atomic",
     "write_bytes_atomic",
     "write_text_atomic",
 ]
@@ -157,19 +158,23 @@ def _create_staged(target: Path) -> Tuple[int, str]:
     raise FileExistsError(f"no unused staged name beside {target}")  # pragma: no cover
 
 
-def _write_atomic(path: PathLike, data: Union[bytes, str]) -> Path:
+def _write_atomic(path: PathLike, data: Union[bytes, str, Sequence[bytes]]) -> Path:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     # Created here, not by mkstemp, with the mode a plain open would ask for: the
     # kernel applies the process umask, which is read nowhere and set nowhere.
     handle, staged = _create_staged(target)
     try:
-        if isinstance(data, bytes):
-            stream: IO[Any] = os.fdopen(handle, "wb")
+        pieces: Sequence[Union[bytes, str]]
+        if isinstance(data, str):
+            stream: IO[Any] = os.fdopen(handle, "w", encoding="utf-8", newline="")
+            pieces = (data,)
         else:
-            stream = os.fdopen(handle, "w", encoding="utf-8", newline="")
+            stream = os.fdopen(handle, "wb")
+            pieces = (data,) if isinstance(data, bytes) else data
         with stream:
-            stream.write(data)
+            for piece in pieces:
+                stream.write(piece)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(staged, target)
@@ -189,6 +194,15 @@ def write_bytes_atomic(path: PathLike, data: bytes) -> Path:
     directories are created. Returns *path*.
     """
     return _write_atomic(path, data)
+
+
+def write_blocks_atomic(path: PathLike, blocks: Sequence[bytes]) -> Path:
+    """:func:`write_bytes_atomic` of ``b"".join(blocks)``, written a block at a time.
+
+    The file holds the blocks' bytes in order, and they are never joined into one more
+    copy: an emit stream of a few hundred megabytes is written from the blocks it is held in.
+    """
+    return _write_atomic(path, blocks)
 
 
 def write_text_atomic(path: PathLike, text: str) -> Path:

@@ -34,6 +34,7 @@ from flux_engine.core.canonical import (
     canonical_bytes,
     mask_document,
     sha256_hex,
+    sha256_hex_chunks,
 )
 from flux_engine.core.errors import FluxError, register
 
@@ -48,6 +49,7 @@ __all__ = [
     "digest_of_bytes",
     "digest_of_document",
     "digest_of_stream",
+    "digest_of_stream_chunks",
     "digests_match",
     "require_domain",
     "require_same_domain",
@@ -169,7 +171,11 @@ def digests_match(left: DigestRef, right: DigestRef) -> bool:
 
 
 def _ref(data: bytes, domain: DigestDomain, subject: str) -> DigestRef:
-    return DigestRef(value="sha256:" + sha256_hex(data), domain=domain, subject=subject)
+    return _labelled(sha256_hex(data), domain, subject)
+
+
+def _labelled(hex_digest: str, domain: DigestDomain, subject: str) -> DigestRef:
+    return DigestRef(value="sha256:" + hex_digest, domain=domain, subject=subject)
 
 
 def digest_of_bytes(data: bytes, *, subject: str) -> DigestRef:
@@ -190,6 +196,15 @@ def digest_of_stream(data: bytes, *, subject: str) -> DigestRef:
     labels the resulting bytes with the domain they belong to.
     """
     return _ref(data, DigestDomain.JCS_NDJSON_STREAM, subject)
+
+
+def digest_of_stream_chunks(chunks: Iterable[bytes], *, subject: str) -> DigestRef:
+    """:func:`digest_of_stream` of the concatenation of *chunks*, without building it.
+
+    An emit stream of a few million rows is a few hundred megabytes: hashed a piece
+    at a time it is never copied into one more ``bytes`` object first.
+    """
+    return _labelled(sha256_hex_chunks(chunks), DigestDomain.JCS_NDJSON_STREAM, subject)
 
 
 #: Accepted spellings of an input to the §11 builders: the raw file bytes,
