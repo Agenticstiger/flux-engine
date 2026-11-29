@@ -1192,7 +1192,10 @@ close to -1 where the source's was close to 0.
     under the whole key it was worked out under (the parents' lifetimes of a history that keeps to them included), so
     a layout the process holds for another key is never what a worker is given. A run keeps up to 64 layouts and its
     memos, layouts included, are cleared as it ends, so a long-lived process holds none between runs. What the plan
-    stage writes after the run reads the layout the run's result carries, so the layout is worked out once. The
+    stage writes after the run reads the layout the run's result carries, so the layout is worked out once. A run at
+    a scale above 1 that refuses for too few child rows runs once more at scale 1, in the same process, to say
+    whether the scale is the cause; that run clears the memos as it ends too, but the first run has refused by then
+    and only raises, so none of its layouts is worked out again, and the refusal costs one run at scale 1. The
     hand-over is a pickle of the counts (33 MB at a million entities); a memory-mapped counts array is the later
     route for much larger entity counts.
   - At a million entities (about three million rows) with one job, a plan takes about 9% less time than under the
