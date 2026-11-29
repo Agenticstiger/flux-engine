@@ -825,13 +825,16 @@ def groups_to_compare(
 ) -> Tuple[Set[str], Set[str]]:
     """The group keys the synthetic side must hold, and those of the profile left out.
 
-    The first is every key of the profile but the ones it holds no record of that the synthetic
-    side holds no record of either: a level neither side has is no group on either. A key the
-    synthetic side holds that the profile lacks, and a key the profile holds records of that it
-    lacks, stay a difference between the two.
+    The first is every key of the profile but the ones it shows no record of that the synthetic
+    side holds no record of either: a level neither side has is no group on either. The profile
+    shows no record of a group it holds no record of, and of a group it withheld: a withheld
+    group's count is unknown, possibly zero, never a count the rows must reach, so it is left out
+    as it is when the rows hold it. A key the synthetic side holds that the profile lacks, and a
+    key the profile publishes records of that it lacks, stay a difference between the two.
     """
     held_keys = set(held)
-    empty = {group.key for group in profiled if holds_no_records(group)} - held_keys
+    unseen = {group.key for group in profiled if not group.published or holds_no_records(group)}
+    empty = unseen - held_keys
     return {group.key for group in profiled} - empty, empty
 
 
