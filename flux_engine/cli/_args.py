@@ -499,10 +499,11 @@ def _add_generator_path(parser: argparse.ArgumentParser) -> None:
             "the plugin directory that holds generator plugins, filled with "
             "'pip install --only-binary :all: --target DIR <plugin>', with --no-deps and the "
             "plugin's own dependencies when one is an optional extra of this engine; a plugin "
-            "is found only there, never in this environment; DIR is never a site directory "
-            "and never goes on sys.path, so no .pth file in it runs and only the plugin and "
-            "its dependencies can import from it; read from this flag alone, never from a "
-            "bundle, a profile or an environment variable"
+            "is found only there, never in this environment; DIR is never on sys.path and "
+            "never a site directory, so no .pth file in it runs; only the declared plugin and "
+            "its declared dependencies can be imported from it, and a dependency that "
+            "duplicates an installed module is imported from the environment; read from this "
+            "flag alone, never from a bundle, a profile or an environment variable"
         ),
     )
 

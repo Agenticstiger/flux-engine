@@ -94,12 +94,25 @@ _NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
 
 _SEPARATORS = re.compile(r"[-_.]+")
 
+#: What an entry-point value may be: a dotted module path, then optionally ``:`` and a dotted
+#: attribute path. Read here and not through ``EntryPoint.module``, which asserts on a value that
+#: does not match its own, looser pattern.
+_IDENTIFIER = r"[A-Za-z_][A-Za-z0-9_]*"
+_ENTRY_VALUE = re.compile(
+    rf"(?P<module>{_IDENTIFIER}(?:\.{_IDENTIFIER})*)(?::{_IDENTIFIER}(?:\.{_IDENTIFIER})*)?"
+)
+
 #: The name a requirement line starts with, as the code reads it: markers, extras and version
 #: specifiers after it are ignored, so a set of names built from it is a superset.
 _REQUIREMENT_NAME = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 
 #: What reading a file of a distribution can raise when the file is not what it should be.
 _UNREADABLE = (OSError, ValueError, UnicodeError, csv.Error)
+
+#: What reading ``entry_points.txt`` can raise on top of that: a line without ``=`` makes
+#: ``importlib.metadata`` raise ``TypeError``, and an entry point whose value is not a module
+#: path makes it assert.
+_ENTRY_POINTS_UNREADABLE = (*_UNREADABLE, TypeError, AssertionError, AttributeError)
 
 #: Modules python imports by itself when it starts, which a plugin directory may not hold.
 _START_UP_MODULES = ("sitecustomize", "usercustomize")
@@ -214,18 +227,23 @@ def _text(dist: Any, filename: str) -> Optional[str]:
 
 def _entry_module(point: Any) -> str:
     """The module an entry point names, or empty when its value is not ``module:attribute``."""
-    try:
-        return str(point.module)
-    except (AttributeError, ValueError):
-        return ""
+    found = _ENTRY_VALUE.fullmatch(str(getattr(point, "value", "")))
+    return found.group("module") if found else ""
 
 
 def _group_entry_points(dist: Any) -> Tuple[Any, ...]:
-    """The entry points of the group *dist* registers; raises :class:`_Unreadable`."""
+    """The entry points of the group *dist* registers; raises :class:`_Unreadable`.
+
+    An ``entry_points.txt`` that cannot be parsed, or that gives one of the group a value which is
+    not ``module:attribute``, is unreadable: nothing of it is trusted.
+    """
     try:
-        return tuple(point for point in dist.entry_points if point.group == ENTRY_POINT_GROUP)
-    except _UNREADABLE:
+        points = tuple(point for point in dist.entry_points if point.group == ENTRY_POINT_GROUP)
+        if not all(_entry_module(point) for point in points):
+            raise _Unreadable("entry_points.txt")
+    except _ENTRY_POINTS_UNREADABLE:
         raise _Unreadable("entry_points.txt") from None
+    return points
 
 
 def _distribution_name(dist: Any) -> str:
@@ -389,6 +407,8 @@ def _top_level_names(dist: Any) -> List[str]:
     Both are read and joined, because neither is the truth alone: ``top_level.txt`` is written by
     the builder and a wheel need not have one, the ``RECORD`` is what is installed. A head
     ``bin`` is a console script's directory, not a package, unless ``bin/__init__.py`` is listed.
+    Only a name ``import`` can spell counts (``str.isidentifier``): a directory such as
+    ``numpy.libs``, which wheels with bundled shared libraries ship, is no top-level name.
     Raises :class:`_Unreadable`.
     """
     names: Set[str] = set()
@@ -407,7 +427,7 @@ def _top_level_names(dist: Any) -> List[str]:
         names.add(head.split(".", 1)[0] if len(parts) == 1 else head)
     if ("bin", "__init__.py") not in listed:
         names.discard("bin")
-    return sorted(names)
+    return sorted(name for name in names if name.isidentifier())
 
 
 def _requirement_names(dist: Any) -> List[str]:
@@ -441,6 +461,29 @@ def _engine_requirement_names() -> FrozenSet[str]:
             if found:
                 names.add(normalize_distribution(found.group(1)))
     return frozenset(names)
+
+
+def _engine_optional_names() -> FrozenSet[str]:
+    """The names the engine imports when they are present and does without when they are not.
+
+    Read from the engine's own tables, so no list here goes stale: the import names and
+    distribution names of the optional sink libraries, the backends ``describe`` probes for, the
+    agentic extension, and ``fastavro``, which the Kafka sink's serializer imports. Imported here
+    and not at module level, so listing plugins does not load them.
+    """
+    from flux_engine.describe import _CAPABILITY_MODULES
+    from flux_engine.governance.skills import AGENTIC_EXTENSION_MODULE
+    from flux_engine.sinks._optional import DISTRIBUTION
+
+    return frozenset(
+        {
+            *DISTRIBUTION,
+            *DISTRIBUTION.values(),
+            *_CAPABILITY_MODULES.values(),
+            AGENTIC_EXTENSION_MODULE,
+            "fastavro",
+        }
+    )
 
 
 @dataclass(frozen=True)
@@ -637,12 +680,19 @@ def _member_problem(member: _Installed, names: Set[str], is_plugin: bool) -> Opt
     name the engine can already import: the engine's copy would win and the code that runs would
     not be the file that was checked. A dependency of it may, and the engine's copy serves it. A
     name the environment lacks must not be one of the engine's own dependencies, nor the name of
-    a distribution that is: the engine imports those when a feature needs them.
+    a distribution that is, nor one the engine imports when it is present (:func:`_engine_optional_names`):
+    the engine imports those when a feature needs them. A name that starts with ``flux_engine`` is
+    refused for every member.
     """
     shown = {name: printable(name) for name in names}
     for name in sorted(names):
         if name in sys.stdlib_module_names:
             return f"provides the top-level name {shown[name]!r}, a module of the standard library"
+        if name.startswith("flux_engine"):
+            return (
+                f"provides the top-level name {shown[name]!r}, a module of the engine itself or "
+                "of an extension it loads by that name"
+            )
     if is_plugin:
         for name in sorted(names):
             if _importable_by_engine(name):
@@ -654,8 +704,13 @@ def _member_problem(member: _Installed, names: Set[str], is_plugin: bool) -> Opt
     if not lacking and names:
         return None
     required = _engine_requirement_names()
+    optional = _engine_optional_names() if lacking else frozenset()
     for name in lacking:
-        if normalize_distribution(name) in required or name in _ENGINE_IMPORT_NAMES:
+        if (
+            normalize_distribution(name) in required
+            or name in _ENGINE_IMPORT_NAMES
+            or name in optional
+        ):
             return (
                 f"provides the top-level name {shown[name]!r}, which is a dependency of the "
                 f"engine that this environment lacks, so it could stand in for a module the "
@@ -703,6 +758,30 @@ def _shadow_problem(
     return None, frozenset(allowed)
 
 
+def _plugin_refusal(
+    point: Any, item: _Installed, installed: Sequence[_Installed], directory: Path
+) -> str:
+    """The reason :func:`resolve` refuses this entry point of a usable directory, or empty.
+
+    The same checks, in the same order: a name another entry point of the directory has too, the
+    names the plugin and its dependencies may provide, and the file its top-level module is.
+    """
+    same = [
+        (other, owner) for owner in installed for other in owner.entries if other.name == point.name
+    ]
+    duplicate = _duplicate_problem(point.name, same)
+    if duplicate is not None:
+        return duplicate
+    problem, _ = _shadow_problem(_entry_module(point).split(".")[0], item, installed)
+    if problem:
+        return _refusal(item.label, directory, problem)
+    try:
+        _checked_origin(point, item, directory)
+    except _Refused as refused:
+        return str(refused)
+    return ""
+
+
 def available(generator_path: Optional[Path] = None) -> Tuple[GeneratorInfo, ...]:
     """Every generator entry point of the plugin directory, and of the environment, none imported.
 
@@ -729,10 +808,7 @@ def available(generator_path: Optional[Path] = None) -> Tuple[GeneratorInfo, ...
             for point in item.entries:
                 refusal = shared
                 if not refusal:
-                    problem, _ = _shadow_problem(
-                        _entry_module(point).split(".")[0], item, installed
-                    )
-                    refusal = _refusal(item.label, directory, problem) if problem else ""
+                    refusal = _plugin_refusal(point, item, installed, directory)
                 found.append(
                     GeneratorInfo(
                         name=point.name,
@@ -777,6 +853,48 @@ def _origin_of(top_level: str, directory: Path) -> Optional[Path]:
 
 def _package_root(origin: Path) -> Path:
     return origin.parent if origin.name.startswith("__init__.") else origin
+
+
+def _duplicate_problem(name: str, matches: Sequence[Tuple[Any, _Installed]]) -> Optional[str]:
+    """Why the name is no reference to one plugin, or ``None`` when exactly one entry point has it."""
+    if len(matches) < 2:
+        return None
+    labels = ", ".join(sorted(item.label for _, item in matches))
+    return (
+        f"{len(matches)} generator entry points are called {printable(name)!r}, from {labels}; "
+        "remove all but the one the bundle pins from the plugin directory"
+    )
+
+
+class _Refused(Exception):
+    """A plugin is refused; the message is the reason, as :func:`resolve` and :func:`available` give it."""
+
+
+def _checked_origin(
+    entry_point: Any, plugin: _Installed, directory: Path
+) -> Tuple[Path, FrozenSet[Path]]:
+    """The file the plugin's top-level module imports from, and the ``RECORD`` as paths.
+
+    Found without importing. Raises :class:`_Refused` unless it is a single file under *directory*
+    that the ``RECORD`` lists.
+    """
+    found = plugin.label
+    top_level = _entry_module(entry_point).split(".")[0]
+    origin = _origin_of(top_level, directory) if top_level else None
+    if origin is None:
+        raise _Refused(
+            f"{found}: the top-level module {top_level!r} of {printable(entry_point.value)!r} "
+            f"has no single file to check in the plugin directory {printable(str(directory))}"
+        )
+    if not _under(origin, directory):
+        raise _Refused(
+            f"{found}: the top-level module {top_level!r} would import from "
+            f"{printable(str(origin))}, which is not under {printable(str(directory))}"
+        )
+    record = _record_of(plugin.dist, directory)
+    if origin not in record:
+        raise _Refused(f"{found}: {printable(str(origin))} is not listed in its RECORD")
+    return origin, record
 
 
 def resolve(
@@ -842,13 +960,9 @@ def resolve(
             f"{printable(str(directory))}; it has {_known_names(entries)}; plugins are found "
             "only in the directory --generator-path names",
         )
-    if len(matches) > 1:
-        labels = ", ".join(sorted(item.label for _, item in matches))
-        raise FluxError(
-            FLX_3115,
-            f"{len(matches)} generator entry points are called {name!r}, from {labels}; "
-            "remove all but the one the bundle pins from the plugin directory",
-        )
+    duplicate = _duplicate_problem(name, matches)
+    if duplicate is not None:
+        raise FluxError(FLX_3115, duplicate)
     entry_point, plugin = matches[0]
     found = plugin.label
     if (
@@ -865,25 +979,10 @@ def resolve(
     problem, import_names = _shadow_problem(top_level, plugin, installed)
     if problem is not None:
         raise FluxError(FLX_3117, _refusal(found, directory, problem))
-    origin = _origin_of(top_level, directory) if top_level else None
-    if origin is None:
-        raise FluxError(
-            FLX_3117,
-            f"{found}: the top-level module {top_level!r} of {entry_point.value!r} "
-            f"has no single file to check in the plugin directory {printable(str(directory))}",
-        )
-    if not _under(origin, directory):
-        raise FluxError(
-            FLX_3117,
-            f"{found}: the top-level module {top_level!r} would import from "
-            f"{printable(str(origin))}, which is not under {printable(str(directory))}",
-        )
-    record = _record_of(plugin.dist, directory)
-    if origin not in record:
-        raise FluxError(
-            FLX_3117,
-            f"{found}: {printable(str(origin))} is not listed in its RECORD",
-        )
+    try:
+        origin, record = _checked_origin(entry_point, plugin, directory)
+    except _Refused as refused:
+        raise FluxError(FLX_3117, str(refused)) from None
     for forbidden in forbidden_roots:
         barred = Path(forbidden).resolve()
         if barred in directory.parents:

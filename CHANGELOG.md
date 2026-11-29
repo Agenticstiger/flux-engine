@@ -36,15 +36,15 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 ### Security
 
 - A generator plugin is installed, wheels only, into a plugin directory named with the new `--generator-path DIR`
-  flag (`pip install --only-binary :all: --target DIR <plugin>`). The directory is never a site directory and is
-  never put on the engine's `sys.path`, so no `.pth` file in it runs and no other import finds a module in it: only
-  the declared plugin and the distributions it requires can import from it. A directory that is on `sys.path` or is
-  a site directory, a distribution whose `RECORD` lists a `.pth` file, a `sitecustomize` or `usercustomize` module,
-  an unsafe path or cannot be read, an editable install, and a plugin installed in the engine's own environment are
-  refused (`FLX-3117`), as is a plugin that provides a name the engine can already import, and a plugin or a
-  dependency of it that provides a standard-library name or one that stands in for a dependency of the engine the
-  environment lacks. When a plugin needs such a dependency, install it with `--no-deps` and its own dependencies
-  only.
+  flag (`pip install --only-binary :all: --target DIR <plugin>`). The directory is never on `sys.path` and never a
+  site directory, so no `.pth` file in it runs. Only the declared plugin and its declared dependencies can be
+  imported from it, by any import in the process; a dependency that duplicates an installed module is imported
+  from the environment. A directory that is on `sys.path` or is a site directory, a distribution whose `RECORD`
+  lists a `.pth` file, a `sitecustomize` or `usercustomize` module, an unsafe path or cannot be read, an editable
+  install, and a plugin installed in the engine's own environment are refused (`FLX-3117`), as is a plugin that
+  provides a name the engine can already import. A dependency whose name is a standard-library module, or one the
+  engine imports and the environment lacks, is refused too. When a plugin needs such a dependency, install it with
+  `--no-deps` and its own dependencies only.
 
 ## 0.14.0 - 2026-11-29
 

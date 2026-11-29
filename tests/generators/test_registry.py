@@ -626,6 +626,39 @@ def test_a_dependency_that_provides_the_name_of_an_optional_dependency_is_refuse
     assert "'openlineage'" in str(caught.value)
 
 
+def test_a_dependency_that_provides_a_module_of_the_engine_itself_is_refused(site: Path) -> None:
+    make_distribution(site, requires=["fxdep"])
+    make_distribution(site, dist="fxdep", package="flux_engine_agentic", entry=None)
+    with pytest.raises(FluxError) as caught:
+        _resolve(site)
+    assert code_of(caught) == "FLX-3117"
+    assert "needs fxdep 1.0" in str(caught.value) and "'flux_engine_agentic'" in str(caught.value)
+    (info,) = [info for info in registry.available(site) if info.name == "learned"]
+    assert info.refusal and info.refusal in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "module", ["fastavro", "pyabc", "adbc_driver_sqlite", "confluent_kafka", "deltalake"]
+)
+def test_a_dependency_that_provides_a_module_the_engine_imports_when_present_is_refused(
+    site: Path, monkeypatch: pytest.MonkeyPatch, module: str
+) -> None:
+    _environment_lacks(monkeypatch, module)
+    make_distribution(site, requires=["fxdep"])
+    make_distribution(site, dist="fxdep", package=module, entry=None)
+    with pytest.raises(FluxError) as caught:
+        _resolve(site)
+    assert code_of(caught) == "FLX-3117"
+    assert "needs fxdep 1.0" in str(caught.value) and repr(module) in str(caught.value)
+    assert "--no-deps" in str(caught.value)
+
+
+def test_the_modules_the_engine_imports_when_present_come_from_the_engines_own_tables() -> None:
+    names = registry._engine_optional_names()
+    assert {"fastavro", "pyabc", "flux_engine_agentic", "openlineage", "pyiceberg"} <= names
+    assert {"adbc_driver_manager", "confluent_kafka", "duckdb"} <= names
+
+
 def test_a_dependency_that_duplicates_a_module_of_the_environment_is_accepted(site: Path) -> None:
     make_distribution(site, requires=["fxdep"])
     make_distribution(site, dist="fxdep", package="yaml", entry=None)
@@ -654,6 +687,21 @@ def test_the_bin_directory_of_console_scripts_is_not_a_top_level_name(site: Path
     assert "bin" not in registry._top_level_names(dist)
     make_distribution(site, extra_record=["bin/__init__.py"])
     assert "bin" in registry._top_level_names(dist)
+
+
+def test_a_directory_beside_a_package_that_is_no_module_name_is_not_a_top_level_name(
+    site: Path,
+) -> None:
+    # the shared-library directory of a manylinux or delvewheel wheel
+    make_distribution(site, requires=["numpy"])
+    make_distribution(
+        site, dist="numpy", package="numpy", entry=None, extra_record=["numpy.libs/libx.so"]
+    )
+    resolved = _resolve(site)
+    assert "numpy" in resolved.import_names
+    assert not any(name.endswith(".libs") for name in resolved.import_names)
+    (dist,) = [d for d in importlib.metadata.distributions(path=[str(site)]) if d.name == "numpy"]
+    assert registry._top_level_names(dist) == ["numpy"]
 
 
 # ---------------------------------------------------------------------------
@@ -691,6 +739,39 @@ def test_available_gives_the_reason_resolve_gives_for_a_shadowed_plugin(
     assert not hasattr(builtins, "FX_PLANTED")
 
 
+def _namespace_package(site: Path) -> None:
+    make_distribution(site)
+    (site / PACKAGE / "__init__.py").unlink()
+
+
+def _unlisted_module(site: Path) -> None:
+    make_distribution(site, record_skips=[f"{PACKAGE}/__init__.py"])
+
+
+def _two_entry_points_of_one_name(site: Path) -> None:
+    make_distribution(site)
+    make_distribution(site, dist="fxgen-rival", version="3.1", package="fxrivalpkg")
+
+
+@pytest.mark.parametrize(
+    ("build", "code", "reason"),
+    [
+        (_namespace_package, "FLX-3117", "no single file to check"),
+        (_unlisted_module, "FLX-3117", "is not listed in its RECORD"),
+        (_two_entry_points_of_one_name, "FLX-3115", "2 generator entry points"),
+    ],
+)
+def test_available_marks_what_resolve_refuses_about_the_plugins_files_and_name(
+    site: Path, build: Callable[[Path], None], code: str, reason: str
+) -> None:
+    build(site)
+    with pytest.raises(FluxError) as caught:
+        _resolve(site)
+    assert code_of(caught) == code and reason in str(caught.value)
+    listed = [info for info in registry.available(site) if info.name == "learned"]
+    assert listed and all(info.refusal and info.refusal in str(caught.value) for info in listed)
+
+
 def test_a_record_that_lists_a_path_with_a_nul_byte_is_refused(site: Path) -> None:
     make_distribution(site, extra_record=["x\x00.txt"])
     with pytest.raises(FluxError) as caught:
@@ -699,6 +780,49 @@ def test_a_record_that_lists_a_path_with_a_nul_byte_is_refused(site: Path) -> No
     assert "RECORD" in str(caught.value)
     (info,) = [info for info in registry.available(site) if info.name == "learned"]
     assert info.refusal
+
+
+_BAD_ENTRY_LINES = [
+    "learned = fxgenpkg:fac\x00tory",
+    "learned = fxgenpkg :factory",
+    "learned = fxgenpkg.:factory",
+    "learned = 1pkg:factory",
+    "learned",
+]
+
+
+def _write_entry_points(info: Path, line: str) -> None:
+    (info / "entry_points.txt").write_text(f"[{registry.ENTRY_POINT_GROUP}]\n{line}\n")
+
+
+@pytest.mark.parametrize("line", _BAD_ENTRY_LINES)
+def test_an_entry_point_value_that_is_not_a_module_path_is_refused_and_does_not_crash(
+    site: Path, line: str
+) -> None:
+    make_distribution(site)
+    _write_entry_points(site / "fxgen_plugin-1.0.dist-info", line)
+    with pytest.raises(FluxError) as caught:
+        _resolve(site)
+    assert code_of(caught) == "FLX-3117"
+    assert "entry_points.txt" in str(caught.value) and "cannot be read" in str(caught.value)
+    infos = [info for info in registry.available(site) if info.refusal]
+    assert infos and all("entry_points.txt" in info.refusal for info in infos)
+    assert PACKAGE not in sys.modules
+
+
+@pytest.mark.parametrize("line", _BAD_ENTRY_LINES)
+def test_a_broken_distribution_of_the_environment_does_not_stop_a_good_plugin(
+    site: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, line: str
+) -> None:
+    make_distribution(site)
+    environment = tmp_path / "broken-environment"
+    environment.mkdir()
+    make_distribution(environment, dist="fxgen-broken", package="fxenvpkg")
+    _write_entry_points(environment / "fxgen_broken-1.0.dist-info", line)
+    monkeypatch.syspath_prepend(str(environment))
+    importlib.invalidate_caches()
+    assert _resolve(site).name == "learned"
+    assert [info.name for info in registry.available(site) if not info.refusal] == ["learned"]
 
 
 @pytest.mark.parametrize("filename", ["RECORD", "entry_points.txt", "METADATA", "top_level.txt"])
