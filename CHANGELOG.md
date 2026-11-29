@@ -27,11 +27,11 @@ Version counts fitted to each entity's room, changes that move no tracked column
 fits, within a budget of work, so a new plan of such a history gives new rows; a recorded plan replays as it was made.
 A change may move no tracked column (`history[].untracked`), and `init` writes that share from the profile. A
 history's key whose bins weigh versions is laid out, not refused. `init` writes a history whose candidate is drawn
-given another column, and a bundle the loader reads for a private release with large cliques. Two runs in one process
-no longer share a layout cut for the other's plan, and building the parameter register of a wide bundle no longer
-compares every number with every entry. The fit costs time: a large history within its budget can take about three
-times as long as one dealt by rank, 17.1 s against 5.8 s for 200,000 entities over ten years. flux-stats 0.14.0 has
-no change of its own.
+given another column, and a bundle the loader reads for a private release with large cliques, up to a bound `init`
+states. Two runs in one process whose plans differ only in a field the run sets no longer share a layout, and building
+the parameter register of a wide bundle no longer compares every number with every entry. The fit costs time: a large
+history within its budget can take about three times as long as one dealt by rank, 17.1 s against 5.8 s for 200,000
+entities over ten years. flux-stats 0.14.0 has no change of its own.
 
 ### Added
 

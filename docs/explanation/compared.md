@@ -65,16 +65,16 @@ against the [sources](#sources) at the end. They are checked again at each FLUX 
 
 ## The comparison
 
-As published on 27 November 2026, from each project's own documentation and, for commercial products, the
-vendor's. **Yes** means documented, **partly** means documented for some cases only, **no** means documented as
-absent, **unverified** means no fetched source says either way, and **n/a** means the question does not apply. In
-the "Needs real records" column, every cell starts with yes, partly or no, and "no" is the good answer: it means no
-real records are needed. The words in brackets say when. **Kind** tags a tool as a trained model, privacy-first, rule
-and schema, or commercial; one tool can carry two tags. FLUX carries its own tag, declared rules and aggregates, since
-its numbers are declared or published as aggregates and none is fitted to records.
-**Reproducible** means documented to give identical output for the same inputs and seed. **Claimed** means
-advertised but not documented. None of the tools was run offline for this page. The notes under the table give the
-evidence behind each cell.
+As published on 27 November 2026 (the FLUX row on 29 November 2026), from each project's own documentation and, for
+commercial products, the vendor's. **Yes** means documented, **partly** means documented for some cases only, **no**
+means documented as absent, **unverified** means no fetched source says either way, and **n/a** means the question
+does not apply. In the "Needs real records" column, every cell starts with yes, partly or no, and "no" is the good
+answer: it means no real records are needed. The words in brackets say when. **Kind** tags a tool as a trained model,
+privacy-first, rule and schema, or commercial; one tool can carry two tags. FLUX carries its own tag, declared rules
+and aggregates, since its numbers are declared or published as aggregates and none is fitted to records.
+**Reproducible** means documented to give identical output for the same inputs and seed. **Claimed** means advertised
+but not documented. None of the tools was run offline for this page. The notes under the table give the evidence
+behind each cell.
 
 | Tool | Kind | Approach | Licence | Needs real records? | Reproducible | Formal privacy (DP) | Multi-table | Time and sequence | Audit evidence | Runs offline |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -256,8 +256,7 @@ so extra jobs stop paying off, and the smaller the world, the sooner. Measured o
 The 0.11.0 changelog names the causes. They are still open after 0.14.0, and no work on them shipped in 0.12, 0.13
 or 0.14. 0.14.0 builds the parameter register of a wide bundle faster, and the version counts it fits to a large
 history's rooms can take about three times as long as counts dealt by rank. The target is about 8 times faster at
-16 jobs, with every run still byte for byte what it was. It is a target
-with no date, not a commitment.
+16 jobs, with every run still byte for byte what it was. It is a target with no date, not a commitment.
 
 - **Shrink the serial phases.** Start-up, load, simulate and digest take about 0.6 seconds on one process whatever
   the job count, and generation itself stops gaining past 8 to 12 workers.
