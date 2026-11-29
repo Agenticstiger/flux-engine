@@ -487,16 +487,16 @@ def _add_allow_generator(parser: argparse.ArgumentParser, *, when: str) -> None:
     )
     parser.add_argument(
         "--generator-sandbox",
-        choices=("auto", "none"),
+        choices=("auto", "seatbelt", "bubblewrap", "landlock", "none"),
         default=None,
         help=(
             "how an allowed generator plugin runs: auto (the default) runs it in a worker process "
-            "under this platform's deny-default sandbox (Seatbelt on macOS; bubblewrap, or "
-            "Landlock and seccomp, on Linux), with no network, no writes and no file beyond the "
-            "interpreter, its installed packages and the plugin's own, and refuses where none can "
-            "be applied (FLX-3126); none runs it in the engine's own process, unconfined and with "
-            "your rights, which the plan and EVIDENCE.md record; no environment variable and no "
-            "bundle key sets it"
+            "under the first deny-default sandbox that works here (seatbelt on macOS; bubblewrap, "
+            "then landlock with seccomp, on Linux), with no network, no writes and no file beyond "
+            "the interpreter, its installed packages and the plugin's own, and refuses where none "
+            "works (FLX-3126); a sandbox named is used or refused; none runs it in the engine's "
+            "own process, unconfined and with your rights, which the plan and EVIDENCE.md record; "
+            "no environment variable and no bundle key sets it"
         ),
     )
 

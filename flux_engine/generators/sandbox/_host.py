@@ -52,7 +52,7 @@ from flux_engine.core.errors import FluxError
 from flux_engine.generators import registry
 from flux_engine.generators.errors import FLX_3118, FLX_3121, FLX_3124, FLX_3126, FLX_3127
 from flux_engine.generators.registry import ResolvedGenerator
-from flux_engine.generators.sandbox import _limits, _wire
+from flux_engine.generators.sandbox import MECHANISMS, _limits, _wire
 from flux_engine.seam.coverage import printable
 
 __all__ = [
@@ -71,11 +71,7 @@ __all__ = [
     "start",
 ]
 
-SEATBELT = "seatbelt"
-BUBBLEWRAP = "bubblewrap"
-LANDLOCK = "landlock"
-#: The sandboxes a worker can run under, as the plan and ``EVIDENCE.md`` name them.
-MECHANISMS = (SEATBELT, BUBBLEWRAP, LANDLOCK)
+SEATBELT, BUBBLEWRAP, LANDLOCK = MECHANISMS
 
 _SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 #: The oldest bubblewrap used: older ones have a symlink escape (GHSA-pxhw-h44j-8pfx).
@@ -275,8 +271,29 @@ def _refuse(names: Sequence[str], reason: str) -> FluxError:
     )
 
 
-def choose(names: Sequence[str]) -> str:
-    """The sandbox the workers of *names* run under here, or ``FLX-3126`` naming why there is none."""
+def _problem(mechanism: str) -> Optional[str]:
+    """``None`` when *mechanism* works on this machine, else why not."""
+    darwin, linux = sys.platform == "darwin", sys.platform.startswith("linux")
+    if mechanism == SEATBELT:
+        return seatbelt_problem() if darwin else "Seatbelt exists only on macOS"
+    if not linux:
+        return f"{mechanism} exists only on Linux"
+    return bubblewrap_problem() if mechanism == BUBBLEWRAP else landlock_problem()
+
+
+def choose(names: Sequence[str], wanted: str = "auto") -> str:
+    """The sandbox the workers of *names* run under here, or ``FLX-3126`` naming why there is none.
+
+    *wanted* is ``auto``, the first of seatbelt (macOS), bubblewrap and landlock (Linux) that works
+    here, or one of them by name, which is used only when it works.
+    """
+    if wanted in MECHANISMS:
+        problem = _problem(wanted)
+        if problem is None:
+            return wanted
+        raise _refuse(
+            names, f"the {wanted} sandbox the command names cannot be used here: {problem}"
+        )
     if sys.platform == "darwin":
         problem = seatbelt_problem()
         if problem is None:
@@ -703,7 +720,7 @@ def start(
     limits = limits or default_limits()
     reads = _read_roots(resolved)
     space = None if limits.memory_bytes is None else 2 * limits.memory_bytes + _ADDRESS_SPARE
-    token = secrets.token_hex(16)
+    token = secrets.token_hex(32)
     label = registry.plugin_label(resolved, expose_id)
     try:
         worker = _Worker(command(mechanism, reads), limits)
@@ -731,25 +748,22 @@ def start(
                 "options": _wire.encode_value(options),
             }
         )
-        hello = worker.take()
-        if hello.get("op") == "failed" and hello.get("phase") == "confine":
-            cause = _rebuilt(hello.get("error"))
+        reply = worker.take()
+        if reply.get("op") == "failed" and reply.get("phase") == "confine":
+            cause = _rebuilt(reply.get("error"))
             raise FluxError(
                 FLX_3126,
                 f"{label}: the worker could not confine itself under {mechanism} "
                 f"({registry.failure_text(cause)}), so nothing of the plugin was imported",
             )
-        if (
-            hello.get("op") != "hello"
-            or hello.get("protocol") != _limits.PROTOCOL
-            or hello.get("token") != token
-        ):
-            raise _Gone("its first answer is not this protocol's hello")
-        reply = worker.take()
-        if reply.get("op") == "failed":
+        if reply.get("op") == "failed" and reply.get("token") == token:
             _refuse_failed(resolved, reply, label, top)
-        if reply.get("op") != "loaded":
-            raise _Gone("it answered the plugin's import with something else")
+        if (
+            reply.get("op") != "ready"
+            or reply.get("protocol") != _limits.PROTOCOL
+            or reply.get("token") != token
+        ):
+            raise _Gone("its first answer is not this protocol's ready, with this run's token")
         file = reply.get("file")
         registry.check_loaded(resolved, Path(file) if isinstance(file, str) else None)
     except _Gone as error:

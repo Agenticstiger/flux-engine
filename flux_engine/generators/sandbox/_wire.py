@@ -332,7 +332,7 @@ def encode_request(request: Any) -> Dict[str, Any]:
 
 
 def decode_request(document: Any, request_type: Any, column_type: Any) -> Any:
-    """The request *document* writes, built with the engine's own two classes."""
+    """What *document* holds, as a request built with the engine's own two classes."""
     if not isinstance(document, dict):
         raise WireError("a request that is not an object")
     try:

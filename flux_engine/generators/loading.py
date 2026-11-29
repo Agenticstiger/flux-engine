@@ -122,11 +122,12 @@ def load_declared(
         )
         for item in declarations
     ]
-    if sandbox.mode_of(allowed) == sandbox.NONE:
+    mode = sandbox.mode_of(allowed)
+    if mode == sandbox.NONE:
         return _load_here(declarations, resolved)
     from flux_engine.generators.sandbox import _host
 
-    mechanism = _host.choose([item.plugin for item in declarations])
+    mechanism = _host.choose([item.plugin for item in declarations], mode)
     loaded: Dict[str, LoadedGenerator] = {}
     try:
         for item, found in zip(declarations, resolved, strict=True):

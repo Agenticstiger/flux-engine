@@ -534,6 +534,13 @@ jobs:
         if: matrix.suite == 'digests' && matrix.shard == 1
         run: make test-vectors
 
+      # The generator plugin sandbox under macOS's Seatbelt. sandbox-exec is deprecated, so this
+      # step is the probe that turns its removal into a red run rather than an unconfined plugin.
+      # The Linux cells run the same tests inside the fast subset.
+      - name: Generator plugin sandbox (macOS Seatbelt)
+        if: matrix.suite == 'digests' && matrix.shard == 1 && runner.os == 'macOS'
+        run: make test-sandbox
+
       # The pinned baselines: plan.json, run-digest.json, the component
       # digests, the artifact-size baseline and the one-byte differentials.
       # This is the step that turns "same bundle, same digest, on every
