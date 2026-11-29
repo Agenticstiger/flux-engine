@@ -362,3 +362,69 @@ def test_a_sample_holds_the_rows_of_such_a_level_to_the_floor_as_the_full_compar
     outcome = _sampled(tmp_path, profile, DATES_BY_BRANCH, minimum_records=5)
     assert outcome.exit_code == 1, outcome.stdout + outcome.stderr
     assert "1 records, minimum is 5" in outcome.stdout + outcome.stderr
+
+
+# An exact profile withholds the group of a branch that falls below its minimum cell: the grouped
+# statistic then says nothing of that branch, not even whether it holds a record.
+ACRO = {"minimumCell": 10, "roundingBase": 5, "zerosDisclosive": True}
+
+
+def _withheld_mill(profile: Dict[str, Any]) -> Dict[str, Any]:
+    """*profile* with ``format`` grouped by ``branch`` exact, and the group of ``mill`` withheld."""
+    exact = {
+        "definition": "levelHistogram/1",
+        "groupBy": "branch",
+        "sampleSize": {"min": 1000, "max": 1000},
+        "disclosure": "acro",
+        "levels": ["audio", "book"],
+        "groups": [
+            {"group": branch, "k": 250, "levelCounts": [75, 175], "status": "F"}
+            for branch in BRANCHES[:3]
+        ]
+        + [{"group": "mill", "status": "C"}],
+    }
+    profile["disclosureRules"]["acro"] = dict(ACRO)
+    profile["tables"]["loan"]["columns"]["format"]["statistics"][1] = exact
+    return profile
+
+
+def _withheld_dated_mill(profile: Dict[str, Any]) -> Dict[str, Any]:
+    """*profile* with ``due_date`` grouped by ``branch`` exact, and the group of ``mill`` withheld."""
+    exact = {
+        "definition": "marginalHistogram/1",
+        "groupBy": "branch",
+        "bins": [str(edge) for edge in YEAR_GRID],
+        "sampleSize": {"min": 1000, "max": 1000},
+        "disclosure": "acro",
+        "groups": [
+            {"group": branch, "k": 100, "binCounts": [10, 40, 50], "status": "F"}
+            for branch in BRANCHES[:3]
+        ]
+        + [{"group": "mill", "status": "C"}],
+    }
+    profile["disclosureRules"]["acro"] = dict(ACRO)
+    profile["tables"]["loan"]["columns"]["due_date"]["statistics"].append(exact)
+    return profile
+
+
+@pytest.mark.parametrize("branches", ROWS_OF_MILL)
+def test_a_group_the_profile_withheld_is_left_out_whether_or_not_the_rows_hold_it(
+    tmp_path: Path, branches: Tuple[str, ...]
+) -> None:
+    # ``init`` declares no grouped property over a withheld group, so it is declared by hand.
+    profile = _withheld_mill(_profile(YEAR_GRID, EVEN, branches))
+    outcome = _verify(tmp_path, profile, LEVELS_BY_BRANCH)
+    assert "FLX-5005" not in outcome.stdout, outcome.stdout
+    assert "refused" not in outcome.stdout, outcome.stdout
+    assert "4 of 4 declared properties within the margin" in outcome.stdout, outcome.stdout
+    assert outcome.success, outcome.stdout + outcome.stderr
+
+
+@pytest.mark.parametrize("branches", ROWS_OF_MILL)
+def test_a_sample_leaves_out_a_group_the_profile_withheld_as_the_full_comparison_does(
+    tmp_path: Path, branches: Tuple[str, ...]
+) -> None:
+    profile = _withheld_dated_mill(_profile(YEAR_GRID, EVEN, branches))
+    outcome = _sampled(tmp_path, profile, DATES_BY_BRANCH)
+    assert outcome.exit_code == 0, outcome.stdout + outcome.stderr
+    assert "FLX-5005" not in outcome.stdout + outcome.stderr

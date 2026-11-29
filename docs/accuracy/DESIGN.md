@@ -440,7 +440,7 @@ differs, so the page cannot be edited by hand. Every nightly run uploads a
 freshly rendered page with its artefact. Refreshing the committed snapshot
 is a pull request like any other.
 
-### Recovery tests for `calibrate` and `accuracy`
+### Recovery tests for `calibrate`, `accuracy` and noisy cliques
 
 - `calibrate` declares and never fits, so the recovery it owes is
   exact. Every authored scorecard field comes back unchanged. The evidence
@@ -451,6 +451,14 @@ is a pull request like any other.
   equal an independent containment check, boundaries included. Over many
   predictions at nominal coverage `c`, the recorded within-interval rate must
   fall inside the exact binomial interval around `c`.
+- Noisy cliques: records drawn by NumPy from a stated junction tree of three
+  cliques of three columns give a profile that holds the cliques' counts and
+  nothing else, and `init` and a run draw D' from it. Each clique's table must
+  sit within three one-sample sampling distances of the committed table, the
+  tables off the cliques within three two-sample distances, and the fixture
+  must discriminate: a dropped separator, or independent columns, would move
+  a clique's table past its bound
+  (`tests/accuracy/recovery/test_clique_recovery.py`).
 
 ## Mutation testing target
 
