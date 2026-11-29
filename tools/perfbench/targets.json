@@ -12,9 +12,14 @@
     "1-second window, and the ceiling is the sum of their loop rates over one lone process's rate, the best",
     "of the launches. An earlier probe on the reference machine timed a fixed amount of work per process",
     "(6,000,000 iterations, with import numpy inside the timed part) and divided N times the lone CPU time by",
-    "the mean CPU time; on 2026-11-29 it read 7.89 at 12 and 10.18 at 16, where this probe read 9.56 at 12",
-    "and 9.05 at 16 on 2026-11-30. They count different things, so a share is taken against this probe only: 6.5x was",
-    "0.867 of the earlier probe's 7.5 at 12, and that share does not carry over."
+    "the mean CPU time; on 2026-11-29 it read 7.89 at 12 and 10.18 at 16, where this probe read 10.28 at 12",
+    "and 11.57 at 16. They count different things, so a share is taken against this probe only: 6.5x was",
+    "0.867 of the earlier probe's 7.5 at 12, and that share does not carry over.",
+    "Interference only lowers a rate, so the reference ceiling is the best launch over every gated ceiling run",
+    "of the day, and the share, the lone-core unit and the minimum ceiling come from that one block. On",
+    "2026-11-29 (UTC) the runs gave, at 12 and 16 jobs: 8.39 and 8.97 (21:10, 5 launches each), 10.28 and",
+    "11.57 (22:50, 7 launches), 9.56 and 9.05 (23:14, 9 launches); the lone-core unit 0.2563, 0.2555 and",
+    "0.2557 s."
   ],
   "version": 1,
   "ceiling": {"loop": "python", "rule": "best-launch"},
@@ -25,8 +30,8 @@
       "cases": ["links-xl"],
       "min_rows": 2500000,
       "jobs": "equal-cores",
-      "share_of_ceiling": 0.6798,
-      "why": "6.5x at 12 jobs on the reference machine, where 12 busy processes did 9.56 lone cores' work (best launch of the probe, idle, 2026-11-30)"
+      "share_of_ceiling": 0.6322,
+      "why": "6.5x at 12 jobs on the reference machine, where 12 busy processes did 10.28 lone cores' work (best launch over the probe's gated runs of 2026-11-29)"
     },
     {
       "id": "per-run-tables-built-once",
@@ -61,8 +66,8 @@
       "cases": ["links", "large", "counts", "temporal", "history"],
       "jobs": "all-cpus",
       "max_lone_core_units": 3.13,
-      "min_ceiling": 8.15,
-      "why": "0.8 s or less at 16 jobs on the reference machine, idle, where one lone-core unit took 0.2557 s; min_ceiling is 0.9 of its ceiling at 16 jobs (9.05); on a machine whose ceiling at all its CPUs is under min_ceiling lone cores the target does not apply"
+      "min_ceiling": 10.41,
+      "why": "0.8 s or less at 16 jobs on the reference machine, idle, where one lone-core unit took 0.2555 s; min_ceiling is 0.9 of its ceiling at 16 jobs (11.57); on a machine whose ceiling at all its CPUs is under min_ceiling lone cores the target does not apply"
     },
     {
       "id": "summed-memory",
