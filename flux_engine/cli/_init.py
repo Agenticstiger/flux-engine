@@ -865,6 +865,12 @@ def _remove(directory: Path, names: Tuple[str, ...], request: Optional[Path] = N
     left: List[Path] = []
     for name in names:
         left += _unlink_if_there(directory / name)
+    # What a file with a directory in its name (a bundle's `store/`) leaves: the empty directories.
+    for name in sorted(names, key=len, reverse=True):
+        for parent in (directory / name).parents:
+            if parent == directory or directory not in parent.parents:
+                break
+            left += _rmdir_if_empty(parent)
     if request is not None:
         left += _remove_request(request)
     return left + _rmdir_if_empty(directory)

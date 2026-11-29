@@ -166,6 +166,7 @@ from flux_engine.author.projection import (
 )
 from flux_engine.author.ranges import column_range
 from flux_engine.author.replace import ask_for_private_release, replacements_for
+from flux_engine.author.stored import STORE_MIN_CELLS, externalise_tables, write_scratch_files
 from flux_engine.author.window import (
     WINDOW_END_LIMIT_MS,
     contract_span,
@@ -4783,6 +4784,8 @@ def _starter_files(
     # profile's name is left out: the header is bytes of every document, so the digest of the plan
     # and the run id would follow the name the profile happens to be saved under.
     header = _HEADER.format(contract=printable(contract_path.name)) + scoped.header
+    # A large conditional table goes to the bundle's store; the Simulation then holds its descriptor.
+    simulation, store_files = externalise_tables(simulation)
     return (
         StarterFile(
             _contract_file_name(contract_path),
@@ -4804,6 +4807,7 @@ def _starter_files(
             "the run: one generator emit per profiled expose, the profile pin and the register",
             (header + _dump(simulation)).encode("utf-8"),
         ),
+        *store_files,
     )
 
 
@@ -6256,8 +6260,7 @@ def _refuse_unless_widened(
     periods: Dict[str, Tuple[str, str]] = {}
     with tempfile.TemporaryDirectory(prefix="fluxsim-init-") as scratch:
         directory = Path(scratch)
-        for entry in files:
-            (directory / entry.name).write_bytes(entry.data)
+        write_scratch_files(directory, files)
         try:
             loaded = load_bundle(directory)
             for simulation_id in loaded.simulation_ids():
@@ -6515,8 +6518,7 @@ def _trial_run(files: Sequence[StarterFile], profile_path: Path, scale: Optional
     with tempfile.TemporaryDirectory(prefix="fluxsim-init-") as scratch:
         directory = Path(scratch) / "bundle"
         directory.mkdir()
-        for entry in files:
-            (directory / entry.name).write_bytes(entry.data)
+        write_scratch_files(directory, files)
         try:
             result = run(
                 directory,
@@ -6832,8 +6834,11 @@ def _refuse_past_the_file_bound(files: Sequence[StarterFile], profile: Mapping[s
 
     The loader holds a bundle file to ``MAX_FILE_BYTES`` (``FLX-3105``). The weight tables a junction
     tree draws grow with its cliques' cells, 80 to 110 bytes a cell with their register entries,
-    so a release of many clique cells can write a Simulation past that bound. Init says so, and what
-    to change, rather than leave the check that follows to refuse the file with the bound alone. Only
+    so a release of many clique cells can write a Simulation past that bound. A table of at least
+    ``STORE_MIN_CELLS`` cells goes to the bundle's store instead, so reaching the bound means many
+    smaller tables, or tables spelled to more than 18 decimal places, which stay in the file. Init
+    says so, and what to change, rather than leave the check that follows to refuse the file with the
+    bound alone. Only
     the Simulation grows with the cliques, so another file past the bound, and any file of a bundle
     whose profile holds no clique, is left to that check, as before.
     """
@@ -6847,8 +6852,9 @@ def _refuse_past_the_file_bound(files: Sequence[StarterFile], profile: Mapping[s
             raise AuthorError(
                 f"{entry.name} would hold {len(entry.data)} bytes, above the "
                 f"{resolve.MAX_FILE_BYTES} bytes a bundle file may hold (FLX-3105): the weight "
-                f"tables drawn from the profile's cliques grow with their {cells} cells; release "
-                "fewer or smaller cliques"
+                f"tables drawn from the profile's cliques grow with their {cells} cells; tables of "
+                f"{STORE_MIN_CELLS} cells or more go to the bundle's store, so this is many smaller "
+                "tables or weights of more than 18 decimal places; release fewer or smaller cliques"
             )
 
 
@@ -6884,8 +6890,7 @@ def _check(
     _refuse_past_the_file_bound(files, profile)
     with tempfile.TemporaryDirectory(prefix="fluxsim-init-") as scratch:
         directory = Path(scratch)
-        for entry in files:
-            (directory / entry.name).write_bytes(entry.data)
+        write_scratch_files(directory, files)
         result = _validated(directory)
         if result.exit_code != 0:
             problems = result.artifacts.get("problems") or [result.stderr]

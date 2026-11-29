@@ -347,7 +347,10 @@ def test_a_file_past_the_bound_is_refused_naming_the_cliques(
     assert result.exit_code != 0
     assert "simulation.flux.yml would hold" in result.stderr
     assert "above the 4096 bytes a bundle file may hold (FLX-3105)" in result.stderr
-    assert "their 16 cells; release fewer or smaller cliques" in result.stderr
+    assert "grow with their 16 cells; tables of 1024 cells or more go to the bundle's store" in (
+        result.stderr
+    )
+    assert result.stderr.rstrip().endswith("release fewer or smaller cliques")
 
 
 def test_a_bundle_without_cliques_past_the_bound_meets_the_check_as_before(

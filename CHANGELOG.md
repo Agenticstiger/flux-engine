@@ -62,6 +62,19 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   engine imports and the environment lacks, is refused too. When a plugin needs such a dependency, install it with
   `--no-deps` and its own dependencies only.
 
+### Added
+- An artefact store. A bundle may keep a blob too big for its YAML under `<bundle>/store/`, laid out as an OCI
+  image layout (`oci-layout`, `index.json` and `blobs/sha256/<digest>`) and cited by a descriptor of a media type, a
+  digest and a size. The one reader checks the size first and then the digest before any parser sees a byte, and
+  refuses a link, a file that is not regular and a store that is not what the descriptor says. `FLX-3800` to
+  `FLX-3803` name a descriptor the engine does not accept, a blob that fails a read check, a blob that cannot be
+  written and a body its media type refuses. ADR 0040.
+- `fluxsim init` keeps a conditional weight table of 1024 cells or more (`levelWeightsGiven`, `binWeightsGiven`) in
+  the bundle's store, as an `int64` `.npy` at one decimal scale, and the Simulation holds its axes, the scale and a
+  descriptor. The loader restores the same decimal texts the inline form holds, so a run draws the same rows and
+  carries the same generator digest. The plan lists these blobs under `storeBlobs`. A smaller table, a table that
+  is not dense or not spelled canonically, and one that needs more than 18 decimal places stay inline.
+
 ## 0.14.0 - 2026-11-29
 
 Version counts fitted to each entity's room, changes that move no tracked column, and fixes to the bundles
