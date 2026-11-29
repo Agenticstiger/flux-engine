@@ -18,8 +18,10 @@ from typing import Any, List, Optional, Sequence
 
 import pytest
 
+from tests.pyarrow_gate import pyarrow_or_skip
+
 pytest.importorskip("duckdb")
-pa = pytest.importorskip("pyarrow")
+pa = pyarrow_or_skip()
 
 from flux_engine.consumers import _frames  # noqa: E402
 from flux_engine.consumers.runner import (  # noqa: E402
