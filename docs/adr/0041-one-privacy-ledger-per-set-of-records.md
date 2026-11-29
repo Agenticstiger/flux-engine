@@ -70,7 +70,8 @@ A ledger belongs to one set of records and one unit of privacy.
 - **The records** are named by an identifier their owner chooses, `records`, carried by every release made from them:
   a profile's `privacy` block gains it in profile format 1-6-0, and a generator's account states it. The engine cannot check that two identifiers
   name different records, so it takes the owner's word, and the evidence says the total covers the releases that name
-  these records. A release that carries no identifier, as every profile does today, is a ledger of its own.
+  these records. Every release a run rests on enters the run's one ledger unless both releases carry `records` values that differ; a
+missing identifier, as on every profile today, is composed with the pinned profile, never kept apart.
 - **The unit** is ADR 0037's: an expose, optionally followed through relationships whose child counts a public
   `maxChildren` caps.
 - **An entry** is one release's account: `release`, the digest of the release (a profile's `jcs-document` digest, a
@@ -114,8 +115,8 @@ mechanism behind them is refused.
   This is Proposition 12 of Canonne, Kamath and Steinke 2020 in the form of its equation 13, over dp-accounting
   0.7.0's default orders, which is what that library's `RdpAccountant` computes. The orders are copied into the
   engine's vectors file with the commit they came from, so a later default of the library moves nothing. The
-  arithmetic is `decimal` at 60 digits with every inexact step rounded up, as `flux_stats.noise` already does, so the
-  printed epsilon is never below the bound.
+  arithmetic is `decimal` at 60 digits with every inexact step rounded in the direction that makes epsilon larger, as
+  `flux_stats.noise` rounds its own, so the printed epsilon is never below the bound.
 - **Against the closed form.** `rho + 2 sqrt(rho ln(1/delta))` is the continuous minimum of Mironov's basic conversion
   on a zCDP curve. It stays the check `flux_stats.noise` applies to the epsilon a single release states, and it is the
   looser of the two: rho 1 at delta `1e-5` is epsilon 7.077392 in the ledger and 7.786140 by the closed form. Both bound
@@ -166,12 +167,13 @@ under ADR 0020 section 7, or a floor a bundle raised) only when its ledger's ful
 
 - the bundle's own `privacy.maximumLoss`, an epsilon and a delta under `extensions['com.agentics.flux/1']`, when it
   declares one;
-- otherwise the built-in ceiling, epsilon at most 10 at delta at most `1/N^2`, where N is the number of units in the
-  records as a release publishes it.
+- otherwise the built-in ceiling: epsilon at most 10 at delta at most `min(1/N^2, 1e-6)`, where N is the number of
+  units in the records as a release publishes it, or at delta at most `1e-9` when no release publishes N.
 
-A bundle may only tighten the ceiling, as ADR 0020 section 9 lets it only raise a floor: a `maximumLoss` above the
-built-in ceiling is refused (`FLX-3105`). A ledger whose releases publish no N has no delta for the built-in ceiling, so
-its bundle must declare `maximumLoss`, or the floor is refused. The ceiling's delta is the ledger's delta of section 4.
+A bundle may only tighten the ceiling, as ADR 0020 section 9 lets it only raise a floor: a `maximumLoss` whose epsilon
+is above 10, or whose delta is above the built-in delta, is refused (`FLX-3105`). The ledger converts at the smaller of
+the two deltas, which is the ledger's delta of section 4, so a bundle can never buy a smaller epsilon with a larger
+delta.
 A run outside the ceiling is refused by the gate that refuses a floor today (`FLX-4005`, raised in
 `flux_engine/governance/privacy.py`), which names the column, the floor, the total and the ceiling. A run that meets no such floor states its ledger and is not refused by it.
 
@@ -252,7 +254,8 @@ see.
 | L3 | Tampering | Losses summed wrongly: rho added to epsilon, a row's loss to a customer's, deltas at different splits | one currency, one conversion, basic composition only after it, the unit rule, one delta split | Hypothesis properties: the order of entries changes nothing, an added entry never lowers epsilon, a converted entry equals `rho k^2` |
 | L4 | Repudiation | A release left out: a training run not charged, a model not listed | the owner's ledger charged before a record is read; a stated total below the engine's refused; counted once per digest; the evidence states what the total covers | broken-trainer tests: one that skips the charge, one that understates, one that lists a release twice |
 | L5 | Information disclosure | A partial account read as a guarantee | the covers field; partial entries apart; `P1` with its words; never toward a floor or the ceiling; the no-total statement | a profile with noisy cliques beside exact counts: graded `P1`, printed apart, refused as a domain source and as a seed |
-| L6 | Elevation of privilege | A large epsilon that meets a floor | the ceiling; `maximumLoss` only tightens | ceiling tests at 10 and just above it; a `maximumLoss` above the ceiling refused |
+| L6 | Elevation of privilege | A large epsilon that meets a floor, or a bundle that buys a small epsilon with a large delta | the ceiling; `maximumLoss` only tightens, in epsilon and in delta; conversion at the smaller delta; `1e-9` when N is unknown | ceiling tests at 10 and just above it; a `maximumLoss` with epsilon above 10, or delta 0.5 with no N, or delta above `1/N^2`, each refused |
+| L11 | Repudiation | Releases kept apart by leaving out their identifier | a missing `records` composes with the pinned profile | a generator account with no `records` is composed with the pinned profile |
 | L7 | Denial of service | A ledger built to exhaust the engine: many entries, deep nesting, extreme numbers | the bounds of section 8; decimal traps; a refusal and never a hang | bound tests; Hypothesis over extreme parameters |
 | L8 | Tampering | Two conversions in two places that disagree | one function; orders pinned in the vectors file; the evidence names the conversion; the per-release check named as a different, looser bound | the vectors; an evidence test for the conversion's name |
 | L9 | Spoofing | Two ledgers of one set of records that disagree | a generator ledger naming the pinned profile's records must list its release | the disagreeing-seed test |

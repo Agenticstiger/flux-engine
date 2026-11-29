@@ -63,8 +63,7 @@ is or whether one may be read.
 A blob is cited by a descriptor, `{mediaType, digest, size}`, with optional `annotations` (strings to strings, at most
 64 entries of at most 1 KiB each). The engine accepts a descriptor only when:
 
-- `mediaType` is in the store's table of media types, closed except for the types a loaded distribution registers
-  (section 5);
+- `mediaType` is in the store's closed table of media types (section 5);
 - `digest` is `sha256:` and 64 lowercase hex digits;
 - `size` is a whole number from zero to the media type's cap.
 
@@ -117,10 +116,11 @@ reader. Adding one is a change to that table, which brings its parser and that p
 | the clique-table type, with its format chosen by a borrow-before-build search in the change that adds it | set by that change | the engine's parser of that format | the first change that stores clique tables |
 | `text/markdown`, UTF-8 | 1 MiB | the engine, as NFC text with no control character but line ends and tabs | the store itself |
 | a model file type | 1 GiB | nobody in the engine: its bytes go to the sandboxed worker only (ADR 0042) | the first plugin that reads a model |
+| `application/vnd.agentics.flux.record.v1+json` | 16 MiB | the caller that named the descriptor, as bytes it parses with the standard library's `json` under its own bounds | the store itself, for records of later decisions |
+| `application/vnd.agentics.flux.ndjson.v1+gzip` | 1 GiB | the caller, which inflates at most the plain size its own bound record states and checks the plain bytes' digest before it parses a line | the store itself, for records of later decisions |
 
-A distribution that the engine loads only on the person's word may register a media type of its own with the store
-module, with its cap and its reader, instead of editing the table; the rules below bind that reader as they bind the
-table's, and uninstalling the distribution removes the type. Every parser in the table imports nothing beyond the engine's core dependencies, the standard library and numpy,
+No distribution registers a media type or a reader, and no plugin's code runs in the engine to read a blob: a type
+whose bytes only a plugin reads goes to ADR 0042's worker. Every parser in the table imports nothing beyond the engine's core dependencies, the standard library and numpy,
 runs no code from the bytes it reads (no `pickle`, no `marshal`, no `torch.load`, no Arrow IPC, no YAML tags), and
 refuses anything its format does not define. A media type that is compressed caps its expanded size before it
 inflates a byte. A blob is never executed.
@@ -136,7 +136,8 @@ the digest and the size from the bytes in memory, then:
 3. moves it to its digest's name with `os.replace` inside the same directory, and syncs the directory. When the name is
    already taken, the writer reads the existing blob as section 4 does instead: the same bytes are kept, and different
    bytes under that name are refused as a damaged store;
-4. rewrites `index.json` the same way, through a temporary name and `os.replace`, and writes `oci-layout` once.
+4. rewrites `index.json` the same way, through a temporary name and `os.replace`, and writes `oci-layout` once, opened
+   with `O_CREAT | O_EXCL | O_NOFOLLOW` relative to the root.
 
 Nothing is ever deleted by the engine. A blob that no document cites stays until its owner removes it.
 
@@ -187,7 +188,7 @@ Trust boundaries: the bound document against the store's directory, and the read
 | A9 | Tampering | A writer led by a planted link to overwrite a file outside the store, or a damaged blob kept as good | temporary names opened with `O_EXCL` and `O_NOFOLLOW` in the store's own directory; an existing blob read and checked, never trusted | the writer-race tests |
 | A10 | Repudiation | No record of which bytes a run used | every descriptor read goes into the plan and its receipt; `EVIDENCE.md` names each | an evidence test that names the digests of a run's blobs |
 | A11 | Information disclosure | A descriptor that makes the engine fetch from the network | `urls` and `data` refused; the engine has no fetch path | the descriptor tests; the offline suite |
-| A12 | Elevation of privilege | A registered media type whose reader runs code, takes over a core type, or outlives its distribution | registration only from a distribution loaded on the person's word; a registered type may not reuse a core type's name; its reader bound by section 5's rules; uninstalling the distribution removes it | a registration that reuses a core type refused; an import-linter contract over registered readers (no `pickle`, `pyarrow` or `torch`); an uninstall test that the type is gone and the core suite green |
+| A12 | Elevation of privilege | A distribution's code run in the engine to read a blob | the table is closed; no registration; a plugin's types go to the sandboxed worker | a test that a plugin cannot add a media type or a reader |
 
 What stays outside: a person who can write both a bundle's YAML and its store can make any bundle they like, as they
 can today; the store adds no way to read a file that the bundle's own descriptors do not name.

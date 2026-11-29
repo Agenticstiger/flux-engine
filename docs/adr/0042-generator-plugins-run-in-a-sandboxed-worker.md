@@ -64,6 +64,16 @@ plugin's distribution, as plain directories, and imports the plugin. Only the in
 library and the engine's worker module run before the confinement holds, and it is never loosened while the worker
 lives.
 
+**Where a plugin is installed.** A plugin and its own dependencies are installed, as wheels only, into a plugin
+directory the person names (`--generator-path DIR`, filled with `pip install --only-binary :all: --target DIR`). That
+directory is never on the engine's `sys.path` and is never a site directory, so no `.pth` file in it runs in any
+process. The registry reads its metadata with `importlib.metadata.distributions(path=[DIR])`, importing nothing, and
+refuses a distribution whose `RECORD` lists a `.pth` file, a `sitecustomize` or `usercustomize` module, or a file
+outside its own top-level packages and its metadata. Only the confined worker puts the directory on its `sys.path`. A
+plugin found in the engine's own environment instead is refused: a distribution installed there runs its `.pth` files
+in every interpreter of that environment, the engine's included, before any sandbox exists, so the engine cannot vouch
+for it.
+
 ### 2. How it is confined, on each system
 
 | System | Mechanism | When it holds |
@@ -78,7 +88,11 @@ started once the worker runs), `fork` and `vfork` where the architecture has the
 `io_uring_enter` and `io_uring_register`, `ptrace`, `process_vm_readv` and `process_vm_writev`, `bpf`,
 `perf_event_open`, `keyctl`, `add_key` and `request_key`, `userfaultfd`, `mount`, `unshare` and `setns`. It answers
 `clone3` with `ENOSYS`, since its flags sit behind a pointer a filter cannot read, and the C library then falls back to
-`clone`. Threads are allowed; new processes and new programs are not.
+`clone`. Before any of that, the filter loads the call's architecture and ends the process for any architecture but
+the native one, and on x86_64 it also ends the process for any call number with the x32 bit (`__X32_SYSCALL_BIT`) set,
+so no call reaches the kernel through `int 0x80`, the i386 `socketcall` or the x32 table. The `landlock` row, which has
+no namespaces around it, is used only where a probe shows those calls ended. Threads are allowed; new processes and
+new programs are not.
 
 `--generator-sandbox auto|seatbelt|bubblewrap|landlock|none` picks the mechanism: `seatbelt` on macOS, `bubblewrap`
 (its namespaces with the worker's own confinement inside them) or `landlock` (the worker's own confinement alone) on
@@ -197,10 +211,10 @@ system's confinement, and the engine's value checks.
 
 | # | STRIDE | Threat | Mitigation | Test that proves it |
 |---|---|---|---|---|
-| W1 | Elevation of privilege | Plugin code reads or writes beyond its rights by running before the confinement holds (a `.pth` file, `sitecustomize`, an import-time hook) | confinement first; `python -I -S`; `sys.path` set to named directories only | the `.pth` probe; a `sitecustomize` probe |
+| W1 | Elevation of privilege | Plugin code runs with the person's rights before any confinement: a `.pth` file, `sitecustomize` or `usercustomize`, an import-time hook, in the worker or in the engine's own process | plugins installed as wheels into a plugin directory that is never on the engine's `sys.path` nor a site directory; a `RECORD` with a `.pth` file or a customize module refused; a plugin in the engine's own environment refused; `python -I -S -B`; the worker confined before it imports the plugin | the `.pth` probe run against both the worker and the engine's process; a `sitecustomize` probe; a plugin in the engine's environment refused |
 | W2 | Elevation of privilege | Escape through a kernel interface or another program: `io_uring`, `ptrace`, `bpf`, a namespace, a new process, a shell from the read-only directories | on Linux the worker's own seccomp filter (`execve` and `execveat` refused outright, `clone3` answered `ENOSYS`, non-thread `clone`, `fork` and `vfork` refused) and `PR_SET_NO_NEW_PRIVS`; on macOS Seatbelt denies `process-fork` and any `process-exec` but the interpreter's | the `io_uring`, `ptrace`, `fork`, `posix_spawn`, `multiprocessing`, `clone3` and shell probes, on each system |
 | W3 | Information disclosure | Reading keys, the home directory, the keychain, the pasteboard, another process's environment or memory | deny-default reads; a private `/proc`; `PATH`, `LC_ALL` and `TZ` only; no `process_vm_*` | the home, `~/.ssh`, keychain, pasteboard, `/proc/<pid>/environ` and `process_vm_readv` probes |
-| W4 | Information disclosure | Sending what it can read over the network, a Unix socket, an abstract socket or DNS | no socket of any family; Seatbelt denies `network*`; Landlock's TCP and abstract-socket rules where the ABI has them | the network, Unix-socket, abstract-socket and name-lookup probes |
+| W4 | Information disclosure | Sending what it can read over the network, a Unix socket, an abstract socket or DNS, or through another call table | no socket of any family; foreign architectures and the x32 bit ended; Seatbelt denies `network*`; Landlock's TCP and abstract-socket rules where the ABI has them | the network, Unix-socket, abstract-socket and name-lookup probes; a socket through `int 0x80` and an x32 `socket`, each ended |
 | W5 | Tampering | Changing the bundle, the run directory, the engine's code or a shell profile, so a later command runs it | no write anywhere; file size limit zero | the write probes, one per kind of target |
 | W6 | Tampering | Values out of range or type, floats, `NaN`, an object of another class, a column of the wrong length | typed JSON rebuilt by the engine; every check of ADR 0032 section 5, with the in-process words; floats refused in headers | the protocol tests; a parity test that pins each refusal's code and words in and out of the worker |
 | W7 | Spoofing | Plugin output read as an answer, or an answer for another request | protocol pipes on private descriptors, `/dev/null` on 0 and 1; the hello token; ranges checked on every chunk | stray-output, wrong-token and wrong-range tests |
@@ -220,8 +234,11 @@ reviewed against this table before it merges; a row whose test is missing is not
 
 ## Consequences
 
-- Installing a plugin no longer means trusting it with the person's rights. It means trusting what it returns within
-  the domains the bundle declares, and the account it states, which the engine recomputes where it can (ADR 0041).
+- Installing a plugin into its plugin directory no longer means trusting it with the person's rights. It means
+  trusting what it returns within the domains the bundle declares, and the account it states, which the engine
+  recomputes where it can (ADR 0041). Installing any distribution into the engine's own environment still means
+  trusting it, which is why a plugin found there is refused, and why a plugin is installed as a wheel: an sdist's build
+  runs code at install time, outside any sandbox.
 - A run with a plugin is a little slower to start: one interpreter more, about 0.1 s on the measured table, and the
   values cross a pipe as typed JSON.
 - A plugin that needs the network, a GPU, a write or a temporary file is refused in this version. That includes a
