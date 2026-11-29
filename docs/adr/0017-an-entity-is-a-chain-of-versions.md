@@ -1166,11 +1166,12 @@ close to -1 where the source's was close to 0.
     - **The budget.** The capacities read at most `W = E * min(c - 1, (until - timeBounds.start - 1 - z) // m)`
       lengths, `m` being the shortest length: `until - timeBounds.start` is the widest room the declared values allow,
       and a block never runs past the furthest reach of an entity still reading. So `W` is known before any start or
-      length is drawn. When it is above `max(2^24, 512 * N)`, the counts are not fitted: they are dealt by rank, as a
-      plan without `versionCounts` deals them, and `plan` and `init` say so in a note. The history's member of the
+      length is drawn. When it is above `min(max(2^24, 512 * N), 2^30)`, the counts are not fitted: they are dealt by
+      rank, as a plan without `versionCounts` deals them, and `plan` and `init` say so in a note. The history's member of the
       plan document says `versionCounts: "rank"`, so its generator digest differs from the fit's and from a plan
       without `versionCounts`; `plan.json` keeps `versionCounts: "fit"`, the rule the plan was made under. The fit's
-      work stays in proportion to the rows it lays out, and no plan is refused for it.
+      work stays in proportion to the rows it lays out, never above the ceiling of `2^30` lengths whatever `N` is, and
+      no plan is refused for it.
     - **Why 512.** A million entities whose ten-year rooms reach the largest count of 521 with lengths of one to
       fourteen days have `W = 520 * E`; they stay on the fit while `N` is above about `1.02 * E`, that is while they
       hold more than about 1.02 versions an entity on average. The capacities of 100,000 of them take 6 to 9 s. A
@@ -1181,6 +1182,9 @@ close to -1 where the source's was close to 0.
       budget the fit costs at most about 89 to 159 microseconds for each version row, against about 7.4 for a whole
       plan at a million entities: a smaller `k`, 32 or 64, would keep the fit near the plan's own cost and send more
       long-tailed shapes to rank. The `2^24` floor allows about 3 s (DATE) or 5 s (TIMESTAMP) whatever the rows.
+      The `2^30` ceiling caps a crafted shape's fit at `2^30 * 174 ns`, about 3.1 min, for a DATE chain and at
+      `2^30 * 310 ns`, about 5.5 min, for a TIMESTAMP one, of one core, whatever `N` is. The million entities above
+      (`W` about 5.2e8) stay below it, so the ceiling moves none of them.
     - **Not chosen: a refusal.** Refusing a history whose fit would read more than a fixed `2^28` lengths bounds the
       work too, but a fixed bound refuses plans that 0.13.1 makes in seconds, such as a million entities with a tail
       to 520 versions, and the rank coupling is always there to fall back to. `W` reads the whole window and the
