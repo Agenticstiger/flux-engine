@@ -1,3 +1,7 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
 """Which generator plugins are installed, which one a bundle means, and loading it.
 
 A third-party generator registers under an entry-point group, without touching
@@ -95,11 +99,12 @@ _NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
 _SEPARATORS = re.compile(r"[-_.]+")
 
 #: What an entry-point value may be: a dotted module path, then optionally ``:`` and a dotted
-#: attribute path. Read here and not through ``EntryPoint.module``, which asserts on a value that
+#: attribute path, then optionally ``[extras]``, as ``importlib.metadata`` reads it. Read here and not through ``EntryPoint.module``, which asserts on a value that
 #: does not match its own, looser pattern.
-_IDENTIFIER = r"[A-Za-z_][A-Za-z0-9_]*"
+_IDENTIFIER = r"[^\W\d]\w*"
 _ENTRY_VALUE = re.compile(
-    rf"(?P<module>{_IDENTIFIER}(?:\.{_IDENTIFIER})*)(?::{_IDENTIFIER}(?:\.{_IDENTIFIER})*)?"
+    rf"(?P<module>{_IDENTIFIER}(?:\.{_IDENTIFIER})*)"
+    rf"(?:\s*:\s*{_IDENTIFIER}(?:\.{_IDENTIFIER})*)?(?:\s*\[[^\]\x00]*\])?"
 )
 
 #: The name a requirement line starts with, as the code reads it: markers, extras and version
@@ -227,7 +232,7 @@ def _text(dist: Any, filename: str) -> Optional[str]:
 
 def _entry_module(point: Any) -> str:
     """The module an entry point names, or empty when its value is not ``module:attribute``."""
-    found = _ENTRY_VALUE.fullmatch(str(getattr(point, "value", "")))
+    found = _ENTRY_VALUE.fullmatch(str(getattr(point, "value", "")).strip())
     return found.group("module") if found else ""
 
 
@@ -625,7 +630,7 @@ def _directory_problem(
 def _importable_by_engine(name: str) -> bool:
     """Whether the engine's own import finders find *name*, which wins over the plugin directory.
 
-    A built-in, frozen or standard-library name, or one ``PathFinder`` finds on the engine's
+    A name built into the interpreter, a standard-library name, or one ``PathFinder`` finds on the engine's
     ``sys.path`` (the current directory for an empty entry, as ``python -m`` puts it first).
     Nothing is imported.
     """
@@ -782,6 +787,38 @@ def _plugin_refusal(
     return ""
 
 
+def _directory_listing(directory: Path) -> List[GeneratorInfo]:
+    """The generator entry points of the plugin directory, each with the reason :func:`resolve` refuses it."""
+    found: List[GeneratorInfo] = []
+    installed, listing = _scan(directory)
+    shared = _directory_problem(directory, installed, listing) or ""
+    for item in installed:
+        if item.entries_unreadable:
+            found.append(
+                GeneratorInfo(
+                    name=item.name or item.label,
+                    value="",
+                    distribution=item.name,
+                    version=item.version,
+                    refusal=shared or _refusal(item.label, directory, item.problem),
+                )
+            )
+        for point in item.entries:
+            refusal = shared
+            if not refusal:
+                refusal = _plugin_refusal(point, item, installed, directory)
+            found.append(
+                GeneratorInfo(
+                    name=point.name,
+                    value=point.value,
+                    distribution=item.name,
+                    version=item.version,
+                    refusal=refusal,
+                )
+            )
+    return found
+
+
 def available(generator_path: Optional[Path] = None) -> Tuple[GeneratorInfo, ...]:
     """Every generator entry point of the plugin directory, and of the environment, none imported.
 
@@ -792,32 +829,7 @@ def available(generator_path: Optional[Path] = None) -> Tuple[GeneratorInfo, ...
     directory = _directory_of(generator_path)
     found: List[GeneratorInfo] = []
     if directory is not None and directory.is_dir():
-        installed, listing = _scan(directory)
-        shared = _directory_problem(directory, installed, listing) or ""
-        for item in installed:
-            if item.entries_unreadable:
-                found.append(
-                    GeneratorInfo(
-                        name=item.name or item.label,
-                        value="",
-                        distribution=item.name,
-                        version=item.version,
-                        refusal=shared or _refusal(item.label, directory, item.problem),
-                    )
-                )
-            for point in item.entries:
-                refusal = shared
-                if not refusal:
-                    refusal = _plugin_refusal(point, item, installed, directory)
-                found.append(
-                    GeneratorInfo(
-                        name=point.name,
-                        value=point.value,
-                        distribution=item.name,
-                        version=item.version,
-                        refusal=refusal,
-                    )
-                )
+        found.extend(_directory_listing(directory))
     for point, dist in _environment_entry_points(directory):
         found.append(
             GeneratorInfo(
@@ -1077,7 +1089,7 @@ def _missing_module(resolved: ResolvedGenerator, error: ModuleNotFoundError) -> 
 class _PluginFinder(importlib.abc.MetaPathFinder):
     """Serves a top-level import of one plugin's names from its plugin directory, and nothing else.
 
-    It sits after the engine's own finders on ``sys.meta_path``, so a built-in, frozen or
+    It sits after the engine's own finders on ``sys.meta_path``, so a module built into the interpreter or
     ``sys.path`` module of the same name is imported instead. It answers only a top-level import
     (*path* is ``None``) of a name in *names*; a submodule is found through its package's
     ``__path__``, which lies in the directory. It has no ``find_distributions``, so the directory's

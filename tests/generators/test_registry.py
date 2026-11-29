@@ -784,7 +784,7 @@ def test_a_record_that_lists_a_path_with_a_nul_byte_is_refused(site: Path) -> No
 
 _BAD_ENTRY_LINES = [
     "learned = fxgenpkg:fac\x00tory",
-    "learned = fxgenpkg :factory",
+    "learned = fxgen pkg:factory",
     "learned = fxgenpkg.:factory",
     "learned = 1pkg:factory",
     "learned",
@@ -808,6 +808,21 @@ def test_an_entry_point_value_that_is_not_a_module_path_is_refused_and_does_not_
     infos = [info for info in registry.available(site) if info.refusal]
     assert infos and all("entry_points.txt" in info.refusal for info in infos)
     assert PACKAGE not in sys.modules
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "learned = fxgenpkg.plugin : factory",
+        "learned = fxgenpkg.plugin:factory [extra]",
+        "learned = fxgenpkg.plugin:factory",
+    ],
+)
+def test_an_entry_point_value_importlib_reads_is_read_alike(site: Path, line: str) -> None:
+    make_distribution(site)
+    _write_entry_points(site / "fxgen_plugin-1.0.dist-info", line)
+    assert _resolve(site).name == "learned"
+    assert [info.refusal for info in registry.available(site) if info.name == "learned"] == [""]
 
 
 @pytest.mark.parametrize("line", _BAD_ENTRY_LINES)
