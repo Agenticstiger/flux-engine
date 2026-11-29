@@ -23,7 +23,7 @@ import yaml
 
 from ._written import applied_and_verified
 from .test_history_date_pairs import TIERS, _init, _profile
-from .test_history_init import _bins, _ms
+from .test_history_init import NAMESPACE, _bins, _ms
 
 pytestmark = pytest.mark.integration
 
@@ -63,42 +63,39 @@ def _dated() -> Dict[str, Any]:
     return profile
 
 
-def _walk(node: Any, found: List[Dict[str, Any]]) -> None:
-    if isinstance(node, dict):
-        if "property" in node and ("column" in node or "columns" in node):
-            found.append(node)
-        for value in node.values():
-            _walk(value, found)
-    elif isinstance(node, list):
-        for value in node:
-            _walk(value, found)
+@pytest.fixture(scope="module")
+def written(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The folder ``init`` wrote the gym's bundle into from the dated profile, once for this file."""
+    folder = tmp_path_factory.mktemp("dated")
+    result = _init(folder, _dated(), CONTRACT)
+    assert result.exit_code == 0, result.stderr
+    return folder
 
 
-def _on(tmp_path: Path, column: str, kind: str = "marginalHistogram") -> List[Dict[str, Any]]:
-    """Every property of *kind* on *column* that the written bundle declares."""
-    found: List[Dict[str, Any]] = []
-    for path in sorted((tmp_path / "bundle").glob("*.yml")):
-        _walk(yaml.safe_load(path.read_text(encoding="utf-8")), found)
-    return [item for item in found if item.get("property") == kind and item.get("column") == column]
+def _on(folder: Path, column: str, kind: str = "marginalHistogram") -> List[Dict[str, Any]]:
+    """Every property of *kind* on *column* that the bundle declares for the versions."""
+    text = (folder / "bundle" / "simulation.flux.yml").read_text(encoding="utf-8")
+    emit = yaml.safe_load(text)["extensions"][NAMESPACE]["emits"]["tier_version"]
+    return [
+        item
+        for item in emit["fidelity"]["properties"]
+        if item.get("property") == kind and item.get("column") == column
+    ]
 
 
 def test_init_writes_the_histogram_of_each_date_the_history_lays_out_and_the_run_verifies(
-    tmp_path: Path,
+    written: Path,
 ) -> None:
-    result = _init(tmp_path, _dated(), CONTRACT)
-    assert result.exit_code == 0, result.stderr
     for name in LAID_OUT:
-        (written,) = _on(tmp_path, name)
-        assert written["bins"][0] == "2018-01-01"
-    applied_and_verified(tmp_path, "tiers.profile.json", scored=True)
+        (declared,) = _on(written, name)
+        assert declared["bins"][0] == "2018-01-01"
+    applied_and_verified(written, "tiers.profile.json", scored=True)
 
 
 def test_a_date_the_history_carries_keeps_its_histogram_and_so_do_the_tracked_levels(
-    tmp_path: Path,
+    written: Path,
 ) -> None:
-    result = _init(tmp_path, _dated(), CONTRACT)
-    assert result.exit_code == 0, result.stderr
-    (kept,) = _on(tmp_path, "renewed_on")
+    (kept,) = _on(written, "renewed_on")
     assert kept["bins"][0] == "2018-01-01"
     for name in ("tier", "channel"):
-        assert _on(tmp_path, name, "levelHistogram")
+        assert len(_on(written, name, "levelHistogram")) == 1

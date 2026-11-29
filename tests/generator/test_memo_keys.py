@@ -18,14 +18,14 @@ What it reads, in every module under ``flux_engine/``:
   (``digest_of_document`` and the others) must do so wherever it is a key: in a tuple, a subscript,
   a dict key, the argument of ``get`` / ``pop`` / ``setdefault`` or of a cached function, a tuple a
   ``*key*`` function returns, or held in a variable that is, or in a variable that one is assigned
-  to, or its text is; ``str``, ``repr``, ``tuple``, ``frozenset``, ``hash`` and ``bytes`` of a
-  key are a key still;
+  to, or its text is; ``str``, ``repr``, ``tuple``, ``frozenset``, ``hash``, ``bytes`` and an
+  f-string of a key are a key still;
 * so must a call of a function whose result holds one of them, whatever the function is called and
   through as many such calls as it takes; a tuple that holds that result is followed to where it
   is used, since such a tuple is often a record (the evidence of a verdict);
 * the first argument of ``run_set_key`` must be the plan whose digest sits in the same tuple (the
-  receiver of the ``.digest()``, or what the function that returns one is called on), unless
-  :data:`PAIRED_DIFFERENTLY` says why not;
+  receiver of a ``.digest()``, or in a tuple that holds none, what a function that returns one is
+  called on), unless :data:`PAIRED_DIFFERENTLY` says why not;
 * a function under ``lru_cache`` / ``cache`` may take no plan (a parameter named as the engine
   names one, :data:`_PLAN_NAMES` or ``*_plan``, or annotated with a plan's type,
   :data:`_PLAN_TYPES`), unless :data:`LRU_PLAN_PARAMETERS` says why not.
@@ -54,10 +54,12 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import sys
+import typing
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, FrozenSet, Iterator, List, Mapping, Optional, Set, Tuple
+from typing import Any, Dict, FrozenSet, Iterator, List, Mapping, Optional, Set, Tuple, Union
 
 import pytest
 
@@ -210,6 +212,9 @@ def _made_over(call: ast.Call) -> Optional[str]:
     return ast.dump(call.args[0]) if call.args else None
 
 
+Def = Union[ast.FunctionDef, ast.AsyncFunctionDef]
+
+
 class _Module:
     """One module's tree, read once: each node's parent and the function each node sits in."""
 
@@ -220,6 +225,13 @@ class _Module:
         self.owners: Dict[ast.AST, str] = {self.tree: ""}
         self.calls: List[ast.Call] = []
         self.loads: List[ast.Name] = []
+        self._index()
+        self.run_sets = [call for call in self.calls if _name(call.func) == "run_set_key"]
+        self.keyed = self._keyed_tuples()
+        self.cached, self.cached_names = self._caches()
+
+    def _index(self) -> None:
+        """Each node's parent and function, and the module's calls and read names in source order."""
         stack: List[ast.AST] = [self.tree]
         while stack:
             node = stack.pop()
@@ -238,30 +250,42 @@ class _Module:
                 self.loads.append(node)
         self.calls.sort(key=lambda node: (node.lineno, node.col_offset))
         self.loads.sort(key=lambda node: (node.lineno, node.col_offset))
-        self.run_sets = [call for call in self.calls if _name(call.func) == "run_set_key"]
-        # The tuples that call run_set_key: every tuple around such a call.
-        self.keyed: Set[ast.AST] = set()
+
+    def _keyed_tuples(self) -> Set[ast.AST]:
+        """The tuples that call ``run_set_key``: every tuple around such a call."""
+        keyed: Set[ast.AST] = set()
         for call in self.run_sets:
             up = self.parents.get(call)
             while up is not None:
                 if isinstance(up, ast.Tuple):
-                    self.keyed.add(up)
+                    keyed.add(up)
                 up = self.parents.get(up)
-        defined = {
-            node.name: node
+        return keyed
+
+    def _caches(self) -> Tuple[List[Def], Set[str]]:
+        """The functions under a cache, and the names a call of one is made by.
+
+        A cache is a decorator, or a call that wraps a function by name, such as
+        ``cache(self._build)`` or ``lru_cache(maxsize=4)(build)``, called by what it is assigned to.
+        Every function of the wrapped name counts, since the name alone does not say which.
+        """
+        defined: List[Def] = [
+            node
             for node in ast.walk(self.tree)
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        }
-        self.cached = [node for node in defined.values() if _cached(node)]
-        # The names a cached function is called by: its own, or what ``cache(...)`` is assigned to.
-        self.cached_names = {node.name for node in self.cached}
+        ]
+        cached = [node for node in defined if _cached(node)]
+        names = {node.name for node in cached}
         for call in self.calls:
-            # ``cache(self._build)`` wraps a function by name, as a decorator would.
-            if _name(call.func) in _CACHES and call.args and _name(call.args[0]) in defined:
-                self.cached.append(defined[_name(call.args[0])])
-                up = self.parents.get(call)
-                if isinstance(up, ast.Assign):
-                    self.cached_names.update(_name(target) for target in up.targets)
+            wrapper = call.func.func if isinstance(call.func, ast.Call) else call.func
+            if _name(wrapper) not in _CACHES or not call.args:
+                continue
+            wrapped = [node for node in defined if node.name == _name(call.args[0])]
+            cached += [node for node in wrapped if node not in cached]
+            up = self.parents.get(call)
+            if wrapped and isinstance(up, ast.Assign):
+                names.update(_name(target) for target in up.targets)
+        return cached, names
 
     def where(self, node: ast.AST) -> str:
         return f"{self.path}:{getattr(node, 'lineno', 0)} in {self.owners[node] or '<module>'}()"
@@ -290,15 +314,7 @@ class _Module:
                     return any(word in self.owners[up] for word in _KEY_BUILDERS)
                 if tuples:
                     return True
-            elif isinstance(up, ast.Subscript) and child is up.slice:
-                return True
-            elif isinstance(up, ast.Dict) and child in up.keys:
-                return True
-            elif isinstance(up, ast.DictComp) and child is up.key:
-                return True
-            elif isinstance(up, ast.Compare) and any(
-                isinstance(op, (ast.In, ast.NotIn)) for op in up.ops
-            ):
+            elif _keys(up, child):
                 return True
             elif isinstance(up, ast.Call) and not (
                 _name(up.func) in _CONVERSIONS and child in up.args
@@ -312,12 +328,25 @@ class _Module:
             child, up = up, self.parents.get(up)
         return False
 
+    def _carries(self, up: Optional[ast.AST], child: ast.AST) -> bool:
+        """Whether *up* passes *child*'s value on: a container, a sum, a conversion or its text."""
+        return (
+            isinstance(up, (*_CARRIERS, ast.BinOp, ast.JoinedStr, ast.FormattedValue))
+            or (isinstance(up, ast.Call) and _name(up.func) in _CONVERSIONS and child in up.args)
+            or (isinstance(up, ast.Attribute) and up.attr in _TEXTS)
+        )
+
+    def _passed_on(self, node: ast.AST) -> Tuple[Optional[ast.AST], bool]:
+        """Where *node*'s value goes once nothing passes it on, and whether a container held it."""
+        child, up, contained = node, self.parents.get(node), False
+        while self._carries(up, child):
+            contained = contained or isinstance(up, _CARRIERS)
+            child, up = up, self.parents.get(up)
+        return up, contained
+
     def returned(self, node: ast.AST) -> bool:
         """Whether *node*'s value is what its function returns, or a part of it."""
-        up = self.parents.get(node)
-        while isinstance(up, _CARRIERS):
-            up = self.parents.get(up)
-        return isinstance(up, ast.Return)
+        return isinstance(self._passed_on(node)[0], ast.Return)
 
     def assigned_to(self, node: ast.AST) -> List[str]:
         """The names *node*'s expression is assigned to, when the statement is a plain assignment."""
@@ -331,15 +360,8 @@ class _Module:
 
         And whether it went into a tuple, list or dict on its way.
         """
-        up, held_in = self.parents.get(node), False
-        while (
-            isinstance(up, (*_CARRIERS, ast.BinOp))
-            or (isinstance(up, ast.Call) and _name(up.func) in _CONVERSIONS)
-            or (isinstance(up, ast.Attribute) and up.attr in _TEXTS)
-        ):
-            held_in = held_in or isinstance(up, _CARRIERS)
-            up = self.parents.get(up)
-        return _targets(up), held_in
+        up, contained = self._passed_on(node)
+        return _targets(up), contained
 
     def sources(self, producers: FrozenSet[str]) -> Iterator[Tuple[ast.AST, str, Optional[str]]]:
         """Each use of a digest: its outermost node, its kind and the plan it is made over, if known."""
@@ -355,6 +377,17 @@ class _Module:
                 yield top, "helper", None
             elif called in producers:
                 yield top, "returned", _made_over(call)
+
+
+def _keys(up: ast.AST, child: ast.AST) -> bool:
+    """Whether *child* is the key *up* takes: a subscript, a dict's key, or what ``in`` tests."""
+    if isinstance(up, ast.Subscript):
+        return child is up.slice
+    if isinstance(up, ast.Dict):
+        return child in up.keys
+    if isinstance(up, ast.DictComp):
+        return child is up.key
+    return isinstance(up, ast.Compare) and any(isinstance(op, (ast.In, ast.NotIn)) for op in up.ops)
 
 
 @lru_cache(maxsize=None)
@@ -391,8 +424,8 @@ def _spread(module: _Module, held: Held) -> None:
         for node in module.loads:
             names = held.get(module.owners[node], {})
             if node.id in names and module.key_of(node) is None:
-                carried, held_in = module.carried_to(node)
-                tuples = names[node.id] and not held_in
+                carried, contained = module.carried_to(node)
+                tuples = names[node.id] and not contained
                 grown = _hold(held, module.owners[node], carried, tuples) or grown
 
 
@@ -416,7 +449,7 @@ def _returning(module: _Module, producers: FrozenSet[str]) -> FrozenSet[str]:
     return frozenset(found - {"", "digest"} - HELPERS)
 
 
-def _plan_parameters(function: ast.FunctionDef | ast.AsyncFunctionDef) -> List[str]:
+def _plan_parameters(function: Def) -> List[str]:
     names = []
     for argument in (
         *function.args.posonlyargs,
@@ -436,74 +469,112 @@ def _plan_parameters(function: ast.FunctionDef | ast.AsyncFunctionDef) -> List[s
 _SAID = {"object": "a digest() with no .value", "helper": "a digest helper's result"}
 
 
-@lru_cache(maxsize=None)
-def _checked(
-    module: _Module, cached: FrozenSet[str], producers: FrozenSet[str]
-) -> Tuple[Tuple[Use, ...], Tuple[str, ...]]:
-    """The uses of a digest *module* holds, and its problems."""
-    path = module.path
-    uses: List[Use] = []
-    problems: List[str] = []
-    receivers: Dict[ast.AST, Set[str]] = {}
-    held: Held = {}
+@dataclass
+class _Read:
+    """What one module's uses of a digest give: the uses, their problems and what is held."""
+
+    uses: List[Use] = field(default_factory=list)
+    problems: List[str] = field(default_factory=list)
+    #: The plans a key's ``.digest()`` calls are made over, and those of the calls that return one.
+    digested: Dict[ast.AST, Set[str]] = field(default_factory=dict)
+    returned: Dict[ast.AST, Set[str]] = field(default_factory=dict)
+    held: Held = field(default_factory=dict)
+
+
+def _read_uses(module: _Module, cached: FrozenSet[str], producers: FrozenSet[str]) -> _Read:
+    """Each use of a digest in *module*: where one is a key with no ``run_set_key``, a problem."""
+    read = _Read()
     for top, kind, made in module.sources(producers):
         function = module.owners[top]
         key = module.key_of(top)
-        uses.append(Use(path, function, kind, key is not None))
+        read.uses.append(Use(module.path, function, kind, key is not None))
         if key is not None and made is not None:
-            receivers.setdefault(key, set()).add(made)
-        if (path, function) in RECORDS:
+            plans = read.returned if kind == "returned" else read.digested
+            plans.setdefault(key, set()).add(made)
+        # A use beside run_set_key is paired, and a record is no key.
+        if key is not None or (module.path, function) in RECORDS:
             continue
         # A digest itself is a key in any tuple; a function's result where the tuple is used.
         tuples = kind != "returned"
-        if kind == "value" and key is None:
-            problems.append(
+        if kind == "value":
+            read.problems.append(
                 f"{module.where(top)}: a digest().value outside a key that holds run_set_key(...); "
                 "add it, or list the use in RECORDS with a reason"
             )
-        elif kind != "value" and key is None and module.in_key(top, cached, tuples):
+        elif module.in_key(top, cached, tuples):
             if kind == "returned":
                 call = top.value if isinstance(top, ast.Attribute) else top
                 assert isinstance(call, ast.Call)
                 said = f"{_name(call.func)}()'s result, which holds a digest,"
             else:
                 said = _SAID[kind]
-            problems.append(f"{module.where(top)}: a memo key holds {said} and no run_set_key(...)")
-        elif kind != "value":
-            _hold(held, function, module.assigned_to(top), tuples)
-    _spread(module, held)
-    for node in module.loads:
-        names = held.get(module.owners[node], {})
-        if (
-            node.id in names
-            and module.in_key(node, cached, names[node.id])
-            and module.key_of(node) is None
-        ):
-            problems.append(
-                f"{module.where(node)}: "
-                f"{node.id!r} holds a digest and is a memo key with no run_set_key(...)"
+            read.problems.append(
+                f"{module.where(top)}: a memo key holds {said} and no run_set_key(...)"
             )
+        else:
+            _hold(read.held, function, module.assigned_to(top), tuples)
+    return read
+
+
+def _held_keys(module: _Module, cached: FrozenSet[str], held: Held) -> List[str]:
+    """Each name that holds a digest and is a key with no ``run_set_key``."""
+    return [
+        f"{module.where(node)}: "
+        f"{node.id!r} holds a digest and is a memo key with no run_set_key(...)"
+        for node in module.loads
+        if node.id in (names := held.get(module.owners[node], {}))
+        and module.in_key(node, cached, names[node.id])
+        and module.key_of(node) is None
+    ]
+
+
+def _unpaired(module: _Module, read: _Read) -> List[str]:
+    """Each ``run_set_key`` not made over the plan whose digest sits in its key.
+
+    The key's ``.digest()`` calls name that plan; a key that holds none names it by the calls in
+    it that return a digest, each made over its receiver or its first argument.
+    """
+    problems = []
     for call in module.run_sets:
-        site = (path, module.owners[call])
         key = module.key_of(call)
-        if site in PAIRED_DIFFERENTLY or not call.args:
+        if (module.path, module.owners[call]) in PAIRED_DIFFERENTLY or not call.args:
             continue
-        if key is None or ast.dump(call.args[0]) not in receivers.get(key, set()):
+        plans = None if key is None else read.digested.get(key) or read.returned.get(key, set())
+        if plans is None or ast.dump(call.args[0]) not in plans:
             problems.append(
                 f"{module.where(call)}: "
                 f"run_set_key({ast.unparse(call.args[0])}) is not made over the plan whose digest "
                 "sits in the same key; pair them, or list the key in PAIRED_DIFFERENTLY"
             )
-    # A cache over a plan is keyed by the plan's fields, not by its digest: see LRU_PLAN_PARAMETERS.
-    for function in module.cached:
-        names = _plan_parameters(function)
-        if names and (path, function.name) not in LRU_PLAN_PARAMETERS:
-            problems.append(
-                f"{path}:{function.lineno} {function.name}() is cached and takes a plan "
-                f"({', '.join(names)}); key it by the plan's digest and run_set_key(...), or list "
-                "it in LRU_PLAN_PARAMETERS with a reason"
-            )
-    return tuple(uses), tuple(problems)
+    return problems
+
+
+def _cached_plans(module: _Module) -> List[str]:
+    """Each cache over a plan: it is keyed by the plan's fields, not by its digest."""
+    return [
+        f"{module.path}:{function.lineno} {function.name}() is cached and takes a plan "
+        f"({', '.join(names)}); key it by the plan's digest and run_set_key(...), or list "
+        "it in LRU_PLAN_PARAMETERS with a reason"
+        for function in module.cached
+        if (names := _plan_parameters(function))
+        and (module.path, function.name) not in LRU_PLAN_PARAMETERS
+    ]
+
+
+@lru_cache(maxsize=None)
+def _checked(
+    module: _Module, cached: FrozenSet[str], producers: FrozenSet[str]
+) -> Tuple[Tuple[Use, ...], Tuple[str, ...]]:
+    """The uses of a digest *module* holds, and its problems."""
+    read = _read_uses(module, cached, producers)
+    _spread(module, read.held)
+    problems = [
+        *read.problems,
+        *_held_keys(module, cached, read.held),
+        *_unpaired(module, read),
+        *_cached_plans(module),
+    ]
+    return tuple(read.uses), tuple(problems)
 
 
 def scan(sources: Mapping[str, str]) -> Scan:
@@ -528,24 +599,40 @@ SOURCES = {
     path.relative_to(ENGINE).as_posix(): path.read_text("utf-8")
     for path in sorted(ENGINE.rglob("*.py"))
 }
-REAL = scan(SOURCES)
+
+
+@lru_cache(maxsize=1)
+def _real() -> Scan:
+    """The scan of the engine as it is, made when a test first asks for it.
+
+    Not at import: every worker of a parallel run imports every test module.
+    """
+    return scan(SOURCES)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _parsed_once() -> Iterator[None]:
+    """Let go of the parsed modules when this file's tests end: they hold about 0.3 GB."""
+    yield
+    for cached in (_real, _checked, _returning, _module):
+        cached.cache_clear()
 
 
 def test_every_digest_keyed_memo_holds_what_the_run_sets() -> None:
-    assert not REAL.problems, "\n".join(REAL.problems)
+    assert not _real().problems, "\n".join(_real().problems)
 
 
 def test_the_memo_sites_are_the_ones_the_scan_finds() -> None:
-    assert REAL.keyed_sites() == MEMO_SITES
+    assert _real().keyed_sites() == MEMO_SITES
 
 
 def test_the_records_are_still_uses_of_a_digest() -> None:
-    uses = {(use.path, use.function) for use in REAL.uses}
+    uses = {(use.path, use.function) for use in _real().uses}
     assert set(RECORDS) <= uses
 
 
 def test_the_allowlists_name_something_that_is_there() -> None:
-    assert not set(PAIRED_DIFFERENTLY) - REAL.keyed_sites()
+    assert not set(PAIRED_DIFFERENTLY) - _real().keyed_sites()
     for path, name in LRU_PLAN_PARAMETERS:
         assert f"def {name}(" in SOURCES[path]
 
@@ -566,27 +653,72 @@ def _run_set_fields(source: str) -> List[str]:
     return fields
 
 
+def _held_types(root: type) -> List[type]:
+    """*root* and every dataclass its fields can hold, through ``Optional``, ``Tuple`` and the like."""
+    found: List[type] = []
+    pending = [root]
+    while pending:
+        kind = pending.pop()
+        if kind in found:
+            continue
+        found.append(kind)
+        for hint in typing.get_type_hints(kind).values():
+            pending += [
+                arg
+                for arg in _hinted(hint)
+                if isinstance(arg, type) and dataclasses.is_dataclass(arg)
+            ]
+    return found
+
+
+def _hinted(hint: Any) -> Iterator[Any]:
+    yield hint
+    for arg in typing.get_args(hint):
+        yield from _hinted(arg)
+
+
 def test_a_cache_over_an_entry_holds_each_field_the_run_sets() -> None:
     """What makes :data:`LRU_PLAN_PARAMETERS`' reason hold, and every memo keyed by an entry with it.
 
-    The entry is a dataclass whose fields cannot be set once it is made, that compares every field
-    and writes no equality of its own, and each field ``run_set_key`` holds is one of the entry's or
-    a projection's own. A field the run comes to set fails here until :data:`RUN_SET_FIELDS` says
-    where a memo keyed by an entry finds it.
+    The entry, and every dataclass its fields hold (what an ``end`` share is a share of is a field
+    of its ``end``), is a dataclass whose fields cannot be set once it is made, that compares every
+    field and writes no equality of its own. Each field ``run_set_key`` holds is one of the entry's
+    or a projection's own. A field the run comes to set fails here until :data:`RUN_SET_FIELDS`
+    says where a memo keyed by an entry finds it.
     """
     assert _run_set_fields(SOURCES["generator/relations.py"]) == list(RUN_SET_FIELDS)
-    # The dataclass writes a __setattr__ that refuses a change, and an __eq__ over every field.
-    assert HistoryEntry.__dataclass_params__.eq and "__setattr__" in vars(HistoryEntry)
-    fields = dataclasses.fields(HistoryEntry)
-    assert all(item.compare for item in fields)
-    assert {held for held in RUN_SET_FIELDS.values() if held} <= {item.name for item in fields}
-    (declared,) = [
-        node
-        for node in _module("seam/history.py", SOURCES["seam/history.py"]).tree.body
-        if isinstance(node, ast.ClassDef) and node.name == "HistoryEntry"
-    ]
-    written = {node.name for node in declared.body if isinstance(node, ast.FunctionDef)}
-    assert not written & {"__eq__", "__hash__"}
+    fields = {item.name for item in dataclasses.fields(HistoryEntry)}
+    assert {held for held in RUN_SET_FIELDS.values() if held} <= fields
+    held = _held_types(HistoryEntry)
+    assert {"HistoryEntry", "HistoryEnd", "Histogram"} <= {kind.__name__ for kind in held}
+    for kind in held:
+        # The dataclass writes a __setattr__ that refuses a change, and an __eq__ over every field.
+        assert kind.__dataclass_params__.eq and "__setattr__" in vars(kind), kind
+        assert all(item.compare for item in dataclasses.fields(kind)), kind
+        path = Path(sys.modules[kind.__module__].__file__ or "").resolve().relative_to(ENGINE)
+        (declared,) = [
+            node
+            for node in ast.walk(_module(path.as_posix(), SOURCES[path.as_posix()]).tree)
+            if isinstance(node, ast.ClassDef) and node.name == kind.__name__
+        ]
+        written = {node.name for node in declared.body if isinstance(node, ast.FunctionDef)}
+        assert not written & {"__eq__", "__hash__"}, kind
+
+
+@dataclass(frozen=True)
+class _Share:
+    of: str = field(default="", compare=False)
+
+
+@dataclass(frozen=True)
+class _Ending:
+    share: Optional[_Share] = None
+    shares: Tuple[_Share, ...] = ()
+
+
+def test_the_types_an_entry_holds_are_read_through_optional_and_tuple() -> None:
+    assert _held_types(_Ending) == [_Ending, _Share]
+    assert not all(item.compare for item in dataclasses.fields(_Share))
 
 
 # -- each rule catches a mutant of the real source ----------------------------------------------
@@ -643,7 +775,14 @@ def test_a_digest_object_held_in_a_variable_is_caught() -> None:
 
 
 def test_a_digest_object_passed_from_variable_to_variable_is_caught() -> None:
-    for step in ("fingerprint", "fingerprint.value", "fingerprint.hex"):
+    for step in (
+        "fingerprint",
+        "fingerprint.value",
+        "fingerprint.hex",
+        "'k' + fingerprint.value",
+        "str(fingerprint)",
+        "f'{fingerprint}'",
+    ):
         found = _mutant(
             VIEW,
             VIEW_KEY,
@@ -654,11 +793,17 @@ def test_a_digest_object_passed_from_variable_to_variable_is_caught() -> None:
         _caught(found, VIEW, "'again' holds a digest")
 
 
-def test_a_digest_as_the_key_of_a_dict_comprehension_is_caught() -> None:
-    source = "def layout(plan, rows):\n    return {plan.digest(): row for row in rows}\n"
-    _caught(
-        scan({**SOURCES, "stages/made.py": source}), "stages/made.py", "digest() with no .value"
-    )
+def test_a_digest_as_a_dict_key_or_in_a_membership_test_is_caught() -> None:
+    for key in (
+        "{plan.digest(): row for row in rows}",
+        "{plan.digest(): rows}",
+        "plan.digest() in _KEPT",
+        *(f"_KEPT[{name}(plan.digest())]" for name in ("str", "repr", "tuple", "frozenset")),
+        *(f"_KEPT[{name}(plan.digest())]" for name in ("hash", "bytes")),
+    ):
+        source = f"_KEPT = {{}}\n\n\ndef layout(plan, rows):\n    return {key}\n"
+        found = scan({**SOURCES, "stages/made.py": source})
+        _caught(found, "stages/made.py", "digest() with no .value")
 
 
 def test_a_key_by_a_digest_helper_is_caught() -> None:
@@ -675,6 +820,15 @@ def test_a_run_set_key_over_another_plan_than_the_digest_is_caught() -> None:
         VIEW,
         "history.digest().value, run_set_key(history))",
         "history.digest().value, run_set_key(chain))",
+    )
+    _caught(found, VIEW, "run_set_key(chain) is not made over the plan")
+
+
+def test_a_run_set_key_over_another_plan_beside_a_call_that_returns_a_digest_is_caught() -> None:
+    found = _mutant(
+        VIEW,
+        "history.digest().value, run_set_key(history))",
+        "history.digest().value, run_set_key(chain), chain.as_document())",
     )
     _caught(found, VIEW, "run_set_key(chain) is not made over the plan")
 
@@ -703,7 +857,9 @@ MADE = (
     "def fingerprint(plan):\n    return (plan.digest(), 3)\n\n\n"
     "def stamp(plan):\n    found = digest_of_document(plan.as_document(), subject='plan')\n"
     "    kept = found\n    return kept\n\n\n"
-    "def passed_on(plan):\n    return [stamp(plan)]\n"
+    "def passed_on(plan):\n    return [stamp(plan)]\n\n\n"
+    "def as_text(plan):\n    return str(plan.digest())\n\n\n"
+    "def as_format(plan):\n    held = plan.digest()\n    return f'{held}'\n"
 )
 
 
@@ -718,6 +874,8 @@ def test_a_digest_a_function_returns_is_caught_where_it_is_a_key_whatever_its_na
         "_KEPT.setdefault(fingerprint(plan), 1)",
         "_KEPT[(passed_on(plan), 2)]",
         "_KEPT[str(stamp(plan))]",
+        "_KEPT[as_text(plan)]",
+        "_KEPT[as_format(plan)]",
     ):
         _caught(_kept(f"    return {key}\n"), "generator/kept.py", "which holds a digest, and no")
     held = "    found = (fingerprint(plan), 2)\n    again = found\n    return _KEPT.get(again)\n"
@@ -750,16 +908,19 @@ def test_a_cache_over_a_plan_is_caught() -> None:
     for source in (
         "@lru_cache(maxsize=4)\ndef built(plan, root):\n    return 1\n",
         "@functools.cache\ndef built(held: 'GeneratorPlan'):\n    return 1\n",
-        "@lru_cache\ndef built(pick: HistoryPick):\n    return 1\n",
+        "@lru_cache\ndef built(made: HistoryPick):\n    return 1\n",
         "@lru_cache\ndef built(made: 'Optional[HistoryPlan]'):\n    return 1\n",
         "@lru_cache\ndef built(made: HistoryEntry, kind: LogicalKind):\n    return 1\n",
         "@lru_cache\ndef built(made: ProjectionPlan):\n    return 1\n",
         "def built(plan):\n    return 1\n\n\nmade = functools.cache(built)\n",
+        "def built(plan):\n    return 1\n\n\nmade = lru_cache(maxsize=4)(built)\n",
+        "@lru_cache\ndef built(plan):\n    return 1\n\n\nclass Reader:\n    def built(self, rows):\n        return 1\n",
         "@lru_cache\nasync def built(made: HistoryEntry):\n    return 1\n",
         *(
             f"@lru_cache\ndef built({name}, rows: int):\n    return 1\n"
-            for name in sorted(_PLAN_NAMES)
+            for name in ("plan", "history", "parent", "projection", "pick", "entry", "chain")
         ),
+        "@lru_cache\ndef built(child_plan, rows: int):\n    return 1\n",
     ):
         _caught(scan({**SOURCES, "stages/cached.py": source}), "stages/cached.py", "takes a plan")
 
@@ -783,11 +944,17 @@ def test_what_is_no_memo_key_is_not_caught() -> None:
         "def stated(plan):\n    return {'plan': fingerprint(plan), 'rows': built(3, ())}\n\n\n"
         "def counted(data):\n    return built(len(hashed(data)), (same(data, data),))\n\n\n"
         "def scored(plan):\n    evidence = (fingerprint(plan),)\n    held = evidence\n"
-        "    return Verdict(evidence=held, basis=(fingerprint(plan), 2))\n"
+        "    return Verdict(evidence=held, basis=(fingerprint(plan), 2))\n\n\n"
+        "def hashed_lookup(data):\n    return _KEPT[sha256(data).digest()]\n\n\n"
+        "def paired(plan):\n    return (plan.digest(), run_set_key(plan))\n\n\n"
+        "def kept_paired(plan):\n    return _KEPT[(paired(plan), 2)]\n\n\n"
+        "def kept_beside(plan):\n    held = (plan.digest(), run_set_key(plan), plan.as_document())\n"
+        "    return _KEPT.get(held)\n"
     )
-    assert scan({**SOURCES, "stages/records.py": source}).problems == REAL.problems
+    assert scan({**SOURCES, "stages/records.py": source}).problems == _real().problems
 
 
 def test_a_key_builder_that_returns_a_digest_tuple_is_caught() -> None:
-    source = "def held_key(plan):\n    return (plan.digest(), 3)\n"
-    _caught(scan({**SOURCES, "stages/keys.py": source}), "stages/keys.py", "no .value")
+    for name in ("layout_key", "made_identity", "held_layout"):
+        source = f"def {name}(plan):\n    return (plan.digest(), 3)\n"
+        _caught(scan({**SOURCES, "stages/keys.py": source}), "stages/keys.py", "no .value")
