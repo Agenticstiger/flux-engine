@@ -27,10 +27,12 @@ is still carried, because a plan records it.
 
 from __future__ import annotations
 
+import contextvars
 import copy
+import functools
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, TypeVar, cast
 
 from flux_engine.core.errors import FluxError
 from flux_engine.generators import registry, sandbox
@@ -40,7 +42,37 @@ from flux_engine.generators.request import Request
 from flux_engine.seam.coverage import printable
 from flux_engine.seam.generators import GeneratorDeclaration
 
+#: The workers :func:`load_declared` started inside the innermost :func:`closes_workers` call.
+_STARTED: contextvars.ContextVar[Optional[List[Any]]] = contextvars.ContextVar(
+    "flux_generator_workers", default=None
+)
+
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+def closes_workers(function: _F) -> _F:
+    """Run *function* so that every plugin worker loaded inside it ends when it returns or raises.
+
+    A run asks its plugins for rows only while it runs; what it returns names them, it does not call
+    them. So the workers, their pipes and their threads end with the call, whatever ends it.
+    """
+
+    @functools.wraps(function)
+    def closing(*args: Any, **kwargs: Any) -> Any:
+        started: List[Any] = []
+        token = _STARTED.set(started)
+        try:
+            return function(*args, **kwargs)
+        finally:
+            _STARTED.reset(token)
+            for worker in started:
+                worker.close()
+
+    return cast(_F, closing)
+
+
 __all__ = [
+    "closes_workers",
     "LoadedGenerator",
     "check_statement",
     "declared_statement",
@@ -149,6 +181,9 @@ def load_declared(
                 mechanism=mechanism,
                 limits=limits,
             )
+            started = _STARTED.get()
+            if started is not None:
+                started.append(worker)
             loaded[item.expose_id] = LoadedGenerator(
                 declaration=item,
                 resolved=found,

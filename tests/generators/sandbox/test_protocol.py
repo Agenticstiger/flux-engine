@@ -49,6 +49,9 @@ class _Scripted:
     def error_tail(self) -> str:
         return ""
 
+    def idle(self) -> None:
+        pass
+
     def stop(self) -> None:
         pass
 
@@ -209,6 +212,9 @@ class _Handshake:
 
     def error_tail(self) -> str:
         return ""
+
+    def idle(self) -> None:
+        pass
 
     def stop(self) -> None:
         pass

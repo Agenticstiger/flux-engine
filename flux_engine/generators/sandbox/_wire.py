@@ -37,6 +37,7 @@ __all__ = [
     "CHUNK_ROWS",
     "MAX_DEPTH",
     "Counted",
+    "TooDeep",
     "WireError",
     "decode_columns_value",
     "decode_request",
@@ -64,7 +65,7 @@ class WireError(ValueError):
     """Something on the pipe that is not a value, a request or a reply of this protocol."""
 
 
-class _TooDeep(Exception):
+class TooDeep(Exception):
     pass
 
 
@@ -89,12 +90,18 @@ def _offset_of(value: datetime) -> Any:
     return (offset.days * 86_400 + offset.seconds) * 1_000_000 + offset.microseconds
 
 
-def encode_value(value: Any, depth: int = 0) -> Any:
-    """*value* as typed JSON (see the module docstring)."""
+def encode_value(value: Any, depth: int = 0, *, exact: bool = False) -> Any:
+    """*value* as typed JSON (see the module docstring).
+
+    With *exact*, a subclass of ``str`` or ``int`` crosses as its class name, so a check of the exact
+    type (a plugin's statement) refuses it as it does in the engine's own process.
+    """
     if depth > MAX_DEPTH:
-        raise _TooDeep()
+        raise TooDeep()
     if value is None or type(value) is bool:
         return value
+    if exact and isinstance(value, (str, int)) and type(value) not in (str, int):
+        return ["o", _name_of(value)]
     if isinstance(value, str):
         return _text(value)
     if isinstance(value, int) and not isinstance(value, bool):
@@ -127,14 +134,17 @@ def encode_value(value: Any, depth: int = 0) -> Any:
     if isinstance(value, (bytes, bytearray)):
         return ["B", base64.b64encode(bytes(value)).decode("ascii")]
     if isinstance(value, list):
-        return ["l", [encode_value(item, depth + 1) for item in value]]
+        return ["l", [encode_value(item, depth + 1, exact=exact) for item in value]]
     if isinstance(value, tuple):
-        return ["t", [encode_value(item, depth + 1) for item in value]]
+        return ["t", [encode_value(item, depth + 1, exact=exact) for item in value]]
     if isinstance(value, Mapping):
         return [
             "m",
             [
-                [encode_value(key, depth + 1), encode_value(item, depth + 1)]
+                [
+                    encode_value(key, depth + 1, exact=exact),
+                    encode_value(item, depth + 1, exact=exact),
+                ]
                 for key, item in value.items()
             ],
         ]
@@ -150,6 +160,10 @@ class _Opaque:
     """An object of the plugin's that did not cross: the engine sees only its class name."""
 
     __slots__ = ()
+
+    def __repr__(self) -> str:
+        # No address: a refusal that quotes the object reads the same on every run.
+        return f"<{type(self).__name__} object>"
 
 
 _OPAQUE: Dict[str, type] = {}
@@ -264,7 +278,7 @@ def encode_chunk(values: Sequence[Any]) -> Tuple[str, List[Any]]:
     for item in values:
         try:
             items.append(encode_value(item))
-        except _TooDeep:
+        except TooDeep:
             items.append(["o", "value nested too deep"])
     return "v", items
 

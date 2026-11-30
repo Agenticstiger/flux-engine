@@ -156,14 +156,18 @@ def _columns(writer: IO[bytes], returned: Any, wanted: int, rows: int) -> None:
 def _chunk(writer: IO[bytes], column: int, offset: int, values: List[Any]) -> None:
     """One frame of a column's values, split in two until it fits the bound, or one value too large."""
     kind, items = _wire.encode_chunk(values)
-    frame = _frames.encode_header(
-        {"op": "chunk", "column": column, "offset": offset, "kind": kind, "values": items}
-    )
-    if len(frame) <= _limits.REPLY_LIMIT:
+    try:
+        frame: Optional[bytes] = _frames.encode_header(
+            {"op": "chunk", "column": column, "offset": offset, "kind": kind, "values": items}
+        )
+    except ValueError:  # an int past the digit limit, text that is not Unicode
+        frame = None
+    if frame is not None and len(frame) <= _limits.REPLY_LIMIT:
         _frames.write_frame(writer, frame, _limits.REPLY_LIMIT)
         return
     if len(values) == 1:
-        _send(writer, {"op": "tooLarge", "column": column, "row": offset})
+        problem = "tooLarge" if frame is not None else "unreadable"
+        _send(writer, {"op": problem, "column": column, "row": offset})
         raise _Stop()
     half = len(values) // 2
     _chunk(writer, column, offset, values[:half])
@@ -197,9 +201,10 @@ def _serve(reader: IO[bytes], writer: IO[bytes], plugin: Any) -> None:
                 _send(writer, {"op": "raised", "class": type(error).__name__})
                 continue
             try:
-                value = _wire.encode_value(stated)
-            except Exception:  # noqa: BLE001 (nested too deep)
-                value = ["o", "value nested too deep"]
+                value = _wire.encode_value(stated, exact=True)
+                _frames.encode_header({"op": "stated", "value": value})
+            except Exception:  # noqa: BLE001 (nested too deep, or a value JSON cannot carry)
+                value = ["o", "value that does not cross"]
             _send(writer, {"op": "stated", "value": value})
             continue
         start, stop = message.get("start"), message.get("stop")

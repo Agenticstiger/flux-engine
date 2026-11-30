@@ -411,6 +411,23 @@ class _Gone(Exception):
     """The worker ended, closed its pipe or broke the protocol; the text says how."""
 
 
+class RequestTooLarge(Exception):
+    """A request the engine built is larger than one frame to the worker may carry, in MiB."""
+
+
+def unsent_text(error: Exception) -> str:
+    """Why a request was never sent to the worker: the engine's own bound, not the worker's doing."""
+    if isinstance(error, RequestTooLarge):
+        return (
+            f"its request is larger than the {error.args[0]} MiB one frame to the worker may "
+            "carry, so it was not sent"
+        )
+    return (
+        f"its request nests deeper than {_wire.MAX_DEPTH} levels, the most a frame to the worker "
+        "carries, so it was not sent"
+    )
+
+
 class _Worker:
     """One worker process, its two pipes, and the thread that holds it to its limits."""
 
@@ -418,15 +435,24 @@ class _Worker:
         self.limits = limits
         self.reason: Optional[str] = None
         # A private directory (mode 0700) only the engine knows; the worker is handed the open
-        # descriptor and never a path. The directory is removed when the worker stops, and here when
-        # the start fails.
+        # descriptor and never a path, and the engine keeps a descriptor of its own to read the
+        # file. Once the worker runs, the file and the directory are removed, so nothing of them
+        # stays on disk even when the engine is killed; where the system cannot remove an open
+        # file, they go when the worker stops. They go here too when the start fails.
         self._owned: Optional[str] = tempfile.mkdtemp(prefix="flux-generator-errors-")
-        self._error_path = os.path.join(self._owned, "worker.err")
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-        flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        self._reader: Optional[int] = None
+        self._busy: Optional[float] = None
+        path = os.path.join(self._owned, "worker.err")
+        private = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
         try:
-            descriptor = os.open(self._error_path, flags, 0o600)
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | private, 0o600)
         except BaseException:
+            self._remove()
+            raise
+        try:
+            self._reader = os.open(path, os.O_RDONLY | private)
+        except BaseException:
+            os.close(descriptor)
             self._remove()
             raise
         try:
@@ -440,21 +466,27 @@ class _Worker:
                 cwd=_drive_root(),
             )
         except BaseException:
+            self._close_reader()
             self._remove()
             raise
         finally:
             os.close(descriptor)
+        self._remove()
         self._done = threading.Event()
-        self._started = time.monotonic()
         self._watch = threading.Thread(target=self._watchdog, name="generator-sandbox", daemon=True)
-        self._watch.start()
+        try:
+            self._watch.start()
+        except BaseException:
+            self.stop()
+            raise
 
     def _watchdog(self) -> None:
         memory = self.limits.memory_bytes
         while not self._done.wait(_TICK):
             if self.process.poll() is not None:
                 return
-            if time.monotonic() - self._started > self.limits.wall_seconds:
+            busy = self._busy
+            if busy is not None and time.monotonic() - busy > self.limits.wall_seconds:
                 self._end(f"it ran past its wall-clock limit of {self.limits.wall_seconds:g} s")
                 return
             if memory is not None:
@@ -464,10 +496,21 @@ class _Worker:
                     return
 
     def _remove(self) -> None:
-        """Remove the private directory of the error file."""
-        owned, self._owned = self._owned, None
+        """Remove the private directory of the error file, once it can be removed."""
+        owned = self._owned
         if owned is not None:
             shutil.rmtree(owned, ignore_errors=True)
+            if not os.path.lexists(owned):
+                self._owned = None
+
+    def _close_reader(self) -> None:
+        reader, self._reader = self._reader, None
+        if reader is not None:
+            os.close(reader)
+
+    def idle(self) -> None:
+        """The worker answered in full: the wall clock waits until the next request."""
+        self._busy = None
 
     def error_tail(self) -> str:
         """The last 2 KiB of the error file as a refusal quotes it, or ``""`` when it holds nothing.
@@ -475,11 +518,13 @@ class _Worker:
         Scrubbed whole (:func:`flux_engine.generators.registry.plugin_text`), then escaped when it is
         not plain text (:func:`printable`), then cut: the text appears in no other place.
         """
+        reader = self._reader
+        if reader is None:
+            return ""
         try:
-            with open(self._error_path, "rb") as handle:
-                handle.seek(0, os.SEEK_END)
-                handle.seek(max(0, handle.tell() - _TAIL_BYTES))
-                raw = handle.read(_TAIL_BYTES)
+            size = os.fstat(reader).st_size
+            os.lseek(reader, max(0, size - _TAIL_BYTES), os.SEEK_SET)
+            raw = os.read(reader, _TAIL_BYTES)
         except OSError:
             return ""
         text = registry.plugin_text(raw.decode("utf-8", "replace")).strip()
@@ -496,10 +541,16 @@ class _Worker:
         self.end()
 
     def put(self, document: Dict[str, Any]) -> None:
+        """Send one request; the wall clock runs from here until :meth:`idle`."""
         stream = self.process.stdin
         assert stream is not None
+        data = _frames.encode_header(document)
+        if len(data) > _limits.REQUEST_LIMIT:
+            raise RequestTooLarge(_limits.REQUEST_LIMIT >> 20)
+        if self._busy is None:
+            self._busy = time.monotonic()
         try:
-            _frames.write_frame(stream, _frames.encode_header(document), _limits.REQUEST_LIMIT)
+            _frames.write_frame(stream, data, _limits.REQUEST_LIMIT)
         except (OSError, ValueError) as error:
             raise _Gone(self.how_it_ended()) from error
 
@@ -525,7 +576,8 @@ class _Worker:
         if self.reason is not None:
             return self.reason
         xcpu = getattr(signal, "SIGXCPU", None)
-        if xcpu is not None and returncode == -xcpu:
+        # A signal ends the worker itself; bubblewrap reports its child's signal as 128 + signal.
+        if xcpu is not None and returncode in (-xcpu, 128 + xcpu):
             return f"it ran past its CPU limit of {self.limits.cpu_seconds} s"
         return f"it ended with {_describe(returncode)}"
 
@@ -565,6 +617,7 @@ class _Worker:
                         stream.close()
                     except OSError:
                         pass
+            self._close_reader()
             self._remove()
 
 
@@ -599,8 +652,12 @@ def _rebuilt(report: Any) -> BaseException:
     return error
 
 
+#: The longest list a worker may report, as :mod:`._wire` bounds it: ``len()`` must stay an index.
+_LENGTH_LIMIT = 1 << 62
+
+
 def _whole(value: Any) -> int:
-    if type(value) is not int or value < 0:
+    if type(value) is not int or not 0 <= value <= _LENGTH_LIMIT:
         raise _Gone("it sent a length that is not a whole number")
     return value
 
@@ -623,6 +680,10 @@ class SandboxedGenerator:
         """End the worker. The plugin's methods are refused after this."""
         self._finalizer()
 
+    def _unsent(self, error: Exception) -> FluxError:
+        self._finalizer()
+        return FluxError(FLX_3127, f"{self.label}: {unsent_text(error)}")
+
     def _gone(self, error: _Gone) -> FluxError:
         quoted = self._worker.error_tail()
         self._finalizer()
@@ -643,6 +704,10 @@ class SandboxedGenerator:
             raise self._gone(error) from None
         except _wire.WireError as error:
             raise self._gone(_Gone(f"it sent a statement that does not read ({error})")) from None
+        except (RequestTooLarge, _wire.TooDeep) as error:
+            raise self._unsent(error) from None
+        finally:
+            self._worker.idle()
 
     def generate(self, request: Any, start: int, stop: int) -> Any:
         try:
@@ -659,6 +724,10 @@ class SandboxedGenerator:
             raise self._gone(error) from None
         except _wire.WireError as error:
             raise self._gone(_Gone(f"it sent values that do not read ({error})")) from None
+        except (RequestTooLarge, _wire.TooDeep) as error:
+            raise self._unsent(error) from None
+        finally:
+            self._worker.idle()
 
     def _returned(self, wanted: int, start: int, stop: int, request: Any) -> Any:
         reply = self._worker.take()
@@ -696,22 +765,29 @@ class SandboxedGenerator:
             op = message.get("op")
             if op == "done":
                 break
-            if op == "tooLarge":
+            if op in ("tooLarge", "unreadable"):
                 column, row = message.get("column"), message.get("row")
                 name = (
                     request.columns[column].name
                     if type(column) is int and 0 <= column < wanted
                     else "?"
                 )
+                what = (
+                    f"is larger than the {_limits.REPLY_LIMIT >> 20} MiB one frame of the worker "
+                    "may carry"
+                    if op == "tooLarge"
+                    else "holds a value the worker's frames cannot carry (a whole number of "
+                    "more digits than the interpreter writes, or text that is not Unicode)"
+                )
                 raise FluxError(
                     FLX_3121,
                     f"{self.label} for {request.expose_id!r}: column {name!r}, row "
-                    f"{start + _whole(row)} is larger than the {_limits.REPLY_LIMIT >> 20} MiB "
-                    "one frame of the worker may carry",
+                    f"{start + _whole(row)} {what}",
                 )
-            if op != "chunk" or message.get("column") not in filling:
+            column = message.get("column")
+            if op != "chunk" or type(column) is not int or column not in filling:
                 raise _Gone("it sent a chunk of a column that was not asked for")
-            items = filling[message["column"]]
+            items = filling[column]
             if message.get("offset") != len(items):
                 raise _Gone("it sent a chunk out of order")
             values = _wire.decode_columns_value(message.get("kind"), message.get("values"))
@@ -857,6 +933,10 @@ def start(
             raise _Gone("its first answer is not this protocol's ready, with this run's token")
         file = reply.get("file")
         registry.check_origin(resolved, Path(file) if isinstance(file, str) else None)
+        worker.idle()
+    except (RequestTooLarge, _wire.TooDeep) as error:
+        generator.close()
+        raise FluxError(FLX_3127, f"{label}: {unsent_text(error)}") from None
     except _Gone as error:
         quoted = worker.error_tail()
         generator.close()

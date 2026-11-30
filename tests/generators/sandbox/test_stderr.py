@@ -93,11 +93,39 @@ def test_no_directory_is_left_after_a_worker_that_dies_on_its_own(
     assert list(scratch.iterdir()) == []
 
 
-def test_no_directory_is_left_after_a_normal_stop(site: Path, scratch: Path) -> None:
+def test_the_directory_is_gone_while_the_worker_lives_and_after_a_normal_stop(
+    site: Path, scratch: Path
+) -> None:
     worker = start(site, _WRITES_THEN_ENDS, options={"text": "x"})
-    assert len(list(scratch.iterdir())) == 1  # the worker's own directory, while it lives
+    # Removed once the worker runs: the open descriptors hold the file, so an engine that is
+    # killed leaves nothing on disk.
+    assert list(scratch.iterdir()) == []
     worker.close()
     assert list(scratch.iterdir()) == []
+
+
+def _at_start(monkeypatch: pytest.MonkeyPatch, scratch: Path) -> List[Any]:
+    """What the scratch directory holds when the worker process is started, and the open flags."""
+    seen: List[Any] = []
+    real_popen = _host.subprocess.Popen
+    real_open = _host.os.open
+
+    def opened(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if str(path).endswith(".err"):
+            seen.append(("open", flags, args))
+        return real_open(path, flags, *args, **kwargs)
+
+    def popen(argv: Any, **kwargs: Any) -> Any:
+        for directory in scratch.iterdir():
+            seen.append(("dir", directory, stat.S_IMODE(directory.stat().st_mode)))
+            for file in directory.iterdir():
+                seen.append(("file", file, stat.S_IMODE(file.stat().st_mode)))
+        seen.append(("argv", repr((argv, kwargs.get("env")))))
+        return real_popen(argv, **kwargs)
+
+    monkeypatch.setattr(_host.os, "open", opened)
+    monkeypatch.setattr(_host.subprocess, "Popen", popen)
+    return seen
 
 
 def test_no_directory_is_left_after_a_worker_ended_at_its_wall_clock(
@@ -157,42 +185,38 @@ def test_no_directory_is_left_when_the_error_file_cannot_be_made(
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
-def test_the_directory_is_private_and_the_file_is_owner_only(site: Path, scratch: Path) -> None:
+def test_the_directory_is_private_and_the_file_is_owner_only(
+    site: Path, scratch: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = _at_start(monkeypatch, scratch)
     worker = start(site, _WRITES_THEN_ENDS, options={"text": "x"})
-    try:
-        (directory,) = list(scratch.iterdir())
-        (file,) = list(directory.iterdir())
-        assert stat.S_IMODE(directory.stat().st_mode) == 0o700
-        assert stat.S_IMODE(file.stat().st_mode) == 0o600
-    finally:
-        worker.close()
+    worker.close()
+    modes = {kind: mode for kind, _, mode in (item for item in seen if item[0] in ("dir", "file"))}
+    assert modes == {"dir": 0o700, "file": 0o600}
+    created = [flags for kind, flags, _ in (item for item in seen if item[0] == "open")]
+    assert created and created[0] & os.O_CREAT and created[0] & os.O_EXCL
+    assert created[0] & os.O_NOFOLLOW and ("open", created[0], (0o600,)) in seen
 
 
 def test_the_worker_is_given_no_path_of_its_error_file(
     site: Path, scratch: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    at_start = _at_start(monkeypatch, scratch)
     seen: List[str] = []
-    real_popen = _host.subprocess.Popen
     real_put = _host._Worker.put
-
-    def popen(argv: Any, **kwargs: Any) -> Any:
-        seen.append(repr((argv, kwargs.get("env"))))
-        return real_popen(argv, **kwargs)
 
     def put(self: Any, document: Any) -> None:
         seen.append(repr(document))
         real_put(self, document)
 
-    monkeypatch.setattr(_host.subprocess, "Popen", popen)
     monkeypatch.setattr(_host._Worker, "put", put)
     worker = start(site, _WRITES_THEN_ENDS, options={"text": "x"})
-    try:
-        (directory,) = list(scratch.iterdir())
-        assert len(seen) >= 2
-        for text in seen:
-            assert directory.name not in text and str(scratch) not in text
-    finally:
-        worker.close()
+    worker.close()
+    (directory,) = [item[1] for item in at_start if item[0] == "dir"]
+    seen += [item[1] for item in at_start if item[0] == "argv"]
+    assert len(seen) >= 2
+    for text in seen:
+        assert directory.name not in text and str(scratch) not in text
 
 
 def test_only_the_last_two_kib_are_quoted(site: Path) -> None:
@@ -248,7 +272,9 @@ def factory(options):
         found = worker.statement(request())
         assert isinstance(found, dict) and found["failed"] >= 1
         assert worker.statement(request())["failed"] >= 1  # still answering
-        sizes = [path.stat().st_size for path in scratch.rglob("*") if path.is_file()]
+        reader = worker._worker._reader
+        assert reader is not None
+        size = os.fstat(reader).st_size
     finally:
         worker.close()
-    assert sizes and max(sizes) <= _limits.STDERR_CAP
+    assert 0 < size <= _limits.STDERR_CAP

@@ -243,7 +243,8 @@ def factory(options):
         worker.close()
     values = stated["values"]
     assert values[:8] == [None, True, False, 0, -7, 2**80, "", "café"]
-    assert [type(item) for item in values[8:10]] == [str, int]
+    # A statement is checked by exact type, so a subclass of str or int crosses as its class name.
+    assert [type(item).__name__ for item in values[8:10]] == ["Text", "Number"]
     assert str(values[10]) == "1.50" and str(values[11]) == "-0.000" and values[12].is_nan()
     assert type(values[13]) is float and values[14] == float("inf")
     assert values[16].utcoffset().total_seconds() == -5 * 3600 and values[16].microsecond == 6000
@@ -252,8 +253,11 @@ def factory(options):
     assert values[20] == [1, [2, "x"]] and values[21] == (1, (2,))
     assert values[22] == {"k": [1, {"n": None}]} and values[23] == {1: "int key"}
     assert type(values[24]).__name__ == "Odd"
-    same = [index for index in range(24) if index != 12]  # NaN is equal to nothing
+    same = [index for index in range(24) if index not in (8, 9, 12)]  # NaN is equal to nothing
     assert [returned[0][index] for index in same] == [values[index] for index in same]
+    # A value is checked as an instance, so there a subclass crosses as str or int.
+    assert returned[0][8:10] == ["sub", 5]
+    assert [type(item) for item in returned[0][8:10]] == [str, int]
     assert type(returned[0][24]).__name__ == "Odd"
 
 

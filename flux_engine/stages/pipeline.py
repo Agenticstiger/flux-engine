@@ -179,6 +179,7 @@ from flux_engine.generators.errors import FLX_3122
 from flux_engine.generators.loading import (
     LoadedGenerator,
     check_statement,
+    closes_workers,
     forbidden_roots,
     load_declared,
 )
@@ -2088,6 +2089,7 @@ def _common_draw_digests(
     )
 
 
+@closes_workers
 def execute(
     directory: Any,
     *,
