@@ -104,7 +104,12 @@ def test_replay_without_the_flag_is_refused_before_any_import(
     installed: Path, tmp_path: Path
 ) -> None:
     bundle = plugin_bundle(tmp_path)
-    planned = plan(bundle, state_dir=tmp_path / "state", allow_generators=("learned",))
+    planned = plan(
+        bundle,
+        state_dir=tmp_path / "state",
+        allow_generators=("learned",),
+        generator_path=installed,
+    )
     assert planned.exit_code == 0, planned.stderr
     for name in [m for m in sys.modules if m == PACKAGE or m.startswith(f"{PACKAGE}.")]:
         del sys.modules[name]
@@ -123,7 +128,12 @@ def test_apply_commits_a_stage_without_the_flag_and_imports_nothing(
 ) -> None:
     """The flag is for a command that generates rows: committing a staged plan generates none."""
     bundle = plugin_bundle(tmp_path)
-    planned = plan(bundle, state_dir=tmp_path / "state", allow_generators=("learned",))
+    planned = plan(
+        bundle,
+        state_dir=tmp_path / "state",
+        allow_generators=("learned",),
+        generator_path=installed,
+    )
     assert planned.exit_code == 0, planned.stderr
     for name in [m for m in sys.modules if m == PACKAGE or m.startswith(f"{PACKAGE}.")]:
         del sys.modules[name]
@@ -139,28 +149,83 @@ def test_the_cli_takes_the_flag_on_plan_run_apply_and_replay(
     state = ["--state-dir", str(tmp_path / "state")]
     assert main(["plan", bundle, *state]) == 1
     assert "FLX-3119" in capsys.readouterr().err
-    assert main(["plan", bundle, *state, "--allow-generator", "learned"]) == 0
+    assert (
+        main(
+            [
+                "plan",
+                bundle,
+                *state,
+                "--allow-generator",
+                "learned",
+                "--generator-path",
+                str(installed),
+            ]
+        )
+        == 0
+    )
     capsys.readouterr()
     assert main(["run", bundle, "--state-dir", str(tmp_path / "s2")]) == 1
     assert "FLX-3119" in capsys.readouterr().err
     assert (
-        main(["run", bundle, "--state-dir", str(tmp_path / "s2"), "--allow-generator", "learned"])
+        main(
+            [
+                "run",
+                bundle,
+                "--state-dir",
+                str(tmp_path / "s2"),
+                "--allow-generator",
+                "learned",
+                "--generator-path",
+                str(installed),
+            ]
+        )
         == 0
     )
     capsys.readouterr()
     assert main(["apply", bundle, "--state-dir", str(tmp_path / "s3")]) == 1
     assert "FLX-3119" in capsys.readouterr().err
     applied = ["--json", "apply", bundle, "--state-dir", str(tmp_path / "s3")]
-    assert main([*applied, "--allow-generator", "learned"]) == 0
+    assert main([*applied, "--allow-generator", "learned", "--generator-path", str(installed)]) == 0
     artifacts = json.loads(capsys.readouterr().out)["artifacts"]
     run_id, run_digest = artifacts["run_id"], artifacts["run_digest"]
     replay_args = ["replay", bundle, "--run-id", run_id, "--assert-digest", run_digest]
     assert main([*replay_args, "--state-dir", str(tmp_path / "s3")]) == 1
     assert "FLX-3119" in capsys.readouterr().err
     assert (
-        main([*replay_args, "--state-dir", str(tmp_path / "s3"), "--allow-generator", "learned"])
+        main(
+            [
+                *replay_args,
+                "--state-dir",
+                str(tmp_path / "s3"),
+                "--allow-generator",
+                "learned",
+                "--generator-path",
+                str(installed),
+            ]
+        )
         == 0
     )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["plan", "bundle"],
+        ["run", "bundle"],
+        ["apply", "bundle"],
+        ["replay", "bundle", "--run-id", "r", "--assert-digest", "sha256:" + "0" * 64],
+        ["plugins"],
+    ],
+    ids=["plan", "run", "apply", "replay", "plugins"],
+)
+def test_the_cli_parses_generator_path_as_a_path_on_every_command_that_takes_it(
+    command: List[str],
+) -> None:
+    from flux_engine.cli import build_parser
+
+    parsed = build_parser().parse_args([*command, "--generator-path", "plugins"])
+    assert parsed.generator_path == Path("plugins")
+    assert build_parser().parse_args(command).generator_path is None
 
 
 def test_the_flag_takes_a_name_and_never_a_path(
@@ -192,7 +257,12 @@ def test_a_bundle_that_declares_no_plugin_needs_no_flag(tmp_path: Path) -> None:
 
 def test_a_plugin_that_is_not_installed_is_refused_naming_what_is(tmp_path: Path) -> None:
     bundle = plugin_bundle(tmp_path)
-    outcome = plan(bundle, state_dir=tmp_path / "state", allow_generators=("learned",))
+    outcome = plan(
+        bundle,
+        state_dir=tmp_path / "state",
+        allow_generators=("learned",),
+        generator_path=tmp_path / "site",
+    )
     assert (outcome.exit_code, outcome.error_code) == (1, "FLX-3114")
     assert PACKAGE not in sys.modules
 
@@ -212,7 +282,12 @@ def test_the_resolution_bars_the_bundle_the_state_directory_and_the_current_dire
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
     bundle = plugin_bundle(tmp_path)
-    outcome = plan(bundle, state_dir=tmp_path / "state", allow_generators=("learned",))
+    outcome = plan(
+        bundle,
+        state_dir=tmp_path / "state",
+        allow_generators=("learned",),
+        generator_path=installed,
+    )
     assert outcome.exit_code == 0, outcome.stderr
     assert seen["roots"] == [
         bundle.resolve(),
@@ -221,17 +296,18 @@ def test_the_resolution_bars_the_bundle_the_state_directory_and_the_current_dire
     ]
 
 
-def test_a_plugin_under_the_bundle_directory_is_refused_unimported(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_plugin_under_the_bundle_directory_is_refused_unimported(tmp_path: Path) -> None:
     """A module beside the bundle that ``python -m`` would find first is not an installed plugin."""
     bundle = plugin_bundle(tmp_path)
     site = tmp_path / "site"
     site.mkdir()
-    monkeypatch.syspath_prepend(str(site))
-    monkeypatch.setattr(registry, "installation_directories", lambda: (site.resolve(),))
     make_distribution(site, plugin_source=GENERATING_PLUGIN, package_dir=bundle / PACKAGE)
-    outcome = plan(bundle, state_dir=tmp_path / "state", allow_generators=("learned",))
+    outcome = plan(
+        bundle,
+        state_dir=tmp_path / "state",
+        allow_generators=("learned",),
+        generator_path=tmp_path / "site",
+    )
     assert (outcome.exit_code, outcome.error_code) == (1, "FLX-3117")
     assert PACKAGE not in sys.modules
 
@@ -240,7 +316,9 @@ def test_an_allowed_plugin_loads_and_the_loaded_plugin_is_the_factory_s(
     installed: Path, tmp_path: Path
 ) -> None:
     bundle = plugin_bundle(tmp_path, options={"temperature": "1"})
-    result = pipeline.execute(bundle, allow_generators=["learned"], state_dir=tmp_path / "state")
+    result = pipeline.execute(
+        bundle, allow_generators=["learned"], generator_path=installed, state_dir=tmp_path / "state"
+    )
     loaded = result.generators[EXPOSE]
     assert type(loaded.plugin).__name__ == "Generator"
     assert loaded.plugin.options == {"temperature": "1"}
@@ -255,25 +333,29 @@ def test_a_bundle_that_declares_no_plugin_loads_none(tmp_path: Path) -> None:
     assert pipeline.execute(FIXTURE).generators == {}
 
 
-def test_an_editable_plugin_loads_under_the_flag_and_keeps_its_editable_flag(
-    site: Path, tmp_path: Path
-) -> None:
-    source = tmp_path / "source"
-    make_distribution(
-        site, plugin_source=GENERATING_PLUGIN, package_dir=source / PACKAGE, editable=True
+def test_an_editable_plugin_is_refused_under_the_flag(site: Path, tmp_path: Path) -> None:
+    make_distribution(site, plugin_source=GENERATING_PLUGIN, editable=True)
+    bundle = plugin_bundle(tmp_path)
+    outcome = plan(
+        bundle,
+        state_dir=tmp_path / "state",
+        allow_generators=("learned",),
+        generator_path=site,
     )
-    import importlib
+    assert (outcome.exit_code, outcome.error_code) == (1, "FLX-3117")
+    assert PACKAGE not in sys.modules
 
-    sys.path.insert(0, str(source))
-    try:
-        importlib.invalidate_caches()
-        bundle = plugin_bundle(tmp_path)
-        result = pipeline.execute(
-            bundle, allow_generators=["learned"], state_dir=tmp_path / "state"
-        )
-    finally:
-        sys.path.remove(str(source))
-    assert result.generators[EXPOSE].editable is True
+
+def test_the_plugin_directory_is_read_from_the_flag_alone(
+    installed: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No environment variable names it: without the flag the plugin is not found."""
+    monkeypatch.setenv("FLUX_GENERATOR_PATH", str(installed))
+    monkeypatch.setenv("PYTHONPATH", str(installed))
+    bundle = plugin_bundle(tmp_path)
+    outcome = plan(bundle, state_dir=tmp_path / "state", allow_generators=("learned",))
+    assert (outcome.exit_code, outcome.error_code) == (1, "FLX-3114")
+    assert PACKAGE not in sys.modules
 
 
 # ---------------------------------------------------------------------------
@@ -285,7 +367,12 @@ def test_a_plugin_that_states_another_reproducibility_is_refused_before_a_row(
     installed: Path, tmp_path: Path
 ) -> None:
     bundle = plugin_bundle(tmp_path, options={"stated": "environment"})
-    outcome = plan(bundle, state_dir=tmp_path / "state", allow_generators=("learned",))
+    outcome = plan(
+        bundle,
+        state_dir=tmp_path / "state",
+        allow_generators=("learned",),
+        generator_path=installed,
+    )
     assert (outcome.exit_code, outcome.error_code) == (1, "FLX-3120")
     assert "reproducibility (declared 'bytes', stated 'environment')" in outcome.stderr
     assert _nothing_written(tmp_path)
@@ -328,7 +415,6 @@ def _loaded(declaration: GeneratorDeclaration, stated: Any) -> loading.LoadedGen
         value=f"{PACKAGE}.plugin:factory",
         distribution="fxgen-plugin",
         version="1.0",
-        editable=False,
         install_root=Path("/"),
         package_root=None,
     )
@@ -460,7 +546,7 @@ def test_the_statement_is_given_the_request_for_the_whole_expose(
     pipeline_module.check_statement = spy  # type: ignore[assignment]
     try:
         bundle = plugin_bundle(tmp_path, options={"k": "v"})
-        result = pipeline.execute(bundle, allow_generators=["learned"])
+        result = pipeline.execute(bundle, allow_generators=["learned"], generator_path=installed)
     finally:
         pipeline_module.check_statement = original  # type: ignore[assignment]
     (request,) = seen
@@ -480,7 +566,7 @@ def test_the_statement_is_given_the_request_for_the_whole_expose(
 
 def test_the_options_a_plugin_is_given_are_a_copy(installed: Path, tmp_path: Path) -> None:
     bundle = plugin_bundle(tmp_path, options={"nested": {"a": ["x"]}})
-    result = pipeline.execute(bundle, allow_generators=["learned"])
+    result = pipeline.execute(bundle, allow_generators=["learned"], generator_path=installed)
     loaded = result.generators[EXPOSE]
     loaded.plugin.options["nested"]["a"].append("changed")
     assert loaded.declaration.options == {"nested": {"a": ["x"]}}
@@ -504,7 +590,6 @@ def test_a_plugin_label_quotes_a_distribution_name_with_control_characters() -> 
         value=f"{PACKAGE}.plugin:factory",
         distribution="fxgen\x1b[2J",
         version="1.0\nFLX-0000: forged‮",
-        editable=False,
         install_root=Path("/"),
         package_root=None,
     )

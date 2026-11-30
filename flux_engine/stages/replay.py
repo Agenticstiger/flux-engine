@@ -55,6 +55,7 @@ def replay(
     zone: Optional[str] = None,
     jobs: int = 1,
     allow_generators: Sequence[str] = (),
+    generator_path: Optional[Path] = None,
 ) -> StageResult:
     """Re-apply the plan at *run_id* and check the resulting ``runDigest``.
 
@@ -83,6 +84,7 @@ def replay(
         simulation_id=simulation_id,
         state_dir=state_dir,
         allowed=allow_generators,
+        generator_path=generator_path,
     )
     if refused is not None:
         return refused
@@ -110,6 +112,7 @@ def replay(
                 zone=zone,
                 jobs=jobs,
                 allow_generators=allow_generators,
+                generator_path=generator_path,
             )
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
@@ -123,6 +126,7 @@ def replay(
         zone=zone,
         jobs=jobs,
         allow_generators=allow_generators,
+        generator_path=generator_path,
     )
 
 
@@ -137,6 +141,7 @@ def _verify(
     zone: Optional[str],
     jobs: int,
     allow_generators: Sequence[str],
+    generator_path: Optional[Path],
 ) -> StageResult:
     """Apply the recorded plan again into *state_dir* and compare the run digest with the asserted one.
 
@@ -162,6 +167,7 @@ def _verify(
         jobs=jobs,
         use_stage=False,
         allow_generators=allow_generators,
+        generator_path=generator_path,
     )
     if not applied.success:
         return StageResult(
@@ -208,14 +214,15 @@ def _not_regenerated(
     directory: Path,
     state_dir: Union[str, Path, None],
     allowed: Sequence[str],
+    generator_path: Optional[Path],
 ) -> List[Tuple[str, str]]:
     """The exposes of a plugin whose rows a replay cannot generate again, each with the reason.
 
-    The reproducibility is the bundle's declaration, the install's editable state is what
-    :func:`~flux_engine.generators.registry.resolve` finds (it imports nothing), and the
+    The reproducibility is the bundle's declaration, a plugin the plugin directory does not hold is refused by
+    :func:`~flux_engine.generators.registry.resolve` (it imports nothing), and the
     environment digest is measured now and compared with the recorded one, which must be well
     formed. ``bytes`` can be generated again; ``environment`` only where the digest measured now is
-    the recorded one; ``none`` and an editable install never. A plugin the command did not allow
+    the recorded one; ``none`` never. A plugin the command did not allow
     is left to ``apply``, which refuses it (``FLX-3119``) before anything is looked up.
     """
     recorded = plan_document.get(GENERATORS_PLAN_KEY) or {}
@@ -228,11 +235,13 @@ def _not_regenerated(
             continue
         if item.plugin not in allowed:
             continue
-        if resolve(item.plugin, item.distribution, item.version, forbidden_roots=roots).editable:
-            found.append(
-                (item.expose_id, "an editable install, whose code can change without a new version")
-            )
-            continue
+        resolve(
+            item.plugin,
+            item.distribution,
+            item.version,
+            generator_path=generator_path,
+            forbidden_roots=roots,
+        )
         if item.reproducibility == "bytes":
             continue
         entry = recorded.get(item.expose_id)
@@ -244,7 +253,7 @@ def _not_regenerated(
                 "not well formed; a plan.json that was changed is not trusted; plan the run again",
             )
         if measured is None:
-            measured = _environment.environment_digest()
+            measured = _environment.environment_digest(generator_path)
         if measured != digest:
             found.append(
                 (
@@ -287,6 +296,7 @@ def _refuse_stored(
     simulation_id: Optional[str],
     state_dir: Union[str, Path, None],
     allowed: Sequence[str],
+    generator_path: Optional[Path],
 ) -> Tuple[Optional[StageResult], bool]:
     """The refusal of a replay that cannot generate a plugin's rows again, or ``None`` to go on.
 
@@ -320,6 +330,7 @@ def _refuse_stored(
             directory=Path(bundle_directory),
             state_dir=state_dir,
             allowed=allowed,
+            generator_path=generator_path,
         )
     except FluxError as error:
         return _refused(error), False

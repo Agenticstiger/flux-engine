@@ -1,9 +1,9 @@
 usage: fluxsim apply [-h] [--run-id RUN_ID] [--simulation-id SIMULATION_ID]
                      [--zone ZONE] [--shard I/N] [--sink NAME:TARGET]
                      [--sink-opt KEY=VALUE] [--allow-generator NAME]
-                     [--scale F] [--max-rows N] [--timings] [--jobs N]
-                     [--strict-coverage] [--profile PATH]
-                     [--state-dir STATE_DIR] [-j]
+                     [--generator-path DIR] [--scale F] [--max-rows N]
+                     [--timings] [--jobs N] [--strict-coverage]
+                     [--profile PATH] [--state-dir STATE_DIR] [-j]
                      bundle
 
 Write every run artifact of a recorded plan: the population, the events, the
@@ -66,6 +66,18 @@ options:
                         is imported); a plugin is trusted code that runs with
                         your rights, so name only plugins you have reviewed;
                         no environment variable and no bundle key allows one
+  --generator-path DIR  the plugin directory that holds generator plugins,
+                        filled with 'pip install --only-binary :all: --target
+                        DIR <plugin>', with --no-deps and the plugin's own
+                        dependencies when one is an optional extra of this
+                        engine; a plugin is found only there, never in this
+                        environment; DIR is never on sys.path and never a site
+                        directory, so no .pth file in it runs; only the
+                        declared plugin and its declared dependencies can be
+                        imported from it, and a dependency that duplicates an
+                        installed module is imported from the environment;
+                        read from this flag alone, never from a bundle, a
+                        profile or an environment variable
   --scale F             multiply every emit's rows, the records bounds of its
                         fidelity block and the span of every integer or
                         decimal key column that declares a range, by F (above

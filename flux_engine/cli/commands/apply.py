@@ -15,6 +15,7 @@ from flux_engine.cli._args import (
     _SIMULATION_ID_HELP,
     _ZONE_HELP,
     _add_allow_generator,
+    _add_generator_path,
     _add_jobs,
     _add_json_flag,
     _add_max_rows,
@@ -92,6 +93,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     _add_allow_generator(
         apply_p, when="when apply generates the rows rather than committing a stage"
     )
+    _add_generator_path(apply_p)
     _add_scale(apply_p, fresh_plan_only=True)
     _add_max_rows(apply_p, fresh_plan_only=True)
     _add_timings(apply_p)
@@ -123,6 +125,7 @@ def _cmd_apply(args: argparse.Namespace) -> int:
             sink=args.sink,
             sink_options=_kv_pairs(args.sink_opt),
             allow_generators=tuple(args.allow_generator or ()),
+            generator_path=args.generator_path,
             max_rows=args.max_rows,
         )
     return _finish(args, result)

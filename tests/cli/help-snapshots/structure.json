@@ -641,6 +641,21 @@
       {
         "class": "_StoreAction",
         "option_strings": [
+          "--generator-path"
+        ],
+        "dest": "generator_path",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "Path",
+        "required": false,
+        "help": "the plugin directory that holds generator plugins, filled with 'pip install --only-binary :all: --target DIR <plugin>', with --no-deps and the plugin's own dependencies when one is an optional extra of this engine; a plugin is found only there, never in this environment; DIR is never on sys.path and never a site directory, so no .pth file in it runs; only the declared plugin and its declared dependencies can be imported from it, and a dependency that duplicates an installed module is imported from the environment; read from this flag alone, never from a bundle, a profile or an environment variable",
+        "metavar": "DIR",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
           "--scale"
         ],
         "dest": "scale",
@@ -905,6 +920,21 @@
         "required": false,
         "help": "allow the generator plugin of that entry-point name to be imported and run, when apply generates the rows rather than committing a stage; repeat it for each plugin the bundle declares under generators (without it the command is refused, FLX-3119, before anything is imported); a plugin is trusted code that runs with your rights, so name only plugins you have reviewed; no environment variable and no bundle key allows one",
         "metavar": "NAME",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--generator-path"
+        ],
+        "dest": "generator_path",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "Path",
+        "required": false,
+        "help": "the plugin directory that holds generator plugins, filled with 'pip install --only-binary :all: --target DIR <plugin>', with --no-deps and the plugin's own dependencies when one is an optional extra of this engine; a plugin is found only there, never in this environment; DIR is never on sys.path and never a site directory, so no .pth file in it runs; only the declared plugin and its declared dependencies can be imported from it, and a dependency that duplicates an installed module is imported from the environment; read from this flag alone, never from a bundle, a profile or an environment variable",
+        "metavar": "DIR",
         "choices": null
       },
       {
@@ -1303,6 +1333,21 @@
         "required": false,
         "help": "allow the generator plugin of that entry-point name to be imported and run, while the run's plan generates the rows; repeat it for each plugin the bundle declares under generators (without it the command is refused, FLX-3119, before anything is imported); a plugin is trusted code that runs with your rights, so name only plugins you have reviewed; no environment variable and no bundle key allows one",
         "metavar": "NAME",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--generator-path"
+        ],
+        "dest": "generator_path",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "Path",
+        "required": false,
+        "help": "the plugin directory that holds generator plugins, filled with 'pip install --only-binary :all: --target DIR <plugin>', with --no-deps and the plugin's own dependencies when one is an optional extra of this engine; a plugin is found only there, never in this environment; DIR is never on sys.path and never a site directory, so no .pth file in it runs; only the declared plugin and its declared dependencies can be imported from it, and a dependency that duplicates an installed module is imported from the environment; read from this flag alone, never from a bundle, a profile or an environment variable",
+        "metavar": "DIR",
         "choices": null
       },
       {
@@ -2091,6 +2136,21 @@
         "required": false,
         "help": "allow the generator plugin of that entry-point name to be imported and run, while the replay generates the rows again; repeat it for each plugin the bundle declares under generators (without it the command is refused, FLX-3119, before anything is imported); a plugin is trusted code that runs with your rights, so name only plugins you have reviewed; no environment variable and no bundle key allows one",
         "metavar": "NAME",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--generator-path"
+        ],
+        "dest": "generator_path",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "Path",
+        "required": false,
+        "help": "the plugin directory that holds generator plugins, filled with 'pip install --only-binary :all: --target DIR <plugin>', with --no-deps and the plugin's own dependencies when one is an optional extra of this engine; a plugin is found only there, never in this environment; DIR is never on sys.path and never a site directory, so no .pth file in it runs; only the declared plugin and its declared dependencies can be imported from it, and a dependency that duplicates an installed module is imported from the environment; read from this flag alone, never from a bundle, a profile or an environment variable",
+        "metavar": "DIR",
         "choices": null
       },
       {
@@ -3773,7 +3833,7 @@
     "class": "_FluxArgumentParser",
     "prog": "fluxsim plugins",
     "usage": null,
-    "description": "List the vertical packs, the output sinks and the generator plugins available in this environment, with the extra each sink needs and whether it is installed, and for each generator plugin its distribution and whether it is an editable install or lies outside an installation directory. Nothing is imported to find them. A generator plugin is your own code: it runs with your rights, and FLUX does not sandbox its network or file access, so allow only plugins you trust (docs/explanation/offline.md).",
+    "description": "List the vertical packs, the output sinks and the generator plugins available in this environment, with the extra each sink needs and whether it is installed, and for each generator plugin its distribution and, when it is refused, why. Generator plugins are read from the directory --generator-path names; one found in this environment is listed as refused. Nothing is imported to find them. A generator plugin is your own code: it runs with your rights, and FLUX does not sandbox its network or file access, so allow only plugins you trust (docs/explanation/offline.md).",
     "epilog": null,
     "formatter_class": "_HelpFormatter",
     "defaults": {
@@ -3806,6 +3866,21 @@
         "required": false,
         "help": "show this help message and exit",
         "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--generator-path"
+        ],
+        "dest": "generator_path",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "Path",
+        "required": false,
+        "help": "the plugin directory that holds generator plugins, filled with 'pip install --only-binary :all: --target DIR <plugin>', with --no-deps and the plugin's own dependencies when one is an optional extra of this engine; a plugin is found only there, never in this environment; DIR is never on sys.path and never a site directory, so no .pth file in it runs; only the declared plugin and its declared dependencies can be imported from it, and a dependency that duplicates an installed module is imported from the environment; read from this flag alone, never from a bundle, a profile or an environment variable",
+        "metavar": "DIR",
         "choices": null
       },
       {

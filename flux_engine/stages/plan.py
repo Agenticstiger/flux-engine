@@ -530,7 +530,8 @@ def _generator_entries(result: "_pipeline.PipelineResult") -> Dict[str, Any]:
     """
     if not result.generators:
         return {}
-    environment = _environment.environment_digest()
+    directory = next(iter(result.generators.values())).resolved.install_root
+    environment = _environment.environment_digest(directory)
     entries: Dict[str, Any] = {}
     for expose_id, loaded in sorted(result.generators.items()):
         declaration = loaded.declaration
@@ -708,6 +709,7 @@ def plan(
     scale: Any = None,
     timings: bool = False,
     allow_generators: Sequence[str] = (),
+    generator_path: Optional[Path] = None,
     max_rows: Optional[int] = None,
 ) -> StageResult:
     """Execute the loop once and write ``<state_dir>/runs/<runId>/plan.json``.
@@ -764,6 +766,7 @@ def plan(
             stage=stage,
             scale=scale,
             allow_generators=allow_generators,
+            generator_path=generator_path,
             stage_required=not stage,
             reuse_committed=True,
             max_rows=max_rows,
@@ -864,6 +867,7 @@ def plan_with_result(
     scale: Any = None,
     shard: Optional[Tuple[int, int]] = None,
     allow_generators: Sequence[str] = (),
+    generator_path: Optional[Path] = None,
     stage_required: bool = False,
     reuse_committed: bool = False,
     replicate: Optional[Replicate] = None,
@@ -946,6 +950,7 @@ def plan_with_result(
             shard=shard,
             profile=profile,
             allow_generators=allow_generators,
+            generator_path=generator_path,
             state_dir=state,
             require_staged=stage_required,
             stored_probe=holds_committed_run if reuse_committed else None,

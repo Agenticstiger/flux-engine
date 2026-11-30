@@ -8,7 +8,7 @@ editLink: false
 
 # `fluxsim plugins`
 
-List the vertical packs, the output sinks and the generator plugins available in this environment, with the extra each sink needs and whether it is installed, and for each generator plugin its distribution and whether it is an editable install or lies outside an installation directory. Nothing is imported to find them. A generator plugin is your own code: it runs with your rights, and FLUX does not sandbox its network or file access, so allow only plugins you trust (docs/explanation/offline.md).
+List the vertical packs, the output sinks and the generator plugins available in this environment, with the extra each sink needs and whether it is installed, and for each generator plugin its distribution and, when it is refused, why. Generator plugins are read from the directory --generator-path names; one found in this environment is listed as refused. Nothing is imported to find them. A generator plugin is your own code: it runs with your rights, and FLUX does not sandbox its network or file access, so allow only plugins you trust (docs/explanation/offline.md).
 
 ## Synopsis
 
@@ -30,6 +30,7 @@ fluxsim plugins --json
 
 | Option | Value | Description |
 |---|---|---|
+| `--generator-path` | `DIR` | the plugin directory that holds generator plugins, filled with 'pip install --only-binary :all: --target DIR &lt;plugin&gt;', with --no-deps and the plugin's own dependencies when one is an optional extra of this engine; a plugin is found only there, never in this environment; DIR is never on sys.path and never a site directory, so no .pth file in it runs; only the declared plugin and its declared dependencies can be imported from it, and a dependency that duplicates an installed module is imported from the environment; read from this flag alone, never from a bundle, a profile or an environment variable |
 | `-j, --json` |  | emit machine-readable JSON |
 
 [All commands](./README.md)

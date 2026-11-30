@@ -37,10 +37,10 @@ FLX_3114: ErrorCode = register(
     "A bundle names a generator plugin by an entry-point name: a letter, then letters, "
     "digits, underscores, dots or hyphens, and never a module path, a file or an object "
     "reference. The engine reads only the entry points the group flux_engine.generators "
-    "lists in this interpreter, and it found none of that name. The message says what "
-    "this environment has. Install the distribution that provides the plugin, in the "
-    "interpreter that runs the engine, or correct the name in the bundle. Nothing was "
-    "imported.",
+    "lists in the plugin directory that --generator-path names, and it found none of that "
+    "name. The message says what the directory has. Install the distribution that "
+    "provides the plugin into that directory, or correct the name in the bundle. Nothing "
+    "was imported.",
 )
 
 FLX_3115: ErrorCode = register(
@@ -68,16 +68,22 @@ FLX_3116: ErrorCode = register(
 FLX_3117: ErrorCode = register(
     "FLX-3117",
     "a generator plugin is not installed where its code is",
-    "A plugin loads only from an installation directory of this interpreter: the "
-    "purelib and platlib directories of its sysconfig, and the user site when it is "
-    "enabled. The distribution's metadata directory must lie under one of them. Unless "
-    "the distribution is an editable install, the origin of the entry point's top-level "
-    "module must lie under the same directory, be listed in the distribution's RECORD, "
-    "and lie under none of the bundle directory, the state directory and the current "
-    "directory, so that a .dist-info folder beside a bundle, or a module that python "
-    "finds first in the current directory, cannot stand in for an installed plugin. The "
-    "message names the paths found. Install the plugin with a package installer into "
-    "this interpreter, and run the command from another directory. Nothing was imported.",
+    "A plugin loads only from the plugin directory that --generator-path names, filled "
+    "with pip install --only-binary :all: --target DIR. The directory must be on no "
+    "sys.path (the current directory counts) and must not be, hold or lie under a site "
+    "directory. Every distribution in it must have a RECORD that can be read and lists no "
+    ".pth file, no sitecustomize or usercustomize module and no path that is absolute, "
+    "holds a .. component or leaves the directory, and must not be an editable install. "
+    "The plugin must not provide a top-level name the engine's own environment can "
+    "import, since that copy would run instead of the checked file, and neither it nor a "
+    "distribution it requires may provide a standard-library name or one that stands in "
+    "for a dependency of the engine the environment lacks; install such a plugin with "
+    "--no-deps and its own dependencies only. The plugin's top-level module must lie in "
+    "the directory, be listed in its RECORD, and lie under none of the bundle directory, "
+    "the state directory and the current directory unless that directory strictly holds "
+    "the plugin directory. A plugin found in the engine's own environment is refused "
+    "too: its .pth files would run in every interpreter of it. The message names the "
+    "distribution and the reason. Nothing was imported.",
 )
 
 FLX_3118: ErrorCode = register(

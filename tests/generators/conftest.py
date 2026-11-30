@@ -111,12 +111,16 @@ def make_distribution(
     *,
     dist: str = "fxgen-plugin",
     version: str = "1.0",
-    entry: str = "learned",
-    value: str = f"{PACKAGE}.plugin:factory",
+    entry: Optional[str] = "learned",
+    value: Optional[str] = None,
+    package: str = PACKAGE,
     package_dir: Optional[Path] = None,
     record: bool = True,
     record_skips: Sequence[str] = (),
     editable: bool = False,
+    extra_record: Sequence[str] = (),
+    requires: Sequence[str] = (),
+    top_level: Optional[str] = None,
     metadata_dir: Optional[Path] = None,
     source_url: Optional[str] = None,
     plugin_source: Optional[str] = None,
@@ -127,13 +131,18 @@ def make_distribution(
     tree), and *metadata_dir* puts the ``.dist-info`` directory elsewhere. An editable install
     records the directory above the package as its source, in ``direct_url.json``, unless
     *source_url* says another.
+    *extra_record* adds paths to the ``RECORD`` (nothing is written for them). *entry* ``None``
+    registers no entry point (a dependency). *requires* adds ``Requires-Dist`` lines and
+    *top_level* writes a ``top_level.txt``.
     *plugin_source* replaces the module the entry point names, for a test that runs a
     plugin (:data:`GENERATING_PLUGIN`).
     """
-    package = package_dir if package_dir is not None else site / PACKAGE
-    package.mkdir(parents=True, exist_ok=True)
-    (package / "__init__.py").write_text("", encoding="utf-8")
-    (package / "plugin.py").write_text(
+    value = value if value is not None else f"{package}.plugin:factory"
+    package_dir = package_dir if package_dir is not None else site / package
+    package_path = package_dir
+    package_path.mkdir(parents=True, exist_ok=True)
+    (package_path / "__init__.py").write_text("", encoding="utf-8")
+    (package_path / "plugin.py").write_text(
         (
             plugin_source
             if plugin_source is not None
@@ -144,15 +153,19 @@ def make_distribution(
     stem = dist.replace("-", "_")  # a real .dist-info folder escapes hyphens in the name
     info = (metadata_dir if metadata_dir is not None else site) / f"{stem}-{version}.dist-info"
     info.mkdir(parents=True, exist_ok=True)
+    needs = "".join(f"Requires-Dist: {line}\n" for line in requires)
     (info / "METADATA").write_text(
-        f"Metadata-Version: 2.1\nName: {dist}\nVersion: {version}\n", encoding="utf-8"
+        f"Metadata-Version: 2.1\nName: {dist}\nVersion: {version}\n{needs}", encoding="utf-8"
     )
-    (info / "entry_points.txt").write_text(f"[{GROUP}]\n{entry} = {value}\n", encoding="utf-8")
+    if entry is not None:
+        (info / "entry_points.txt").write_text(f"[{GROUP}]\n{entry} = {value}\n", encoding="utf-8")
+    if top_level is not None:
+        (info / "top_level.txt").write_text(top_level, encoding="utf-8")
     if editable:
         (info / "direct_url.json").write_text(
             json.dumps(
                 {
-                    "url": source_url if source_url is not None else package.parent.as_uri(),
+                    "url": source_url if source_url is not None else package_path.parent.as_uri(),
                     "dir_info": {"editable": True},
                 }
             ),
@@ -160,18 +173,22 @@ def make_distribution(
         )
     if record:
         listed = [
-            f"{PACKAGE}/__init__.py",
-            f"{PACKAGE}/plugin.py",
+            f"{package}/__init__.py",
+            f"{package}/plugin.py",
             f"{info.name}/METADATA",
-            f"{info.name}/entry_points.txt",
+            *([f"{info.name}/entry_points.txt"] if entry is not None else []),
         ]
-        lines = [f"{path},," for path in listed if path not in record_skips]
+        lines = [f"{path},," for path in [*listed, *extra_record] if path not in record_skips]
         (info / "RECORD").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return package
+    return package_path
+
+
+#: Top-level modules the tests build; no test leaves one in ``sys.modules`` for the next.
+_BUILT = (PACKAGE, "fxdeppkg", "fxdeeppkg", "fxunrelated", "fxenvpkg", "fxrivalpkg", "fxotherpkg")
 
 
 def _forget_package() -> None:
-    for name in [m for m in sys.modules if m == PACKAGE or m.startswith(f"{PACKAGE}.")]:
+    for name in [m for m in sys.modules if m.split(".")[0] in _BUILT]:
         del sys.modules[name]
     importlib.invalidate_caches()
 
@@ -183,22 +200,22 @@ def _clean_modules() -> Iterator[None]:
     _forget_package()
 
 
+@pytest.fixture(autouse=True)
+def _restore_import_state() -> Iterator[None]:
+    """A plugin load adds a finder to ``sys.meta_path``; no test leaks that to another."""
+    saved_path = list(sys.path)
+    saved_finders = list(sys.meta_path)
+    yield
+    sys.path[:] = saved_path
+    sys.meta_path[:] = saved_finders
+    importlib.invalidate_caches()
+
+
 @pytest.fixture
-def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A fake site directory on ``sys.path`` that counts as the installation directory."""
+def site(tmp_path: Path) -> Path:
+    """An empty plugin directory: never on ``sys.path``."""
     directory = tmp_path / "site"
     directory.mkdir()
-    monkeypatch.syspath_prepend(str(directory))
-    monkeypatch.setattr(registry, "installation_directories", lambda: (directory.resolve(),))
-    return directory
-
-
-@pytest.fixture
-def elsewhere(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Another directory on ``sys.path`` that is not an installation directory."""
-    directory = tmp_path / "elsewhere"
-    directory.mkdir()
-    monkeypatch.syspath_prepend(str(directory))
     return directory
 
 

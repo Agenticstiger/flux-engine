@@ -57,6 +57,8 @@ def _plan(
             str(tmp_path / "state"),
             "--allow-generator",
             "learned",
+            "--generator-path",
+            str(site),
         ]
     )
     captured = capsys.readouterr()

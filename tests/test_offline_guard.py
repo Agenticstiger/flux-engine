@@ -86,8 +86,6 @@ NETWORK_MODULES: FrozenSet[str] = frozenset(
 ALLOWED: Dict[str, Tuple[str, ...]] = {
     # The OpenLineage client carries a run event to the URL the person's own code gives the emitter.
     "flux_engine/lineage/emitter.py": ("openlineage",),
-    # url2pathname turns a file:// URL into a path; no request is made.
-    "flux_engine/generators/registry.py": ("urllib.request",),
     # getaddrinfo resolves the Kafka brokers' names, the target's and those the cluster advertises,
     # only when a credential would go over SASL_PLAINTEXT, to check every address is this machine;
     # it opens no connection.

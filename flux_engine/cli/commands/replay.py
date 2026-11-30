@@ -15,6 +15,7 @@ from flux_engine.cli._args import (
     _SIMULATION_ID_HELP,
     _ZONE_HELP,
     _add_allow_generator,
+    _add_generator_path,
     _add_jobs,
     _add_json_flag,
     _add_state_dir,
@@ -60,6 +61,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     replay_p.add_argument("--simulation-id", default=None, help=_SIMULATION_ID_HELP)
     replay_p.add_argument("--zone", default=None, help=_ZONE_HELP)
     _add_allow_generator(replay_p, when="while the replay generates the rows again")
+    _add_generator_path(replay_p)
     _add_jobs(replay_p)
     _add_state_dir(replay_p)
     _add_json_flag(replay_p)
@@ -80,5 +82,6 @@ def _cmd_replay(args: argparse.Namespace) -> int:
             zone=args.zone,
             jobs=args.jobs,
             allow_generators=tuple(args.allow_generator or ()),
+            generator_path=args.generator_path,
         )
     return _print_result(result, as_json=args.json)
