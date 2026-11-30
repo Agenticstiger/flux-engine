@@ -1,0 +1,87 @@
+{
+  "about": [
+    "The targets of the many-core milestone, judged by perfbench.py --check-targets (exit 3 on a miss).",
+    "Every target is stated against what the machine that runs it measures, so one file gates any machine:",
+    "a speed-up as a share of the ceiling probe's lone cores' work at the same job count; a wall time in",
+    "lone-core units, the seconds one process alone takes for the probe's 6,000,000-iteration pure-Python",
+    "loop; repeated work as exact counts against one job's. Job counts are equal-cores (the CPUs of the",
+    "fastest kind) or all-cpus, never a number. The figures in each why were measured on the reference",
+    "machine (12 performance and 4 efficiency cores), idle. A row may be appended; a single pull request",
+    "is never asked for these.",
+    "The ceiling probe starts N processes at once after one untimed launch; each runs the loop for the same",
+    "1-second window, and the ceiling is the sum of their loop rates over one lone process's rate, the best",
+    "of the launches. An earlier probe on the reference machine timed a fixed amount of work per process",
+    "(6,000,000 iterations, with import numpy inside the timed part) and divided N times the lone CPU time by",
+    "the mean CPU time; on 2026-11-29 it read 7.89 at 12 and 10.18 at 16, where this probe read 10.28 at 12",
+    "and 11.57 at 16. They count different things, so a share is taken against this probe only: 6.5x was",
+    "0.867 of the earlier probe's 7.5 at 12, and that share does not carry over.",
+    "Interference only lowers a rate, so the reference ceiling is the best launch over every gated ceiling run",
+    "of the day, and the share, the lone-core unit and the minimum ceiling come from that one block. On",
+    "2026-11-29 (UTC) the runs gave, at 12 and 16 jobs: 8.39 and 8.97 (21:10, 5 launches each), 10.28 and",
+    "11.57 (22:50, 7 launches), 9.56 and 9.05 (23:14, 9 launches); the lone-core unit 0.2563, 0.2555 and",
+    "0.2557 s."
+  ],
+  "version": 1,
+  "ceiling": {"loop": "python", "rule": "best-launch"},
+  "targets": [
+    {
+      "id": "big-world-speed-up",
+      "kind": "speedup",
+      "cases": ["links-xl"],
+      "min_rows": 2500000,
+      "jobs": "equal-cores",
+      "share_of_ceiling": 0.6322,
+      "why": "6.5x at 12 jobs on the reference machine, where 12 busy processes did 10.28 lone cores' work (best launch over the probe's gated runs of 2026-11-29)"
+    },
+    {
+      "id": "per-run-tables-built-once",
+      "kind": "builds",
+      "cases": "all",
+      "jobs": "all-cpus",
+      "builders": ["counted layouts", "period layouts", "history chains", "projection sources"],
+      "max_over_one_job": 1.0,
+      "why": "a table one run needs is built once at any job count, as at one job"
+    },
+    {
+      "id": "lookups-within-one-job",
+      "kind": "work_ratio",
+      "counter": "lookups",
+      "cases": "all",
+      "jobs": "all-cpus",
+      "max_ratio": 1.25,
+      "why": "the parent rows all workers look up together, within 1.25x of one job's"
+    },
+    {
+      "id": "philox-within-one-job",
+      "kind": "work_ratio",
+      "counter": "philox_blocks",
+      "cases": "all",
+      "jobs": "all-cpus",
+      "max_ratio": 1.25,
+      "why": "the Philox blocks all workers draw together, within 1.25x of one job's"
+    },
+    {
+      "id": "every-world-in-its-wall",
+      "kind": "wall",
+      "cases": ["links", "large", "counts", "temporal", "history"],
+      "jobs": "all-cpus",
+      "max_lone_core_units": 3.13,
+      "min_ceiling": 10.41,
+      "why": "0.8 s or less at 16 jobs on the reference machine, idle, where one lone-core unit took 0.2555 s; min_ceiling is 0.9 of its ceiling at 16 jobs (11.57); on a machine whose ceiling at all its CPUs is under min_ceiling lone cores the target does not apply"
+    },
+    {
+      "id": "summed-memory",
+      "kind": "memory",
+      "cases": "all",
+      "jobs": "all-cpus",
+      "max_growth": 0.1,
+      "why": "the footprint (PSS on Linux) summed over every process grows by 10 % at most against the baseline given with --against"
+    },
+    {
+      "id": "bytes-identical",
+      "kind": "bytes",
+      "jobs": "all-cpus",
+      "why": "every fingerprint the same at every job count and across shards"
+    }
+  ]
+}
