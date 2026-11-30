@@ -144,6 +144,16 @@ def _python() -> Tuple[str, str]:
     return executable, os.path.realpath(executable)
 
 
+def _framework_binary() -> Optional[str]:
+    """The binary a framework build's launcher executes, ``None`` for any other build.
+
+    The python.org framework build's ``bin/python3`` re-executes the real interpreter that sits in
+    ``Resources/Python.app`` under the base prefix; the sandbox must let it.
+    """
+    found = os.path.join(sys.base_prefix, "Resources", "Python.app", "Contents", "MacOS", "Python")
+    return os.path.realpath(found) if os.path.isfile(found) else None
+
+
 def _real(path: Any) -> Optional[str]:
     try:
         return os.path.realpath(str(path))
@@ -745,7 +755,18 @@ def _seatbelt_command(reads: Sequence[str], tail: Sequence[str]) -> List[str]:
     executable, real = _python()
     block = [_policy.SEATBELT_EXEC_RULE, _policy.seatbelt_read_rule(len(reads))]
     profile = _PROFILE.read_text(encoding="utf-8") + "\n" + "\n".join(block) + "\n"
-    argv = [_SANDBOX_EXEC, "-p", profile, "-D", f"EXEC0={executable}", "-D", f"EXEC1={real}"]
+    launched = _framework_binary() or real
+    argv = [
+        _SANDBOX_EXEC,
+        "-p",
+        profile,
+        "-D",
+        f"EXEC0={executable}",
+        "-D",
+        f"EXEC1={real}",
+        "-D",
+        f"EXEC2={launched}",
+    ]
     for index, path in enumerate(reads):
         argv += ["-D", f"READ{index}={path}"]
     return [*argv, *tail]

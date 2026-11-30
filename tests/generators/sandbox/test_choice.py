@@ -242,3 +242,31 @@ def test_a_named_sandbox_that_works_is_the_one_used(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(_host, "bubblewrap_problem", lambda: None)
     monkeypatch.setattr(_host, "landlock_problem", lambda: None)
     assert _host.choose(["learned"], "landlock") == _host.LANDLOCK
+
+
+def _exec_params(argv: List[str]) -> Dict[str, str]:
+    pairs = (argv[index + 1] for index, value in enumerate(argv) if value == "-D")
+    return dict(pair.split("=", 1) for pair in pairs if pair.startswith("EXEC"))
+
+
+def test_a_framework_build_may_execute_its_real_binary_and_nothing_else(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prefix = tmp_path / "Versions" / "3.12"
+    binary = prefix / "Resources" / "Python.app" / "Contents" / "MacOS" / "Python"
+    binary.parent.mkdir(parents=True)
+    binary.write_text("", encoding="utf-8")
+    monkeypatch.setattr(sys, "base_prefix", str(prefix))
+    params = _exec_params(_host._seatbelt_command([str(prefix)], ["python"]))
+    assert set(params.values()) >= {os.path.realpath(str(binary))}
+    # The interpreter itself and the launcher's target: nothing under the prefix beyond them.
+    assert len(set(params.values())) <= 3
+    assert os.path.realpath(str(prefix)) in _host._interpreter_roots()
+
+
+def test_without_a_framework_binary_no_extra_path_is_allowed_to_execute(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "base_prefix", str(tmp_path))
+    params = _exec_params(_host._seatbelt_command([], ["python"]))
+    assert not any(str(tmp_path) in value for value in params.values())

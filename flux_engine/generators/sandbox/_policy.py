@@ -30,8 +30,13 @@ __all__ = [
 #: The Seatbelt profile the worker runs under, before the rules the engine appends.
 PROFILE = Path(__file__).with_name("seatbelt.sb")
 
-#: The rule that lets the worker execute the interpreter, by two parameters.
-SEATBELT_EXEC_RULE = '(allow process-exec (literal (param "EXEC0")) (literal (param "EXEC1")))'
+#: The rule that lets the worker execute the interpreter, by three parameters: the interpreter as
+#: started, as resolved, and the binary a framework build's launcher runs (the resolved one again
+#: where the build has no launcher).
+SEATBELT_EXEC_RULE = (
+    '(allow process-exec (literal (param "EXEC0")) (literal (param "EXEC1"))'
+    ' (literal (param "EXEC2")))'
+)
 
 #: The flags bubblewrap starts with, before the system's libraries and the engine's reads.
 BUBBLEWRAP_FIXED: Sequence[str] = (
