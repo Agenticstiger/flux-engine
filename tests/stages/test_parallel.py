@@ -800,15 +800,14 @@ def test_a_pool_leaves_no_copy_of_the_plans_behind_however_its_run_ends(
     plan, expose, root = _rendered(3 * parallel.MIN_ROWS_PER_JOB + 7)
     before = _writers_of_copies()
     for _ in range(4):
-        try:
+        if ending == "fewer slices than workers":
             with parallel.framed_pool({"fine": (plan, expose)}, root=root, workers=3) as pool:
-                if ending == "fewer slices than workers":
-                    pool.submit("fine", rows=(0, 2)).join()
-                else:
-                    pool.submit("fine")
-                    raise LookupError("the run is refused once its slices are handed out")
-        except LookupError:
-            pass
+                pool.submit("fine", rows=(0, 2)).join()
+            continue
+        with pytest.raises(LookupError, match="refused once its slices"):
+            with parallel.framed_pool({"fine": (plan, expose)}, root=root, workers=3) as pool:
+                pool.submit("fine")
+                raise LookupError("the run is refused once its slices are handed out")
     left = _writers_of_copies() - before
     for thread in left:
         thread.join(timeout=30)
