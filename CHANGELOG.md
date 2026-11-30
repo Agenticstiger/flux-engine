@@ -73,7 +73,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   the bundle's store, as an `int64` `.npy` at one decimal scale, and the Simulation holds its axes, the scale and a
   descriptor. The loader restores the same decimal texts the inline form holds, so a run draws the same rows and
   carries the same generator digest. The plan lists these blobs under `storeBlobs`. A smaller table, a table that
-  is not dense or not spelled canonically, and one that needs more than 18 decimal places stay inline.
+  is not dense or not spelled canonically, one that needs more than 18 decimal places, and one whose blob would pass
+  the clique-table cap of 32 MiB (just under 4.2 million cells) stay inline. A stored form that gives more cells
+  than the cap holds is refused (`FLX-3105`) before the store is opened. `fluxsim calibrate` carries into its
+  candidates and into the calibrated bundle a store of the blobs the bundle's documents cite, each read and checked as
+  on any read, and nothing else under `store/`.
 - `EVIDENCE.md` names, under "Reproducibility", the media type, digest and size of each blob a shipped run read
   from its bundle's store. A run that read none has the section as before.
 

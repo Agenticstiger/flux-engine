@@ -295,7 +295,9 @@ class _Evaluator:
                     if parameter.document == name
                 ]
                 data = splice(data.decode("utf-8"), edits).encode("utf-8")
-            (bundle / name).write_bytes(data)
+            path = bundle / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
 
 
 def _receipt(layout: Any) -> Mapping[str, Any]:
@@ -447,13 +449,18 @@ def _locations(prepared: _Prepared, files: Mapping[str, bytes]) -> Dict[str, Dic
     return found
 
 
-def _candidate_files(prepared: _Prepared) -> Dict[str, bytes]:
-    """The files a candidate bundle holds: the FLUX and FLUID documents and the lockfile, as the bundle has them."""
+def _candidate_files(prepared: _Prepared, bundle: Path) -> Dict[str, bytes]:
+    """The files a candidate bundle holds: the FLUX and FLUID documents, the lockfile and the store, as the bundle has them."""
     from flux_engine.seam.resolve import LOCK_FILE_NAME
+    from flux_engine.seam.stored_tables import STORE_DIRECTORY
+    from flux_engine.store import store_files
 
     loaded = prepared.loaded
     names = [*loaded.flux_file_names, *loaded.fluid_file_names, LOCK_FILE_NAME]
-    return {name: loaded.file_bytes[name] for name in names if name in loaded.file_bytes}
+    files = {name: loaded.file_bytes[name] for name in names if name in loaded.file_bytes}
+    stored = store_files(Path(bundle) / STORE_DIRECTORY, loaded.store_blobs)
+    files.update({f"{STORE_DIRECTORY}/{name}": data for name, data in stored.items()})
+    return files
 
 
 def patch_document(
@@ -612,7 +619,7 @@ def run_fit(request: FitRequest) -> FitOutcome:
     check_output(request.out, request.bundle)
     prepared = _prepare(request, ceilings)
     held_out_note = _preflight_held_out(request, prepared)
-    files = _candidate_files(prepared)
+    files = _candidate_files(prepared, request.bundle)
     locations = _locations(prepared, files)
     calibration = _counted(prepared, held_out=False)
     state = Path(request.state_dir) if request.state_dir is not None else Path(".flux")

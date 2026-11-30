@@ -68,10 +68,9 @@ def _one(
     descriptor = parse_descriptor(form["table"])
     if descriptor.media_type != CLIQUE_TABLE:
         raise FluxError(FLX_3800, f"{printable(where)}: the table is not a clique table")
-    cells = 1
-    for axis in axes:
-        cells *= len(axis)
-    if cells * 8 > MEDIA_TYPES[CLIQUE_TABLE].cap:
+    from flux_engine.store.clique import clique_table_size
+
+    if clique_table_size(tuple(len(axis) for axis in axes)) > MEDIA_TYPES[CLIQUE_TABLE].cap:
         raise _refuse(where, "has more cells than the store holds")
     hooks = store_reader.registered()
     if hooks is None:

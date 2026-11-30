@@ -29,8 +29,9 @@ import json
 import os
 import secrets
 import stat
+import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Union
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Union
 
 from flux_engine.core.canonical import sha256_hex, sha256_hex_chunks
 from flux_engine.core.errors import FluxError
@@ -338,7 +339,7 @@ def _known_manifests(top: _Directory) -> Dict[str, Descriptor]:
         for entry in listed:
             parsed = parse_descriptor(entry)
             known[parsed.digest] = parsed
-    except (ValueError, AttributeError, TypeError, FluxError):
+    except (ValueError, AttributeError, TypeError, RecursionError, FluxError):
         pass
     return known
 
@@ -438,3 +439,34 @@ def write_blob(
     finally:
         for directory in reversed(opened):
             directory.close()
+
+
+def store_files(
+    root: PathLike, descriptors: Iterable[Union[Descriptor, Mapping[str, Any]]]
+) -> Dict[str, bytes]:
+    """The files of a store that holds the blobs *descriptors* cite, by their names in the store.
+
+    Each blob is read from the store at *root* with :func:`read_blob`, so a link, a file that is
+    not regular or a blob that is not what its descriptor says is refused as it is on any read,
+    and written with :func:`write_blob` to a new store in a scratch directory, whose
+    ``oci-layout``, ``index.json`` and blobs are returned. Nothing else under *root* is read, so a
+    copy of a bundle made from these files holds only what its documents cite.
+    """
+    parsed = sorted({parse_descriptor(item) for item in descriptors}, key=lambda item: item.digest)
+    if not parsed:
+        return {}
+    with tempfile.TemporaryDirectory(prefix="fluxsim-store-") as scratch:
+        target = Path(scratch) / "store"
+        for descriptor in parsed:
+            write_blob(
+                target,
+                descriptor.media_type,
+                read_blob(root, descriptor),
+                dict(descriptor.annotations) or None,
+            )
+        files: Dict[str, bytes] = {}
+        for here, _, names in os.walk(target):
+            for name in names:
+                path = Path(here) / name
+                files[path.relative_to(target).as_posix()] = path.read_bytes()
+    return dict(sorted(files.items()))

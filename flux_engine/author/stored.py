@@ -7,8 +7,9 @@
 A column drawn given other columns holds its weights as a nested mapping of decimal texts, one text
 for each cell of the product of the given columns' classes and its own. Spelled in YAML a cell costs
 80 to 110 bytes with its register entry, so a wide clique outgrows the bundle file bound. A table of
-at least :data:`STORE_MIN_CELLS` cells is written instead as its axes, a scale and the descriptor of a
-blob in ``<bundle>/store/``: an ``int64`` array holding each text times ``10**scale``.
+at least :data:`STORE_MIN_CELLS` cells, and whose blob fits the media type's cap, is written instead
+as its axes, a scale and the descriptor of a blob in ``<bundle>/store/``: an ``int64`` array holding
+each text times ``10**scale``.
 :func:`flux_engine.seam.resolve.load_bundle` reads it back as the same nested mapping, so the draws
 do not move.
 """
@@ -21,7 +22,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.starter import StarterFile
-from flux_engine.store import CLIQUE_TABLE, encode_clique_table, write_blob
+from flux_engine.store import CLIQUE_TABLE, MEDIA_TYPES, encode_clique_table, write_blob
 from flux_engine.store.weights import WEIGHT_KEYS, cells_of, flatten, shape_of
 
 __all__ = ["STORE_MIN_CELLS", "externalise_tables", "write_scratch_files"]
@@ -39,15 +40,21 @@ _BLOB_PURPOSE = "a conditional weight table too large for the Simulation, cited 
 
 
 def _stored(value: Any, *, binned: bool) -> Optional[Tuple[Dict[str, Any], bytes]]:
-    """The stored form of *value* with its blob, or ``None`` when it is small or cannot be stored exactly."""
+    """The stored form of *value* with its blob, or ``None`` when it is small, cannot be stored exactly or is past the media type's cap."""
     axes = shape_of(value, binned=binned)
     if axes is None or cells_of(axes) < STORE_MIN_CELLS:
+        return None
+    cap = MEDIA_TYPES[CLIQUE_TABLE].cap
+    if cells_of(axes) * 8 > cap:
         return None
     flat = flatten(value, axes, binned=binned)
     if flat is None:
         return None
     scale, array = flat
-    return {"axes": axes, "scale": scale, "table": None}, encode_clique_table(array)
+    body = encode_clique_table(array)
+    if len(body) > cap:
+        return None
+    return {"axes": axes, "scale": scale, "table": None}, body
 
 
 def _walk(node: Any, found: List[Tuple[Dict[str, Any], bytes]]) -> Any:

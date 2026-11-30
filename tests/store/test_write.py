@@ -67,6 +67,14 @@ def test_an_unreadable_index_is_rewritten_from_what_the_writer_knows(store: Path
     assert [m["digest"] for m in manifests] == [second.digest]
 
 
+def test_a_deeply_nested_index_is_rewritten_like_any_other_unreadable_one(store: Path) -> None:
+    write_blob(store, TEXT_MARKDOWN, b"one\n")
+    (store / "index.json").write_text('{"manifests":' + "[" * 100_000)
+    second = write_blob(store, TEXT_MARKDOWN, b"two\n")
+    manifests = json.loads((store / "index.json").read_text())["manifests"]
+    assert [m["digest"] for m in manifests] == [second.digest]
+
+
 def test_the_reader_never_needs_the_index(store: Path) -> None:
     descriptor = write_blob(store, TEXT_MARKDOWN, b"three\n")
     (store / "index.json").unlink()

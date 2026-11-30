@@ -21,6 +21,7 @@ from typing import Any
 _HOMES = {
     "read_blob": "blobs",
     "read_document": "blobs",
+    "store_files": "blobs",
     "write_blob": "blobs",
     "decode_clique_table": "clique",
     "encode_clique_table": "clique",
@@ -59,5 +60,6 @@ __all__ = [
     "read_blob",
     "read_document",
     "read_markdown",
+    "store_files",
     "write_blob",
 ]

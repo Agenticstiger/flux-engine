@@ -17,12 +17,13 @@ from __future__ import annotations
 
 import re
 from math import prod
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
-
-import numpy
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.core.errors import FluxError
 from flux_engine.store.errors import FLX_3803
+
+if TYPE_CHECKING:
+    import numpy
 
 __all__ = [
     "MAX_SCALE",
@@ -156,6 +157,9 @@ def flatten(
         if any(cell is None or cell > _INT64_MAX for cell in cells):
             return None
         rows.append([int(cell) for cell in cells if cell is not None])
+    # numpy is imported here, so reading the keys and the stored form of a table loads none.
+    import numpy
+
     shape = tuple(len(axis) for axis in axes)
     return scale, numpy.array(rows, dtype="int64").reshape(shape)
 

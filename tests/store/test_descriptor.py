@@ -94,7 +94,7 @@ def test_exactly_the_bounds_are_accepted() -> None:
 def test_the_table_is_closed_and_has_the_caps_the_record_states() -> None:
     caps = {name: row.cap for name, row in MEDIA_TYPES.items()}
     assert caps == {
-        CLIQUE_TABLE: 256 * 1024**2,
+        CLIQUE_TABLE: 32 * 1024**2,
         TEXT_MARKDOWN: 1024**2,
         RECORD_JSON: 16 * 1024**2,
         NDJSON_GZIP: 1024**3,

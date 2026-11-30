@@ -139,8 +139,10 @@ class MediaType:
 def _table() -> Mapping[str, MediaType]:
     rows = (
         # A body is checked against the bound shape by the clique-table codec, which needs
-        # that shape; the table's reader hands the bytes on.
-        MediaType(CLIQUE_TABLE, 256 * MIB, _passthrough),
+        # that shape; the table's reader hands the bytes on. The cap holds just under 4.2 million
+        # cells, and a table is rebuilt as nested texts of about 50 bytes a cell, so it also bounds
+        # the memory a stored table takes once it is read.
+        MediaType(CLIQUE_TABLE, 32 * MIB, _passthrough),
         MediaType(TEXT_MARKDOWN, 1 * MIB, read_markdown),
         MediaType(RECORD_JSON, 16 * MIB, _passthrough),
         # A compressed body is inflated by its caller through inflate_ndjson, which needs the

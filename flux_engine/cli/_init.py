@@ -857,6 +857,21 @@ def _remove_request(request: Path) -> List[Path]:
     return _unlink_if_there(request) + _rmdir_if_empty(request.parent)
 
 
+def _rmdir_parents_of(directory: Path, names: Tuple[str, ...]) -> List[Path]:
+    """Remove the directories inside *directory* that removing *names* left empty, deepest first.
+
+    A file with a directory in its name (a bundle's ``store/``) leaves those. *directory* itself stays.
+    Returns what is still there.
+    """
+    left: List[Path] = []
+    for name in sorted(names, key=len, reverse=True):
+        for parent in (directory / name).parents:
+            if parent == directory or directory not in parent.parents:
+                break
+            left += _rmdir_if_empty(parent)
+    return left
+
+
 def _remove(directory: Path, names: Tuple[str, ...], request: Optional[Path] = None) -> List[Path]:
     """Remove the files *names* ``init`` wrote into *directory* and its *request*, and the directory when it is empty.
 
@@ -865,12 +880,7 @@ def _remove(directory: Path, names: Tuple[str, ...], request: Optional[Path] = N
     left: List[Path] = []
     for name in names:
         left += _unlink_if_there(directory / name)
-    # What a file with a directory in its name (a bundle's `store/`) leaves: the empty directories.
-    for name in sorted(names, key=len, reverse=True):
-        for parent in (directory / name).parents:
-            if parent == directory or directory not in parent.parents:
-                break
-            left += _rmdir_if_empty(parent)
+    left += _rmdir_parents_of(directory, names)
     if request is not None:
         left += _remove_request(request)
     return left + _rmdir_if_empty(directory)
@@ -966,6 +976,7 @@ def _written_each(root: Path, bundles: List[Any], asked: _AuthorRequest) -> Stag
         for path, was_there, files, request in written:
             for name in files:
                 left += _unlink_if_there(path / name)
+            left += _rmdir_parents_of(path, files)
             if not was_there:
                 shutil.rmtree(path, ignore_errors=True)
                 left.append(path)

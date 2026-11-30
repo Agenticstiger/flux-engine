@@ -116,7 +116,7 @@ reader. Adding one is a change to that table, which brings its parser and that p
 
 | Media type | Cap | Read by | Added by |
 |---|---|---|---|
-| `application/vnd.agentics.flux.clique-table.v1+npy`: NumPy `.npy` version 1.0, dtype `<i8`, C order | 256 MiB | the engine, which compares the header with the one the bound shape gives and never parses it | the first change that stores clique tables |
+| `application/vnd.agentics.flux.clique-table.v1+npy`: NumPy `.npy` version 1.0, dtype `<i8`, C order | 32 MiB | the engine, which compares the header with the one the bound shape gives and never parses it | the first change that stores clique tables |
 | `text/markdown`, UTF-8 | 1 MiB | the engine, as NFC text with no control character but line ends and tabs | the store itself |
 | a model file type | 1 GiB | nobody in the engine: its bytes go to the sandboxed worker only (ADR 0042) | the first plugin that reads a model |
 | `application/vnd.agentics.flux.record.v1+json` | 16 MiB | the caller that named the descriptor, as bytes it parses with the standard library's `json` under its own bounds | the store itself, for records of later decisions |
@@ -235,7 +235,11 @@ standard tools read the blob without the engine. The engine never parses the hea
 writer gives for the shape the Simulation binds, compares those bytes with the start of the blob, and reads the cells
 after them, so a header cannot state a shape, a dtype or an order of its own. The decimal texts of the table are kept
 as integers at one scale `10**k`, with `k` at most 18, so the loader restores the same texts and the draws keep their
-bytes. A table below 1024 cells stays inline, and so does a table that needs more than 18 places or whose texts are
-not in their canonical spelling. In the Simulation the table is the form `{axes, scale, table}`, where `table` is
+bytes. A table below 1024 cells stays inline, and so does a table that needs more than 18 places, whose texts are
+not in their canonical spelling, or whose blob would pass the type's cap of 32 MiB, which holds just under 4.2 million
+cells. The cap bounds the memory of a read as well as the file: a stored table is rebuilt as nested decimal texts of
+about 50 bytes a cell, so a blob at the cap restores to a few hundred megabytes, where a cap of 256 MiB would have
+allowed more than a gigabyte and a half. A stored form whose axes give more cells than the cap holds, header included,
+is refused before the store is opened. In the Simulation the table is the form `{axes, scale, table}`, where `table` is
 the blob's descriptor. Rejected: safetensors, whose JSON header is one more thing to parse for a single array; Arrow
 IPC and Parquet, which this ADR bars; and keeping the weights in YAML, which outgrows the bundle file bound.

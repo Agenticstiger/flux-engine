@@ -22,7 +22,7 @@ from numpy.lib import format as npy_format
 from flux_engine.core.errors import FluxError
 from flux_engine.store.errors import FLX_3803
 
-__all__ = ["MAX_AXES", "decode_clique_table", "encode_clique_table"]
+__all__ = ["MAX_AXES", "clique_table_size", "decode_clique_table", "encode_clique_table"]
 
 #: Axes a table may have: a clique joins few columns, and the header stays far inside its limit.
 MAX_AXES = 32
@@ -70,6 +70,15 @@ def _header(axes: Tuple[int, ...]) -> bytes:
     except ValueError:
         raise _refuse("the shape cannot be written in a version 1.0 header") from None
     return buffer.getvalue()
+
+
+def clique_table_size(shape: Sequence[int]) -> int:
+    """The length in bytes of the blob that holds a table of *shape*: its header and eight bytes a cell."""
+    axes = _shape(shape)
+    cells = 1
+    for axis in axes:
+        cells *= axis
+    return len(_header(axes)) + 8 * cells
 
 
 def decode_clique_table(data: bytes, shape: Sequence[int]) -> "numpy.ndarray[Any, Any]":
