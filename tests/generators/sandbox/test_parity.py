@@ -12,17 +12,25 @@ refusal has the same code and the same words, the plan records which way the plu
 
 from __future__ import annotations
 
+import hashlib
+import importlib
 import json
+import statistics
+import sys
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 import pytest
 
 from flux_engine.cli import main
-from flux_engine.generators.sandbox import AllowedGenerators
+from flux_engine.generators import registry
+from flux_engine.generators.request import ColumnRequest, Request
+from flux_engine.generators.sandbox import AllowedGenerators, _host
 from flux_engine.stages.plan import plan
+from flux_engine.stages.run import run as run_stage
 
-from ..conftest import edit_emit, make_distribution, plugin_bundle
+from ..conftest import PACKAGE, edit_emit, make_distribution, plugin_bundle
 from .conftest import LABEL, mechanism
 
 pytestmark = pytest.mark.integration
@@ -66,6 +74,56 @@ def test_the_sandboxed_worker_gives_the_bytes_the_unsandboxed_worker_gives(
     for key in ("bundleDigest", "inputDigest", "emits"):
         if key in unboxed:
             assert unboxed[key] == boxed[key], key
+
+
+def _ran(tmp_path: Path, mode: str, jobs: int) -> Path:
+    """The one run directory of a whole ``run`` of the plugin bundle under *mode*."""
+    bundle = plugin_bundle(tmp_path, name=f"bundle-{mode}", options={"temperature": "1"})
+    state = tmp_path / f"state-{mode}"
+    done = run_stage(
+        bundle,
+        state_dir=state,
+        jobs=jobs,
+        allow_generators=AllowedGenerators(("learned",), sandbox=mode),
+        generator_path=tmp_path / "site",
+    )
+    assert done.exit_code == 0, done.stderr
+    (directory,) = state.glob("runs/*")
+    return directory
+
+
+#: What a run's recorded plan moves: the plan, and what names its digest.
+_NAMES_THE_PLAN = {"plan.json", "receipt.json", "lineage.ndjson", "run-digest.json"}
+
+
+@pytest.mark.parametrize("jobs", [1, 4])
+def test_a_run_under_the_sandbox_writes_the_row_bytes_and_run_digests_it_writes_under_none(
+    installed: Path, tmp_path: Path, jobs: int
+) -> None:
+    unboxed = _ran(tmp_path, "none", jobs)
+    boxed = _ran(tmp_path, "auto", jobs)
+    assert sorted(path.name for path in unboxed.rglob("*")) == sorted(
+        path.name for path in boxed.rglob("*")
+    )
+    rows = sorted(path.relative_to(unboxed) for path in (unboxed / "emits").iterdir())
+    assert rows, "the run wrote no rows"
+    for path in rows:
+        assert _sha256(unboxed / path) == _sha256(boxed / path), path
+    # Every artifact that does not name the plan is the same file.
+    for path in sorted(unboxed.rglob("*")):
+        if path.is_file() and path.name not in _NAMES_THE_PLAN:
+            assert _sha256(path) == _sha256(boxed / path.relative_to(unboxed)), path.name
+    left = json.loads((unboxed / "run-digest.json").read_text(encoding="utf-8"))
+    right = json.loads((boxed / "run-digest.json").read_text(encoding="utf-8"))
+    assert left["components"] == right["components"]
+    assert left["inputDigest"] == right["inputDigest"]
+    # The plan records how the plugin ran, so its own digest is the one thing that differs.
+    assert left.pop("planDigest") != right.pop("planDigest")
+    assert left == right
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _evidence(tmp_path: Path, capsys: pytest.CaptureFixture[str], *flags: str) -> str:
@@ -285,3 +343,65 @@ def test_the_shares_of_a_plugin_run_joined_are_the_whole_runs_data(
     assert [tuple(row) for share in shares for row in share.emit(expose).rows] == [
         tuple(row) for row in whole.emit(expose).rows
     ]
+
+
+#: The ADR's cost bound: a table of this size costs at most this much more through the worker.
+_COST_ROWS, _COST_COLUMNS, _COST_BOUND_SECONDS = 32_561, 13, 0.5
+
+
+@pytest.mark.slow
+def test_the_worker_adds_at_most_half_a_second_to_a_run_of_32561_rows_of_13_int_columns(
+    installed: Path,
+) -> None:
+    asked = Request(
+        expose_id="e",
+        columns=tuple(
+            ColumnRequest(
+                name=f"c{index}",
+                type="INT",
+                nullable=False,
+                constraints={"range": {"min": "0", "max": "1000"}},
+            )
+            for index in range(_COST_COLUMNS)
+        ),
+        n=_COST_ROWS,
+        start=0,
+        stop=_COST_ROWS,
+        seed=b"\x01" * 32,
+        options={},
+    )
+    chosen = mechanism()
+
+    def in_process() -> Any:
+        resolved = registry.resolve("learned", "fxgen-plugin", "1.0", generator_path=installed)
+        for name in [m for m in sys.modules if m == PACKAGE or m.startswith(PACKAGE + ".")]:
+            del sys.modules[name]
+        importlib.invalidate_caches()
+        plugin = registry.load(resolved)({})
+        plugin.statement(asked)
+        return plugin.generate(asked, 0, _COST_ROWS)
+
+    def in_worker() -> Any:
+        resolved = registry.resolve("learned", "fxgen-plugin", "1.0", generator_path=installed)
+        worker = _host.start(resolved, expose_id="e", options={}, name=LABEL, mechanism=chosen)
+
+        try:
+            worker.statement(asked)
+            return worker.generate(asked, 0, _COST_ROWS)
+        finally:
+            worker.close()
+
+    medians: Dict[str, float] = {}
+    values: Dict[str, Any] = {}
+    for label, make in (("process", in_process), ("worker", in_worker)):
+        seconds = []
+        for _ in range(3):
+            began = time.perf_counter()
+            values[label] = make()
+            seconds.append(time.perf_counter() - began)
+        medians[label] = statistics.median(seconds)
+    assert [list(column) for column in values["process"]] == [
+        list(column) for column in values["worker"]
+    ]
+    added = medians["worker"] - medians["process"]
+    assert added <= _COST_BOUND_SECONDS, (medians, added)

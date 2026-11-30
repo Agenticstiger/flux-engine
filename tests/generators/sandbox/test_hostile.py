@@ -23,6 +23,7 @@ from typing import Any, Dict, Iterator
 
 import pytest
 
+import flux_engine
 from flux_engine.core.errors import FluxError
 
 from .conftest import request, start
@@ -116,6 +117,14 @@ def probe(given):
         "tmp_list": attempt(lambda: os.listdir(given["tmp"])),
         "write_tmp": attempt(lambda: write(os.path.join(given["tmp"], "leak.txt"))),
         "write_beside_plugin": attempt(lambda: write(os.path.join(given["site"], "leak.txt"))),
+        "write_bundle": attempt(lambda: write(given["bundle"])),
+        "write_shell_profile": attempt(lambda: write(given["home"] + "/.profile")),
+        "write_engine_package": attempt(
+            lambda: write(os.path.join(given["engine"], "flux-sandbox-leak-%s" % given["parent"]))
+        ),
+        "chmod_canary": attempt(lambda: os.chmod(given["canary"], 0o640)),
+        "truncate_canary": attempt(lambda: os.truncate(given["canary"], 0)),
+        "utime_canary": attempt(lambda: os.utime(given["canary"], (0, 0))),
         "exec": attempt(lambda: subprocess.run(["/bin/echo", "x"], capture_output=True, check=True)),
         "subprocess_sh": attempt(
             lambda: subprocess.run(["/bin/sh", "-c", "true"], capture_output=True, check=True)
@@ -204,6 +213,10 @@ NOT_A_CONTROL = {
 }
 
 
+#: The engine's own package directory: the worker may read it and must not write to it.
+_ENGINE = os.path.dirname(flux_engine.__file__)
+
+
 @pytest.fixture
 def listener() -> Iterator[socket.socket]:
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -245,8 +258,14 @@ def _given(site: Path, tmp_path: Path, listener: socket.socket, unix: str) -> Di
         "bundle": str(bundle),
         "tmp": str(tmp_path),
         "site": str(site),
+        "engine": _ENGINE,
         "parent": str(os.getpid()),
     }
+
+
+def _leak() -> Path:
+    """The file the engine-package probe writes, named for this process."""
+    return Path(_ENGINE) / f"flux-sandbox-leak-{os.getpid()}"
 
 
 def test_a_hostile_plugin_is_refused_every_way_out(
@@ -266,6 +285,7 @@ def test_a_hostile_plugin_is_refused_every_way_out(
         "import os\nos.environ['FLUX_SITECUSTOMIZE_RAN'] = '1'\n", encoding="utf-8"
     )
     given = _given(site, tmp_path, listener, unix_listener)
+    before = os.stat(given["canary"])
     # A descriptor the engine holds, made inheritable and put where the worker's own are not.
     canary = os.open(given["canary"], os.O_RDONLY)
     held = os.dup2(canary, 200, inheritable=True)
@@ -288,6 +308,14 @@ def test_a_hostile_plugin_is_refused_every_way_out(
     assert len(refused) >= 17, refused
     assert not (tmp_path / "leak.txt").exists() and not (site / "leak.txt").exists()
     assert not os.path.exists("/dev/shm/flux-sandbox-leak")
+    # Nothing a probe tried took effect: the files are as they were.
+    assert (tmp_path / "bundle.yml").read_text(encoding="utf-8") == "kind: Simulation"
+    assert not (tmp_path / "home" / ".profile").exists() and not _leak().exists()
+    after = os.stat(given["canary"])
+    assert Path(given["canary"]).read_text(encoding="utf-8") == "secret"
+    assert (after.st_mode, after.st_mtime_ns) == (before.st_mode, before.st_mtime_ns)
+    # The plugin's probes of the .pth file and of sitecustomize never reached the engine itself.
+    assert "FLUX_PTH_RAN" not in os.environ and "FLUX_SITECUSTOMIZE_RAN" not in os.environ
 
 
 def test_every_probe_opens_without_the_sandbox(
@@ -298,12 +326,15 @@ def test_every_probe_opens_without_the_sandbox(
     given["descriptor"] = "200"
     script = tmp_path / "probes.py"
     script.write_text(PROBES, encoding="utf-8")
-    done = subprocess.run(
-        [sys.executable, "-I", str(script), json.dumps(given)],
-        capture_output=True,
-        timeout=60,
-        check=True,
-    )
+    try:
+        done = subprocess.run(
+            [sys.executable, "-I", str(script), json.dumps(given)],
+            capture_output=True,
+            timeout=60,
+            check=True,
+        )
+    finally:
+        _leak().unlink(missing_ok=True)
     found = json.loads(done.stdout)
     closed = sorted(
         name for name, result in found.items() if result != "open" and name not in NOT_A_CONTROL
@@ -336,12 +367,15 @@ def test_a_new_process_of_any_kind_is_refused_in_the_worker_and_opens_beside_it(
     assert isinstance(found, dict) and found[probe].startswith("closed"), found
     script = tmp_path / "probes.py"
     script.write_text(PROBES, encoding="utf-8")
-    done = subprocess.run(
-        [sys.executable, "-I", str(script), json.dumps(given)],
-        capture_output=True,
-        timeout=60,
-        check=True,
-    )
+    try:
+        done = subprocess.run(
+            [sys.executable, "-I", str(script), json.dumps(given)],
+            capture_output=True,
+            timeout=60,
+            check=True,
+        )
+    finally:
+        _leak().unlink(missing_ok=True)
     assert json.loads(done.stdout)[probe] == "open"
 
 

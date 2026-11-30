@@ -11,7 +11,7 @@ import json
 import struct
 from datetime import date, datetime, timedelta, timezone, tzinfo
 from decimal import Decimal
-from typing import Any
+from typing import Any, List, Optional, Tuple
 
 import pytest
 from hypothesis import given, settings
@@ -204,13 +204,26 @@ _THREAD, _VM, _NEWUSER, _NEWNS = 0x10000, 0x100, 0x10000000, 0x20000
 _X32 = 0x40000000
 
 
-def _verdict(program: bytes, arch: str, number: int, arg0: int = 0, pid: int = 0) -> int:
+def _verdict(
+    program: bytes,
+    arch: str,
+    number: int,
+    arg0: int = 0,
+    pid: int = 0,
+    audit_arch: Optional[int] = None,
+) -> int:
     """What the kernel's classic BPF would answer for one call: a small interpreter of the program.
 
     Runs the instructions the filter uses (load a word, jump if equal, at least or any bit set, and
-    return) over a ``struct seccomp_data`` of *arch*, *number* and *arg0*.
+    return) over a ``struct seccomp_data`` of *arch*, *number* and *arg0*. *audit_arch* puts another
+    architecture word in the structure, as a process that enters the kernel by another ABI does.
     """
-    words = {0: number, 4: _linux.ARCHITECTURES[arch], 16: arg0 & 0xFFFFFFFF, 20: arg0 >> 32}
+    words = {
+        0: number,
+        4: _linux.ARCHITECTURES[arch] if audit_arch is None else audit_arch,
+        16: arg0 & 0xFFFFFFFF,
+        20: arg0 >> 32,
+    }
     instructions = [
         struct.unpack("<HBBI", program[at : at + 8]) for at in range(0, len(program), 8)
     ]
@@ -295,3 +308,82 @@ def test_the_landlock_rule_struct_has_the_kernel_layout_without_a_warning() -> N
         check=False,
     )
     assert done.returncode == 0, done.stderr
+
+
+# ----------------------------------------------------------------------------- the refused calls
+
+_I386 = 0x40000003  # AUDIT_ARCH_I386
+
+_CALLS_REFUSED = (
+    "chmod",
+    "fchmodat",
+    "fchmodat2",
+    "truncate",
+    "utimensat",
+    "setxattr",
+    "shmget",
+    "semget",
+    "msgget",
+    "mq_open",
+    "setpriority",
+    "kcmp",
+)
+
+
+def _refused_numbers() -> List[Tuple[str, str, int]]:
+    """``(architecture, name, number)`` for each call above that the architecture has, from the list."""
+    found = []
+    for name, x86, arm in _linux._REFUSED:
+        if name in _CALLS_REFUSED:
+            for arch, number in (("x86_64", x86), ("aarch64", arm)):
+                if number is not None:
+                    found.append((arch, name, number))
+    return found
+
+
+@pytest.mark.parametrize(
+    ("arch", "name", "number"),
+    _refused_numbers(),
+    ids=[f"{arch}-{name}" for arch, name, _ in _refused_numbers()],
+)
+def test_a_metadata_change_or_a_call_that_reaches_another_process_is_refused(
+    arch: str, name: str, number: int
+) -> None:
+    program = _linux.seccomp_program(arch, 4242)
+    assert _errno(_verdict(program, arch, number)) == 1, name
+    assert _errno(_verdict(program, arch, number, 4242)) == 1, name
+
+
+def test_every_call_the_filter_names_in_these_tests_is_in_the_list_for_each_architecture() -> None:
+    found = {(arch, name) for arch, name, _ in _refused_numbers()}
+    for name in _CALLS_REFUSED:
+        assert ("x86_64", name) in found or ("aarch64", name) in found, name
+    assert ("aarch64", "chmod") not in found  # the generic table has no such call
+
+
+@pytest.mark.parametrize("arch", sorted(_linux.ARCHITECTURES))
+@pytest.mark.parametrize(("position", "name"), [(0, "prlimit64"), (1, "sched_setaffinity")])
+def test_a_call_naming_a_process_is_allowed_for_zero_and_the_worker_s_own_and_refused_otherwise(
+    arch: str, position: int, name: str
+) -> None:
+    program = _linux.seccomp_program(arch, 4242)
+    number = _linux._OWN_OR_ZERO[arch][position]
+    assert _verdict(program, arch, number, 0) == _ALLOW, name
+    assert _verdict(program, arch, number, 4242) == _ALLOW, name
+    assert _errno(_verdict(program, arch, number, 4243)) == 1, name
+    assert _errno(_verdict(program, arch, number, 1)) == 1, name
+
+
+@pytest.mark.parametrize("arch", sorted(_linux.ARCHITECTURES))
+@pytest.mark.parametrize("foreign", [_I386, 0x40000028, 0xC000003E ^ 1, 0])
+def test_a_call_in_another_architecture_ends_the_process(arch: str, foreign: int) -> None:
+    program = _linux.seccomp_program(arch, 4242)
+    for number in (0, 1, 56, 220, 435):
+        assert _verdict(program, arch, number, audit_arch=foreign) == _KILL
+
+
+def test_the_other_known_architecture_s_word_ends_a_process_filtered_for_this_one() -> None:
+    for arch, other in (("x86_64", "aarch64"), ("aarch64", "x86_64")):
+        program = _linux.seccomp_program(arch, 4242)
+        assert _verdict(program, arch, 0, audit_arch=_linux.ARCHITECTURES[other]) == _KILL
+        assert _verdict(program, arch, 0) == _ALLOW

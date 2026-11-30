@@ -220,3 +220,47 @@ def test_a_reply_that_never_ends_or_announces_too_much_is_ended(
     assert refused.value.code.code == "FLX-3127"
     assert needle in str(refused.value), str(refused.value)
     assert time.monotonic() - began < 25
+
+
+_WAITS = """
+import time
+
+
+class Generator:
+    def statement(self, request):
+        return {"grade": "P5"}
+
+    def generate(self, request, start, stop):
+        time.sleep(60)
+        return [[]]
+
+
+def factory(options):
+    return Generator()
+"""
+
+
+def test_a_worker_that_waits_between_requests_is_not_ended_by_its_wall_clock(site: Path) -> None:
+    worker = start(site, _WAITS, limits=_host.Limits(wall_seconds=1.0))
+    try:
+        time.sleep(2.0)
+        assert worker.statement(request()) == {"grade": "P5"}
+        time.sleep(2.0)
+        assert worker.statement(request()) == {"grade": "P5"}
+    finally:
+        worker.close()
+
+
+def test_a_request_that_runs_past_the_wall_clock_is_ended_after_an_idle_wait(site: Path) -> None:
+    worker = start(site, _WAITS, limits=_host.Limits(wall_seconds=1.0))
+    began = time.monotonic()
+    try:
+        time.sleep(2.0)
+        assert worker.statement(request()) == {"grade": "P5"}
+        with pytest.raises(FluxError) as refused:
+            worker.generate(request(1, 1), 0, 1)
+    finally:
+        worker.close()
+    assert refused.value.code.code == "FLX-3127"
+    assert "wall-clock limit of 1 s" in str(refused.value)
+    assert time.monotonic() - began < 25
