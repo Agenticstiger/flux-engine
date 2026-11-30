@@ -60,7 +60,7 @@ Open `.flux/runs/<runId>/EVIDENCE.md` first: its last section, "What Was Not Pro
 - An object store target with no credentials is refused unless you pass `--sink-opt instance-identity=true`, so a run never asks the cloud's instance metadata service by surprise.
 - There is no telemetry, no update check and no LLM inside FLUX.
 - The [agent skills](skills/README.md) are plain text that runs on the model you choose, a local one included.
-- A generator plugin is your own code and is not sandboxed, so allow only plugins you trust. Install one with `pip install --only-binary :all: --target DIR <plugin>` and name `DIR` with `--generator-path`.
+- A generator plugin is your own code. It runs in a sandboxed worker, never in the engine's process: Seatbelt on macOS, on Linux bubblewrap when a probe run works, else Landlock and seccomp. `--generator-sandbox none` runs an unconfined worker with your rights, and Windows is refused unless you pass it. Allow only plugins you trust. Install one with `pip install --only-binary :all: --target DIR <plugin>` and name `DIR` with `--generator-path`.
 - CI checks it three ways: sockets are blocked in every test run, a real command line journey runs with no network, and a source scan looks for network and model clients. [Runs offline](docs/explanation/offline.md) has the details and the limits.
 
 ## Roadmap

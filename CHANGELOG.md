@@ -70,11 +70,16 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `LC_ALL` and `TZ` alone, and may not execute, fork or signal another process. It is held to an hour
   of wall clock and of CPU and half of the machine's physical memory. Values cross two pipes as
   bounded, typed JSON frames, nothing pickled, and the engine checks every one as before, so a run gives
-  the same bytes and every refusal the same code and words. `--generator-sandbox auto|none` on `plan`,
-  `run`, `apply` and `replay`: `auto` is the default and refuses where no sandbox can be applied
-  (`FLX-3126`, Windows among them); `none` runs the same worker as an unconfined process of its own,
-  never in the engine's process, with the rights of the person who runs it. The worker's standard error
-  goes to a capped file, and a failed worker (`FLX-3127`) quotes its scrubbed tail. The plan records,
+  the same bytes and every refusal the same code and words.
+  `--generator-sandbox auto|seatbelt|bubblewrap|landlock|none` on `plan`, `run`, `apply` and `replay`:
+  `auto` is the default and refuses where no sandbox can be applied (`FLX-3126`, Windows among them), and
+  a named mechanism that does not work here is refused; `none` runs the same worker as an unconfined
+  process of its own, never in the engine's process, with the rights of the person who runs it. The
+  worker's standard error goes to a capped file, removed with its directory as soon as the worker runs,
+  and a failed worker (`FLX-3127`) quotes its scrubbed tail. The wall clock runs per request. On Linux the
+  filter also refuses changes to a file's mode, owner, times and attributes, truncation by path, and
+  reaching other processes (their priority, their memory, System V IPC), and allows `prlimit` and the
+  scheduling calls only for the worker itself. The plan records,
   for each plugin, the mechanism, the digest of its path-free policy and the limits
   (`generators.<expose>.sandbox`), and `EVIDENCE.md` says it. A bundle that declares no plugin keeps
   every byte.

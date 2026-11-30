@@ -6,11 +6,16 @@ title: "ADR 0042: generator plugins run in a sandboxed worker"
 
 ## Status
 
-Accepted 2026-11-29. Not built yet. It replaces section 8 of
+Accepted 2026-11-29. Built, except section 4 step 3 (the engine handing a plugin model bytes from the store),
+which waits for the model store; the protocol leaves room for it. It replaces section 8 of
 [ADR 0032](./0032-a-generator-plugin-is-declared-graded-and-stored.md) ("there is no sandbox") and takes up that
 record's first "What would change this decision": a plugin's request and its returned values cross a process boundary, and
 the checks of its section 5 stay. The privacy account a plugin states is [ADR 0041](./0041-one-privacy-ledger-per-set-of-records.md)'s;
 the model bytes a plugin is handed are read as [ADR 0040](./0040-an-artefact-store-read-by-size-then-digest.md) reads a blob.
+
+**Amended 2026-11-30:** the macOS exec rule, the Linux filter's refusals and its allowance for the worker itself,
+the wall clock per request, the error file's removal as soon as the worker runs, the cap in W5, and the first and
+last frames and the hello now say what was built.
 
 **Amended 2026-11-29:** section 3 now says what section 5 decides: the limits change no row byte and are
 recorded and digested with the mechanism in the plan's `generators` member, beside `environmentDigest`.
@@ -81,7 +86,7 @@ for it.
 
 | System | Mechanism | When it holds |
 |---|---|---|
-| macOS | a deny-default Seatbelt profile, applied by `sandbox-exec` at the worker's `exec`; `process-exec` is allowed only for the worker's own interpreter and `process-fork` is denied | from the first instruction of the interpreter |
+| macOS | a deny-default Seatbelt profile, applied by `sandbox-exec` at the worker's `exec`; `process-exec` is allowed only for the interpreter as started and as resolved, and for a framework build's launcher target `<base prefix>/Resources/Python.app/Contents/MacOS/Python`, each by literal path, and `process-fork` is denied | from the first instruction of the interpreter |
 | Linux | the worker confines itself: hard resource limits, `PR_SET_NO_NEW_PRIVS`, a Landlock ruleset and the seccomp filter below. Landlock gives read-only access to the interpreter's prefix, the engine and the plugin's installation, write access to `/dev/null` alone, and, from ABI 4 and 6, no TCP and no abstract Unix sockets. Where a probe run of bubblewrap works, the worker also runs inside its namespaces (user, mount, PID, network, IPC, UTS) with read-only binds of the same directories, a private `/proc`, no `/tmp`, `--die-with-parent` and `--new-session` | before the worker imports any plugin code |
 | Windows | none | refused unless the command line says `--generator-sandbox none` |
 
@@ -89,8 +94,11 @@ The seccomp filter refuses `socket` and `socketpair` for every family, `execve` 
 started once the worker runs), `fork` and `vfork` where the architecture has them, `clone` unless its flags hold
 `CLONE_THREAD` and no namespace flag (a filter can read `clone`'s flags, which arrive in a register), `io_uring_setup`,
 `io_uring_enter` and `io_uring_register`, `ptrace`, `process_vm_readv` and `process_vm_writev`, `bpf`,
-`perf_event_open`, `keyctl`, `add_key` and `request_key`, `userfaultfd`, `mount`, `unshare` and `setns`. It answers
-`clone3` with `ENOSYS`, since its flags sit behind a pointer a filter cannot read, and the C library then falls back to
+`perf_event_open`, `keyctl`, `add_key` and `request_key`, `userfaultfd`, `mount`, `unshare` and `setns`. It refuses
+changes to a file's mode, owner, times and extended attributes and truncation by path, which Landlock does not
+mediate, and reaching other processes (`setpriority`, `ioprio_set`, `migrate_pages`, `move_pages`, `kcmp`, System V
+shared memory, semaphores and message queues, `mq_open`); `prlimit64` and the scheduling calls pass only for the
+worker itself. It answers `clone3` with `ENOSYS`, since its flags sit behind a pointer a filter cannot read, and the C library then falls back to
 `clone`. Before any of that, the filter loads the call's architecture and ends the process for any architecture but
 the native one, and on x86_64 it also ends the process for any call number with the x32 bit (`__X32_SYSCALL_BIT`) set,
 so no call reaches the kernel through `int 0x80`, the i386 `socketcall` or the x32 table. The `landlock` row, which has
@@ -112,13 +120,14 @@ is the person's: it is read only from the command line, never from a bundle, a p
   directory or the artefact store, not `/proc` beyond its own process.
 - **Write** nothing but `/dev/null` and its error file. It creates no file. Its two protocol pipes sit on private
   descriptors; descriptors 0 and 1 are `/dev/null`, and descriptor 2 is an error file that the engine opens for it in
-  a private temporary directory the engine makes and removes, outside every digest, capped by `RLIMIT_FSIZE`.
+  a private temporary directory it makes. The engine removes the file and the directory as soon as the worker runs
+  and reads the tail through a descriptor it keeps; the file is outside every digest and capped by `RLIMIT_FSIZE`.
 - **Reach** no network and no other process: no socket of any family, no Mach lookup beyond what the interpreter needs
   to start, no new process, and no program started once the interpreter runs.
 - **See** an environment of `PATH`, `LC_ALL` and `TZ` only, and no inherited descriptor but its two pipes, its error
   file and `/dev/null`.
-- **Use**, at most, the limits the engine sets: wall-clock time, CPU time, memory, and a file size equal to the error
-  file's cap, with core dumps off. Linux enforces memory through `RLIMIT_AS`; on macOS, where it is not enforced, the engine reads the worker's
+- **Use**, at most, the limits the engine sets: wall-clock time from each request to its answer, CPU time, memory,
+  and a file size equal to the error file's cap, with core dumps off. Linux enforces memory through `RLIMIT_AS`; on macOS, where it is not enforced, the engine reads the worker's
   footprint and ends the worker past the limit. A worker that passes a limit is ended and the run is refused. The
   limits change no row byte; they are recorded with the mechanism and digested in the plan's `generators` member,
   as section 5 states.
@@ -136,8 +145,9 @@ a float, `NaN` or an infinity is refused, and a bound per frame that the reader 
 frame. The engine writes requests to one pipe and reads replies from the other, each on a private descriptor of the
 worker, so a `print` in plugin code reaches `/dev/null` and never the protocol.
 
-1. **Hello.** The engine's first frame names the protocol (`flux-generator-worker/1`), a token of 32 random bytes from
-   `os.urandom`, the entry point, the distribution and version the registry resolved, and the options. The worker
+1. **Hello.** The engine's first frame, `init`, names the protocol (`flux-generator-worker/1`), a token of 32 random
+   bytes from `os.urandom`, the entry point, the distribution the registry resolved (whose version it checked
+   there), and the options. The worker
    confines itself, checks the module's origin, imports the entry point and calls `factory(options)`, then answers
    once: `ready` with the protocol and the token, or `failed` naming the phase that failed (`confine`, `origin`,
    `import` or `factory`). A first reply that is neither, or any byte before it, ends the worker. The token tells the
@@ -158,11 +168,12 @@ worker, so a `print` in plugin code reaches `/dev/null` and never the protocol.
    first failure is refused (`FLX-3121`) with the same code and the same words as in the engine's own process, naming
    the plugin, the column and the row, never the value. A frame is bounded at 64 MiB before it is read, and a chunk that
    names another range, a column of the wrong length or an unrequested frame ends the worker.
-5. **Errors and the end.** A plugin that raises is reported by the exception's class, as today. The engine sends `bye`
+5. **Errors and the end.** A plugin that raises is reported by the exception's class, as today. The engine sends `stop`
    and waits for the worker to exit; it ends a worker that does not. When the worker itself fails (it dies, passes a
    limit or breaks the protocol), the refusal quotes the last 2 KiB of the error file, with every control character
-   escaped; the file sits in a private temporary directory the engine makes and removes, and only its scrubbed last 2 KiB are
-   quoted; nothing of it enters a digest or `EVIDENCE.md`.
+   escaped; the engine removed the file and its private directory when the worker started and reads the tail
+   through a descriptor it keeps; only the scrubbed last 2 KiB are quoted, and nothing of it enters a digest or
+   `EVIDENCE.md`.
 
 The worker is untrusted as a whole. The engine trusts nothing it says beyond what the engine checks.
 
@@ -219,12 +230,12 @@ system's confinement, and the engine's value checks.
 | W2 | Elevation of privilege | Escape through a kernel interface or another program: `io_uring`, `ptrace`, `bpf`, a namespace, a new process, a shell from the read-only directories | on Linux the worker's own seccomp filter (`execve` and `execveat` refused outright, `clone3` answered `ENOSYS`, non-thread `clone`, `fork` and `vfork` refused) and `PR_SET_NO_NEW_PRIVS`; on macOS Seatbelt denies `process-fork` and any `process-exec` but the interpreter's | the `io_uring`, `ptrace`, `fork`, `posix_spawn`, `multiprocessing`, `clone3` and shell probes, on each system |
 | W3 | Information disclosure | Reading keys, the home directory, the keychain, the pasteboard, another process's environment or memory | deny-default reads; a private `/proc`; `PATH`, `LC_ALL` and `TZ` only; no `process_vm_*` | the home, `~/.ssh`, keychain, pasteboard, `/proc/<pid>/environ` and `process_vm_readv` probes |
 | W4 | Information disclosure | Sending what it can read over the network, a Unix socket, an abstract socket or DNS, or through another call table | no socket of any family; foreign architectures and the x32 bit ended; Seatbelt denies `network*`; Landlock's TCP and abstract-socket rules where the ABI has them | the network, Unix-socket, abstract-socket and name-lookup probes; a socket through `int 0x80` and an x32 `socket`, each ended |
-| W5 | Tampering | Changing the bundle, the run directory, the engine's code or a shell profile, so a later command runs it | no write anywhere; file size limit zero | the write probes, one per kind of target |
+| W5 | Tampering | Changing the bundle, the run directory, the engine's code or a shell profile, so a later command runs it | no write anywhere; the file size limit is the error file's cap | the write probes, one per kind of target |
 | W6 | Tampering | Values out of range or type, floats, `NaN`, an object of another class, a column of the wrong length | typed JSON rebuilt by the engine; every check of ADR 0032 section 5, with the in-process words; floats refused in headers | the protocol tests; a parity test that pins each refusal's code and words in and out of the worker |
 | W7 | Spoofing | Plugin output read as an answer, or an answer for another request | protocol pipes on private descriptors, `/dev/null` on 0 and 1; the hello token; ranges checked on every chunk | stray-output, wrong-token and wrong-range tests |
 | W8 | Denial of service | CPU, memory, a fork bomb, an endless or oversized reply, a hang | CPU, memory and wall-clock limits; frame bounds checked before reading; no new process | the exhaustion tests |
 | W9 | Repudiation | No record of how a plugin ran, or a run under `none` that reads as confined | mechanism, policy digest and limits in the plan's `generators` member; `EVIDENCE.md` says how each plugin ran, `none` first | a record test per mechanism and for `none` |
-| W10 | Information disclosure | Error text that carries terminal escapes or more than a refusal needs | the error file sits in a private temporary directory the engine makes and removes, outside every digest and `EVIDENCE.md`; a worker-failure refusal quotes only its last 2 KiB, control characters escaped; the file capped by `RLIMIT_FSIZE` | a plugin that prints escape sequences and a megabyte before failing: the refusal shows them escaped and short, the file stops at its cap |
+| W10 | Information disclosure | Error text that carries terminal escapes or more than a refusal needs | the error file and its directory removed as soon as the worker runs, the engine reading the tail through a descriptor it keeps, outside every digest and `EVIDENCE.md`; a worker-failure refusal quotes only its last 2 KiB, control characters escaped; the file capped by `RLIMIT_FSIZE` | a plugin that prints escape sequences and a megabyte before failing: the refusal shows them escaped and short, the file stops at its cap |
 | W11 | Elevation of privilege | A frame that runs code when parsed (pickle, an Arrow extension type) | JSON headers and JSON arrays only; nothing unpickled; no Arrow on this boundary | frame fuzzing; an import-linter contract that the worker module imports neither `pickle` nor `pyarrow` |
 | W12 | Elevation of privilege | The sandbox silently missing: `sandbox-exec` removed, bubblewrap blocked, Landlock absent | probes; a named or `auto` mechanism that does not work is refused; CI probes on both systems | the CI probes; a test with each mechanism made unavailable |
 

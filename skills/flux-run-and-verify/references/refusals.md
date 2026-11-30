@@ -31,6 +31,8 @@ Finding a page for a code, a guide or a specification belongs to the `flux-docs-
 3. If the remedy is in a file of the bundle, change only what the user's request covers; if it is a decision
    (a grade, a label, a baseline, a key, a profile, a generator plugin), ask the user. For a plugin, a code such as
    `FLX-3119` has a remedy that adds a flag to allow it. Never pass `--allow-generator` on your own judgement: only the person running `fluxsim` decides that, so stop and ask them, naming the plugin.
+   `FLX-3126` means no sandbox can be applied here. Never add `--generator-sandbox none` yourself: it runs the plugin's code with the person's rights, and only the person may choose it.
+   `FLX-3127` means the worker failed. Read the quoted tail of its error output, and do not retry with `--generator-sandbox none`.
 4. Run the step again. If it refuses with another code, repeat from the top; do not loop on the same code
    without a change.
 

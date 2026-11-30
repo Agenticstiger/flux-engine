@@ -9,8 +9,9 @@
 ; codex-rs/sandboxing/src/seatbelt_base_policy.sbpl at commit
 ; 696b4502dfaacd91133c3691a23dc91ae3b14bc9 (2026-08-21), Apache-2.0; that policy says it
 ; is inspired by Chrome's sandbox policy. Changed here (Apache-2.0 section 4(b)):
-; - process-exec is allowed only for the interpreter, by literal path, and
-;   process-fork is not allowed (Codex allows both);
+; - process-exec is allowed only for the interpreter as started and as resolved, and
+;   for a framework build's launcher target, each by literal path, given as
+;   parameters, and process-fork is not allowed (Codex allows both);
 ; - signal and process-info are allowed only for the worker itself (Codex: the
 ;   same sandbox);
 ; - removed: pseudo-tty, /dev/ptmx and the ttys, iokit-open, every mach-lookup,

@@ -139,7 +139,9 @@ FLX_3121: ErrorCode = register(
     "each as long as the range, and every value against its column: its type, its "
     "nullability, its declared range, its length and its levels, and the contract's "
     "checks, which the engine holds on every row it covers. It refuses the first failure, "
-    "naming the plugin, the column and the row, and repairs nothing. The message never "
+    "naming the plugin, the column and the row, and repairs nothing. A worker's answer is refused the same way when one value is larger than "
+    "the 64 MiB frame of the worker, or is one the frames cannot carry: a whole number with more "
+    "digits than the interpreter writes, or text that is not Unicode. The message never "
     "quotes a value. A plugin that raises is refused the same way, by the name of the "
     "error. Correct the plugin, or the declaration the plugin is held to.",
 )
@@ -220,8 +222,9 @@ FLX_3127: ErrorCode = register(
     "a generator plugin's sandboxed worker failed",
     "The worker a generator plugin runs in ended before it answered, closed its pipe, sent "
     "something that is not its protocol (a frame past its bound, a value that does not read, a "
-    "shape other than the one asked for), or passed one of its limits: an hour of wall clock or "
-    "of CPU, or half of the machine's physical memory. The engine ended the worker, and the "
+    "shape other than the one asked for), was never sent a request of the engine's that is "
+    "larger than the frame bound or nests too deep, or passed one of its limits: an hour of wall clock "
+    "or of CPU, or half of the machine's physical memory. The engine ended the worker, and the "
     "command stopped: nothing it would have made is written. The message names the plugin and "
     "what happened, and quotes no value of the data; when the worker wrote to its standard "
     "error, the message quotes the end of it, scrubbed and cut short. A plugin that needs more time or memory than the limits "
