@@ -276,3 +276,22 @@ def test_an_x32_number_ends_the_process() -> None:
     assert _verdict(program, "x86_64", _X32 | 1) == _KILL
     assert _verdict(program, "x86_64", _X32 | 56, _THREAD) == _KILL
     assert _verdict(program, "x86_64", 1) == _ALLOW  # write
+
+
+def test_the_landlock_rule_struct_has_the_kernel_layout_without_a_warning() -> None:
+    import ctypes
+    import subprocess
+    import sys
+
+    # struct landlock_path_beneath_attr is packed: a u64 then an s32 at offset 8, 12 bytes in all.
+    assert ctypes.sizeof(_linux._PathBeneathAttr) == 12
+    assert _linux._PathBeneathAttr.parent_fd.offset == 8
+    # Python 3.14 warns when _pack_ comes without _layout_, and 3.19 makes it an error.
+    code = "import runpy, sys; runpy.run_path(sys.argv[1])"
+    done = subprocess.run(
+        [sys.executable, "-I", "-W", "error", "-c", code, _linux.__file__],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr

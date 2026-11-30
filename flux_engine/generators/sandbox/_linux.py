@@ -271,6 +271,7 @@ class _RulesetAttr(ctypes.Structure):
 
 class _PathBeneathAttr(ctypes.Structure):
     _pack_ = 1  # the kernel's struct is packed: 12 bytes, not 16
+    _layout_ = "ms"  # Python 3.14 refuses _pack_ with gcc-sysv; both give 12 bytes here
     _fields_ = [("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int32)]
 
 
