@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import struct
 from datetime import date, datetime, timedelta, timezone, tzinfo
 from decimal import Decimal
 from typing import Any
@@ -194,3 +195,84 @@ def test_the_seccomp_program_is_well_formed(arch: str) -> None:
     assert all(
         code in (b"\x20\x00", b"\x15\x00", b"\x35\x00", b"\x45\x00", b"\x06\x00") for code in codes
     )
+
+
+# ----------------------------------------------------------------------------- the filter's verdicts
+
+_KILL, _ALLOW = 0x80000000, 0x7FFF0000
+_THREAD, _VM, _NEWUSER, _NEWNS = 0x10000, 0x100, 0x10000000, 0x20000
+_X32 = 0x40000000
+
+
+def _verdict(program: bytes, arch: str, number: int, arg0: int = 0, pid: int = 0) -> int:
+    """What the kernel's classic BPF would answer for one call: a small interpreter of the program.
+
+    Runs the instructions the filter uses (load a word, jump if equal, at least or any bit set, and
+    return) over a ``struct seccomp_data`` of *arch*, *number* and *arg0*.
+    """
+    words = {0: number, 4: _linux.ARCHITECTURES[arch], 16: arg0 & 0xFFFFFFFF, 20: arg0 >> 32}
+    instructions = [
+        struct.unpack("<HBBI", program[at : at + 8]) for at in range(0, len(program), 8)
+    ]
+    accumulator, index = 0, 0
+    for _ in range(len(instructions)):
+        code, jt, jf, k = instructions[index]
+        index += 1
+        if code == 0x20:  # BPF_LD | BPF_W | BPF_ABS
+            accumulator = words[k]
+        elif code == 0x06:  # BPF_RET | BPF_K
+            return k
+        elif code in (0x15, 0x35, 0x45):  # BPF_JEQ, BPF_JGE, BPF_JSET with a constant
+            hit = {
+                0x15: accumulator == k,
+                0x35: accumulator >= k,
+                0x45: bool(accumulator & k),
+            }[code]
+            index += jt if hit else jf
+        else:  # pragma: no cover - the program holds no other instruction
+            raise AssertionError(f"an instruction the test does not know: {code:#x}")
+        assert index < len(instructions), "a jump left the program"
+    raise AssertionError("the program ended without an answer")
+
+
+def _errno(value: int) -> int:
+    assert value & 0xFFFF0000 == 0x00050000, hex(value)
+    return value & 0xFFFF
+
+
+_CLONE = {"x86_64": 56, "aarch64": 220}
+
+
+@pytest.mark.parametrize("arch", sorted(_linux.ARCHITECTURES))
+def test_a_thread_is_allowed_and_a_process_or_a_namespace_is_not(arch: str) -> None:
+    program = _linux.seccomp_program(arch, 4242)
+    clone = _CLONE[arch]
+    assert _verdict(program, arch, clone, _THREAD | _VM) == _ALLOW
+    assert _errno(_verdict(program, arch, clone, _THREAD | _NEWUSER)) == 1
+    assert _errno(_verdict(program, arch, clone, _THREAD | _NEWNS)) == 1
+    assert _errno(_verdict(program, arch, clone, 0)) == 1
+    assert _errno(_verdict(program, arch, clone, _VM)) == 1
+
+
+@pytest.mark.parametrize("arch", sorted(_linux.ARCHITECTURES))
+@pytest.mark.parametrize(
+    "flag", [0x20000, 0x2000000, 0x4000000, 0x8000000, 0x10000000, 0x20000000, 0x40000000]
+)
+def test_any_namespace_flag_refuses_a_clone_even_with_the_thread_flag(arch: str, flag: int) -> None:
+    program = _linux.seccomp_program(arch, 4242)
+    assert _errno(_verdict(program, arch, _CLONE[arch], _THREAD | _VM | flag)) == 1
+
+
+@pytest.mark.parametrize("arch", sorted(_linux.ARCHITECTURES))
+def test_clone3_answers_enosys_and_other_calls_pass_or_are_refused_as_before(arch: str) -> None:
+    program = _linux.seccomp_program(arch, 4242)
+    assert _errno(_verdict(program, arch, 435)) == 38
+    assert _verdict(program, arch, 0) == _ALLOW  # read
+    assert _errno(_verdict(program, arch, 41 if arch == "x86_64" else 198)) == 1  # socket
+
+
+def test_an_x32_number_ends_the_process() -> None:
+    program = _linux.seccomp_program("x86_64", 4242)
+    assert _verdict(program, "x86_64", _X32 | 1) == _KILL
+    assert _verdict(program, "x86_64", _X32 | 56, _THREAD) == _KILL
+    assert _verdict(program, "x86_64", 1) == _ALLOW  # write

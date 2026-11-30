@@ -13,10 +13,10 @@ that is not the engine's, in this order:
    handled, and only reading is granted, beneath each directory the engine names and ``/proc/self``;
    ``/dev/null`` may also be written. From ABI 4 TCP is handled with no port allowed, from ABI 6 abstract
    Unix sockets and signals are scoped to the worker, and from ABI 10 UDP is handled too.
-3. A seccomp filter: a call of another architecture's table kills the process; on x86_64 every x32
-   number is refused; every socket call, ``io_uring``, ``ptrace``, ``process_vm_*``, ``execve``, a
-   ``fork`` or a ``clone`` that does not make a thread, ``clone3`` (``ENOSYS``, so the C library falls
-   back to ``clone``), namespaces, the mount calls, ``bpf``, ``perf_event_open``, ``userfaultfd``, the
+3. A seccomp filter: a call of another architecture's table kills the process, and so does an x32
+   number on x86_64; every socket call, ``io_uring``, ``ptrace``, ``process_vm_*``, ``execve``, a
+   ``fork`` or a ``clone`` that does not make a thread or that names a namespace, ``clone3``
+   (``ENOSYS``, so the C library falls back to ``clone``), namespaces, the mount calls, ``bpf``, ``perf_event_open``, ``userfaultfd``, the
    key calls, kernel modules, ``kexec``, swap, reboot, quotas, accounting, file handles and
    ``pidfd_*`` are refused with ``EPERM``; a signal may be sent only to the worker itself.
 
@@ -159,6 +159,8 @@ SYSTEM_READS = (
 )
 
 _CLONE_THREAD = 0x00010000
+#: CLONE_NEWNS, _NEWCGROUP, _NEWUTS, _NEWIPC, _NEWUSER, _NEWPID and _NEWNET together.
+_CLONE_NAMESPACES = 0x7E020000
 _EPERM = 1
 _ENOSYS = 38
 
@@ -208,15 +210,20 @@ def seccomp_program(arch: str, own_pid: int) -> bytes:
     emit(_LD_W_ABS, 0, 0, _NR)
     if arch == "x86_64":
         emit(_JGE_K, 0, 1, _X32_BIT)
-        emit(_RET_K, 0, 0, errno_eperm)
+        emit(_RET_K, 0, 0, _RET_KILL_PROCESS)
     for number in _numbers(arch):
         emit(_JEQ_K, 0, 1, number)
         emit(_RET_K, 0, 0, errno_eperm)
     emit(_JEQ_K, 0, 1, _CLONE3)
     emit(_RET_K, 0, 0, _RET_ERRNO | _ENOSYS)
-    # clone: a thread (CLONE_THREAD set) is allowed, a new process is not.
-    emit(_JEQ_K, 0, 4, _CLONE[arch])
+    # clone: a thread is allowed, a new process or a new namespace is not. Any namespace flag refuses
+    # first (the mask of Docker's default profile, moby/profiles a0fa70805f74, Apache-2.0, which
+    # allows clone only when flags & 0x7E020000 is zero), then CLONE_THREAD must be set, as in
+    # Chromium's RestrictCloneToThreadsAndEPERMFork. clone3 stays ENOSYS above, so libc falls back
+    # to clone, whose flags the filter can read.
+    emit(_JEQ_K, 0, 5, _CLONE[arch])
     emit(_LD_W_ABS, 0, 0, _ARG0)
+    emit(_JSET_K, 2, 0, _CLONE_NAMESPACES)
     emit(_JSET_K, 0, 1, _CLONE_THREAD)
     emit(_RET_K, 0, 0, _RET_ALLOW)
     emit(_RET_K, 0, 0, errno_eperm)
