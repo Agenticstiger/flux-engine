@@ -75,9 +75,12 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   carries the same generator digest. The plan lists these blobs under `storeBlobs`. A smaller table, a table that
   is not dense or not spelled canonically, one that needs more than 18 decimal places, and one whose blob would pass
   the clique-table cap of 32 MiB (just under 4.2 million cells) stay inline. A stored form that gives more cells
-  than the cap holds is refused (`FLX-3105`) before the store is opened. `fluxsim calibrate` carries into its
+  than the cap holds is refused (`FLX-3105`) before the store is opened, and so is a stored form that would take one
+  load past the cells one blob at the cap holds, every citation counted. `fluxsim calibrate` carries into its
   candidates and into the calibrated bundle a store of the blobs the bundle's documents cite, each read and checked as
-  on any read, and nothing else under `store/`.
+  on any read, and nothing else under `store/`. A bundle `init` writes from a profile with a large clique now has
+  another `inputDigest` and `planDigest` than before, since its Simulation holds descriptors; its rows and
+  `outputDigest` are the same.
 - `EVIDENCE.md` names, under "Reproducibility", the media type, digest and size of each blob a shipped run read
   from its bundle's store. A run that read none has the section as before.
 

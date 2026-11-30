@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, List, Tuple
 
 import numpy
 import pytest
@@ -552,3 +552,50 @@ def test_a_candidate_bundle_is_refused_when_a_cited_blob_is_a_link(
     with pytest.raises(FluxError) as caught:
         _candidate_files(SimpleNamespace(loaded=loaded), stored_bundle)  # type: ignore[arg-type]
     assert caught.value.code.code == "FLX-3801"
+
+
+def _stored_form(node: Any) -> Any:
+    """The first ``(key, form)`` of a stored table under *node*, or ``None``."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key in ("levelWeightsGiven", "binWeightsGiven") and isinstance(value, dict):
+                if set(value) == {"axes", "scale", "table"}:
+                    return key, value
+            found = _stored_form(value)
+            if found is not None:
+                return found
+    if isinstance(node, list):
+        for item in node:
+            found = _stored_form(item)
+            if found is not None:
+                return found
+    return None
+
+
+def test_a_blob_cited_again_past_the_cells_one_load_holds_is_refused_before_it_is_read_again(
+    stored_bundle: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.seam import store_reader, stored_tables
+
+    simulation = stored_bundle / "simulation.flux.yml"
+    document = yaml.safe_load(simulation.read_text(encoding="utf-8"))
+    found = _stored_form(document["extensions"])
+    assert found is not None
+    key, form = found
+    document["extensions"]["x-again"] = {key: form}
+    simulation.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    read, decode = store_reader.registered()  # type: ignore[misc]
+    reads: List[Any] = []
+
+    def counted(store: Path, descriptor: Any) -> bytes:
+        reads.append(descriptor)
+        return read(store, descriptor)
+
+    # One table is 1200 cells in a blob of 9728 bytes; a cap of 12000 bytes holds 1500 cells a load.
+    _with_cap(monkeypatch, stored_tables, 12000)
+    monkeypatch.setattr(store_reader, "_READER", counted)
+    with pytest.raises(FluxError) as refused:
+        load_bundle(stored_bundle)
+    assert refused.value.code.code == "FLX-3105"
+    assert "past the cells one load holds" in str(refused.value)
+    assert len(reads) == 1

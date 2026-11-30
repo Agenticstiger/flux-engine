@@ -230,16 +230,18 @@ stated plain size over 1 GiB is refused before a byte is inflated. The clone add
 
 ## Amendment of 2026-11-30: the clique-table format
 
-The clique-table type is a NumPy `.npy` file, version 1.0, dtype `<i8`, C order. It is NumPy's own format, so
-standard tools read the blob without the engine. The engine never parses the header: it renders the header NumPy's
-writer gives for the shape the Simulation binds, compares those bytes with the start of the blob, and reads the cells
-after them, so a header cannot state a shape, a dtype or an order of its own. The decimal texts of the table are kept
-as integers at one scale `10**k`, with `k` at most 18, so the loader restores the same texts and the draws keep their
-bytes. A table below 1024 cells stays inline, and so does a table that needs more than 18 places, whose texts are
-not in their canonical spelling, or whose blob would pass the type's cap of 32 MiB, which holds just under 4.2 million
-cells. The cap bounds the memory of a read as well as the file: a stored table is rebuilt as nested decimal texts of
-about 50 bytes a cell, so a blob at the cap restores to a few hundred megabytes, where a cap of 256 MiB would have
-allowed more than a gigabyte and a half. A stored form whose axes give more cells than the cap holds, header included,
-is refused before the store is opened. In the Simulation the table is the form `{axes, scale, table}`, where `table` is
-the blob's descriptor. Rejected: safetensors, whose JSON header is one more thing to parse for a single array; Arrow
-IPC and Parquet, which this ADR bars; and keeping the weights in YAML, which outgrows the bundle file bound.
+The clique-table type is a NumPy `.npy` file, version 1.0, dtype `<i8`, C order. It is NumPy's own format, so standard
+tools read the blob without the engine. The engine never parses the header: it renders the header NumPy's writer gives
+for the shape the Simulation binds, compares those bytes with the start of the blob, and reads the cells after them,
+so a header cannot state a shape, a dtype or an order of its own. The decimal texts of the table are kept as integers
+at one scale `10**k`, with `k` at most 18, so the loader restores the same texts and the draws keep their bytes. A
+table below 1024 cells stays inline, and so does a table that needs more than 18 places, whose texts are not in their
+canonical spelling, or whose blob would pass the type's cap of 32 MiB, which holds just under 4.2 million cells. A
+stored table is rebuilt as nested decimal texts of about 100 bytes a cell, so the memory of a load is bounded too: one
+load restores at most the cells one blob at the cap holds, counted over every stored form, and a blob cited twice
+counts twice. A form past that budget, or whose axes give more cells than the cap holds, header included, is refused
+before its blob is read. A load then restores a few hundred megabytes at most, where a cap of 256 MiB would have
+allowed more than a gigabyte and a half for one citation alone. In the Simulation the table is the form `{axes, scale,
+table}`, where `table` is the blob's descriptor. Rejected: safetensors, whose JSON header is one more thing to parse
+for a single array; Arrow IPC and Parquet, which this ADR bars; and keeping the weights in YAML, which outgrows the
+bundle file bound.

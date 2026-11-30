@@ -56,8 +56,22 @@ def _axes(form: Mapping[str, Any], where: str) -> List[List[str]]:
     return axes
 
 
+class _Budget:
+    """The cells a load may still restore: every stored form counts, a repeated citation too."""
+
+    def __init__(self, cells: int) -> None:
+        self.left = cells
+
+    def take(self, cells: int, where: str) -> None:
+        if cells > self.left:
+            raise _refuse(
+                where, "would take the stored tables of this bundle past the cells one load holds"
+            )
+        self.left -= cells
+
+
 def _one(
-    form: Mapping[str, Any], store: Path, where: str, *, binned: bool
+    form: Mapping[str, Any], store: Path, where: str, budget: _Budget, *, binned: bool
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     axes = _axes(form, where)
     scale = form["scale"]
@@ -72,6 +86,10 @@ def _one(
 
     if clique_table_size(tuple(len(axis) for axis in axes)) > MEDIA_TYPES[CLIQUE_TABLE].cap:
         raise _refuse(where, "has more cells than the store holds")
+    cells = 1
+    for axis in axes:
+        cells *= len(axis)
+    budget.take(cells, where)
     hooks = store_reader.registered()
     if hooks is None:
         raise _refuse(where, "cannot be read: no store reader is available")
@@ -81,27 +99,33 @@ def _one(
     return rebuild(axes, scale, array, binned=binned), descriptor.as_document()
 
 
-def _walk(node: Any, store: Path, where: str, found: Dict[str, Dict[str, Any]]) -> Any:
+def _walk(
+    node: Any, store: Path, where: str, found: Dict[str, Dict[str, Any]], budget: _Budget
+) -> Any:
     """*node* with each stored table replaced; the same object when it holds none."""
     if isinstance(node, dict):
         changed: Dict[str, Any] = {}
         for key, value in node.items():
             here = f"{where}/{key}"
             if key in WEIGHT_KEYS and is_stored_form(value):
-                table, descriptor = _one(value, store, here, binned=key == "binWeightsGiven")
+                table, descriptor = _one(
+                    value, store, here, budget, binned=key == "binWeightsGiven"
+                )
                 found[descriptor["digest"]] = descriptor
                 changed[key] = table
             elif key in WEIGHT_KEYS:
                 continue
             else:
-                walked = _walk(value, store, here, found)
+                walked = _walk(value, store, here, found, budget)
                 if walked is not value:
                     changed[key] = walked
         if not changed:
             return node
         return {key: changed.get(key, value) for key, value in node.items()}
     if isinstance(node, list):
-        items = [_walk(item, store, f"{where}/{index}", found) for index, item in enumerate(node)]
+        items = [
+            _walk(item, store, f"{where}/{index}", found, budget) for index, item in enumerate(node)
+        ]
         if all(new is old for new, old in zip(items, node, strict=True)):
             return node
         return items
@@ -116,8 +140,13 @@ def restore_stored_tables(
     The store is ``<directory>/store``. A document that holds no stored table is returned as it is,
     and so is the whole mapping's content when none does: nothing is opened. The descriptors are
     sorted by digest and each is listed once.
+
+    One load restores at most the cells one blob at the clique-table cap holds, counted over every
+    stored form, a blob cited twice counting twice, since each is rebuilt as nested texts: a form
+    past that is refused (``FLX-3105``) before its blob is read.
     """
     store = directory / STORE_DIRECTORY
+    budget = _Budget(MEDIA_TYPES[CLIQUE_TABLE].cap // 8)
     found: Dict[str, Dict[str, Any]] = {}
     restored: Dict[str, Mapping[str, Any]] = {}
     for doc_id, document in documents.items():
@@ -125,6 +154,6 @@ def restore_stored_tables(
         if not isinstance(extensions, dict):
             restored[doc_id] = document
             continue
-        walked = _walk(extensions, store, f"{doc_id}/extensions", found)
+        walked = _walk(extensions, store, f"{doc_id}/extensions", found, budget)
         restored[doc_id] = document if walked is extensions else {**document, "extensions": walked}
     return restored, tuple(found[digest] for digest in sorted(found))
