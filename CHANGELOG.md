@@ -54,7 +54,7 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - A generator plugin is installed, wheels only, into a plugin directory named with the new `--generator-path DIR`
   flag (`pip install --only-binary :all: --target DIR <plugin>`). The directory is never on `sys.path` and never a
   site directory, so no `.pth` file in it runs. Only the declared plugin and its declared dependencies can be
-  imported from it, by any import in the process; a dependency that duplicates an installed module is imported
+  imported from it, by any import in the worker; a dependency that duplicates an installed module is imported
   from the environment. A directory that is on `sys.path` or is a site directory, a distribution whose `RECORD`
   lists a `.pth` file, a `sitecustomize` or `usercustomize` module, an unsafe path or cannot be read, an editable
   install, and a plugin installed in the engine's own environment are refused (`FLX-3117`), as is a plugin that
@@ -66,15 +66,18 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   Linux bubblewrap 0.12.0 or later when a probe run of it works, else Landlock and seccomp, which the
   worker applies to itself before any plugin code runs (`python -I -S`, so no `.pth` file runs). The
   worker has no network, writes nothing but `/dev/null`, reads only the interpreter, its installation
-  directories, the engine's package and the plugin's own directory, sees `PATH`, `LC_ALL` and `TZ`
-  alone, and may not execute, fork or signal another process. It is held to an hour of wall clock and
-  of CPU and half of the machine's physical memory. Values cross two pipes as bounded, typed JSON
-  frames, nothing pickled, and the engine checks every one as before, so a run gives the same bytes
-  and every refusal the same code and words. `--generator-sandbox auto|none` on `plan`, `run`, `apply`
-  and `replay`: `auto` is the default and refuses where no sandbox can be applied (`FLX-3126`,
-  Windows among them); `none` runs the plugin in the engine's own process as before. The plan records
-  how each plugin ran (`generators.<expose>.sandbox`) and `EVIDENCE.md` says it. A worker that fails
-  or passes a limit is `FLX-3127`. A bundle that declares no plugin keeps every byte.
+  directories, the engine's package and the plugin's own directory (read-only to it), sees `PATH`,
+  `LC_ALL` and `TZ` alone, and may not execute, fork or signal another process. It is held to an hour
+  of wall clock and of CPU and half of the machine's physical memory. Values cross two pipes as
+  bounded, typed JSON frames, nothing pickled, and the engine checks every one as before, so a run gives
+  the same bytes and every refusal the same code and words. `--generator-sandbox auto|none` on `plan`,
+  `run`, `apply` and `replay`: `auto` is the default and refuses where no sandbox can be applied
+  (`FLX-3126`, Windows among them); `none` runs the same worker as an unconfined process of its own,
+  never in the engine's process, with the rights of the person who runs it. The worker's standard error
+  goes to a capped file, and a failed worker (`FLX-3127`) quotes its scrubbed tail. The plan records,
+  for each plugin, the mechanism, the digest of its path-free policy and the limits
+  (`generators.<expose>.sandbox`), and `EVIDENCE.md` says it. A bundle that declares no plugin keeps
+  every byte.
 
 ## 0.14.0 - 2026-11-29
 
