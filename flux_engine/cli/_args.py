@@ -495,8 +495,9 @@ def _add_allow_generator(parser: argparse.ArgumentParser, *, when: str) -> None:
             "under the first deny-default sandbox that works here (seatbelt on macOS; bubblewrap, "
             "then landlock with seccomp, on Linux), with no network, no writes and no file beyond "
             "the interpreter, its installed packages and the plugin's own, and refuses where none "
-            "works (FLX-3126); a sandbox named is used or refused; none runs it in the engine's "
-            "own process, unconfined and with your rights, which the plan and EVIDENCE.md record; "
+            "works (FLX-3126); a sandbox named is used or refused; none runs it in an "
+            "unconfined worker process of its own, never in the engine's process, with your rights, "
+            "which the plan and EVIDENCE.md record; "
             "no environment variable and no bundle key sets it"
         ),
     )

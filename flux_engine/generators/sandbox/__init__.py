@@ -12,10 +12,10 @@
   and the plugin's own directory, may write nothing but ``/dev/null``, and has no network, no other
   process and no environment beyond ``PATH``, ``LC_ALL`` and ``TZ``. Where none of them can be applied
   (Windows, or a machine where every probe fails) the command is refused before any plugin code runs.
-* ``none``: in the same worker, started as a process of its own with no sandbox around it: the plugin
-  has the rights of the person running it, but is never loaded into the engine's process, and it is
-  the one way to run a plugin where no sandbox can be applied (Windows). The plan records it, and so
-  does ``EVIDENCE.md``.
+* ``none``: in the same worker, started as an unconfined process of its own: the plugin has the rights
+  of the person running it, but is never loaded into the engine's process, and it is the one way to
+  run a plugin where no sandbox can be applied (Windows). The plan records it, and so does
+  ``EVIDENCE.md``.
 
 There is no environment variable and no bundle key for it: like ``--allow-generator`` it is the word of
 the person on their own command line. The choice travels with the allowed names, as
@@ -42,7 +42,7 @@ __all__ = [
 
 #: Run the plugin in a sandboxed worker, under the first sandbox a probe shows working here.
 AUTO = "auto"
-#: Run the plugin in a worker process of its own with no sandbox around it.
+#: Run the plugin in an unconfined worker process of its own, never in the engine's process.
 NONE = "none"
 #: The sandboxes a worker runs under, as ``--generator-sandbox``, the plan and ``EVIDENCE.md`` name them.
 MECHANISMS: Tuple[str, ...] = ("seatbelt", "bubblewrap", "landlock")

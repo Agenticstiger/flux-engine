@@ -113,9 +113,10 @@ FLX_3119: ErrorCode = register(
     "with the rights of the person who runs it, so only the person running fluxsim decides "
     "whether a plugin runs, after reviewing it, and they do so by adding "
     "--allow-generator NAME themselves. An agent never adds --allow-generator on its own "
-    "judgement: it stops and asks that person, naming the plugin. FLUX does not sandbox "
-    "a plugin's network or file access, so allow only plugins you trust, and run a bundle "
-    "you did not write in a container with no network. Nothing was imported.",
+    "judgement: it stops and asks that person, naming the plugin. A plugin runs in a "
+    "worker process under a sandbox where one can be applied, and with --generator-sandbox "
+    "none in an unconfined worker, so allow only plugins you trust, and run a bundle you "
+    "did not write in a container with no network. Nothing was imported.",
 )
 
 FLX_3120: ErrorCode = register(
@@ -208,9 +209,10 @@ FLX_3126: ErrorCode = register(
     "Apple marks deprecated, a bubblewrap of 0.12.0 or later that runs, a kernel with Landlock, "
     "an architecture the seccomp filter knows, or a platform with a sandbox at all (Windows has "
     "none the engine applies). Install bubblewrap, or run on a kernel with Landlock. Only the "
-    "person running fluxsim may run the plugin unconfined, in the engine's own process and with "
-    "their rights, by adding --generator-sandbox none to their own command after reviewing the "
-    "plugin; the plan and EVIDENCE.md then record the run as unsandboxed.",
+    "person running fluxsim may run the plugin unconfined, in an unconfined worker process of "
+    "its own (never in the engine's process) with their rights, by adding --generator-sandbox "
+    "none to their own command after reviewing the plugin; the plan and EVIDENCE.md then "
+    "record the run as unsandboxed.",
 )
 
 FLX_3127: ErrorCode = register(
@@ -221,7 +223,8 @@ FLX_3127: ErrorCode = register(
     "shape other than the one asked for), or passed one of its limits: an hour of wall clock or "
     "of CPU, or half of the machine's physical memory. The engine ended the worker, and the "
     "command stopped: nothing it would have made is written. The message names the plugin and "
-    "what happened, and quotes no value. A plugin that needs more time or memory than the limits "
+    "what happened, and quotes no value of the data; when the worker wrote to its standard "
+    "error, the message quotes the end of it, scrubbed and cut short. A plugin that needs more time or memory than the limits "
     "allow, or one that writes to its standard streams in a way the sandbox refuses, is the "
     "plugin's to change.",
 )

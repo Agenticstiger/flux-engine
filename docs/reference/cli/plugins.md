@@ -8,7 +8,7 @@ editLink: false
 
 # `fluxsim plugins`
 
-List the vertical packs, the output sinks and the generator plugins available in this environment, with the extra each sink needs and whether it is installed, and for each generator plugin its distribution and, when it is refused, why. Generator plugins are read from the directory --generator-path names; one found in this environment is listed as refused. Nothing is imported to find them. A generator plugin is your own code: it runs with your rights, and FLUX does not sandbox its network or file access, so allow only plugins you trust (docs/explanation/offline.md).
+List the vertical packs, the output sinks and the generator plugins available in this environment, with the extra each sink needs and whether it is installed, and for each generator plugin its distribution and, when it is refused, why. Generator plugins are read from the directory --generator-path names; one found in this environment is listed as refused. Nothing is imported to find them. A generator plugin is your own code: it runs in a worker process under a sandbox where one can be applied, and with --generator-sandbox none in an unconfined worker with your rights, so allow only plugins you trust (docs/explanation/offline.md).
 
 ## Synopsis
 
