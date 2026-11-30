@@ -275,3 +275,31 @@ def test_the_registry_serves_the_directory_through_the_shared_finder(site: Path)
     assert len(served) == 1 and served[0].plugin == "fxgen-plugin"
     assert served[0].directory == site.resolve() and served[0].names == frozenset({PACKAGE})
     assert str(site) not in sys.path and os.fspath(site.resolve()) not in sys.path
+
+
+def test_nothing_in_the_engine_loads_a_plugin_in_its_own_process() -> None:
+    """``registry.load`` imports a plugin where it is called, so only tests call it; a run never does."""
+    import ast
+
+    import flux_engine
+
+    root = Path(flux_engine.__file__).parent
+    callers = []
+    for path in sorted(root.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "load"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "registry"
+            ):
+                callers.append(f"{path.relative_to(root)}:{node.lineno}")
+            if (
+                isinstance(node, ast.ImportFrom)
+                and node.module == "flux_engine.generators.registry"
+            ):
+                if any(alias.name == "load" for alias in node.names):
+                    callers.append(f"{path.relative_to(root)}:{node.lineno}")
+    assert callers == []

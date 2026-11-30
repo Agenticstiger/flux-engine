@@ -19,9 +19,10 @@ interpreter it may execute and the directories it may read; under bubblewrap in 
 kind, with those directories and the system's libraries bound read-only; under ``landlock`` it confines
 itself (:mod:`._linux`). On Linux the worker applies its seccomp filter in both cases.
 
-**Standard error.** A file the engine opens, in the directory its caller names (or in a temporary one
-it removes when the worker ends), is the worker's standard error; the file size limit holds it to
-:data:`._limits.STDERR_CAP`. The last 2 KiB of it, scrubbed and escaped, is quoted in a ``FLX-3127``
+**Standard error.** A file the engine creates (owner only, never through a link) in a private temporary
+directory it makes is the worker's standard error, handed over as a descriptor and never as a path. The
+engine keeps a descriptor of its own to read it and removes the file and the directory as soon as the
+worker runs; the file size limit holds it to :data:`._limits.STDERR_CAP`. The last 2 KiB of it, scrubbed and escaped, is quoted in a ``FLX-3127``
 refusal and nowhere else.
 
 **Limits.** The worker lowers its CPU time, open files and file size (and its address space on Linux)
