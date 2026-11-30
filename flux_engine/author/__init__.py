@@ -12,17 +12,20 @@ aggregates, with every number labelled in the parameter register.
 
 from __future__ import annotations
 
-from flux_engine.author.bundle import (
-    FLUX_VERSION,
-    AuthoredBundle,
-    AuthoredExpose,
-    AuthorError,
-    AuthorInputs,
-    Gap,
-    StrictFindings,
-    author_bundle,
-    strict_findings,
-)
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from flux_engine.author.bundle import (
+        FLUX_VERSION,
+        AuthoredBundle,
+        AuthoredExpose,
+        AuthorError,
+        AuthorInputs,
+        Gap,
+        StrictFindings,
+        author_bundle,
+        strict_findings,
+    )
 
 __all__ = [
     "FLUX_VERSION",
@@ -35,3 +38,18 @@ __all__ = [
     "author_bundle",
     "strict_findings",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    """Load :mod:`flux_engine.author.bundle` the first time one of its names is asked for.
+
+    A run reads :mod:`flux_engine.author.ranges` for its declared ranges and nothing else of
+    authoring, so importing this package must not load the whole author (PEP 562).
+    """
+    if name in __all__:
+        from flux_engine.author import bundle
+
+        value = getattr(bundle, name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

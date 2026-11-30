@@ -208,7 +208,7 @@ def test_a_worker_refuses_a_kernel_0_2_0_slice_in_a_flushing_process(
     monkeypatch.setattr(_parallel, "generate_row_slice", generating)
     sliced = _parallel._run_slice((outcome.expose.expose_id, 0, 4, False))
     assert sliced.generation_refusal is not None
-    assert sliced.generation_refusal[0] == "FLX-5050"
+    assert sliced.generation_refusal[0].code == "FLX-5050"
 
 
 # ---------------------------------------------------------------------------

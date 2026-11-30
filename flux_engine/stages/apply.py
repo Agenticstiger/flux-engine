@@ -128,7 +128,6 @@ from flux_engine.stages.staging import (
     read_stage,
     scenario_scale_note,
 )
-from flux_engine.stages.stored import declared_for_run, require_record
 from flux_engine.stages.timings import lap, timed
 
 __all__ = [
@@ -878,6 +877,8 @@ def _apply(
     holds_run = is_regular_file(layout.receipt_path)
     stored = False
     if precomputed is None or holds_run:
+        from flux_engine.stages.stored import declared_for_run, require_record
+
         try:
             declared = declared_for_run(directory, plan_document, kernel, simulation_id)
             if declared is not None:
