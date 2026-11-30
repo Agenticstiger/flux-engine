@@ -787,6 +787,8 @@ _BAD_ENTRY_LINES = [
     "learned = fxgen pkg:factory",
     "learned = fxgenpkg.:factory",
     "learned = 1pkg:factory",
+    "learned = fxgen\u00b2pkg:factory",
+    "learned = fxgenpkg:fac\u00b2tory",
     "learned",
 ]
 

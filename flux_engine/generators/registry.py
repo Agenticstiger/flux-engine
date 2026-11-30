@@ -104,7 +104,7 @@ _SEPARATORS = re.compile(r"[-_.]+")
 _IDENTIFIER = r"[^\W\d]\w*"
 _ENTRY_VALUE = re.compile(
     rf"(?P<module>{_IDENTIFIER}(?:\.{_IDENTIFIER})*)"
-    rf"(?:\s*:\s*{_IDENTIFIER}(?:\.{_IDENTIFIER})*)?(?:\s*\[[^\]\x00]*\])?"
+    rf"(?:\s*:\s*(?P<attr>{_IDENTIFIER}(?:\.{_IDENTIFIER})*))?(?:\s*\[[^\]\x00]*\])?"
 )
 
 #: The name a requirement line starts with, as the code reads it: markers, extras and version
@@ -233,7 +233,11 @@ def _text(dist: Any, filename: str) -> Optional[str]:
 def _entry_module(point: Any) -> str:
     """The module an entry point names, or empty when its value is not ``module:attribute``."""
     found = _ENTRY_VALUE.fullmatch(str(getattr(point, "value", "")).strip())
-    return found.group("module") if found else ""
+    if not found:
+        return ""
+    # ``\w`` also matches characters no name may hold, such as a superscript digit.
+    path = found.group("module") + "." + (found.group("attr") or "_")
+    return found.group("module") if all(part.isidentifier() for part in path.split(".")) else ""
 
 
 def _group_entry_points(dist: Any) -> Tuple[Any, ...]:
