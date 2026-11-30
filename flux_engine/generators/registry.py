@@ -409,7 +409,7 @@ def _record_problem(dist: Any, directory: Path) -> Optional[str]:
 def _top_level_names(dist: Any) -> List[str]:
     """The names *dist* can be imported as: ``top_level.txt`` and the head of each RECORD path.
 
-    Both are read and joined, because neither is the truth alone: ``top_level.txt`` is written by
+    Both are read and joined, because neither is complete alone: ``top_level.txt`` is written by
     the builder and a wheel need not have one, the ``RECORD`` is what is installed. A head
     ``bin`` is a console script's directory, not a package, unless ``bin/__init__.py`` is listed.
     Only a name ``import`` can spell counts (``str.isidentifier``): a directory such as
