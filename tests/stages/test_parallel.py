@@ -777,6 +777,44 @@ def test_a_worker_that_cannot_take_the_plans_in_fails_the_run_instead_of_waiting
     assert multiprocessing.active_children() == []
 
 
+def _writers_of_copies() -> set[threading.Thread]:
+    """The threads of this process that write queued objects into a pipe for other processes."""
+    return {thread for thread in threading.enumerate() if thread.name == "QueueFeederThread"}
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+@pytest.mark.skipif(parallel.cpu_jobs() < 3, reason="fewer than three CPUs for three workers")
+@pytest.mark.parametrize("ending", ["fewer slices than workers", "refused after the slices"])
+def test_a_pool_leaves_no_copy_of_the_plans_behind_however_its_run_ends(
+    monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    # Plans larger than a pipe holds: a copy no worker takes would keep the thread writing it
+    # waiting for a reader, and the plans with it, for as long as this process lives.
+    pairings = parallel._pairings
+    monkeypatch.setattr(
+        parallel,
+        "_pairings",
+        lambda emits, root: {**pairings(emits, root), ("padding",): b"x" * (4 << 20)},
+    )
+    plan, expose, root = _rendered(3 * parallel.MIN_ROWS_PER_JOB + 7)
+    before = _writers_of_copies()
+    for _ in range(4):
+        try:
+            with parallel.framed_pool({"fine": (plan, expose)}, root=root, workers=3) as pool:
+                if ending == "fewer slices than workers":
+                    pool.submit("fine", rows=(0, 2)).join()
+                else:
+                    pool.submit("fine")
+                    raise LookupError("the run is refused once its slices are handed out")
+        except LookupError:
+            pass
+    left = _writers_of_copies() - before
+    for thread in left:
+        thread.join(timeout=30)
+    assert [thread for thread in left if thread.is_alive()] == []
+
+
 @pytest.mark.unit
 def test_no_pool_starts_early_where_its_workers_would_need_the_environment_changed(
     monkeypatch: pytest.MonkeyPatch,

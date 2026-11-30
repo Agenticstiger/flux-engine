@@ -116,6 +116,11 @@ _SLICES_PER_WORKER = 4
 #: ``ProcessPoolExecutor`` refuses more workers than this on Windows.
 _WINDOWS_MAX_WORKERS = 61
 
+#: How long a pool that has shut down waits for each copy of the plans no worker took. The
+#: copies are already queued in this process, so only a worker killed while it read one
+#: can make a read wait this long; it bounds that case, and no other case waits at all.
+_TAKE_BACK_SECONDS = 5.0
+
 Rows = Tuple[Tuple[Any, ...], ...]
 
 
@@ -263,12 +268,12 @@ _WORKER: Dict[str, Any] = {}
 _EmitJob = Tuple[GeneratorPlan, CompiledExpose]
 
 
-def _start_worker(handover: Any) -> None:
+def _start_worker(handover: Any, takers: Any) -> None:
     _exit_with_parent()
     # The pipeline evaluates a run in the kernel's decimal context; a new
     # process starts in Python's default one, so install the kernel's here.
     setcontext(kernel_context())
-    _WORKER.update(handover=handover)
+    _WORKER.update(handover=handover, takers=takers)
 
 
 def _await_run() -> None:
@@ -289,6 +294,8 @@ def _take_run() -> None:
     if failure is not None:
         raise failure
     try:
+        # Counted before it is read, so the pool never waits for a copy no worker left.
+        _WORKER["takers"].release()
         data = _WORKER["handover"].get()
         if data is None:
             _WORKER["closed"] = True
@@ -459,6 +466,8 @@ class FramedPool:
         # waits for it to be read: copies a worker that died did not take stay behind.
         self._handover = context.Queue()
         self._handover.cancel_join_thread()
+        # Each worker counts itself here as it goes for its copy (see `_take_back_copies`).
+        self._takers = context.Semaphore(0)
         with children_without_the_working_directory():
             # The pool starts its resource tracker when it is built; its workers start
             # as tasks are submitted, and so does the forkserver, so every `submit`
@@ -467,7 +476,7 @@ class FramedPool:
                 max_workers=workers,
                 mp_context=context,
                 initializer=_start_worker,
-                initargs=(self._handover,),
+                initargs=(self._handover, self._takers),
             )
         self._starter: Optional[threading.Thread] = None
         if background:
@@ -596,9 +605,32 @@ class FramedPool:
         try:
             self._pool.shutdown(wait=True, cancel_futures=self._failed)
         finally:
-            self._handover.close()
-            if self._on_closed is not None:
-                self._on_closed()
+            try:
+                if self._bound:
+                    self._take_back_copies()
+            finally:
+                self._handover.close()
+                if self._on_closed is not None:
+                    self._on_closed()
+
+    def _take_back_copies(self) -> None:
+        """Read back the copies of the plans that no worker took, once every worker is gone.
+
+        The queue's own thread writes the copies into a pipe, and while the pipe is full it
+        waits for a reader. A copy no worker took (a run refused after its slices were handed
+        out, or a worker given no slice) would hold that thread, the pipe and the plans for as
+        long as this process lives. This process reads those copies itself, so the thread ends.
+        Workers count themselves before they read, so this never waits for a copy that is not
+        there; a worker killed while it read leaves the rest unread, and nothing waits on them.
+        """
+        taken = 0
+        while self._takers.acquire(block=False):
+            taken += 1
+        for _ in range(self.workers - taken):
+            try:
+                self._handover.get(timeout=_TAKE_BACK_SECONDS)
+            except Exception:  # noqa: BLE001 - an unreadable pipe has nothing left to free
+                break
 
 
 @contextmanager
