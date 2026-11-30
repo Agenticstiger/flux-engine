@@ -411,17 +411,14 @@ class _Gone(Exception):
     """The worker ended, closed its pipe or broke the protocol; the text says how."""
 
 
-class RequestTooLarge(Exception):
-    """A request the engine built is larger than one frame to the worker may carry, in MiB."""
+class RequestNotSent(Exception):
+    """A request the engine built that no frame to the worker carries; the text says why."""
 
 
 def unsent_text(error: Exception) -> str:
     """Why a request was never sent to the worker: the engine's own bound, not the worker's doing."""
-    if isinstance(error, RequestTooLarge):
-        return (
-            f"its request is larger than the {error.args[0]} MiB one frame to the worker may "
-            "carry, so it was not sent"
-        )
+    if isinstance(error, RequestNotSent):
+        return f"its request {error.args[0]}, so it was not sent"
     return (
         f"its request nests deeper than {_wire.MAX_DEPTH} levels, the most a frame to the worker "
         "carries, so it was not sent"
@@ -444,6 +441,7 @@ class _Worker:
         self._busy: Optional[float] = None
         path = os.path.join(self._owned, "worker.err")
         private = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        private |= getattr(os, "O_BINARY", 0)  # Windows: no newline or end-of-file translation
         try:
             descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | private, 0o600)
         except BaseException:
@@ -544,9 +542,18 @@ class _Worker:
         """Send one request; the wall clock runs from here until :meth:`idle`."""
         stream = self.process.stdin
         assert stream is not None
-        data = _frames.encode_header(document)
+        try:
+            data = _frames.encode_header(document)
+        except ValueError:  # a whole number past the digit limit, text that is not Unicode
+            raise RequestNotSent(
+                "holds a value a frame cannot carry (a whole number of more digits than the "
+                "interpreter writes, or text that is not Unicode)"
+            ) from None
         if len(data) > _limits.REQUEST_LIMIT:
-            raise RequestTooLarge(_limits.REQUEST_LIMIT >> 20)
+            raise RequestNotSent(
+                f"is larger than the {_limits.REQUEST_LIMIT >> 20} MiB one frame to the worker "
+                "may carry"
+            )
         if self._busy is None:
             self._busy = time.monotonic()
         try:
@@ -704,7 +711,7 @@ class SandboxedGenerator:
             raise self._gone(error) from None
         except _wire.WireError as error:
             raise self._gone(_Gone(f"it sent a statement that does not read ({error})")) from None
-        except (RequestTooLarge, _wire.TooDeep) as error:
+        except (RequestNotSent, _wire.TooDeep) as error:
             raise self._unsent(error) from None
         finally:
             self._worker.idle()
@@ -724,7 +731,7 @@ class SandboxedGenerator:
             raise self._gone(error) from None
         except _wire.WireError as error:
             raise self._gone(_Gone(f"it sent values that do not read ({error})")) from None
-        except (RequestTooLarge, _wire.TooDeep) as error:
+        except (RequestNotSent, _wire.TooDeep) as error:
             raise self._unsent(error) from None
         finally:
             self._worker.idle()
@@ -886,7 +893,7 @@ def start(
     label = registry.plugin_label(resolved, expose_id)
     try:
         worker = _Worker(command(mechanism, reads), limits)
-    except OSError as error:
+    except (OSError, RuntimeError) as error:  # RuntimeError: no thread could be started
         raise FluxError(
             FLX_3127, f"{label}: the sandboxed worker could not be started ({type(error).__name__})"
         ) from error
@@ -934,7 +941,7 @@ def start(
         file = reply.get("file")
         registry.check_origin(resolved, Path(file) if isinstance(file, str) else None)
         worker.idle()
-    except (RequestTooLarge, _wire.TooDeep) as error:
+    except (RequestNotSent, _wire.TooDeep) as error:
         generator.close()
         raise FluxError(FLX_3127, f"{label}: {unsent_text(error)}") from None
     except _Gone as error:

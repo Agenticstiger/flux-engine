@@ -212,6 +212,47 @@ def factory(options):
         worker.close()
 
 
+@pytest.mark.parametrize("value", ["a\ud800", 10**5000], ids=["not-unicode", "many-digits"])
+def test_a_request_holding_a_value_no_frame_carries_is_refused_as_not_sent(
+    site: Path, value: Any
+) -> None:
+    source = """
+class Generator:
+    def statement(self, request):
+        return {}
+
+    def generate(self, request, start, stop):
+        return []
+
+
+def factory(options):
+    return Generator()
+"""
+    worker = start(site, source)
+    try:
+        asked = replace(request(), options={"k": value})
+        with pytest.raises(FluxError) as refused:
+            worker.statement(asked)
+        assert refused.value.code.code == "FLX-3127"
+        assert "was not sent" in str(refused.value)
+        assert "the plugin's sandboxed worker failed" not in str(refused.value)
+    finally:
+        worker.close()
+
+
+def test_a_worker_whose_watch_cannot_start_is_refused_as_not_started(
+    site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(self: Any) -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(_host.threading.Thread, "start", refuse)
+    with pytest.raises(FluxError) as refused:
+        start(site, "def factory(options):\n    return None\n")
+    assert refused.value.code.code == "FLX-3127"
+    assert "could not be started" in str(refused.value)
+
+
 def test_the_shape_alone_answers_a_list_of_the_wrong_length() -> None:
     """The values of a column of the wrong length never cross: the length is what the refusal needs."""
     reply = {
