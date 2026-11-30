@@ -168,6 +168,25 @@ result.raise_for_status()  # does nothing here; on a failed stage it raises RunF
 Seven callables, one per stage, each returning the `StageResult` named
 below: `validate`, `plan`, `apply`, `run`, `verify`, `ship`, `replay`.
 
+`envelope(result)` turns any of those results into the document `fluxsim <stage> --json`
+prints for it: `formatVersion`, `stage`, `exitCode`, `ok`, `artifacts` and `error`, in plain
+JSON values. A host that stores or forwards results holds one shape whether it called the
+library or ran the command. The schema of each stage's document ships in the package:
+
+```python
+from jsonschema import Draft202012Validator
+
+from flux_engine.engine import envelope
+from flux_engine.result_format import FORMAT_VERSION, result_schema
+
+document = envelope(result)
+assert document["formatVersion"] == FORMAT_VERSION == "1.0"
+Draft202012Validator(result_schema("run")).validate(document)
+```
+
+[RESULT-SPEC](../spec/RESULT-SPEC.md) states what a minor and a major version may change, and
+`self_describe()["result_format"]` names the version and every schema's `$id`.
+
 `validate` takes an optional `profile=` keyword, the path of the profile the Simulation pins. With it, `validate`
 refuses what `plan` refuses about that profile, as `fluxsim validate --profile FILE` does. It refuses three things.
 One is a profile that is not the pinned one or cannot be read (`FLX-3109`, `FLX-3110`). Another is an overlay that

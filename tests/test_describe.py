@@ -33,8 +33,9 @@ def test_capabilities_are_all_booleans() -> None:
 @pytest.mark.unit
 def test_stable_top_level_keys() -> None:
     """``commands`` (the full argparse command tree, so a consumer can
-    generate a UI dynamically) is a stable top-level key alongside the six
-    identity fields.
+    generate a UI dynamically) and ``result_format`` (the version and the
+    schemas of the ``--json`` result) are stable top-level keys alongside
+    the six identity fields.
     """
     result = self_describe()
     assert set(result.keys()) == {
@@ -44,6 +45,7 @@ def test_stable_top_level_keys() -> None:
         "spec_source",
         "spec_version",
         "capabilities",
+        "result_format",
         "commands",
     }
 

@@ -475,6 +475,7 @@ packaging-smoke:
 	cd $(CI_SCRATCH)/pkg && ./venv/bin/fluxsim gate conform
 	cd $(CI_SCRATCH)/pkg && ./venv/bin/fluxsim describe --self --json > describe.json
 	$(BIN)python -c "import json; a=json.load(open('$(CI_SCRATCH)/pkg/describe.json'))['artifacts']; assert a['spec_version'], a; print('installed wheel describes:', a['version'], a['spec_version'], a['spec_source'])"
+	cd $(CI_SCRATCH)/pkg && ./venv/bin/python -I -c "from flux_engine.result_format import SCHEMA_STAGES, result_schema, schema_ids; schemas = {s: result_schema(s) for s in SCHEMA_STAGES}; assert sorted(schema_ids()) == sorted(schemas) and all(d['oneOf'] for d in schemas.values()); print('installed wheel ships the result schemas of', ', '.join(SCHEMA_STAGES))"
 	cd $(CI_SCRATCH)/pkg && ./venv/bin/fluxsim init project
 	cd $(CI_SCRATCH)/pkg/project && ../venv/bin/fluxsim run . --verify --ship -o out
 

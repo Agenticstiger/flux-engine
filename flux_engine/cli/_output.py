@@ -16,12 +16,13 @@ import json
 import os
 import shlex
 import sys
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, List, Optional, Sequence, Tuple
 
 from flux_engine._links import error_url
 from flux_engine.cli._progress import progress_enabled
 from flux_engine.core.credentials import names_environment_variable
 from flux_engine.core.target_label import WITHHELD, target_label
+from flux_engine.result_format import envelope
 from flux_engine.sinks._options import PLAIN_OPTIONS
 
 #: The status of a command whose work a closed pipe cut short: 128 plus SIGPIPE's 13.
@@ -48,27 +49,13 @@ def _detach_stdout() -> None:
 
 
 def _result_text(result: Any, *, as_json: bool) -> Optional[str]:
-    """What a result prints on stdout: its ``--json`` envelope, or its own stdout."""
+    """What a result prints on stdout: its ``--json`` document, or its own stdout.
+
+    The document is :func:`flux_engine.result_format.envelope`, the one the library facade
+    hands out too (:func:`flux_engine.engine.envelope`), dumped as it is: the two cannot differ.
+    """
     if as_json:
-        error: Optional[Dict[str, Any]] = None
-        if not result.success:
-            # `result.error_code`, never `artifacts["code"]`: artifacts are a
-            # stage's OUTPUT, and `fluxsim explain <unregistered code>` puts it
-            # in artifacts -- scraping that reported the asked-about code as the
-            # reason the command failed. A failure with no catalogued code
-            # reports null rather than borrowing an unrelated value.
-            error = {
-                "code": getattr(result, "error_code", None),
-                "message": (result.stderr or "").strip() or None,
-            }
-        envelope = {
-            "stage": result.stage,
-            "exitCode": result.exit_code,
-            "ok": result.success,
-            "artifacts": _json_safe(dict(result.artifacts)),
-            "error": error,
-        }
-        return json.dumps(envelope, indent=2, sort_keys=True, default=str)
+        return json.dumps(envelope(result), indent=2, sort_keys=True)
     return result.stdout or None
 
 
@@ -108,7 +95,8 @@ def _write_stdout(text: Optional[str]) -> bool:
 def _print_result(result: Any, *, as_json: bool, next_steps: Sequence[str] = ()) -> int:
     """Print one :class:`~flux_engine.api.stages.StageResult` and return its exit code.
 
-    The ``--json`` envelope is the same shape for every command: ``stage``,
+    The ``--json`` envelope is the same shape for every command: ``formatVersion``
+    (:data:`flux_engine.result_format.FORMAT_VERSION`, the version of this shape), ``stage``,
     ``exitCode`` and ``ok`` so a caller never has to infer which command
     produced a document or guess its success from a bare exit code;
     ``artifacts``, the stage's own structured output; and ``error``,
@@ -161,15 +149,6 @@ def _failure_pointer(result: Any) -> Optional[str]:
     if not code:
         return None
     return f"more: fluxsim explain {code}  {error_url(code)}"
-
-
-def _json_safe(value: Any) -> Any:
-    """Drop the one artifact value that is not JSON-safe: a live ``PipelineResult``."""
-    if isinstance(value, dict):
-        return {k: _json_safe(v) for k, v in value.items() if k != "pipeline"}
-    if isinstance(value, (list, tuple)):
-        return [_json_safe(v) for v in value]
-    return value
 
 
 def _republish_hint(args: argparse.Namespace, result: Any) -> Optional[str]:
