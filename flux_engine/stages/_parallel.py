@@ -11,21 +11,34 @@ cuts its row range into slices, has a pool of worker processes generate,
 render and frame each slice, and joins the framed lines in row order. The
 lines are what an ``outputDigest`` covers (KERNEL-SPEC §8), so joining them
 in order is all it takes for the digest, and every byte the run writes, to
-be what one job gives.
+be what one job gives. A slice comes back as one block, its framed lines
+joined into one ``bytes`` object (:func:`~flux_engine.seam.emit.frame_block`),
+so a slice of forty thousand rows is one object to pickle, send and unpickle.
 
 The pattern is borrowed from tpchgen-rs (Apache-2.0), which generates TPC-H
 data as independent, deterministic parts in parallel and stays byte-identical
 with the reference generator. Here the parts are row slices and the pool is
 the standard library's :class:`concurrent.futures.ProcessPoolExecutor`.
 
-**One pool per run.** A run starts its pool once, with every emit's compiled
-plan, and submits the slices of every emit that is worth workers together, so
-the workers move from one emit to the next without idling and without being
-started again. Each worker receives the plans once, through the pool's
-initializer, and a slice names the emit it belongs to. Joining is per emit in
-declared order, so refusals keep the order one process gives them. The idea,
-one reusable executor that outlives a single call, is loky's (BSD-3-Clause); it
-is a pattern here and no dependency.
+**One pool per run.** A run starts its pool once and submits the slices of
+every emit that is worth workers together, so the workers move from one emit
+to the next without idling and without being started again. A slice names the
+emit it belongs to. Joining is per emit in declared order, so refusals keep the
+order one process gives them. The idea, one reusable executor that outlives a
+single call, is loky's (BSD-3-Clause); it is a pattern here and no dependency.
+
+**Started before the plans exist.** The pool is started right after the bundle
+is loaded (:class:`EarlyPool`), sized from the rows the emits declare, and its
+workers start while this process compiles, simulates and plans. A pool starts a
+worker as a task is submitted to it (CPython's ``ProcessPoolExecutor``), so the
+pool is given one first task a worker, and each waits until the run's plans are
+handed over; none can end before every worker has started, so every submit
+starts one. The plans are handed over once (:meth:`FramedPool.bind`): pickled
+once, and one copy a worker put on a queue the workers were given when they
+started, as the pool's own queues are; each worker takes one copy, the first
+time it needs the plans, and never another. A guess that does not match the
+workers the plans call for costs the early pool, never a byte: the run then
+starts a pool as it would have without one.
 
 Workers start from a ``forkserver`` where the platform has one (every POSIX
 system), with the engine imported once in the server so that a worker is a fork
@@ -46,6 +59,7 @@ the refusal again in this process with its own code and message.
 from __future__ import annotations
 
 import os
+import pickle
 import sys
 import threading
 from contextlib import AbstractContextManager, contextmanager
@@ -65,9 +79,10 @@ from flux_engine.generator.relations import history_pick_of
 from flux_engine.generator.rows import GeneratorPlan, generate_row_slice, written_rows
 from flux_engine.generator.rules import new_tally
 from flux_engine.seam.contract import CompiledExpose
-from flux_engine.seam.emit import frame_rows
+from flux_engine.seam.emit import block_lines, frame_block
 from flux_engine.stages._prewarm import (
     children_keep_the_working_directory_off_their_path,
+    children_start_safe,
     children_without_the_working_directory,
     cpu_jobs,
     pool_context,
@@ -76,14 +91,18 @@ from flux_stats.integers import is_int_at_least
 
 __all__ = [
     "MIN_ROWS_PER_JOB",
+    "EarlyPool",
     "FramedEmit",
     "FramedPool",
     "cpu_jobs",
+    "early_pool",
     "framed_pool",
     "generate_framed",
     "map_in_pool",
+    "pooled_rows",
     "require_jobs",
     "reserve_workers",
+    "run_pool",
     "workers_for",
 ]
 
@@ -96,6 +115,11 @@ _SLICES_PER_WORKER = 4
 
 #: ``ProcessPoolExecutor`` refuses more workers than this on Windows.
 _WINDOWS_MAX_WORKERS = 61
+
+#: How long a pool that has shut down waits for each copy of the plans no worker took. The
+#: copies are already queued in this process, so only a worker killed while it read one
+#: can make a read wait this long; it bounds that case, and no other case waits at all.
+_TAKE_BACK_SECONDS = 5.0
 
 Rows = Tuple[Tuple[Any, ...], ...]
 
@@ -153,21 +177,29 @@ class _WorkerBudget:
         self._lock = threading.Lock()
         self._in_use = 0
 
+    def take(self, wanted: int) -> int:
+        """Reserve up to *wanted* workers: how many were reserved, 0 when fewer than two were left."""
+        with self._lock:
+            granted = min(wanted, cpu_jobs() - self._in_use)
+            if granted < 2:
+                return 0
+            self._in_use += granted
+            return granted
+
+    def give(self, reserved: int) -> None:
+        """Give back *reserved* workers that :meth:`take` reserved."""
+        if reserved:
+            with self._lock:
+                self._in_use -= reserved
+
     @contextmanager
     def reserve(self, wanted: int) -> Iterator[int]:
-        reserved = 0
+        reserved = self.take(wanted)
         try:
-            with self._lock:
-                granted = min(wanted, cpu_jobs() - self._in_use)
-                if granted >= 2:
-                    self._in_use += granted
-                    reserved = granted
             # With nothing reserved, this process makes the rows.
             yield reserved or 1
         finally:
-            if reserved:
-                with self._lock:
-                    self._in_use -= reserved
+            self.give(reserved)
 
 
 _BUDGET = _WorkerBudget()
@@ -196,7 +228,9 @@ class _SliceOutcome:
     Nothing downstream of the lines reads them (the digest, the file, a sink and
     the verdicts are all over the lines), and carrying a few million Decimal and
     date objects across a pipe, to be unpickled by one process, was the serial
-    part of a parallel run.
+    part of a parallel run. The lines come back joined, as one block, for the
+    same reason: one ``bytes`` object a slice, where a tuple of lines was one
+    object a row for this process to unpickle, gather and join again.
 
     A refusal travels as its code and detail and is raised again from the
     parent's own catalog entry, so the parent's error is the very code
@@ -204,7 +238,10 @@ class _SliceOutcome:
     """
 
     rows: Rows = ()
-    lines: Tuple[bytes, ...] = ()
+    #: The slice's framed lines, in row order, joined (:func:`~flux_engine.seam.emit.frame_block`).
+    block: bytes = b""
+    #: How many lines *block* holds: the slice's rows.
+    count: int = 0
     #: What the slice's rows came to for the facts of ``lifetimes`` and ``within`` that carry a
     #: target, when the emit has one (ADR 0024 section 7); the join adds the slices' counts.
     dates: Optional[DatesTally] = None
@@ -223,29 +260,56 @@ def _first_refusal(outcomes: Sequence[_SliceOutcome]) -> Optional[Tuple[str, str
     return None
 
 
-#: A worker's copy of what it serves, set once by :func:`_start_worker`.
+#: A worker's copy of what it serves: set by :func:`_start_worker`, and by :func:`_take_run`
+#: once the run's plans are handed over.
 _WORKER: Dict[str, Any] = {}
 
 #: One emit as a worker holds it: its plan and its compiled expose.
 _EmitJob = Tuple[GeneratorPlan, CompiledExpose]
 
 
-def _start_worker(
-    emits: Mapping[str, _EmitJob],
-    root: SeedTreeRoot,
-    pairings: Mapping[Any, Any],
-    chains: Mapping[Any, Any],
-) -> None:
+def _start_worker(handover: Any, takers: Any) -> None:
     _exit_with_parent()
     # The pipeline evaluates a run in the kernel's decimal context; a new
     # process starts in Python's default one, so install the kernel's here.
     setcontext(kernel_context())
-    # An association that holds each pair once is worked out once, by the process that starts
-    # the pool, and every worker holds it as that process does (ADR 0039).
-    seed_pairings(pairings)
-    # A history's version layout reads every entity, so it too is worked out once, here, and a
-    # worker holds it as this process does (ADR 0017, the amendment of 2026-11-28).
-    seed_chains(chains)
+    _WORKER.update(handover=handover, takers=takers)
+
+
+def _await_run() -> None:
+    """A worker's first task: wait until the run's plans are handed over, then take them in."""
+    _take_run()
+
+
+def _take_run() -> None:
+    """Take one copy of the run's plans off the hand-over queue, once in this worker's life.
+
+    ``None`` in its place is the pool closing before the run reached its rows: there is
+    nothing to take, and the worker is free to stop. A worker that could not take its
+    copy in raises why on every slice it is handed, since no second copy comes for it.
+    """
+    if "emits" in _WORKER or _WORKER.get("closed"):
+        return
+    failure = _WORKER.get("failure")
+    if failure is not None:
+        raise failure
+    try:
+        # Counted before it is read, so the pool never waits for a copy no worker left.
+        _WORKER["takers"].release()
+        data = _WORKER["handover"].get()
+        if data is None:
+            _WORKER["closed"] = True
+            return
+        emits, root, pairings, chains = pickle.loads(data)
+        # An association that holds each pair once is worked out once, by the process that
+        # starts the pool, and every worker holds it as that process does (ADR 0039).
+        seed_pairings(pairings)
+        # A history's version layout reads every entity, so it too is worked out once, there,
+        # and a worker holds it as that process does (ADR 0017, the amendment of 2026-11-28).
+        seed_chains(chains)
+    except BaseException as error:
+        _WORKER["failure"] = error
+        raise
     _WORKER.update(emits=emits, root=root)
 
 
@@ -277,6 +341,7 @@ def _exit_with_parent() -> None:
 def _run_slice(task: Tuple[str, int, int, bool]) -> _SliceOutcome:
     """Generate, render and frame rows ``start`` to ``stop - 1`` of one emit, in a worker."""
     expose_id, start, stop, keep_rows = task
+    _take_run()  # a worker started late takes the plans on its first slice
     plan, expose = _WORKER["emits"][expose_id]
     try:
         if plan.counter_based:
@@ -291,10 +356,10 @@ def _run_slice(task: Tuple[str, int, int, bool]) -> _SliceOutcome:
     try:
         # The slice a column at a time; a slice that cannot be is rendered row by row, so a
         # refusal is the row renderer's own, naming its row.
-        lines = frame_rows(rows, expose, first_row=start)
+        block, count = frame_block(rows, expose, first_row=start)
     except FluxError as error:
         return _SliceOutcome(framing_refusal=(error.code.code, error.detail))
-    return _SliceOutcome(rows=rows if keep_rows else (), lines=tuple(lines), dates=tally)
+    return _SliceOutcome(rows=rows if keep_rows else (), block=block, count=count, dates=tally)
 
 
 def _pairings(emits: Mapping[str, _EmitJob], root: SeedTreeRoot) -> Dict[Any, Any]:
@@ -331,20 +396,14 @@ class FramedEmit:
     #: The slices' counts added up, set by :meth:`join`; ``None`` for an emit with no date target.
     dates: Optional[DatesTally] = None
 
-    def join(self) -> Tuple[Rows, List[bytes]]:
-        """The emit's rows (when asked for) and framed lines, in row order; a refusal is raised again."""
+    def join(self) -> Tuple[Rows, List[bytes], int]:
+        """The emit's rows (when asked for), framed blocks in row order and line count; a refusal is raised again."""
         from concurrent.futures.process import BrokenProcessPool
 
         try:
             outcomes = list(self._pending)
         except BrokenProcessPool as error:
-            raise RuntimeError(
-                f"a worker process generating {self.expose_id!r} stopped before it "
-                "finished: it could not start, ran out of memory or was killed. A script "
-                'that starts the run needs an `if __name__ == "__main__":` guard, because '
-                "each worker imports the script again. jobs=1 generates the rows in this "
-                "process."
-            ) from error
+            raise _worker_stopped(self.expose_id) from error
         refusal = _first_refusal(outcomes)
         if refusal is not None:
             code, detail = refusal
@@ -356,39 +415,133 @@ class FramedEmit:
             for tally in counted:
                 total.merge(tally)
             object.__setattr__(self, "dates", total)
-        return rows, [line for outcome in outcomes for line in outcome.lines]
+        blocks = [outcome.block for outcome in outcomes if outcome.block]
+        return rows, blocks, sum(outcome.count for outcome in outcomes)
+
+
+def _worker_stopped(expose_id: str) -> RuntimeError:
+    return RuntimeError(
+        f"a worker process generating {expose_id!r} stopped before it "
+        "finished: it could not start, ran out of memory or was killed. A script "
+        'that starts the run needs an `if __name__ == "__main__":` guard, because '
+        "each worker imports the script again. jobs=1 generates the rows in this "
+        "process."
+    )
 
 
 class FramedPool:
     """The one pool a run generates its emits with.
 
-    Built from every emit's plan, so each worker holds them all from the start
-    (one transfer per worker, through the initializer); :meth:`submit` cuts an
-    emit's rows into slices and hands them to the pool without waiting, so the
-    slices of several emits are in flight together.
+    Built before the run's plans exist: each of its *workers* is started at once, by
+    one first task that waits for the plans (see the module's notes), from this thread
+    or, with *background*, from a thread of its own while this one goes on.
+    :meth:`bind` hands every worker the plans once; :meth:`submit` then cuts an
+    emit's rows into slices and hands them to the pool without waiting, so the slices
+    of several emits are in flight together. *on_closed* is called once the pool is
+    shut down and its workers are gone.
     """
 
-    def __init__(self, emits: Mapping[str, _EmitJob], *, root: SeedTreeRoot, workers: int) -> None:
+    def __init__(
+        self,
+        workers: int,
+        *,
+        background: bool = False,
+        on_closed: Optional[Callable[[], None]] = None,
+    ) -> None:
         # Imported here, so that a one-job run and `fluxsim --help` never load them.
         from concurrent.futures import ProcessPoolExecutor
 
-        self._emits = dict(emits)
-        self._workers = workers
+        context = _context()
+        self.workers = workers
+        self._slices_for = workers
+        self._emits: Dict[str, _EmitJob] = {}
+        self._on_closed = on_closed
+        self._lock = threading.Lock()
+        self._closing = False
+        self._failed = False
+        self._started = False
+        self._bound = False
+        self._start_error: Optional[BaseException] = None
+        # Given to each worker as it starts, as the pool's own queues are. The parent never
+        # waits for it to be read: copies a worker that died did not take stay behind.
+        self._handover = context.Queue()
+        self._handover.cancel_join_thread()
+        # Each worker counts itself here as it goes for its copy (see `_take_back_copies`).
+        self._takers = context.Semaphore(0)
         with children_without_the_working_directory():
             # The pool starts its resource tracker when it is built; its workers start
-            # as the first slices are submitted, and so does the forkserver, so
-            # `submit` runs under the same guard.
+            # as tasks are submitted, and so does the forkserver, so every `submit`
+            # runs under the same guard.
             self._pool = ProcessPoolExecutor(
                 max_workers=workers,
-                mp_context=_context(),
+                mp_context=context,
                 initializer=_start_worker,
-                initargs=(
-                    self._emits,
-                    root,
-                    _pairings(self._emits, root),
-                    _chains(self._emits, root),
-                ),
+                initargs=(self._handover, self._takers),
             )
+        self._starter: Optional[threading.Thread] = None
+        if background:
+            self._starter = threading.Thread(
+                target=self._start_workers, name="flux-pool-start", daemon=True
+            )
+            try:
+                self._starter.start()
+            except BaseException:
+                self._pool.shutdown(wait=False)
+                self._handover.close()
+                raise
+        else:
+            self._start_workers()
+            if self._start_error is not None:
+                self.close(failed=True)
+                raise self._start_error
+
+    def _start_workers(self) -> None:
+        """Start every worker with one first task, which waits for the run's plans."""
+        try:
+            with children_without_the_working_directory():
+                for _ in range(self.workers):
+                    with self._lock:
+                        if self._closing:
+                            break
+                    self._pool.submit(_await_run)
+        except BaseException as error:  # raised again by `bind`, in the run's own thread
+            self._start_error = error
+        finally:
+            with self._lock:
+                self._started = True
+                finish = self._closing and self._starter is not None
+            if finish:
+                # The run closed the pool while its workers were starting: it is shut down
+                # here, so the run did not wait for a worker to start.
+                self._shut_down()
+
+    def bind(
+        self,
+        emits: Mapping[str, _EmitJob],
+        *,
+        root: SeedTreeRoot,
+        workers: Optional[int] = None,
+    ) -> None:
+        """Hand every worker the run's plans, once; the slices of *workers* workers are cut after.
+
+        *workers*, when it is fewer than the pool's, is the workers the plans call for: the
+        slices are then cut as for that many, and the bytes are the same either way.
+        """
+        if self._starter is not None:
+            self._starter.join()
+        if self._start_error is not None:
+            raise self._start_error
+        self._emits = dict(emits)
+        if workers is not None:
+            self._slices_for = min(self.workers, workers)
+        payload = pickle.dumps(
+            (self._emits, root, _pairings(self._emits, root), _chains(self._emits, root)),
+            protocol=pickle.HIGHEST_PROTOCOL,
+        )
+        # One copy a worker: each takes one, the first time it needs the plans.
+        for _ in range(self.workers):
+            self._handover.put(payload)
+        self._bound = True
 
     def submit(
         self,
@@ -402,16 +555,21 @@ class FramedPool:
         The workers keep the rows themselves unless *keep_rows* asks for them back.
         *rows* is the ``[start, stop)`` range to make, all of the emit's when ``None``.
         """
+        from concurrent.futures.process import BrokenProcessPool
+
         plan, _ = self._emits[expose_id]
         first, last = (0, plan.rows) if rows is None else rows
         slices = [
             (first + start, first + stop)
-            for start, stop in _slices(last - first, self._workers * _SLICES_PER_WORKER)
+            for start, stop in _slices(last - first, self._slices_for * _SLICES_PER_WORKER)
         ]
-        with children_without_the_working_directory():
-            pending = self._pool.map(
-                _run_slice, [(expose_id, start, stop, keep_rows) for start, stop in slices]
-            )
+        try:
+            with children_without_the_working_directory():
+                pending = self._pool.map(
+                    _run_slice, [(expose_id, start, stop, keep_rows) for start, stop in slices]
+                )
+        except BrokenProcessPool as error:  # a worker died while it waited for the plans
+            raise _worker_stopped(expose_id) from error
         return FramedEmit(expose_id, pending)
 
     def close(self, *, failed: bool = False) -> None:
@@ -421,9 +579,58 @@ class FramedPool:
         still running one finish it (or die with it) before this returns: the
         caller then gives their share of the budget back
         (:func:`reserve_workers`), and a worker still busy must not be counted
-        as free.
+        as free. A pool whose workers are still being started is shut down by
+        the thread starting them, once the worker it is starting is up, so that
+        a run refused before its rows does not wait for a worker it will not use.
         """
-        self._pool.shutdown(wait=True, cancel_futures=failed)
+        with self._lock:
+            if self._closing:
+                return
+            self._closing = True
+            self._failed = failed
+            starting = self._starter is not None and not self._started
+        if not self._bound:
+            # A worker that still waits for plans takes none and is free to stop.
+            for _ in range(self.workers):
+                self._handover.put(None)
+        if not starting:
+            self._shut_down()
+
+    def wait(self) -> None:
+        """Return once the pool is shut down, when :meth:`close` left that to the thread starting it."""
+        if self._starter is not None:
+            self._starter.join()
+
+    def _shut_down(self) -> None:
+        try:
+            self._pool.shutdown(wait=True, cancel_futures=self._failed)
+        finally:
+            try:
+                if self._bound:
+                    self._take_back_copies()
+            finally:
+                self._handover.close()
+                if self._on_closed is not None:
+                    self._on_closed()
+
+    def _take_back_copies(self) -> None:
+        """Read back the copies of the plans that no worker took, once every worker is gone.
+
+        The queue's own thread writes the copies into a pipe, and while the pipe is full it
+        waits for a reader. A copy no worker took (a run refused after its slices were handed
+        out, or a worker given no slice) would hold that thread, the pipe and the plans for as
+        long as this process lives. This process reads those copies itself, so the thread ends.
+        Workers count themselves before they read, so this never waits for a copy that is not
+        there; a worker killed while it read leaves the rest unread, and nothing waits on them.
+        """
+        taken = 0
+        while self._takers.acquire(block=False):
+            taken += 1
+        for _ in range(self.workers - taken):
+            try:
+                self._handover.get(timeout=_TAKE_BACK_SECONDS)
+            except Exception:  # noqa: BLE001 - an unreadable pipe has nothing left to free
+                break
 
 
 @contextmanager
@@ -431,13 +638,139 @@ def framed_pool(
     emits: Mapping[str, _EmitJob], *, root: SeedTreeRoot, workers: int
 ) -> Iterator[FramedPool]:
     """``with framed_pool(...) as pool:`` one pool for the run; closed however the block ends."""
-    pool = FramedPool(emits, root=root, workers=workers)
+    pool = FramedPool(workers)
     failed = True
     try:
+        pool.bind(emits, root=root)
         yield pool
         failed = False
     finally:
         pool.close(failed=failed)
+
+
+def pooled_rows(rows: Sequence[int], jobs: int) -> int:
+    """The rows of the emits among *rows* that are each worth workers: what a run's pool is sized from."""
+    return sum(count for count in rows if workers_for(count, jobs) > 1)
+
+
+class EarlyPool:
+    """The pool a run starts right after its bundle is loaded, until its emits take it.
+
+    :meth:`start` sizes the pool from the rows the emits declare, the way the run would
+    size it from the rows they are planned to hold (:func:`pooled_rows`,
+    :func:`workers_for`), reserves its workers from the process's budget and starts them
+    from a thread of its own. :meth:`take` gives the pool to the run's emits when it has
+    the workers their plans call for, and closes it when it does not. Whatever is left
+    is closed when the run ends (:func:`early_pool`).
+
+    A pool is started early only where its workers can be started from another thread
+    without changing the environment (:func:`~flux_engine.stages._prewarm.children_start_safe`),
+    so no other thread ever sees it change; elsewhere the run starts its pool when its
+    rows are made, as it always did.
+    """
+
+    def __init__(self) -> None:
+        self._pool: Optional[FramedPool] = None
+
+    def start(self, rows: Sequence[int], jobs: int) -> int:
+        """Start the pool for emits that declare *rows*, under *jobs*; how many workers it has, or 0."""
+        if self._pool is not None or not _can_start_early(jobs):
+            return 0
+        wanted = workers_for(pooled_rows(rows, jobs), jobs)
+        if wanted < 2:
+            return 0
+        reserved = _BUDGET.take(wanted)
+        if not reserved:
+            return 0
+        try:
+            self._pool = FramedPool(
+                reserved, background=True, on_closed=lambda: _BUDGET.give(reserved)
+            )
+        except BaseException:
+            _BUDGET.give(reserved)
+            raise
+        return reserved
+
+    def take(self, workers: int) -> Optional[FramedPool]:
+        """The pool, when it has exactly *workers* workers; otherwise it is shut down and ``None``.
+
+        A pool of another size is gone, and its workers given back, before this returns,
+        so the pool the run then starts is sized from the whole budget.
+        """
+        pool = self._handed_out()
+        if pool is not None and pool.workers != workers:
+            pool.close(failed=True)
+            pool.wait()
+            return None
+        return pool
+
+    def close(self, *, failed: bool = False) -> None:
+        """Close the pool if no emit took it."""
+        left = self._handed_out()
+        if left is not None:
+            left.close(failed=failed)
+
+    def _handed_out(self) -> Optional[FramedPool]:
+        """The pool, which this no longer holds."""
+        pool, self._pool = self._pool, None
+        return pool
+
+
+def _can_start_early(jobs: int) -> bool:
+    """Whether a run at *jobs* may start its pool before its plans exist."""
+    return (
+        require_jobs(jobs) > 1
+        and cpu_jobs() > 1
+        and _children_keep_the_working_directory_off_their_path()
+        and children_start_safe()
+    )
+
+
+@contextmanager
+def early_pool() -> Iterator[EarlyPool]:
+    """``with early_pool() as early:`` a run's early pool, closed when the run ends if no emit took it."""
+    early = EarlyPool()
+    failed = True
+    try:
+        yield early
+        failed = False
+    finally:
+        early.close(failed=failed)
+
+
+@contextmanager
+def run_pool(
+    emits: Mapping[str, _EmitJob],
+    *,
+    root: SeedTreeRoot,
+    workers: int,
+    early: Optional[EarlyPool] = None,
+) -> Iterator[Tuple[Optional[FramedPool], int]]:
+    """``with run_pool(...) as (pool, processes):`` the pool to generate *emits* with, and its workers.
+
+    *workers* is what the plans call for (:func:`workers_for` of their :func:`pooled_rows`).
+    The pool *early* started is taken when it has that many; otherwise the workers are
+    reserved from the process's budget and a pool is started now. ``(None, 1)`` when this
+    process makes the rows. The pool is closed however the block ends.
+    """
+    pool = early.take(workers) if early is not None and workers > 1 else None
+    if early is not None and pool is None:
+        early.close(failed=True)  # no emit is worth workers: the early pool is not needed
+    if pool is not None:
+        failed = True
+        try:
+            pool.bind(emits, root=root, workers=workers)
+            yield pool, pool.workers
+            failed = False
+        finally:
+            pool.close(failed=failed)
+        return
+    with reserve_workers(workers) as processes:
+        if processes <= 1:
+            yield None, 1
+            return
+        with framed_pool(emits, root=root, workers=processes) as made:
+            yield made, processes
 
 
 def map_in_pool(
@@ -489,4 +822,5 @@ def generate_framed(
     own: a run with several emits uses :func:`framed_pool`.
     """
     with framed_pool({expose.expose_id: (plan, expose)}, root=root, workers=workers) as pool:
-        return pool.submit(expose.expose_id, keep_rows=True).join()
+        rows, blocks, _ = pool.submit(expose.expose_id, keep_rows=True).join()
+    return rows, [line for block in blocks for line in block_lines(block)]

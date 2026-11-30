@@ -93,7 +93,7 @@ def _refuse_float(text: str) -> Any:
 
 def stream_rows(outcome: "EmitOutcome") -> Iterator[List[Any]]:
     """The stream's rendered rows, decoded from the very lines its digest covers."""
-    for line in outcome.writer.lines():
+    for line in outcome.writer.iter_lines():
         yield json.loads(line, parse_float=_refuse_float, parse_constant=_refuse_float)
 
 

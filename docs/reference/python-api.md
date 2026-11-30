@@ -190,7 +190,10 @@ forge-cli's engine documents.
 **More than one job.** `plan`, `apply`, `run`, `verify` and `replay` take `jobs`
 (default 1): how many processes may generate or read an emit's rows from declared
 statistics. The rows and every digest are the ones one job gives. A run starts one
-pool of worker processes for all its emits and gives each worker the plans once. They are
+pool of worker processes for all its emits and gives each worker the plans once. Where the
+host runs with `-P` or with `PYTHONSAFEPATH` set, as `fluxsim` does, the pool starts right
+after the bundle is loaded, from a thread of its own, and its workers wait for the plans
+while the run compiles and simulates; elsewhere it starts when the rows are made. They are
 started from a forkserver (with spawn where there is none), so each one imports the host's
 main module again. A script that passes `jobs` above 1 keeps its work under
 `if __name__ == "__main__":`. Whatever it does at the top level, outside that block, happens

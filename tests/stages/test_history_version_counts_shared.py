@@ -55,11 +55,14 @@ def test_a_run_with_workers_works_the_layout_out_once_and_makes_the_bytes_one_jo
     real = parallel.FramedPool.close
 
     def counting(self: Any, *, failed: bool = False) -> None:
-        # Ask each worker, before it is shut down, how many layouts it worked out itself.
-        asked.extend(
-            future.result()
-            for future in [self._pool.submit(history.chain_builds) for _ in range(16)]
-        )
+        # Ask each worker, before it is shut down, how many layouts it worked out itself. A pool
+        # started early and closed for a size the plans did not call for was never handed them:
+        # its workers still wait for plans, so they have nothing to say and are not asked.
+        if self._bound:
+            asked.extend(
+                future.result()
+                for future in [self._pool.submit(history.chain_builds) for _ in range(16)]
+            )
         real(self, failed=failed)
 
     monkeypatch.setattr(parallel.FramedPool, "close", counting)

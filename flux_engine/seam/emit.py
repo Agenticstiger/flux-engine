@@ -36,11 +36,12 @@ output contains neither a NUL nor a bare newline.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from itertools import chain
+from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.api.emit import EmitHeader, EmitSink
 from flux_engine.core.canonical import canonical_array_bytes, canonical_bytes
-from flux_engine.core.digest import DigestRef, digest_of_document, digest_of_stream
+from flux_engine.core.digest import DigestRef, digest_of_document, digest_of_stream_chunks
 from flux_engine.core.errors import FluxError, register
 from flux_engine.core.seedtree import digest_bytes, seam_bytes
 from flux_engine.seam.asof import ASOF_KEY
@@ -70,6 +71,8 @@ __all__ = [
     "SeamDigests",
     "emit_header_document",
     "output_digest",
+    "block_lines",
+    "frame_block",
     "frame_rows",
     "row_line",
     "seam_digest",
@@ -199,10 +202,50 @@ def frame_rows(rows: Sequence[Row], expose: CompiledExpose, *, first_row: int = 
         ]
 
 
+def frame_block(
+    rows: Sequence[Row], expose: CompiledExpose, *, first_row: int = 0
+) -> Tuple[bytes, int]:
+    """:func:`frame_rows` of *rows* joined into one block, and how many lines it holds.
+
+    The block's bytes are ``b"".join(frame_rows(rows, expose, first_row=first_row))``, so
+    a refusal is the one :func:`frame_rows` gives. A slice travels from a worker as this one
+    object, where a tuple of lines was one object a row to pickle, send and unpickle.
+    """
+    try:
+        lines = render_columns(rows, expose)
+        return "".join(lines).encode("utf-8"), len(lines)
+    except (
+        Exception
+    ):  # noqa: BLE001 - whatever the column renderer meets is the row renderer's to say
+        framed = [
+            row_line(render_row(row, expose, row_index=first_row + offset))
+            for offset, row in enumerate(rows)
+        ]
+        return b"".join(framed), len(framed)
+
+
+def block_lines(block: bytes) -> List[bytes]:
+    """The framed lines *block* holds, in order, each with its newline.
+
+    A line ends at ``b"\\n"`` and nowhere else: JCS escapes every control character, so a
+    framed line holds no other line break, and the split is the C one when the block has no
+    carriage return at all.
+    """
+    if b"\r" not in block:
+        return block.splitlines(keepends=True)
+    *whole, tail = block.split(_NEWLINE)
+    return [part + _NEWLINE for part in whole] + ([tail] if tail else [])
+
+
 def output_digest(header: Mapping[str, Any], lines: Iterable[bytes], *, subject: str) -> DigestRef:
-    """Digest a framed emit stream in the ``jcs-ndjson-stream`` domain (§8)."""
-    material = EMIT_LABEL + _NUL + canonical_bytes(header) + _NUL + b"".join(lines)
-    return digest_of_stream(material, subject=subject)
+    """Digest a framed emit stream in the ``jcs-ndjson-stream`` domain (§8).
+
+    *lines* may be the stream's lines or blocks of them (:func:`frame_block`): the digest
+    is over their concatenation, hashed a piece at a time, so the stream is never joined
+    into one more copy of itself.
+    """
+    prefix = EMIT_LABEL + _NUL + canonical_bytes(header) + _NUL
+    return digest_of_stream_chunks(chain((prefix,), lines), subject=subject)
 
 
 # ---------------------------------------------------------------------------
@@ -505,7 +548,10 @@ class EmitWriter:
 
     The writer holds the framed lines so the stream can be re-digested and
     the rows re-read after close; a caller that only wants the digest can
-    pass ``retain_lines=False``.
+    pass ``retain_lines=False``, and then no line is handed out. The lines
+    are held as blocks, each one or more whole lines in row order (a slice's
+    :func:`frame_block`, or one line written alone), so a stream of a few
+    million rows is a few objects, not one object a row.
     """
 
     expose: CompiledExpose
@@ -514,8 +560,7 @@ class EmitWriter:
     retain_lines: bool = True
 
     _header: Optional[Dict[str, Any]] = field(default=None, init=False, repr=False)
-    _lines: List[bytes] = field(default_factory=list, init=False, repr=False)
-    _digest_material: List[bytes] = field(default_factory=list, init=False, repr=False)
+    _blocks: List[bytes] = field(default_factory=list, init=False, repr=False)
     _rows: int = field(default=0, init=False)
     _opened: bool = field(default=False, init=False)
     _closed: bool = field(default=False, init=False)
@@ -534,15 +579,37 @@ class EmitWriter:
     ) -> "EmitWriter":
         """A closed writer over *lines* that ``row_line(render_row(row))`` framed elsewhere, in order.
 
-        The pipeline's workers frame the rows when a run has more than one
-        job. No sink: no row passes through the writer, but it answers as one
-        that wrote the rows itself.
+        No sink: no row passes through the writer, but it answers as one that
+        wrote the rows itself.
+        """
+        framed = list(lines)
+        return cls.from_blocks(
+            expose,
+            contract_digest,
+            [b"".join(framed)],
+            rows=len(framed),
+            retain_lines=retain_lines,
+        )
+
+    @classmethod
+    def from_blocks(
+        cls,
+        expose: CompiledExpose,
+        contract_digest: DigestRef,
+        blocks: Iterable[bytes],
+        *,
+        rows: int,
+        retain_lines: bool = True,
+    ) -> "EmitWriter":
+        """A closed writer over *blocks* of framed lines, in order, that hold *rows* lines.
+
+        The pipeline's workers frame the rows when a run has more than one job,
+        one block a slice (:func:`frame_block`). No sink: no row passes through
+        the writer, but it answers as one that wrote the rows itself.
         """
         writer = cls(expose=expose, contract_digest=contract_digest, retain_lines=retain_lines)
-        writer._digest_material = list(lines)
-        if retain_lines:
-            writer._lines = list(writer._digest_material)
-        writer._rows = len(writer._digest_material)
+        writer._blocks = [block for block in blocks if block]
+        writer._rows = rows
         writer._opened = True
         writer._closed = True
         return writer
@@ -589,10 +656,7 @@ class EmitWriter:
         if not self._opened:
             raise FluxError(FLX_3301, f"expose {self.expose.expose_id!r}: write before open")
         rendered = render_row(row, self.expose, row_index=self._rows)
-        line = row_line(rendered)
-        self._digest_material.append(line)
-        if self.retain_lines:
-            self._lines.append(line)
+        self._blocks.append(row_line(rendered))
         self._rows += 1
         if self.sink is not None:
             self.sink.write(rendered)
@@ -617,13 +681,12 @@ class EmitWriter:
                 self.write(row)
             return self._rows
         batch = rows if isinstance(rows, (list, tuple)) else list(rows)
-        lines = frame_rows(batch, self.expose, first_row=self._rows)
-        self._digest_material.extend(lines)
-        if self.retain_lines:
-            self._lines.extend(lines)
-        self._rows += len(lines)
+        block, count = frame_block(batch, self.expose, first_row=self._rows)
+        if block:
+            self._blocks.append(block)
+        self._rows += count
         if self.sink is not None:
-            for _ in lines:
+            for _ in range(count):
                 self.sink.write(())  # NullSink counts the row and keeps nothing of it
         return self._rows
 
@@ -658,23 +721,36 @@ class EmitWriter:
         """§8's ``outputDigest`` over the rows written so far."""
         return output_digest(
             self.header,
-            self._digest_material,
+            self._blocks,
             subject=f"outputDigest:{self.expose.expose_id}",
         )
 
-    def lines(self) -> Tuple[bytes, ...]:
-        """The framed NDJSON lines, when the writer was asked to retain them."""
+    def _retained(self) -> List[bytes]:
         if not self.retain_lines:
             raise FluxError(
                 FLX_3301,
                 f"expose {self.expose.expose_id!r}: this writer was built with "
                 "retain_lines=False, so the framed lines were not kept",
             )
-        return tuple(self._lines)
+        return self._blocks
+
+    def lines(self) -> Tuple[bytes, ...]:
+        """The framed NDJSON lines, when the writer was asked to retain them."""
+        return tuple(self.iter_lines())
+
+    def iter_lines(self) -> Iterator[bytes]:
+        """The framed NDJSON lines one at a time, without holding them all at once."""
+        for block in self._retained():
+            yield from block_lines(block)
+
+    def blocks(self) -> Tuple[bytes, ...]:
+        """The framed lines as the blocks the writer holds, in order; they join to :meth:`stream_bytes`."""
+        return tuple(self._retained())
 
     def stream_bytes(self) -> bytes:
         """The concatenated row block -- the NDJSON payload without the header."""
-        return b"".join(self.lines())
+        blocks = self._retained()
+        return blocks[0] if len(blocks) == 1 else b"".join(blocks)
 
     def __enter__(self) -> "EmitWriter":
         return self.open()

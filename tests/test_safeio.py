@@ -20,6 +20,7 @@ from flux_engine.safeio import (
     read_text_nofollow,
     refuse_links_within,
     require_real_directory,
+    write_blocks_atomic,
     write_bytes_atomic,
     write_text_atomic,
 )
@@ -38,7 +39,12 @@ def _victim(tmp_path: Path) -> Path:
 
 @SYMLINKS
 @pytest.mark.parametrize(
-    "write", [write_text_atomic, lambda p, t: write_bytes_atomic(p, t.encode())]
+    "write",
+    [
+        write_text_atomic,
+        lambda p, t: write_bytes_atomic(p, t.encode()),
+        lambda p, t: write_blocks_atomic(p, [t[:1].encode(), t[1:].encode()]),
+    ],
 )
 def test_an_atomic_write_replaces_a_link_and_leaves_its_target_alone(tmp_path: Path, write) -> None:
     victim = _victim(tmp_path)
@@ -63,6 +69,20 @@ def test_an_atomic_write_does_not_translate_newlines(tmp_path: Path) -> None:
     target = tmp_path / "out.txt"
     write_text_atomic(target, "a\nb\n")
     assert target.read_bytes() == b"a\nb\n"
+
+
+def test_blocks_written_atomically_are_the_file_their_bytes_joined_make(tmp_path: Path) -> None:
+    blocks = [b"[1]\n[2]\n", b"", b"[3]\n"]
+    write_blocks_atomic(tmp_path / "blocks.ndjson", blocks)
+    write_bytes_atomic(tmp_path / "joined.ndjson", b"".join(blocks))
+    assert (tmp_path / "blocks.ndjson").read_bytes() == (tmp_path / "joined.ndjson").read_bytes()
+    write_blocks_atomic(tmp_path / "none.ndjson", [])
+    assert (tmp_path / "none.ndjson").read_bytes() == b""
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "blocks.ndjson",
+        "joined.ndjson",
+        "none.ndjson",
+    ]
 
 
 @SYMLINKS
