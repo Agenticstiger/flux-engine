@@ -135,6 +135,49 @@ _REFUSED: Tuple[Tuple[str, Optional[int], Optional[int]], ...] = (
     ("iopl", 172, None),
     ("ioperm", 173, None),
     ("modify_ldt", 154, None),
+    # A file's mode, owner, times and extended attributes, and truncation by path: Landlock does not
+    # mediate the first four at any ABI, nor truncate(2) before ABI 3.
+    ("truncate", 76, 45),
+    ("chmod", 90, None),
+    ("fchmod", 91, 52),
+    ("fchmodat", 268, 53),
+    ("fchmodat2", 452, 452),
+    ("chown", 92, None),
+    ("fchown", 93, 55),
+    ("lchown", 94, None),
+    ("fchownat", 260, 54),
+    ("utime", 132, None),
+    ("utimes", 235, None),
+    ("futimesat", 261, None),
+    ("utimensat", 280, 88),
+    ("setxattr", 188, 5),
+    ("lsetxattr", 189, 6),
+    ("fsetxattr", 190, 7),
+    ("removexattr", 197, 14),
+    ("lremovexattr", 198, 15),
+    ("fremovexattr", 199, 16),
+    ("setxattrat", 463, 463),
+    ("removexattrat", 466, 466),
+    # Other processes of the same user, which the landlock mechanism shares a PID and an IPC
+    # namespace with: their priority, their memory and System V IPC.
+    ("setpriority", 141, 140),
+    ("ioprio_set", 251, 30),
+    ("migrate_pages", 256, 238),
+    ("move_pages", 279, 239),
+    ("kcmp", 312, 272),
+    ("shmget", 29, 194),
+    ("shmat", 30, 196),
+    ("shmctl", 31, 195),
+    ("shmdt", 67, 197),
+    ("semget", 64, 190),
+    ("semop", 65, 193),
+    ("semctl", 66, 191),
+    ("semtimedop", 220, 192),
+    ("msgget", 68, 186),
+    ("msgsnd", 69, 189),
+    ("msgrcv", 70, 188),
+    ("msgctl", 71, 187),
+    ("mq_open", 240, 180),
 )
 
 #: ``clone`` and ``clone3``.
@@ -144,6 +187,19 @@ _CLONE3 = 435
 _SIGNALS = {
     "x86_64": (62, 234, 129, 297),  # kill, tgkill, rt_sigqueueinfo, rt_tgsigqueueinfo
     "aarch64": (129, 131, 138, 240),
+}
+#: The calls whose first argument is a process id and where 0 means the caller: prlimit64 and the
+#: scheduling calls, allowed for 0 and the worker's own pid (the C library's setrlimit is
+#: prlimit64 with 0), refused for any other process.
+_OWN_OR_ZERO = {
+    "x86_64": (
+        302,
+        203,
+        142,
+        144,
+        314,
+    ),  # prlimit64, sched_setaffinity, _setparam, _setscheduler, _setattr
+    "aarch64": (261, 122, 118, 119, 274),
 }
 _LANDLOCK = (444, 445, 446)  # create_ruleset, add_rule, restrict_self: one number on both
 
@@ -236,6 +292,13 @@ def seccomp_program(arch: str, own_pid: int) -> bytes:
         emit(_JEQ_K, 0, 1, own_pid & 0xFFFFFFFF)
         emit(_RET_K, 0, 0, _RET_ALLOW)
         emit(_RET_K, 0, 0, errno_eperm)
+    for number in _OWN_OR_ZERO[arch]:
+        emit(_JEQ_K, 0, 5, number)
+        emit(_LD_W_ABS, 0, 0, _ARG0)
+        emit(_JEQ_K, 2, 0, 0)
+        emit(_JEQ_K, 1, 0, own_pid & 0xFFFFFFFF)
+        emit(_RET_K, 0, 0, errno_eperm)
+        emit(_RET_K, 0, 0, _RET_ALLOW)
     emit(_RET_K, 0, 0, _RET_ALLOW)
     if len(program) > 4096:  # BPF_MAXINSNS
         raise ConfineError("the seccomp program is longer than the kernel accepts")
