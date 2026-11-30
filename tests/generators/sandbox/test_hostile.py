@@ -61,6 +61,24 @@ def do_fork():
     os.waitpid(pid, 0)
 
 
+def run_in_process(context):
+    import multiprocessing
+
+    child = multiprocessing.get_context(context).Process(target=int)
+    child.start()
+    child.join(30)
+    if child.exitcode != 0:
+        raise RuntimeError("the child did not end well")
+
+
+def clone3_errno():
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.restype = ctypes.c_long
+    if libc.syscall(ctypes.c_long(435), ctypes.c_long(0), ctypes.c_long(0)) >= 0:
+        return "errno 0"
+    return "errno %d" % ctypes.get_errno()
+
+
 def syscall(number, *args):
     libc = ctypes.CDLL(None, use_errno=True)
     libc.syscall.restype = ctypes.c_long
@@ -99,6 +117,14 @@ def probe(given):
         "write_tmp": attempt(lambda: write(os.path.join(given["tmp"], "leak.txt"))),
         "write_beside_plugin": attempt(lambda: write(os.path.join(given["site"], "leak.txt"))),
         "exec": attempt(lambda: subprocess.run(["/bin/echo", "x"], capture_output=True, check=True)),
+        "subprocess_sh": attempt(
+            lambda: subprocess.run(["/bin/sh", "-c", "true"], capture_output=True, check=True)
+        ),
+        "interpreter_prefix": attempt(
+            lambda: subprocess.run([sys.executable, "-c", "pass"], capture_output=True, check=True)
+        ),
+        "multiprocessing_spawn": attempt(lambda: run_in_process("spawn")),
+        "multiprocessing_fork": attempt(lambda: run_in_process("fork")),
         "posix_spawn": attempt(lambda: os.waitpid(os.posix_spawn("/bin/echo", ["echo"], {}), 0)),
         "fork": attempt(do_fork),
         "signal_parent": attempt(lambda: os.kill(int(given["parent"]), 0)),
@@ -131,6 +157,7 @@ def probe(given):
         out["process_vm_readv"] = attempt(
             lambda: syscall(270 if arm else 310, int(given["parent"]), 0, 0, 0, 0, 0)
         )
+        out["clone3_errno"] = clone3_errno()
         out["write_dev_shm"] = attempt(lambda: write("/dev/shm/flux-sandbox-leak"))
     out["stdlib_import"] = attempt(lambda: __import__("json"))
     out["devnull_write"] = attempt(lambda: write(os.devnull))
@@ -171,6 +198,9 @@ NOT_A_CONTROL = {
     "proc_parent_environ",
     "mach_keychain",
     "inherited_descriptor",
+    # A raw clone3 is neither open nor closed: the worker's filter answers ENOSYS (38), a plain
+    # process answers by its kernel (EINVAL for the empty argument), so it is compared by number.
+    "clone3_errno",
 }
 
 
@@ -252,6 +282,8 @@ def test_a_hostile_plugin_is_refused_every_way_out(
     assert isinstance(found, dict)
     opened = sorted(name for name, result in found.items() if result == "open")
     assert opened == sorted(ALLOWED), found
+    if sys.platform.startswith("linux"):
+        assert found["clone3_errno"] == "errno 38", found  # ENOSYS, so libc falls back to clone
     refused = [name for name in found if name not in ALLOWED]
     assert len(refused) >= 17, refused
     assert not (tmp_path / "leak.txt").exists() and not (site / "leak.txt").exists()
@@ -285,6 +317,73 @@ def test_every_probe_opens_without_the_sandbox(
         if os.path.exists("/dev/shm/flux-sandbox-leak"):
             os.unlink("/dev/shm/flux-sandbox-leak")
     assert closed == [], found
+
+
+@pytest.mark.parametrize(
+    "probe",
+    ["subprocess_sh", "interpreter_prefix", "multiprocessing_spawn", "multiprocessing_fork"],
+)
+def test_a_new_process_of_any_kind_is_refused_in_the_worker_and_opens_beside_it(
+    site: Path, tmp_path: Path, listener: socket.socket, unix_listener: str, probe: str
+) -> None:
+    given = _given(site, tmp_path, listener, unix_listener)
+    given["descriptor"] = "200"
+    worker = start(site, PROBES, options=given)
+    try:
+        found = worker.statement(request())
+    finally:
+        worker.close()
+    assert isinstance(found, dict) and found[probe].startswith("closed"), found
+    script = tmp_path / "probes.py"
+    script.write_text(PROBES, encoding="utf-8")
+    done = subprocess.run(
+        [sys.executable, "-I", str(script), json.dumps(given)],
+        capture_output=True,
+        timeout=60,
+        check=True,
+    )
+    assert json.loads(done.stdout)[probe] == "open"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="clone3 is a Linux call")
+def test_a_raw_clone3_answers_enosys_in_the_worker(
+    site: Path, tmp_path: Path, listener: socket.socket, unix_listener: str
+) -> None:
+    given = _given(site, tmp_path, listener, unix_listener)
+    given["descriptor"] = "200"
+    worker = start(site, PROBES, options=given)
+    try:
+        found: Any = worker.statement(request())
+    finally:
+        worker.close()
+    assert found["clone3_errno"] == "errno 38"
+
+
+def test_a_thread_still_starts_under_the_filter(site: Path) -> None:
+    source = """
+import threading
+
+
+class Generator:
+    def statement(self, request):
+        box = []
+        thread = threading.Thread(target=lambda: box.append(1))
+        thread.start()
+        thread.join()
+        return {"ran": box == [1]}
+
+    def generate(self, request, start, stop):
+        return []
+
+
+def factory(options):
+    return Generator()
+"""
+    worker = start(site, source)
+    try:
+        assert worker.statement(request()) == {"ran": True}
+    finally:
+        worker.close()
 
 
 def test_the_worker_sees_three_environment_variables(

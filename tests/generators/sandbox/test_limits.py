@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from flux_engine.core.errors import FluxError
-from flux_engine.generators.sandbox import _host
+from flux_engine.generators.sandbox import _host, _limits
 
 from .conftest import request, start
 
@@ -118,3 +118,105 @@ def factory(options):
         worker.close()
     assert refused.value.code.code == "FLX-3127"
     assert "exit status 7" in str(refused.value)
+
+
+_BOMB = """
+import os
+
+
+class Generator:
+    def statement(self, request):
+        while True:
+            try:
+                pid = os.fork()
+            except OSError:
+                continue
+            if pid == 0:
+                os._exit(0)
+            os.waitpid(pid, 0)
+
+    def generate(self, request, start, stop):
+        return []
+
+
+def factory(options):
+    return Generator()
+"""
+
+
+def test_a_fork_bomb_is_refused_its_processes_and_ended_within_its_limit(site: Path) -> None:
+    worker = start(site, _BOMB, limits=_host.Limits(wall_seconds=2, cpu_seconds=30))
+    began = time.monotonic()
+    try:
+        with pytest.raises(FluxError) as refused:
+            worker.statement(request())
+    finally:
+        worker.close()
+    assert refused.value.code.code == "FLX-3127"
+    assert "wall-clock limit of 2 s" in str(refused.value) or "CPU limit" in str(refused.value)
+    assert time.monotonic() - began < 25
+
+
+_ENDLESS = """
+import os
+import struct
+import time
+
+
+def _write(data):
+    for fd in range(3, 32):
+        try:
+            os.write(fd, data)
+        except OSError:
+            continue
+
+
+class Generator:
+    def __init__(self, how):
+        self.how = how
+
+    def statement(self, request):
+        if self.how == "stall":
+            # A frame that announces a megabyte, sends ten bytes of it and then nothing.
+            _write(struct.pack(">I", 1 << 20) + b"x" * 10)
+            time.sleep(60)
+        elif self.how == "flood":
+            _write(struct.pack(">I", %(bound)d))
+            while True:
+                _write(b"x" * 65536)
+        else:
+            # A frame that announces one byte more than the bound, and nothing after it.
+            _write(struct.pack(">I", %(bound)d + 1))
+            time.sleep(60)
+        return {}
+
+    def generate(self, request, start, stop):
+        return []
+
+
+def factory(options):
+    return Generator(options["how"])
+""" % {"bound": _limits.REPLY_LIMIT}
+
+
+@pytest.mark.parametrize(
+    ("how", "limits", "needle"),
+    [
+        ("stall", _host.Limits(wall_seconds=1.5), "wall-clock limit of 1.5 s"),
+        ("flood", _host.Limits(wall_seconds=30), "broke the protocol"),
+        ("announce", _host.Limits(wall_seconds=30), "broke the protocol"),
+    ],
+)
+def test_a_reply_that_never_ends_or_announces_too_much_is_ended(
+    site: Path, how: str, limits: _host.Limits, needle: str
+) -> None:
+    worker = start(site, _ENDLESS, options={"how": how}, limits=limits)
+    began = time.monotonic()
+    try:
+        with pytest.raises(FluxError) as refused:
+            worker.statement(request())
+    finally:
+        worker.close()
+    assert refused.value.code.code == "FLX-3127"
+    assert needle in str(refused.value), str(refused.value)
+    assert time.monotonic() - began < 25

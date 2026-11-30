@@ -13,6 +13,10 @@ also fuzzed: random bytes on the pipe raise only the protocol's own errors.
 from __future__ import annotations
 
 import io
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List
 
 import pytest
@@ -21,8 +25,9 @@ from hypothesis import strategies as st
 
 from flux_engine.consumers import _frames
 from flux_engine.core.errors import FluxError
-from flux_engine.generators.sandbox import _host, _wire
+from flux_engine.generators.sandbox import _host, _limits, _wire
 
+from ..conftest import make_distribution
 from .conftest import request
 
 
@@ -182,3 +187,124 @@ def test_any_chunk_is_values_or_a_wire_error(kind: str, items: Any) -> None:
         _wire.decode_columns_value(kind, items)
     except _wire.WireError:
         pass
+
+
+# ----------------------------------------------------------------------------- the first reply
+
+
+class _Handshake:
+    """A worker that answers ``init`` with one scripted reply, built from the token the engine sent."""
+
+    reply: Any = None
+
+    def __init__(self, argv: Any, limits: Any, error_dir: Any = None) -> None:
+        self.sent: List[Dict[str, Any]] = []
+
+    def put(self, document: Dict[str, Any]) -> None:
+        self.sent.append(document)
+
+    def take(self) -> Dict[str, Any]:
+        token = self.sent[0]["token"]
+        return {key: (token if value == "<token>" else value) for key, value in self.reply.items()}
+
+    def error_tail(self) -> str:
+        return ""
+
+    def stop(self) -> None:
+        pass
+
+    def end(self) -> None:
+        pass
+
+
+def _started(site: Path, monkeypatch: pytest.MonkeyPatch, reply: Dict[str, Any]) -> Any:
+    from flux_engine.generators import registry
+
+    make_distribution(site, plugin_source="def factory(options):\n    return object()\n")
+    resolved = registry.resolve("learned", "fxgen-plugin", "1.0", generator_path=site)
+    monkeypatch.setattr(_Handshake, "reply", reply)
+    monkeypatch.setattr(_host, "_Worker", _Handshake)
+    return _host.start(
+        resolved,
+        expose_id="e",
+        options={},
+        name="learned (fxgen-plugin 1.0)",
+        mechanism="landlock",
+    )
+
+
+_READY = {"op": "ready", "protocol": _limits.PROTOCOL, "token": "<token>", "file": "/x"}
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {**_READY, "token": "0" * 64},
+        {**_READY, "protocol": "flux-generator-worker/2"},
+        {**_READY, "protocol": None},
+        {"op": "failed", "phase": "import", "token": "0" * 64, "error": {}},
+        {"op": "stray"},
+    ],
+)
+def test_a_first_reply_with_another_token_or_protocol_ends_the_worker(
+    site: Path, monkeypatch: pytest.MonkeyPatch, reply: Dict[str, Any]
+) -> None:
+    with pytest.raises(FluxError) as refused:
+        _started(site, monkeypatch, reply)
+    assert refused.value.code.code == "FLX-3127"
+    assert "its first answer is not this protocol's ready, with this run's token" in str(
+        refused.value
+    )
+
+
+def test_a_failed_reply_for_the_confine_phase_is_a_refusal_naming_the_sandbox(
+    site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reply = {
+        "op": "failed",
+        "phase": "confine",
+        "error": {
+            "class": "ConfineError",
+            "text": "landlock_restrict_self failed",
+            "missing": None,
+        },
+    }
+    with pytest.raises(FluxError) as refused:
+        _started(site, monkeypatch, reply)
+    assert refused.value.code.code == "FLX-3126"
+    assert "could not confine itself under landlock" in str(refused.value)
+    assert "nothing of the plugin was imported" in str(refused.value)
+
+
+def test_a_failed_reply_for_the_origin_phase_is_checked_against_the_record(
+    site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reply = {"op": "failed", "phase": "origin", "token": "<token>", "origin": "/elsewhere/x.py"}
+    with pytest.raises(FluxError) as refused:
+        _started(site, monkeypatch, reply)
+    assert refused.value.code.code == "FLX-3118"
+
+
+def test_a_float_in_a_header_is_refused_by_the_engine_reading_it() -> None:
+    worker = _host._Worker.__new__(_host._Worker)
+    worker.process = SimpleNamespace(stdout=io.BytesIO(_frame(b'{"op":"ready","n":1.5}')))  # type: ignore[assignment]
+    worker.end = lambda: None  # type: ignore[method-assign]
+    with pytest.raises(_host._Gone) as refused:
+        worker.take()
+    assert "broke the protocol" in str(refused.value)
+
+
+def test_a_float_in_a_header_is_refused_by_the_worker_reading_it() -> None:
+    frame = _frame(b'{"op":"init","protocol":"' + _limits.PROTOCOL.encode() + b'","n":0.5}')
+    done = subprocess.run(
+        [sys.executable, "-I", "-S", "-B", str(_host._WORKER)],
+        input=frame,
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 2 and done.stdout == b""
+
+
+def _frame(data: bytes) -> bytes:
+    return len(data).to_bytes(4, "big") + data

@@ -10,7 +10,6 @@ The tail of that file, scrubbed and escaped, is quoted in a refusal that says th
 
 from __future__ import annotations
 
-import os
 import tempfile
 from pathlib import Path
 from typing import List
@@ -76,23 +75,21 @@ def test_what_a_plugin_writes_to_stderr_is_quoted_in_the_refusal_and_nowhere_els
     assert [path.parent for path in _files_holding(tmp_path, CANARY)] == [staging]
 
 
-def test_without_a_directory_the_error_file_is_made_and_removed(site: Path, tmp_path: Path) -> None:
-    def ours() -> List[str]:
-        return sorted(
-            name
-            for name in os.listdir(tempfile.gettempdir())
-            if name.startswith("flux-generator-errors-")
-        )
-
-    before = ours()
+def test_without_a_directory_the_error_file_is_made_and_removed(
+    site: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
     worker = start(site, _WRITES_THEN_ENDS, options={"text": CANARY})
     try:
+        assert len(list(scratch.iterdir())) == 1  # the worker's own directory, while it lives
         with pytest.raises(FluxError) as refused:
             worker.statement(request())
     finally:
         worker.close()
     assert CANARY in str(refused.value)
-    assert ours() == before
+    assert list(scratch.iterdir()) == []
 
 
 def test_only_the_last_two_kib_are_quoted(site: Path, tmp_path: Path) -> None:
