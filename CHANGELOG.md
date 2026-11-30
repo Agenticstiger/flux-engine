@@ -74,6 +74,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   descriptor. The loader restores the same decimal texts the inline form holds, so a run draws the same rows and
   carries the same generator digest. The plan lists these blobs under `storeBlobs`. A smaller table, a table that
   is not dense or not spelled canonically, and one that needs more than 18 decimal places stay inline.
+- `EVIDENCE.md` names, under "Reproducibility", the media type, digest and size of each blob a shipped run read
+  from its bundle's store. A run that read none has the section as before.
 
 ## 0.14.0 - 2026-11-29
 

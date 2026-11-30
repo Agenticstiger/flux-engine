@@ -13,7 +13,15 @@ from typing import Any, List
 import pytest
 
 from flux_engine.core.errors import FluxError
-from flux_engine.store import TEXT_MARKDOWN, Descriptor, blobs, read_blob, read_document, write_blob
+from flux_engine.store import (
+    MEDIA_TYPES,
+    TEXT_MARKDOWN,
+    Descriptor,
+    blobs,
+    read_blob,
+    read_document,
+    write_blob,
+)
 
 from .conftest import CANARY, blob_path, digest_of, document
 
@@ -180,6 +188,20 @@ def test_every_descriptor_is_checked_before_a_directory_is_opened(
     monkeypatch.setattr(os, "open", forbidden)
     with pytest.raises(FluxError) as caught:
         read_blob(store, document(b"x", urls=[]))
+    assert caught.value.code.code == "FLX-3800"
+
+
+@pytest.mark.parametrize("media_type", sorted(MEDIA_TYPES))
+def test_a_size_over_the_media_types_cap_is_refused_before_the_store_is_opened(
+    tmp_path: Path, media_type: str
+) -> None:
+    over = {
+        "mediaType": media_type,
+        "digest": digest_of(b"x"),
+        "size": MEDIA_TYPES[media_type].cap + 1,
+    }
+    with pytest.raises(FluxError) as caught:
+        read_blob(tmp_path / "no-such-store", over)
     assert caught.value.code.code == "FLX-3800"
 
 

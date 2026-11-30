@@ -6,8 +6,8 @@ title: "ADR 0040: an artefact store read by size, then digest"
 
 ## Status
 
-Accepted 2026-11-29. Not built yet: the first change that stores a clique table outside the Simulation builds the
-store, and a generator's model is read from one later. Builds on [ADR 0006](./0006-input-digest-is-a-closed-set.md)
+Accepted 2026-11-29. Built with the clique-table type as its first media type: a large clique table is kept in
+the bundle's store, and a generator's model is read from one later. Builds on [ADR 0006](./0006-input-digest-is-a-closed-set.md)
 (the closed set of inputs), [ADR 0021](./0021-clique-marginals-are-drawn-through-a-junction-tree.md) and
 [ADR 0036](./0036-binned-number-columns-join-clique-marginals.md) (clique marginals), and
 [ADR 0032](./0032-a-generator-plugin-is-declared-graded-and-stored.md) (a model pinned by its digest). The worker that
@@ -116,7 +116,7 @@ reader. Adding one is a change to that table, which brings its parser and that p
 
 | Media type | Cap | Read by | Added by |
 |---|---|---|---|
-| the clique-table type, with its format chosen by a borrow-before-build search in the change that adds it | set by that change | the engine's parser of that format | the first change that stores clique tables |
+| `application/vnd.agentics.flux.clique-table.v1+npy`: NumPy `.npy` version 1.0, dtype `<i8`, C order | 256 MiB | the engine, which compares the header with the one the bound shape gives and never parses it | the first change that stores clique tables |
 | `text/markdown`, UTF-8 | 1 MiB | the engine, as NFC text with no control character but line ends and tabs | the store itself |
 | a model file type | 1 GiB | nobody in the engine: its bytes go to the sandboxed worker only (ADR 0042) | the first plugin that reads a model |
 | `application/vnd.agentics.flux.record.v1+json` | 16 MiB | the caller that named the descriptor, as bytes it parses with the standard library's `json` under its own bounds | the store itself, for records of later decisions |
@@ -227,3 +227,15 @@ checkpoints older than its last three and genesis, deleting only blobs no kept c
 deletion the engine makes in a store. For the gzip NDJSON row, the caller is the clone: the checkpoint header cites
 the body by a full descriptor and states the plain size and digest beside it, and since that header is not bound, a
 stated plain size over 1 GiB is refused before a byte is inflated. The clone adds no row to section 5's table.
+
+## Amendment of 2026-11-30: the clique-table format
+
+The clique-table type is a NumPy `.npy` file, version 1.0, dtype `<i8`, C order. It is NumPy's own format, so
+standard tools read the blob without the engine. The engine never parses the header: it renders the header NumPy's
+writer gives for the shape the Simulation binds, compares those bytes with the start of the blob, and reads the cells
+after them, so a header cannot state a shape, a dtype or an order of its own. The decimal texts of the table are kept
+as integers at one scale `10**k`, with `k` at most 18, so the loader restores the same texts and the draws keep their
+bytes. A table below 1024 cells stays inline, and so does a table that needs more than 18 places or whose texts are
+not in their canonical spelling. In the Simulation the table is the form `{axes, scale, table}`, where `table` is
+the blob's descriptor. Rejected: safetensors, whose JSON header is one more thing to parse for a single array; Arrow
+IPC and Parquet, which this ADR bars; and keeping the weights in YAML, which outgrows the bundle file bound.

@@ -305,3 +305,58 @@ def test_the_seam_loads_neither_the_store_reader_nor_secrets() -> None:
         [sys.executable, "-c", script], capture_output=True, text=True, check=True
     )
     assert result.stdout.strip() == "[]"
+
+
+def _evidence_of(bundle: Path, state: Path, tmp_path: Path) -> Tuple[str, Dict[str, Any]]:
+    """EVIDENCE.md of a shipped run of *bundle*, and the plan that run recorded."""
+    from flux_engine.stages.layout import RunLayout
+    from flux_engine.stages.ship import ship
+    from tests.stages.test_ship_conditions_evidence import _KEY, _slice_of
+
+    # The committed state is padded to records.max, so a bound of a billion would make ship hash a
+    # billion leaves a column.
+    simulation = bundle / "simulation.flux.yml"
+    text = simulation.read_text(encoding="utf-8")
+    assert text.count("max: 1000000000") == 1
+    simulation.write_text(text.replace("max: 1000000000", "max: 4096"), encoding="utf-8")
+    profile = bundle.parent / "ledger.profile.json"
+    applied = apply(bundle, state_dir=state, profile=profile)
+    assert applied.success, applied.stderr
+    run_id = str(applied.artifacts["run_id"])
+    layout = RunLayout.for_state_dir(state, run_id)
+    shipped = ship(
+        bundle,
+        run_id=run_id,
+        out_dir=tmp_path / "dist",
+        state_dir=state,
+        profile=profile,
+        committed_slice={"account": _slice_of(layout, "account", tmp_path / "slice.ndjson")},
+        signing_key=_KEY,
+    )
+    assert shipped.success, shipped.stderr
+    plan = json.loads((layout.run_dir / "plan.json").read_text(encoding="utf-8"))
+    return (layout.run_dir / "EVIDENCE.md").read_text(encoding="utf-8"), plan
+
+
+@pytest.mark.slow
+def test_the_evidence_names_every_blob_the_run_read(tmp_path: Path, stored_bundle: Path) -> None:
+    text, plan = _evidence_of(stored_bundle, tmp_path / "state", tmp_path)
+    assert plan["storeBlobs"]
+    for blob in plan["storeBlobs"]:
+        assert blob["digest"] in text
+        assert blob["mediaType"] in text
+        assert f"`{blob['size']}` bytes" in text
+    assert "Read from the bundle's store" in text
+
+
+def test_the_reproducibility_section_names_each_blob_and_is_unchanged_without_one() -> None:
+    from flux_engine.api.verdict import Reproducibility
+    from flux_engine.evidence.report import render_reproducibility_section
+
+    blob = {"mediaType": CLIQUE_TABLE, "digest": "sha256:" + "ab" * 32, "size": 9728}
+    plain = render_reproducibility_section(Reproducibility.REPRODUCIBLE)
+    assert render_reproducibility_section(Reproducibility.REPRODUCIBLE, (), ()) == plain
+    named = render_reproducibility_section(Reproducibility.REPRODUCIBLE, (), (blob,))
+    assert named.startswith(plain + "\n\n")
+    assert "Read from the bundle's store" in named
+    assert f"`{CLIQUE_TABLE}`, `{blob['digest']}`, `9728` bytes" in named
