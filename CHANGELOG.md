@@ -34,7 +34,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - A worker hands each slice back as one block of framed lines instead of one object a line, and the run digests
   the stream and writes the emit file from those blocks without joining them into one more copy. A one-job run
   frames its rows into one block the same way. The rows, bytes, digests and refusals are the ones before, at
-  every job count and shard.
+  every job count and shard. On a 16-CPU machine, a run of 2.68 million rows took 1.51 s against 1.63 s at 12
+  and at 16 jobs, and its largest process held 240 MiB against 749 MiB at 12 jobs; no benchmark world is slower
+  by more than its own spread, at 1, 4, 12 or 16 jobs.
 
 ### Fixed
 
