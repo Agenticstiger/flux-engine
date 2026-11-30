@@ -112,7 +112,7 @@ is the person's: it is read only from the command line, never from a bundle, a p
   directory or the artefact store, not `/proc` beyond its own process.
 - **Write** nothing but `/dev/null` and its error file. It creates no file. Its two protocol pipes sit on private
   descriptors; descriptors 0 and 1 are `/dev/null`, and descriptor 2 is an error file that the engine opens for it in
-  the run's staging area, outside every digest, capped by `RLIMIT_FSIZE`.
+  a private temporary directory the engine makes and removes, outside every digest, capped by `RLIMIT_FSIZE`.
 - **Reach** no network and no other process: no socket of any family, no Mach lookup beyond what the interpreter needs
   to start, no new process, and no program started once the interpreter runs.
 - **See** an environment of `PATH`, `LC_ALL` and `TZ` only, and no inherited descriptor but its two pipes, its error
@@ -161,8 +161,8 @@ worker, so a `print` in plugin code reaches `/dev/null` and never the protocol.
 5. **Errors and the end.** A plugin that raises is reported by the exception's class, as today. The engine sends `bye`
    and waits for the worker to exit; it ends a worker that does not. When the worker itself fails (it dies, passes a
    limit or breaks the protocol), the refusal quotes the last 2 KiB of the error file, with every control character
-   escaped; the file stays in the staging area for the person to read, and nothing of it enters a digest or
-   `EVIDENCE.md`.
+   escaped; the file sits in a private temporary directory the engine makes and removes, and only its scrubbed last 2 KiB are
+   quoted; nothing of it enters a digest or `EVIDENCE.md`.
 
 The worker is untrusted as a whole. The engine trusts nothing it says beyond what the engine checks.
 
@@ -224,7 +224,7 @@ system's confinement, and the engine's value checks.
 | W7 | Spoofing | Plugin output read as an answer, or an answer for another request | protocol pipes on private descriptors, `/dev/null` on 0 and 1; the hello token; ranges checked on every chunk | stray-output, wrong-token and wrong-range tests |
 | W8 | Denial of service | CPU, memory, a fork bomb, an endless or oversized reply, a hang | CPU, memory and wall-clock limits; frame bounds checked before reading; no new process | the exhaustion tests |
 | W9 | Repudiation | No record of how a plugin ran, or a run under `none` that reads as confined | mechanism, policy digest and limits in the plan's `generators` member; `EVIDENCE.md` says how each plugin ran, `none` first | a record test per mechanism and for `none` |
-| W10 | Information disclosure | Error text that carries terminal escapes or more than a refusal needs | the error file stays in staging, outside every digest and `EVIDENCE.md`; a worker-failure refusal quotes only its last 2 KiB, control characters escaped; the file capped by `RLIMIT_FSIZE` | a plugin that prints escape sequences and a megabyte before failing: the refusal shows them escaped and short, the file stops at its cap |
+| W10 | Information disclosure | Error text that carries terminal escapes or more than a refusal needs | the error file sits in a private temporary directory the engine makes and removes, outside every digest and `EVIDENCE.md`; a worker-failure refusal quotes only its last 2 KiB, control characters escaped; the file capped by `RLIMIT_FSIZE` | a plugin that prints escape sequences and a megabyte before failing: the refusal shows them escaped and short, the file stops at its cap |
 | W11 | Elevation of privilege | A frame that runs code when parsed (pickle, an Arrow extension type) | JSON headers and JSON arrays only; nothing unpickled; no Arrow on this boundary | frame fuzzing; an import-linter contract that the worker module imports neither `pickle` nor `pyarrow` |
 | W12 | Elevation of privilege | The sandbox silently missing: `sandbox-exec` removed, bubblewrap blocked, Landlock absent | probes; a named or `auto` mechanism that does not work is refused; CI probes on both systems | the CI probes; a test with each mechanism made unavailable |
 

@@ -197,7 +197,7 @@ class _Handshake:
 
     reply: Any = None
 
-    def __init__(self, argv: Any, limits: Any, error_dir: Any = None) -> None:
+    def __init__(self, argv: Any, limits: Any) -> None:
         self.sent: List[Dict[str, Any]] = []
 
     def put(self, document: Dict[str, Any]) -> None:

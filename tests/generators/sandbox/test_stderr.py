@@ -10,14 +10,16 @@ The tail of that file, scrubbed and escaped, is quoted in a refusal that says th
 
 from __future__ import annotations
 
+import os
+import stat
 import tempfile
 from pathlib import Path
-from typing import List
+from typing import Any, List
 
 import pytest
 
 from flux_engine.core.errors import FluxError
-from flux_engine.generators.sandbox import _limits
+from flux_engine.generators.sandbox import _host, _limits
 
 from .conftest import request, start
 
@@ -52,8 +54,8 @@ def _files_holding(root: Path, text: str) -> List[Path]:
     ]
 
 
-def _fails(site: Path, text: str, staging: Path) -> str:
-    worker = start(site, _WRITES_THEN_ENDS, options={"text": text}, error_dir=staging)
+def _fails(site: Path, text: str) -> str:
+    worker = start(site, _WRITES_THEN_ENDS, options={"text": text})
     try:
         with pytest.raises(FluxError) as refused:
             worker.statement(request())
@@ -63,53 +65,150 @@ def _fails(site: Path, text: str, staging: Path) -> str:
     return str(refused.value)
 
 
+@pytest.fixture
+def scratch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An empty temporary directory the engine makes its error directories in."""
+    place = tmp_path / "scratch"
+    place.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(place))
+    return place
+
+
 def test_what_a_plugin_writes_to_stderr_is_quoted_in_the_refusal_and_nowhere_else(
-    site: Path, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    site: Path, tmp_path: Path, scratch: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    staging = tmp_path / "staging"
-    message = _fails(site, CANARY, staging)
+    message = _fails(site, CANARY)
     assert CANARY in message
     seen = capfd.readouterr()
     assert CANARY not in seen.out + seen.err
-    # The one file that holds it is the error file, in the directory the caller named.
-    assert [path.parent for path in _files_holding(tmp_path, CANARY)] == [staging]
+    # The one file that held it was the error file, and it is gone with its directory.
+    assert _files_holding(tmp_path, CANARY) == []
 
 
-def test_without_a_directory_the_error_file_is_made_and_removed(
-    site: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_no_directory_is_left_after_a_worker_that_dies_on_its_own(
+    site: Path, scratch: Path
 ) -> None:
-    scratch = tmp_path / "scratch"
-    scratch.mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
-    worker = start(site, _WRITES_THEN_ENDS, options={"text": CANARY})
+    message = _fails(site, CANARY)
+    assert CANARY in message
+    assert list(scratch.iterdir()) == []
+
+
+def test_no_directory_is_left_after_a_normal_stop(site: Path, scratch: Path) -> None:
+    worker = start(site, _WRITES_THEN_ENDS, options={"text": "x"})
+    assert len(list(scratch.iterdir())) == 1  # the worker's own directory, while it lives
+    worker.close()
+    assert list(scratch.iterdir()) == []
+
+
+def test_no_directory_is_left_after_a_worker_ended_at_its_wall_clock(
+    site: Path, scratch: Path
+) -> None:
+    source = """
+import time
+
+
+class Generator:
+    def statement(self, request):
+        time.sleep(60)
+
+    def generate(self, request, start, stop):
+        return []
+
+
+def factory(options):
+    return Generator()
+"""
+    worker = start(site, source, limits=_host.Limits(wall_seconds=1.5))
     try:
-        assert len(list(scratch.iterdir())) == 1  # the worker's own directory, while it lives
         with pytest.raises(FluxError) as refused:
             worker.statement(request())
     finally:
         worker.close()
-    assert CANARY in str(refused.value)
+    assert "wall-clock limit" in str(refused.value)
     assert list(scratch.iterdir()) == []
 
 
-def test_only_the_last_two_kib_are_quoted(site: Path, tmp_path: Path) -> None:
+def test_no_directory_is_left_after_a_start_that_fails(
+    scratch: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def popen(argv: Any, **kwargs: Any) -> None:
+        raise OSError("no such interpreter")
+
+    monkeypatch.setattr(_host.subprocess, "Popen", popen)
+    with pytest.raises(OSError):
+        _host._Worker(["python"], _host.Limits())
+    assert list(scratch.iterdir()) == []
+
+
+def test_no_directory_is_left_when_the_error_file_cannot_be_made(
+    scratch: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_open = os.open
+
+    def refuse(path: Any, *args: Any, **kwargs: Any) -> int:
+        if str(path).endswith(".err"):
+            raise OSError("read-only")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(_host.os, "open", refuse)
+    with pytest.raises(OSError):
+        _host._Worker(["python"], _host.Limits())
+    assert list(scratch.iterdir()) == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
+def test_the_directory_is_private_and_the_file_is_owner_only(site: Path, scratch: Path) -> None:
+    worker = start(site, _WRITES_THEN_ENDS, options={"text": "x"})
+    try:
+        (directory,) = list(scratch.iterdir())
+        (file,) = list(directory.iterdir())
+        assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+        assert stat.S_IMODE(file.stat().st_mode) == 0o600
+    finally:
+        worker.close()
+
+
+def test_the_worker_is_given_no_path_of_its_error_file(
+    site: Path, scratch: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: List[str] = []
+    real_popen = _host.subprocess.Popen
+    real_put = _host._Worker.put
+
+    def popen(argv: Any, **kwargs: Any) -> Any:
+        seen.append(repr((argv, kwargs.get("env"))))
+        return real_popen(argv, **kwargs)
+
+    def put(self: Any, document: Any) -> None:
+        seen.append(repr(document))
+        real_put(self, document)
+
+    monkeypatch.setattr(_host.subprocess, "Popen", popen)
+    monkeypatch.setattr(_host._Worker, "put", put)
+    worker = start(site, _WRITES_THEN_ENDS, options={"text": "x"})
+    try:
+        (directory,) = list(scratch.iterdir())
+        assert len(seen) >= 2
+        for text in seen:
+            assert directory.name not in text and str(scratch) not in text
+    finally:
+        worker.close()
+
+
+def test_only_the_last_two_kib_are_quoted(site: Path) -> None:
     text = "HEAD-MARKER" + "x" * 5000 + "TAIL-MARKER"
-    message = _fails(site, text, tmp_path / "staging")
+    message = _fails(site, text)
     assert "TAIL-MARKER" in message and "HEAD-MARKER" not in message
     assert len(message) < 2048 + 1024
 
 
-def test_the_tail_is_escaped_so_it_cannot_rewrite_the_lines_around_it(
-    site: Path, tmp_path: Path
-) -> None:
-    message = _fails(site, "first\n\x1b[31mred\x07", tmp_path / "staging")
+def test_the_tail_is_escaped_so_it_cannot_rewrite_the_lines_around_it(site: Path) -> None:
+    message = _fails(site, "first\n\x1b[31mred\x07")
     assert "\x1b" not in message and "\x07" not in message and "\n" not in message
     assert "\\x1b[31mred" in message
 
 
-def test_a_worker_that_ends_before_ready_quotes_its_error_output(
-    site: Path, tmp_path: Path
-) -> None:
+def test_a_worker_that_ends_before_ready_quotes_its_error_output(site: Path) -> None:
     source = """
 import os
 
@@ -117,12 +216,12 @@ os.write(2, b"canary-before-ready")
 os._exit(1)
 """
     with pytest.raises(FluxError) as refused:
-        start(site, source, error_dir=tmp_path / "staging")
+        start(site, source)
     assert refused.value.code.code == "FLX-3127"
     assert "canary-before-ready" in str(refused.value)
 
 
-def test_the_error_file_stops_at_its_cap_and_the_worker_goes_on(site: Path, tmp_path: Path) -> None:
+def test_the_error_file_stops_at_its_cap_and_the_worker_goes_on(site: Path, scratch: Path) -> None:
     source = """
 import os
 
@@ -144,13 +243,12 @@ class Generator:
 def factory(options):
     return Generator()
 """
-    staging = tmp_path / "staging"
-    worker = start(site, source, error_dir=staging)
+    worker = start(site, source)
     try:
         found = worker.statement(request())
         assert isinstance(found, dict) and found["failed"] >= 1
         assert worker.statement(request())["failed"] >= 1  # still answering
+        sizes = [path.stat().st_size for path in scratch.rglob("*") if path.is_file()]
     finally:
         worker.close()
-    sizes = [path.stat().st_size for path in staging.iterdir()]
     assert sizes and max(sizes) <= _limits.STDERR_CAP

@@ -404,22 +404,18 @@ class _Gone(Exception):
 class _Worker:
     """One worker process, its two pipes, and the thread that holds it to its limits."""
 
-    def __init__(
-        self, argv: Sequence[str], limits: Limits, error_dir: Optional[Path] = None
-    ) -> None:
+    def __init__(self, argv: Sequence[str], limits: Limits) -> None:
         self.limits = limits
         self.reason: Optional[str] = None
-        self._owned: Optional[str] = None
-        if error_dir is None:
-            self._owned = tempfile.mkdtemp(prefix="flux-generator-errors-")
-            directory = self._owned
-        else:
-            Path(error_dir).mkdir(parents=True, exist_ok=True)
-            directory = str(error_dir)
+        # A private directory (mode 0700) only the engine knows; the worker is handed the open
+        # descriptor and never a path. The directory is removed when the worker stops, and here when
+        # the start fails.
+        self._owned: Optional[str] = tempfile.mkdtemp(prefix="flux-generator-errors-")
+        self._error_path = os.path.join(self._owned, "worker.err")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
         try:
-            descriptor, self._error_path = tempfile.mkstemp(
-                prefix="generator-worker-", suffix=".err", dir=directory
-            )
+            descriptor = os.open(self._error_path, flags, 0o600)
         except BaseException:
             self._remove()
             raise
@@ -458,7 +454,7 @@ class _Worker:
                     return
 
     def _remove(self) -> None:
-        """Remove the temporary directory of the error file, when the engine made one."""
+        """Remove the private directory of the error file."""
         owned, self._owned = self._owned, None
         if owned is not None:
             shutil.rmtree(owned, ignore_errors=True)
@@ -776,7 +772,6 @@ def start(
     name: str,
     mechanism: str,
     limits: Optional[Limits] = None,
-    error_dir: Optional[Path] = None,
 ) -> SandboxedGenerator:
     """Start the worker for *resolved* under *mechanism*, import the plugin there, call its factory.
 
@@ -784,9 +779,8 @@ def start(
     confine itself (``FLX-3126``), the loaded module's file is not inside the package the engine
     checked or not in its ``RECORD`` (``FLX-3118``, from :func:`flux_engine.generators.registry.check_origin`), importing it or calling its factory raised
     (``FLX-3124``), or the worker failed (``FLX-3127``). *name* is
-    how a message names the plugin from here on. *error_dir* is where the worker's error file is made
-    (the run's staging directory); without one the file lives in a temporary directory that is
-    removed when the worker ends.
+    how a message names the plugin from here on. The worker's error file lives in a private
+    temporary directory the engine makes and removes.
     """
     limits = limits or default_limits()
     reads = _read_roots(resolved)
@@ -794,7 +788,7 @@ def start(
     token = secrets.token_hex(32)
     label = registry.plugin_label(resolved, expose_id)
     try:
-        worker = _Worker(command(mechanism, reads), limits, error_dir)
+        worker = _Worker(command(mechanism, reads), limits)
     except OSError as error:
         raise FluxError(
             FLX_3127, f"{label}: the sandboxed worker could not be started ({type(error).__name__})"
