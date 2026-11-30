@@ -65,6 +65,17 @@ def cpu_jobs() -> int:
     return max(1, count or 1)
 
 
+def children_start_safe() -> bool:
+    """Whether a process started now keeps the current directory off its path with nothing changed.
+
+    True when this interpreter runs with ``-P`` (``multiprocessing`` passes its flags on)
+    or ``PYTHONSAFEPATH`` is set, as ``fluxsim`` sets it for its own process. Then
+    :func:`children_without_the_working_directory` changes nothing, and a process may be
+    started from any thread without another thread seeing the environment change.
+    """
+    return bool(sys.flags.safe_path or os.environ.get("PYTHONSAFEPATH"))
+
+
 def children_keep_the_working_directory_off_their_path() -> bool:
     """Whether a spawned worker honours ``PYTHONSAFEPATH``.
 
@@ -94,7 +105,7 @@ def children_without_the_working_directory() -> Iterator[None]:
     the variable is set, as ``fluxsim`` sets it for its own process. Then no
     other thread ever sees the environment change.
     """
-    if sys.flags.safe_path or os.environ.get("PYTHONSAFEPATH"):
+    if children_start_safe():
         yield
         return
     with _SPAWN_LOCK:

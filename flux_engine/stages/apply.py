@@ -59,6 +59,7 @@ from flux_engine.lineage.emitter import (
 from flux_engine.outcomes.responses import REPLICATE_PLAN_KEY, RESPONSES_PLAN_KEY, Replicate
 from flux_engine.safeio import (
     is_regular_file,
+    write_blocks_atomic,
     write_bytes_atomic,
     write_text_atomic,
 )
@@ -1093,7 +1094,7 @@ def write_run(
 
     for outcome in result.emits:
         emit_path = layout.emit_path(outcome.resolved.expose_id)
-        write_bytes_atomic(emit_path, outcome.writer.stream_bytes())
+        write_blocks_atomic(emit_path, outcome.writer.blocks())
         lap("write emits")
 
         generator_digest = outcome.plan.digest() if outcome.plan is not None else None

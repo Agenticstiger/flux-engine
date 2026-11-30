@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
 import time
 from decimal import ROUND_UP, Context, localcontext
 from pathlib import Path
@@ -29,6 +30,7 @@ from flux_engine.core.seedtree import derive_root, digest_bytes
 from flux_engine.generator.rows import build_plan, generate_rows
 from flux_engine.seam.conform import render_row
 from flux_engine.seam.contract import compile_expose
+from flux_engine.seam.emit import row_line
 from flux_engine.stages import _parallel as parallel
 from flux_engine.stages import pipeline
 from flux_engine.stages.apply import _emit_summary_line
@@ -386,24 +388,38 @@ def test_the_summary_says_how_many_processes_made_an_emit() -> None:
 _SEAM = "sha256:" + "1" * 64
 
 
-def _refused_on_every_row(rows: int) -> Any:
-    """A plan whose every row is refused when rendered: four integer digits in DECIMAL(5,2)."""
+def _stream_plan(expose_id: str, ranges: Any, rows: int, sim_id: str) -> Any:
+    """A plan of *rows* rows of a stream whose columns, ``{name: (type, min, max)}``, draw in ranges."""
     expose = compile_expose(
         {
-            "exposeId": "amounts",
+            "exposeId": expose_id,
             "kind": "stream",
-            "contract": {"schema": [{"name": "amount", "type": "DECIMAL(5,2)"}]},
+            "contract": {
+                "schema": [{"name": name, "type": kind} for name, (kind, _, _) in ranges.items()]
+            },
             "binding": {"platform": "kafka", "format": "kafka_topic", "location": {"topic": "t"}},
         }
     )
-    plan = build_plan(
-        expose,
-        sim_id="sim-refusal",
-        seam_digest=_SEAM,
-        rows=rows,
-        fidelity={"columns": {"amount": {"range": {"min": "1000", "max": "9000"}}}},
-    )
+    fidelity = {
+        "columns": {
+            name: {"range": {"min": low, "max": high}} for name, (_, low, high) in ranges.items()
+        }
+    }
+    plan = build_plan(expose, sim_id=sim_id, seam_digest=_SEAM, rows=rows, fidelity=fidelity)
     return plan, expose, derive_root(digest_bytes(_SEAM), 42)
+
+
+def _refused_on_every_row(rows: int) -> Any:
+    """A plan whose every row is refused when rendered: four integer digits in DECIMAL(5,2)."""
+    return _stream_plan(
+        "amounts", {"amount": ("DECIMAL(5,2)", "1000", "9000")}, rows, "sim-refusal"
+    )
+
+
+def _rendered(rows: int, sim_id: str = "sim-early") -> Any:
+    """A plan every row of which renders: an INT and a DECIMAL column."""
+    ranges = {"n": ("INT", "1", "9"), "d": ("DECIMAL(7,2)", "1", "99")}
+    return _stream_plan("fine", ranges, rows, sim_id)
 
 
 @pytest.mark.slow
@@ -532,16 +548,16 @@ def test_a_run_starts_one_pool_for_every_emit_and_makes_the_bytes_one_job_makes(
 ) -> None:
     bundle = _star_with_two_large_emits(tmp_path)
     built: List[List[str]] = []
-    real = parallel.FramedPool.__init__
+    real = parallel.FramedPool.bind
 
     def counting(self: Any, emits: Any, **kwargs: Any) -> None:
         built.append(sorted(emits))
         real(self, emits, **kwargs)
 
-    monkeypatch.setattr(parallel.FramedPool, "__init__", counting)
+    monkeypatch.setattr(parallel.FramedPool, "bind", counting)
     many = pipeline.execute(bundle, jobs=3)
     # Every emit worth workers is in the one pool, and each worker is handed all of
-    # their plans once, by the initializer.
+    # their plans once.
     assert built == [["customer", "store_sales"]]
     in_pool = {e.resolved.expose_id for e in many.emits if e.processes > 1}
     assert in_pool == {"customer", "store_sales"}
@@ -605,35 +621,7 @@ def test_an_emits_refusal_is_the_one_process_gives_while_other_emits_are_in_flig
 @pytest.mark.integration
 @pytest.mark.skipif(parallel.cpu_jobs() < 2, reason="one CPU: every emit stays in one process")
 def test_a_worker_slice_is_framed_a_column_at_a_time_in_the_bytes_the_row_renderer_gives() -> None:
-    from flux_engine.seam.emit import row_line
-
-    plan, expose, root = _refused_on_every_row(3 * parallel.MIN_ROWS_PER_JOB + 7)
-    good = build_plan(
-        compile_expose(
-            {
-                "exposeId": "fine",
-                "kind": "stream",
-                "contract": {
-                    "schema": [{"name": "n", "type": "INT"}, {"name": "d", "type": "DECIMAL(7,2)"}]
-                },
-                "binding": {
-                    "platform": "kafka",
-                    "format": "kafka_topic",
-                    "location": {"topic": "t"},
-                },
-            }
-        ),
-        sim_id="sim-frame",
-        seam_digest=_SEAM,
-        rows=3 * parallel.MIN_ROWS_PER_JOB + 7,
-        fidelity={
-            "columns": {
-                "n": {"range": {"min": "1", "max": "9"}},
-                "d": {"range": {"min": "1", "max": "99"}},
-            }
-        },
-    )
-    del plan, expose
+    good, _, root = _rendered(3 * parallel.MIN_ROWS_PER_JOB + 7, sim_id="sim-frame")
     rows = generate_rows(good, root=root)
     by_row = [row_line(render_row(row, good.expose, row_index=i)) for i, row in enumerate(rows)]
     for jobs in (2, 3):
@@ -661,3 +649,256 @@ def test_map_in_pool_uses_workers_and_gives_their_share_back() -> None:
     assert multiprocessing.active_children() == []
     with parallel.reserve_workers(parallel.cpu_jobs()):
         assert parallel.map_in_pool(_square, [1, 2, 3], 3) == [1, 4, 9]
+
+
+# ---------------------------------------------------------------------------
+# A slice comes back as one block, from a pool started before the plans exist
+# ---------------------------------------------------------------------------
+
+
+def _one_process(plan: Any, expose: Any, root: Any) -> bytes:
+    rows = generate_rows(plan, root=root)
+    return b"".join(row_line(render_row(row, expose, row_index=i)) for i, row in enumerate(rows))
+
+
+def _pools_started() -> None:
+    """Wait for every thread that starts a pool's workers, and with it any shutdown it was left."""
+    for thread in threading.enumerate():
+        if thread.name == "flux-pool-start":
+            thread.join(timeout=120)
+
+
+@pytest.fixture()
+def starts_safe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Children keep the working directory off their path with nothing changed, as under fluxsim."""
+    monkeypatch.setenv("PYTHONSAFEPATH", "1")
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+@pytest.mark.skipif(parallel.cpu_jobs() < 2, reason="one CPU: every emit stays in one process")
+def test_a_slice_comes_back_from_its_worker_as_one_block_of_its_lines() -> None:
+    plan, expose, root = _rendered(3 * parallel.MIN_ROWS_PER_JOB + 7)
+    with parallel.framed_pool({"fine": (plan, expose)}, root=root, workers=3) as pool:
+        rows, blocks, count = pool.submit("fine").join()
+    assert rows == () and count == plan.rows
+    assert len(blocks) == len(parallel._slices(plan.rows, 3 * parallel._SLICES_PER_WORKER))
+    assert b"".join(blocks) == _one_process(plan, expose, root)
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+@pytest.mark.skipif(parallel.cpu_jobs() < 3, reason="fewer than three CPUs for three workers")
+def test_an_early_pool_starts_every_worker_before_any_plan_and_makes_the_bytes_of_one_process(
+    starts_safe: None,
+) -> None:
+    import multiprocessing
+
+    plan, expose, root = _rendered(3 * parallel.MIN_ROWS_PER_JOB + 7)
+    before = parallel._BUDGET._in_use
+    early = parallel.EarlyPool()
+    assert early.start([plan.rows, 10], 3) == 3
+    started = early._pool
+    assert started is not None
+    _pools_started()
+    # Every worker is up and waits, in its first task, for plans no one has handed over.
+    assert len(started._pool._processes) == 3 and not started._bound
+    emits = {"fine": (plan, expose)}
+    with parallel.run_pool(emits, root=root, workers=3, early=early) as (pool, processes):
+        assert pool is started and processes == 3
+        _, blocks, count = pool.submit("fine").join()
+    assert count == plan.rows and b"".join(blocks) == _one_process(plan, expose, root)
+    assert multiprocessing.active_children() == []
+    assert parallel._BUDGET._in_use == before
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+@pytest.mark.skipif(parallel.cpu_jobs() < 2, reason="one CPU: every emit stays in one process")
+def test_an_early_pool_closed_before_any_plan_ends_its_workers_and_gives_them_back(
+    starts_safe: None,
+) -> None:
+    import multiprocessing
+
+    before = parallel._BUDGET._in_use
+    early = parallel.EarlyPool()
+    assert early.start([3 * parallel.MIN_ROWS_PER_JOB], 2) == 2
+    assert early._pool is not None
+    early.close(failed=True)  # the run was refused before it reached its rows
+    _pools_started()
+    assert multiprocessing.active_children() == []
+    assert parallel._BUDGET._in_use == before
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+@pytest.mark.skipif(parallel.cpu_jobs() < 3, reason="fewer than three CPUs for three workers")
+def test_an_early_pool_of_another_size_gives_way_to_the_pool_the_plans_call_for(
+    starts_safe: None,
+) -> None:
+    import multiprocessing
+
+    plan, expose, root = _rendered(3 * parallel.MIN_ROWS_PER_JOB + 7)
+    early = parallel.EarlyPool()
+    assert early.start([2 * parallel.MIN_ROWS_PER_JOB], 3) == 2  # the declared rows fell short
+    guessed = early._pool
+    assert guessed is not None
+    emits = {"fine": (plan, expose)}
+    with parallel.run_pool(emits, root=root, workers=3, early=early) as (pool, processes):
+        assert pool is not guessed and processes == 3
+        _, blocks, _ = pool.submit("fine").join()
+    assert b"".join(blocks) == _one_process(plan, expose, root)
+    assert multiprocessing.active_children() == []
+    assert guessed._closing and guessed._started
+
+
+def _refuse_to_load() -> Any:
+    raise RuntimeError("these plans cannot be taken in")
+
+
+class _NotLoadable:
+    """Pickles in this process; a worker that unpickles it raises."""
+
+    def __reduce__(self) -> Any:
+        return (_refuse_to_load, ())
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+@pytest.mark.skipif(parallel.cpu_jobs() < 2, reason="one CPU: every emit stays in one process")
+def test_a_worker_that_cannot_take_the_plans_in_fails_the_run_instead_of_waiting() -> None:
+    import multiprocessing
+
+    plan, expose, root = _rendered(3 * parallel.MIN_ROWS_PER_JOB + 7)
+    emits = {"fine": (plan, expose), "broken": (plan, _NotLoadable())}
+    with pytest.raises(RuntimeError, match="cannot be taken in"):
+        with parallel.framed_pool(emits, root=root, workers=2) as pool:  # type: ignore[arg-type]
+            pool.submit("fine").join()
+    assert multiprocessing.active_children() == []
+
+
+def _writers_of_copies() -> set[threading.Thread]:
+    """The threads of this process that write queued objects into a pipe for other processes."""
+    return {thread for thread in threading.enumerate() if thread.name == "QueueFeederThread"}
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+@pytest.mark.skipif(parallel.cpu_jobs() < 3, reason="fewer than three CPUs for three workers")
+@pytest.mark.parametrize("ending", ["fewer slices than workers", "refused after the slices"])
+def test_a_pool_leaves_no_copy_of_the_plans_behind_however_its_run_ends(
+    monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    # Plans larger than a pipe holds: a copy no worker takes would keep the thread writing it
+    # waiting for a reader, and the plans with it, for as long as this process lives.
+    pairings = parallel._pairings
+    monkeypatch.setattr(
+        parallel,
+        "_pairings",
+        lambda emits, root: {**pairings(emits, root), ("padding",): b"x" * (4 << 20)},
+    )
+    plan, expose, root = _rendered(3 * parallel.MIN_ROWS_PER_JOB + 7)
+    before = _writers_of_copies()
+    for _ in range(4):
+        if ending == "fewer slices than workers":
+            with parallel.framed_pool({"fine": (plan, expose)}, root=root, workers=3) as pool:
+                pool.submit("fine", rows=(0, 2)).join()
+            continue
+        with pytest.raises(LookupError, match="refused once its slices"):
+            with parallel.framed_pool({"fine": (plan, expose)}, root=root, workers=3) as pool:
+                pool.submit("fine")
+                raise LookupError("the run is refused once its slices are handed out")
+    left = _writers_of_copies() - before
+    for thread in left:
+        thread.join(timeout=30)
+    assert [thread for thread in left if thread.is_alive()] == []
+
+
+@pytest.mark.unit
+def test_no_pool_starts_early_where_its_workers_would_need_the_environment_changed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+    monkeypatch.setattr(parallel, "cpu_jobs", lambda: 8)
+    if sys.flags.safe_path:
+        pytest.skip("this interpreter runs with -P: its children start safe already")
+    early = parallel.EarlyPool()
+    assert early.start([100 * parallel.MIN_ROWS_PER_JOB], 4) == 0
+    assert early._pool is None
+
+
+@pytest.mark.unit
+def test_an_early_pool_is_sized_from_the_declared_rows_as_a_run_sizes_its_pool(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(parallel, "cpu_jobs", lambda: 16)
+    least = parallel.MIN_ROWS_PER_JOB
+    # An emit too small for two workers is made in the run's own process, and is no worker's.
+    assert parallel.pooled_rows([2 * least - 1, 3 * least, 5 * least], 8) == 8 * least
+    assert parallel.workers_for(parallel.pooled_rows([2 * least - 1, 3 * least], 8), 8) == 3
+    assert parallel.pooled_rows([2 * least - 1], 8) == 0
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+@pytest.mark.skipif(parallel.cpu_jobs() < 3, reason="fewer than three CPUs for three workers")
+def test_a_run_starts_its_pool_right_after_the_load_and_makes_the_bytes_one_job_makes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, starts_safe: None
+) -> None:
+    bundle = _star_with_two_large_emits(tmp_path)
+    events: List[str] = []
+
+    def noted(owner: Any, name: str, note: Any) -> None:
+        real = getattr(owner, name)
+
+        def call(*args: Any, **kwargs: Any) -> Any:
+            found = real(*args, **kwargs)
+            events.append(note(args, found))
+            return found
+
+        monkeypatch.setattr(owner, name, call)
+
+    noted(pipeline, "load_bundle", lambda args, found: "load")
+    noted(parallel.EarlyPool, "start", lambda args, found: f"pool of {found}")
+    noted(pipeline, "materialise_population", lambda args, found: "simulate")
+    noted(
+        parallel.FramedPool,
+        "bind",
+        lambda args, found: f"plans for {sorted(args[1])}, early={args[0]._starter is not None}",
+    )
+    many = pipeline.execute(bundle, jobs=3)
+    assert events == [
+        "load",
+        "pool of 3",
+        "simulate",
+        "plans for ['customer', 'store_sales'], early=True",
+    ]
+    assert {e.resolved.expose_id for e in many.emits if e.processes == 3} == {
+        "customer",
+        "store_sales",
+    }
+    monkeypatch.undo()
+    one = pipeline.execute(bundle, jobs=1)
+    for mine, theirs in zip(many.emits, one.emits, strict=True):
+        assert mine.result == theirs.result
+        assert mine.writer.stream_bytes() == theirs.writer.stream_bytes()
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+@pytest.mark.skipif(parallel.cpu_jobs() < 3, reason="fewer than three CPUs for three workers")
+def test_a_run_stopped_after_its_pool_started_ends_its_workers_and_gives_them_back(
+    tmp_path: Path, starts_safe: None
+) -> None:
+    import multiprocessing
+
+    bundle = _star_with_two_large_emits(tmp_path)
+    before = parallel._BUDGET._in_use
+    with pytest.raises(pipeline.PlannedRowsAboveCeiling) as pooled:
+        pipeline.execute(bundle, jobs=3, most_rows=10)
+    with pytest.raises(pipeline.PlannedRowsAboveCeiling) as alone:
+        pipeline.execute(bundle, jobs=1, most_rows=10)
+    assert str(pooled.value) == str(alone.value)
+    _pools_started()
+    assert multiprocessing.active_children() == []
+    assert parallel._BUDGET._in_use == before

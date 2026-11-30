@@ -22,6 +22,22 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
 ## Unreleased
 
+### Changed
+
+- A run with more than one job starts its worker pool right after the bundle is loaded, so the workers start while
+  the run compiles, simulates and plans, and each worker takes the plans once, the first time it needs them. The
+  pool is sized from the rows the emits declare, by the rule the run sizes it with from the rows they are planned
+  to hold; when the two differ, the early pool is closed and the run starts the pool it would have started. A run
+  starts its pool early where workers keep the current directory off their path with nothing changed in the
+  environment, as under `fluxsim`; a host that runs without `-P` and without `PYTHONSAFEPATH` starts it when the
+  rows are made, as before. A run refused before its rows does not wait for a worker to start.
+- A worker hands each slice back as one block of framed lines instead of one object a line, and the run digests
+  the stream and writes the emit file from those blocks without joining them into one more copy. A one-job run
+  frames its rows into one block the same way. The rows, bytes, digests and refusals are the ones before, at
+  every job count and shard. On a 16-CPU machine, a run of 2.68 million rows took 1.51 s against 1.63 s at 12
+  and at 16 jobs, and its largest process held 240 MiB against 749 MiB at 12 jobs; no benchmark world is slower
+  by more than its own spread, at 1, 4, 12 or 16 jobs.
+
 ### Fixed
 
 - `verify` refused (`FLX-5005`, "the two sides group into different sets") a grouped property whose profile withheld
