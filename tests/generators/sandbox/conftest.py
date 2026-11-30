@@ -49,6 +49,7 @@ def start(
     *,
     options: Optional[Dict[str, Any]] = None,
     limits: Optional[_host.Limits] = None,
+    error_dir: Optional[Path] = None,
 ) -> _host.SandboxedGenerator:
     """Install *source* as the test plugin under *site* and start its worker."""
     make_distribution(site, plugin_source=source)
@@ -60,6 +61,7 @@ def start(
         name=LABEL,
         mechanism=mechanism(),
         limits=limits,
+        error_dir=error_dir,
     )
 
 

@@ -12,11 +12,17 @@ that sends each call to the worker and rebuilds what the plugin returned, so the
 unchanged and refuse with the codes and words they always use.
 
 **The worker's world.** Started with an environment of ``PATH``, ``LC_ALL`` and ``TZ`` alone, its two
-pipes, no standard error, no other descriptor (``close_fds``) and ``/`` as its directory. Under macOS it
+pipes, a file the engine opened for its standard error, no other descriptor (``close_fds``) and ``/``
+as its directory. Under macOS it
 runs in ``sandbox-exec`` with :file:`seatbelt.sb` and a block that names, as parameters, the
 interpreter it may execute and the directories it may read; under bubblewrap in new namespaces of every
 kind, with those directories and the system's libraries bound read-only; under ``landlock`` it confines
 itself (:mod:`._linux`). On Linux the worker applies its seccomp filter in both cases.
+
+**Standard error.** A file the engine opens, in the directory its caller names (or in a temporary one
+it removes when the worker ends), is the worker's standard error; the file size limit holds it to
+:data:`._limits.STDERR_CAP`. The last 2 KiB of it, scrubbed and escaped, is quoted in a ``FLX-3127``
+refusal and nowhere else.
 
 **Limits.** The worker lowers its CPU time, open files and file size (and its address space on Linux)
 before any plugin code runs. The engine watches it from a thread: past the wall clock, or past the
@@ -39,6 +45,7 @@ import struct
 import subprocess
 import sys
 import sysconfig
+import tempfile
 import threading
 import time
 import weakref
@@ -80,6 +87,10 @@ _ENVIRONMENT = {"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8", "TZ": "UTC"}
 _PROBE_SECONDS = 20.0
 _TICK = 0.05
 _LEAVE_SECONDS = 2.0
+#: The last bytes of the error file a refusal quotes, and the most characters of them after they
+#: are scrubbed and escaped.
+_TAIL_BYTES = 2048
+_TAIL_SHOWN = 4096
 _ADDRESS_SPARE = 4 << 30
 _WORKER = Path(__file__).with_name("_worker.py")
 _PROFILE = Path(__file__).with_name("seatbelt.sb")
@@ -381,18 +392,40 @@ class _Gone(Exception):
 class _Worker:
     """One worker process, its two pipes, and the thread that holds it to its limits."""
 
-    def __init__(self, argv: Sequence[str], limits: Limits) -> None:
+    def __init__(
+        self, argv: Sequence[str], limits: Limits, error_dir: Optional[Path] = None
+    ) -> None:
         self.limits = limits
         self.reason: Optional[str] = None
-        self.process = subprocess.Popen(
-            list(argv),
-            env=dict(_ENVIRONMENT),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            close_fds=True,
-            cwd=_drive_root(),
-        )
+        self._owned: Optional[str] = None
+        if error_dir is None:
+            self._owned = tempfile.mkdtemp(prefix="flux-generator-errors-")
+            directory = self._owned
+        else:
+            Path(error_dir).mkdir(parents=True, exist_ok=True)
+            directory = str(error_dir)
+        try:
+            descriptor, self._error_path = tempfile.mkstemp(
+                prefix="generator-worker-", suffix=".err", dir=directory
+            )
+        except BaseException:
+            self._remove()
+            raise
+        try:
+            self.process = subprocess.Popen(
+                list(argv),
+                env=dict(_ENVIRONMENT),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=descriptor,
+                close_fds=True,
+                cwd=_drive_root(),
+            )
+        except BaseException:
+            self._remove()
+            raise
+        finally:
+            os.close(descriptor)
         self._done = threading.Event()
         self._started = time.monotonic()
         self._watch = threading.Thread(target=self._watchdog, name="generator-sandbox", daemon=True)
@@ -411,6 +444,33 @@ class _Worker:
                 if resident is not None and resident > memory:
                     self._end(f"it used more than its memory limit of {memory >> 20} MiB")
                     return
+
+    def _remove(self) -> None:
+        """Remove the temporary directory of the error file, when the engine made one."""
+        owned, self._owned = self._owned, None
+        if owned is not None:
+            shutil.rmtree(owned, ignore_errors=True)
+
+    def error_tail(self) -> str:
+        """The last 2 KiB of the error file as a refusal quotes it, or ``""`` when it holds nothing.
+
+        Scrubbed whole (:func:`flux_engine.generators.registry.plugin_text`), then escaped when it is
+        not plain text (:func:`printable`), then cut: the text appears in no other place.
+        """
+        try:
+            with open(self._error_path, "rb") as handle:
+                handle.seek(0, os.SEEK_END)
+                handle.seek(max(0, handle.tell() - _TAIL_BYTES))
+                raw = handle.read(_TAIL_BYTES)
+        except OSError:
+            return ""
+        text = registry.plugin_text(raw.decode("utf-8", "replace")).strip()
+        if not text:
+            return ""
+        shown = printable(text)
+        if len(shown) > _TAIL_SHOWN:
+            shown = shown[:_TAIL_SHOWN] + "..."
+        return f"; its error output ended with {shown}"
 
     def _end(self, reason: str) -> None:
         if self.reason is None:
@@ -487,6 +547,7 @@ class _Worker:
                         stream.close()
                     except OSError:
                         pass
+            self._remove()
 
 
 class PluginRaised(Exception):
@@ -545,8 +606,11 @@ class SandboxedGenerator:
         self._finalizer()
 
     def _gone(self, error: _Gone) -> FluxError:
+        quoted = self._worker.error_tail()
         self._finalizer()
-        return FluxError(FLX_3127, f"{self.label}: the plugin's sandboxed worker failed: {error}")
+        return FluxError(
+            FLX_3127, f"{self.label}: the plugin's sandboxed worker failed: {error}{quoted}"
+        )
 
     def statement(self, request: Any) -> Any:
         try:
@@ -705,6 +769,7 @@ def start(
     name: str,
     mechanism: str,
     limits: Optional[Limits] = None,
+    error_dir: Optional[Path] = None,
 ) -> SandboxedGenerator:
     """Start the worker for *resolved* under *mechanism*, import the plugin there, call its factory.
 
@@ -712,7 +777,9 @@ def start(
     confine itself (``FLX-3126``), the loaded module's file is not inside the package the engine
     checked or not in its ``RECORD`` (``FLX-3118``, from :func:`flux_engine.generators.registry.check_origin`), importing it or calling its factory raised
     (``FLX-3124``), or the worker failed (``FLX-3127``). *name* is
-    how a message names the plugin from here on.
+    how a message names the plugin from here on. *error_dir* is where the worker's error file is made
+    (the run's staging directory); without one the file lives in a temporary directory that is
+    removed when the worker ends.
     """
     limits = limits or default_limits()
     reads = _read_roots(resolved)
@@ -720,7 +787,7 @@ def start(
     token = secrets.token_hex(32)
     label = registry.plugin_label(resolved, expose_id)
     try:
-        worker = _Worker(command(mechanism, reads), limits)
+        worker = _Worker(command(mechanism, reads), limits, error_dir)
     except OSError as error:
         raise FluxError(
             FLX_3127, f"{label}: the sandboxed worker could not be started ({type(error).__name__})"
@@ -769,11 +836,12 @@ def start(
         file = reply.get("file")
         registry.check_origin(resolved, Path(file) if isinstance(file, str) else None)
     except _Gone as error:
+        quoted = worker.error_tail()
         generator.close()
         raise FluxError(
             FLX_3127,
             f"{label}: the plugin's sandboxed worker failed before the plugin was loaded: {error}; "
-            f"the {mechanism} sandbox may have refused to start the interpreter",
+            f"the {mechanism} sandbox may have refused to start the interpreter{quoted}",
         ) from None
     except BaseException:
         generator.close()

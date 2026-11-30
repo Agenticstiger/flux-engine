@@ -41,6 +41,9 @@ class _Scripted:
             raise _host._Gone("it closed its pipe")
         return self.replies.pop(0)
 
+    def error_tail(self) -> str:
+        return ""
+
     def stop(self) -> None:
         pass
 

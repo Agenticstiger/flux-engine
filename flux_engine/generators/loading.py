@@ -104,6 +104,7 @@ def load_declared(
     *,
     generator_path: Optional[Path] = None,
     forbidden_roots: Sequence[Path],
+    error_dir: Optional[Path] = None,
 ) -> Dict[str, LoadedGenerator]:
     """Every declared plugin, loaded, by the ``exposeId`` it generates; ``{}`` when none is declared.
 
@@ -111,7 +112,8 @@ def load_declared(
     imported), then the sandbox is chosen, and only then is the first one imported, so a refusal of
     the third plugin never follows the code of the first. *allowed* says how they run
     (:class:`~flux_engine.generators.sandbox.AllowedGenerators`); a plain sequence of names means
-    ``auto``.
+    ``auto``. *error_dir* is the directory the workers' error files are made in (the run's staging
+    directory); without one each worker's file lives in a temporary directory removed when it ends.
     """
     if not declarations:
         return {}
@@ -144,6 +146,7 @@ def load_declared(
                 options=copy.deepcopy(dict(item.options)),
                 name=f"{item.plugin} ({printable(distribution)})",
                 mechanism=mechanism,
+                error_dir=error_dir,
             )
             loaded[item.expose_id] = LoadedGenerator(
                 declaration=item, resolved=found, plugin=worker, sandbox=mechanism
