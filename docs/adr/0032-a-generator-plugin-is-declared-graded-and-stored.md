@@ -12,6 +12,8 @@ every byte and every digest.
 
 **Amended 2026-11-24:** shipped in 0.10.0, and now Accepted.
 
+**Amended 2026-11-29:** a plugin runs in a sandboxed worker, and a `P4` account is recomputed and added to the ledger of its records (see the last amendment).
+
 ## Context
 
 The engine draws every row of a run itself, from its kernel's streams, so a run replays to the same
@@ -265,3 +267,13 @@ output is checked and written by the engine.
   values would cross a process boundary, and the checks of section 5 would stay.
 - Per-column grading (ADR 0020 section 6): a plugin's grade would then bind only the columns it
   generates.
+
+## Amendment of 2026-11-29: the plugin runs in a sandboxed worker, and its account is recomputed
+
+- Section 8 no longer holds. A plugin runs in a worker process that the operating system confines before any of its
+  code runs, and the engine talks to it over two pipes in bounded frames: [ADR 0042](./0042-generator-plugins-run-in-a-sandboxed-worker.md).
+  The checks of section 5 stay, and run on every value the worker returns.
+- A `P4` account is no longer checked for its form alone. Its events are recomputed and its loss joins the ledger of
+  its records, beside the pinned profile's release: [ADR 0041](./0041-one-privacy-ledger-per-set-of-records.md).
+- A model's bytes are read from a store the person names, by size and then digest, and handed to the worker:
+  [ADR 0040](./0040-an-artefact-store-read-by-size-then-digest.md).

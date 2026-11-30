@@ -36,6 +36,17 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   frames its rows into one block the same way. The rows, bytes, digests and refusals are the ones before, at
   every job count and shard.
 
+### Fixed
+
+- `verify` refused (`FLX-5005`, "the two sides group into different sets") a grouped property whose profile withheld
+  a group when the run held no record of that group. A withheld group's count is unknown, possibly zero, so it is no
+  count the rows must reach: the group is now left out on both sides, as it already was when the run holds records
+  of it, and the other groups are compared, in a full comparison and on a sample alike. A group the profile publishes
+  records of that the rows lack is still refused. A profile with noisy cliques beside exact statistics, whose cliques
+  draw no record of a level the exact statistics withhold, now passes `run --verify`.
+- `init` said "a rule of the contract sets" a column that a noisy clique draws, in the ledger note of a grouped
+  statistic it leaves unused because of it. The note now says that a clique draws the column.
+
 ## 0.14.0 - 2026-11-29
 
 Version counts fitted to each entity's room, changes that move no tracked column, and fixes to the bundles

@@ -11,6 +11,8 @@ versions), [ADR 0020](./0020-privacy-grades.md) (privacy grades), [ADR 0027](./0
 (a history projects a snapshot, change events and periodic rows) and
 [ADR 0031](./0031-the-report-the-story-and-publishing.md) (sinks take credentials only from the environment).
 
+**Amended 2026-11-29:** a living clone keeps its progress on a compacted topic of its own (see the last amendment).
+
 ## Context
 
 A simulation lands in files, databases, Iceberg and Delta through the sinks of `flux_engine.sinks`. Kafka is where
@@ -373,3 +375,15 @@ with no progress. A progress read that a partition error answers is `FLX-3505`, 
 - Karapace 6.2.4 (Apache-2.0): a registry with Confluent's REST API, which the integration tests run.
 - ShadowTraffic's per-key state machines produce CDC-shaped streams too; here the changes come from declared
   histories instead.
+
+## Amendment of 2026-11-29: a clone's progress lives on a compacted topic
+
+Section 9 keeps a run's progress in a consumer group offset, which brokers drop after seven days, too short for a clone
+that pauses. A living clone ([ADR 0043](./0043-a-living-clone-runs-a-world-forward-on-a-clock.md)) writes, in each
+segment's transaction, a progress record `{tick, record, head}` with section 9's settings fingerprint, keyed by its clone
+id, to a compacted topic of the clone's own, with one `transactional.id` per clone and target. Resume opens the
+producer, which fences any earlier one, before it reads that record, and refuses a head or fingerprint that differs
+from its own. `fluxsim run --sink kafka:` keeps section 9 exactly: the group
+offset and `sink-receipts.json`, no new topic and no new rights. A clone needs the right to create its own compacted
+topic, or a topic named by an option, with Write granted to the clone's principal only. The audience gate and the secret handling of this record apply to a clone's streams
+unchanged.

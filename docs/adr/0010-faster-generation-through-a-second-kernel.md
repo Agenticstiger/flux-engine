@@ -19,6 +19,9 @@ amendment at the end). **Amended again 2026-11-21:** step 5 is judged on the
 profile taken after column-at-a-time rendering, and the engine does not adopt a
 Rust line renderer (see the last amendment).
 
+**Amended 2026-11-29:** a slice stays one typed batch from its draw to its rendering, and the sink protocol takes the
+batch (see the last amendment).
+
 ## Context
 
 On main at `f6926de`, the related-star fixture scaled to 235,565 rows runs in
@@ -680,3 +683,129 @@ What this does not change: the engine renders as it did, its bytes and every
 digest are as they were, and the rest of step 5 stands. An accelerator, if one
 is ever adopted, lives in a repository and a distribution of its own and is
 checked byte for byte against the Python kernel on every change.
+
+## Amendment of 2026-11-29: the slice batch and the sink protocol
+
+The judgement of 2026-11-21 left one door open: a compiled renderer is put again "only if the engine comes to hold
+columns as arrays". The maintainers decided to make the engine hold them, in Python and in the engine itself, as the
+first stage of a columnar design. This amendment fixes the one seam that design rests on: the batch that a slice
+becomes, and the protocol through which sinks receive it. Nothing here is built yet, and nothing here moves a byte:
+the lines, every digest and every golden stay as they are.
+
+### Borrow before build
+
+Read: Polars, whose data stays in one columnar format from start to end while Python only builds the plan; tpchgen-rs
+4.0.0 (Apache-2.0), whose core crate has no dependencies, uses integer arithmetic and checks its bytes against the
+reference generator at 1 and 4 threads; the Arrow columnar format and its C data interface for Python, whose
+`__arrow_c_schema__`, `__arrow_c_array__` and `__arrow_c_stream__` hand over capsules that "can only be consumed once"
+and whose destructor calls the release callback; and the spike behind the judgement of 2026-11-21, which rendered from
+typed columns (INT as int64, DECIMAL as int64 units, DATE as days, TIMESTAMP as milliseconds, BOOL as bool, STRING as
+text or as codes into a level table) at 0.118 µs a row and spent most of its time on strings handed over as Python
+lists. Diverged from: NumPy's `StringDType`, whose layout is private and which has no buffer protocol; Polars as a
+dependency, whose decimal and date semantics are not the engine's bytes.
+
+### 1. The batch
+
+A batch is one slice of one emit, as typed columns, built once and never changed:
+
+| Logical type (KERNEL-SPEC section 9) | Held as |
+|---|---|
+| INT whose declared range fits in 64 bits | `int64` |
+| DECIMAL(p, s) with p at most 18 | `int64` units of `10^-s` |
+| DATE | `int32` days from 1970-01-01 |
+| TIMESTAMP | `int64` milliseconds from the epoch, UTC |
+| BOOL | `bool` |
+| STRING drawn from levels | `uint32` codes into a tuple of NFC level strings |
+| STRING otherwise | `int64` offsets and UTF-8 bytes of NFC text, as Arrow lays out a string array |
+| JSON, BYTES, an INT or a DECIMAL that does not fit | a tuple of the values, as today's rows hold them |
+
+Each nullable column that holds a NULL in the slice has a `bool` validity mask; a column with none has no mask. The
+batch carries its emit's header (`EmitHeader`), the slice's first row and its row count. Every array is made read-only
+before the batch leaves the code that built it, and the batch's constructor checks every invariant before it returns:
+equal lengths, a mask of the right length, offsets that start at zero, never decrease and end at the byte count,
+codes within their level table, valid UTF-8 in NFC. Between Python modules a batch is a small immutable class of NumPy
+arrays. At a compiled boundary it crosses without a copy: rust-numpy reads the NumPy buffers, and anything Arrow-shaped
+that a compiled module hands back comes through the capsule interface above, consumed once and checked as the
+constructor checks a batch. The core never imports pyarrow, so its import contract holds.
+
+A slice's bounds stay a pure function of the row count. A column the batch does not cover with a typed form keeps the
+tuple form, and a slice in which anything is refused is rendered whole by the row path, as the column path already
+treats the per-row path; the refusal raised is still the one with the lowest row. Rows from a generator plugin keep the
+row path until a change of their own moves them.
+
+### 2. Rendering and the digest
+
+The renderer reads the batch's columns and writes the same NDJSON lines, byte for byte, by KERNEL-SPEC section 9's
+rules from integers only. The output digest is computed from those lines, above every sink, as KERNEL-SPEC section 8
+requires, before a sink sees the batch. The implementation that rendered (`--impl auto|python|accel`) is recorded in the
+receipt as metadata outside every digest; the Python renderer stays the oracle, and a compiled twin, if one is ever
+adopted, is compared with it byte for byte on every change, at 1 and at N threads.
+
+### 3. The sink protocol
+
+`EmitSink` in `flux_engine/api/emit.py` keeps `open`, `write` and `close`, and gains one optional method:
+
+```python
+def write_batch(self, batch: SliceBatch) -> None:
+    """Accept one slice of rows as a batch, in slice order."""
+```
+
+- A sink that has `write_batch` receives each slice's batch once, in slice order and never in the order slices finish,
+  after the digest of its lines is taken. It never receives the same rows through `write` as well.
+- A sink without it, including every third-party sink registered under `flux_engine.sinks` today, receives rows through
+  `write`, built by the engine from the batch, exactly as now. No sink has to change.
+- `close` still runs once, on the failure path too.
+- The batch sinks (`sinks/_columnar.py`, Arrow, Arrow IPC and Parquet) and the table sinks (ADBC, Delta, Iceberg) take
+  the batch and build their Arrow arrays from its buffers inside the sink, where pyarrow is allowed. Kafka takes the
+  rendered lines and keys, as ADR 0038 says.
+- The audience gate of ADR 0038 decides per stream before a sink is opened, unchanged, and a batch holds only its
+  emit's declared columns.
+
+**The members a living clone needs.** [ADR 0043](./0043-a-living-clone-runs-a-world-forward-on-a-clock.md) needs three things of a sink target, the object `sinks/registry.py`
+opens once for every stream it serves: a transaction that spans those streams, a commit that carries the clone's
+progress record, and a read of the last committed progress on resume. The change that lands this batch adds them to
+the protocol as optional members of the target:
+
+```python
+def begin_segment(self, segment: CloneSegment) -> None:
+    """Open the segment: one transaction across every stream where the target can, as Kafka can."""
+
+def commit_segment(self, progress: CloneProgress) -> None:
+    """Write the progress record inside that transaction, then commit it."""
+
+def committed(self, clone_id: str) -> tuple[CloneProgress, ...]:
+    """Every progress record committed for this clone, one per commit unit, or none."""
+```
+
+`CloneProgress` is ADR 0043 section 5's progress record for the target, keyed by the clone id; that record owns its
+fields. A commit unit is the target's whole transaction for Kafka and one table for Delta, Iceberg and ADBC. A
+target opens its writers, fencing any earlier one where it can, as Kafka's producer does under its
+`transactional.id`, before `committed` is read; where a target cannot fence, the clone's single-writer lock and the
+head check on every cursor of ADR 0043 stand in. A target without the three members cannot serve a
+clone and is refused when a clone starts or resumes; a run never calls them. A clone's sinks implement them and add nothing else
+to the protocol: Kafka holds one transaction across topics; Delta and Iceberg, which commit one table at a time,
+commit each table idempotently, and resume takes the least tick over them and checks each cursor's head and
+fingerprint, as ADR 0043 section 5 says.
+Parquet and Arrow serve a clone through its static export, as they serve any run.
+
+### 4. Threats and the tests that answer them
+
+| # | STRIDE | Threat | Mitigation | Test that checks it |
+|---|---|---|---|---|
+| B1 | Tampering | A sink changes the values after the digest | read-only arrays; the digest taken from the lines before a sink sees the batch | a sink that writes into a batch's array fails, and the digest is unchanged |
+| B2 | Tampering | A malformed batch from a compiled module or a decoder: lengths, masks, offsets, codes, UTF-8 | every invariant checked by the constructor before use | Hypothesis over batch construction, valid and broken |
+| B3 | Tampering | A different bit on one platform | rendering from integers only, by KERNEL-SPEC's rules; the Python oracle compared byte for byte | the goldens on every CI cell and wheel platform; 1 against N threads |
+| B4 | Repudiation | Bytes nobody can trace to an implementation | `--impl` recorded outside every digest | a record test for each value of `--impl` |
+| B5 | Information disclosure | A sink receives a column its audience may not see | the audience gate before the sink opens; only declared columns in a batch | the audience tests with batch sinks |
+| B6 | Elevation of privilege | Memory errors or a supply-chain fault in native code | native code only from the installed extra; a bundle never names a library; capsules consumed once with their release callbacks; pinned crates, `cargo audit`, a bill of materials and PyO3's advisories checked before each pin | the extra's own CI; an uninstall test with the core suite green |
+| B7 | Denial of service | A batch too large for memory | slices bounded as today, a pure function of the row count | the existing slice tests, run on the batch path |
+| B8 | Tampering | A third-party sink broken or misled by the change | the row method kept and fed from the batch | a third-party sink fixture with `write` only, unchanged, passes |
+
+Each change that builds a part of this amendment maps these rows to their tests in its description and is reviewed
+against this table before it merges.
+
+### What does not change
+
+The lines, their digests, every golden, the slice bounds, `--jobs` and `--shard` identity, and the row path for what the
+batch does not cover. The judgement of 2026-11-21 is put again only after the profile of the engine that holds
+batches, as that judgement said.

@@ -15,6 +15,8 @@ live in the FLUX bundle. Its projections (a snapshot, change events, periodic ro
 `0.2.0` only.
 **Amended 2026-11-23:** profile format `1-3-0` and request format `1-1-0` shipped in 0.10.0.
 
+**Amended 2026-11-29:** a cloned emit's date ranges may pass `timeBounds.end` (see the last amendment).
+
 ## Context
 
 FLUID 0.7.7 declares a type II slowly changing dimension field for field as dbt does: two time dimensions carry
@@ -1239,3 +1241,11 @@ close to -1 where the source's was close to 0.
   - A permutation law weighted by the room (the PermAlgo pattern). It needs a coefficient no profile publishes.
   - Counts that are the renewals each chain fits, as a recurrent-event simulator draws them. That drops the versions
     histogram, which this ADR keeps class for class.
+
+## Amendment of 2026-11-29: a cloned emit's dates may pass the window
+
+Section 11 holds every date inside the window. For an emit that a living clone continues
+([ADR 0043](./0043-a-living-clone-runs-a-world-forward-on-a-clock.md)), a declared date range may pass
+`timeBounds.end`, so the clone can run past the history's `until`. The clone's reach is the earliest range end or key
+room, `plan` prints it, and a step past it is refused. Genesis, the run up to `until`, is unchanged, and so is every
+emit that is not cloned.
