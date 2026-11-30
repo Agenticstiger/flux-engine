@@ -105,7 +105,7 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, NoReturn, Optional, Sequence, Tuple
+from typing import IO, Any, Dict, Iterator, List, NoReturn, Optional, Sequence, Tuple
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -269,6 +269,25 @@ class Tree:
         return files[0], files[1]
 
 
+def unpack_tree(stream: IO[bytes], dest: Path) -> None:
+    """Unpack the tar *stream* into *dest*, refusing any member that is not a regular file or a
+    folder, or whose path leaves *dest*; extraction also runs the ``data`` filter."""
+    if not hasattr(tarfile, "data_filter"):
+        sys.exit("--base-rev needs a Python whose tarfile has extraction filters (3.11.4 or later)")
+    root = dest.resolve()
+
+    def checked(tar: tarfile.TarFile) -> Iterator[tarfile.TarInfo]:
+        for member in tar:
+            target = (root / member.name).resolve()
+            inside = target == root or target.is_relative_to(root)
+            if not (member.isreg() or member.isdir()) or os.path.isabs(member.name) or not inside:
+                sys.exit(f"--base-rev: refused archive member {member.name!r}")
+            yield member
+
+    with tarfile.open(fileobj=stream, mode="r|") as tar:
+        tar.extractall(root, members=checked(tar), filter="data")
+
+
 def archive_tree(rev: str, scratch: Path) -> Tuple[Path, str]:
     """``git archive`` of *rev* of this repository, unpacked under *scratch*; its path and sha."""
     found = subprocess.run(
@@ -285,11 +304,7 @@ def archive_tree(rev: str, scratch: Path) -> Tuple[Path, str]:
         ["git", "-C", str(ROOT), "archive", "--format=tar", sha], stdout=subprocess.PIPE
     )
     assert proc.stdout is not None
-    with tarfile.open(fileobj=proc.stdout, mode="r|") as tar:
-        try:
-            tar.extractall(dest, filter="data")
-        except TypeError:  # pragma: no cover - a Python before the extraction filters
-            tar.extractall(dest)
+    unpack_tree(proc.stdout, dest)
     if proc.wait() != 0:
         sys.exit(f"git archive {sha} failed")
     return dest, sha

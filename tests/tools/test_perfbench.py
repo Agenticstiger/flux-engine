@@ -14,8 +14,10 @@ runs the probe.
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import sys
+import tarfile
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Dict, List
@@ -840,3 +842,85 @@ def test_a_saved_ceiling_taken_by_another_rule_is_not_judged(
 
     assert refused == bench.EXIT_UNMEASURED and "best-launch" in err
     assert bench.main(["--check-targets", str(targets), "--from", str(same)]) == bench.EXIT_OK
+
+
+# -- unpacking the base tree -------------------------------------------------------------------
+
+
+def _tar(tmp_path: Path, *members: tarfile.TarInfo) -> Path:
+    path = tmp_path / "tree.tar"
+    with tarfile.open(path, "w") as tar:
+        for member in members:
+            data = b"x" if member.isreg() else b""
+            member.size = len(data)
+            tar.addfile(member, io.BytesIO(data) if data else None)
+    return path
+
+
+def _member(name: str, kind: bytes = b"0", link: str = "") -> tarfile.TarInfo:
+    member = tarfile.TarInfo(name)
+    member.type = kind
+    member.linkname = link
+    member.mode = 0o755 if kind == tarfile.DIRTYPE else 0o644
+    return member
+
+
+@pytest.mark.parametrize(
+    "escaping",
+    [
+        _member("../outside"),
+        _member("pkg/../../outside"),
+        _member("/absolute-outside"),
+        _member("pkg/link", b"2", "../../outside"),
+        _member("pkg/abs-link", b"2", "/etc/passwd"),
+        _member("pkg/hard", b"1", "../outside"),
+        _member("pkg/fifo", b"6"),
+        _member("pkg/dev", b"3"),
+    ],
+    ids=[
+        "dotdot",
+        "nested-dotdot",
+        "absolute",
+        "symlink",
+        "absolute-symlink",
+        "hardlink",
+        "fifo",
+        "device",
+    ],
+)
+def test_a_base_tree_member_that_is_not_a_file_or_folder_inside_it_is_refused(
+    tmp_path: Path, escaping: Any
+) -> None:
+    if escaping.name == "/absolute-outside":
+        escaping = escaping.replace(name=str(tmp_path / "absolute-outside"))
+    archive = _tar(tmp_path, _member("pkg", b"5"), _member("pkg/ok.py"), escaping)
+    dest = tmp_path / "out" / "tree"
+    dest.mkdir(parents=True)
+    with archive.open("rb") as stream, pytest.raises(SystemExit, match="refused"):
+        bench.unpack_tree(stream, dest)
+    assert not (tmp_path / "out" / "outside").exists()
+    assert not (tmp_path / "outside").exists()
+    assert not (tmp_path / "absolute-outside").exists()
+    assert not (dest / tmp_path.relative_to(tmp_path.anchor)).exists()
+    assert {p.relative_to(dest).as_posix() for p in dest.rglob("*")} <= {"pkg", "pkg/ok.py"}
+
+
+def test_a_base_tree_of_files_and_folders_unpacks(tmp_path: Path) -> None:
+    archive = _tar(
+        tmp_path,
+        _member("pkg", b"5"),
+        _member("pkg/ok.py"),
+        _member("pkg/sub", b"5"),
+        _member("pkg/sub/a.txt"),
+    )
+    dest = tmp_path / "tree"
+    dest.mkdir()
+    with archive.open("rb") as stream:
+        bench.unpack_tree(stream, dest)
+    assert sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*")) == [
+        "pkg",
+        "pkg/ok.py",
+        "pkg/sub",
+        "pkg/sub/a.txt",
+    ]
+    assert (dest / "pkg" / "ok.py").read_bytes() == b"x"
