@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import ctypes
 import functools
+import math
 import os
 import secrets
 import shutil
@@ -55,11 +56,12 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import flux_engine
 from flux_engine.consumers import _frames
+from flux_engine.core.digest import digest_of_document
 from flux_engine.core.errors import FluxError
 from flux_engine.generators import registry
 from flux_engine.generators.errors import FLX_3121, FLX_3124, FLX_3126, FLX_3127
 from flux_engine.generators.registry import ResolvedGenerator
-from flux_engine.generators.sandbox import MECHANISMS, _limits, _wire
+from flux_engine.generators.sandbox import MECHANISMS, _limits, _policy, _wire
 from flux_engine.seam.coverage import printable
 
 __all__ = [
@@ -93,7 +95,7 @@ _TAIL_BYTES = 2048
 _TAIL_SHOWN = 4096
 _ADDRESS_SPARE = 4 << 30
 _WORKER = Path(__file__).with_name("_worker.py")
-_PROFILE = Path(__file__).with_name("seatbelt.sb")
+_PROFILE = _policy.PROFILE
 
 
 @dataclass(frozen=True)
@@ -112,6 +114,20 @@ def physical_memory() -> Optional[int]:
         return int(os.sysconf("SC_PAGE_SIZE")) * int(os.sysconf("SC_PHYS_PAGES"))
     except (AttributeError, ValueError, OSError):
         return None
+
+
+def limits_document(limits: Limits) -> Dict[str, Any]:
+    """The limits as a plan records them: whole numbers, the wall clock rounded up to a second."""
+    return {
+        "wallSeconds": int(math.ceil(limits.wall_seconds)),
+        "cpuSeconds": int(limits.cpu_seconds),
+        "memoryBytes": None if limits.memory_bytes is None else int(limits.memory_bytes),
+    }
+
+
+def policy_digest(mechanism: str) -> str:
+    """The engine's digest of *mechanism*'s path-free policy document (:mod:`._policy`)."""
+    return digest_of_document(_policy.document(mechanism), subject="generatorSandboxPolicy").value
 
 
 def default_limits() -> Limits:
@@ -179,11 +195,7 @@ def _bubblewrap_system() -> List[str]:
 def _bubblewrap_command(bwrap: str, reads: Sequence[str], tail: Sequence[str]) -> List[str]:
     argv = [
         bwrap,
-        "--unshare-all",
-        "--die-with-parent",
-        "--new-session",
-        "--cap-drop",
-        "ALL",
+        *_policy.BUBBLEWRAP_FIXED,
         *_bubblewrap_system(),
     ]
     for path in reads:
@@ -735,12 +747,7 @@ def _read_roots(resolved: ResolvedGenerator) -> List[str]:
 
 def _seatbelt_command(reads: Sequence[str], tail: Sequence[str]) -> List[str]:
     executable, real = _python()
-    block = ['(allow process-exec (literal (param "EXEC0")) (literal (param "EXEC1")))']
-    block.append(
-        "(allow file-read* "
-        + " ".join(f'(subpath (param "READ{index}"))' for index in range(len(reads)))
-        + ")"
-    )
+    block = [_policy.SEATBELT_EXEC_RULE, _policy.seatbelt_read_rule(len(reads))]
     profile = _PROFILE.read_text(encoding="utf-8") + "\n" + "\n".join(block) + "\n"
     argv = [_SANDBOX_EXEC, "-p", profile, "-D", f"EXEC0={executable}", "-D", f"EXEC1={real}"]
     for index, path in enumerate(reads):

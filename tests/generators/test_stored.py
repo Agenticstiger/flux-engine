@@ -577,7 +577,8 @@ def test_the_plan_records_each_plugin_and_the_environment_it_ran_in(
     bundle = _bundle(tmp_path, "environment")
     run_id = _planned(bundle, tmp_path)
     document = _recorded(tmp_path, run_id)
-    assert document["generators"][EXPOSE].pop("sandbox") == _host.choose(["learned"])
+    recorded = document["generators"][EXPOSE].pop("sandbox")
+    assert recorded["mechanism"] == _host.choose(["learned"])
     assert document["generators"] == {
         EXPOSE: {
             "plugin": "learned",
@@ -1116,6 +1117,16 @@ def _declared(bundle: Path) -> Any:
         lambda entry: entry.pop("environmentDigest"),
         lambda entry: entry.update(editable="yes"),
         lambda entry: entry.update(editable=True),  # an editable install is recorded none
+        lambda entry: entry.update(sandbox="seatbelt"),  # a name, not a record
+        lambda entry: entry["sandbox"].update(mechanism="chroot"),
+        lambda entry: entry["sandbox"].update(policyDigest="sha256:abc"),
+        lambda entry: entry["sandbox"].pop("policyDigest"),
+        lambda entry: entry["sandbox"].update(limits=[]),
+        lambda entry: entry["sandbox"]["limits"].update(cpuSeconds=-1),
+        lambda entry: entry["sandbox"]["limits"].update(wallSeconds="3600"),
+        lambda entry: entry["sandbox"]["limits"].update(memoryBytes=True),
+        lambda entry: entry["sandbox"]["limits"].pop("wallSeconds"),
+        lambda entry: entry["sandbox"].update(extra=1),
     ],
     ids=[
         "newline",
@@ -1128,6 +1139,16 @@ def _declared(bundle: Path) -> Any:
         "no-digest",
         "editable-not-bool",
         "editable-not-none",
+        "sandbox-a-name",
+        "sandbox-unknown-mechanism",
+        "sandbox-short-digest",
+        "sandbox-no-digest",
+        "sandbox-limits-not-a-mapping",
+        "sandbox-negative-limit",
+        "sandbox-limit-a-string",
+        "sandbox-limit-a-bool",
+        "sandbox-limit-missing",
+        "sandbox-extra-member",
     ],
 )
 def test_ship_refuses_a_recorded_reproducibility_or_digest_that_is_malformed_or_not_the_declared_one(

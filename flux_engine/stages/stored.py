@@ -44,9 +44,12 @@ __all__ = [
 #: The reproducibility a declaration, and so a record, may state (ADR 0032 section 6).
 REPRODUCIBILITY_KINDS = ("bytes", "environment", "none")
 
-#: How a plan may record that a plugin ran: a sandbox's name, or ``none`` for the engine's own
-#: process. A plan made before the worker existed records none of them.
+#: The mechanisms a plan may record a worker ran under: a sandbox's name, or ``none`` for a worker
+#: with no sandbox around it. A plan made before the worker existed records none of them.
 SANDBOX_KINDS = ("seatbelt", "bubblewrap", "landlock", "none")
+
+#: The members of a recorded sandbox's ``limits``, each a whole number (``memoryBytes`` may be null).
+_LIMITS = ("wallSeconds", "cpuSeconds", "memoryBytes")
 
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
@@ -128,6 +131,27 @@ def require_record(
             raise _mismatch()
 
 
+def _whole(value: Any) -> bool:
+    return type(value) is int and value >= 0
+
+
+def _sandbox_well_formed(record: Any) -> bool:
+    """``{"mechanism", "policyDigest", "limits"}``, with a known mechanism, a digest and whole limits."""
+    if not isinstance(record, dict) or set(record) != {"mechanism", "policyDigest", "limits"}:
+        return False
+    limits = record["limits"]
+    return (
+        record["mechanism"] in SANDBOX_KINDS
+        and isinstance(record["policyDigest"], str)
+        and bool(_DIGEST.fullmatch(record["policyDigest"]))
+        and isinstance(limits, dict)
+        and set(limits) == set(_LIMITS)
+        and _whole(limits["wallSeconds"])
+        and _whole(limits["cpuSeconds"])
+        and (limits["memoryBytes"] is None or _whole(limits["memoryBytes"]))
+    )
+
+
 def stored_generators(
     declared: Sequence[GeneratorDeclaration], plan_document: Mapping[str, Any]
 ) -> Tuple[StoredGenerator, ...]:
@@ -135,7 +159,8 @@ def stored_generators(
 
     The record is the bundle's declaration (:func:`require_record` refuses a plan that disagrees)
     plus what only the plan holds: whether the install was editable, which makes the run ``none``,
-    and the environment digest the engine measured. Those must be well formed: a boolean, one of
+    the environment digest the engine measured and how the worker ran (mechanism, policy digest and
+    limits). Those must be well formed: a boolean, one of
     :data:`REPRODUCIBILITY_KINDS` that is the declared one (or ``none`` for an editable install), and
     ``sha256:`` with 64 lowercase hex digits. Anything else is ``FLX-3123``.
     """
@@ -157,7 +182,7 @@ def stored_generators(
             or kind != expected
             or not isinstance(digest, str)
             or not _DIGEST.fullmatch(digest)
-            or (sandbox is not None and sandbox not in SANDBOX_KINDS)
+            or (sandbox is not None and not _sandbox_well_formed(sandbox))
         ):
             raise FluxError(
                 FLX_3123,
@@ -174,7 +199,9 @@ def stored_generators(
                 editable=editable,
                 reproducibility=expected,
                 environment_digest=digest,
-                sandbox=sandbox,
+                sandbox=None if sandbox is None else sandbox["mechanism"],
+                sandbox_policy=None if sandbox is None else sandbox["policyDigest"],
+                sandbox_limits=None if sandbox is None else dict(sandbox["limits"]),
             )
         )
     return tuple(found)

@@ -40,11 +40,13 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 __all__ = [
     "ARCHITECTURES",
+    "LANDLOCK_ABIS",
     "SYSTEM_READS",
     "ConfineError",
     "architecture",
     "confine",
     "landlock_abi",
+    "landlock_handled",
     "seccomp_program",
 ]
 
@@ -302,6 +304,19 @@ def _fs_rights(abi: int) -> int:
     return rights
 
 
+#: The newest Landlock ABI the worker knows how to use; a kernel that offers more is used as this one.
+LANDLOCK_ABIS = 10
+
+
+def landlock_handled(abi: int) -> Tuple[int, int, int]:
+    """The file-system rights, network rights and scopes the ruleset handles under *abi*."""
+    return (
+        _fs_rights(abi),
+        (_NET_TCP if abi >= 4 else 0) | (_NET_UDP if abi >= 10 else 0),
+        _SCOPES if abi >= 6 else 0,
+    )
+
+
 def _fail(what: str) -> ConfineError:
     number = ctypes.get_errno()
     return ConfineError(number, f"{what} failed: {os.strerror(number)}")
@@ -310,11 +325,8 @@ def _fail(what: str) -> ConfineError:
 def _landlock(
     libc: ctypes.CDLL, abi: int, readable: Iterable[str], writable: Iterable[str]
 ) -> None:
-    attr = _RulesetAttr(
-        handled_access_fs=_fs_rights(abi),
-        handled_access_net=(_NET_TCP if abi >= 4 else 0) | (_NET_UDP if abi >= 10 else 0),
-        scoped=_SCOPES if abi >= 6 else 0,
-    )
+    handled_fs, handled_net, scoped = landlock_handled(abi)
+    attr = _RulesetAttr(handled_access_fs=handled_fs, handled_access_net=handled_net, scoped=scoped)
     ruleset = libc.syscall(
         ctypes.c_long(_LANDLOCK[0]), ctypes.byref(attr), ctypes.c_size_t(ctypes.sizeof(attr)), 0
     )

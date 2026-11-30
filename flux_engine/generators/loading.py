@@ -28,7 +28,7 @@ is still carried, because a plan records it.
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
@@ -65,6 +65,8 @@ class LoadedGenerator:
     #: How its worker runs: ``seatbelt``, ``bubblewrap`` or ``landlock`` for a sandboxed worker,
     #: ``none`` for a worker without a sandbox (``--generator-sandbox none``).
     sandbox: str = "none"
+    #: What the plan records of how the worker ran: ``mechanism``, ``policyDigest`` and ``limits``.
+    sandbox_record: Mapping[str, Any] = field(default_factory=dict)
 
     @property
     def editable(self) -> bool:
@@ -130,6 +132,7 @@ def load_declared(
     ]
     from flux_engine.generators.sandbox import _host
 
+    limits = _host.default_limits()
     mode = sandbox.mode_of(allowed)
     mechanism = (
         sandbox.NONE
@@ -146,10 +149,19 @@ def load_declared(
                 options=copy.deepcopy(dict(item.options)),
                 name=f"{item.plugin} ({printable(distribution)})",
                 mechanism=mechanism,
+                limits=limits,
                 error_dir=error_dir,
             )
             loaded[item.expose_id] = LoadedGenerator(
-                declaration=item, resolved=found, plugin=worker, sandbox=mechanism
+                declaration=item,
+                resolved=found,
+                plugin=worker,
+                sandbox=mechanism,
+                sandbox_record={
+                    "mechanism": mechanism,
+                    "policyDigest": _host.policy_digest(mechanism),
+                    "limits": _host.limits_document(limits),
+                },
             )
     except BaseException:
         for done in loaded.values():

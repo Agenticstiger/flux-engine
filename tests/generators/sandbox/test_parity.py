@@ -60,8 +60,8 @@ def test_the_sandboxed_worker_gives_the_bytes_the_unsandboxed_worker_gives(
 ) -> None:
     unboxed, _ = _run(installed, tmp_path, "none", "unboxed", jobs)
     boxed, _ = _run(installed, tmp_path, "auto", "boxed", jobs)
-    assert unboxed["generators"]["payment_recovery_moment"]["sandbox"] == "none"
-    assert boxed["generators"]["payment_recovery_moment"]["sandbox"] == mechanism()
+    assert unboxed["generators"]["payment_recovery_moment"]["sandbox"]["mechanism"] == "none"
+    assert boxed["generators"]["payment_recovery_moment"]["sandbox"]["mechanism"] == mechanism()
     # Every digest of the run is the same; only the record of how the plugin ran differs.
     for key in ("bundleDigest", "inputDigest", "emits"):
         if key in unboxed:
@@ -100,11 +100,12 @@ def test_a_cli_run_in_the_worker_records_it_and_says_so(
     assert "It ran in a worker process" in section and "no network, no write" in section
 
 
-def test_none_is_recorded_as_a_worker_without_a_sandbox(
+def test_none_is_recorded_as_an_unconfined_worker(
     installed: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     section = _evidence(tmp_path, capsys, "--generator-sandbox", "none")
-    assert "without a sandbox" in section and "`--generator-sandbox none`" in section
+    assert "unconfined worker process" in section and "`--generator-sandbox none`" in section
+    assert "never in the engine's process" in section
 
 
 @pytest.mark.parametrize(
@@ -254,3 +255,29 @@ def factory(options):
     same = [index for index in range(24) if index != 12]  # NaN is equal to nothing
     assert [returned[0][index] for index in same] == [values[index] for index in same]
     assert type(returned[0][24]).__name__ == "Odd"
+
+
+def test_the_shares_of_a_plugin_run_joined_are_the_whole_runs_data(
+    installed: Path, tmp_path: Path
+) -> None:
+    """``--shard 1/2`` and ``2/2`` under the worker hold the rows, and the digest, of one whole run."""
+    from flux_engine.core.canonical import sha256_hex
+    from flux_engine.stages import pipeline
+
+    bundle = plugin_bundle(tmp_path, options={"temperature": "1"})
+    allowed = AllowedGenerators(("learned",), sandbox="auto")
+
+    def run(shard: Any = None) -> Any:
+        return pipeline.execute(
+            bundle, allow_generators=allowed, generator_path=tmp_path / "site", shard=shard
+        )
+
+    whole = run()
+    shares = [run((index, 2)) for index in (1, 2)]
+    expose = "payment_recovery_moment"
+    joined = b"".join(share.emit(expose).writer.stream_bytes() for share in shares)
+    assert joined == whole.emit(expose).writer.stream_bytes()
+    assert sha256_hex(joined) == sha256_hex(whole.emit(expose).writer.stream_bytes())
+    assert [tuple(row) for share in shares for row in share.emit(expose).rows] == [
+        tuple(row) for row in whole.emit(expose).rows
+    ]
