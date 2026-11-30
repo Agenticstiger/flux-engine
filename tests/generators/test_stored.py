@@ -28,6 +28,7 @@ from flux_engine.core.digest import build_plan_digest, digest_of_document
 from flux_engine.core.errors import FluxError
 from flux_engine.evidence.report import StoredGenerator, render_reproducibility_section
 from flux_engine.generators import environment, registry
+from flux_engine.generators.sandbox import _host
 from flux_engine.stages.apply import plan_kernel
 from flux_engine.stages.layout import RunLayout, run_id_for
 from flux_engine.stages.plan import plan
@@ -36,6 +37,7 @@ from flux_engine.stages.stored import declared_for_run, stored_generators
 from flux_engine.starter import scaffold
 
 from .conftest import (
+    CALLS,
     EXPOSE,
     FIXTURE,
     GENERATING_PLUGIN,
@@ -51,7 +53,7 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 def _calls() -> List[Any]:
-    return list(sys.modules[f"{PACKAGE}.plugin"].CALLS)
+    return list(CALLS)
 
 
 def _planned(bundle: Path, tmp_path: Path, **options: Any) -> str:
@@ -230,10 +232,13 @@ def test_fluxsim_run_holds_its_execution_in_memory_and_writes_it_once(
 # A committed plugin run is kept, never generated again
 # ---------------------------------------------------------------------------
 
-#: A plugin stated ``none`` whose values depend on how many times it was called in the process.
+#: A plugin stated ``none`` whose values depend on the process that made them: each worker draws its
+#: own bytes when it starts, so a second worker gives other values.
 DRIFTING_PLUGIN = GENERATING_PLUGIN.replace(
+    "CALLS = []", "import os\n\nCALLS = []\nNOISE = os.urandom(8)"
+).replace(
     "self._value(column, request.seed, row)",
-    "self._value(column, request.seed + str(len(CALLS)).encode(), row)",
+    "self._value(column, request.seed + NOISE, row)",
 )
 
 
@@ -572,6 +577,7 @@ def test_the_plan_records_each_plugin_and_the_environment_it_ran_in(
     bundle = _bundle(tmp_path, "environment")
     run_id = _planned(bundle, tmp_path)
     document = _recorded(tmp_path, run_id)
+    assert document["generators"][EXPOSE].pop("sandbox") == _host.choose(["learned"])
     assert document["generators"] == {
         EXPOSE: {
             "plugin": "learned",
@@ -736,10 +742,7 @@ def test_replay_of_a_bytes_plugin_never_writes_into_the_stored_run(
 def test_replay_of_a_plugin_that_gives_other_rows_reports_the_mismatch_and_keeps_the_stored_run(
     site: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    drifting = GENERATING_PLUGIN.replace(
-        "self._value(column, request.seed, row)",
-        'self._value(column, request.seed + (b"drift" if len(CALLS) > 1 else b""), row)',
-    )
+    drifting = DRIFTING_PLUGIN
     assert drifting != GENERATING_PLUGIN
     make_distribution(site, plugin_source=drifting)
     bundle = plugin_bundle(tmp_path)

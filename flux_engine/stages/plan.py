@@ -524,7 +524,7 @@ def _generator_entries(result: "_pipeline.PipelineResult") -> Dict[str, Any]:
     The entry point, the distribution and its version, whether the install is editable, the grade,
     the privacy account (``P4``), the reproducibility the run is recorded with, the environment
     digest the engine measured, the model digest (when declared) and the sandbox it ran under
-    (``none`` for the engine's own process). An editable install is recorded
+    (``none`` for a worker with no sandbox around it). An editable install is recorded
     ``none`` whatever the declaration says, because its code lies in a source tree that changes
     without a new version. Absent otherwise, so a plan whose Simulation declares none keeps the
     bytes and the planDigest it had.

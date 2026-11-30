@@ -461,7 +461,7 @@ as_packages = true
 [[tool.importlinter.contracts]]
 name = "the generator plugin's worker and its protocol unpickle nothing and parse no Arrow"
 type = "forbidden"
-source_modules = ["flux_engine.generators.sandbox"]
+source_modules = ["flux_engine.generators.sandbox", "flux_engine.generators._finder"]
 forbidden_modules = ["pickle", "marshal", "shelve", "pyarrow"]
 allow_indirect_imports = true
 

@@ -769,7 +769,7 @@ class StoredGenerator:
     editable: bool
     reproducibility: str
     environment_digest: str
-    #: The sandbox the plugin ran under, ``none`` for the engine's own process, ``None`` when the
+    #: The sandbox the plugin ran under, ``none`` for a worker with no sandbox around it, ``None`` when the
     #: plan does not say (a plan made before the worker existed).
     sandbox: Optional[str] = None
 
@@ -794,7 +794,7 @@ _SANDBOX_MEANS = {
     "installed packages and the plugin's own.",
     "landlock": "It ran in a worker process confined by Landlock and seccomp: no network, no "
     "write, and no file beyond the interpreter, its installed packages and the plugin's own.",
-    "none": "It ran in the engine's own process, without a sandbox and with the rights of the "
+    "none": "It ran in a worker process of its own, without a sandbox and with the rights of the "
     "person who ran it, because the command said `--generator-sandbox none`.",
 }
 _SANDBOX_UNKNOWN = "The plan does not record whether it ran in a sandbox."
@@ -817,8 +817,8 @@ def render_reproducibility_section(
     if unconfined:
         names = ", ".join(_cell(name, f"expose {n}") for n, name in enumerate(unconfined, 1))
         blocks.append(
-            f"Unsandboxed: the generator plugin of {names} ran in the engine's own process, without "
-            "a sandbox and with the rights of the person who ran it, because the command said "
+            f"Unsandboxed: the generator plugin of {names} ran in a worker process of its own, "
+            "without a sandbox and with the rights of the person who ran it, because the command said "
             "`--generator-sandbox none`."
         )
     blocks += [

@@ -12,18 +12,22 @@ nothing else, in this order:
 1. Load the engine's package from beside this file (nothing else is on the path yet), move the two
    pipes to descriptors of their own and put ``/dev/null`` on 0 and 1, so a plugin that prints or reads
    its standard streams cannot touch the frames.
-2. Read ``init``: the protocol, the token, the limits, the path and the plugin.
+2. Read ``init``: the protocol, the token, the limits, the directories it may read and the plugin: its
+   plugin directory, its distribution, the top-level names that directory may serve, and the module
+   and attribute its entry point names.
 3. Lower the resource limits, and on Linux confine itself (:mod:`._linux`), before any code that is not
    the engine's or the standard library's is imported.
-4. Check that the plugin's top-level module is the file the engine checked, import the entry point
-   and call ``factory(options)``.
+4. Install the plugin finder (:mod:`flux_engine.generators._finder`, after the standard library's own),
+   import the entry point's module and call ``factory(options)``. The plugin directory is never on
+   ``sys.path``, so nothing in it is found except by the names the engine sent.
 5. Answer ``ready`` (the protocol, the token, the interpreter, what was applied, the keys of its
    environment and never a value, the loaded module's file), or ``failed`` naming the phase
-   (``confine``, ``origin``, ``import``, ``factory``): that is its first and only first reply.
+   (``confine``, ``import``, ``factory``): that is its first and only first reply. The engine checks
+   the file it reports against the ``RECORD`` it read before the worker started.
 6. Answer ``statement`` and ``generate`` until ``stop`` or the end of the pipe.
 
 What the plugin returns is sent as it is (:mod:`._wire`); the engine checks every value. A plugin's
-exception crosses as its class name, and an import or factory failure as its class, its first line and
+exception crosses as its class name, and an import or factory failure as its class, its message and
 the module a ``ModuleNotFoundError`` names: the engine scrubs and quotes them as it does in its own
 process.
 """
@@ -52,17 +56,17 @@ def _load_engine() -> None:
 _load_engine()
 
 import importlib  # noqa: E402
-import re  # noqa: E402
+from pathlib import Path  # noqa: E402
 from typing import IO, Any, Dict, List, Optional  # noqa: E402
 
 from flux_engine.consumers import _frames  # noqa: E402
+from flux_engine.generators import _finder  # noqa: E402
 from flux_engine.generators.request import ColumnRequest, Request  # noqa: E402
 from flux_engine.generators.sandbox import _limits, _wire  # noqa: E402
 
-#: The entry-point value grammar ``importlib.metadata`` reads (``module:attr.attr [extras]``).
-_ENTRY = re.compile(r"(?P<module>[\w.]+)\s*(:\s*(?P<attr>[\w.]+)\s*)?((?P<extras>\[.*\])\s*)?$")
-
-_FIRST_LINE = 200
+#: The most of a failure's message the worker sends. The engine scrubs the whole of it before it
+#: picks the first line and cuts that, so a secret that straddles the cut is still found.
+_TEXT_LIMIT = 4096
 
 
 def _streams() -> "tuple[IO[bytes], IO[bytes]]":
@@ -82,26 +86,13 @@ def _send(writer: IO[bytes], document: Dict[str, Any]) -> None:
 
 
 def _failure(error: BaseException) -> Dict[str, Any]:
-    lines = str(error).strip().splitlines()
-    first = lines[0][:_FIRST_LINE] if lines else ""
+    text = str(error)[:_TEXT_LIMIT]
     missing = getattr(error, "name", None) if isinstance(error, ModuleNotFoundError) else None
     return {
         "class": type(error).__name__,
-        "text": first,
+        "text": text,
         "missing": missing if isinstance(missing, str) else None,
     }
-
-
-def _origin(top: str) -> Optional[str]:
-    import importlib.util
-
-    try:
-        spec = importlib.util.find_spec(top)
-    except (ImportError, ValueError):
-        return None
-    if spec is None or not spec.has_location or not spec.origin:
-        return None
-    return os.path.realpath(spec.origin)
 
 
 def _module_file(loaded: Any) -> Optional[str]:
@@ -114,12 +105,25 @@ def _module_file(loaded: Any) -> Optional[str]:
     return os.path.realpath(file) if isinstance(file, str) else None
 
 
-def _load(value: str) -> Any:
-    match = _ENTRY.match(value)
-    if match is None:
-        raise ValueError("the entry point's value is not module:attribute")
-    loaded: Any = importlib.import_module(match.group("module"))
-    for part in filter(None, (match.group("attr") or "").split(".")):
+def _plugin_spec(init: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The plugin part of ``init`` when it is shaped as the engine sends it, else ``None``."""
+    spec = init.get("plugin")
+    if not isinstance(spec, dict):
+        return None
+    names = spec.get("names")
+    texts = ("module", "attr", "directory", "plugin")
+    if not all(isinstance(spec.get(key), str) for key in texts):
+        return None
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        return None
+    return spec
+
+
+def _load(spec: Dict[str, Any]) -> Any:
+    """Import the entry point's module through the plugin finder, then walk to its attribute."""
+    _finder.admit(Path(spec["directory"]), spec["plugin"], frozenset(spec["names"]))
+    loaded: Any = importlib.import_module(spec["module"])
+    for part in filter(None, spec["attr"].split(".")):
         loaded = getattr(loaded, part)
     return loaded
 
@@ -234,15 +238,12 @@ def main() -> int:
     except Exception as error:  # noqa: BLE001 (it is reported, and no plugin code runs)
         _send(writer, {"op": "failed", "phase": "confine", "error": _failure(error)})
         return 3
-    sys.path[:] = [*sys.path, *[str(path) for path in init.get("path", [])]]
     token = init.get("token")
-    plugin_spec = init.get("plugin") or {}
-    found = _origin(str(plugin_spec.get("top", "")))
-    if found != plugin_spec.get("origin"):
-        _send(writer, {"op": "failed", "token": token, "phase": "origin", "origin": found})
-        return 4
+    spec = _plugin_spec(init)
+    if spec is None:
+        return 2
     try:
-        loaded = _load(str(plugin_spec.get("value", "")))
+        loaded = _load(spec)
     except BaseException as error:  # noqa: BLE001
         failure = {"op": "failed", "token": token, "phase": "import", "error": _failure(error)}
         _send(writer, failure)

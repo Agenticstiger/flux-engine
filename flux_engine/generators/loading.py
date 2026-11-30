@@ -15,8 +15,8 @@ code it guards runs:
 3. Unless the command said ``--generator-sandbox none``, it picks the sandbox this machine can apply
    (``FLX-3126`` where there is none), then starts each plugin's worker under it, where the entry
    point is loaded and ``factory(options)`` called (:mod:`flux_engine.generators.sandbox`). With
-   ``none`` it loads each entry point in this process, as before. Either way ``FLX-3118`` is the code
-   that loaded not being the code that was checked.
+   ``none`` it starts the same worker without a sandbox: a process of its own, never this one.
+   Either way ``FLX-3118`` is the code that loaded not being the code that was checked.
 4. :func:`check_statement` reads the plugin's ``statement(request)`` and refuses (``FLX-3120``)
    any part that differs from the declaration: the grade, the privacy account (its unit, its loss
    and its accounting), the model digest and the reproducibility.
@@ -34,7 +34,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from flux_engine.core.errors import FluxError
 from flux_engine.generators import registry, sandbox
-from flux_engine.generators.errors import FLX_3119, FLX_3120, FLX_3124
+from flux_engine.generators.errors import FLX_3119, FLX_3120
 from flux_engine.generators.registry import ResolvedGenerator
 from flux_engine.generators.request import Request
 from flux_engine.seam.coverage import printable
@@ -62,8 +62,8 @@ class LoadedGenerator:
     declaration: GeneratorDeclaration
     resolved: ResolvedGenerator
     plugin: Any
-    #: How it runs: ``seatbelt``, ``bubblewrap`` or ``landlock`` for a sandboxed worker, ``none``
-    #: for the engine's own process (``--generator-sandbox none``).
+    #: How its worker runs: ``seatbelt``, ``bubblewrap`` or ``landlock`` for a sandboxed worker,
+    #: ``none`` for a worker without a sandbox (``--generator-sandbox none``).
     sandbox: str = "none"
 
     @property
@@ -126,12 +126,14 @@ def load_declared(
         )
         for item in declarations
     ]
-    mode = sandbox.mode_of(allowed)
-    if mode == sandbox.NONE:
-        return _load_here(declarations, resolved)
     from flux_engine.generators.sandbox import _host
 
-    mechanism = _host.choose([item.plugin for item in declarations], mode)
+    mode = sandbox.mode_of(allowed)
+    mechanism = (
+        sandbox.NONE
+        if mode == sandbox.NONE
+        else _host.choose([item.plugin for item in declarations], mode)
+    )
     loaded: Dict[str, LoadedGenerator] = {}
     try:
         for item, found in zip(declarations, resolved, strict=True):
@@ -150,27 +152,6 @@ def load_declared(
         for done in loaded.values():
             done.plugin.close()
         raise
-    return loaded
-
-
-def _load_here(
-    declarations: Sequence[GeneratorDeclaration], resolved: Sequence[ResolvedGenerator]
-) -> Dict[str, LoadedGenerator]:
-    """Every plugin loaded in this process (``--generator-sandbox none``), as before the worker."""
-    loaded: Dict[str, LoadedGenerator] = {}
-    for item, found in zip(declarations, resolved, strict=True):
-        factory = registry.load(found, expose_id=item.expose_id)
-        try:
-            plugin = factory(copy.deepcopy(dict(item.options)))
-        except FluxError:
-            raise
-        except Exception as error:  # noqa: BLE001 (a plugin's own failure is its refusal, by name)
-            raise FluxError(
-                FLX_3124,
-                f"{registry.plugin_label(found, item.expose_id)}: calling the factory failed "
-                f"({registry.failure_text(error)})",
-            ) from error
-        loaded[item.expose_id] = LoadedGenerator(declaration=item, resolved=found, plugin=plugin)
     return loaded
 
 

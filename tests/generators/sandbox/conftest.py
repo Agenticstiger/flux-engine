@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The sandboxed worker's tests run the plugin in the worker, as ``--generator-sandbox auto`` does.
+"""The sandboxed worker's tests run the plugin in the worker, as every plugin run does.
 
 They run where the engine applies a sandbox (macOS, and Linux on x86_64 or aarch64), and fail rather
 than skip there when none can be applied, so a runner that lost its sandbox is a red check, not a
@@ -17,7 +17,7 @@ from typing import Any, Dict, Optional
 
 import pytest
 
-from flux_engine.generators import registry, sandbox
+from flux_engine.generators import registry
 from flux_engine.generators.request import ColumnRequest, Request
 from flux_engine.generators.sandbox import _host
 
@@ -38,12 +38,6 @@ def pytest_collection_modifyitems(items: Any) -> None:
             item.add_marker(skip)
 
 
-@pytest.fixture(autouse=True)
-def _in_this_process(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Overrides the parent directory's fixture: here the plugin runs in its sandboxed worker."""
-    monkeypatch.setattr(sandbox, "DEFAULT_MODE", sandbox.AUTO)
-
-
 def mechanism() -> str:
     """The sandbox this machine applies; a refusal here fails the test."""
     return _host.choose(["learned"])
@@ -58,7 +52,7 @@ def start(
 ) -> _host.SandboxedGenerator:
     """Install *source* as the test plugin under *site* and start its worker."""
     make_distribution(site, plugin_source=source)
-    resolved = registry.resolve("learned", "fxgen-plugin", "1.0")
+    resolved = registry.resolve("learned", "fxgen-plugin", "1.0", generator_path=site)
     return _host.start(
         resolved,
         expose_id="e",

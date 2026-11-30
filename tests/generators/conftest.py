@@ -11,12 +11,13 @@ import json
 import shutil
 import sys
 from pathlib import Path
-from typing import Any, Dict, Iterator, Optional, Sequence
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 import pytest
 import yaml
 
-from flux_engine.generators import registry, sandbox
+from flux_engine.generators import registry
+from flux_engine.generators.sandbox import _host
 from tests.bundles import edit_simulation
 
 PACKAGE = "fxgenpkg"
@@ -193,15 +194,25 @@ def _forget_package() -> None:
     importlib.invalidate_caches()
 
 
-@pytest.fixture(autouse=True)
-def _in_this_process(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Run the test plugin in this process, as ``--generator-sandbox none`` does.
+#: Every ``(start, stop)`` the engine asked a plugin's worker to generate, in the order asked. The
+#: plugin runs in a worker process, so its own record is out of reach; the engine's stand-in for it
+#: keeps this one.
+CALLS: List[Tuple[int, int]] = []
 
-    These tests read the plugin's module here (the calls it kept, a module swapped after the check),
-    so they need it in this process. ``tests/generators/sandbox`` runs the same journeys in the
-    sandboxed worker, and checks that both give the same bytes.
-    """
-    monkeypatch.setattr(sandbox, "DEFAULT_MODE", sandbox.NONE)
+
+@pytest.fixture(autouse=True)
+def _count_generate_calls(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Record each ``generate`` call the engine makes of a plugin, as ``CALLS``."""
+    CALLS.clear()
+    original = _host.SandboxedGenerator.generate
+
+    def counted(self: Any, request: Any, start: int, stop: int) -> Any:
+        CALLS.append((start, stop))
+        return original(self, request, start, stop)
+
+    monkeypatch.setattr(_host.SandboxedGenerator, "generate", counted)
+    yield
+    CALLS.clear()
 
 
 @pytest.fixture(autouse=True)

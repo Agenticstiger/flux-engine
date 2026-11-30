@@ -9,18 +9,21 @@ These tests change what the probes see, so they run on every platform.
 
 from __future__ import annotations
 
+import os
 import pickle
+import sys
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Dict, Iterator, List, Optional
 
 import pytest
 
 from flux_engine.cli import main
 from flux_engine.core.errors import FluxError
 from flux_engine.generators import sandbox
-from flux_engine.generators.sandbox import AllowedGenerators, _host
+from flux_engine.generators.sandbox import AllowedGenerators, _host, _limits
+from flux_engine.stages.plan import plan
 
-from ..conftest import plugin_bundle
+from ..conftest import PACKAGE, plugin_bundle
 
 #: The probes as the module defines them, before any test replaces one.
 _PROBES = (_host.seatbelt_problem, _host.bubblewrap_problem, _host.landlock_problem)
@@ -100,22 +103,90 @@ def test_an_old_bubblewrap_is_not_used(monkeypatch: pytest.MonkeyPatch, tmp_path
     assert "older than 0.12.0" in str(_host.bubblewrap_problem())
 
 
-def test_none_loads_in_this_process_where_no_sandbox_exists(
-    installed: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+def _plan_under(installed: Path, tmp_path: Path, mode: Optional[str]) -> Any:
+    return plan(
+        plugin_bundle(tmp_path),
+        state_dir=tmp_path / "state",
+        allow_generators=AllowedGenerators(("learned",), sandbox=mode),
+        generator_path=installed,
+    )
+
+
+def test_none_runs_a_worker_process_not_this_one(
+    installed: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Windows has no sandbox: ``none`` still runs the plugin there, and ``auto`` is refused."""
-    monkeypatch.setattr(sandbox, "DEFAULT_MODE", sandbox.AUTO)
+    started: List[_host.SandboxedGenerator] = []
+    real = _host.start
+
+    def recording(*args: Any, **kwargs: Any) -> _host.SandboxedGenerator:
+        started.append(real(*args, **kwargs))
+        return started[-1]
+
+    monkeypatch.setattr(_host, "start", recording)
+    outcome = _plan_under(installed, tmp_path, "none")
+    assert outcome.exit_code == 0, outcome.stderr
+    assert PACKAGE not in sys.modules and f"{PACKAGE}.plugin" not in sys.modules
+    (generator,) = started
+    assert generator.mechanism == "none"
+    process = generator._worker.process
+    assert process.pid != os.getpid()
+    # Bare interpreter, isolated, no site, no bytecode: nothing wraps it.
+    assert process.args[1:4] == ["-I", "-S", "-B"]
+
+
+def test_windows_runs_a_plugin_under_none_in_a_worker_and_never_chooses_a_sandbox(
+    installed: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def never(*args: Any, **kwargs: Any) -> str:
+        raise AssertionError("a sandbox is not chosen for none")
+
     monkeypatch.setattr(_host.sys, "platform", "win32")
-    bundle = str(plugin_bundle(tmp_path))
-    state = ["--state-dir", str(tmp_path / "state")]
-    assert main(["plan", bundle, *state, "--allow-generator", "learned"]) != 0
-    assert "FLX-3126" in capsys.readouterr().err
+    monkeypatch.setattr(_host, "choose", never)
+    outcome = _plan_under(installed, tmp_path, "none")
+    assert outcome.exit_code == 0, outcome.stderr
+    assert PACKAGE not in sys.modules
+
+
+def test_windows_without_none_is_refused_before_any_import(
+    installed: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_host.sys, "platform", "win32")
+    outcome = _plan_under(installed, tmp_path, None)
+    assert outcome.error_code == "FLX-3126"
     assert not list((tmp_path / "state").glob("runs/*"))
-    flags = ["--allow-generator", "learned", "--generator-sandbox", "none"]
-    assert main(["plan", bundle, *state, *flags]) == 0
+    assert PACKAGE not in sys.modules
+
+
+def test_a_windows_worker_starts_in_the_root_of_its_drive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: Dict[str, Any] = {}
+
+    class Stopped(Exception):
+        pass
+
+    def popen(argv: Any, **kwargs: Any) -> None:
+        seen.update(kwargs)
+        raise Stopped
+
+    monkeypatch.setattr(_host.subprocess, "Popen", popen)
+    monkeypatch.setattr(_host, "_drive_root", lambda: "C:" + chr(92))
+    with pytest.raises(Stopped):
+        _host._Worker(["python"], _host.Limits())
+    assert seen["cwd"] == "C:" + chr(92)
+
+
+def test_the_memory_poll_returns_none_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_host.sys, "platform", "win32")
+    assert _host.resident_bytes(os.getpid()) is None
+
+
+def test_the_limits_skip_the_resource_module_where_the_platform_has_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "resource", None)
+    done = _limits.apply({"cpu": 5, "nofile": 64, "addressSpace": 1 << 30})
+    assert set(done.values()) == {None}
 
 
 def test_the_allowed_names_carry_the_mode_through_a_copy() -> None:
@@ -145,13 +216,13 @@ def test_no_environment_variable_turns_the_sandbox_off(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Only the command line says ``none``: a variable that looks like the flag changes nothing."""
-    monkeypatch.setattr(sandbox, "DEFAULT_MODE", sandbox.AUTO)
     monkeypatch.setattr(_host.sys, "platform", "win32")
     for name in ("FLUX_GENERATOR_SANDBOX", "FLUXSIM_GENERATOR_SANDBOX", "GENERATOR_SANDBOX"):
         monkeypatch.setenv(name, "none")
     bundle = str(plugin_bundle(tmp_path))
     state = ["--state-dir", str(tmp_path / "state")]
-    assert main(["plan", bundle, *state, "--allow-generator", "learned"]) != 0
+    flags = ["--allow-generator", "learned", "--generator-path", str(installed)]
+    assert main(["plan", bundle, *state, *flags]) != 0
     assert "FLX-3126" in capsys.readouterr().err
 
 

@@ -50,7 +50,7 @@ import flux_engine
 from flux_engine.consumers import _frames
 from flux_engine.core.errors import FluxError
 from flux_engine.generators import registry
-from flux_engine.generators.errors import FLX_3118, FLX_3121, FLX_3124, FLX_3126, FLX_3127
+from flux_engine.generators.errors import FLX_3121, FLX_3124, FLX_3126, FLX_3127
 from flux_engine.generators.registry import ResolvedGenerator
 from flux_engine.generators.sandbox import MECHANISMS, _limits, _wire
 from flux_engine.seam.coverage import printable
@@ -265,7 +265,7 @@ def _refuse(names: Sequence[str], reason: str) -> FluxError:
         FLX_3126,
         f"the generator plugin(s) {plugins} run in a sandboxed worker, and {reason}, so no "
         "sandbox can be applied on this machine and nothing was imported; only the person running "
-        "fluxsim may run a plugin unconfined, in the engine's own process and with their rights, by "
+        "fluxsim may run a plugin unconfined, in a worker with no sandbox and with their rights, by "
         "adding --generator-sandbox none to their own command after reviewing it, and EVIDENCE.md "
         "then records the run as unsandboxed; an agent never adds it on its own judgement",
     )
@@ -369,6 +369,11 @@ def resident_bytes(pid: int) -> Optional[int]:
     return None
 
 
+def _drive_root() -> str:
+    """The directory a worker starts in: the root of the drive, ``/`` where there is one root."""
+    return os.path.abspath(os.sep)
+
+
 class _Gone(Exception):
     """The worker ended, closed its pipe or broke the protocol; the text says how."""
 
@@ -386,7 +391,7 @@ class _Worker:
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             close_fds=True,
-            cwd="/",
+            cwd=_drive_root(),
         )
         self._done = threading.Event()
         self._started = time.monotonic()
@@ -645,27 +650,23 @@ def _engine_root() -> str:
     return os.path.realpath(os.path.dirname(flux_engine.__file__))
 
 
+def _installation_directories() -> List[str]:
+    """The directories this environment installs packages into: where the engine's dependencies lie."""
+    paths = sysconfig.get_paths()
+    return _unique([paths.get("purelib", ""), paths.get("platlib", "")])
+
+
 def _read_roots(resolved: ResolvedGenerator) -> List[str]:
-    """Everything the worker may read: the interpreter, the engine, the installation directories,
-    the plugin's own directory (an editable install's source directory)."""
-    plugin = [resolved.source_root] if resolved.source_root is not None else []
+    """Everything the worker may read: the interpreter, the engine and the environment it is
+    installed into, and the plugin directory."""
     return _unique(
         [
             *_interpreter_roots(),
             _engine_root(),
-            *registry.installation_directories(),
+            *_installation_directories(),
             resolved.install_root,
-            *plugin,
         ]
     )
-
-
-def _import_path(resolved: ResolvedGenerator) -> List[str]:
-    """The directories the worker imports from, after the standard library's."""
-    found = [str(path) for path in registry.installation_directories()]
-    if resolved.editable and resolved.package_root is not None:
-        found.append(str(resolved.package_root.parent))
-    return found
 
 
 def _seatbelt_command(reads: Sequence[str], tail: Sequence[str]) -> List[str]:
@@ -696,10 +697,6 @@ def command(mechanism: str, reads: Sequence[str]) -> List[str]:
     return tail
 
 
-def _origin(resolved: ResolvedGenerator) -> Optional[str]:
-    return None if resolved.origin is None else os.path.realpath(str(resolved.origin))
-
-
 def start(
     resolved: ResolvedGenerator,
     *,
@@ -712,9 +709,9 @@ def start(
     """Start the worker for *resolved* under *mechanism*, import the plugin there, call its factory.
 
     Refusals, each before the plugin's code could run in the engine's process: the worker could not
-    confine itself (``FLX-3126``), the top-level module is not the file the engine checked or the
-    loaded module is not in its ``RECORD`` (``FLX-3118``), importing it or calling its factory raised
-    (``FLX-3124``, as in the engine's own process), or the worker failed (``FLX-3127``). *name* is
+    confine itself (``FLX-3126``), the loaded module's file is not inside the package the engine
+    checked or not in its ``RECORD`` (``FLX-3118``, from :func:`flux_engine.generators.registry.check_origin`), importing it or calling its factory raised
+    (``FLX-3124``), or the worker failed (``FLX-3127``). *name* is
     how a message names the plugin from here on.
     """
     limits = limits or default_limits()
@@ -729,7 +726,7 @@ def start(
             FLX_3127, f"{label}: the sandboxed worker could not be started ({type(error).__name__})"
         ) from error
     generator = SandboxedGenerator(worker, name, mechanism)
-    top = resolved.value.split(":", 1)[0].strip().split(".")[0]
+    module, attr = registry.entry_target(resolved)
     try:
         worker.put(
             {
@@ -743,8 +740,13 @@ def start(
                     "addressSpace": space,
                 },
                 "read": reads,
-                "path": _import_path(resolved),
-                "plugin": {"value": resolved.value, "top": top, "origin": _origin(resolved)},
+                "plugin": {
+                    "module": module,
+                    "attr": attr,
+                    "directory": str(resolved.install_root),
+                    "plugin": registry.normalize_distribution(resolved.distribution),
+                    "names": sorted(resolved.import_names),
+                },
                 "options": _wire.encode_value(options),
             }
         )
@@ -757,7 +759,7 @@ def start(
                 f"({registry.failure_text(cause)}), so nothing of the plugin was imported",
             )
         if reply.get("op") == "failed" and reply.get("token") == token:
-            _refuse_failed(resolved, reply, label, top)
+            _refuse_failed(resolved, reply, label)
         if (
             reply.get("op") != "ready"
             or reply.get("protocol") != _limits.PROTOCOL
@@ -765,7 +767,7 @@ def start(
         ):
             raise _Gone("its first answer is not this protocol's ready, with this run's token")
         file = reply.get("file")
-        registry.check_loaded(resolved, Path(file) if isinstance(file, str) else None)
+        registry.check_origin(resolved, Path(file) if isinstance(file, str) else None)
     except _Gone as error:
         generator.close()
         raise FluxError(
@@ -779,19 +781,12 @@ def start(
     return generator
 
 
-def _refuse_failed(
-    resolved: ResolvedGenerator, reply: Dict[str, Any], label: str, top: str
-) -> None:
+def _refuse_failed(resolved: ResolvedGenerator, reply: Dict[str, Any], label: str) -> None:
     phase = reply.get("phase")
-    found = f"{printable(resolved.distribution)} {printable(resolved.version)}"
     if phase == "origin":
-        origin = reply.get("origin")
-        shown = printable(origin) if isinstance(origin, str) else "no file"
-        raise FluxError(
-            FLX_3118,
-            f"{found}: in its sandboxed worker the top-level module {top!r} would import from "
-            f"{shown}, not from {printable(str(_origin(resolved)))}, which was checked",
-        )
+        file = reply.get("origin")
+        registry.check_origin(resolved, Path(file) if isinstance(file, str) else None)
+        raise _Gone("it reported a module file that is not the one it loaded")
     error = _rebuilt(reply.get("error"))
     if phase == "import":
         extra = (

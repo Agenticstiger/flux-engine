@@ -2,11 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""In its worker a plugin's run gives the bytes it gives in the engine's own process, and its refusals.
+"""Under a sandbox a plugin's run gives the bytes it gives under none, and its refusals.
 
-``--generator-sandbox none`` runs the plugin as the engine always did; ``auto`` runs it in the
-sandboxed worker. The receipts' digests are the same, every refusal has the same code and the same
-words, the plan records which way the plugin ran, and ``EVIDENCE.md`` says so.
+``--generator-sandbox none`` runs the plugin in a worker with no sandbox around it; ``auto`` runs
+the same worker under the sandbox this machine applies. The receipts' digests are the same, every
+refusal has the same code and the same words, the plan records which way the plugin ran, and
+``EVIDENCE.md`` says so.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ def _plan(bundle: Path, state: Path, mode: str, jobs: int = 1) -> Any:
         state_dir=state,
         jobs=jobs,
         allow_generators=AllowedGenerators(("learned",), sandbox=mode),
+        generator_path=bundle.parent / "site",
     )
 
 
@@ -53,17 +55,17 @@ def _run(
 
 
 @pytest.mark.parametrize("jobs", [1, 4])
-def test_the_worker_gives_the_bytes_the_engine_s_own_process_gives(
+def test_the_sandboxed_worker_gives_the_bytes_the_unsandboxed_worker_gives(
     installed: Path, tmp_path: Path, jobs: int
 ) -> None:
-    here, _ = _run(installed, tmp_path, "none", "here", jobs)
+    unboxed, _ = _run(installed, tmp_path, "none", "unboxed", jobs)
     boxed, _ = _run(installed, tmp_path, "auto", "boxed", jobs)
-    assert here["generators"]["payment_recovery_moment"]["sandbox"] == "none"
+    assert unboxed["generators"]["payment_recovery_moment"]["sandbox"] == "none"
     assert boxed["generators"]["payment_recovery_moment"]["sandbox"] == mechanism()
     # Every digest of the run is the same; only the record of how the plugin ran differs.
     for key in ("bundleDigest", "inputDigest", "emits"):
-        if key in here:
-            assert here[key] == boxed[key], key
+        if key in unboxed:
+            assert unboxed[key] == boxed[key], key
 
 
 def _evidence(tmp_path: Path, capsys: pytest.CaptureFixture[str], *flags: str) -> str:
@@ -72,7 +74,16 @@ def _evidence(tmp_path: Path, capsys: pytest.CaptureFixture[str], *flags: str) -
     edit_emit(bundle, lambda emit: emit.pop("fidelity"))  # ship needs a slice for a fidelity block
     state = ["--state-dir", str(tmp_path / "state")]
     code = main(
-        ["run", str(bundle), *state, "--allow-generator", "learned", *flags]
+        [
+            "run",
+            str(bundle),
+            *state,
+            "--allow-generator",
+            "learned",
+            "--generator-path",
+            str(tmp_path / "site"),
+            *flags,
+        ]
         + ["--ship", "-o", str(tmp_path / "out")]
     )
     captured = capsys.readouterr()
@@ -89,7 +100,7 @@ def test_a_cli_run_in_the_worker_records_it_and_says_so(
     assert "It ran in a worker process" in section and "no network, no write" in section
 
 
-def test_none_is_recorded_as_the_engine_s_own_process(
+def test_none_is_recorded_as_a_worker_without_a_sandbox(
     installed: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     section = _evidence(tmp_path, capsys, "--generator-sandbox", "none")
@@ -109,7 +120,7 @@ def test_none_is_recorded_as_the_engine_s_own_process(
         {"stated": "environment"},
     ],
 )
-def test_a_refusal_in_the_worker_is_the_refusal_in_the_engine_s_own_process(
+def test_a_refusal_in_the_sandboxed_worker_is_the_refusal_under_none(
     installed: Path, tmp_path: Path, options: Dict[str, str]
 ) -> None:
     outcomes: List[Tuple[int, str, str]] = []
