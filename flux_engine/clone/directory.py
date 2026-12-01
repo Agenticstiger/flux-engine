@@ -409,7 +409,7 @@ def _stream_tick_of_file(path: Path, what: str) -> StreamTick:
     finally:
         os.close(descriptor)
     if last and last != b"\n":
-        raise CloneDirectoryError(f"{what}: a stream's tick bytes end in a line feed")
+        raise CloneDirectoryError(f"{what}: a stream's tick bytes do not end in a line feed")
     return StreamTick("sha256:" + digest, rows)
 
 
@@ -601,6 +601,7 @@ class CloneDirectory:
         self._manifest = manifest
         self._leaves = leaves
         self._lock = lock
+        self._broken = False
 
     # -- opening --------------------------------------------------------------------------
 
@@ -635,8 +636,14 @@ class CloneDirectory:
             raise CloneDirectoryError(f"the clone cannot be written: {error}") from error
         target = Path(path)
         missing = _missing_ancestors(target)
-        with _no_links():
-            root = safeio.require_real_directory(target, create=True)
+        try:
+            with _no_links():
+                root = safeio.require_real_directory(target, create=True)
+        except BaseException:
+            # A refusal after the directories were made (a link planted at the path in between)
+            # leaves the path as it was.
+            _remove_made(missing)
+            raise
         lock: Optional[_Lock] = None
         started = False
         try:
@@ -846,6 +853,11 @@ class CloneDirectory:
     def _require_writer(self) -> _Lock:
         if self._lock is None:
             raise CloneDirectoryError("this handle is a reader; open the clone with writer=True")
+        if self._broken:
+            raise CloneDirectoryError(
+                "an earlier write through this handle failed, so what is on disk is not known to "
+                "it; open the clone again as its writer, which repairs it"
+            )
         return self._lock
 
     def _require_real_layout(self, names: Sequence[str]) -> None:
@@ -886,12 +898,18 @@ class CloneDirectory:
         if document["streams"] != {name: part.as_document() for name, part in parts.items()}:
             raise CloneDirectoryError("the leaf does not say what the stream bytes digest to")
         self._require_real_layout(names)
-        for name in names:
-            safeio.write_bytes_atomic(self._stream_path(name, k), streams[name])
-        safeio.write_bytes_atomic(
-            self._manifest_path(k), _segment_manifest_bytes(k, parts, leaf) + b"\n"
-        )
-        self._append_leaf(leaf)
+        try:
+            for name in names:
+                safeio.write_bytes_atomic(self._stream_path(name, k), streams[name])
+            safeio.write_bytes_atomic(
+                self._manifest_path(k), _segment_manifest_bytes(k, parts, leaf) + b"\n"
+            )
+            self._append_leaf(leaf)
+        except BaseException:
+            # A write that fails part way leaves files this handle cannot account for: the
+            # handle takes no further write, and the next writer open repairs the directory.
+            self._broken = True
+            raise
         self._leaves.append(leaf)
 
     @_guarded_io
@@ -985,16 +1003,20 @@ class CloneDirectory:
     def _check_segments(self, names: Sequence[str], committed: int) -> None:
         """Nothing in ``segments/`` or under ``segments/streams/`` but the committed record.
 
-        A reader (no lock) lets the stream files of tick ``committed + 1`` stand: a live writer
-        writes them before the manifest that commits the tick.
+        A reader (no lock) lets stand the manifests a live writer has committed since the reader
+        loaded, and the stream files of the tick after the last of them: a writer writes those
+        before the manifest that commits the tick. Only the ticks the reader loaded are digested.
         """
-        reach = committed + 1 if self._lock is None else committed
         segments = self._segments()
         try:
             entries = list(os.scandir(segments))
         except FileNotFoundError:
             raise CloneDirectoryError(f"segments/ is missing: {segments}") from None
-        manifests = {f"{tick:012d}.manifest.json" for tick in range(1, committed + 1)}
+        # A reader may be behind a live writer that has committed ticks since the reader loaded:
+        # the manifests on disk now, and the next tick's stream files, are the writer's record.
+        last = committed if self._lock is not None else max(committed, self._committed_ticks())
+        reach = last if self._lock is not None else last + 1
+        manifests = {f"{tick:012d}.manifest.json" for tick in range(1, last + 1)}
         for entry in entries:
             plain = entry.is_file(follow_symlinks=False)
             if entry.name == _STREAMS_DIR and entry.is_dir(follow_symlinks=False):

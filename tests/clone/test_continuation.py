@@ -933,6 +933,17 @@ def test_the_step_rate_message_names_the_window_it_checked() -> None:
     assert f"raise the mean to at least {-(-(day + 5) // 4096)} units" in text
 
 
+def test_a_day_before_window_is_named_as_one_day_more_not_as_records_that_are_dates() -> None:
+    held = _world("date, finalVersion, two tracked columns and untracked")
+    cont = _continuation(held, {"dwell": {"mean": "2"}})
+    cap = 4096 * 2
+    with pytest.raises(FluxError) as widened:
+        check_step_rate(cont, cap + 1, tick_units=cap, widening=1)
+    text = str(widened.value)
+    assert f"a window of {cap + 1} units (the tick of {cap} units and one day more" in text
+    assert "records are dates" not in text
+
+
 def test_a_histogram_dwells_mean_counts_its_open_weight_at_the_last_bins_lower_edge() -> None:
     held = _world("date, finalVersion, two tracked columns and untracked")
     # One bin of 100 to 200 (101 days, mean 150) at weight 0.1, and an open weight of 0.9 that never
