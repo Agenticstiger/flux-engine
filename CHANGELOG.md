@@ -130,6 +130,15 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   version and every schema's `$id` under `result_format`. `flux_engine.engine.envelope(result)` returns, for any
   result the facade hands back, the document `fluxsim <stage> --json` prints for it, which the command now prints
   through it. A dict key in the artifacts that is not a string is printed as its string, sorted with the others.
+- The arithmetic of a privacy ledger (ADR 0041), in `flux_engine.governance.ledger`, which no command reads yet. It
+  reads a release's account as dp-accounting's events (zCDP, Gaussian, discrete Gaussian, Laplace, a Poisson-sampled
+  Gaussian, and their compositions), turns each into a Renyi curve at the library's 156 default orders, composes the
+  curves and converts once to an epsilon at a delta by Canonne, Kamath and Steinke's bound, in 60-digit `decimal` with
+  every step rounded toward the larger epsilon. An approximate-DP part adds after the conversion with its delta split
+  off, and a zCDP account at a finer unit takes `rho k^2`. An account it cannot recompute, a unit it cannot convert, a
+  stated loss below its recomputation and a delta split with nothing left are refused (`FLX-4006` to `FLX-4009`).
+  `tests/vectors/privacy-ledger-vectors.json` pins the figures, and `tests/vectors/privacy-ledger-oracle.json` holds
+  dp-accounting 0.7.0's, run apart by `scripts/ledger_oracle.py`. No plan, run or golden moves.
 
 ## 0.14.0 - 2026-11-29
 
