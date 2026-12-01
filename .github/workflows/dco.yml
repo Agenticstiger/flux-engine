@@ -30,8 +30,8 @@ name: DCO
 # carries an outside contributor's commits into one should keep their
 # Signed-off-by lines.
 #
-# Borrowed rather than built: KineticCafe/actions-dco v3.2.1 (Apache-2.0),
-# pinned by commit SHA. The alternatives looked at, and why not:
+# Borrowed rather than built: KineticCafe/actions-dco (Apache-2.0), pinned by
+# commit SHA. The alternatives looked at, and why not:
 #   cncf/dco2                     a GitHub App, so an org admin has to install it
 #   christophebedard/dco-check    its composite action calls actions/setup-python
 #                                 by a floating tag, which a SHA pin on the
@@ -39,7 +39,11 @@ name: DCO
 #   tim-actions/dco               unmaintained since 2021
 #   dcoapp/app                    last release 2022
 #
-# Dependabot is the one bot exempted. Its commits carry no sign-off.
+# Dependabot is the one bot exempted. Its commits carry no sign-off. Since
+# actions-dco v4 that takes `policy = "none"` plus `allow`: v4 removed the
+# `allowlist` policy and reads the table as `[bots]`. It ignores the old `[bot]`
+# table with a warning and falls back to its default, which exempts every
+# well-known bot, not only Dependabot.
 #
 # Making this check required is a repository-settings step (branch ruleset), not
 # something a workflow file can do.
@@ -63,6 +67,6 @@ jobs:
       - uses: KineticCafe/actions-dco@e9627100b7f566546e67cde54bfa7d3790ab649b # v4.0.0
         with:
           config: |
-            [bot]
-            policy = "allowlist"
+            [bots]
+            policy = "none"
             allow = ["dependabot[bot]"]
