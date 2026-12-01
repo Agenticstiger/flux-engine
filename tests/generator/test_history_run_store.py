@@ -57,6 +57,7 @@ def _fresh_store() -> Any:
     clear_memos()
 
 
+@pytest.mark.usefixtures("memo_check_off")
 def test_more_histories_than_the_old_bound_are_each_built_once_however_the_reads_interleave() -> (
     None
 ):
@@ -118,6 +119,7 @@ def test_a_process_past_the_bound_clears_the_store_and_builds_again() -> None:
     assert history.chain_builds() - before == len(emits) + 1
 
 
+@pytest.mark.usefixtures("memo_check_off")
 def test_a_run_of_as_many_histories_as_the_bound_builds_each_once() -> None:
     root = root_for()
     emits = [f"member_{number}_version" for number in range(history._PLANS_BOUND)]

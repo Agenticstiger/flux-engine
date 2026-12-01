@@ -43,6 +43,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   worker's refusal now carries its catalog entry, so the run raises it again even when the module that registers
   its code was never imported in the run's own process. A one-job run of that fixture started in 466 ms instead of
   503 ms; no benchmark world is slower by more than its own spread, at 1 or 16 jobs.
+- A run forgets the counted layouts, the association pairings and the entities per parent it worked out when it
+  ends, as it already forgot its history layouts, so a long-lived process holds none of them between runs. The run
+  hands its pairings over in its result (`PipelineResult.pairings`), as it hands over its history layouts, so the
+  plan's association report and notes read them without working them out again. Each was kept under a key that holds
+  everything its build reads, so no row, byte or digest changes.
 
 ### Fixed
 
@@ -92,14 +97,24 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
 ### Added
 
+- `fluxsim clone start`, `step`, `status` and `replay` run a bundle's continuation forward on a clock, past the end
+  of its recorded history, one tick at a time. Each tick is a leaf, the clone's head is an RFC 9162 tree head over
+  the tick leaves, and a clone directory is the record: stepping it on again regenerates its committed ticks first
+  and refuses the first leaf that differs, and `replay --assert-head` recomputes a head from the bundle and the run
+  alone. The pace and where a run paused are in no digest. No row depends on the tick size, but the head does.
+  `plan` prints one clone reach line, the least over the histories, plus each continued history's key room and its
+  change rates before and after the end of its history, and accepts the continuation block it used to refuse. A
+  step cap (`FLX-3406`) and range checks on the cursor bound a continuation. A clone's record that its
+  recomputation does not reproduce is `FLX-3407`, and a clone directory that cannot be used is `FLX-3408`.
+  A bad argument of a clone command exits 2.
 - The kernel of a history's continuation past its `until` (ADR 0043, KERNEL-SPEC-2 section 8.8), in a new
-  `flux_engine.clone` package that no command reads yet. Each entity's open version takes a remaining life given its
+  `flux_engine.clone` package. Each entity's open version takes a remaining life given its
   age, and later versions take a length, a reason and a next level, with an optional end hazard per year, every draw
   on a new `continue` path addressed by entity and version, so the steps are the same however the time after the
   horizon is cut, and resume from a saved cursor with the steps of one uninterrupted run. Change events take an uncut
   lag and never go before the entity's previous record or on or before the horizon. The rules are
   read from `continuation` under the engine's extension namespace and left out of genesis, so no plan, run or golden
-  moves; `plan` still refuses the key until the clock reads it. A continued emit's keys, its reach and the features a
+  moves. A continued emit's keys, its reach and the features a
   clone refuses in this version are checked by name. `tests/vectors/kernel2-continuation-vectors.json` pins the path.
 - An artefact store. A bundle may keep a blob too big for its YAML under `<bundle>/store/`, laid out as an OCI
   image layout (`oci-layout`, `index.json` and `blobs/sha256/<digest>`) and cited by a descriptor of a media type, a
@@ -130,6 +145,13 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   version and every schema's `$id` under `result_format`. `flux_engine.engine.envelope(result)` returns, for any
   result the facade hands back, the document `fluxsim <stage> --json` prints for it, which the command now prints
   through it. A dict key in the artifacts that is not a string is printed as its string, sorted with the others.
+- `FLUX_CHECK_MEMOS`: any non-empty value makes every value the generator kept for reuse (counted layouts, entities
+  per parent, history layouts, parent lifetimes, pairings, period and event layouts, projection sources, whole
+  projected emits, version views and weighted pick thresholds) be built again on each hit and compared with the kept
+  one. A difference stops the run with `MemoKeyMismatch`, naming the memo and the first field that differs: a memo key
+  that leaves out an input its build reads. The pipeline reads the variable once, when it is imported, and hands it to
+  its workers; it is off by default, and no plan, digest or receipt records it; the rows and every digest are the same
+  with it on. A new CI job runs the generation suites and the golden fixtures with it on (`make test-memo-check`).
 - The arithmetic of a privacy ledger (ADR 0041), in `flux_engine.governance.ledger`, which no command reads yet. It
   reads a release's account as dp-accounting's events (zCDP, Gaussian, discrete Gaussian, Laplace, a Poisson-sampled
   Gaussian, and their compositions), turns each into a Renyi curve at the library's 156 default orders, composes the

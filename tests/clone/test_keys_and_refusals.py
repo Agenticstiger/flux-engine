@@ -383,3 +383,15 @@ def test_the_first_refusal_in_the_order_of_the_note_is_the_one_raised() -> None:
         exact_columns=["plan"],
     )
     assert "parent.lifetime" in str(error)
+
+
+def test_the_step_cap_refusal_is_flx_3406_naming_the_emit_the_entity_and_the_instant() -> None:
+    from flux_engine.clone import refuse_rate, refuse_steps
+    from flux_engine.core.errors import ensure_core_codes_loaded, is_registered
+
+    ensure_core_codes_loaded()
+    assert is_registered("FLX-3406")
+    error = refuse_steps(EXPOSE, 7, 12345, 4096)
+    assert error.code.code == "FLX-3406"
+    assert EXPOSE in str(error) and "entity 7" in str(error) and "12345" in str(error)
+    assert refuse_rate(EXPOSE, "length", "x").code.code == "FLX-3406"

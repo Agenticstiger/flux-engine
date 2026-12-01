@@ -17,7 +17,13 @@ from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any, Dict, Optional, Tuple
 
-from flux_engine.clone import Continuation, ContinuedHistory, EntityAtHorizon, continuation_for
+from flux_engine.clone import (
+    Continuation,
+    ContinuationBlock,
+    ContinuedHistory,
+    EntityAtHorizon,
+    continuation_for,
+)
 from flux_engine.core import kernel2
 from flux_engine.core.seedtree import SeedTreeRoot, derive_root
 from flux_engine.generator import history
@@ -72,9 +78,24 @@ class World:
     plan: HistoryPlan
     specs: Tuple[TrackedSpec, ...]
 
-    def continuation(self, rule: Optional[ContinuedHistory] = None) -> Continuation:
+    def continuation(
+        self, rule: Optional[ContinuedHistory] = None, block: Optional[ContinuationBlock] = None
+    ) -> Continuation:
+        """The continuation under *rule*, bound to *block*'s digest, or to a block holding just *rule*."""
+        held = (
+            block
+            if block is not None
+            else ContinuationBlock(histories=() if rule is None else (rule,))
+        )
         return continuation_for(
-            self.root, SIM, EXPOSE, self.entry, kind=self.kind, specs=self.specs, rule=rule
+            self.root,
+            SIM,
+            EXPOSE,
+            self.entry,
+            kind=self.kind,
+            specs=self.specs,
+            rule=rule,
+            block=held.digest(),
         )
 
 

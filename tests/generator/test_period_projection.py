@@ -549,6 +549,7 @@ def test_a_slice_is_the_slice_of_the_whole_across_period_boundaries(
     assert tuple(joined) == whole
 
 
+@pytest.mark.usefixtures("memo_check_off")
 def test_a_process_works_out_its_layout_once(monkeypatch: pytest.MonkeyPatch) -> None:
     plan = periods_plan(held(CLOSE_WITH))
     made: List[int] = []

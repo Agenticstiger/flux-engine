@@ -244,6 +244,8 @@ from flux_stats.exact_yaml import (
 if TYPE_CHECKING:
     from jsonschema import Draft202012Validator
 
+    from flux_engine.clone.block import ContinuationBlock
+
 __all__ = [
     "ADDITIVE_SEAM_FIELDS",
     "BUNDLE_PACK_PRODUCTS",
@@ -280,6 +282,7 @@ __all__ = [
     "flux_schema_validator",
     "bundle_load_scope",
     "load_bundle",
+    "declared_continuation",
     "declared_overlay",
     "parameter_entries",
     "unused_statistics",
@@ -439,6 +442,12 @@ _UNUSED_KEY = UNUSED_KEY
 #: belongs to the run, not to one expose.
 _PRIVACY_KEY = "privacy"
 
+#: The top-level key that continues the Simulation's histories past their horizon
+#: (:mod:`flux_engine.clone.block`, ADR 0043). It lies outside ``H``: genesis is the run of the bundle
+#: without it, and ``plan`` reads it only to refuse it when malformed and to print the clone's reach
+#: and change rates. Spelt out here and not imported, so this module never loads the clone package.
+_CONTINUATION_KEY = "continuation"
+
 #: Every key the namespace itself may carry. Closed for the reason the
 #: per-expose block is: a key nothing reads is a declaration that goes
 #: missing without anyone noticing.
@@ -471,6 +480,7 @@ _NAMESPACE_KEYS: FrozenSet[str] = frozenset(
         FORECASTS_KEY,
         CONDITIONS_KEY,
         _PRIVACY_KEY,
+        _CONTINUATION_KEY,
     }
 )
 
@@ -2120,6 +2130,29 @@ def unused_statistics(
     )
 
 
+def declared_continuation(
+    simulation: Mapping[str, Any], *, where: str = ""
+) -> Optional["ContinuationBlock"]:
+    """The ``continuation`` block *simulation* declares, read, or ``None`` when it declares none (ADR 0043).
+
+    Reads ``extensions["com.agentics.flux/1"].continuation`` against the Simulation's history
+    entries (:func:`flux_engine.clone.block.read_continuation_block`): a key the block, an entry, an
+    ``end`` or a hazard does not carry, and any other malformed value, is ``FLX-3403``. A YAML null
+    declares none. The clone package is imported here, only for a Simulation that declares a block,
+    so a bundle without one never loads it.
+    """
+    raw = _namespace_value(simulation, _CONTINUATION_KEY)
+    if raw is None:
+        return None
+    from flux_engine.clone.block import read_continuation_block
+
+    return read_continuation_block(
+        raw,
+        histories=declared_history(simulation, where=where),
+        where=f"{where + ': ' if where else ''}extensions[{EXTENSION_NAMESPACE!r}].{_CONTINUATION_KEY}",
+    )
+
+
 def _require_namespace(simulation: Mapping[str, Any], simulation_id: str) -> None:
     """Refuse a namespace key this engine does not read, a malformed pin, flag, scorecard or register."""
     extensions = simulation.get("extensions")
@@ -2162,6 +2195,7 @@ def _require_namespace(simulation: Mapping[str, Any], simulation_id: str) -> Non
     declared_responses(simulation, where=simulation_id)
     declared_conditions(simulation, where=simulation_id)
     privacy_floors(simulation, where=simulation_id)
+    declared_continuation(simulation, where=simulation_id)
 
 
 def _require_extension_emits_resolve(simulation: Mapping[str, Any], simulation_id: str) -> None:

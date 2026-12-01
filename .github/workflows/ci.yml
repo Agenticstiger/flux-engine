@@ -925,6 +925,53 @@ jobs:
       - name: Types and the real-client tests (make lineage-extra)
         run: make lineage-extra
 
+  # ------------------------------------------------------------- memo-check
+  # The generation suites and the golden fixtures with FLUX_CHECK_MEMOS=1: every
+  # value a memo hands back is built again and compared with the one it kept, so
+  # a memo key that leaves out an input its build reads fails here, naming the
+  # memo. The check changes no byte, so the golden digests hold as they are. The
+  # sibling FLUX checkout is there for the same skipif gates as in the test job.
+  # The check is the `make test-memo-check` target, which `make ci-local` runs
+  # too.
+  memo-check:
+    name: Memo keys (FLUX_CHECK_MEMOS)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: flux-engine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: flux-engine
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Agenticstiger/FLUX
+          path: FLUX
+          token: ${{ secrets.FLUX_SPEC_REPO_TOKEN || github.token }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            flux-engine/pyproject.toml
+            flux-engine/packages/flux-stats/pyproject.toml
+
+      - name: Install flux_engine and flux-stats (dev extras)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e packages/flux-stats -e ".[dev]"
+
+      - name: Install flux_spec from the sibling FLUX checkout
+        run: pip install --no-deps ../FLUX
+
+      - name: The generation suites with every memo hit built again (make test-memo-check)
+        run: make test-memo-check
+
   # ----------------------------------------------------------- publish-extra
   # Every other job installs the dev extras only, so pyiceberg, deltalake and
   # obstore are absent and the Iceberg, Delta and object-store sink tests skip
@@ -1080,6 +1127,7 @@ jobs:
       - stats-alone
       - proof-guard
       - lineage-extra
+      - memo-check
       - publish-extra
       - kafka-extra
       - offline-journey

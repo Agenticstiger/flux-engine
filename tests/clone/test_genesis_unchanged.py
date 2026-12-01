@@ -52,8 +52,9 @@ def test_a_bundle_without_the_block_plans_to_the_digest_without_it(tmp_path: Pat
     with_block["extensions"][NAMESPACE][CONTINUATION_KEY] = BLOCK
     _write(declared, with_block)
     refused = plan_outcome(declared, tmp_path / "state-declared")
-    assert not refused.success and refused.error_code == "FLX-3105"
-    assert CONTINUATION_KEY in refused.stderr
+    # The block is accepted now; this history has a snapshot, which a continued one cannot have.
+    assert not refused.success and refused.error_code == "FLX-3403"
+    assert "snapshots" in refused.stderr
 
     stripped = without_continuation(with_block)
     assert CONTINUATION_KEY not in stripped["extensions"][NAMESPACE]

@@ -1,0 +1,299 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""``fluxsim clone start | step | status | replay`` end to end, through the CLI's own ``main``.
+
+Every test starts from a recorded run of the small continuable fleet
+(``tests/clone/_recorded.py``), planned and applied once for the module.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Dict, List, Tuple
+
+import pytest
+
+from flux_engine.cli import main
+from flux_engine.clone.plan_lines import _instant
+from tests.clone._recorded import Recorded, build
+from tests.stages._fleet import plan_outcome
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(scope="module")
+def recorded(tmp_path_factory: pytest.TempPathFactory) -> Recorded:
+    return build(tmp_path_factory.mktemp("recorded"))
+
+
+def _start_argv(held: Recorded, where: Path, *more: str) -> List[str]:
+    return [
+        "clone",
+        "start",
+        str(held.bundle),
+        "--run-id",
+        held.run_id,
+        "--state-dir",
+        str(held.state),
+        "--clone-dir",
+        str(where),
+        "-j",
+        *more,
+    ]
+
+
+def _artifacts(capsys: pytest.CaptureFixture[str]) -> Dict[str, Any]:
+    document = json.loads(capsys.readouterr().out)
+    assert document["ok"] is True
+    artifacts: Dict[str, Any] = document["artifacts"]
+    return artifacts
+
+
+def _started(
+    held: Recorded, where: Path, capsys: pytest.CaptureFixture[str], ticks: int
+) -> Tuple[Dict[str, Any], Path]:
+    assert main(_start_argv(held, where, "--ticks", str(ticks))) == 0
+    return _artifacts(capsys), where
+
+
+def test_start_step_and_status_agree_on_the_tick_and_the_head(
+    recorded: Recorded, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    begun, clone = _started(recorded, tmp_path / "clone", capsys, 2)
+    assert begun["tick"] == 2 and begun["stopped"] == "ticks"
+
+    assert (
+        main(
+            ["clone", "step", str(clone), "--state-dir", str(recorded.state), "--ticks", "3", "-j"]
+        )
+        == 0
+    )
+    stepped = _artifacts(capsys)
+    assert stepped["tick"] == 5 and stepped["head"] != begun["head"]
+
+    assert main(["clone", "status", str(clone), "-j"]) == 0
+    held = _artifacts(capsys)
+    assert held["tick"] == 5 and held["head"] == stepped["head"]
+    assert held["cloneId"] == stepped["cloneId"]
+
+
+def test_replay_passes_with_the_true_head_and_refuses_a_wrong_one(
+    recorded: Recorded, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    begun, _ = _started(recorded, tmp_path / "clone", capsys, 4)
+    head = begun["head"]
+    replay = [
+        "clone",
+        "replay",
+        str(recorded.bundle),
+        "--run-id",
+        recorded.run_id,
+        "--state-dir",
+        str(recorded.state),
+        "--through",
+        "4",
+    ]
+    assert main([*replay, "--assert-head", head, "-j"]) == 0
+    assert _artifacts(capsys)["head"] == head
+
+    wrong = head[:-1] + ("0" if head[-1] != "0" else "1")
+    assert main([*replay, "--assert-head", wrong]) == 1
+    refusal = capsys.readouterr().err
+    assert "FLX-3407" in refusal and wrong in refusal and head in refusal
+    assert "fluxsim explain FLX-3407" in refusal
+
+
+def test_a_bundle_with_no_continuation_block_is_refused_with_the_explain_pointer(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    plain = build(tmp_path, name="plain", block=None)
+    assert main(_start_argv(plain, tmp_path / "clone", "--ticks", "1")) == 1
+    document = json.loads(capsys.readouterr().out)
+    assert document["ok"] is False and document["error"]["code"] == "FLX-3403"
+    assert "continuation" in document["error"]["message"]
+    assert not (tmp_path / "clone").exists()
+
+    human = [a for a in _start_argv(plain, tmp_path / "clone", "--ticks", "1") if a != "-j"]
+    assert main(human) == 1
+    assert "fluxsim explain FLX-3403" in capsys.readouterr().err
+
+
+def test_ticks_and_to_cannot_be_given_together(
+    recorded: Recorded, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for argv in (
+        _start_argv(recorded, tmp_path / "a", "--ticks", "1", "--to", "2026-01-05"),
+        ["clone", "step", str(tmp_path / "a"), "--ticks", "1", "--to", "2026-01-05"],
+    ):
+        with pytest.raises(SystemExit) as exited:
+            main(argv)
+        assert exited.value.code == 2
+        assert "not allowed with argument" in capsys.readouterr().err
+
+
+def test_a_clone_directory_that_cannot_be_used_names_its_code_and_where_to_read_more(
+    recorded: Recorded, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    taken = tmp_path / "taken"
+    taken.mkdir()
+    (taken / "x").write_bytes(b"1")
+    assert main(_start_argv(recorded, taken, "--ticks", "1")) == 1
+    document = json.loads(capsys.readouterr().out)
+    assert document["error"]["code"] == "FLX-3408" and "not empty" in document["error"]["message"]
+
+    human = [a for a in _start_argv(recorded, taken, "--ticks", "1") if a != "-j"]
+    assert main(human) == 1
+    assert "fluxsim explain FLX-3408" in capsys.readouterr().err
+    assert main(["clone", "status", str(tmp_path / "missing"), "-j"]) == 1
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "FLX-3408"
+
+
+def test_a_bad_argument_is_a_usage_error_with_exit_code_2(
+    recorded: Recorded, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(_start_argv(recorded, tmp_path / "pace", "--pace", "sideways", "--ticks", "1")) == 2
+    refusal = capsys.readouterr()
+    assert "pace" in refusal.err and "explain" not in refusal.err
+    assert not (tmp_path / "pace").exists()
+    replay = [
+        "clone",
+        "replay",
+        str(recorded.bundle),
+        "--run-id",
+        recorded.run_id,
+        "--state-dir",
+        str(recorded.state),
+        "--through",
+        "-1",
+        "--assert-head",
+        "sha256:" + "0" * 64,
+    ]
+    assert main(replay) == 2
+    assert "--through" in capsys.readouterr().err
+
+
+def test_the_help_lists_the_four_subcommands(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exited:
+        main(["clone", "--help"])
+    assert exited.value.code == 0
+    words = capsys.readouterr().out.split()
+    assert all(name in words for name in ("start", "step", "status", "replay"))
+
+
+def test_plan_and_the_driver_report_one_reach(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    held = build(tmp_path, name="reach", last_day="2026-01-10")
+    planned = plan_outcome(held.bundle, tmp_path / "state-plan")
+    assert planned.success, planned.stderr
+    line = planned.stdout.splitlines()[-1]
+
+    assert main(_start_argv(held, tmp_path / "clone")) == 0
+    assert _artifacts(capsys)["stopped"] == "reach"
+    assert main(["clone", "status", str(tmp_path / "clone"), "-j"]) == 0
+    reach = _artifacts(capsys)["reach"]
+    assert reach is not None
+    assert (
+        f"reach {_instant(int(reach['until']))} (range end of {reach['emit']}.{reach['column']})"
+        in line
+    )
+
+
+def test_every_example_digest_is_a_whole_digest() -> None:
+    import re
+
+    from flux_engine.cli.commands.clone import EXAMPLES
+
+    found = [
+        token
+        for examples in EXAMPLES.values()
+        for example in examples
+        for token in re.findall(r"sha256:[0-9a-f]+", example.command)
+    ]
+    assert found and all(len(token) == len("sha256:") + 64 for token in found)
+
+
+def test_a_bad_head_names_its_own_flag(
+    recorded: Recorded, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = [
+        "clone",
+        "replay",
+        str(recorded.bundle),
+        "--run-id",
+        recorded.run_id,
+        "--through",
+        "1",
+        "--assert-head",
+        "sha256:abc",
+    ]
+    with pytest.raises(SystemExit) as exited:
+        main(argv)
+    assert exited.value.code == 2
+    message = capsys.readouterr().err
+    assert "--assert-head must be" in message and "--assert-digest" not in message
+
+
+def test_the_tick_size_claim_is_that_no_row_depends_on_it_but_the_head_does(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit):
+        main(["clone", "--help"])
+    text = " ".join(capsys.readouterr().out.split())
+    assert "No row depends on the tick size, but the head does" in text
+    assert "the tick size or where a run paused is in a digest" not in text
+
+
+def test_status_escapes_every_name_it_prints(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from flux_engine.clone import run
+
+    held = run.CloneStatus(
+        clone_id="sha256:" + "0" * 64,
+        tick=1,
+        head="sha256:" + "1" * 64,
+        g_ms=0,
+        tick_ms=1,
+        reach={"until": "5\x1b[2J", "emit": "e\nFAKE", "column": "c\x07"},
+        rows={"s\x1b[31m": 2},
+        streams=("s\x1b[31m",),
+    )
+    monkeypatch.setattr(run, "clone_status", lambda _path: held)
+    assert main(["clone", "status", "ignored"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "\x07" not in out and "\nFAKE" not in out
+    assert "'e\\nFAKE'" in out
+
+
+def test_an_os_error_inside_the_clone_directory_is_flx_3408(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from flux_engine.clone import run
+
+    clone = tmp_path / "clone"
+
+    def inside(_path: object) -> None:
+        raise PermissionError(13, "Permission denied", str(clone / "leaves.ndjson"))
+
+    monkeypatch.setattr(run, "clone_status", inside)
+    assert main(["clone", "status", str(clone), "-j"]) == 1
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert error["code"] == "FLX-3408" and "leaves.ndjson" in error["message"]
+
+
+def test_an_os_error_elsewhere_reaches_the_generic_handler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from flux_engine.clone import run
+
+    def elsewhere(_path: object) -> None:
+        raise PermissionError(13, "Permission denied", str(tmp_path / "other" / "file"))
+
+    monkeypatch.setattr(run, "clone_status", elsewhere)
+    assert main(["clone", "status", str(tmp_path / "clone"), "-j"]) == 1
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert error.get("code") != "FLX-3408" and "PermissionError" in json.dumps(error)

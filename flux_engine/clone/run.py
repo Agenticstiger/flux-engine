@@ -1,0 +1,1100 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""The driver of a living clone: start, step, status and replay (ADR 0043 sections 1 and 3).
+
+**Genesis is a recorded run.** :func:`start_clone` reads the recorded plan of a run, checks that
+the bundle's ``inputDigest`` is the plan's and that ``run-digest.json`` binds that plan, and
+generates the run again into a scratch directory (``apply`` of the recorded plan, as ``replay``
+does), refusing unless its ``runDigest`` is the recorded one. The continuations start from the
+histories exactly as that execution laid them out. Leaf 0 holds the run digest.
+
+**What a tick holds.** The streams are the events emits of the histories the bundle's
+``continuation`` block continues, in exposeId order. Tick ``k`` holds, for each stream, every
+event whose record time falls in ``(G + (k - 1) t, G + k t]``, in record order, each framed as the
+emit's writer frames a genesis row (:func:`flux_engine.seam.emit.frame_block`). An entity's events
+are stepped with :func:`~flux_engine.clone.events.advance_events` up to the end of the tick. A
+lag can put an event's record after that end, so the one event an entity holds past it waits for
+the tick its record falls in: no tick size moves a row, and the concatenated stream of any two
+tick sizes is one file.
+
+**A row is a genesis row.** The history's columns an event carries are the entity's open version
+at ``G``, with the tracked columns at the event's levels ("the other columns carry", KERNEL-SPEC-2
+section 8.8); every other column is drawn on the generator's cell path at row ``N + p`` with the
+emit's rules run over it. A column that reads the history's validity window or its surrogate key
+has no value before the version closes, so an events emit that carries one is refused, and so is a
+``when`` (it reads row values).
+
+**Pace, signals and stop conditions** are outside every digest. ``max`` never waits, ``realtime``
+and ``xN`` map world time to wall time from an anchor reset at each call, ``live`` catches up and
+then follows the wall clock. ``SIGINT`` and ``SIGTERM`` ask the run to stop: the tick in hand is
+committed, then the run ends and says the tick it paused at.
+
+Resume has no checkpoint yet: :func:`step_clone` regenerates ticks ``1..C`` from genesis and
+refuses at the first tick whose leaf is not the recorded one.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import re
+import shutil
+import signal
+import tempfile
+import threading
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from fractions import Fraction
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple, Union
+
+from flux_engine.clone import leaf as leaf_mod
+from flux_engine.clone.continuation import (
+    MAX_STEPS_PER_TICK,
+    Continuation,
+    EntityAtHorizon,
+    EntityCursor,
+    check_step_rate,
+    horizon_states,
+    start_cursor,
+)
+from flux_engine.clone.directory import CloneDirectory, CloneDirectoryError, new_manifest
+from flux_engine.clone.events import (
+    ContinuedEvent,
+    EventCursor,
+    EventStream,
+    advance_events,
+    event_stream,
+    record_order,
+    start_events,
+)
+from flux_engine.clone.keys import Reach, check_reach, continued_key
+from flux_engine.clone.leaf import StreamTick
+from flux_engine.clone.plan_lines import CheckedStream, check_continuation
+from flux_engine.clone.refusals import refuse, refuse_steps
+from flux_engine.clone.ticks import tick_bounds, tick_through
+from flux_engine.core.canonical import nfc, sha256_hex
+from flux_engine.core.clonecodes import FLX_3407
+from flux_engine.core.digest import digest_of_document
+from flux_engine.core.errors import FluxError
+from flux_engine.generator.events import convert_unit
+from flux_engine.generator.projections import chain_of
+from flux_engine.generator.rows import (
+    GeneratorPlan,
+    cells_before_rules,
+    generate_row_slice,
+    held_levels,
+    with_rules,
+    written_rows,
+)
+from flux_engine.generator.versionview import DAY_MS, unit_value
+from flux_engine.safeio import read_bytes_nofollow, write_bytes_atomic
+from flux_engine.seam.contract import LogicalKind
+from flux_engine.seam.emit import frame_block
+from flux_engine.stages.layout import RUN_FILE_REMEDY, RunLayout, read_json_object
+
+__all__ = [
+    "CloneError",
+    "CloneReport",
+    "CloneStatus",
+    "CloneUsageError",
+    "WallClock",
+    "parse_instant",
+    "parse_pace",
+    "replay_clone",
+    "start_clone",
+    "clone_status",
+    "step_clone",
+]
+
+
+class CloneError(ValueError):
+    """A refusal of the clone driver that has no catalogued code (a run that is too late, say).
+
+    A record that does not hold is ``FLX-3407`` and a directory that cannot be used ``FLX-3408``.
+    """
+
+
+class CloneUsageError(CloneError):
+    """A bad argument of a clone command: a pace, a stop condition or a tick that is not usable."""
+
+
+@dataclass(frozen=True)
+class WallClock:
+    """The wall clock a paced run reads: monotonic seconds, a sleep, and the time of day in ms."""
+
+    monotonic: Callable[[], float] = time.monotonic
+    sleep: Callable[[float], None] = time.sleep
+    now_ms: Callable[[], int] = lambda: time.time_ns() // 1_000_000  # noqa: E731
+
+
+@dataclass(frozen=True)
+class CloneReport:
+    """What a start or a step did: the clone, the tick it paused at, its head and why it stopped."""
+
+    clone_id: str
+    tick: int
+    head: str
+    stopped: str
+    stepped: int
+    rows: Mapping[str, int]
+    g_ms: int
+    tick_ms: int
+
+    def as_document(self) -> Dict[str, Any]:
+        return {
+            "cloneId": self.clone_id,
+            "tick": self.tick,
+            "head": self.head,
+            "stopped": self.stopped,
+            "stepped": self.stepped,
+            "rows": dict(self.rows),
+            "g": str(self.g_ms),
+            "tickMs": str(self.tick_ms),
+        }
+
+
+@dataclass(frozen=True)
+class CloneStatus:
+    """A clone directory as it stands: what ``status`` prints."""
+
+    clone_id: str
+    tick: int
+    head: str
+    g_ms: int
+    tick_ms: int
+    reach: Optional[Mapping[str, Any]]
+    rows: Mapping[str, int]
+    streams: Tuple[str, ...]
+
+    def as_document(self) -> Dict[str, Any]:
+        return {
+            "cloneId": self.clone_id,
+            "tick": self.tick,
+            "head": self.head,
+            "g": str(self.g_ms),
+            "tickMs": str(self.tick_ms),
+            "reach": None if self.reach is None else dict(self.reach),
+            "rows": dict(self.rows),
+            "streams": list(self.streams),
+        }
+
+
+# -- pace ---------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Pace:
+    kind: str  # max | scaled | live
+    factor: Fraction = Fraction(1)
+
+
+#: A pace factor as written: digits, and at most one decimal point or one slash; no sign, no exponent.
+_PACE_NUMBER = re.compile(r"[0-9]{1,15}(?:[./][0-9]{1,15})?\Z")
+
+
+def parse_pace(text: str) -> _Pace:
+    """``max``, ``realtime``, ``xN`` (N world seconds per wall second) or ``live``.
+
+    ``N`` is a plain number of at most 32 characters (``3600``, ``0.5``, ``1/4``): an exponent is
+    refused, since ``Fraction`` would build ``10**e`` for ``x1e999999999`` and hold the command.
+    """
+    if text == "max":
+        return _Pace("max")
+    if text == "realtime":
+        return _Pace("scaled", Fraction(1))
+    if text == "live":
+        return _Pace("live")
+    if text.startswith("x") and len(text) <= 33 and _PACE_NUMBER.match(text[1:]):
+        try:
+            factor = Fraction(text[1:])
+        except ZeroDivisionError:
+            factor = Fraction(0)
+        if factor > 0:
+            return _Pace("scaled", factor)
+    raise CloneUsageError(
+        f"pace is max, realtime, xN (N a plain number above zero, such as x3600 or x0.5) or live: "
+        f"{text[:40]!r}"
+    )
+
+
+def parse_instant(text: str) -> int:
+    """An ISO 8601 date or UTC instant as milliseconds since the epoch, for ``--to``."""
+    try:
+        if len(text) == 10:
+            moment = datetime.fromisoformat(text).replace(tzinfo=timezone.utc)
+        else:
+            moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            if moment.tzinfo is None:
+                moment = moment.replace(tzinfo=timezone.utc)
+    except ValueError:
+        raise CloneUsageError(f"--to is an ISO 8601 date or UTC instant: {text!r}") from None
+    return (
+        int(moment.timestamp() * 1000)
+        if moment.microsecond == 0
+        else round(moment.timestamp() * 1000)
+    )
+
+
+# -- the world a clone steps ---------------------------------------------------------------------
+
+
+def _ms_of(record: int, kind: LogicalKind) -> int:
+    return record * DAY_MS if kind is LogicalKind.DATE else record
+
+
+def _tick_text(tick_ms: int) -> str:
+    """A tick length as the ISO 8601 duration ``--tick`` takes: ``P1D``, ``PT6H``, ``P1DT12H``."""
+    days, rest = divmod(tick_ms, DAY_MS)
+    hours, rest = divmod(rest, 3_600_000)
+    minutes, rest = divmod(rest, 60_000)
+    clock = "".join(
+        f"{count}{unit}"
+        for count, unit in ((hours, "H"), (minutes, "M"), (rest // 1000, "S"))
+        if count
+    )
+    return "P" + (f"{days}D" if days else "") + (f"T{clock}" if clock else "")
+
+
+def _leaf_digest(leaf: bytes) -> str:
+    return "sha256:" + sha256_hex(leaf)
+
+
+def steps_between(before: EntityCursor, after: EntityCursor) -> int:
+    """The steps an entity took from the cursor *before* to the cursor *after*.
+
+    A change takes the version on one, and the end step, which leaves the version where it is,
+    sets ``ended``: so the steps are the versions gone by and one more for an end.
+    """
+    return (after.version - before.version) + (1 if after.ended and not before.ended else 0)
+
+
+def check_change_reach(
+    reach: Optional[Reach], instant: int, *, chain_kind: LogicalKind, emit: str
+) -> None:
+    """Refuse (``FLX-3403``) a change at *instant*, in the chain's unit, that is past the reach."""
+    check_reach(reach, instant, kind=chain_kind, emit=emit, what="a change")
+
+
+def check_record_reach(
+    reach: Optional[Reach], record: int, *, date_kind: LogicalKind, emit: str
+) -> None:
+    """Refuse (``FLX-3403``) a record at *record*, in the date column's unit, past the reach."""
+    check_reach(reach, record, kind=date_kind, emit=emit, what="a record")
+
+
+def _lookahead_end(cont: Continuation, date_kind: LogicalKind, end_ms: int) -> int:
+    """The latest step start, in the chain's unit, one :func:`advance_events` call reads for a tick ending at *end_ms*."""
+    if cont.kind is LogicalKind.DATE:
+        return end_ms // DAY_MS + (1 if cont.day_before else 0)
+    if date_kind is LogicalKind.DATE:
+        return (end_ms // DAY_MS + 1) * DAY_MS - 1
+    return end_ms
+
+
+def lookahead_units(cont: Continuation, date_kind: LogicalKind, tick_ms: int, g_ms: int) -> int:
+    """The span, in the chain's unit, one :func:`advance_events` call reaches past the tick before it.
+
+    This is what the step-rate pre-check (:func:`~flux_engine.clone.continuation.check_step_rate`)
+    reads, and not the tick. A call of tick ``k`` takes the steps that start after the last
+    lookahead end and by the one of ``G + k * tick``, so the first call covers the time from ``G``
+    to the lookahead end of ``G + tick`` and a later call the difference of two lookahead ends.
+    Both are worked out exactly from *g_ms* and *tick_ms*; the later ones are widest where the
+    tick's end falls just short of a day boundary, and they are ``ceil(tick / day)`` days at most:
+
+    * a DATE chain counts days (the first call, one more under ``dayBefore``);
+    * a TIMESTAMP chain under a DATE column counts the whole days the lookahead reaches the end
+      of, so a tick from an unaligned ``G`` can cover up to one day more than the tick;
+    * a TIMESTAMP chain under a TIMESTAMP column counts the tick itself.
+    """
+    through = _lookahead_end
+    if cont.kind is LogicalKind.DATE:
+        first = through(cont, date_kind, g_ms + tick_ms) - g_ms // DAY_MS
+        later = -(-tick_ms // DAY_MS)
+    elif date_kind is LogicalKind.DATE:
+        first = through(cont, date_kind, g_ms + tick_ms) - g_ms
+        later = -(-tick_ms // DAY_MS) * DAY_MS
+    else:
+        first = later = tick_ms
+    return max(1, first, later)
+
+
+def _tick_in_units(cont: Continuation, tick_ms: int) -> Tuple[int, int]:
+    """A tick in the chain's unit, and the most units a call's window can exceed it by.
+
+    A DATE chain counts whole days (a call covers one more under ``dayBefore``) and a TIMESTAMP
+    chain milliseconds (a call under a DATE column covers up to a day more than the tick).
+    """
+    if cont.kind is LogicalKind.DATE:
+        return max(1, -(-tick_ms // DAY_MS)), 1 if cont.day_before else 0
+    return tick_ms, DAY_MS
+
+
+class _Stream:
+    """One events emit of a continued history, and what it needs to write a tick of it.
+
+    The emit has passed :func:`~flux_engine.clone.plan_lines.check_continuation`, the check ``plan``
+    makes too, so what it refuses of the emit's columns and key is not repeated here.
+    """
+
+    def __init__(
+        self,
+        result: Any,
+        held: CheckedStream,
+        states: Sequence[EntityAtHorizon],
+        reach: Optional[Reach] = None,
+    ) -> None:
+        assert held.history is not None
+        cont, entry, outcome = held.history.cont, held.entry, held.outcome
+        self.expose_id = nfc(entry.emit)
+        self.entry = entry
+        self.cont = cont
+        self.outcome = outcome
+        self.root = result.root
+        plan: GeneratorPlan = outcome.plan
+        self.plan = plan
+        projection = plan.projection
+        assert projection is not None
+        self.projection = projection
+        self.history_plan: GeneratorPlan = projection.history
+        self.chain = chain_of(self.history_plan, self.root)
+        self.names = [column.column.name for column in plan.columns]
+        self.kinds = {
+            column.column.name: column.column.logical_type.kind for column in plan.columns
+        }
+        self.date_kind = self.kinds[entry.date]
+        self.position = {
+            column.column.name: index for index, column in enumerate(self.history_plan.columns)
+        }
+        self.tracked = [tracked.column for tracked in cont.entry.tracked]
+        self.stream: EventStream = event_stream(cont, entry, date_kind=self.date_kind)
+        self.genesis_rows = int(outcome.result.rows)
+        self.rule = held.rule
+        self.reach = reach
+        self.states = {state.entity: state for state in states}
+        self.cursors: Dict[int, EventCursor] = {
+            state.entity: start_events(self.stream, start_cursor(cont, state)) for state in states
+        }
+        self.pending: Dict[int, ContinuedEvent] = {}
+        self.carried: Dict[int, List[Any]] = {}
+        self.placed = 0
+
+    # -- stepping --
+
+    def _through(self, end_ms: int) -> int:
+        """The latest step start, in the chain's unit, whose record could still fall by *end_ms*.
+
+        A DATE chain with ``dayBefore`` reaches one day on, for an end whose instant is its start
+        less a day. A TIMESTAMP chain under a DATE column reaches the end of the day, since a record
+        is its day's midnight. A step taken past *end_ms* is held until its record's tick.
+        """
+        return _lookahead_end(self.cont, self.date_kind, end_ms)
+
+    def latest_end(self, until: int) -> int:
+        """The latest tick end, in milliseconds, at or before *until* whose lookahead is still by *until*.
+
+        Under a TIMESTAMP chain with a DATE column the lookahead of a tick reaches the end of the
+        day it ends in, so a reach in the middle of a day holds the ticks of the days before it.
+        """
+        if self.cont.kind is LogicalKind.TIMESTAMP and self.date_kind is LogicalKind.DATE:
+            return ((until + 1) // DAY_MS) * DAY_MS - 1
+        return until
+
+    def events_through(self, end_ms: int) -> List[ContinuedEvent]:
+        """Every event of the stream recorded by *end_ms* that is not yet written, in record order.
+
+        An entity takes at most ``MAX_STEPS_PER_TICK`` steps in one tick, counted across every call
+        of :func:`advance_events` the tick makes for it (each call counts its own steps only). The
+        lookahead takes steps past the tick, so a change and a record are checked against the reach
+        when the event is written, which is when its record falls in the tick, and never as it is
+        taken: an event held for a later tick is checked in that tick.
+        """
+        through = self._through(end_ms)
+        emit, reach = self.cont.entry.emit, self.reach
+        found: List[ContinuedEvent] = []
+        for entity in self.cursors:
+            cursor = self.cursors[entity]
+            first = cursor.steps
+            held = self.pending.pop(entity, None)
+            while True:
+                if held is None:
+                    held, cursor = advance_events(self.stream, cursor, through=through)
+                    if steps_between(first, cursor.steps) > MAX_STEPS_PER_TICK:
+                        raise refuse_steps(emit, entity, through, MAX_STEPS_PER_TICK)
+                    if held is None:
+                        break
+                if _ms_of(held.record, self.date_kind) > end_ms:
+                    self.pending[entity] = held
+                    break
+                check_change_reach(reach, held.instant, chain_kind=self.cont.kind, emit=emit)
+                check_record_reach(reach, held.record, date_kind=self.date_kind, emit=emit)
+                found.append(held)
+                held = None
+            self.cursors[entity] = cursor
+        found.sort(key=record_order)
+        return found
+
+    # -- rows --
+
+    def _carry(self, entity: int) -> List[Any]:
+        found = self.carried.get(entity)
+        if found is None:
+            versions = self.chain.versions
+            row = int(versions.offsets[entity]) + int(versions.counts[entity]) - 1
+            found = list(generate_row_slice(self.history_plan, row, row + 1, root=self.root)[0])
+            self.carried[entity] = found
+        return found
+
+    def _version_row(self, entity: int, levels: Optional[Sequence[str]]) -> Optional[List[Any]]:
+        if levels is None:
+            return None
+        row = list(self._carry(entity))
+        for place, name in enumerate(self.tracked):
+            row[self.position[name]] = levels[place]
+        return row
+
+    def rows_of(self, events: Sequence[ContinuedEvent]) -> Tuple[Tuple[Any, ...], ...]:
+        """The rows of *events*, the first at row ``N + placed``, before the stream's framing."""
+        if not events:
+            return ()
+        entry, plan, cont = self.entry, self.plan, self.cont
+        first = self.genesis_rows + self.placed
+        before_map, after_map = dict(entry.before), dict(entry.after)
+        end = cont.entry.end
+        about: List[List[Any]] = []
+        befores: List[Optional[List[Any]]] = []
+        afters: List[Optional[List[Any]]] = []
+        for event in events:
+            if event.op == "d":
+                last = self._version_row(event.entity, event.before)
+                assert last is not None
+                # A d is about the version the entity ends in, and its before image is the version
+                # it leaves: under finalVersion the end entry's value is set on the final version
+                # only (genesis reads `before` at the row before), never on the one before it.
+                final = list(last)
+                if end is not None and end.mode == "finalVersion" and end.column in self.position:
+                    final[self.position[end.column]] = end.value
+                about.append(final)
+                befores.append(last)
+                afters.append(None)
+            else:
+                made = self._version_row(event.entity, event.after)
+                assert made is not None
+                about.append(made)
+                befores.append(self._version_row(event.entity, event.before))
+                afters.append(made)
+        positions = self.position
+        free = [
+            name
+            for name in self.names
+            if name
+            not in (
+                entry.op,
+                entry.at,
+                entry.date,
+                entry.type_column,
+                *before_map,
+                *after_map,
+                *positions,
+            )
+        ]
+        own_plan = dataclasses.replace(plan, projection=None)
+        own: Sequence[Tuple[Any, ...]] = ()
+        if free or self.projection.held:
+            held = held_levels(
+                own_plan,
+                {name: [row[positions[name]] for row in about] for name in self.projection.held},
+                self.projection.fallback,
+            )
+            own = cells_before_rules(
+                own_plan, first, first + len(events), root=self.root, held=held
+            )
+        texts = dict(entry.type_values)
+        columns: List[List[Any]] = []
+        for index, name in enumerate(self.names):
+            if name == entry.op:
+                columns.append([event.op for event in events])
+            elif name in (entry.at, entry.date):
+                kind = self.kinds[name]
+                if name == entry.date:
+                    columns.append([unit_value(kind, event.record) for event in events])
+                else:
+                    columns.append(
+                        [
+                            unit_value(kind, convert_unit(event.instant, cont.kind, kind))
+                            for event in events
+                        ]
+                    )
+            elif name == entry.type_column:
+                found = []
+                for event in events:
+                    if event.word not in texts:
+                        raise refuse(
+                            self.expose_id,
+                            "type.values",
+                            f"has no text for {event.word!r}",
+                        )
+                    found.append(texts[event.word])
+                columns.append(found)
+            elif name in before_map:
+                at = positions[before_map[name]]
+                columns.append([None if row is None else row[at] for row in befores])
+            elif name in after_map:
+                at = positions[after_map[name]]
+                columns.append([None if row is None else row[at] for row in afters])
+            elif name in positions:
+                at = positions[name]
+                columns.append([row[at] for row in about])
+            else:
+                columns.append([row[index] for row in own])
+        rows = tuple(zip(*columns, strict=True))
+        return with_rules(own_plan, rows, first, root=self.root)
+
+    def tick_bytes(self, end_ms: int) -> bytes:
+        events = self.events_through(end_ms)
+        if not events:
+            return b""
+        # A row past the key's room is refused (FLX-3403) before any row is made or placed. The
+        # keys themselves are made by rows_of, on the generator's key path at row N + p; the
+        # rule's key of the tick's last row is the room check, and a test pins that it is the
+        # row's key.
+        continued_key(self.rule, self.placed + len(events) - 1)
+        first = self.genesis_rows + self.placed
+        # As genesis writes them: the plan's hidden columns, which come last, are left off.
+        rows = written_rows(self.plan, self.rows_of(events))
+        block, count = frame_block(rows, self.outcome.expose, first_row=first)
+        self.placed += count
+        return block
+
+
+class _World:
+    """Genesis of one recorded run, and the streams a clone of it steps."""
+
+    def __init__(self) -> None:
+        self.streams: List[_Stream] = []
+        self.g_ms = 0
+        self.tick_ms = 0
+        self.reach: Optional[Reach] = None
+        self.run_digest = ""
+        self.plan_digest = ""
+        self.input_digest = ""
+        self.kernel = ""
+        self.block_digest = ""
+        self.history_emit = ""
+
+    def last_tick(self) -> Optional[int]:
+        """The last tick whose whole lookahead is by the reach; ``None`` for no reach."""
+        if self.reach is None:
+            return None
+        until = min(stream.latest_end(self.reach.until) for stream in self.streams)
+        return tick_through(self.g_ms, self.tick_ms, until)
+
+    def step(self, k: int) -> Tuple[Dict[str, bytes], bytes]:
+        """Tick *k*'s stream bytes and its leaf; the tick is the next one this world has not made.
+
+        The reach is checked on each change and record as it is written, not on the end of the tick:
+        a tick that ends past the reach is refused only when a change or a record does.
+        """
+        _, end = tick_bounds(self.g_ms, self.tick_ms, k)
+        data = {stream.expose_id: stream.tick_bytes(end) for stream in self.streams}
+        parts = {name: StreamTick.of(content) for name, content in data.items()}
+        return data, leaf_mod.tick_leaf(k, parts, None)
+
+
+def _genesis(
+    bundle_dir: Union[str, Path],
+    *,
+    run_id: str,
+    state_dir: Union[str, Path, None],
+    simulation_id: Optional[str],
+    zone: Optional[str],
+    tick_ms: int,
+) -> _World:
+    """The recorded run's world: its bindings checked, its execution regenerated, its streams built."""
+    from flux_engine.stages.apply import apply as run_apply
+    from flux_engine.stages.apply import (
+        load_recorded_plan,
+        plan_kernel,
+        require_run_digest_binds_plan,
+    )
+    from flux_engine.stages.errors import FLX_2110, InputDigestMoved
+    from flux_engine.stages.verify import recompute_input_digest
+
+    state = Path(state_dir) if state_dir is not None else Path(".flux")
+    layout = RunLayout.for_state_dir(state, run_id)
+    layout.require_real_dirs()
+    plan_document = load_recorded_plan(layout)
+    kernel = plan_kernel(plan_document)
+    current = recompute_input_digest(bundle_dir, kernel=kernel)
+    if current != plan_document["inputDigest"]:
+        raise InputDigestMoved(planned=str(plan_document["inputDigest"]), current=current)
+    run_digest_document = read_json_object(
+        layout.run_digest_path, code=FLX_2110, remedy=RUN_FILE_REMEDY
+    )
+    require_run_digest_binds_plan(layout, plan_document, run_digest_document)
+    run_digest = digest_of_document(run_digest_document, subject="runDigest").value
+
+    scratch = Path(tempfile.mkdtemp(prefix="flux-clone-"))
+    try:
+        copy = RunLayout.for_state_dir(scratch, run_id).ensure()
+        write_bytes_atomic(copy.plan_path, read_bytes_nofollow(layout.plan_path))
+        applied = run_apply(
+            bundle_dir,
+            run_id=run_id,
+            simulation_id=simulation_id,
+            state_dir=scratch,
+            zone=zone,
+            auto_plan=False,
+            use_stage=False,
+        )
+        if not applied.success:
+            raise FluxError(
+                _code_of(applied.error_code), applied.stderr or "the recorded run did not generate"
+            )
+        regenerated = applied.artifacts["run_digest"]
+        if regenerated != run_digest:
+            raise FluxError(
+                FLX_3407,
+                f"tick 0: the recorded run's digest is {run_digest} and generating it again gives "
+                f"{regenerated}; a clone starts from a run that replays",
+            )
+        result = applied.artifacts["pipeline"]
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+    world = _World()
+    world.run_digest = run_digest
+    world.plan_digest = str(plan_document["planDigest"])
+    world.input_digest = str(plan_document["inputDigest"])
+    world.kernel = kernel.version
+    world.tick_ms = tick_ms
+    _build(world, result, tick_ms)
+    return world
+
+
+def _code_of(code: Optional[str]) -> Any:
+    from flux_engine.core.errors import get
+
+    return get(code or "FLX-2101")
+
+
+def _build(world: _World, result: Any, tick_ms: int) -> None:
+    checked = check_continuation(result)
+    if checked is None or checked.block is None:
+        raise refuse(
+            result.cast.simulation_id,
+            "continuation",
+            "the bundle declares no continuation block, so there is nothing to clone: add "
+            "extensions['com.agentics.flux/1'].continuation.histories",
+        )
+    world.block_digest = checked.block.digest()
+    world.g_ms = checked.g_ms
+    world.history_emit = sorted(nfc(held.rule.emit) for held in checked.histories)[0]
+    world.reach = checked.reach
+    # The pre-check reads the span one advance of a stream reaches past the tick before it, which its date
+    # column, the chain's day-before and G set, not the tick alone.
+    units: Dict[str, int] = {}
+    for held in checked.streams:
+        assert held.history is not None
+        emit = nfc(held.history.rule.emit)
+        kind = held.outcome.plan.column_plan(held.entry.date).column.logical_type.kind
+        span = lookahead_units(held.history.cont, kind, tick_ms, checked.g_ms)
+        units[emit] = max(units.get(emit, 1), span)
+    states: Dict[str, List[EntityAtHorizon]] = {}
+    for history in checked.histories:
+        emit = nfc(history.rule.emit)
+        tick, widening = _tick_in_units(history.cont, tick_ms)
+        check_step_rate(history.cont, units.get(emit, 1), tick_units=tick, widening=widening)
+        chain = chain_of(history.outcome.plan, result.root)
+        states[emit] = list(horizon_states(history.cont, chain))
+    for held in checked.streams:
+        assert held.history is not None
+        world.streams.append(
+            _Stream(result, held, states[nfc(held.history.rule.emit)], world.reach)
+        )
+
+
+# -- the directory --------------------------------------------------------------------------------
+
+
+def _reach_document(reach: Optional[Reach]) -> Optional[Dict[str, Any]]:
+    if reach is None:
+        return None
+    return {"until": str(reach.until), "emit": reach.emit, "column": reach.column}
+
+
+@contextlib.contextmanager
+def _signals(stop: threading.Event) -> Iterator[None]:
+    """SIGINT and SIGTERM set *stop* for the run's duration; the previous handlers come back."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous: Dict[int, Any] = {}
+
+    def handler(_number: int, _frame: Any) -> None:
+        stop.set()
+
+    names = ["SIGINT"] + (["SIGTERM"] if hasattr(signal, "SIGTERM") else [])
+    try:
+        for name in names:
+            number = getattr(signal, name)
+            previous[number] = signal.signal(number, handler)
+        yield
+    finally:
+        for number, old in previous.items():
+            signal.signal(number, old)
+
+
+def _rows_of(directory: CloneDirectory) -> Dict[str, int]:
+    totals = {name: 0 for name in directory.manifest["streams"]}
+    for tick in range(1, directory.committed_tick() + 1):
+        for name, part in directory.segment_manifest(tick)["streams"].items():
+            totals[name] += part.rows
+    return totals
+
+
+def _wait(
+    pace: _Pace,
+    clock: WallClock,
+    stop: threading.Event,
+    *,
+    anchor_wall: float,
+    anchor_world_ms: int,
+    end_ms: int,
+    tick_ms: int,
+    behind_fail: bool,
+    state: Dict[str, bool],
+    k: int,
+) -> None:
+    """Wait for tick *k* to be due; refuse when ``--behind fail`` and it is a whole tick late."""
+    if pace.kind == "max":
+        return
+    wait: Fraction
+    late: Fraction
+    length: Fraction
+    if pace.kind == "scaled":
+        due = Fraction(anchor_wall) + Fraction(end_ms - anchor_world_ms, 1000) / pace.factor
+        late = Fraction(clock.monotonic()) - due
+        length = Fraction(tick_ms, 1000) / pace.factor
+        wait = -late
+    else:
+        wait = Fraction(end_ms - clock.now_ms(), 1000)
+        late = -wait
+        length = Fraction(tick_ms, 1000)
+        if wait > 0:
+            state["caught_up"] = True
+    if wait > 0:
+        remaining = wait
+        while remaining > 0 and not stop.is_set():
+            chunk = remaining if remaining < 1 else Fraction(1)
+            clock.sleep(float(chunk))
+            remaining -= chunk
+        return
+    if behind_fail and late >= length and (pace.kind == "scaled" or state.get("caught_up")):
+        raise CloneError(
+            f"tick {k} is {float(late):.3f} s late, a whole tick or more (--behind fail)"
+        )
+
+
+def _drive(
+    world: _World,
+    directory: CloneDirectory,
+    *,
+    target: Optional[int],
+    pace: _Pace,
+    behind_fail: bool,
+    clock: WallClock,
+    stop: threading.Event,
+) -> Tuple[str, int]:
+    """Commit ticks until *target*, the reach or a signal; the reason and the ticks made."""
+    limit = world.last_tick()
+    anchor_wall = clock.monotonic()
+    anchor_tick = directory.committed_tick()
+    anchor_world_ms = world.g_ms + anchor_tick * world.tick_ms
+    state: Dict[str, bool] = {}
+    made = 0
+    with _signals(stop):
+        while True:
+            k = directory.committed_tick() + 1
+            if stop.is_set():
+                return "signal", made
+            if target is not None and k > target:
+                return "ticks", made
+            if target is None and limit is not None and k > limit:
+                return "reach", made
+            _, end = tick_bounds(world.g_ms, world.tick_ms, k)
+            _wait(
+                pace,
+                clock,
+                stop,
+                anchor_wall=anchor_wall,
+                anchor_world_ms=anchor_world_ms,
+                end_ms=end,
+                tick_ms=world.tick_ms,
+                behind_fail=behind_fail,
+                state=state,
+                k=k,
+            )
+            data, leaf = world.step(k)
+            directory.write_tick(k, data, leaf)
+            made += 1
+            if stop.is_set():
+                return "signal", made
+
+
+def _target(
+    world: _World, committed: int, ticks: Optional[int], to: Optional[int]
+) -> Optional[int]:
+    if ticks is not None and to is not None:
+        raise CloneUsageError("--ticks and --to are two ways to stop; give one")
+    target: Optional[int] = None
+    if ticks is not None:
+        if isinstance(ticks, bool) or ticks < 0:
+            raise CloneUsageError(f"--ticks is a whole number, 0 or more: {ticks!r}")
+        target = committed + ticks
+    elif to is not None:
+        target = max(committed, tick_through(world.g_ms, world.tick_ms, to))
+        if world.reach is not None and to > world.reach.until:
+            check_reach(
+                world.reach, to, kind=LogicalKind.TIMESTAMP, emit=world.history_emit, what="--to"
+            )
+    if target is not None and world.reach is not None and target > committed:
+        _, end = tick_bounds(world.g_ms, world.tick_ms, target)
+        check_reach(
+            world.reach,
+            end,
+            kind=LogicalKind.TIMESTAMP,
+            emit=world.history_emit,
+            what=f"the end of tick {target}",
+        )
+        last = world.last_tick()
+        if last is not None and target > last:
+            raise refuse(
+                world.history_emit,
+                None,
+                f"tick {target} cannot be written; the last tick that can be written is tick "
+                f"{last}. A record is a whole day, so a clone stops at the last tick whose window, "
+                "taken in whole days, ends by the reach, which can be up to a day before it",
+            )
+    return target
+
+
+def _require_a_stop(world: _World, target: Optional[int], pace: _Pace) -> None:
+    """Refuse (a usage error) a run that nothing would stop: no ticks, no ``--to``, no reach, pace max."""
+    if target is None and world.reach is None and pace.kind == "max":
+        raise CloneUsageError(
+            "the clone has no reach, so --ticks or --to is needed to stop a run at pace max"
+        )
+
+
+def _report(directory: CloneDirectory, world: _World, stopped: str, made: int) -> CloneReport:
+    manifest = directory.manifest
+    return CloneReport(
+        clone_id=directory.clone_id,
+        tick=directory.committed_tick(),
+        head=directory.head(),
+        stopped=stopped,
+        stepped=made,
+        rows=_rows_of(directory),
+        g_ms=int(manifest["g"]),
+        tick_ms=int(manifest["tickMs"]),
+    )
+
+
+def start_clone(
+    bundle_dir: Union[str, Path],
+    *,
+    run_id: str,
+    state_dir: Union[str, Path, None] = None,
+    clone_dir: Union[str, Path],
+    tick_ms: int = 86_400_000,
+    pace: str = "max",
+    ticks: Optional[int] = None,
+    to: Optional[int] = None,
+    behind: str = "wait",
+    simulation_id: Optional[str] = None,
+    zone: Optional[str] = None,
+    clock: Optional[WallClock] = None,
+    stop: Optional[threading.Event] = None,
+) -> CloneReport:
+    """Start a clone of a recorded run in *clone_dir* and step it to the stop condition."""
+    parsed = parse_pace(pace)
+    world = _genesis(
+        bundle_dir,
+        run_id=run_id,
+        state_dir=state_dir,
+        simulation_id=simulation_id,
+        zone=zone,
+        tick_ms=tick_ms,
+    )
+    target = _target(world, 0, ticks, to)
+    _require_a_stop(world, target, parsed)
+    manifest = new_manifest(
+        clone=world.block_digest,
+        plan_digest=world.plan_digest,
+        g_ms=world.g_ms,
+        tick_ms=tick_ms,
+        input_digest=world.input_digest,
+        genesis=world.run_digest,
+        kernel=world.kernel,
+        streams=[stream.expose_id for stream in world.streams],
+    )
+    source = {
+        "bundle": str(Path(bundle_dir).resolve()),
+        "stateDir": str(Path(state_dir if state_dir is not None else ".flux").resolve()),
+        "runId": run_id,
+        "simulationId": simulation_id,
+        "zone": zone,
+        "reach": _reach_document(world.reach),
+    }
+    directory = CloneDirectory.create(clone_dir, manifest, source=source)
+    with directory:
+        stopped, made = _drive(
+            world,
+            directory,
+            target=target,
+            pace=parsed,
+            behind_fail=behind == "fail",
+            clock=clock or WallClock(),
+            stop=stop or threading.Event(),
+        )
+        return _report(directory, world, stopped, made)
+
+
+def step_clone(
+    clone_dir: Union[str, Path],
+    *,
+    ticks: Optional[int] = None,
+    to: Optional[int] = None,
+    pace: str = "max",
+    behind: str = "wait",
+    bundle_dir: Union[str, Path, None] = None,
+    state_dir: Union[str, Path, None] = None,
+    clock: Optional[WallClock] = None,
+    stop: Optional[threading.Event] = None,
+) -> CloneReport:
+    """Step a clone on. Ticks ``1..C`` are regenerated from genesis first and each leaf checked."""
+    parsed = parse_pace(pace)
+    directory = CloneDirectory.open(clone_dir, writer=True)
+    with directory:
+        manifest = directory.manifest
+        source = directory.read_source()
+        bundle = bundle_dir if bundle_dir is not None else source.get("bundle")
+        state = state_dir if state_dir is not None else source.get("stateDir")
+        if bundle is None:
+            raise CloneDirectoryError("the clone does not say where its bundle is; give --bundle")
+        try:
+            directory.check()
+        except CloneDirectoryError as error:
+            raise CloneDirectoryError(
+                f"the clone directory does not hold: {error.detail}"
+            ) from error
+        world = _genesis(
+            bundle,
+            run_id=str(source["runId"]),
+            state_dir=state,
+            simulation_id=source.get("simulationId"),
+            zone=source.get("zone"),
+            tick_ms=int(manifest["tickMs"]),
+        )
+        _require_same_clone(world, manifest)
+        recorded = directory.leaves()
+        for k in range(1, directory.committed_tick() + 1):
+            _, leaf = world.step(k)
+            if leaf != recorded[k]:
+                raise FluxError(
+                    FLX_3407,
+                    f"tick {k}: the regenerated leaf is {_leaf_digest(leaf)} and the recorded "
+                    f"leaf is {_leaf_digest(recorded[k])}; the bundle, the run or the clone "
+                    "directory changed",
+                )
+        target = _target(world, directory.committed_tick(), ticks, to)
+        _require_a_stop(world, target, parsed)
+        stopped, made = _drive(
+            world,
+            directory,
+            target=target,
+            pace=parsed,
+            behind_fail=behind == "fail",
+            clock=clock or WallClock(),
+            stop=stop or threading.Event(),
+        )
+        return _report(directory, world, stopped, made)
+
+
+def _require_same_clone(world: _World, manifest: Mapping[str, Any]) -> None:
+    preimage = manifest["preimage"]
+    wanted = {
+        "the continuation block": (world.block_digest, preimage["clone"]),
+        "the plan": (world.plan_digest, preimage["planDigest"]),
+        "the run digest": (world.run_digest, manifest["genesis"]),
+        "the input digest": (world.input_digest, manifest["inputDigest"]),
+        "G": (str(world.g_ms), manifest["g"]),
+    }
+    for what, (held, recorded) in wanted.items():
+        if held != recorded:
+            raise CloneDirectoryError(
+                f"{what} of the bundle is {held}, the clone recorded {recorded}"
+            )
+    if [s.expose_id for s in world.streams] != list(manifest["streams"]):
+        raise CloneDirectoryError("the bundle's streams are not the clone's")
+
+
+def replay_clone(
+    bundle_dir: Union[str, Path],
+    *,
+    run_id: str,
+    state_dir: Union[str, Path, None] = None,
+    through: int,
+    assert_head: str,
+    tick_ms: int = 86_400_000,
+    simulation_id: Optional[str] = None,
+    zone: Optional[str] = None,
+) -> str:
+    """The head after *through* ticks, recomputed in memory from the bundle and the recorded run.
+
+    Refused (``FLX-3407``) when it is not *assert_head*. Nothing is written.
+    """
+    if isinstance(through, bool) or through < 0:
+        raise CloneUsageError(f"--through is a whole number, 0 or more: {through!r}")
+    world = _genesis(
+        bundle_dir,
+        run_id=run_id,
+        state_dir=state_dir,
+        simulation_id=simulation_id,
+        zone=zone,
+        tick_ms=tick_ms,
+    )
+    _target(world, 0, through, None)
+    leaves = [leaf_mod.genesis_leaf(world.run_digest)]
+    for k in range(1, through + 1):
+        leaves.append(world.step(k)[1])
+    found = leaf_mod.head(leaves)
+    if found != assert_head:
+        raise FluxError(
+            FLX_3407,
+            f"tick {through}: the recomputed head is {found} and the asserted head is "
+            f"{assert_head}; the head depends on the tick size, and this replay took tick size "
+            f"{_tick_text(tick_ms)}",
+        )
+    return found
+
+
+def clone_status(clone_dir: Union[str, Path]) -> CloneStatus:
+    """A clone directory as it stands, read without the lock."""
+    directory = CloneDirectory.open(clone_dir)
+    manifest = directory.manifest
+    source = directory.read_source()
+    return CloneStatus(
+        clone_id=directory.clone_id,
+        tick=directory.committed_tick(),
+        head=directory.head(),
+        g_ms=int(manifest["g"]),
+        tick_ms=int(manifest["tickMs"]),
+        reach=source.get("reach"),
+        rows=_rows_of(directory),
+        streams=tuple(manifest["streams"]),
+    )

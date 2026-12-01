@@ -218,6 +218,7 @@ def _counted_under(share_of: str) -> GeneratorPlan:
     )
 
 
+@pytest.mark.usefixtures("memo_check_off")
 def test_the_counted_layout_is_kept_per_end_share_of_the_parents_reach(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

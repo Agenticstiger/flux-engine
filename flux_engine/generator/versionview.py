@@ -41,6 +41,7 @@ from flux_engine.expr2.check import PREDICATE, Checked, check
 from flux_engine.expr2.parser import Side, parse
 from flux_engine.expr2.scope import Expose, Model, Versions
 from flux_engine.expr2.types import column_type
+from flux_engine.generator import memo_check
 from flux_engine.generator import rows as _rows
 from flux_engine.generator.drawnend import DrawnEnd
 from flux_engine.generator.history import (
@@ -341,7 +342,9 @@ def view_of(history: "_rows.GeneratorPlan", chain: HistoryPlan, root: SeedTreeRo
     """The view of *history*'s versions for *root*, worked out once per process."""
     held = (root.digest, root.seed_tree_version, history.digest().value, run_set_key(history))
     found = _VIEWS.get(held)
-    if found is None:
+    if found is not None:
+        memo_check.check_hit("version views", found, lambda: VersionView(history, chain, root))
+    else:
         found = VersionView(history, chain, root)
         if len(_VIEWS) >= _VIEWS_KEPT:
             _VIEWS.clear()

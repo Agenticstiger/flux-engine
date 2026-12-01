@@ -1,0 +1,33 @@
+usage: fluxsim clone replay [-h] --run-id RUN_ID --through N
+                            --assert-head sha256:HEX [--tick DURATION]
+                            [--simulation-id SIMULATION_ID]
+                            [--state-dir STATE_DIR] [-j]
+                            bundle
+
+Recompute the head after N ticks from the bundle and the recorded run, in
+memory, and refuse unless it is the one asserted.
+
+examples:
+  # recompute the head after 30 ticks; refuse unless it is the one asserted
+  fluxsim clone replay ./bundle --run-id de72fa4b22711c52 --through 30 \
+      --assert-head sha256:42d923fd6f4b8c0a1e7d59b2c8a4f36e0d15927acb3e8f6410d2b7c95e8a3f01
+
+arguments:
+  bundle                path to the FLUX bundle directory
+
+options:
+  -h, --help            show this help message and exit
+  --run-id RUN_ID       the run id to act on (as reported by `fluxsim
+                        plan`/`fluxsim run`)
+  --through N           the last tick
+  --assert-head sha256:HEX
+                        the head the replay must reproduce, as sha256:<64 hex
+                        chars>
+  --tick DURATION       the length of a tick (default P1D)
+  --simulation-id SIMULATION_ID
+                        the Simulation to clone
+  --state-dir STATE_DIR
+                        run-state directory (default: ./.flux)
+  -j, --json            emit machine-readable JSON
+
+docs: https://agenticstiger.github.io/flux/engine/reference/cli/clone.html

@@ -37,16 +37,19 @@ from flux_engine.clone.continuation import (
     CHANGE,
     END_CLOSE,
     END_FINAL,
+    MAX_STEPS_PER_TICK,
     UNTRACKED,
     Continuation,
     EntityAtHorizon,
     EntityCursor,
     Step,
     advance,
+    document_block,
     document_field,
+    document_instant,
     start_cursor,
 )
-from flux_engine.clone.refusals import refuse
+from flux_engine.clone.refusals import refuse, refuse_steps
 from flux_engine.core import kernel2
 from flux_engine.core.seedtree import key_label, path_key
 from flux_engine.generator.events import convert_unit, lag_table
@@ -203,15 +206,29 @@ class EventCursor:
     steps: EntityCursor
     record: int
 
-    def as_document(self) -> Dict[str, Any]:
-        """The cursor as a JSON document."""
-        return {"steps": self.steps.as_document(), "record": self.record}
+    def as_document(self, *, stream: "EventStream") -> Dict[str, Any]:
+        """The cursor as a JSON document of the *stream* it belongs to: its steps, ``record`` as a decimal string, and ``block``."""
+        return {
+            "steps": self.steps.as_document(continuation=stream.history),
+            "record": str(self.record),
+            "block": stream.history.block,
+        }
 
     @classmethod
-    def from_document(cls, document: Mapping[str, Any]) -> "EventCursor":
-        """The cursor :meth:`as_document` wrote; a field of the wrong type is a ``ValueError`` naming it."""
+    def from_document(cls, document: Mapping[str, Any], *, stream: "EventStream") -> "EventCursor":
+        """The cursor :meth:`as_document` wrote for *stream*, or a ``ValueError`` naming the field.
+
+        The steps are read as :meth:`EntityCursor.from_document` reads them under the stream's
+        continuation. ``record`` is a canonical decimal in ``[0, 2**64)`` and at least ``G+``
+        (:attr:`EventStream.first_record`), where records start; ``block`` is the digest of the
+        continuation block the stream reads.
+        """
         steps = document_field(document, "steps", Mapping)
-        return cls(EntityCursor.from_document(steps), document_field(document, "record", int))
+        record = document_instant(document, "record")
+        if record < stream.first_record:
+            raise ValueError("cursor field 'record' must not be before the first record, G+")
+        document_block(document, stream.history.block)
+        return cls(EntityCursor.from_document(steps, continuation=stream.history), record)
 
 
 def start_events(stream: EventStream, steps: EntityCursor) -> EventCursor:
@@ -268,6 +285,7 @@ def advance_events(
     *,
     through: int,
     keep: Optional[Callable[[ContinuedEvent], bool]] = None,
+    max_steps: int = MAX_STEPS_PER_TICK,
 ) -> Tuple[Optional[ContinuedEvent], EventCursor]:
     """The next event *stream* keeps for the entity at *cursor*, up to *through*, and the cursor after it.
 
@@ -280,8 +298,12 @@ def advance_events(
     entity ended, and no event was kept on the way. That cursor is the one to resume from with a
     later *through*, and the events then are those of one call to the later *through*. A feed that
     drops every event therefore returns, however long the entity goes on.
+
+    A call is a tick: more than *max_steps* steps taken in it, kept or dropped, is ``FLX-3406``,
+    naming the history's emit, the entity and *through*.
     """
     steps, held = cursor.steps, cursor.record
+    taken = 0
     while True:
         before = steps.levels
         step, after = advance(stream.history, steps)
@@ -289,6 +311,9 @@ def advance_events(
             return None, EventCursor(after, held)
         if step.start > through:
             return None, EventCursor(steps, held)
+        if taken >= max_steps:
+            raise refuse_steps(stream.history.entry.emit, step.entity, through, max_steps)
+        taken += 1
         steps = after
         event = _event_of(stream, step, before, held)
         if event is None or (keep is not None and not keep(event)):

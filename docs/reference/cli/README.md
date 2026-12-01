@@ -32,6 +32,7 @@ fluxsim explain FLX-3105
 | [`fluxsim verify`](./verify.md) | golden regression + row conformance + RFC-04 + fidelity |
 | [`fluxsim ship`](./ship.md) | the fidelity gate, then the evidence pack |
 | [`fluxsim replay`](./replay.md) | re-execute a recorded plan; assert its digest |
+| [`fluxsim clone`](./clone.md) | run a recorded world forward on a clock: start, step, status, replay |
 | [`fluxsim story`](./story.md) | one entity's history, read from a committed run |
 | [`fluxsim calibrate`](./calibrate.md) | declared-scorecard calibration for a Playback |
 | [`fluxsim accuracy`](./accuracy.md) | outcome-accuracy gate: register, score, record |
@@ -91,5 +92,6 @@ When the reader closes the pipe after the command has finished its work, fluxsim
 | `FLUX_ZONE` | The run's declared zone for sovereignty checks, used when `--zone` is not given. |
 | `FLUX_DEBUG` | Any non-empty value prints the traceback of an unexpected failure. |
 | `FLUX_NO_PROGRESS` | Any non-empty value silences the progress lines and the `next:` hints that a terminal otherwise gets on stderr. |
+| `FLUX_CHECK_MEMOS` | Any non-empty value makes every value the generator kept for reuse be built again and compared, and stops the run naming the memo if the two differ. A check of the engine itself, off by default and slower; the rows and every digest are the same either way. |
 
 [All error codes](../errors/README.md)

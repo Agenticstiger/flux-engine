@@ -89,6 +89,7 @@
           "verify",
           "ship",
           "replay",
+          "clone",
           "story",
           "calibrate",
           "accuracy",
@@ -131,6 +132,10 @@
           {
             "name": "replay",
             "help": "re-execute a recorded plan; assert its digest"
+          },
+          {
+            "name": "clone",
+            "help": "run a recorded world forward on a clock: start, step, status, replay"
           },
           {
             "name": "story",
@@ -2250,6 +2255,666 @@
         "required": false,
         "help": "the most processes that may generate the rows of an emit declared by statistics: a number (never more than one per CPU) or auto for one per CPU; the run summary says how many it used, and the rows and every digest are the same whatever the number (default: FLUX_JOBS, else 1)",
         "metavar": "N",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--state-dir"
+        ],
+        "dest": "state_dir",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "run-state directory (default: ./.flux)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "-j",
+          "--json"
+        ],
+        "dest": "json",
+        "nargs": 0,
+        "const": "True",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
+  "fluxsim clone": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim clone",
+    "usage": null,
+    "description": "A living clone runs the world of a recorded run on past the end of its history, one tick at a time, and keeps a record any tool can verify: one leaf per tick and a Merkle tree head over them. Nothing about the pace or where a run paused is in a digest. No row depends on the tick size, but the head does.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {},
+    "examples": [
+      {
+        "command": "fluxsim clone start ./bundle --run-id de72fa4b22711c52 --clone-dir ./clone --ticks 30",
+        "note": "start a clone of a recorded run and step it 30 ticks"
+      },
+      {
+        "command": "fluxsim clone status ./clone",
+        "note": "where a clone stands, and its head"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_SubParsersAction",
+        "option_strings": [],
+        "dest": "clone_command",
+        "nargs": "A...",
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": null,
+        "metavar": "<command>",
+        "choices": [
+          "start",
+          "step",
+          "status",
+          "replay"
+        ],
+        "commands": [
+          {
+            "name": "start",
+            "help": "start a clone of a recorded run"
+          },
+          {
+            "name": "step",
+            "help": "step a clone on"
+          },
+          {
+            "name": "status",
+            "help": "show where a clone stands"
+          },
+          {
+            "name": "replay",
+            "help": "recompute a clone's head from the bundle and the run alone"
+          }
+        ]
+      }
+    ]
+  },
+  "fluxsim clone start": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim clone start",
+    "usage": null,
+    "description": "Start a clone in a new directory from a bundle and its recorded run. The bundle must declare a continuation block and be the one the run was made from.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'clone-start'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim clone start ./bundle --run-id de72fa4b22711c52 --clone-dir ./clone --tick PT6H --to 2026-03-01",
+        "note": "step a clone in six-hour ticks up to a date"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [],
+        "dest": "bundle",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "path to the FLUX bundle directory",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--run-id"
+        ],
+        "dest": "run_id",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "the run id to act on (as reported by `fluxsim plan`/`fluxsim run`)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--clone-dir"
+        ],
+        "dest": "clone_dir",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "the new directory the clone lives in",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--tick"
+        ],
+        "dest": "tick",
+        "nargs": null,
+        "const": "None",
+        "default": "'P1D'",
+        "type": null,
+        "required": false,
+        "help": "the length of a tick: whole days, hours, minutes or seconds (default P1D)",
+        "metavar": "DURATION",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--pace"
+        ],
+        "dest": "pace",
+        "nargs": null,
+        "const": "None",
+        "default": "'max'",
+        "type": null,
+        "required": false,
+        "help": "how world time maps to wall time, outside every digest: max (no wait), realtime, xN (N world seconds per wall second) or live (catch up, then follow the wall clock)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--behind"
+        ],
+        "dest": "behind",
+        "nargs": null,
+        "const": "None",
+        "default": "'wait'",
+        "type": null,
+        "required": false,
+        "help": "when a paced run falls a whole tick behind: wait (catch up, the default) or fail (stop with a refusal); a tick is never skipped or reordered",
+        "metavar": null,
+        "choices": [
+          "wait",
+          "fail"
+        ]
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--ticks"
+        ],
+        "dest": "ticks",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "int",
+        "required": false,
+        "help": "stop after N more ticks",
+        "metavar": "N",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--to"
+        ],
+        "dest": "to",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "stop at the last tick that ends by T, an ISO 8601 date or UTC instant",
+        "metavar": "T",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--simulation-id"
+        ],
+        "dest": "simulation_id",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the Simulation to clone",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--state-dir"
+        ],
+        "dest": "state_dir",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "run-state directory (default: ./.flux)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "-j",
+          "--json"
+        ],
+        "dest": "json",
+        "nargs": 0,
+        "const": "True",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
+  "fluxsim clone step": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim clone step",
+    "usage": null,
+    "description": "Step a clone on. Its committed ticks are regenerated from the bundle and the run first, and the first leaf that differs from the recorded one is refused.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'clone-step'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim clone step ./clone --ticks 7 --pace x3600",
+        "note": "step seven more ticks, one world hour per wall second"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [],
+        "dest": "clone",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "the clone directory",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--bundle"
+        ],
+        "dest": "bundle",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the bundle (default: the one it started from)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--pace"
+        ],
+        "dest": "pace",
+        "nargs": null,
+        "const": "None",
+        "default": "'max'",
+        "type": null,
+        "required": false,
+        "help": "how world time maps to wall time, outside every digest: max (no wait), realtime, xN (N world seconds per wall second) or live (catch up, then follow the wall clock)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--behind"
+        ],
+        "dest": "behind",
+        "nargs": null,
+        "const": "None",
+        "default": "'wait'",
+        "type": null,
+        "required": false,
+        "help": "when a paced run falls a whole tick behind: wait (catch up, the default) or fail (stop with a refusal); a tick is never skipped or reordered",
+        "metavar": null,
+        "choices": [
+          "wait",
+          "fail"
+        ]
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--ticks"
+        ],
+        "dest": "ticks",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "int",
+        "required": false,
+        "help": "stop after N more ticks",
+        "metavar": "N",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--to"
+        ],
+        "dest": "to",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "stop at the last tick that ends by T, an ISO 8601 date or UTC instant",
+        "metavar": "T",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--state-dir"
+        ],
+        "dest": "state_dir",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "run-state directory (default: ./.flux)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "-j",
+          "--json"
+        ],
+        "dest": "json",
+        "nargs": 0,
+        "const": "True",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
+  "fluxsim clone status": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim clone status",
+    "usage": null,
+    "description": "Show a clone's committed tick, head, G, tick, reach and rows per stream.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'clone-status'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim clone status ./clone --json",
+        "note": "the same, as JSON"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [],
+        "dest": "clone",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "the clone directory",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "-j",
+          "--json"
+        ],
+        "dest": "json",
+        "nargs": 0,
+        "const": "True",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
+  "fluxsim clone replay": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim clone replay",
+    "usage": null,
+    "description": "Recompute the head after N ticks from the bundle and the recorded run, in memory, and refuse unless it is the one asserted.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'clone-replay'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim clone replay ./bundle --run-id de72fa4b22711c52 --through 30 \\\n    --assert-head sha256:42d923fd6f4b8c0a1e7d59b2c8a4f36e0d15927acb3e8f6410d2b7c95e8a3f01",
+        "note": "recompute the head after 30 ticks; refuse unless it is the one asserted"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [],
+        "dest": "bundle",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "path to the FLUX bundle directory",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--run-id"
+        ],
+        "dest": "run_id",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "the run id to act on (as reported by `fluxsim plan`/`fluxsim run`)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--through"
+        ],
+        "dest": "through",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "int",
+        "required": true,
+        "help": "the last tick",
+        "metavar": "N",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--assert-head"
+        ],
+        "dest": "assert_head",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_head_type",
+        "required": true,
+        "help": "the head the replay must reproduce, as sha256:<64 hex chars>",
+        "metavar": "sha256:HEX",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--tick"
+        ],
+        "dest": "tick",
+        "nargs": null,
+        "const": "None",
+        "default": "'P1D'",
+        "type": null,
+        "required": false,
+        "help": "the length of a tick (default P1D)",
+        "metavar": "DURATION",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--simulation-id"
+        ],
+        "dest": "simulation_id",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the Simulation to clone",
+        "metavar": null,
         "choices": null
       },
       {

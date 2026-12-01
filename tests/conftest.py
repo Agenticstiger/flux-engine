@@ -93,6 +93,19 @@ SLOW_MODULES: Tuple[str, ...] = (
 )
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    """``FLUX_CHECK_MEMOS`` for the whole session, as the pipeline reads it when it is imported.
+
+    A test of the generator alone never imports the pipeline, so ``make test-memo-check`` turns
+    the check on here for those too.
+    """
+    import os
+
+    from flux_engine.generator import memo_check
+
+    memo_check.check_memos(bool(os.environ.get(memo_check.ENV_VAR)))
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     tests_root = Path(__file__).resolve().parent
     for item in items:
@@ -147,3 +160,16 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):  # type
             report.outcome = "failed"
             report.longrepr = f"{REQUIRED_ENV_VAR} is set but {reason}"
     return report
+
+
+@pytest.fixture
+def memo_check_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``FLUX_CHECK_MEMOS`` off, for a test that counts how often a memo's value is built.
+
+    The check builds every kept value again on a hit, so under ``make test-memo-check`` such a
+    count would include the rebuilds. A worker process the test starts reads the switch off too.
+    """
+    from flux_engine.generator import memo_check
+
+    monkeypatch.setattr(memo_check, "CHECKING", False)
+    monkeypatch.delenv(memo_check.ENV_VAR, raising=False)

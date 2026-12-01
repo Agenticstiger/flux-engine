@@ -131,6 +131,7 @@ def test_a_slice_is_the_slice_of_the_whole(end: Optional[HistoryEnd]) -> None:
         assert generate_row_slice(plan, start, stop, root=root_for()) == whole[start:stop]
 
 
+@pytest.mark.usefixtures("memo_check_off")
 def test_a_process_works_out_its_sources_once(monkeypatch: pytest.MonkeyPatch) -> None:
     plan = snapshot_plan(held(FINAL), ended="drop")
     made: List[int] = []
