@@ -176,6 +176,15 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   stated loss below its recomputation and a delta split with nothing left are refused (`FLX-4006` to `FLX-4009`).
   `tests/vectors/privacy-ledger-vectors.json` pins the figures, and `tests/vectors/privacy-ledger-oracle.json` holds
   dp-accounting 0.7.0's, run apart by `scripts/ledger_oracle.py`. No plan, run or golden moves.
+- `fluxsim sample` and `flux_engine.engine.sample` make rows with the exact shape of a FLUID contract's ports from
+  the contract text and a seed alone: every output port and every stream a build reads, with nested structs, arrays
+  and maps in either notation, keys unique, allowed values, ranges, lengths and a regex subset honoured, and an
+  input stream's records in an illustrative envelope (key, headers, a CRC-32 partition, offsets in timestamp order).
+  Every value is made from integer draws on the seed tree, so the same text, seed, options and as-of day give the
+  same bytes everywhere; each port carries the SHA-256 of its rows' RFC 8785 form, and the result its own
+  `sampleModeVersion`. Every bound is checked before a row is made and published by `self_describe()` under
+  `sample`; the refusals are `FLX-3410` to `FLX-3414` and `FLX-3416` to `FLX-3419`. The result has its schema,
+  `result-sample-1.schema.json`, so the result format is 1.1. The rows show shape only, and the result says so.
 
 ## 0.14.0 - 2026-11-29
 

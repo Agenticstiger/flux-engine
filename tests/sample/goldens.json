@@ -1,0 +1,21 @@
+{
+  "fixtures": {
+    "flat": {
+      "loans": "sha256:538f0b8e50f52bf90fd551bea3d3b63f22649c3b0ffad3fe71b5c8769d2ba2be"
+    },
+    "nested-0.7.7": {
+      "ingest-orders/stream": "sha256:e25d118275d0e5d9c1e0772aa12ddfafd6eac15fd7b221aff2ebb5487cb71a70",
+      "orders": "sha256:8198a95dce5c86b9d9abdcd68840b48f10a943e7014eb5ba8e17e280ab323f82"
+    },
+    "streams": {
+      "ingest-readings/stream": "sha256:8bed3d2aff1f1b5b93adfb69b3a0d717dd0016a66f0cb578ac5436f42ccab437",
+      "readings": "sha256:3db6748b05fb18bb7994aa71085fdf15d52978c4cebd9d7f3014d2803c538e3e"
+    }
+  },
+  "request": {
+    "as_of": "2026-01-31",
+    "rows": 50,
+    "seed": "golden"
+  },
+  "sampleModeVersion": "1"
+}

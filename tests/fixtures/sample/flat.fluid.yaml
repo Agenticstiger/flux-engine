@@ -1,0 +1,67 @@
+fluidVersion: "0.7.7"
+kind: DataProduct
+id: library.loans
+name: Library loans
+metadata:
+  owner:
+    team: library-data
+exposes:
+  - exposeId: loans
+    kind: table
+    contract:
+      schema:
+        - name: loan_id
+          type: bigint
+          required: true
+        - name: book_isbn
+          type: varchar(20)
+          required: true
+          validationRules:
+            - type: regex
+              constraint: "^97[89]-[0-9]{1,5}-[0-9]{1,7}-[0-9]$"
+        - name: branch
+          type: "enum('Main, Old Town', 'Riverside', 'O''Connell Street')"
+          required: true
+        - name: member_email
+          type: string
+          semanticType: email
+        - name: member_phone
+          type: string
+          semanticType: phone
+        - name: shelf_code
+          type: char(4)
+        - name: copies
+          type: smallint
+          validationRules:
+            - type: range
+              constraint: ">= 1 and <= 12"
+        - name: fine
+          type: decimal(7,2)
+          validationRules:
+            - type: range
+              constraint: "between 0 and 250"
+        - name: rating
+          type: double
+          validationRules:
+            - type: range
+              constraint: "> 0 and <= 5"
+        - name: renewed
+          type: boolean
+        - name: loaned_on
+          type: date
+          validationRules:
+            - type: range
+              constraint: ">= '2025-01-01' and <= '2025-12-31'"
+        - name: returned_at
+          type: timestamp_ltz(6)
+        - name: catalogue_ref
+          type: uuid
+        - name: cover_scan
+          type: binary
+        - name: notes
+          type: json
+    semantics:
+      entities:
+        - name: loan
+          type: primary
+          expr: loan_id

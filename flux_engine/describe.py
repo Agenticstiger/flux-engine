@@ -68,7 +68,22 @@ _ENGINE_CAPABILITIES: Tuple[str, ...] = (
     "gate",
     "generator",
     "lineage",
+    "sample",
 )
+
+
+def _sample_mode() -> Dict[str, Any]:
+    """The sample mode's version, the FLUID versions it reads and its published bounds."""
+    from flux_engine.sample.bounds import FLUID_VERSIONS, published_bounds
+    from flux_engine.sample.run import SAMPLE_MODE_VERSION
+
+    return {
+        "version": SAMPLE_MODE_VERSION,
+        "fluidVersions": list(FLUID_VERSIONS),
+        "views": ["as-produced"],
+        "bounds": published_bounds(),
+    }
+
 
 #: Optional *backends* -- distributions this engine can use when they are
 #: installed and does without when they are not. These are the only names
@@ -172,6 +187,11 @@ def self_describe() -> Dict[str, Any]:
         and ``schemas``, the ``$id`` of the JSON Schema of each facade stage's
         result, by stage. The schemas ship in the package:
         :func:`flux_engine.result_format.result_schema` reads one offline.
+      - sample: dict -- the sample mode (``fluxsim sample``, :func:`flux_engine.engine.sample`):
+        its ``version`` (every change that moves a sample's bytes bumps it), the
+        ``fluidVersions`` it reads, the ``views`` it makes, and ``bounds``, every limit a
+        request may reach and the fixed parameters of every sample, so a host reads them
+        instead of hard-coding them.
       - commands: dict -- the CLI's argparse command tree (per-command
         options plus nested subcommands), so a consumer can render
         command/flag UI dynamically and never lag the CLI. Never lets a
@@ -196,5 +216,6 @@ def self_describe() -> Dict[str, Any]:
         "spec_version": installed_spec_version(),
         "capabilities": _detect_capabilities(),
         "result_format": {"version": FORMAT_VERSION, "schemas": schema_ids()},
+        "sample": _sample_mode(),
         "commands": commands,
     }

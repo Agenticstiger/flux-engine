@@ -32,6 +32,7 @@ fluxsim explain FLX-3105
 | [`fluxsim verify`](./verify.md) | golden regression + row conformance + RFC-04 + fidelity |
 | [`fluxsim ship`](./ship.md) | the fidelity gate, then the evidence pack |
 | [`fluxsim replay`](./replay.md) | re-execute a recorded plan; assert its digest |
+| [`fluxsim sample`](./sample.md) | sample a FLUID contract's ports from its text alone |
 | [`fluxsim clone`](./clone.md) | run a recorded world forward on a clock: start, step, status, replay |
 | [`fluxsim story`](./story.md) | one entity's history, read from a committed run |
 | [`fluxsim calibrate`](./calibrate.md) | declared-scorecard calibration for a Playback |
@@ -58,7 +59,7 @@ With `--json` every command prints one document of the same shape, so a caller n
 
 ```json
 {
-  "formatVersion": "1.0",
+  "formatVersion": "1.1",
   "stage": "validate",
   "exitCode": 0,
   "ok": true,

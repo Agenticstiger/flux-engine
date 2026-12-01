@@ -9,8 +9,8 @@ versioned, and the schemas a caller can validate it against.
 
 | Key | Holds |
 |---|---|
-| `formatVersion` | The version of this shape, a `major.minor` string (section 2). `"1.0"` in this release. |
-| `stage` | The command that produced the document: `validate`, `plan`, `apply`, `run`, `verify`, `ship`, `replay`, or the name of another command. A failed command carries the same value, a usage error included. |
+| `formatVersion` | The version of this shape, a `major.minor` string (section 2). `"1.1"` in this release: 1.1 added the `sample` stage's schema. |
+| `stage` | The command that produced the document: `validate`, `plan`, `apply`, `run`, `verify`, `ship`, `replay`, `sample`, or the name of another command. A failed command carries the same value, a usage error included. |
 | `exitCode` | The process's exit status: `0` on success, a positive status otherwise. A usage error is `2`. |
 | `ok` | `true` exactly when `exitCode` is `0`. |
 | `artifacts` | The stage's own output, an object (section 4). |
@@ -67,6 +67,7 @@ does not name.
 | `verify` | [result-verify-1.schema.json](./result-verify-1.schema.json) | `https://agenticstiger.github.io/flux/engine/spec/result/1/FluxVerifyResult.json` |
 | `ship` | [result-ship-1.schema.json](./result-ship-1.schema.json) | `https://agenticstiger.github.io/flux/engine/spec/result/1/FluxShipResult.json` |
 | `replay` | [result-replay-1.schema.json](./result-replay-1.schema.json) | `https://agenticstiger.github.io/flux/engine/spec/result/1/FluxReplayResult.json` |
+| `sample` | [result-sample-1.schema.json](./result-sample-1.schema.json) | `https://agenticstiger.github.io/flux/engine/spec/result/1/FluxSampleResult.json` |
 
 The schemas ship inside the package. `flux_engine.result_format.result_schema(stage)`
 reads one offline, at the version the host runs, and

@@ -93,11 +93,11 @@ def test_the_early_start_imports_nothing_of_the_engine() -> None:
 def test_every_public_stage_name_is_still_the_stage_function() -> None:
     probe = (
         "import flux_engine.stages.verify\n"  # the module first, as a caller may import it
-        "from flux_engine.stages import apply, plan, replay, run, ship, validate, verify\n"
+        "from flux_engine.stages import apply, plan, replay, run, sample, ship, validate, verify\n"
         "import flux_engine.stages as stages\n"
         "print(all(callable(f) and f.__name__ == n for n, f in "
         "zip(stages.__all__, [stages.apply, stages.plan, stages.replay, stages.run, "
-        "stages.ship, stages.validate, stages.verify])))\n"
+        "stages.sample, stages.ship, stages.validate, stages.verify])))\n"
         "print(sorted(stages.__all__))"
     )
     done = subprocess.run(
@@ -111,7 +111,7 @@ def test_every_public_stage_name_is_still_the_stage_function() -> None:
     assert done.returncode == 0, done.stderr
     first, second = done.stdout.splitlines()[-2:]
     assert first == "True"
-    assert second == str(["apply", "plan", "replay", "run", "ship", "validate", "verify"])
+    assert second == str(["apply", "plan", "replay", "run", "sample", "ship", "validate", "verify"])
 
 
 @pytest.mark.unit

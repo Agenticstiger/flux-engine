@@ -363,6 +363,8 @@ def _help_for(parser: argparse.ArgumentParser, child: str) -> str:
 def _cli_index(
     root: argparse.ArgumentParser, commands: Dict[str, argparse.ArgumentParser], source: str
 ) -> str:
+    from flux_engine.result_format import FORMAT_VERSION
+
     lines = [
         _front_matter(
             "Command line", "Every fluxsim command, its options, exit codes and environment."
@@ -398,7 +400,7 @@ def _cli_index(
         "",
         "```json",
         "{",
-        '  "formatVersion": "1.0",',
+        f'  "formatVersion": "{FORMAT_VERSION}",',
         '  "stage": "validate",',
         '  "exitCode": 0,',
         '  "ok": true,',
