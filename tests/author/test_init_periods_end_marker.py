@@ -31,6 +31,7 @@ import pytest
 
 from flux_engine.author.projection import HistoryTarget, with_end_marker
 from flux_engine.core.kernels import KERNEL_V2
+from flux_engine.expr2 import Side, check, model_from_json, parse
 from flux_engine.seam.contract import compile_expose
 from flux_engine.stages.plan import plan
 from flux_engine.stages.run import run
@@ -189,8 +190,11 @@ def _assert_fees_stop(versions: List[List[Any]], fees: List[List[Any]], value: s
 @pytest.mark.parametrize(
     ("value", "when"),
     [
-        ("ENDED", "status <> 'ENDED'"),
-        ("ENDED AT THE MEMBER'S REQUEST", "status <> 'ENDED AT THE MEMBER''S REQUEST'"),
+        ("ENDED", "status IS DISTINCT FROM 'ENDED'"),
+        (
+            "ENDED AT THE MEMBER'S REQUEST",
+            "status IS DISTINCT FROM 'ENDED AT THE MEMBER''S REQUEST'",
+        ),
     ],
     ids=["plain", "holding-a-quote"],
 )
@@ -236,20 +240,23 @@ def test_a_when_a_kind_holds_is_kept_and_joined_with_the_end() -> None:
     )
     assert miss is None
     assert kinds == [
-        {"count": 1, "when": "(tier = 'gold' OR tier = 'silver') AND status <> 'ENDED'"},
-        {"count": 2, "when": "status <> 'ENDED'"},
+        {
+            "count": 1,
+            "when": "(tier = 'gold' OR tier = 'silver') AND status IS DISTINCT FROM 'ENDED'",
+        },
+        {"count": 2, "when": "status IS DISTINCT FROM 'ENDED'"},
     ]
 
 
 @pytest.mark.parametrize(
     ("marker", "when"),
     [
-        (("visits", "0"), "visits <> 0"),
-        (("visits", "-3"), "visits <> -3"),
-        (("fee", "12.50"), "fee <> 12.50"),
-        (("lapsed", "true"), "lapsed <> TRUE"),
-        (("pass state", "ENDED"), "\"pass state\" <> 'ENDED'"),
-        (("visits", "0E-100000000"), "visits <> 0"),
+        (("visits", "0"), "visits IS DISTINCT FROM 0"),
+        (("visits", "-3"), "visits IS DISTINCT FROM -3"),
+        (("fee", "12.50"), "fee IS DISTINCT FROM 12.50"),
+        (("lapsed", "true"), "lapsed IS DISTINCT FROM TRUE"),
+        (("pass state", "ENDED"), "\"pass state\" IS DISTINCT FROM 'ENDED'"),
+        (("visits", "0E-100000000"), "visits IS DISTINCT FROM 0"),
     ],
     ids=["int", "negative-int", "decimal", "bool", "a-name-that-needs-quoting", "a-long-exponent"],
 )
@@ -284,3 +291,33 @@ def test_a_marker_column_the_periods_cannot_read_is_refused(marker: Tuple[str, s
     kinds, miss = with_end_marker([{"count": 1}], _target(marker))
     assert kinds == [{"count": 1}]
     assert miss is not None and repr(marker[0]) in miss
+
+
+class _Version:
+    """One version of a pass, as a ``when`` reads it."""
+
+    def __init__(self, status: Any) -> None:
+        self.key = ("version", id(self))
+        self._status = status
+
+    def get(self, column: str) -> Any:
+        return self._status if column == "status" else None
+
+    def follow(self, relationship: str) -> None:
+        return None
+
+    def previous(self) -> None:
+        return None
+
+
+def test_a_version_whose_marker_column_holds_no_value_keeps_its_periodic_rows() -> None:
+    # A NULL is not the marker's value, so the version that holds it is not the marked one.
+    (kind,), why = with_end_marker([{"count": 1}], _target(("status", "ENDED")))
+    assert why is None
+    model = model_from_json(
+        {"exposes": {"tier_version": {"columns": {"status": {"type": "string"}}}}}
+    )
+    checked = check(parse(kind["when"], side=Side.FLUX), model, "tier_version")
+    assert checked.evaluate(_Version(None)) is True
+    assert checked.evaluate(_Version("ACTIVE")) is True
+    assert checked.evaluate(_Version("ENDED")) is False

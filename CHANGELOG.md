@@ -71,7 +71,7 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - `init` wrote a periods entry that kept writing periodic rows after an entity's end when the contract ends entities
   by a marker (`lifecycle.endMarker`): the marked version is an entity's last and stays open to the window's end, so
   it held every later period. Each kind of the entry now has a `when` that leaves the marked version out, such as
-  `status <> 'ENDED'`, joined by `AND` to a `when` the kind already has; the value is written as a literal of the
+  `status IS DISTINCT FROM 'ENDED'` (a version whose marker column holds no value keeps its rows), joined by `AND` to a `when` the kind already has; the value is written as a literal of the
   column's type, quoted by the expression writer. A marker column the periods cannot read leaves the table
   unprojected, with the reason. A contract without an end marker writes the bundle it wrote before.
 

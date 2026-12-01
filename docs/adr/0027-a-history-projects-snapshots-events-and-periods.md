@@ -661,8 +661,9 @@ version that holds the marker's value, and that version stays open to the window
 a periods entry with one kind and no `when`, and `match: overlap` gives a period to every version valid in it, so the
 marked version held every period after the entity's end.
 
-- **What is written.** Each kind of the entry gets `when: <column> <> <value>`, the end column and the marker's value,
-  joined by `AND` to a `when` the kind already holds. The amendment of 2026-11-24 already lets a kind's `when` read
+- **What is written.** Each kind of the entry gets `when: <column> IS DISTINCT FROM <value>`, the end column and the
+  marker's value, joined by `AND` to a `when` the kind already holds. `IS DISTINCT FROM` treats NULL as a value, so a
+  version whose marker column holds none is not left out, where `<>` would be false on it. The amendment of 2026-11-24 already lets a kind's `when` read
   the end column, and this one is known at plan time: false on the marked version, true on every other.
 - **The literal.** The value is read as the column's own value (a `STRING` as text, a `BOOL` from `true` or `false`,
   an `INT` or `DECIMAL` as a number) and written by the expression writer, so a quote in it is doubled and no

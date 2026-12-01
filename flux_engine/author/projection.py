@@ -43,7 +43,7 @@ from flux_engine.author.history import (
     structural_record,
 )
 from flux_engine.core.clock import parse_rfc3339_ms
-from flux_engine.expr2.ast import And, Column, Compare, unparse
+from flux_engine.expr2.ast import And, Column, IsDistinctFrom, unparse
 from flux_engine.expr2.functions import add_months
 from flux_engine.expr2.parser import Side, parse
 from flux_engine.expr2.rules import _literal
@@ -645,10 +645,12 @@ def with_end_marker(
     """*kinds* with a ``when`` that leaves out the version holding the history's end marker.
 
     Under an end marker the marked version is an entity's last and stays open to the window's
-    end, so it would hold every later period; ``<column> <> <value>`` leaves it out, joined by
-    ``AND`` to a ``when`` a kind already holds. The value is written as a literal of the
-    column's type through the expression writer, so a quote in it is quoted. The second member
-    is ``None``, or why the periods cannot read the marker column, with *kinds* as they were.
+    end, so it would hold every later period; ``<column> IS DISTINCT FROM <value>`` leaves it
+    out, joined by ``AND`` to a ``when`` a kind already holds. A version whose marker column
+    holds no value is not the marked one, so the test treats NULL as a value (``<>`` would be
+    false on it). The value is written as a literal of the column's type through the expression
+    writer, so a quote in it is quoted. The second member is ``None``, or why the periods cannot
+    read the marker column, with *kinds* as they were.
     """
     found = [dict(kind) for kind in kinds]
     if target.marker is None:
@@ -666,7 +668,7 @@ def with_end_marker(
             f"the end marker of {target.expose_id} is on {name!r}, which a periods kind cannot "
             f"read: {why}, so the periods would go on past an entity's end"
         )
-    ended = Compare("<>", Column(name=name), _literal(value, f"lifecycle.endMarker of {name}"))
+    ended = IsDistinctFrom(Column(name=name), _literal(value, f"lifecycle.endMarker of {name}"))
     for kind in found:
         before = kind.get("when")
         tree = ended if before is None else And(parse(str(before), side=Side.FLUX).tree, ended)
