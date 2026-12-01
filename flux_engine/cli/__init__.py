@@ -72,6 +72,12 @@ from flux_engine.cli.commands.accuracy import (
 from flux_engine.cli.commands.accuracy import _require_rfc3339 as _require_rfc3339
 from flux_engine.cli.commands.apply import _cmd_apply
 from flux_engine.cli.commands.calibrate import _cmd_calibrate, check_fit_options
+from flux_engine.cli.commands.clone import (
+    _cmd_clone_replay,
+    _cmd_clone_start,
+    _cmd_clone_status,
+    _cmd_clone_step,
+)
 from flux_engine.cli.commands.describe import _cmd_describe
 from flux_engine.cli.commands.explain import _cmd_explain
 from flux_engine.cli.commands.expr import _cmd_expr_eval, _cmd_expr_model
@@ -332,6 +338,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
             start_forkserver_early(getattr(args, "jobs", None))
         return _run_command(dispatch[args.command], args)
+
+    if args.command == "clone":
+        clone_dispatch = {
+            "start": _cmd_clone_start,
+            "step": _cmd_clone_step,
+            "status": _cmd_clone_status,
+            "replay": _cmd_clone_replay,
+        }
+        if args.clone_command in clone_dispatch:
+            return _run_command(clone_dispatch[args.clone_command], args)
+        _children(parser)["clone"].error("clone requires a subcommand: start, step, status, replay")
 
     if args.command == "accuracy":
         accuracy_dispatch = {

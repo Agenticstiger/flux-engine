@@ -30,6 +30,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import pytest
 
 from flux_engine.clone import (
+    ContinuationBlock,
     ContinuationStats,
     ContinuedHistory,
     EntityAtHorizon,
@@ -540,14 +541,18 @@ def _history(name: str) -> Tuple[Dict[str, Any], Any, Any, Any]:
 def _engine(continuation: Dict[str, Any]) -> Tuple[Any, Any, List[Any]]:
     case, entry, plan, specs = _history(continuation["history"])
     rule: Optional[ContinuedHistory] = None
+    block = ContinuationBlock(histories=())
     if continuation["rule"] is not None:
-        rule = read_continuation_block(
+        block = read_continuation_block(
             {"histories": [{"emit": EXPOSE, **continuation["rule"]}]},
             histories=[entry],
             where="vectors",
-        ).rule_for(EXPOSE)
+        )
+        rule = block.rule_for(EXPOSE)
     kind = LogicalKind.DATE if case["kind"] == "DATE" else LogicalKind.TIMESTAMP
-    cont = continuation_for(th._root(), SIM, EXPOSE, entry, kind=kind, specs=specs, rule=rule)
+    cont = continuation_for(
+        th._root(), SIM, EXPOSE, entry, kind=kind, specs=specs, rule=rule, block=block.digest()
+    )
     return cont, plan, specs
 
 

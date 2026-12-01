@@ -6,7 +6,7 @@ title: "ADR 0043: a living clone runs a world forward on a clock"
 
 ## Status
 
-Accepted 2026-11-29. Not built yet. This is the deterministic mode, `fidelity: deterministic`. It relaxes section 11
+Accepted 2026-11-29; the clock is built for the clone directory (amendment 2026-12-01). This is the deterministic mode, `fidelity: deterministic`. It relaxes section 11
 of [ADR 0017](./0017-an-entity-is-a-chain-of-versions.md) for cloned emits and adds a clone-only progress topic
 beside section 9 of [ADR 0038](./0038-a-kafka-sink-keys-records-by-entity-delivers-each-stream-exactly-once-and-sends-only-what-its-audience-may-see.md).
 The formats another tool needs to verify a clone (the clock, the `clone`, `open` and `agentic` blocks, the tick leaf,
@@ -280,3 +280,15 @@ its description and is reviewed against this table before it merges.
 - A rule that must read the whole window: it would need a design of its own before a clone could carry it.
 - A key layout with room for arrivals: a natural key laid out in bins could then be cloned beside them.
 - A broker that keeps a consumer group's offsets indefinitely: the progress topic could go.
+
+## Amendment of 2026-12-01: what is built, a stream's end, and where the tick comes from
+
+- **Status.** The clock is built for the clone directory: `fluxsim clone start`, `step`, `status` and `replay` run a
+  recorded world forward, one tick at a time, into a directory of segments and leaves. Checkpoints, `verify` of a
+  clone and the exports come later; nothing here reads them yet.
+- **No tombstone.** A continued stream's NDJSON carries no tombstone after a `d`: the row of a `d` is the event. A sink
+  that needs a tombstone adds it.
+- **The tick and the clone id until flux-spec 0.6.0.** The specification does not yet read a clone block. Until it does,
+  the tick comes from `--tick` (it is not read from a clone block), and the `clone` member of the clone id is the
+  digest of the continuation block. No row depends on the tick size, the pace or a pause, but the head does depend on
+  the tick size, through where the leaves cut, so `replay` is given the tick the clone was made with.

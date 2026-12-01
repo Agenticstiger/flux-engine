@@ -11,8 +11,11 @@ times (:mod:`~flux_engine.clone.events`), the deltas to the versions table
 (:mod:`~flux_engine.clone.deltas`), the key policy and the reach (:mod:`~flux_engine.clone.keys`) and
 what a continued history refuses (:mod:`~flux_engine.clone.refusals`).
 
-Nothing here reads a clock, a tick, a window or ``spec.timeBounds.end``, and nothing in the
-engine imports this package yet: no sink, command or stage runs a continuation.
+Nothing in the modules above reads a clock, a tick, a window or ``spec.timeBounds.end``. The
+driver (:mod:`~flux_engine.clone.run`) is the one that does: it runs a recorded world forward on
+a clock, one tick at a time, and ``fluxsim clone`` is its command. ``plan`` reads the block's
+reach and rates (:mod:`~flux_engine.clone.plan_lines`) and loads this package only for a bundle
+that declares one; ``fluxsim --help`` never does.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ from flux_engine.clone.continuation import (
     CHANGE,
     END_CLOSE,
     END_FINAL,
+    MAX_STEPS_PER_TICK,
     POSITION_END,
     POSITION_LENGTH,
     POSITION_LIFE,
@@ -45,6 +49,7 @@ from flux_engine.clone.continuation import (
     Step,
     StepCursor,
     advance,
+    check_step_rate,
     continuation_for,
     continue_entity,
     horizon_state,
@@ -78,7 +83,20 @@ from flux_engine.clone.keys import (
     reach_column,
     reach_of,
 )
-from flux_engine.clone.refusals import check_continuable, refuse
+from flux_engine.clone.refusals import check_continuable, refuse, refuse_rate, refuse_steps
+from flux_engine.clone.run import (
+    CloneError,
+    CloneReport,
+    CloneStatus,
+    CloneUsageError,
+    WallClock,
+    clone_status,
+    parse_instant,
+    parse_pace,
+    replay_clone,
+    start_clone,
+    step_clone,
+)
 
 __all__ = [
     "CHANGE",
@@ -89,6 +107,7 @@ __all__ = [
     "END_FINAL",
     "IDENTIFIER",
     "INSERT",
+    "MAX_STEPS_PER_TICK",
     "NAMESPACE",
     "OPS",
     "POSITION_END",
@@ -120,6 +139,7 @@ __all__ = [
     "advance_events",
     "check_continuable",
     "check_reach",
+    "check_step_rate",
     "continuation_for",
     "continuation_member",
     "continue_entity",
@@ -135,8 +155,21 @@ __all__ = [
     "record_order",
     "record_times",
     "refuse",
+    "refuse_rate",
+    "refuse_steps",
     "start_cursor",
     "start_events",
     "version_deltas",
     "without_continuation",
+    "CloneError",
+    "CloneReport",
+    "CloneStatus",
+    "CloneUsageError",
+    "WallClock",
+    "parse_instant",
+    "parse_pace",
+    "replay_clone",
+    "start_clone",
+    "clone_status",
+    "step_clone",
 ]

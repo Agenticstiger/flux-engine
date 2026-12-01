@@ -1,0 +1,57 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""The codes of a continued history and of a living clone (KERNEL-SPEC-2 section 8.8, ADR 0043).
+
+``FLX-3406`` is the per-tick step cap, ``FLX-3407`` a clone's record that its recomputation does not
+reproduce and ``FLX-3408`` a clone directory that cannot be used.
+
+Light on purpose, like :mod:`flux_engine.core.sizing`: ``fluxsim explain`` lists the codes without
+loading the continuation kernel (:mod:`flux_engine.clone`), which raises them.
+"""
+
+from __future__ import annotations
+
+from flux_engine.core.errors import ErrorCode, register
+
+__all__ = ["FLX_3406", "FLX_3407", "FLX_3408"]
+
+FLX_3406: ErrorCode = register(
+    "FLX-3406",
+    "a continued history takes more steps in one tick than the cap allows",
+    "A continued history is read one tick at a time, and one entity takes at most 4096 steps in "
+    "a tick: a tick is one call that brings an entity's steps or events up to an instant. A dwell "
+    "or a length whose mean is a unit or two gives a step every unit or two, so a tick of many "
+    "units would loop for millions of steps. The continuation is refused before any draw when a "
+    "dwell's mean, or the mean of the history's own length, in the chain's unit, gives more than "
+    "4096 expected steps for one entity in one tick, and a call is refused when an entity takes "
+    "more than the cap in it. The message names the history's emit, the entity and the instant "
+    "the call went through. Raise the dwell's mean or cut the tick to fewer units.",
+)
+
+FLX_3407: ErrorCode = register(
+    "FLX-3407",
+    "a clone's record and its recomputation disagree",
+    "A clone is a record that anyone can recompute from the bundle and the recorded run: one leaf "
+    "for each tick and a head over the leaves. This code is raised when the recomputation does not "
+    "give the record: a replay whose head is not the one asserted with --assert-head, a tick "
+    "whose regenerated leaf is not the recorded one when a clone is stepped on, and a recorded run "
+    "whose run digest is not the one generating it again gives. The message names the tick and the "
+    "two heads or digests, and nothing else the records hold. Check that the bundle, the state "
+    "directory and the run id are the ones the clone was made from, and that the clone directory "
+    "was not edited; a clone whose record does not hold is not stepped on.",
+)
+
+FLX_3408: ErrorCode = register(
+    "FLX-3408",
+    "a clone directory cannot be used",
+    "A clone lives in a directory of its own, written by one process at a time, and a command "
+    "refuses one it cannot trust: the lock is held by another writer, the directory is not empty "
+    "when a clone starts in it, it holds a link or a file that is not a plain file or directory, a "
+    "segment or a manifest is missing, changed or not the clone's, source.json or the bundle it "
+    "names is missing or changed, or the bundle gives a clone other than the one recorded (its "
+    "continuation block, plan, run digest, input digest, G or streams differ). Start the clone in "
+    "a new directory, wait for the other writer, or restore the directory and the bundle it was "
+    "made from.",
+)

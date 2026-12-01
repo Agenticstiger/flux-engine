@@ -1,0 +1,24 @@
+usage: fluxsim clone [-h] <command> ...
+
+A living clone runs the world of a recorded run on past the end of its
+history, one tick at a time, and keeps a record any tool can verify: one leaf
+per tick and a Merkle tree head over them. Nothing about the pace or where a
+run paused is in a digest. No row depends on the tick size, but the head does.
+
+examples:
+  # start a clone of a recorded run and step it 30 ticks
+  fluxsim clone start ./bundle --run-id de72fa4b22711c52 --clone-dir ./clone --ticks 30
+
+  # where a clone stands, and its head
+  fluxsim clone status ./clone
+
+options:
+  -h, --help  show this help message and exit
+
+commands:
+  start       start a clone of a recorded run
+  step        step a clone on
+  status      show where a clone stands
+  replay      recompute a clone's head from the bundle and the run alone
+
+docs: https://agenticstiger.github.io/flux/engine/reference/cli/clone.html

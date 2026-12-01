@@ -1035,7 +1035,13 @@ in a TIMESTAMP chain under a DATE column records on the day after. Records go by
 from, the instant it next changes (or none) and whether it has ended; for events it also holds the record time the
 next event is held to. A step is a function of the rules and the cursor alone, so a cursor saved after any step and read
 back gives the steps and the events of one uninterrupted run. The cursor document carries no identity of the
-continuation or its seed, so the checkpoint that stores it binds it to them. A step of the events goes to a given
+continuation's seed, so the checkpoint that stores it binds it to that; it carries `block`, the digest of the
+continuation block it was written under. Its entity and every instant (`origin`, `changeAt`, and an events cursor's
+`record`) are decimal strings, a JSON number above `2^53` not being read back exactly (RFC 7493 section 2.2); the
+other counters are integers. A cursor is read back only when the entity and each instant are canonical decimals below
+`2^64` (no sign, no leading zero, no space), `version` is at least 0, `origin` is at least `G`, `changeAt` is after
+`origin`, there is one level for each tracked column, `record` is at least `G+` and `block` is the digest in use;
+anything else is refused naming the field. A step of the events goes to a given
 instant, in the chain's unit: it takes the entity's changes only while the next one starts at or before it, and gives
 the next event the stream keeps, or none with the cursor where it stopped when the next change starts after the
 instant, there is none or the entity ended. A change whose event `on` or `when` leaves out is taken and
@@ -1058,7 +1064,8 @@ is continued), or one INT column with neither a declared range nor bins, whose k
 from 1, so row `N + p` takes `N + p + 1`. Every other primary key is `FLX-3403`, a key spread over a declared range
 among them. A row past an identifier's space, or past the INT ceiling `2^63 - 1`, is refused. Every other column of a
 continued row is drawn on the generator's cell path at row `N + p`, as a genesis row's is, and a column whose draw reads
-`N` is refused where the rules are compiled (today `plan` refuses `continuation` as a whole).
+`N` is refused where the rules are compiled, which `plan` runs (`FLX-3403`, naming the emit and the column): a column under
+`allocation: exact`, a column a generator plugin makes, and a rule that holds a window over siblings.
 
 **The reach** is the least declared range end of the history's validity columns and of each events emit's change and
 record columns, held in milliseconds, a DATE end covering its whole day. A step, in its chain's unit, and a record, in
@@ -1066,16 +1073,54 @@ its date column's unit, are compared to it in milliseconds, a day as its midnigh
 unit's. ADR 0017 section 11 is relaxed for continued emits: their date ranges may pass `spec.timeBounds.end`. A change
 or a record past the reach is refused. How far a continuation goes is the reach or the key room, whichever comes
 first: the room is `space - N` rows for an identifier, `2^63 - 1 - N` for an INT key and none for the version key, in
-rows per stream.
+rows per stream. With dates as records under a TIMESTAMP chain, a record is a whole day and a call takes steps to the end
+of the day its tick ends in, so a clone stops at the last tick whose whole-day window ends by the reach: it can stop up
+to one day before the reach. An explicit stop (`--ticks` or `--to`) past that tick is refused up front (`FLX-3403`),
+naming the last tick that can be written.
 
 **Refused in this version** (`FLX-3403`, naming the emit): `parent.lifetime: true`, a parent that is itself a history,
 `snapshots` and `periods` of the continued history, a column of its emit under `allocation: exact`, a `within` entry
-with `exposure: true` on it, an events emit whose `lag` has no bin of weight above zero, and a primary key the
+with `exposure: true` on it, an events emit whose `lag` has no bin of weight above zero, two events emits whose names are
+equal once case is folded (they would share one directory on a case-insensitive filesystem), and a primary key the
 paragraph above does not admit. A `derive` or `when` on a continued emit whose value holds a window over a row's
 siblings (EXPR-SPEC-2 section 5) is refused: its partition is the whole expose, so a continued row would move a genesis
-row's value. A rule that reads `spec.timeBounds.end` is refused where the rules are compiled (today `plan` refuses
-`continuation` as a whole), which is where the bundle is planned. A rate outside section 5.4's bounds is
-`FLX-5021`.
+row's value. A rule that reads `spec.timeBounds.end` is refused where the rules
+are compiled, which is `plan`: a `within` entry and a period read the window, and a lifetime's duration is refused
+because it may read the window's end, which it does under `endPastWindow: open`, where an end past the window is NULL.
+That is the one check of the block, which the clone driver runs again before it generates a stream, so
+what `plan` accepts a clone runs. A rate outside section 5.4's bounds is
+`FLX-5021`. An events emit that is continued also refuses, naming the emit and the column: a column that is, or maps
+through `before` or `after` to, the history's validity start, its validity end or its primary key (its surrogate
+key), since such a column has no value until the version closes and a step of the continuation gives no version that
+has closed; and a plain `when`, which reads row values that the continuation does not draw before it keeps an event
+(`on` is read as before).
+
+**The clone's stream.** A continued stream's NDJSON carries no tombstone after a `d`: the row of a `d` is the
+event, and a sink that needs a tombstone adds it. A column of an events emit that has no `before`, `after`, `op`,
+`at`, `date` or `type` role and shares the name of a column of the history's emit holds the history's value of the
+version the event is about, as a genesis row does (section 8.5); a continued row takes the same value. Until the
+specification reads a clone block, the `clone` member of the clone's identity is the digest of the continuation
+block. A signal (`SIGINT` or `SIGTERM`) ends the tick in hand and commits it, even when its wall time is not yet due,
+so a paused clone is at a tick boundary. No row depends on the tick size, the pace or a pause, but the head does depend on
+the tick size, through where the leaves cut, so a replay is given the tick the clone was made with. A clone's record that its
+recomputation does not give (a head, a leaf or a run digest) is `FLX-3407`, naming the tick and the two digests; a
+clone directory that cannot be used (a lock held, a directory that is not empty at a start, a link, a segment or
+manifest that changed, a source that is missing or moved, or a bundle that gives another clone) is `FLX-3408`.
+
+**The step cap** (`FLX-3406`). A call that brings one entity's steps or events up to an instant is a tick, and one
+entity takes at most `4096` steps in a tick. A call that takes a 4097th is refused, naming the history's emit, the
+entity and the instant it went through, and nothing that depends on the records past it. The call is the iterator of
+`continue_entity`, a read of `StepCursor.through` or a step of `advance_events` (a change `on` or `when` leaves out is
+a step taken), each with a `max_steps` that defaults to the cap. A driver that knows its tick length also checks it
+before any draw: a dwell whose mean, or a `length` whose mean, in the chain's unit and at least one unit, gives
+`window / mean > 4096` expected steps is refused, where the window is the span a call reaches past the tick before it: the tick,
+or the tick widened to whole days when the chain is a TIMESTAMP and the records are dates, since a call takes steps to
+the end of the day its tick ends in. The first call runs from `G` to that day's end, so from an unaligned `G` the window
+is up to a day more than the tick; a DATE chain counts whole days, one more under `dayBefore` on the first call. An event a lag holds past its tick keeps its entity's later steps for the tick its record falls in, so that tick can count more than the window; the cap in the call, not this check, bounds it. The
+refusal names the window it checked and advises a shorter tick only when one can help. The mean of an exponential dwell is its `mean`, a histogram dwell's the
+mean of its bins taken at the middle of the units each holds, weighted, with its `open` weight at the lower edge of
+the last bin, and a `length`'s that of its table; every member of a dwell family is checked, and the `length` where
+the rule declares no dwell or a level of the family's column has none. The cap moves no draw.
 
 **Section 12.** The `continue` path is additive: the literal `continue` stands after `exposeId` where no other shape has
 it, only a bundle that declares `continuation` reads it, nothing that exists moves (genesis is planned without the
