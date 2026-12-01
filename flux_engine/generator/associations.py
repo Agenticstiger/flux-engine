@@ -731,13 +731,7 @@ def held_pairings(plans: Sequence[Any], root: SeedTreeRoot) -> Dict[Tuple[Any, .
     the run (:func:`association_report`, :func:`association_notes`) reads it without working it
     out again.
     """
-    found: Dict[Tuple[Any, ...], Pairing] = {}
-    for plan in plans:
-        pair = plan_pairing(plan, root)
-        if pair is not None:
-            address = (plan.sim_id, plan.expose.expose_id, plan.seam_digest)
-            found[_held_key(root, address, pair[1].edges, pair[0])] = pair[1]
-    return found
+    return _pairings_by_key(plans, root, distinct_only=False)
 
 
 def association_report(
@@ -790,12 +784,19 @@ def pairings_of(plans: Sequence[Any], root: SeedTreeRoot) -> Dict[Tuple[Any, ...
     holds it as this process does (:func:`seed_pairings`) instead of working it out again. One
     that allows repeats reads a row's index alone and is not handed over.
     """
+    return _pairings_by_key(plans, root, distinct_only=True)
+
+
+def _pairings_by_key(
+    plans: Sequence[Any], root: SeedTreeRoot, *, distinct_only: bool
+) -> Dict[Tuple[Any, ...], Pairing]:
+    """The pairing of each association *plans* read, by the key it is held under."""
     found: Dict[Tuple[Any, ...], Pairing] = {}
     for plan in plans:
-        held = plan_pairing(plan, root)
-        if held is not None and held[0].distinct:
+        pair = plan_pairing(plan, root)
+        if pair is not None and (pair[0].distinct or not distinct_only):
             address = (plan.sim_id, plan.expose.expose_id, plan.seam_digest)
-            found[_held_key(root, address, held[1].edges, held[0])] = held[1]
+            found[_held_key(root, address, pair[1].edges, pair[0])] = pair[1]
     return found
 
 
