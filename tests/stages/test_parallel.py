@@ -14,6 +14,7 @@ three, and compare everything the run hands on.
 from __future__ import annotations
 
 import os
+import pickle
 import subprocess
 import sys
 import threading
@@ -25,7 +26,8 @@ from typing import Any, List
 
 import pytest
 
-from flux_engine.core.errors import FluxError
+from flux_engine.core.errors import ErrorCode, FluxError, is_registered
+from flux_engine.core.errors import get as get_code
 from flux_engine.core.seedtree import derive_root, digest_bytes
 from flux_engine.generator.rows import build_plan, generate_rows
 from flux_engine.seam.conform import render_row
@@ -89,19 +91,66 @@ def test_a_generation_refusal_anywhere_comes_before_a_framing_refusal() -> None:
     """One process generates every row before it renders any."""
     outcome = parallel._SliceOutcome
     refusals = [
-        outcome(framing_refusal=("FLX-3202", "row 3")),
+        outcome(framing_refusal=(get_code("FLX-3202"), "row 3")),
         outcome(),
-        outcome(generation_refusal=("FLX-5021", "row 9000")),
-        outcome(generation_refusal=("FLX-3402", "row 12000")),
+        outcome(generation_refusal=(get_code("FLX-5021"), "row 9000")),
+        outcome(generation_refusal=(get_code("FLX-3402"), "row 12000")),
     ]
-    assert parallel._first_refusal(refusals) == ("FLX-5021", "row 9000")
+    assert parallel._first_refusal(refusals) == (get_code("FLX-5021"), "row 9000")
     framing_only = [
         outcome(),
-        outcome(framing_refusal=("FLX-3202", "row 9")),
-        outcome(framing_refusal=("FLX-3203", "row 20")),
+        outcome(framing_refusal=(get_code("FLX-3202"), "row 9")),
+        outcome(framing_refusal=(get_code("FLX-3203"), "row 20")),
     ]
-    assert parallel._first_refusal(framing_only) == ("FLX-3202", "row 9")
+    assert parallel._first_refusal(framing_only) == (get_code("FLX-3202"), "row 9")
     assert parallel._first_refusal([outcome(), outcome()]) is None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("stage", ["generation", "framing"])
+def test_a_worker_refusal_carries_its_catalog_entry_to_a_process_that_never_registered_it(
+    monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    """The catalog fills by import, and a worker may import a module this process never does.
+
+    A slice's refusal therefore travels with its entry, not its code alone, and this process
+    raises it again from that entry, whatever its own catalog holds.
+    """
+    entry = ErrorCode("FLX-3999", "a refusal only a worker registers", "Raised by a slice.")
+    assert not is_registered(entry.code)
+
+    def refuse(*_args: Any, **_kwargs: Any) -> Any:
+        raise FluxError(entry, "row 7")
+
+    monkeypatch.setattr(parallel, "_take_run", lambda: None)
+    monkeypatch.setitem(
+        parallel._WORKER, "emits", {"e": (SimpleNamespace(counter_based=False), None)}
+    )
+    monkeypatch.setitem(parallel._WORKER, "root", None)
+    if stage == "generation":
+        monkeypatch.setattr(parallel, "new_tally", refuse)
+    else:
+        monkeypatch.setattr(parallel, "new_tally", lambda _plan: None)
+        monkeypatch.setattr(parallel, "generate_row_slice", lambda *_a, **_k: ())
+        monkeypatch.setattr(parallel, "written_rows", lambda _plan, rows: rows)
+        monkeypatch.setattr(parallel, "frame_block", refuse)
+    outcome = pickle.loads(pickle.dumps(parallel._run_slice(("e", 0, 10, False))))
+    with pytest.raises(FluxError) as raised:
+        parallel.FramedEmit("e", iter([outcome])).join()
+    assert raised.value.code == entry
+    assert raised.value.detail == "row 7"
+
+
+@pytest.mark.unit
+def test_a_worker_refusal_this_process_registers_is_raised_with_its_own_entry() -> None:
+    """A carried entry is a copy; where this process holds the code, its own entry is raised."""
+    own = get_code("FLX-3202")
+    carried = pickle.loads(pickle.dumps(own))
+    assert carried == own and carried is not own
+    outcome = parallel._SliceOutcome(framing_refusal=(carried, "row 3"))
+    with pytest.raises(FluxError) as raised:
+        parallel.FramedEmit("e", iter([outcome])).join()
+    assert raised.value.code is own
 
 
 @pytest.mark.unit

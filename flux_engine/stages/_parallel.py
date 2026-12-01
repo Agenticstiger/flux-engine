@@ -68,7 +68,8 @@ from decimal import setcontext
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.core import kernel2
-from flux_engine.core.errors import FluxError
+from flux_engine.core.errors import ErrorCode, FluxError, is_registered
+from flux_engine.core.errors import get as get_code
 from flux_engine.core.rng import kernel_context
 from flux_engine.core.seedtree import SeedTreeRoot
 from flux_engine.generator.associations import pairings_of, seed_pairings
@@ -232,9 +233,11 @@ class _SliceOutcome:
     same reason: one ``bytes`` object a slice, where a tuple of lines was one
     object a row for this process to unpickle, gather and join again.
 
-    A refusal travels as its code and detail and is raised again from the
-    parent's own catalog entry, so the parent's error is the very code
-    object one process would have raised.
+    A refusal travels as its catalog entry and detail. The parent raises it
+    again from its own entry for that code, so its error is the very code
+    object one process would have raised, and from the carried entry when
+    its catalog has none: the catalog fills by import, and a worker may have
+    imported a module the parent never does.
     """
 
     rows: Rows = ()
@@ -245,11 +248,11 @@ class _SliceOutcome:
     #: What the slice's rows came to for the facts of ``lifetimes`` and ``within`` that carry a
     #: target, when the emit has one (ADR 0024 section 7); the join adds the slices' counts.
     dates: Optional[DatesTally] = None
-    generation_refusal: Optional[Tuple[str, str]] = None
-    framing_refusal: Optional[Tuple[str, str]] = None
+    generation_refusal: Optional[Tuple[ErrorCode, str]] = None
+    framing_refusal: Optional[Tuple[ErrorCode, str]] = None
 
 
-def _first_refusal(outcomes: Sequence[_SliceOutcome]) -> Optional[Tuple[str, str]]:
+def _first_refusal(outcomes: Sequence[_SliceOutcome]) -> Optional[Tuple[ErrorCode, str]]:
     """The refusal one process would have raised: any generation one first, by row."""
     for outcome in outcomes:
         if outcome.generation_refusal is not None:
@@ -352,13 +355,13 @@ def _run_slice(task: Tuple[str, int, int, bool]) -> _SliceOutcome:
             plan, generate_row_slice(plan, start, stop, root=_WORKER["root"], tally=tally)
         )
     except FluxError as error:
-        return _SliceOutcome(generation_refusal=(error.code.code, error.detail))
+        return _SliceOutcome(generation_refusal=(error.code, error.detail))
     try:
         # The slice a column at a time; a slice that cannot be is rendered row by row, so a
         # refusal is the row renderer's own, naming its row.
         block, count = frame_block(rows, expose, first_row=start)
     except FluxError as error:
-        return _SliceOutcome(framing_refusal=(error.code.code, error.detail))
+        return _SliceOutcome(framing_refusal=(error.code, error.detail))
     return _SliceOutcome(rows=rows if keep_rows else (), block=block, count=count, dates=tally)
 
 
@@ -406,8 +409,8 @@ class FramedEmit:
             raise _worker_stopped(self.expose_id) from error
         refusal = _first_refusal(outcomes)
         if refusal is not None:
-            code, detail = refusal
-            raise FluxError(code, detail)
+            entry, detail = refusal
+            raise FluxError(get_code(entry.code) if is_registered(entry.code) else entry, detail)
         rows = tuple(row for outcome in outcomes for row in outcome.rows)
         counted = [outcome.dates for outcome in outcomes if outcome.dates is not None]
         if counted:

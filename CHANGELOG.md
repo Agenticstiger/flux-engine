@@ -37,6 +37,12 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   every job count and shard. On a 16-CPU machine, a run of 2.68 million rows took 1.51 s against 1.63 s at 12
   and at 16 jobs, and its largest process held 240 MiB against 749 MiB at 12 jobs; no benchmark world is slower
   by more than its own spread, at 1, 4, 12 or 16 jobs.
+- A run imports less before it starts: `verify` and `ship` load only for a run that asks for them, the
+  stored-generator check only for an `apply` of its own plan, and authoring only for `init`. A plain run of the
+  related-star fixture loads 231 engine modules instead of 291, and a start-up budget test holds that line. A
+  worker's refusal now carries its catalog entry, so the run raises it again even when the module that registers
+  its code was never imported in the run's own process. A one-job run of that fixture started in 466 ms instead of
+  503 ms; no benchmark world is slower by more than its own spread, at 1 or 16 jobs.
 
 ### Fixed
 
