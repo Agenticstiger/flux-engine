@@ -28,11 +28,15 @@ FLX_4006: ErrorCode = register(
     "not a decimal string or not finite, a parameter that is negative or zero where it must be "
     "positive, xi other than zero, a sampling probability outside (0, 1], a count that is not a "
     "whole number of at least 1, an inner event other than a Gaussian one under Poisson sampling, "
-    "more than 65,536 events, nesting deeper than 8, or a decimal operation that overflows or is "
-    "invalid. Two entries that carry one release digest with different accounts are refused here "
-    "too, since neither can be taken as the release's loss. The message names the field, never its "
-    "value. Correct the event, or enter the release with the mechanism and scale it published. "
-    "Nothing was written.",
+    "nesting deeper than 8, or a decimal operation that overflows or is invalid. The same rules "
+    "hold for an event built in code, and an entry's release must be a digest (sha256: and 64 "
+    "lowercase hex digits). Work is bounded for the whole call, over every entry together: more "
+    "than 65,536 events, more than 4 distinct Poisson-sampled (sampling probability, noise "
+    "multiplier) pairs, or more than 256 distinct Laplace scales is refused before any "
+    "arithmetic. Two entries that carry one release digest with different accounts (event, unit, "
+    "group size or cover) are refused here too, since neither can be taken as the release's loss. "
+    "The message names the field, never its value. Correct the event, or enter the release with "
+    "the mechanism and scale it published. Nothing was written.",
 )
 
 FLX_4007: ErrorCode = register(
@@ -56,12 +60,16 @@ FLX_4008: ErrorCode = register(
     "A release may state the epsilon and delta of its own account, and a generator's account may "
     "state a total. The engine recomputes both. A stated epsilon is refused when it lies below "
     "every bound the engine knows for that entry alone at the stated delta: the ledger's "
-    "conversion and, for a zCDP or Gaussian entry, the closed form rho + 2 sqrt(rho ln(1/delta)). "
-    "A stated total is refused when it lies below the engine's composition of the entries it "
-    "lists, converted at the stated delta. The message names the release digest or the total, "
-    "and says which bound was missed, without printing the figures of the document. State an "
-    "epsilon at least as large as the engine's, or leave it out so the engine states its own. "
-    "Nothing was written.",
+    "conversion; for an event made only of zCDP-shaped parts (ZCDpEvent, GaussianDpEvent, "
+    "DiscreteGaussianDpEvent, alone, self-composed or composed), the closed form "
+    "rho + 2 sqrt(rho ln(1/delta)) with rho their sum; and for an event made only of "
+    "LaplaceDpEvent parts, the pure-DP sum of count / noise_multiplier. A stated total is refused "
+    "when it lies below the engine's composition of the entries it lists, converted at the stated "
+    "delta. A stated delta that is not strictly between 0 and 1, and a stated epsilon that is not "
+    "a finite number at or above zero, are refused too. The message names the release digest, or "
+    "says it is the total, and names the bounds that were missed, without printing the figures of "
+    "the document. State an epsilon at least as large as the engine's, or leave it out so the "
+    "engine states its own. Nothing was written.",
 )
 
 FLX_4009: ErrorCode = register(

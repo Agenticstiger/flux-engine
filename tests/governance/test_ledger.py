@@ -27,12 +27,14 @@ from tests.governance._ledger_support import (
     entries_of,
     entry,
     gaussian,
+    rel,
     repeated,
     zc,
 )
 
-# The reference library works in binary64, and a float result can sit a few units of its last place
-# above the exact value, so "never below" allows that much.
+# The Laplace comparison alone allows a slack: the reference library evaluates the Laplace curve in
+# binary64, and a float result can sit a few units of its last place above the exact value. Every
+# other comparison with the library meets "never below" strictly.
 FLOAT_SLACK = Decimal("1e-12")
 
 
@@ -40,7 +42,7 @@ def _total(case: Dict[str, Any]) -> L.Total:
     unit = L.Unit(case["ledgerUnit"]["expose"], tuple(case["ledgerUnit"]["relationships"]))
     entries = [
         L.Entry(
-            e["release"],
+            rel(e["release"]),
             L.parse_event(e["event"]),
             e["covers"],
             L.Unit(e["unit"]["expose"], tuple(e["unit"]["relationships"])),
@@ -102,7 +104,7 @@ def test_the_mixed_ledger_splits_its_delta_as_the_decision_says() -> None:
     assert total.approx_delta == Decimal("1E-7")
     assert total.approx_epsilon == Decimal("0.5")
     assert abs(total.conversion_epsilon + total.approx_epsilon - total.epsilon) < Decimal("1e-20")
-    assert [a.release for a in total.applied] == ["release-1", "release-2"]
+    assert [a.release for a in total.applied] == sorted([rel("release-1"), rel("release-2")])
 
 
 def test_the_group_privacy_row_equals_rho_one() -> None:
@@ -122,7 +124,8 @@ def test_the_group_privacy_row_equals_rho_one() -> None:
 # ---------------------------------------------------------------------------------------------
 
 _TIGHT = ("zcdp_", "gaussian_", "discrete_gaussian_", "poisson_q_1_")
-_LOOSE = ("laplace_", "poisson_q_0")
+_LAPLACE = ("laplace_",)
+_SAMPLED = ("poisson_q_0",)
 
 
 def _oracle_names(prefixes: tuple) -> List[str]:
@@ -144,11 +147,19 @@ def test_zcdp_and_gaussian_cases_equal_the_libraries_within_a_billionth(name: st
     assert total.best_order == Decimal(ORACLE_BY_NAME[name]["rdp"]["order"])
 
 
-@pytest.mark.parametrize("name", _oracle_names(_LOOSE))
-def test_laplace_and_sampled_cases_are_never_below_and_within_a_thousandth(name: str) -> None:
+@pytest.mark.parametrize("name", _oracle_names(_LAPLACE))
+def test_laplace_cases_are_never_below_and_within_a_thousandth(name: str) -> None:
     total = _oracle_total(name)
     reference = Decimal(ORACLE_BY_NAME[name]["rdp"]["epsilon"])
     assert total.epsilon >= reference - FLOAT_SLACK
+    assert total.epsilon - reference < Decimal("1e-3")
+
+
+@pytest.mark.parametrize("name", _oracle_names(_SAMPLED))
+def test_sampled_cases_are_never_below_and_within_a_thousandth(name: str) -> None:
+    total = _oracle_total(name)
+    reference = Decimal(ORACLE_BY_NAME[name]["rdp"]["epsilon"])
+    assert total.epsilon >= reference
     assert total.epsilon - reference < Decimal("1e-3")
 
 
@@ -163,7 +174,7 @@ def test_the_mixed_ledger_is_never_below_the_libraries() -> None:
 @pytest.mark.parametrize("name", [c["name"] for c in ORACLE["cases"] if c["pld"] is not None])
 def test_every_ledger_is_never_below_the_tighter_accountant(name: str) -> None:
     total = _oracle_total(name)
-    assert total.epsilon >= Decimal(ORACLE_BY_NAME[name]["pld"]["epsilon"]) - FLOAT_SLACK
+    assert total.epsilon >= Decimal(ORACLE_BY_NAME[name]["pld"]["epsilon"])
 
 
 def test_the_oracle_holds_every_vector_that_names_one() -> None:
@@ -467,9 +478,9 @@ def test_a_partial_entry_is_returned_apart_and_never_adds() -> None:
     both = L.compose([partial, full], "1e-5", LEDGER_UNIT)
     assert both.epsilon == alone.epsilon
     assert both.curve == alone.curve
-    assert [p.release for p in both.partial] == ["release-2"]
+    assert [p.release for p in both.partial] == [rel("release-2")]
     assert both.partial[0].leaves_out == ("exact one-way counts",)
-    assert [a.release for a in both.applied] == ["release-1"]
+    assert [a.release for a in both.applied] == [rel("release-1")]
 
 
 def test_an_entry_names_what_it_covers() -> None:

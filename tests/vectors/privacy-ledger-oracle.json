@@ -424,7 +424,7 @@
       }
     }
   ],
-  "command": "uv run --isolated --no-project --python 3.12 --with dp-accounting==0.7.0 python -I scripts/ledger_oracle.py tests/vectors/privacy-ledger-oracle.json",
+  "command": "uv run -q --isolated --no-project --python 3.12 --exclude-newer 2026-11-30 --with dp-accounting==0.7.0 python -I scripts/ledger_oracle.py tests/vectors/privacy-ledger-oracle.json",
   "library": "dp-accounting",
   "library_version": "0.7.0",
   "python_version": "3.12.13"

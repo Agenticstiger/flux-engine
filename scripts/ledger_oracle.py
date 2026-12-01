@@ -10,15 +10,17 @@ and records what two of its accountants say about it at the case's delta: the ``
 ``get_epsilon``. Floats are written with ``repr`` so no digit is lost, beside the library version and
 the Python version.
 
-Run it only in an isolated environment, and never add the library to ``uv.lock``::
+Run it only in an isolated environment, and never add the library to ``uv.lock``. The date after
+``--exclude-newer`` makes the library's own dependencies resolve the same way later::
 
-    uv run --isolated --no-project --python 3.12 --with dp-accounting==0.7.0 \\
-        python -I scripts/ledger_oracle.py tests/vectors/privacy-ledger-oracle.json
+    uv run -q --isolated --no-project --python 3.12 --exclude-newer 2026-11-30 \\
+        --with dp-accounting==0.7.0 python -I scripts/ledger_oracle.py \\
+        tests/vectors/privacy-ledger-oracle.json
 
 dp-accounting 0.7.0 pins ``typing-extensions~=4.9.0``, ``attrs<24`` and ``dm-tree~=0.1.8`` (which has
 no wheel past CPython 3.12), none of which the engine's lock can resolve, so the library cannot be a
-dependency group. The engine imports nothing from it; only the committed output is read, by
-``tests/governance/test_ledger_oracle.py``.
+dependency group. The engine imports nothing from it; only the committed output is read, and the
+comparisons are in ``tests/governance/test_ledger.py``.
 """
 
 from __future__ import annotations
@@ -168,8 +170,9 @@ def main(argv: list[str]) -> int:
         "library_version": metadata.version("dp-accounting"),
         "python_version": platform.python_version(),
         "command": (
-            "uv run --isolated --no-project --python 3.12 --with dp-accounting==0.7.0 "
-            "python -I scripts/ledger_oracle.py tests/vectors/privacy-ledger-oracle.json"
+            "uv run -q --isolated --no-project --python 3.12 --exclude-newer 2026-11-30 "
+            "--with dp-accounting==0.7.0 python -I scripts/ledger_oracle.py "
+            "tests/vectors/privacy-ledger-oracle.json"
         ),
         "cases": cases,
     }

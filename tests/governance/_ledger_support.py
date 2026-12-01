@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from decimal import Decimal
 from pathlib import Path
@@ -21,6 +22,11 @@ ORACLE_BY_NAME: Dict[str, Any] = {case["name"]: case for case in ORACLE["cases"]
 
 LEDGER_UNIT = L.Unit("customers", ("orders",))
 FINER_UNIT = L.Unit("customers", ())
+
+
+def rel(name: str) -> str:
+    """The release digest a test names by a short label: ``sha256:`` and the label's hash."""
+    return "sha256:" + hashlib.sha256(name.encode()).hexdigest()
 
 
 def zc(rho: str) -> Dict[str, Any]:
@@ -47,7 +53,7 @@ def entry(
 ) -> L.Entry:
     parsed = L.parse_event(event) if isinstance(event, dict) else event
     return L.Entry(
-        release,
+        release if release.startswith("sha256:") else rel(release),
         parsed,
         covers,
         unit or LEDGER_UNIT,

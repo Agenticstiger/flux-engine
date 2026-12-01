@@ -22,6 +22,11 @@ keep it one: a subtrahend or a divisor enters as a lower bound. Every curve valu
 of the true Renyi divergence, and the conversion rounds so that the epsilon it prints is never
 below the bound. A decimal operation that overflows or is invalid is refused (``FLX-4006``).
 
+**What a call may ask for.** Every event checks itself as it is built, so an event made in code is held to
+the rules of one read from a document. A call is held to ``MAX_EVENTS`` event nodes over all its entries,
+``MAX_SAMPLED_PAIRS`` distinct Poisson-sampled pairs and ``MAX_LAPLACE_SCALES`` distinct Laplace scales
+before any arithmetic (``FLX-4006``), and computes each distinct event's curve once.
+
 **What stays outside.** The module reads no file, calls no function of the engine and nothing in the
 engine calls it yet. The ledger's version, ``flux-ledger/1``, covers the orders, the curves and the
 conversion written here.
@@ -31,9 +36,9 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from decimal import (
     ROUND_CEILING,
     ROUND_HALF_EVEN,
@@ -46,6 +51,7 @@ from decimal import (
 from functools import lru_cache
 from typing import Any, Optional, Union
 
+from flux_engine.core.digest import DIGEST_PATTERN
 from flux_engine.core.errors import FluxError
 from flux_engine.governance.ledger_errors import FLX_4006, FLX_4007, FLX_4008, FLX_4009
 
@@ -242,9 +248,15 @@ _ORDER_TEXT: tuple[str, ...] = (
 
 ORDERS: tuple[Decimal, ...] = tuple(Decimal(text) for text in _ORDER_TEXT)
 
-#: The bounds of ADR 0041 section 8, checked before any arithmetic.
+#: The bounds of ADR 0041 section 8, checked before any arithmetic. ``MAX_EVENTS`` counts event
+#: nodes (one for each event object, however deep) and, in a call to ``compose``, sums over every
+#: entry of the call. The two limits after it bound the work: one Poisson-sampled Gaussian curve
+#: costs 0.3 to 8 seconds and one Laplace curve about 18 milliseconds, and a curve is computed once
+#: for each distinct parameter set in a call.
 MAX_EVENTS = 65_536
 MAX_DEPTH = 8
+MAX_SAMPLED_PAIRS = 4
+MAX_LAPLACE_SCALES = 256
 _MAX_TEXT = 64
 
 #: The arithmetic that turns an event into a curve and a curve into an epsilon: 60 significant
@@ -382,11 +394,64 @@ def _arithmetic() -> Iterator[None]:
 # ----------------------------------------------------------------------------------------------
 
 
+def _refuse(detail: str) -> FluxError:
+    return FluxError(FLX_4006, detail)
+
+
+def _check_decimal(
+    value: object, where: str, *, positive: bool = False, upto_one: str = ""
+) -> Decimal:
+    """Check a number an event holds, or refuse (``FLX-4006``): the rules of the parser, for any caller.
+
+    A ``Decimal`` that is finite and not negative, within the exponent range of the arithmetic and
+    with at most 64 digits. ``positive`` also refuses zero. ``upto_one`` is ``"open"`` for a value
+    below one or ``"closed"`` for at most one.
+    """
+    if not isinstance(value, Decimal):
+        raise _refuse(f"{where} is not a Decimal")
+    if not value.is_finite() or value.is_signed():
+        raise _refuse(f"{where} is not a finite, non-negative number")
+    if len(value.as_tuple().digits) > _MAX_TEXT:
+        raise _refuse(f"{where} holds more digits than the ledger reads")
+    if not value.is_zero() and not _CTX.Emin <= value.adjusted() <= _CTX.Emax:
+        raise _refuse(f"{where} is out of the range the arithmetic holds")
+    if positive and value.is_zero():
+        raise _refuse(f"{where} must be above zero")
+    if upto_one == "open" and value >= 1:
+        raise _refuse(f"{where} must be below one")
+    if upto_one == "closed" and value > 1:
+        raise _refuse(f"{where} must be at most one")
+    return value
+
+
+def _sized(event: object, depth: int, nodes: int) -> None:
+    """Record an event's depth and node count, refusing one past the limits (``FLX-4006``)."""
+    if depth > MAX_DEPTH:
+        raise _refuse(f"an event is nested deeper than {MAX_DEPTH}")
+    if nodes > MAX_EVENTS:
+        raise _refuse(f"an event holds more than {MAX_EVENTS} events")
+    object.__setattr__(event, "depth", depth)
+    object.__setattr__(event, "nodes", nodes)
+
+
+# Every event checks itself as it is built, with the rules the parser applies, so an event made
+# in code is held to the same bounds as one read from a document. ``depth`` and ``nodes`` come
+# from the children, so nothing recursive runs on an oversized event.
+
+
 @dataclass(frozen=True)
 class ZCDpEvent:
     """A mechanism that is ``rho``-zero-concentrated DP (``xi`` is zero)."""
 
     rho: Decimal
+    xi: Decimal = _ZERO
+    depth: int = field(init=False, default=1, compare=False, repr=False)
+    nodes: int = field(init=False, default=1, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        _check_decimal(self.rho, "ZCDpEvent.rho")
+        if not _check_decimal(self.xi, "ZCDpEvent.xi").is_zero():
+            raise _refuse("ZCDpEvent.xi is not zero")
 
 
 @dataclass(frozen=True)
@@ -394,6 +459,11 @@ class GaussianDpEvent:
     """Gaussian noise with a standard deviation of ``noise_multiplier`` times the sensitivity."""
 
     noise_multiplier: Decimal
+    depth: int = field(init=False, default=1, compare=False, repr=False)
+    nodes: int = field(init=False, default=1, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        _check_decimal(self.noise_multiplier, "GaussianDpEvent.noise_multiplier", positive=True)
 
 
 @dataclass(frozen=True)
@@ -402,6 +472,12 @@ class DiscreteGaussianDpEvent:
 
     sigma: Decimal
     sensitivity: Decimal = _ONE
+    depth: int = field(init=False, default=1, compare=False, repr=False)
+    nodes: int = field(init=False, default=1, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        _check_decimal(self.sigma, "DiscreteGaussianDpEvent.sigma", positive=True)
+        _check_decimal(self.sensitivity, "DiscreteGaussianDpEvent.sensitivity", positive=True)
 
 
 @dataclass(frozen=True)
@@ -409,6 +485,11 @@ class LaplaceDpEvent:
     """Laplace noise of scale ``noise_multiplier``, so epsilon-DP with ``1 / noise_multiplier``."""
 
     noise_multiplier: Decimal
+    depth: int = field(init=False, default=1, compare=False, repr=False)
+    nodes: int = field(init=False, default=1, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        _check_decimal(self.noise_multiplier, "LaplaceDpEvent.noise_multiplier", positive=True)
 
 
 @dataclass(frozen=True)
@@ -417,6 +498,19 @@ class PoissonSampledDpEvent:
 
     sampling_probability: Decimal
     event: GaussianDpEvent
+    depth: int = field(init=False, default=1, compare=False, repr=False)
+    nodes: int = field(init=False, default=1, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        _check_decimal(
+            self.sampling_probability,
+            "PoissonSampledDpEvent.sampling_probability",
+            positive=True,
+            upto_one="closed",
+        )
+        if not isinstance(self.event, GaussianDpEvent):
+            raise _refuse("PoissonSampledDpEvent.event is not a GaussianDpEvent")
+        _sized(self, 1 + self.event.depth, 1 + self.event.nodes)
 
 
 @dataclass(frozen=True)
@@ -425,6 +519,19 @@ class SelfComposedDpEvent:
 
     event: "Event"
     count: int
+    depth: int = field(init=False, default=1, compare=False, repr=False)
+    nodes: int = field(init=False, default=1, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.event, _EVENT_TYPES):
+            raise _refuse("SelfComposedDpEvent.event is not an event")
+        if (
+            isinstance(self.count, bool)
+            or not isinstance(self.count, int)
+            or not 1 <= self.count < 10**_MAX_TEXT
+        ):
+            raise _refuse("SelfComposedDpEvent.count is not a whole number of at least 1")
+        _sized(self, 1 + self.event.depth, 1 + self.event.nodes)
 
 
 @dataclass(frozen=True)
@@ -432,6 +539,22 @@ class ComposedDpEvent:
     """Events run one after another."""
 
     events: tuple["Event", ...]
+    depth: int = field(init=False, default=1, compare=False, repr=False)
+    nodes: int = field(init=False, default=1, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.events, tuple) or not self.events:
+            raise _refuse("ComposedDpEvent.events is not a non-empty tuple")
+        if len(self.events) > MAX_EVENTS:
+            raise _refuse(f"an event holds more than {MAX_EVENTS} events")
+        depth = 0
+        nodes = 1
+        for member in self.events:
+            if not isinstance(member, _EVENT_TYPES):
+                raise _refuse("ComposedDpEvent.events holds a value that is not an event")
+            depth = max(depth, member.depth)
+            nodes += member.nodes
+        _sized(self, depth + 1, nodes)
 
 
 @dataclass(frozen=True)
@@ -440,6 +563,12 @@ class EpsilonDeltaDpEvent:
 
     epsilon: Decimal
     delta: Decimal
+    depth: int = field(init=False, default=1, compare=False, repr=False)
+    nodes: int = field(init=False, default=1, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        _check_decimal(self.epsilon, "EpsilonDeltaDpEvent.epsilon")
+        _check_decimal(self.delta, "EpsilonDeltaDpEvent.delta", upto_one="open")
 
 
 Event = Union[
@@ -453,15 +582,23 @@ Event = Union[
     EpsilonDeltaDpEvent,
 ]
 
+_EVENT_TYPES = (
+    ZCDpEvent,
+    GaussianDpEvent,
+    DiscreteGaussianDpEvent,
+    LaplaceDpEvent,
+    PoissonSampledDpEvent,
+    SelfComposedDpEvent,
+    ComposedDpEvent,
+    EpsilonDeltaDpEvent,
+)
 
-def _refuse(detail: str) -> FluxError:
-    return FluxError(FLX_4006, detail)
+_SAFE_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,31}")
 
 
-def _label(key: object) -> str:
-    """A key of a document, shortened, for a message. Names only, never a value."""
-    text = key if isinstance(key, str) else type(key).__name__
-    return text if len(text) <= 32 else text[:32] + "..."
+def _label(key: object) -> Optional[str]:
+    """A key of a document for a message, only when it is a plain name: never document text."""
+    return key if isinstance(key, str) and _SAFE_KEY.fullmatch(key) else None
 
 
 def _number(value: object, where: str, *, positive: bool = False, upto_one: str = "") -> Decimal:
@@ -483,13 +620,7 @@ def _number(value: object, where: str, *, positive: bool = False, upto_one: str 
         not number.is_zero() and number.adjusted() < _CTX.Emin
     ):
         raise _refuse(f"{where} is out of the range the arithmetic holds")
-    if positive and number.is_zero():
-        raise _refuse(f"{where} must be above zero")
-    if upto_one == "open" and number >= 1:
-        raise _refuse(f"{where} must be below one")
-    if upto_one == "closed" and number > 1:
-        raise _refuse(f"{where} must be at most one")
-    return number
+    return _check_decimal(number, where, positive=positive, upto_one=upto_one)
 
 
 #: Each class: its required fields and its optional ones.
@@ -531,9 +662,12 @@ def _parse(node: Any, where: str, depth: int, counter: list[int]) -> Event:
         raise _refuse(f"{where} names no class the ledger knows")
     required, optional = _FIELDS[name]
     keys = {key for key in node if key != "class_name"}
-    unknown = sorted(_label(key) for key in keys if key not in required | optional)
+    unknown = sorted((key for key in keys if key not in required | optional), key=str)
     if unknown:
-        raise _refuse(f"{where} ({name}) carries a field it does not have: {unknown[0]}")
+        named = sorted(label for label in map(_label, unknown) if label is not None)
+        if named:
+            raise _refuse(f"{where} ({name}) carries a field it does not have: {named[0]}")
+        raise _refuse(f"{where} ({name}) carries an unrecognised field")
     missing = sorted(required - keys)
     if missing:
         raise _refuse(f"{where} ({name}) lacks the field {missing[0]}")
@@ -640,11 +774,6 @@ def _ln_pi_bounds() -> tuple[Decimal, Decimal]:
     """Bounds of ``ln(pi)``."""
     lo, hi = _pi_bounds()
     return _ln_dn(lo), _ln_up(hi)
-
-
-@lru_cache(maxsize=1)
-def _ln2_bounds() -> tuple[Decimal, Decimal]:
-    return _ln_dn(_TWO), _ln_up(_TWO)
 
 
 @lru_cache(maxsize=1)
@@ -850,14 +979,6 @@ def _sampling(q: Decimal, sigma: Decimal) -> _Sampling:
     return _Sampling(ln_q, ln_1mq, den, z0, root, {})
 
 
-def _log_add_up(a: Optional[Decimal], b: Decimal) -> Decimal:
-    """An upper bound of ``ln(exp(a) + exp(b))``; ``a`` is ``None`` for ``ln 0``."""
-    if a is None:
-        return b
-    high, low = (a, b) if a >= b else (b, a)
-    return _add_up(high, _ln_up(_add_up(_ONE, _exp_up(_sub_up(low, high)))))
-
-
 def _log_sum_up(terms: Sequence[Decimal]) -> Decimal:
     peak = max(terms)
     total = _ZERO
@@ -891,20 +1012,59 @@ _FRAC_MARGIN = Decimal(30)
 _FRAC_PREFILTER = Decimal(22)
 
 
+def _frac_terms(
+    s: _Sampling, alpha: Decimal, i: int, coefficient: Decimal
+) -> tuple[Decimal, Decimal, Decimal]:
+    """The next coefficient and the upper bounds of ``ln`` of the two terms ``s0_i`` and ``s1_i``.
+
+    *coefficient* is the absolute value of the generalised binomial coefficient at ``i - 1`` (one at
+    ``i = 0``), rounded up.
+    """
+    if i:
+        factor = _CTX.subtract(alpha, Decimal(i - 1)).copy_abs()
+        coefficient = _div_up(_mul_up(coefficient, factor), Decimal(i))
+        ln_c = _ln_up(coefficient)
+    else:
+        ln_c = _ZERO
+    ln_half = _ln_up(_HALF)
+    j = _CTX.subtract(alpha, Decimal(i))
+    # The side that integrates below z0.
+    d0 = _add_up(
+        _add_up(ln_c, _mul_up(Decimal(i), s.ln_q[1])),
+        _smul_up(j, s.ln_1mq[0], s.ln_1mq[1]),
+    )
+    d0 = _add_up(d0, _sdiv_up(Decimal(i * i - i), s.den[0], s.den[1]))
+    x0 = _sdiv_dn(_sub_dn(Decimal(i), s.z0[1]), s.root[0], s.root[1])
+    log_s0 = _add_up(_add_up(d0, ln_half), s.log_erfc(x0))
+    # The side that integrates above z0.
+    d1 = _add_up(
+        _add_up(ln_c, _smul_up(j, s.ln_q[0], s.ln_q[1])),
+        _mul_up(Decimal(i), s.ln_1mq[1]),
+    )
+    d1 = _add_up(d1, _sdiv_up(_CTX.subtract(_CTX.multiply(j, j), j), s.den[0], s.den[1]))
+    x1 = _sdiv_dn(_sub_dn(s.z0[0], j), s.root[0], s.root[1])
+    log_s1 = _add_up(_add_up(d1, ln_half), s.log_erfc(x1))
+    return coefficient, log_s0, log_s1
+
+
 def _log_a_frac(s: _Sampling, alpha: Decimal) -> Decimal:
     """An upper bound of ``ln A`` for a fractional order, or ``Infinity`` when it does not converge.
 
     Section 3.3 of the paper, as ``_compute_log_a_frac`` of dp-accounting 0.7.0 computes it: two
     series over ``i`` with the generalised binomial coefficient taken in absolute value (an upper
     bound) and ``erfc`` bounded above. Like the library it stops when both term sequences fall and
-    each is below ``exp(-30)`` of the total. The terms fall only as a power of ``i``, so a stricter
-    stop (the 60-digit resolution needs ``exp(-140)``) is not reachable in 1000 steps; instead the
-    neglected tail is allowed for: it is taken as at most ``2 (i + 1)`` times the last term of each
-    series, which holds for a power of ``i`` at least quadratic (the terms fall as ``i^-(alpha + 2)``
-    in every case compared with the library). That allowance, ``4 (i + 1) exp(-30)`` of the total,
-    is added to the bound.
+    each is below ``exp(-30)`` of the total, and also only once ``i > alpha``. The terms fall only as
+    a power of ``i``, so the neglected tail is allowed for, as follows.
+
+    Each term is ``|c_i| g_i``, with ``c_i`` the binomial coefficient of ``alpha`` and ``g_i`` the
+    rest. ``g_i`` does not rise with ``i`` on either side: ``f(u) = u^2 + ln erfc(u)`` falls (for
+    ``u <= 0`` trivially, for ``u > 0`` because ``erfc(u) < exp(-u^2) / (u sqrt(pi))``), and both
+    arguments of ``erfc`` rise with ``i``. For ``i > alpha``, ``|c_n| / |c_i| <= (i / n)^(alpha + 1)``
+    (each ratio ``1 - (alpha + 1) / (m + 1)`` is at most ``(m / (m + 1))^(alpha + 1)``). So each
+    side's tail beyond ``i`` is at most ``s_i i / alpha``, which is at most ``2 (i + 1) s_i`` for
+    ``alpha >= 1.1``, and the two sides together add at most ``4 (i + 1) exp(-30)`` of the total.
+    That allowance is added to the bound.
     """
-    ln_half = _ln_up(_HALF)
     # The running sums are kept relative to exp(reference), the largest term so far.
     reference: Optional[Decimal] = None
     sum0 = sum1 = _ZERO
@@ -912,29 +1072,7 @@ def _log_a_frac(s: _Sampling, alpha: Decimal) -> Decimal:
     last1: Optional[Decimal] = None
     coefficient = _ONE
     for i in range(_FRAC_STEPS):
-        if i:
-            factor = _CTX.subtract(alpha, Decimal(i - 1)).copy_abs()
-            coefficient = _div_up(_mul_up(coefficient, factor), Decimal(i))
-            ln_c = _ln_up(coefficient)
-        else:
-            ln_c = _ZERO
-        j = _CTX.subtract(alpha, Decimal(i))
-        # The side that integrates below z0.
-        d0 = _add_up(
-            _add_up(ln_c, _mul_up(Decimal(i), s.ln_q[1])),
-            _smul_up(j, s.ln_1mq[0], s.ln_1mq[1]),
-        )
-        d0 = _add_up(d0, _sdiv_up(Decimal(i * i - i), s.den[0], s.den[1]))
-        x0 = _sdiv_dn(_sub_dn(Decimal(i), s.z0[1]), s.root[0], s.root[1])
-        log_s0 = _add_up(_add_up(d0, ln_half), s.log_erfc(x0))
-        # The side that integrates above z0.
-        d1 = _add_up(
-            _add_up(ln_c, _smul_up(j, s.ln_q[0], s.ln_q[1])),
-            _mul_up(Decimal(i), s.ln_1mq[1]),
-        )
-        d1 = _add_up(d1, _sdiv_up(_CTX.subtract(_CTX.multiply(j, j), j), s.den[0], s.den[1]))
-        x1 = _sdiv_dn(_sub_dn(s.z0[0], j), s.root[0], s.root[1])
-        log_s1 = _add_up(_add_up(d1, ln_half), s.log_erfc(x1))
+        coefficient, log_s0, log_s1 = _frac_terms(s, alpha, i, coefficient)
         for side, log_term in ((0, log_s0), (1, log_s1)):
             if reference is None:
                 reference = log_term
@@ -951,7 +1089,8 @@ def _log_a_frac(s: _Sampling, alpha: Decimal) -> Decimal:
         assert reference is not None
         biggest = max(log_s0, log_s1)
         if (
-            last0 is not None
+            i > alpha
+            and last0 is not None
             and last1 is not None
             and log_s0 < last0
             and log_s1 < last1
@@ -996,33 +1135,154 @@ def _sum_sorted(values: Sequence[Decimal]) -> Decimal:
     return total
 
 
-def _curve(event: Event, memo: dict[Event, tuple[Decimal, ...]]) -> tuple[Decimal, ...]:
-    cached = memo.get(event)
-    if cached is not None:
-        return cached
-    out: tuple[Decimal, ...]
-    if isinstance(event, ZCDpEvent):
-        out = tuple(_zc_curve(event.rho))
-    elif isinstance(event, GaussianDpEvent):
-        out = tuple(_gaussian_curve(event.noise_multiplier))
-    elif isinstance(event, DiscreteGaussianDpEvent):
-        out = tuple(_discrete_gaussian_curve(event.sigma, event.sensitivity))
-    elif isinstance(event, LaplaceDpEvent):
-        out = tuple(_laplace_curve(event.noise_multiplier))
-    elif isinstance(event, PoissonSampledDpEvent):
-        out = _poisson_gaussian_curve(event.sampling_probability, event.event.noise_multiplier)
-    elif isinstance(event, SelfComposedDpEvent):
-        count = Decimal(event.count)
-        out = tuple(_mul_up(count, value) for value in _curve(event.event, memo))
+def _leaf_key(leaf: Event) -> tuple[int, Decimal, Decimal]:
+    """A fixed order of the leaf events of a composition, so no nesting moves a digit."""
+    if isinstance(leaf, ZCDpEvent):
+        return (0, leaf.rho, _ZERO)
+    if isinstance(leaf, GaussianDpEvent):
+        return (1, leaf.noise_multiplier, _ZERO)
+    if isinstance(leaf, DiscreteGaussianDpEvent):
+        return (2, leaf.sigma, leaf.sensitivity)
+    if isinstance(leaf, LaplaceDpEvent):
+        return (3, leaf.noise_multiplier, _ZERO)
+    if isinstance(leaf, PoissonSampledDpEvent):
+        return (4, leaf.sampling_probability, leaf.event.noise_multiplier)
+    raise _refuse(
+        "an EpsilonDeltaDpEvent sits inside another event; enter it as an entry of its own"
+    )
+
+
+def _flatten(event: Event, count: int, out: dict[Event, int]) -> None:
+    """The leaf events of *event* with how many times each runs, through every composition.
+
+    A leaf that appears twice is one leaf with its counts added, wherever it sits, so the curve of a
+    composition does not depend on how its parts are nested. The depth is at most ``MAX_DEPTH``.
+    """
+    if isinstance(event, SelfComposedDpEvent):
+        _flatten(event.event, count * event.count, out)
     elif isinstance(event, ComposedDpEvent):
-        parts = [_curve(member, memo) for member in event.events]
-        out = tuple(_sum_sorted([part[k] for part in parts]) for k in range(len(ORDERS)))
+        for member in event.events:
+            _flatten(member, count, out)
     else:
-        raise _refuse(
-            "an EpsilonDeltaDpEvent sits inside another event; enter it as an entry of its own"
-        )
-    memo[event] = out
-    return out
+        _leaf_key(event)  # refuses an EpsilonDeltaDpEvent
+        out[event] = out.get(event, 0) + count
+
+
+def _check_work(events: Sequence[Event]) -> None:
+    """Refuse a call that asks for too much work, before any arithmetic (``FLX-4006``).
+
+    The limits hold over every event of the call together: ``MAX_EVENTS`` event nodes,
+    ``MAX_SAMPLED_PAIRS`` distinct Poisson-sampled ``(sampling probability, noise multiplier)``
+    pairs and ``MAX_LAPLACE_SCALES`` distinct Laplace scales.
+    """
+    nodes = 0
+    for event in events:
+        if not isinstance(event, _EVENT_TYPES):
+            raise _refuse("an entry's event is not an event")
+        nodes += event.nodes
+        if nodes > MAX_EVENTS:
+            raise _refuse(f"the call holds more than {MAX_EVENTS} events in all its entries")
+    sampled: set[tuple[Decimal, Decimal]] = set()
+    scales: set[Decimal] = set()
+    stack: list[Event] = list(events)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, PoissonSampledDpEvent):
+            sampled.add((node.sampling_probability, node.event.noise_multiplier))
+            if len(sampled) > MAX_SAMPLED_PAIRS:
+                raise _refuse(
+                    f"the call holds more than {MAX_SAMPLED_PAIRS} distinct Poisson-sampled "
+                    "(sampling probability, noise multiplier) pairs"
+                )
+        elif isinstance(node, LaplaceDpEvent):
+            scales.add(node.noise_multiplier)
+            if len(scales) > MAX_LAPLACE_SCALES:
+                raise _refuse(
+                    f"the call holds more than {MAX_LAPLACE_SCALES} distinct Laplace scales"
+                )
+        elif isinstance(node, SelfComposedDpEvent):
+            stack.append(node.event)
+        elif isinstance(node, ComposedDpEvent):
+            stack.extend(node.events)
+
+
+#: Curves of whole events one call keeps (the oldest goes first): enough to share a repeated event,
+#: few enough that a ledger of many distinct entries holds no curve for each.
+_CURVE_MEMO = 256
+
+
+class _Calc:
+    """The curves of one call, each computed once: the one memo that composition and every stated
+    check share. Built over every event of the call, which it checks against the work limits first.
+    """
+
+    def __init__(self, events: Sequence[Event]) -> None:
+        _check_work(events)
+        self._curves: dict[Event, tuple[Decimal, ...]] = {}
+        self._leaves: dict[Event, tuple[Decimal, ...]] = {}
+        self._flat: dict[Event, dict[Event, int]] = {}
+        self._conversions: dict[tuple[Event, Decimal], tuple[Decimal, Decimal]] = {}
+
+    def flat(self, event: Event) -> dict[Event, int]:
+        found = self._flat.get(event)
+        if found is None:
+            found = {}
+            _flatten(event, 1, found)
+            self._flat[event] = found
+        return found
+
+    def _leaf_curve(self, leaf: Event) -> tuple[Decimal, ...]:
+        if isinstance(leaf, ZCDpEvent):
+            return tuple(_zc_curve(leaf.rho))
+        if isinstance(leaf, GaussianDpEvent):
+            return tuple(_gaussian_curve(leaf.noise_multiplier))
+        if isinstance(leaf, DiscreteGaussianDpEvent):
+            return tuple(_discrete_gaussian_curve(leaf.sigma, leaf.sensitivity))
+        found = self._leaves.get(leaf)
+        if found is None:
+            if isinstance(leaf, LaplaceDpEvent):
+                found = tuple(_laplace_curve(leaf.noise_multiplier))
+            elif isinstance(leaf, PoissonSampledDpEvent):
+                found = _poisson_gaussian_curve(
+                    leaf.sampling_probability, leaf.event.noise_multiplier
+                )
+            else:  # pragma: no cover - _flatten refuses the other classes
+                raise _refuse("an event the ledger cannot turn into a curve")
+            self._leaves[leaf] = found
+        return found
+
+    def conversion(self, event: Event, delta: Decimal) -> tuple[Decimal, Decimal]:
+        """``epsilon_at`` of the curve of *event* at *delta*, once for each pair in a call."""
+        key = (event, delta)
+        found = self._conversions.get(key)
+        if found is None:
+            with _arithmetic():
+                curve = self.curve(event)
+            found = self._conversions[key] = epsilon_at(curve, delta)
+        return found
+
+    def curve(self, event: Event) -> tuple[Decimal, ...]:
+        """The curve of *event*: its leaves, each ``count`` times, added in one fixed order."""
+        cached = self._curves.get(event)
+        if cached is not None:
+            return cached
+        acc: Optional[list[Decimal]] = None
+        for leaf, count in sorted(self.flat(event).items(), key=lambda item: _leaf_key(item[0])):
+            curve = self._leaf_curve(leaf)
+            if count != 1:
+                times = Decimal(count)
+                curve = tuple(_mul_up(times, value) for value in curve)
+            acc = (
+                list(curve)
+                if acc is None
+                else [_add_up(a, b) for a, b in zip(acc, curve, strict=True)]
+            )
+        assert acc is not None
+        out = tuple(acc)
+        if len(self._curves) >= _CURVE_MEMO:
+            del self._curves[next(iter(self._curves))]
+        self._curves[event] = out
+        return out
 
 
 def rdp_curve(event: Event) -> tuple[Decimal, ...]:
@@ -1030,10 +1290,13 @@ def rdp_curve(event: Event) -> tuple[Decimal, ...]:
 
     A value is ``Decimal("Infinity")`` at an order where a series did not converge. An
     ``EpsilonDeltaDpEvent`` anywhere inside is refused (``FLX-4006``): it is an entry of its own
-    (ADR 0041 section 4). A decimal overflow is refused the same way.
+    (ADR 0041 section 4). So is an event past the work limits (``MAX_EVENTS`` nodes,
+    ``MAX_SAMPLED_PAIRS`` Poisson-sampled pairs, ``MAX_LAPLACE_SCALES`` Laplace scales) and a decimal
+    overflow. The curve does not depend on how the compositions inside *event* are nested.
     """
+    calc = _Calc([event])
     with _arithmetic():
-        return _curve(event, {})
+        return calc.curve(event)
 
 
 # ----------------------------------------------------------------------------------------------
@@ -1044,6 +1307,23 @@ def rdp_curve(event: Event) -> tuple[Decimal, ...]:
 def _check_delta(delta: Decimal) -> None:
     if not isinstance(delta, Decimal) or not delta.is_finite() or not 0 < delta < 1:
         raise FluxError(FLX_4009, "a delta is not strictly between 0 and 1")
+
+
+def _gap_covers(r: Decimal, squared: Decimal) -> bool:
+    """Whether ``squared <= 1 - exp(-r)`` is certain without the exponential (it only ever says yes).
+
+    ``1 - exp(-r)`` is at least ``r - r^2 / 2`` and, for ``r >= 1``, above 0.6, so either bound
+    settles the comparison for the usual curve without evaluating the exponential.
+    """
+    if r >= 1 and squared <= Decimal("0.6"):
+        return True
+    return squared <= _sub_dn(r, _div_up(_mul_up(r, r), _TWO))
+
+
+@lru_cache(maxsize=8192)
+def _ln_delta_alpha(delta_c: Decimal, alpha: Decimal) -> Decimal:
+    """A lower bound of ``ln(delta_c * alpha)``; one delta asks for it at all 156 orders, call after call."""
+    return _ln_dn(_mul_dn(delta_c, alpha))
 
 
 def epsilon_at(curve: Sequence[Decimal], delta_c: Decimal) -> tuple[Decimal, Decimal]:
@@ -1065,12 +1345,14 @@ def epsilon_at(curve: Sequence[Decimal], delta_c: Decimal) -> tuple[Decimal, Dec
         for alpha, r, (am1, _, ln_part) in zip(ORDERS, curve, _order_constants(), strict=True):
             if r.is_infinite():
                 value = _INFINITY
+            elif r.is_zero():
+                # A curve of zero at this order is no loss at it, and the zero case holds exactly.
+                value = _ZERO
             else:
-                gap = _sub_up(_ONE, _exp_dn(_neg(r)))
-                if squared > gap:
+                if not _gap_covers(r, squared) and squared > _sub_up(_ONE, _exp_dn(_neg(r))):
                     value = _ZERO
                 else:
-                    ln_delta = _ln_dn(_mul_dn(delta_c, alpha))
+                    ln_delta = _ln_delta_alpha(delta_c, alpha)
                     value = _add_up(_add_up(r, ln_part), _div_up(_neg(ln_delta), am1))
             if best is None or value < best:
                 best, best_order = value, alpha
@@ -1118,9 +1400,11 @@ _COVERS = ("full", "partial")
 class Entry:
     """One release's account in a ledger.
 
-    ``release`` is the digest of the release. ``covers`` is ``"full"`` when the event bounds
-    everything the release published and ``"partial"`` when it does not, with ``leaves_out`` naming
-    what. ``group_size`` is the public bound ``k`` for an entry stated at a finer unit.
+    ``release`` is the digest of the release (``sha256:`` and 64 lowercase hex digits). ``event`` is
+    an event of this module. Either one that is not is refused (``FLX-4006``). ``covers`` is
+    ``"full"`` when the event bounds everything the release published and ``"partial"`` when it does
+    not, with ``leaves_out`` naming what. ``group_size`` is the public bound ``k`` for an entry stated
+    at a finer unit.
     """
 
     release: str
@@ -1132,8 +1416,13 @@ class Entry:
     stated: Optional[Stated] = None
 
     def __post_init__(self) -> None:
-        if not isinstance(self.release, str) or not self.release:
-            raise ValueError("an entry names its release by a digest")
+        if not isinstance(self.release, str) or DIGEST_PATTERN.fullmatch(self.release) is None:
+            raise FluxError(
+                FLX_4006,
+                "an entry names its release by a digest: sha256: and 64 lowercase hex digits",
+            )
+        if not isinstance(self.event, _EVENT_TYPES):
+            raise FluxError(FLX_4006, "an entry's event is not an event of the ledger")
         if self.covers not in _COVERS:
             raise ValueError("an entry covers 'full' or 'partial'")
         if (self.covers == "partial") != bool(self.leaves_out):
@@ -1152,8 +1441,10 @@ class Entry:
 class Applied:
     """A full-cover entry as the total used it.
 
-    ``converted`` is the ``ZCDpEvent`` an entry at a finer unit became (``rho k^2``); ``curve`` is
-    the entry's own curve (``None`` for an approximate-DP part).
+    ``converted`` is the ``ZCDpEvent`` an entry at a finer unit became (``rho k^2``);
+    ``recomputed`` is true when the engine computed a curve for the entry and false for an
+    approximate-DP part, which adds by basic composition. The curve itself is not kept: the sum of
+    the curves is ``Total.curve``.
     """
 
     release: str
@@ -1161,7 +1452,7 @@ class Applied:
     unit: Unit
     group_size: Optional[int]
     converted: Optional[ZCDpEvent]
-    curve: Optional[tuple[Decimal, ...]]
+    recomputed: bool
 
 
 @dataclass(frozen=True)
@@ -1181,6 +1472,10 @@ class Total:
     ``delta_c`` converts the curve and ``approx_delta`` is the sum of the parts' deltas, so
     ``delta_c + approx_delta`` is at most ``delta``. ``best_order`` is ``None`` when no entry has a
     curve.
+
+    ``complete`` is false when any partial entry is present: no total then bounds every release of
+    the records (ADR 0041 section 6), so a ceiling or a floor check must read it and must not treat
+    ``epsilon`` as the loss of everything released.
     """
 
     version: str
@@ -1194,9 +1489,11 @@ class Total:
     curve: tuple[Decimal, ...]
     applied: tuple[Applied, ...]
     partial: tuple[PartialEntry, ...]
+    complete: bool
 
 
 def _short(release: str) -> str:
+    """A release digest for a message: an entry's digest always matched the pattern, so this is safe."""
     return release if len(release) <= 24 else release[:24] + "..."
 
 
@@ -1231,16 +1528,33 @@ def _reduce(entry: Entry, ledger_unit: Unit) -> tuple[Event, Optional[ZCDpEvent]
     return converted, converted
 
 
-def _rho_upper(event: Event) -> Optional[Decimal]:
-    """An upper bound of the rho of a zCDP-shaped event, or ``None`` for any other event."""
-    if isinstance(event, ZCDpEvent):
-        return event.rho
-    if isinstance(event, GaussianDpEvent):
-        return _div_up(_ONE, _den_bounds(event.noise_multiplier)[0])
-    if isinstance(event, DiscreteGaussianDpEvent):
-        squared = _mul_up(event.sensitivity, event.sensitivity)
-        return _div_up(squared, _den_bounds(event.sigma)[0])
+def _rho_of(leaf: Event) -> Optional[Decimal]:
+    """An upper bound of the rho of a zCDP-shaped leaf, or ``None`` for any other leaf."""
+    if isinstance(leaf, ZCDpEvent):
+        return leaf.rho
+    if isinstance(leaf, GaussianDpEvent):
+        return _div_up(_ONE, _den_bounds(leaf.noise_multiplier)[0])
+    if isinstance(leaf, DiscreteGaussianDpEvent):
+        squared = _mul_up(leaf.sensitivity, leaf.sensitivity)
+        return _div_up(squared, _den_bounds(leaf.sigma)[0])
     return None
+
+
+def _sum_of(
+    calc: _Calc, event: Event, per_leaf: Callable[[Event], Optional[Decimal]]
+) -> Optional[Decimal]:
+    """The sum of ``count * per_leaf(leaf)`` over the leaves of *event*, or ``None`` if one has none."""
+    total = _ZERO
+    for leaf, count in sorted(calc.flat(event).items(), key=lambda item: _leaf_key(item[0])):
+        part = per_leaf(leaf)
+        if part is None:
+            return None
+        total = _add_up(total, part if count == 1 else _mul_up(Decimal(count), part))
+    return total
+
+
+def _inverse_scale(leaf: Event) -> Optional[Decimal]:
+    return _div_up(_ONE, leaf.noise_multiplier) if isinstance(leaf, LaplaceDpEvent) else None
 
 
 def _closed_form(rho: Decimal, delta: Decimal) -> Decimal:
@@ -1251,34 +1565,53 @@ def _closed_form(rho: Decimal, delta: Decimal) -> Decimal:
     return _add_up(rho, _mul_up(_TWO, root))
 
 
+def _check_stated(entry: Entry, calc: _Calc) -> None:
+    """``check_stated`` over the curves of a call that are already computed."""
+    if entry.stated is None or isinstance(entry.event, EpsilonDeltaDpEvent):
+        return
+    who = f"the entry {_short(entry.release)}"
+    delta, epsilon = entry.stated.delta, entry.stated.epsilon
+    if not isinstance(delta, Decimal) or not delta.is_finite() or not 0 < delta < 1:
+        raise FluxError(FLX_4008, f"{who}: the stated delta is not strictly between 0 and 1")
+    if not isinstance(epsilon, Decimal) or not epsilon.is_finite() or epsilon < 0:
+        raise FluxError(
+            FLX_4008,
+            f"{who}: the stated epsilon is not a finite number (it is NaN, infinite or below zero)",
+        )
+    conversion, _ = calc.conversion(entry.event, delta)
+    known = [("the ledger's conversion", conversion)]
+    with _arithmetic():
+        rho = _sum_of(calc, entry.event, _rho_of)
+        if rho is not None:
+            known.append(
+                ("the closed form rho + 2 sqrt(rho ln(1/delta))", _closed_form(rho, delta))
+            )
+        pure = _sum_of(calc, entry.event, _inverse_scale)
+        if pure is not None:
+            known.append(("the pure-DP sum of count / noise_multiplier", pure))
+    if epsilon < min(value for _, value in known):
+        raise FluxError(
+            FLX_4008,
+            f"{who} states an epsilon below every bound the engine knows for it at the stated "
+            f"delta: {'; '.join(name for name, _ in known)}",
+        )
+
+
 def check_stated(entry: Entry) -> None:
     """Refuse (``FLX-4008``) an entry whose stated epsilon is below every bound the engine knows.
 
     The bounds are those for the entry alone, at the stated delta and the entry's own unit: the
-    ledger's conversion and, for an event that is zCDP-shaped (a ``ZCDpEvent`` or one Gaussian
-    mechanism), the closed form ``rho + 2 sqrt(rho ln(1/delta))``. Stating more than the smaller of
-    them is accepted: a release checked by ``flux_stats.noise`` stays accepted where the pinned
-    orders make the ledger's figure the larger. An entry that states nothing, and an
-    ``EpsilonDeltaDpEvent``, which is its own statement, have nothing to check.
+    ledger's conversion; for an event made only of zCDP-shaped parts (``ZCDpEvent``,
+    ``GaussianDpEvent`` and ``DiscreteGaussianDpEvent``, alone, self-composed or composed, with rho
+    their sum) the closed form ``rho + 2 sqrt(rho ln(1/delta))``; and for an event made only of
+    ``LaplaceDpEvent`` parts the pure-DP bound ``sum(count / noise_multiplier)``, which holds at any
+    delta. Stating more than the smallest of them is accepted: a release checked by
+    ``flux_stats.noise`` stays accepted where the pinned orders make the ledger's figure the larger.
+    An entry that states nothing, and an ``EpsilonDeltaDpEvent``, which is its own statement, have
+    nothing to check. A stated delta outside ``(0, 1)`` and a stated epsilon that is not a finite
+    number at or above zero are refused here too.
     """
-    if entry.stated is None or isinstance(entry.event, EpsilonDeltaDpEvent):
-        return
-    delta = entry.stated.delta
-    _check_delta(delta)
-    if not entry.stated.epsilon.is_finite() or entry.stated.epsilon < 0:
-        raise FluxError(FLX_4008, f"the entry {_short(entry.release)} states an epsilon below zero")
-    conversion, _ = epsilon_at(rdp_curve(entry.event), delta)
-    floor = conversion
-    with _arithmetic():
-        rho = _rho_upper(entry.event)
-        if rho is not None:
-            floor = min(floor, _closed_form(rho, delta))
-    if entry.stated.epsilon < floor:
-        raise FluxError(
-            FLX_4008,
-            f"the entry {_short(entry.release)} states an epsilon below every bound the engine "
-            "recomputes for it at the stated delta",
-        )
+    _check_stated(entry, _Calc([entry.event]))
 
 
 def _read_delta(delta: Union[Decimal, str]) -> Decimal:
@@ -1292,50 +1625,80 @@ def _read_delta(delta: Union[Decimal, str]) -> Decimal:
     return value
 
 
+def _account(entry: Entry) -> tuple[Event, Unit, Optional[int], str]:
+    """What an entry says about its release's loss: the part two entries of one digest must share."""
+    return (entry.event, entry.unit, entry.group_size, entry.covers)
+
+
 def compose(entries: Sequence[Entry], delta: Union[Decimal, str], ledger_unit: Unit) -> Total:
     """Compose the full-cover entries of a ledger into one total at *delta* (ADR 0041).
 
-    An entry that names a release digest already seen counts once; the same digest with two different
-    accounts is refused (``FLX-4006``), because neither can be taken as the release's loss. A ``partial``
-    entry is returned apart and never adds. A ``full`` entry at the ledger's unit adds as it is; a
-    ``ZCDpEvent`` at a finer unit with a public bound ``k`` adds as ``rho k^2``; any other unit is
-    refused (``FLX-4007``). An ``EpsilonDeltaDpEvent`` adds to the conversion's epsilon, and its delta
-    leaves the conversion's ``delta_c`` (``FLX-4009`` when nothing is left). A stated epsilon below
-    the engine's own is refused (``FLX-4008``). The result does not depend on the order of *entries*.
+    Before any arithmetic the call is held to the work limits (``FLX-4006``): at most ``MAX_EVENTS``
+    event nodes over all its entries (full and partial), ``MAX_SAMPLED_PAIRS`` distinct
+    Poisson-sampled pairs and ``MAX_LAPLACE_SCALES`` distinct Laplace scales. Each distinct event's
+    curve is computed once, and the composition and every stated check share it.
+
+    Entries that name one release digest count once when they give the same account (event, unit,
+    group size and cover); each one's ``stated`` is still checked and ``leaves_out`` is the sorted
+    union. The same digest with two different accounts is refused (``FLX-4006``), because neither can
+    be taken as the release's loss. A ``partial`` entry is returned apart and never adds, but its
+    unit and its stated epsilon are checked like any other. A ``full`` entry at the ledger's unit
+    adds as it is; a ``ZCDpEvent`` at a finer unit with a public bound ``k`` adds as ``rho k^2``; any
+    other unit is refused (``FLX-4007``). An ``EpsilonDeltaDpEvent`` adds to the conversion's
+    epsilon, and its delta leaves the conversion's ``delta_c`` (``FLX-4009`` when nothing is left).
+    A stated epsilon below the engine's own is refused (``FLX-4008``). The result does not depend on
+    the order of *entries*.
     """
     total_delta = _read_delta(delta)
     if len(entries) > MAX_EVENTS:
         raise FluxError(FLX_4006, f"the ledger holds more than {MAX_EVENTS} entries")
-    unique: dict[str, Entry] = {}
-    for entry in entries:
-        seen = unique.get(entry.release)
-        if seen is None:
-            unique[entry.release] = entry
-        elif seen != entry:
+    for item in entries:
+        if not isinstance(item, Entry):
+            raise FluxError(FLX_4006, "the ledger holds a value that is not an entry")
+    calc = _Calc([item.event for item in entries])
+    groups: dict[str, list[Entry]] = {}
+    for item in entries:
+        groups.setdefault(item.release, []).append(item)
+    kept: list[tuple[Entry, list[Entry]]] = []
+    for release in sorted(groups):
+        group = groups[release]
+        first = group[0]
+        if any(_account(other) != _account(first) for other in group[1:]):
             raise FluxError(
                 FLX_4006,
-                f"the release {_short(entry.release)} is listed twice with different accounts",
+                f"the release {_short(release)} is listed twice with different accounts",
             )
-    ordered = [unique[key] for key in sorted(unique)]
-    partial = tuple(
-        PartialEntry(e.release, e.event, e.leaves_out) for e in ordered if e.covers == "partial"
-    )
+        union = tuple(sorted({word for other in group for word in other.leaves_out}))
+        kept.append(
+            (replace(first, leaves_out=union) if union != first.leaves_out else first, group)
+        )
+    partial: list[PartialEntry] = []
     applied: list[Applied] = []
-    curves: list[tuple[Decimal, ...]] = []
+    running: Optional[tuple[Decimal, ...]] = None
     approx: list[EpsilonDeltaDpEvent] = []
-    for entry in (e for e in ordered if e.covers == "full"):
+    for entry, group in kept:
         event, converted = _reduce(entry, ledger_unit)
-        check_stated(entry)
+        for variant in group:
+            _check_stated(variant, calc)
+        if entry.covers == "partial":
+            partial.append(PartialEntry(entry.release, entry.event, entry.leaves_out))
+            continue
         if isinstance(event, EpsilonDeltaDpEvent):
             approx.append(event)
             applied.append(
-                Applied(entry.release, entry.event, entry.unit, entry.group_size, None, None)
+                Applied(entry.release, entry.event, entry.unit, entry.group_size, None, False)
             )
             continue
-        curve = rdp_curve(event)
-        curves.append(curve)
+        with _arithmetic():
+            curve = calc.curve(event)
+            # Added at once, in digest order, so no entry's curve is kept after its turn.
+            running = (
+                curve
+                if running is None
+                else tuple(_add_up(a, b) for a, b in zip(running, curve, strict=True))
+            )
         applied.append(
-            Applied(entry.release, entry.event, entry.unit, entry.group_size, converted, curve)
+            Applied(entry.release, entry.event, entry.unit, entry.group_size, converted, True)
         )
     with _arithmetic():
         approx_delta = _sum_sorted([e.delta for e in approx]) if approx else _ZERO
@@ -1346,10 +1709,7 @@ def compose(entries: Sequence[Entry], delta: Union[Decimal, str], ledger_unit: U
             FLX_4009, "the approximate-DP entries' deltas leave nothing to convert the curve at"
         )
     with _arithmetic():
-        if curves:
-            summed = tuple(_sum_sorted([curve[k] for curve in curves]) for k in range(len(ORDERS)))
-        else:
-            summed = tuple(_ZERO for _ in ORDERS)
+        summed = running if running is not None else tuple(_ZERO for _ in ORDERS)
     conversion, best_order = epsilon_at(summed, delta_c)
     with _arithmetic():
         epsilon = _add_up(conversion, approx_epsilon)
@@ -1361,29 +1721,45 @@ def compose(entries: Sequence[Entry], delta: Union[Decimal, str], ledger_unit: U
         approx_delta=approx_delta,
         conversion_epsilon=conversion,
         approx_epsilon=approx_epsilon,
-        best_order=best_order if curves else None,
+        best_order=best_order if running is not None else None,
         curve=summed,
         applied=tuple(applied),
-        partial=partial,
+        partial=tuple(partial),
+        complete=not partial,
     )
 
 
 def check_stated_total(
     entries: Sequence[Entry],
     ledger_unit: Unit,
-    stated_epsilon: Decimal,
+    stated_epsilon: Union[Decimal, str],
     stated_delta: Union[Decimal, str],
 ) -> Total:
     """Refuse (``FLX-4008``) a stated total below the engine's composition of the entries it lists.
 
     The engine composes *entries* at the stated delta and returns its own total; a stated epsilon
     below it is refused. A stated total at or above it is accepted, and the run states the engine's
-    figure.
+    figure. The stated epsilon is a ``Decimal`` or a decimal string (read like the delta); any other
+    value, and a number that is not finite or is below zero, is refused (``FLX-4008``).
     """
-    total = compose(entries, stated_delta, ledger_unit)
-    if not stated_epsilon.is_finite() or stated_epsilon < total.epsilon:
+    epsilon: Optional[Decimal] = None
+    if isinstance(stated_epsilon, Decimal):
+        epsilon = stated_epsilon
+    elif isinstance(stated_epsilon, str):
+        try:
+            epsilon = _number(stated_epsilon, "the stated total's epsilon")
+        except FluxError:
+            epsilon = None
+    if epsilon is None or not epsilon.is_finite() or epsilon < 0:
         raise FluxError(
             FLX_4008,
-            "the stated total is below the engine's composition of the entries it lists",
+            "the stated total's epsilon is not a finite number of at least zero",
+        )
+    total = compose(entries, stated_delta, ledger_unit)
+    if epsilon < total.epsilon:
+        raise FluxError(
+            FLX_4008,
+            "the stated total is below the engine's composition of the entries it lists "
+            "(the ledger's conversion plus the approximate-DP parts)",
         )
     return total

@@ -19,9 +19,28 @@ unit of privacy is [ADR 0037](./0037-child-columns-and-child-counts-follow-their
 `typing-extensions~=4.9.0`, `attrs<24` and `dm-tree~=0.1.8` (no wheels past CPython 3.12), which the engine's lock
 cannot hold beside its own. It runs in an isolated environment (`scripts/ledger_oracle.py` says how), and its output
 is committed as `tests/vectors/privacy-ledger-oracle.json`, which the tests compare against. The refusals of
-section 8 and the split of section 4 take the codes `FLX-4006` to `FLX-4009`. For a Poisson-sampled Gaussian at a
-fractional order, the series stops where the library's does, at `exp(-30)` of the total, and the neglected tail is
-allowed for as `4 (i + 1) exp(-30)` of the total, which assumes terms that fall at least as fast as `i^-2`.
+section 8 and the split of section 4 take the codes `FLX-4006` to `FLX-4009`.
+
+*The tail.* For a Poisson-sampled Gaussian at a fractional order, the series stops where the library's does, at
+`exp(-30)` of the total, and only once `i > alpha`; the neglected tail is allowed for as `4 (i + 1) exp(-30)` of the
+total. The argument: each term is `|c_i| g_i`, with `c_i` the binomial coefficient of `alpha`. `g_i` does not rise
+with `i` on either side, because `f(u) = u^2 + ln erfc(u)` is strictly decreasing (trivially for `u <= 0`, and for
+`u > 0` by the Mills-ratio bound `erfc(u) < exp(-u^2) / (u sqrt(pi))`) and both arguments of `erfc` rise with `i`. For
+`i > alpha`, `|c_n| / |c_i| <= (i / n)^(alpha + 1)`, since each ratio `1 - (alpha + 1) / (m + 1)` is at most
+`(m / (m + 1))^(alpha + 1)`. So each side's tail beyond `i` is at most `s_i i / alpha`, which is at most
+`2 (i + 1) s_i` for `alpha >= 1.1`.
+
+*What a call may ask for.* Beyond section 8's bounds, which hold over every entry of one call together (full and
+partial) and for an event built in code as for one read from a document, the work is bounded: at most 65,536 event
+nodes, at most 4 distinct Poisson-sampled `(sampling_probability, noise_multiplier)` pairs and at most 256 distinct
+Laplace scales (`MAX_EVENTS`, `MAX_SAMPLED_PAIRS`, `MAX_LAPLACE_SCALES`), each refused with `FLX-4006` before any
+arithmetic. One Poisson-sampled Gaussian curve costs 0.3 to 8 seconds and one Laplace curve about 18 milliseconds, and
+each distinct event's curve is computed once in a call. The curve of a composition does not depend on how its parts are
+nested. A stated epsilon is checked against every bound the engine knows for the entry alone: the ledger's conversion;
+the closed form `rho + 2 sqrt(rho ln(1/delta))` for an event made only of zCDP-shaped parts, with rho their sum; and,
+for an event made only of Laplace parts, the pure-DP sum of `count / noise_multiplier` at any delta. Entries that name
+one release digest count once when they give the same account (event, unit, group size and cover), each one's stated
+epsilon is still checked, and a total with a partial entry in it says it is not complete.
 
 ## Context
 
