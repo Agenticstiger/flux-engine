@@ -39,7 +39,7 @@ Why the checks: ``importlib.metadata`` finds a ``.dist-info`` directory anywhere
 look, so one beside a bundle advertises an entry point, and ``python -m`` puts the current
 directory first on ``sys.path``, so a package there shadows an installed one. The directory is
 read with ``importlib.metadata.distributions(path=[DIR])`` and is reached by imports only through
-a ``sys.meta_path`` finder (:class:`_PluginFinder`) placed after the engine's own finders. It
+a ``sys.meta_path`` finder (:class:`flux_engine.generators._finder.PluginFinder`) placed after the engine's own finders. It
 answers a top-level import of a name the plugin or its declared dependency closure provides, and
 nothing else, and it has no ``find_distributions``, so the directory's metadata never reaches
 ``importlib.metadata.entry_points()`` or ``distributions()``. A module of the same name that the
@@ -60,8 +60,6 @@ Standard library only.
 from __future__ import annotations
 
 import csv
-import importlib.abc
-import importlib.machinery
 import json
 import os
 import re
@@ -69,13 +67,14 @@ import site
 import sys
 import sysconfig
 from dataclasses import dataclass, field
-from importlib import invalidate_caches, machinery, metadata
+from importlib import machinery, metadata
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
 from flux_engine.core.credentials import MASK, dsn_secret_values
 from flux_engine.core.errors import FluxError
+from flux_engine.generators import _finder
 from flux_engine.generators.errors import FLX_3114, FLX_3115, FLX_3116, FLX_3117, FLX_3118, FLX_3124
 from flux_engine.seam.coverage import printable
 from flux_engine.sinks._secrets import scrub
@@ -85,7 +84,10 @@ __all__ = [
     "GeneratorInfo",
     "ResolvedGenerator",
     "available",
+    "check_origin",
+    "entry_target",
     "load",
+    "missing_module_text",
     "normalize_distribution",
     "resolve",
 ]
@@ -238,6 +240,17 @@ def _entry_module(point: Any) -> str:
     # ``\w`` also matches characters no name may hold, such as a superscript digit.
     path = found.group("module") + "." + (found.group("attr") or "_")
     return found.group("module") if all(part.isidentifier() for part in path.split(".")) else ""
+
+
+def entry_target(resolved: ResolvedGenerator) -> Tuple[str, str]:
+    """The module and the dotted attribute path (empty for none) the entry point of *resolved* names.
+
+    Read with the grammar :func:`resolve` checked, whose names are all identifiers.
+    """
+    found = _ENTRY_VALUE.fullmatch(resolved.value.strip())
+    if not found:
+        return "", ""
+    return found.group("module"), found.group("attr") or ""
 
 
 def _group_entry_points(dist: Any) -> Tuple[Any, ...]:
@@ -739,7 +752,7 @@ def _shadow_problem(
     """Why the code that runs for *root* could differ from what was checked, and the names it may serve.
 
     The plugin directory serves an import only for the top-level names of the plugin and of each
-    distribution of the directory it requires, directly or not (:class:`_PluginFinder`). This
+    distribution of the directory it requires, directly or not (:class:`~flux_engine.generators._finder.PluginFinder`). This
     refuses, before anything is imported, a plugin or a dependency whose names the engine can
     already import or that stand in for the engine's own dependencies (:func:`_member_problem`).
     A name of the plugin always includes the top-level of its entry point.
@@ -1077,7 +1090,7 @@ def failure_text(error: BaseException) -> str:
     return printable(f"{name}: {first}" if first else name)
 
 
-def _missing_module(resolved: ResolvedGenerator, error: ModuleNotFoundError) -> str:
+def missing_module_text(resolved: ResolvedGenerator, error: ModuleNotFoundError) -> str:
     """Name the module a ``ModuleNotFoundError`` lacks, and whether it is the plugin's own."""
     missing = error.name
     if not missing:
@@ -1090,76 +1103,48 @@ def _missing_module(resolved: ResolvedGenerator, error: ModuleNotFoundError) -> 
     )
 
 
-class _PluginFinder(importlib.abc.MetaPathFinder):
-    """Serves a top-level import of one plugin's names from its plugin directory, and nothing else.
-
-    It sits after the engine's own finders on ``sys.meta_path``, so a module built into the interpreter or
-    ``sys.path`` module of the same name is imported instead. It answers only a top-level import
-    (*path* is ``None``) of a name in *names*; a submodule is found through its package's
-    ``__path__``, which lies in the directory. It has no ``find_distributions``, so the directory's
-    metadata never reaches ``importlib.metadata.entry_points()`` or ``distributions()``.
-    """
-
-    def __init__(self, directory: Path, plugin: str, names: FrozenSet[str]) -> None:
-        self.directory = directory
-        self.plugin = plugin
-        self.names = names
-
-    def find_spec(
-        self, fullname: str, path: Any = None, target: Any = None
-    ) -> Optional[importlib.machinery.ModuleSpec]:
-        if path is not None or fullname not in self.names:
-            return None
-        return machinery.PathFinder.find_spec(fullname, [str(self.directory)])
-
-    def __repr__(self) -> str:
-        return f"<flux plugin finder for {self.plugin} in {self.directory}>"
-
-
 def _admit(resolved: ResolvedGenerator) -> None:
-    """Let *resolved*, and the distributions it requires, import from its plugin directory.
-
-    One finder per plugin directory and plugin, appended after the finders already on
-    ``sys.meta_path`` and not added twice.
-    """
-    plugin = normalize_distribution(resolved.distribution)
-    kept = []
-    for finder in sys.meta_path:
-        if isinstance(finder, _PluginFinder) and (finder.directory, finder.plugin) == (
-            resolved.install_root,
-            plugin,
-        ):
-            if finder.names == resolved.import_names:
-                return
-            continue
-        kept.append(finder)
-    sys.meta_path[:] = kept
-    sys.meta_path.append(_PluginFinder(resolved.install_root, plugin, resolved.import_names))
-    invalidate_caches()
+    """Let *resolved*, and the distributions it requires, import from its plugin directory."""
+    _finder.admit(
+        resolved.install_root, normalize_distribution(resolved.distribution), resolved.import_names
+    )
 
 
 def load(resolved: ResolvedGenerator, *, expose_id: Optional[str] = None) -> Any:
     """Import the entry point of *resolved*, then check that the checked code is what loaded.
 
     The plugin directory is not put on ``sys.path``. A finder after the engine's own serves the
-    names of the plugin and of its declared dependencies from it (:class:`_PluginFinder`), so a
+    names of the plugin and of its declared dependencies from it (:class:`~flux_engine.generators._finder.PluginFinder`), so a
     module of the same name that the engine's environment provides wins the import, and the check
     after it catches that: the loaded object's module file must lie inside the top-level package
     that :func:`resolve` checked and be listed in its ``RECORD``. Anything else is ``FLX-3118``.
     An exception raised while importing is ``FLX-3124``, naming *expose_id* when it is given.
     """
-    found = f"{printable(resolved.distribution)} {printable(resolved.version)}"
     _admit(resolved)
     try:
         loaded = resolved.entry_point.load()
     except Exception as error:  # noqa: BLE001 (a plugin's own failure is its refusal, by name)
-        extra = _missing_module(resolved, error) if isinstance(error, ModuleNotFoundError) else ""
+        extra = (
+            missing_module_text(resolved, error) if isinstance(error, ModuleNotFoundError) else ""
+        )
         raise FluxError(
             FLX_3124,
             f"{plugin_label(resolved, expose_id)}: importing the module "
             f"{printable(resolved.value)} failed ({failure_text(error)}){extra}",
         ) from error
-    file = _module_file(loaded)
+    check_origin(resolved, _module_file(loaded))
+    return loaded
+
+
+def check_origin(resolved: ResolvedGenerator, file: Optional[Path]) -> None:
+    """Refuse (``FLX-3118``) a loaded module *file* that is not code :func:`resolve` checked.
+
+    *file* is the module file of the object the entry point loaded, resolved, or ``None`` when it
+    has none. It must lie inside the top-level package that :func:`resolve` checked and be listed in
+    its ``RECORD``. :func:`load` calls it in this process, and the engine calls it with the file a
+    sandboxed worker reports.
+    """
+    found = f"{printable(resolved.distribution)} {printable(resolved.version)}"
     expected = resolved.package_root
     if file is None:
         raise FluxError(
@@ -1177,4 +1162,3 @@ def load(resolved: ResolvedGenerator, *, expose_id: Optional[str] = None) -> Any
             FLX_3118,
             f"{found}: {printable(str(file))} is not listed in its RECORD",
         )
-    return loaded

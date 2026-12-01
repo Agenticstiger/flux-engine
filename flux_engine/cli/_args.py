@@ -482,9 +482,33 @@ def _add_allow_generator(parser: argparse.ArgumentParser, *, when: str) -> None:
             "allow the generator plugin of that entry-point name to be imported and run, "
             f"{when}; repeat it for each plugin the bundle declares under generators (without "
             "it the command is refused, FLX-3119, before anything is imported); a plugin is "
-            "trusted code that runs with your rights, so name only plugins you have reviewed; "
-            "no environment variable and no bundle key allows one"
+            "trusted code, so name only plugins you have reviewed; no environment variable and "
+            "no bundle key allows one"
         ),
+    )
+    parser.add_argument(
+        "--generator-sandbox",
+        choices=("auto", "seatbelt", "bubblewrap", "landlock", "none"),
+        default=None,
+        help=(
+            "how an allowed generator plugin runs: auto (the default) runs it in a worker process "
+            "under the first deny-default sandbox that works here (seatbelt on macOS; bubblewrap, "
+            "then landlock with seccomp, on Linux), with no network, no writes and no file beyond "
+            "the interpreter, its installed packages and the plugin's own, and refuses where none "
+            "works (FLX-3126); a sandbox named is used or refused; none runs it in an "
+            "unconfined worker process of its own, never in the engine's process, with your rights, "
+            "which the plan and EVIDENCE.md record; "
+            "no environment variable and no bundle key sets it"
+        ),
+    )
+
+
+def _allowed_generators(args: argparse.Namespace) -> Any:
+    """What ``--allow-generator`` and ``--generator-sandbox`` say, as the stages take it."""
+    from flux_engine.generators.sandbox import AllowedGenerators
+
+    return AllowedGenerators(
+        args.allow_generator or (), sandbox=getattr(args, "generator_sandbox", None)
     )
 
 

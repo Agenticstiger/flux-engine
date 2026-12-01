@@ -634,9 +634,30 @@
         "default": "None",
         "type": "_generator_name_type",
         "required": false,
-        "help": "allow the generator plugin of that entry-point name to be imported and run, when the plan generates the rows; repeat it for each plugin the bundle declares under generators (without it the command is refused, FLX-3119, before anything is imported); a plugin is trusted code that runs with your rights, so name only plugins you have reviewed; no environment variable and no bundle key allows one",
+        "help": "allow the generator plugin of that entry-point name to be imported and run, when the plan generates the rows; repeat it for each plugin the bundle declares under generators (without it the command is refused, FLX-3119, before anything is imported); a plugin is trusted code, so name only plugins you have reviewed; no environment variable and no bundle key allows one",
         "metavar": "NAME",
         "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--generator-sandbox"
+        ],
+        "dest": "generator_sandbox",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "how an allowed generator plugin runs: auto (the default) runs it in a worker process under the first deny-default sandbox that works here (seatbelt on macOS; bubblewrap, then landlock with seccomp, on Linux), with no network, no writes and no file beyond the interpreter, its installed packages and the plugin's own, and refuses where none works (FLX-3126); a sandbox named is used or refused; none runs it in an unconfined worker process of its own, never in the engine's process, with your rights, which the plan and EVIDENCE.md record; no environment variable and no bundle key sets it",
+        "metavar": null,
+        "choices": [
+          "auto",
+          "seatbelt",
+          "bubblewrap",
+          "landlock",
+          "none"
+        ]
       },
       {
         "class": "_StoreAction",
@@ -918,9 +939,30 @@
         "default": "None",
         "type": "_generator_name_type",
         "required": false,
-        "help": "allow the generator plugin of that entry-point name to be imported and run, when apply generates the rows rather than committing a stage; repeat it for each plugin the bundle declares under generators (without it the command is refused, FLX-3119, before anything is imported); a plugin is trusted code that runs with your rights, so name only plugins you have reviewed; no environment variable and no bundle key allows one",
+        "help": "allow the generator plugin of that entry-point name to be imported and run, when apply generates the rows rather than committing a stage; repeat it for each plugin the bundle declares under generators (without it the command is refused, FLX-3119, before anything is imported); a plugin is trusted code, so name only plugins you have reviewed; no environment variable and no bundle key allows one",
         "metavar": "NAME",
         "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--generator-sandbox"
+        ],
+        "dest": "generator_sandbox",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "how an allowed generator plugin runs: auto (the default) runs it in a worker process under the first deny-default sandbox that works here (seatbelt on macOS; bubblewrap, then landlock with seccomp, on Linux), with no network, no writes and no file beyond the interpreter, its installed packages and the plugin's own, and refuses where none works (FLX-3126); a sandbox named is used or refused; none runs it in an unconfined worker process of its own, never in the engine's process, with your rights, which the plan and EVIDENCE.md record; no environment variable and no bundle key sets it",
+        "metavar": null,
+        "choices": [
+          "auto",
+          "seatbelt",
+          "bubblewrap",
+          "landlock",
+          "none"
+        ]
       },
       {
         "class": "_StoreAction",
@@ -1331,9 +1373,30 @@
         "default": "None",
         "type": "_generator_name_type",
         "required": false,
-        "help": "allow the generator plugin of that entry-point name to be imported and run, while the run's plan generates the rows; repeat it for each plugin the bundle declares under generators (without it the command is refused, FLX-3119, before anything is imported); a plugin is trusted code that runs with your rights, so name only plugins you have reviewed; no environment variable and no bundle key allows one",
+        "help": "allow the generator plugin of that entry-point name to be imported and run, while the run's plan generates the rows; repeat it for each plugin the bundle declares under generators (without it the command is refused, FLX-3119, before anything is imported); a plugin is trusted code, so name only plugins you have reviewed; no environment variable and no bundle key allows one",
         "metavar": "NAME",
         "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--generator-sandbox"
+        ],
+        "dest": "generator_sandbox",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "how an allowed generator plugin runs: auto (the default) runs it in a worker process under the first deny-default sandbox that works here (seatbelt on macOS; bubblewrap, then landlock with seccomp, on Linux), with no network, no writes and no file beyond the interpreter, its installed packages and the plugin's own, and refuses where none works (FLX-3126); a sandbox named is used or refused; none runs it in an unconfined worker process of its own, never in the engine's process, with your rights, which the plan and EVIDENCE.md record; no environment variable and no bundle key sets it",
+        "metavar": null,
+        "choices": [
+          "auto",
+          "seatbelt",
+          "bubblewrap",
+          "landlock",
+          "none"
+        ]
       },
       {
         "class": "_StoreAction",
@@ -2134,9 +2197,30 @@
         "default": "None",
         "type": "_generator_name_type",
         "required": false,
-        "help": "allow the generator plugin of that entry-point name to be imported and run, while the replay generates the rows again; repeat it for each plugin the bundle declares under generators (without it the command is refused, FLX-3119, before anything is imported); a plugin is trusted code that runs with your rights, so name only plugins you have reviewed; no environment variable and no bundle key allows one",
+        "help": "allow the generator plugin of that entry-point name to be imported and run, while the replay generates the rows again; repeat it for each plugin the bundle declares under generators (without it the command is refused, FLX-3119, before anything is imported); a plugin is trusted code, so name only plugins you have reviewed; no environment variable and no bundle key allows one",
         "metavar": "NAME",
         "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--generator-sandbox"
+        ],
+        "dest": "generator_sandbox",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "how an allowed generator plugin runs: auto (the default) runs it in a worker process under the first deny-default sandbox that works here (seatbelt on macOS; bubblewrap, then landlock with seccomp, on Linux), with no network, no writes and no file beyond the interpreter, its installed packages and the plugin's own, and refuses where none works (FLX-3126); a sandbox named is used or refused; none runs it in an unconfined worker process of its own, never in the engine's process, with your rights, which the plan and EVIDENCE.md record; no environment variable and no bundle key sets it",
+        "metavar": null,
+        "choices": [
+          "auto",
+          "seatbelt",
+          "bubblewrap",
+          "landlock",
+          "none"
+        ]
       },
       {
         "class": "_StoreAction",
@@ -3833,7 +3917,7 @@
     "class": "_FluxArgumentParser",
     "prog": "fluxsim plugins",
     "usage": null,
-    "description": "List the vertical packs, the output sinks and the generator plugins available in this environment, with the extra each sink needs and whether it is installed, and for each generator plugin its distribution and, when it is refused, why. Generator plugins are read from the directory --generator-path names; one found in this environment is listed as refused. Nothing is imported to find them. A generator plugin is your own code: it runs with your rights, and FLUX does not sandbox its network or file access, so allow only plugins you trust (docs/explanation/offline.md).",
+    "description": "List the vertical packs, the output sinks and the generator plugins available in this environment, with the extra each sink needs and whether it is installed, and for each generator plugin its distribution and, when it is refused, why. Generator plugins are read from the directory --generator-path names; one found in this environment is listed as refused. Nothing is imported to find them. A generator plugin is your own code: it runs in a worker process under a sandbox where one can be applied, and with --generator-sandbox none in an unconfined worker with your rights, so allow only plugins you trust (docs/explanation/offline.md).",
     "epilog": null,
     "formatter_class": "_HelpFormatter",
     "defaults": {

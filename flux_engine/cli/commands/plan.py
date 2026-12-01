@@ -23,6 +23,7 @@ from flux_engine.cli._args import (
     _add_state_dir,
     _add_strict_coverage,
     _add_timings,
+    _allowed_generators,
 )
 from flux_engine.cli._output import _finish
 from flux_engine.cli._parser import Example
@@ -121,7 +122,7 @@ def _cmd_plan(args: argparse.Namespace) -> int:
             stage=not args.no_stage,
             scale=args.scale,
             timings=args.timings,
-            allow_generators=tuple(args.allow_generator or ()),
+            allow_generators=_allowed_generators(args),
             generator_path=args.generator_path,
             max_rows=args.max_rows,
         )

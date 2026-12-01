@@ -769,6 +769,13 @@ class StoredGenerator:
     editable: bool
     reproducibility: str
     environment_digest: str
+    #: The sandbox the plugin ran under, ``none`` for a worker with no sandbox around it, ``None`` when the
+    #: plan does not say (a plan made before the worker existed).
+    sandbox: Optional[str] = None
+    #: The digest of that sandbox's path-free policy, and the limits it ran under (``wallSeconds``,
+    #: ``cpuSeconds``, ``memoryBytes``), as the plan records them; ``None`` when it records none.
+    sandbox_policy: Optional[str] = None
+    sandbox_limits: Optional[Mapping[str, Optional[int]]] = None
 
 
 #: What each recorded reproducibility means for a stored plugin run, in a replay's terms.
@@ -796,6 +803,42 @@ def _store_blobs_block(store_blobs: Sequence[Mapping[str, Any]]) -> str:
     )
 
 
+#: What the plan records of how each plugin ran, in ``EVIDENCE.md``'s words.
+_SANDBOX_MEANS = {
+    "seatbelt": "It ran in a worker process under macOS's Seatbelt sandbox: no network, no write, "
+    "and no file beyond the interpreter, its installed packages and the plugin's own.",
+    "bubblewrap": "It ran in a worker process under bubblewrap, in namespaces of its own, with the "
+    "worker's seccomp filter: no network, no write, and no file beyond the interpreter, its "
+    "installed packages and the plugin's own.",
+    "landlock": "It ran in a worker process confined by Landlock and seccomp: no network, no "
+    "write, and no file beyond the interpreter, its installed packages and the plugin's own.",
+    "none": "It ran in an unconfined worker process of its own, never in the engine's process, with "
+    "the rights of the person who ran it, because the command said `--generator-sandbox none`.",
+}
+_SANDBOX_UNKNOWN = "The plan does not record whether it ran in a sandbox."
+
+
+def _limit(value: Optional[int], unit: str) -> str:
+    return "no limit" if value is None else f"{value} {unit}"
+
+
+def _sandbox_record(item: StoredGenerator) -> str:
+    """What the plan recorded of the worker: the mechanism's policy digest and its limits."""
+    if item.sandbox is None:
+        return ""
+    text = f" Mechanism `{item.sandbox}`"
+    if item.sandbox_policy is not None:
+        text += f", policy digest {_cell(item.sandbox_policy, 'an unreadable digest')}"
+    limits = item.sandbox_limits
+    if limits is not None:
+        text += (
+            f", limits: {_limit(limits.get('wallSeconds'), 'seconds')} of wall clock, "
+            f"{_limit(limits.get('cpuSeconds'), 'seconds')} of CPU, "
+            f"{_limit(limits.get('memoryBytes'), 'bytes')} of memory"
+        )
+    return text + "."
+
+
 def render_reproducibility_section(
     reproducibility: Reproducibility,
     stored: Sequence[StoredGenerator] = (),
@@ -811,8 +854,16 @@ def render_reproducibility_section(
     blob_block = _store_blobs_block(store_blobs) if store_blobs else ""
     if not stored:
         return f"{head}\n\n{blob_block}" if blob_block else head
-    blocks = [
-        head,
+    unconfined = [item.expose_id for item in stored if item.sandbox == "none"]
+    blocks = [head]
+    if unconfined:
+        names = ", ".join(_cell(name, f"expose {n}") for n, name in enumerate(unconfined, 1))
+        blocks.append(
+            f"Unsandboxed: the generator plugin of {names} ran in an unconfined worker process of "
+            "its own, never in the engine's process, with the rights of the person who ran it, "
+            "because the command said `--generator-sandbox none`."
+        )
+    blocks += [
         "Stored, not regenerated: the exposes below were made by a generator plugin, once, when "
         "the run was planned, and the run holds those bytes as they were stored. Applying the run "
         "commits them and never asks the plugin for them again. The reproducibility recorded for "
@@ -834,6 +885,10 @@ def render_reproducibility_section(
                 "can change without a new version, and the engine records its run as `none` "
                 "whatever the bundle declares."
             )
+        line += " " + _SANDBOX_MEANS.get(
+            item.sandbox if item.sandbox is not None else "", _SANDBOX_UNKNOWN
+        )
+        line += _sandbox_record(item)
         lines.append(line)
     blocks.append("\n".join(lines))
     environments = sorted({item.environment_digest for item in stored if item.environment_digest})
