@@ -147,7 +147,7 @@ kafka = [
 # sqlglot is pinned exactly because the parsed form of a query is what the
 # engine checks; duckdb is held to its bugfix series 2.0.x from 2.0.1.
 sql = [
-  "sqlglot==30.33.0",
+  "sqlglot==30.34.0",
   "duckdb>=2.0.1,<2.1",
   "pyarrow>=18",
 ]
@@ -219,7 +219,7 @@ dev = [
   # test (tests/docs/), so a page that stops being true fails CI. MIT. Pinned
   # exactly: its Markdown parsers are the interface tests/docs/harness.py is
   # written against.
-  "sybil==10.1.0",
+  "sybil==10.2.0",
   # Checks that every file states its licence and copyright holder (`make
   # reuse`): a short header in each source file, REUSE.toml for the files
   # that cannot take one. Run as a tool, never imported or shipped. Its own
@@ -245,7 +245,7 @@ dev = [
   # sink uses (1.4.0 left the adbc_driver_duckdb module out of its wheel).
   # The consumer-query tests run on the same 2.0.x series as the [sql] extra.
   "duckdb>=2.0.1,<2.1",
-  "sqlglot==30.33.0",
+  "sqlglot==30.34.0",
   "cma==4.6.0",
 ]
 
