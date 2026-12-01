@@ -180,8 +180,8 @@ owner's choice, stated in the profile.
 A name that no column of its table holds is refused with `FLX-5038`, naming where.
 
 **What `fluxsim init` asks for.** Given a contract and no profile, `fluxsim init` writes a request of format 1-2-0
-only when it asks for one of the keys above, and a request with none of them keeps its bytes and the format it
-named before. For each table it asks for `kendallTau/1` over the number and timestamp columns it would draw from
+only when it asks for one of the keys above and for nothing of section 8 (a contract that declares a validity window
+makes it format 1-3-0), and a request with none of them keeps its bytes and the format it named before. For each table it asks for `kendallTau/1` over the number and timestamp columns it would draw from
 histograms (at most 64, and none when the table has fewer than two), and names as `cliqueColumns` the columns a
 clique could hold that the contract requires, since a clique column holds no null (at most 1 024, and none when the
 table has fewer than two). For each relationship it could lay
@@ -201,8 +201,9 @@ otherwise. The ledger of `init` says why each statistic was used or left unused 
 
 ## 8. Format 1-3-0: a history and a null count
 
-Format 1-3-0 holds everything 1-2-0 does and adds two optional asks, which belong to profile format 1-5-0
-(PROFILE-SPEC.md). A request that uses either names
+Format 1-3-0 holds everything 1-2-0 does and adds two optional asks (PROFILE-SPEC.md): `history`, which a profile
+answers from format 1-3-0 and with noisy members from format 1-5-0, and `nullCount/2`, which belongs to profile
+format 1-5-0. A request that uses either names
 `https://agenticstiger.github.io/flux/engine/spec/profile-request/1-3-0/FluxProfileRequest.json`. The request still
 holds names and registered identifiers only, and no budget.
 
@@ -220,10 +221,21 @@ A `history.columns` name that is not a column of its table is refused with `FLX-
 entity, start or end column is the profiler's to refuse, against the contract. A request that names 1-0-0, 1-1-0 or
 1-2-0 and holds either ask is refused with `FLX-5038`, naming the addition and the format to name.
 
-**What `fluxsim init` asks for.** The request `init` writes beside a bundle (the one for the assumptions, above) asks
-for these two only when the profile it was given has a `privacy` block, a private release, and then only of the tables
-that request already holds. It asks `history: {}` for a table whose contract declares a validity window, and
-`nullCount/2` for each column of such a table the contract does not make required. The new `nullCount/2` follows the
-column's other statistics, so no pointer a `replacedBy` names moves. Every other request that asks for neither addition keeps the
-format and the bytes it had. A first request written from a contract alone asks for neither, so it keeps its format;
-its `cliqueColumns` list changed as section 7 says, only the columns the contract requires.
+**What `fluxsim init` asks for.** Here a table whose contract declares a validity window is one whose expose
+declares exactly one natural entity, and a start and an end of its validity window that are two columns of one `DATE`
+or `TIMESTAMP` type: the three a history is read over. `init` asks no history of any other table. It asks
+`history: {}` of such a table in these cases:
+
+- The first request, written from a contract alone, asks it of every such table. So a first request for a contract
+  that declares a validity window names 1-3-0, and one for a contract that declares none keeps the format and the
+  bytes it had.
+- A request `init` writes beside a bundle (the one for the assumptions, above) asks it only of the tables it already
+  holds. It asks it of each such table for which the profile publishes no `history` member. When the profile has a
+  `privacy` block (a private release), it asks it of every such table, whether or not the profile publishes a
+  `history` member for it.
+
+`nullCount/2` is asked only for a private release: a request `init` writes beside a bundle then asks it for each
+column of a table it holds that the contract does not make required. The new `nullCount/2` follows the column's other
+statistics, so no pointer a `replacedBy` names moves. Every other request that asks for neither addition keeps the
+format and the bytes it had. A first request asks for no `nullCount/2`; its `cliqueColumns` list changed as section 7
+says, only the columns the contract requires.

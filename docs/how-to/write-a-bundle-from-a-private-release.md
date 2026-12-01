@@ -55,16 +55,21 @@ them through its point estimate, as it reads any noisy statistic:
 - **A clique column.** A column that a clique draws holds no null. If the release states a NULL
   share for one, `init` sets that share aside and draws the cliques. The ledger names the
   share it set aside, and `--strict` refuses it as an unused statistic.
-- **The request.** The profile request `init` writes beside a bundle asks for `history` on a
-  table and for `nullCount/2` on a column (request format 1-3-0) only when the profile you gave
-  is a private release. Every other request keeps its format and its bytes. The request names as
+- **The profile request.** A request `init` writes beside a bundle holds only the tables with a
+  statistic a profile would replace. It asks for `history` on each of them whose contract
+  declares a validity window (one natural entity, and a start and an end of one date or
+  timestamp type) when the profile publishes no `history` for that table, and on every such
+  table when the profile is a private release. It asks for `nullCount/2` on a column only for a private release. Either ask
+  makes it a format 1-3-0 request. The first request, written from the contract alone, asks for the
+  history of every such table ([PROFILE-REQUEST-SPEC.md](../spec/PROFILE-REQUEST-SPEC.md)
+  section 8). Every other request keeps its format and its bytes. A request `init` writes names as
   `cliqueColumns` only the columns the contract requires, since a profiler releases an optional
   column over its known values, outside the cliques.
 
 ## 2. Declare the history yourself
 
 A profile need not publish a history. With `--history FILE`, you declare the history of a
-versioned table and its projections, and `init` merges them into the bundle in place of the ones
+versioned table, its projections and the lifetimes it keeps to, and `init` merges them into the bundle in place of the ones
 it would infer from the profile:
 
 ```text
@@ -78,9 +83,10 @@ fluxsim init bundle --contract contract.fluid.yaml --profile profile.json --hist
 | `history` | A non-empty list of history entries, as [give an entity a history](./give-an-entity-a-history.md) describes them. |
 | `snapshots`, `events`, `periods` | Lists of the projections of the history, as [project a history](./project-a-history.md) describes them. |
 | `asOf` | A list of as-of reads. Leave it out and `init` writes its own. |
+| `lifetimes` | A list of lifetimes entries, as [keep dates inside their parent's lifetime](./keep-dates-inside-their-parents-lifetime.md) describes them, at most one for each emit. An entry replaces the one `init` would write for its emit, and every other emit keeps its own. `init` writes every entry that reads an emit's lifetime (a `within` entry and its `exposure`, a child's date range widened to the lifetime) against the lifetime in force, the file's where it gives one, and lists a profile statistic that lifetime cannot use as unused, with the reason. |
 | `timeBounds` | `start` and `end` of the run's time window. With `--window` too, `init` exits 2: give the window once. |
 
-Each entry of `history`, `snapshots`, `events` and `periods` needs an `emit`, and each projection needs an `of`, the history it projects. `init` refuses an entry without them and names its position, as `history[0].emit`.
+Each entry of `history`, `snapshots`, `events`, `periods` and `lifetimes` needs an `emit`, and each projection needs an `of`, the history it projects. `init` refuses an entry without them and names its position, as `history[0].emit`. A `lifetimes` entry is checked as one in a bundle is, and a `history` entry whose `parent` holds `lifetime: true` needs a `lifetimes` entry on the emit its relationship reaches, from the file or written by `init`, as [give an entity a history](./give-an-entity-a-history.md) says.
 
 `init` writes the bundle to fit the file. It writes no counts entry over a projected emit or over the history's parent relationship. It writes no exact allotment on the columns of the history or of a projected emit. It writes no weight for the ended status on a column the history carries its end in. It
 lists the profile's statistics for those as unused, with the reason. The numbers of the history

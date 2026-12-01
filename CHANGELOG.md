@@ -48,6 +48,15 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   hands its pairings over in its result (`PipelineResult.pairings`), as it hands over its history layouts, so the
   plan's association report and notes read them without working them out again. Each was kept under a key that holds
   everything its build reads, so no row, byte or digest changes.
+- The profile request specification (PROFILE-REQUEST-SPEC.md section 8) has `fluxsim init` ask for the history of
+  every table whose contract declares a validity window, with a profile or without one: the first request, written
+  from a contract alone, asks `history: {}` for each such table and so names format 1-3-0, and a request beside a
+  bundle asks it of each such table it holds when the profile publishes no history for it, and of every such table
+  it holds when the profile is a private release. `nullCount/2` is still asked only for a private release. A request for a contract with no validity window
+  keeps its format and its bytes. The `init --history` file may carry `lifetimes` entries, checked as a bundle's are,
+  each replacing the one `init` would write for its emit (the entries that read an emit's lifetime are written
+  against the one in force), so a history whose parent holds `lifetime: true` can be
+  declared in the file.
 
 ### Fixed
 
