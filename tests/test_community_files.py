@@ -239,7 +239,7 @@ def test_dco_workflow_triggers_pins_and_bot_exemption() -> None:
         assert re.search(r"@[0-9a-f]{40}$", ref) and re.search(r"#\s*v\d", rest), ref
     (job,) = workflow["jobs"].values()
     config = tomllib.loads(job["steps"][0]["with"]["config"])
-    assert config == {"bot": {"policy": "allowlist", "allow": ["dependabot[bot]"]}}
+    assert config == {"bots": {"policy": "none", "allow": ["dependabot[bot]"]}}
 
 
 @pytest.mark.unit

@@ -22,6 +22,11 @@ updates:
     groups:
       python-minor-and-patch:
         update-types: ["minor", "patch"]
+    # sqlglot stays at the version ADR 0028 pins. The consumer-query checks
+    # record it with every canonical text and digest, so moving it is a
+    # re-probe and re-pin under that ADR, not a routine update.
+    ignore:
+      - dependency-name: sqlglot
 
   # Action pins. Every `uses:` in .github/workflows is a commit SHA followed by a
   # `# vX.Y.Z` comment; Dependabot moves both together. If a composite action is
