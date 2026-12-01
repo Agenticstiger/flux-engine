@@ -107,6 +107,7 @@ from typing import (
     Mapping,
     NamedTuple,
     Optional,
+    ParamSpec,
     Sequence,
     Tuple,
     Union,
@@ -2262,11 +2263,17 @@ def _paired_profile(
     return pair_run_profile(plan_document, profile, where=simulation_id)
 
 
-def _in_bundle_scope(function: Callable[..., StageResult]) -> Callable[..., StageResult]:
-    """Run *function* with each bundle directory parsed once (:func:`bundle_load_scope`)."""
+_Params = ParamSpec("_Params")
+
+
+def _in_bundle_scope(function: Callable[_Params, StageResult]) -> Callable[_Params, StageResult]:
+    """Run *function* with each bundle directory parsed once (:func:`bundle_load_scope`).
+
+    The wrapper keeps *function*'s signature, so a call to the stage is checked against it.
+    """
 
     @functools.wraps(function)
-    def scoped(*args: Any, **kwargs: Any) -> StageResult:
+    def scoped(*args: _Params.args, **kwargs: _Params.kwargs) -> StageResult:
         from flux_engine.seam.resolve import bundle_load_scope
 
         with bundle_load_scope():

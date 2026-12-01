@@ -29,7 +29,7 @@ lands nowhere, and the evidence pack holds the sink receipts.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, Union
 
 from flux_engine.api.stages import StageResult
 from flux_engine.core.errors import FluxError
@@ -41,18 +41,23 @@ from flux_engine.stages.timings import timed
 __all__ = ["run"]
 
 
-def run_verify(*args: Any, **kwargs: Any) -> StageResult:
-    """:func:`flux_engine.stages.verify.verify`, imported only by a run that verifies."""
-    from flux_engine.stages.verify import verify
+if TYPE_CHECKING:
+    # The checker sees each stage's own signature, so a call below is checked against it.
+    from flux_engine.stages.ship import ship as run_ship
+    from flux_engine.stages.verify import verify as run_verify
+else:
 
-    return verify(*args, **kwargs)
+    def run_verify(*args: Any, **kwargs: Any) -> StageResult:
+        """:func:`flux_engine.stages.verify.verify`, imported only by a run that verifies."""
+        from flux_engine.stages.verify import verify
 
+        return verify(*args, **kwargs)
 
-def run_ship(*args: Any, **kwargs: Any) -> StageResult:
-    """:func:`flux_engine.stages.ship.ship`, imported only by a run that ships."""
-    from flux_engine.stages.ship import ship
+    def run_ship(*args: Any, **kwargs: Any) -> StageResult:
+        """:func:`flux_engine.stages.ship.ship`, imported only by a run that ships."""
+        from flux_engine.stages.ship import ship
 
-    return ship(*args, **kwargs)
+        return ship(*args, **kwargs)
 
 
 def _is_register_line(line: str) -> bool:
