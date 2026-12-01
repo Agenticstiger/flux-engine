@@ -196,7 +196,9 @@ def _counts_given_entry(
 
 
 def _association_entry(
-    outcome: Union["_pipeline.EmitOutcome", "_pipeline.HiddenOutcome"], root: SeedTreeRoot
+    outcome: Union["_pipeline.EmitOutcome", "_pipeline.HiddenOutcome"],
+    root: SeedTreeRoot,
+    pairings: Mapping[Tuple[Any, ...], Any],
 ) -> Dict[str, Any]:
     """``association`` for an emit that declares one (ADR 0039), else nothing.
 
@@ -205,7 +207,7 @@ def _association_entry(
     total variation distance from its ``counts`` shape (``null`` for a side with none). Any other
     emit has no key, so its plan keeps its bytes.
     """
-    report = None if outcome.plan is None else association_report(outcome.plan, root)
+    report = None if outcome.plan is None else association_report(outcome.plan, root, pairings)
     return {} if report is None else {"association": report}
 
 
@@ -678,7 +680,7 @@ def _plan_emits(result: "_pipeline.PipelineResult") -> Dict[str, Any]:
             # class took, those it took from the shape included (ADR 0037 decision 4).
             **_counts_given_entry(outcome),
             # An emit that declares an association records what its pairing did (ADR 0039).
-            **_association_entry(outcome, result.root),
+            **_association_entry(outcome, result.root, result.pairings),
             # SEAM-FIDELITY-SPEC §3: "every ε" is written to plan.json.
             # The key is the one the block is declared under, and an
             # emit that declares none gets no key, so its plan keeps

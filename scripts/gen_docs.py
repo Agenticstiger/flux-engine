@@ -303,6 +303,12 @@ _ENVIRONMENT = (
         "Any non-empty value silences the progress lines and the `next:` hints that a terminal "
         "otherwise gets on stderr.",
     ),
+    (
+        "FLUX_CHECK_MEMOS",
+        "Any non-empty value makes every value the generator kept for reuse be built again and "
+        "compared, and stops the run naming the memo if the two differ. A check of the engine "
+        "itself, off by default and slower; the rows and every digest are the same either way.",
+    ),
 )
 
 

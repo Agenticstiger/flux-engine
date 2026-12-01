@@ -67,6 +67,7 @@ import numpy as np
 from flux_engine.core import kernel2
 from flux_engine.core.errors import FluxError
 from flux_engine.core.seedtree import SeedTreeRoot
+from flux_engine.generator import memo_check
 from flux_engine.generator.counts import (
     CountedLayout,
     allot,
@@ -81,6 +82,8 @@ from flux_engine.seam.counts import ChildShape, CountsEntry
 from flux_engine.seam.keys import Relationship
 
 __all__ = [
+    "clear_pairings",
+    "held_pairings",
     "SWITCH_ATTEMPTS",
     "PairKeys",
     "PairedLayout",
@@ -680,34 +683,62 @@ def pairing_for(
     """
     sim_id, expose_id, _ = address
     held = _held_key(root, address, edges, paired)
-    found = _PAIRINGS.get(held)
-    if found is None:
-        found = pair_layout(
+
+    def build() -> Pairing:
+        return pair_layout(
             pair_keys(root, sim_id, expose_id, paired.relationships),
             paired,
             edges,
             where=f"expose {expose_id!r} association {list(paired.relationships)}",
         )
+
+    found = _PAIRINGS.get(held)
+    if found is not None:
+        memo_check.check_hit("association pairings", found, build)
+    else:
+        found = build()
         if len(_PAIRINGS) >= _PAIRINGS_KEPT:
             _PAIRINGS.clear()
         _PAIRINGS[held] = found
     return found
 
 
-def plan_pairing(plan: Any, root: SeedTreeRoot) -> Optional[Tuple[PairedSide, Pairing]]:
-    """The association of *plan*'s emit and its pairing under *root*, or ``None`` for an emit with none."""
+def plan_pairing(
+    plan: Any, root: SeedTreeRoot, held: Optional[Mapping[Tuple[Any, ...], Pairing]] = None
+) -> Optional[Tuple[PairedSide, Pairing]]:
+    """The association of *plan*'s emit and its pairing under *root*, or ``None`` for an emit with none.
+
+    A pairing in *held*, under the key it was worked out under, is taken from there: a run hands
+    over the ones it worked out (:func:`held_pairings`), since its memos are cleared as it ends.
+    """
     relations = getattr(plan, "relations", None)
     for _, driver in relations.drivers if relations is not None else ():
         counted = getattr(driver, "counted", None)
         if counted is not None and counted.paired is not None:
             address = (plan.sim_id, plan.expose.expose_id, plan.seam_digest)
+            if held:
+                found = held.get(_held_key(root, address, counted.child_rows, counted.paired))
+                if found is not None:
+                    return counted.paired, found
             return counted.paired, pairing_for(root, address, counted.child_rows, counted.paired)
     return None
 
 
-def association_report(plan: Any, root: SeedTreeRoot) -> Optional[Dict[str, Any]]:
+def held_pairings(plans: Sequence[Any], root: SeedTreeRoot) -> Dict[Tuple[Any, ...], Pairing]:
+    """The pairing of every association *plans* read, by the key it was worked out under.
+
+    Called inside the run, which has worked each one out, so that what the plan stage writes after
+    the run (:func:`association_report`, :func:`association_notes`) reads it without working it
+    out again.
+    """
+    return _pairings_by_key(plans, root, distinct_only=False)
+
+
+def association_report(
+    plan: Any, root: SeedTreeRoot, held: Optional[Mapping[Tuple[Any, ...], Pairing]] = None
+) -> Optional[Dict[str, Any]]:
     """The plan's ``association`` member for *plan*'s emit (ADR 0039), or ``None``."""
-    found = plan_pairing(plan, root)
+    found = plan_pairing(plan, root, held)
     if found is None:
         return None
     paired, pairing = found
@@ -718,11 +749,15 @@ def association_report(plan: Any, root: SeedTreeRoot) -> Optional[Dict[str, Any]
     }
 
 
-def association_notes(plans: Sequence[Any], root: SeedTreeRoot) -> Tuple[str, ...]:
+def association_notes(
+    plans: Sequence[Any],
+    root: SeedTreeRoot,
+    held: Optional[Mapping[Tuple[Any, ...], Pairing]] = None,
+) -> Tuple[str, ...]:
     """The plan's notes on each association whose layout moved rows or was laid out again."""
     notes: List[str] = []
     for plan in plans:
-        found = plan_pairing(plan, root)
+        found = plan_pairing(plan, root, held)
         if found is None:
             continue
         paired, pairing = found
@@ -749,13 +784,25 @@ def pairings_of(plans: Sequence[Any], root: SeedTreeRoot) -> Dict[Tuple[Any, ...
     holds it as this process does (:func:`seed_pairings`) instead of working it out again. One
     that allows repeats reads a row's index alone and is not handed over.
     """
+    return _pairings_by_key(plans, root, distinct_only=True)
+
+
+def _pairings_by_key(
+    plans: Sequence[Any], root: SeedTreeRoot, *, distinct_only: bool
+) -> Dict[Tuple[Any, ...], Pairing]:
+    """The pairing of each association *plans* read, by the key it is held under."""
     found: Dict[Tuple[Any, ...], Pairing] = {}
     for plan in plans:
-        held = plan_pairing(plan, root)
-        if held is not None and held[0].distinct:
+        pair = plan_pairing(plan, root)
+        if pair is not None and (pair[0].distinct or not distinct_only):
             address = (plan.sim_id, plan.expose.expose_id, plan.seam_digest)
-            found[_held_key(root, address, held[1].edges, held[0])] = held[1]
+            found[_held_key(root, address, pair[1].edges, pair[0])] = pair[1]
     return found
+
+
+def clear_pairings() -> None:
+    """Forget the pairings this process worked out or was handed; a run calls it when it ends."""
+    _PAIRINGS.clear()
 
 
 def seed_pairings(pairings: Mapping[Tuple[Any, ...], Pairing]) -> None:

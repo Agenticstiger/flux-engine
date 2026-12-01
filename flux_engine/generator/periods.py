@@ -45,6 +45,7 @@ from flux_engine.core.seedtree import SeedTreeRoot
 from flux_engine.core.sizing import MOST_ROWS
 from flux_engine.expr2.check import Checked
 from flux_engine.expr2.functions import add_months
+from flux_engine.generator import memo_check
 from flux_engine.generator import rows as _rows
 from flux_engine.generator.counts import CountClass, classes_of, digest_key, slot_values
 from flux_engine.generator.history import HistoryPlan
@@ -610,7 +611,9 @@ def layout_of(chain: HistoryPlan, projection: "ProjectionPlan") -> PeriodLayout:
         projection.window,
     )
     found = _LAYOUTS.get(held)
-    if found is None:
+    if found is not None:
+        memo_check.check_hit("period layouts", found, lambda: _build(chain, projection))
+    else:
         found = _build(chain, projection)
         if len(_LAYOUTS) >= _LAYOUTS_KEPT:
             _LAYOUTS.clear()

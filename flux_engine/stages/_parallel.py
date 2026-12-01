@@ -72,6 +72,7 @@ from flux_engine.core.errors import ErrorCode, FluxError, is_registered
 from flux_engine.core.errors import get as get_code
 from flux_engine.core.rng import kernel_context
 from flux_engine.core.seedtree import SeedTreeRoot
+from flux_engine.generator import memo_check
 from flux_engine.generator.associations import pairings_of, seed_pairings
 from flux_engine.generator.dates import DatesTally
 from flux_engine.generator.history import hand_chains, seed_chains
@@ -271,11 +272,13 @@ _WORKER: Dict[str, Any] = {}
 _EmitJob = Tuple[GeneratorPlan, CompiledExpose]
 
 
-def _start_worker(handover: Any, takers: Any) -> None:
+def _start_worker(handover: Any, takers: Any, check_memos: bool) -> None:
     _exit_with_parent()
     # The pipeline evaluates a run in the kernel's decimal context; a new
     # process starts in Python's default one, so install the kernel's here.
     setcontext(kernel_context())
+    # The parent's FLUX_CHECK_MEMOS switch, whichever way the worker was started.
+    memo_check.check_memos(check_memos)
     _WORKER.update(handover=handover, takers=takers)
 
 
@@ -479,7 +482,7 @@ class FramedPool:
                 max_workers=workers,
                 mp_context=context,
                 initializer=_start_worker,
-                initargs=(self._handover, self._takers),
+                initargs=(self._handover, self._takers, memo_check.CHECKING),
             )
         self._starter: Optional[threading.Thread] = None
         if background:
