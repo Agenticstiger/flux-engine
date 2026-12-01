@@ -313,8 +313,11 @@ its description and is reviewed against this table before it merges.
   one does not read, it deletes nothing. It stays under the store's root and follows no link.
 - **A refused checkpoint stops the resume.** Only a header of another format is passed over for an older one; any
   other checkpoint that does not hold is `FLX-3409`, so a damaged or forged checkpoint is said rather than silently
-  skipped, and `resume --from genesis` is the way past it. That resume trusts nothing the directory holds: it writes a
-  new genesis checkpoint from the bundle and starts the receipt again.
+  skipped, and `resume --from genesis` is the way past it. That resume trusts nothing the directory holds: it removes
+  the receipt, then the store's blobs, and writes a new genesis checkpoint from the bundle. A clone with no receipt
+  starts its checkpoints again the same way.
+- **A checkpoint never stops a run.** A body that would pass the 1 GiB ceiling turns checkpoints off for the run, which
+  says so when it stops, and a store the prune refuses keeps its blobs while the run goes on.
 - **The header** is RFC-11's record. Its body's media type is ADR 0040's gzip NDJSON type, not `application/gzip`,
   since a store holds only the types of its closed table. `arrivalCursor`, `entries` and `outcomes` are 0 until the
   sinks, the entries log and the outcome store are built, and a header with another value is refused.

@@ -941,8 +941,8 @@ class _Checkpoints:
         if self.off is not None:
             return
         leaves = directory.leaves()[: tick + 1]
-        lines = world.snapshot()
-        if checkpoint_mod.body_size(lines) > checkpoint_mod.PLAIN_CEILING:
+        plain = checkpoint_mod.encode_body(world.snapshot())
+        if checkpoint_mod.over_ceiling(plain):
             # A checkpoint is a cache: the run goes on without one, and says so in its report.
             self.off = f"checkpoints are off from tick {tick}: the body would be above the ceiling of 1 GiB"
             return
@@ -955,7 +955,7 @@ class _Checkpoints:
             clone_id=directory.clone_id,
             rows=world.rows(),
             tree_edge=["sha256:" + node.hex() for node in tree.edge_of(leaves)],
-            lines=lines,
+            plain=plain,
         )
         entries = checkpoint_mod.kept([item for item in self.entries if item.tick < tick] + [entry])
         directory.write_receipt(checkpoint_mod.encode_receipt(entries))

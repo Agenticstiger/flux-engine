@@ -62,7 +62,7 @@ __all__ = [
     "Header",
     "ReceiptEntry",
     "UnknownCheckpoint",
-    "body_size",
+    "over_ceiling",
     "canonical_line",
     "cited_blobs",
     "decode_receipt",
@@ -227,9 +227,9 @@ class BodyLine:
         }
 
 
-def body_size(lines: Sequence[BodyLine]) -> int:
-    """The plain size :func:`encode_body` would give, without holding the body."""
-    return sum(len(canonical_line(line.as_document())) + 1 for line in lines)
+def over_ceiling(plain: bytes) -> bool:
+    """Whether a plain body is above :data:`PLAIN_CEILING`, which no reader would inflate."""
+    return len(plain) > PLAIN_CEILING
 
 
 def encode_body(lines: Sequence[BodyLine]) -> bytes:
@@ -454,7 +454,7 @@ def write_checkpoint(
     clone_id: str,
     rows: Mapping[str, int],
     tree_edge: Sequence[str],
-    lines: Sequence[BodyLine],
+    plain: bytes,
 ) -> ReceiptEntry:
     """Write the body, then the header, to *store*; the receipt entry that commits them.
 
@@ -463,11 +463,8 @@ def write_checkpoint(
     """
     from flux_engine.store.blobs import write_blob
 
-    plain = encode_body(lines)
-    if len(plain) > PLAIN_CEILING:
-        raise _refuse(
-            tick, "the body is above the ceiling of 1 GiB; checkpoints of this clone are off"
-        )
+    if over_ceiling(plain):
+        raise _refuse(tick, "the body is above the ceiling of 1 GiB")
     body = write_blob(store, NDJSON_GZIP, gzip.compress(plain, mtime=0))
     document = _header_document(
         tick=tick,

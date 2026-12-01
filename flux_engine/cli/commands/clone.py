@@ -337,6 +337,14 @@ def _cmd_clone_step(args: argparse.Namespace) -> int:
     return _guarded(args, "clone-step", work, args.clone)
 
 
+def _checkpoints_text(held: Any) -> str:
+    from flux_engine.seam.coverage import printable
+
+    if held.checkpoint_problem is not None:
+        return f"the receipt does not hold ({printable(held.checkpoint_problem)})"
+    return ", ".join(str(tick) for tick in held.checkpoints) or "none"
+
+
 def _cmd_clone_resume(args: argparse.Namespace) -> int:
     def work() -> Tuple[Dict[str, Any], str]:
         from flux_engine.clone.run import parse_instant, resume_clone
@@ -375,7 +383,7 @@ def _cmd_clone_status(args: argparse.Namespace) -> int:
             f"tick {held.tick}, head {held.head}\n"
             f"G {held.g_ms} ms, tick {held.tick_ms} ms, reach {reach_text}\n"
             f"rows: {rows}\n"
-            f"checkpoints: {', '.join(str(t) for t in held.checkpoints) or 'none'}"
+            f"checkpoints: {_checkpoints_text(held)}"
         )
         return held.as_document(), text
 

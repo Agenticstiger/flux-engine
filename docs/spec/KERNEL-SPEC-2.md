@@ -1121,7 +1121,9 @@ final row is not held: it is the genesis row of the entity's last version. A res
 checkpoint; one of another format is passed over for an older one, and any other that does not hold (a blob that
 fails its read, a stated plain size above 1 GiB, a header of another kernel, clone or plan, a tree edge whose root is
 not the receipt's head and the recorded leaves' head, rows other than the segments', a cursor that is not its
-stream's) is `FLX-3409`, naming the tick and the check. `resume --from genesis` reads none.
+stream's) is `FLX-3409`, naming the tick and the check. `resume --from genesis` reads none: it removes the receipt
+and the store's blobs and writes a genesis checkpoint first, as a resume of a clone with no receipt does. A body that
+would pass 1 GiB turns checkpoints off for the run, which says so.
 
 **The step cap** (`FLX-3406`). A call that brings one entity's steps or events up to an instant is a tick, and one
 entity takes at most `4096` steps in a tick. A call that takes a 4097th is refused, naming the history's emit, the

@@ -634,7 +634,7 @@ def test_a_body_past_the_ceiling_turns_checkpoints_off_and_the_run_goes_on(
     _start(recorded, tmp_path, "big", ticks=2)
     clone = tmp_path / "big"
     monkeypatch.setattr(checkpoint_mod, "EVERY_TICKS", 1)
-    monkeypatch.setattr(checkpoint_mod, "body_size", lambda lines: checkpoint_mod.PLAIN_CEILING + 1)
+    monkeypatch.setattr(checkpoint_mod, "over_ceiling", lambda plain: True)
     report = step_clone(clone, ticks=3)
     assert report.tick == 5 and "checkpoints are off from tick 3" in report.stopped
     assert [entry.tick for entry in _receipt(clone)] == [0, 2]
