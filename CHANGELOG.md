@@ -73,6 +73,18 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   engine imports and the environment lacks, is refused too. When a plugin needs such a dependency, install it with
   `--no-deps` and its own dependencies only.
 
+### Added
+
+- The kernel of a history's continuation past its `until` (ADR 0043, KERNEL-SPEC-2 section 8.8), in a new
+  `flux_engine.clone` package that no command reads yet. Each entity's open version takes a remaining life given its
+  age, and later versions take a length, a reason and a next level, with an optional end hazard per year, every draw
+  on a new `continue` path addressed by entity and version, so the steps are the same however the time after the
+  horizon is cut, and resume from a saved cursor with the steps of one uninterrupted run. Change events take an uncut
+  lag and never go before the entity's previous record or on or before the horizon. The rules are
+  read from `continuation` under the engine's extension namespace and left out of genesis, so no plan, run or golden
+  moves; `plan` still refuses the key until the clock reads it. A continued emit's keys, its reach and the features a
+  clone refuses in this version are checked by name. `tests/vectors/kernel2-continuation-vectors.json` pins the path.
+
 ## 0.14.0 - 2026-11-29
 
 Version counts fitted to each entity's room, changes that move no tracked column, and fixes to the bundles
