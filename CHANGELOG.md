@@ -126,6 +126,15 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `outputDigest` are the same.
 - `EVIDENCE.md` names, under "Reproducibility", the media type, digest and size of each blob a shipped run read
   from its bundle's store. A run that read none has the section as before.
+
+- Every `--json` envelope carries `formatVersion`, the version of its shape (`"1.0"`), and the result of each of
+  `validate`, `plan`, `apply`, `run`, `verify`, `ship` and `replay` has a JSON Schema (Draft 2020-12). A minor
+  version only adds keys; a major version is the only one that removes, renames or retypes one, so a caller rejects
+  an unknown major and ignores keys it does not recognise (docs/spec/RESULT-SPEC.md). The schemas ship in the
+  package (`flux_engine.result_format.result_schema`) and are copied to `docs/spec/`; `self_describe()` names the
+  version and every schema's `$id` under `result_format`. `flux_engine.engine.envelope(result)` returns, for any
+  result the facade hands back, the document `fluxsim <stage> --json` prints for it, which the command now prints
+  through it. A dict key in the artifacts that is not a string is printed as its string, sorted with the others.
 - `FLUX_CHECK_MEMOS`: any non-empty value makes every value the generator kept for reuse (counted layouts, entities
   per parent, history layouts, parent lifetimes, pairings, period and event layouts, projection sources, whole
   projected emits, version views and weighted pick thresholds) be built again on each hit and compared with the kept

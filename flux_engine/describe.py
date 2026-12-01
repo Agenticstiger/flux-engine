@@ -24,6 +24,7 @@ import sys
 from typing import Any, Dict, List, Tuple
 
 from flux_engine import __version__
+from flux_engine.result_format import FORMAT_VERSION, schema_ids
 from flux_engine.spec import SOURCE, SOURCE_VERSION
 
 __all__ = ["installed_spec_version", "self_describe"]
@@ -166,6 +167,11 @@ def self_describe() -> Dict[str, Any]:
         (:data:`_CAPABILITY_MODULES`) are derived by import probing, so
         ``capabilities["agentic"]`` is False unless the separate
         ``flux-engine-agentic`` distribution is installed.
+      - result_format: dict -- ``version``, the ``formatVersion`` every
+        ``--json`` result carries (:data:`flux_engine.result_format.FORMAT_VERSION`),
+        and ``schemas``, the ``$id`` of the JSON Schema of each facade stage's
+        result, by stage. The schemas ship in the package:
+        :func:`flux_engine.result_format.result_schema` reads one offline.
       - commands: dict -- the CLI's argparse command tree (per-command
         options plus nested subcommands), so a consumer can render
         command/flag UI dynamically and never lag the CLI. Never lets a
@@ -189,5 +195,6 @@ def self_describe() -> Dict[str, Any]:
         "spec_source": SOURCE,
         "spec_version": installed_spec_version(),
         "capabilities": _detect_capabilities(),
+        "result_format": {"version": FORMAT_VERSION, "schemas": schema_ids()},
         "commands": commands,
     }
