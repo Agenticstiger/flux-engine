@@ -210,11 +210,12 @@ def test_a_kill_at_each_write_point_resumes_to_the_uninterrupted_head(
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("trial", range(12))
+@pytest.mark.parametrize("trial", range(90))
 def test_a_kill_at_a_random_fsync_resumes_to_the_uninterrupted_head(
     recorded: Recorded, honest: str, tmp_path: Path, trial: int
 ) -> None:
-    # Seeded: the same trials on every run. Four ticks and four checkpoints sync well over 40 times.
+    # Seeded: the same trials on every run, with the ten fixed points a hundred kills (ADR 0043's
+    # row C10). Four ticks and four checkpoints sync well over 40 times.
     nth = random.Random(4300 + trial).randint(1, 40)
     _trial(recorded, honest, tmp_path, "fsync", nth)
 

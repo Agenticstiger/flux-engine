@@ -526,20 +526,26 @@ def prune_blobs(root: PathLike, keep: Iterable[Union[Descriptor, Mapping[str, An
         try:
             top = _Directory.root(store)
             opened.append(top)
+            # A layout a writer had not finished (a crash between its directories) holds no blob:
+            # there is nothing to prune. A link in its place is refused by the open below.
+            if not top.exists("blobs"):
+                return removed
             blobs = top.child("blobs")
             opened.append(blobs)
+            if not blobs.exists("sha256"):
+                return removed
             algorithm = blobs.child("sha256")
             opened.append(algorithm)
         except _Refusal as refusal:
             raise FluxError(FLX_3802, f"store {store}: {refusal}") from None
         try:
-            for name in sorted(algorithm.listing()):
-                if name in names:
-                    continue
+            doomed = [name for name in sorted(algorithm.listing()) if name not in names]
+            # Every entry is looked at before one is removed: a store the prune refuses keeps
+            # all it holds.
+            for name in doomed:
                 if algorithm.is_directory(name):
-                    raise FluxError(
-                        FLX_3802, f"store {store}: a directory stands in blobs/sha256 ({name!r})"
-                    )
+                    raise FluxError(FLX_3802, f"store {store}: a directory stands in blobs/sha256")
+            for name in doomed:
                 algorithm.remove(name)
                 removed.append(name)
             algorithm.sync()

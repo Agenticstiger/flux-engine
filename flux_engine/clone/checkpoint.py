@@ -42,7 +42,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.core.canonical import JCS_MAX_SAFE_INTEGER, canonical_bytes, nfc, sha256_hex
 from flux_engine.core.clonecodes import FLX_3409
@@ -69,7 +69,8 @@ __all__ = [
     "encode_body",
     "encode_receipt",
     "kept",
-    "read_checkpoint",
+    "read_body",
+    "read_header",
     "write_checkpoint",
 ]
 
@@ -113,6 +114,8 @@ _SAFE = (1 << 53) - 1
 _MAX_LINE_BYTES = 1024 * 1024
 #: A receipt holds genesis and KEEP more; a few spare entries for one cut between write and prune.
 _MAX_RECEIPT_ENTRIES = 64
+#: An entry is under 400 bytes (a tick, a head and a descriptor); the receipt is held to that.
+_MAX_RECEIPT_BYTES = _MAX_RECEIPT_ENTRIES * 1024
 
 
 class CheckpointError(FluxError, ValueError):
@@ -199,7 +202,7 @@ def _json(data: bytes, what: str, tick: Optional[int], *, encode: Any = canonica
         raise _refuse(tick, f"{what} is not JSON") from None
     try:
         canonical = encode(document)
-    except (FluxError, TypeError, ValueError):
+    except (FluxError, TypeError, ValueError, RecursionError):
         raise _refuse(tick, f"{what} cannot be put in its canonical form") from None
     if canonical != data:
         raise _refuse(tick, f"{what} is not in its canonical form")
@@ -232,20 +235,50 @@ def over_ceiling(plain: bytes) -> bool:
     return len(plain) > PLAIN_CEILING
 
 
-def encode_body(lines: Sequence[BodyLine]) -> bytes:
-    """The plain body: one canonical line per :class:`BodyLine`, sorted by stream then entity."""
-    ordered = sorted(lines, key=lambda line: (line.stream, line.entity))
-    return b"".join(canonical_line(line.as_document()) + b"\n" for line in ordered)
+def encode_body(lines: Iterable[BodyLine], *, limit: Optional[int] = None) -> Optional[bytes]:
+    """The plain body: one canonical line per :class:`BodyLine`, which come sorted by stream then entity.
+
+    The lines are encoded as they come, so a caller can hand a generator and never hold every
+    line's document at once. With *limit*, ``None`` comes back as soon as the body would pass it.
+    Lines out of order are a ``ValueError``: the order is the format's.
+    """
+    pieces: List[bytes] = []
+    size = 0
+    previous: Optional[Tuple[str, int]] = None
+    for line in lines:
+        key = (line.stream, line.entity)
+        if previous is not None and key <= previous:
+            raise ValueError("body lines come sorted by stream then entity, each once")
+        previous = key
+        piece = canonical_line(line.as_document()) + b"\n"
+        size += len(piece)
+        if limit is not None and size > limit:
+            return None
+        pieces.append(piece)
+    return b"".join(pieces)
 
 
-def _decode_body(plain: bytes, streams: Sequence[str], tick: int) -> List[BodyLine]:
+def _lines_of(plain: bytes) -> Iterator[bytes]:
+    """The lines of *plain* without their line feeds, one at a time: no list of every line is built."""
+    start = 0
+    while start < len(plain):
+        end = plain.index(b"\n", start)
+        yield plain[start:end]
+        start = end + 1
+
+
+def _decode_body(
+    plain: bytes, streams: Sequence[str], tick: int, *, entities: Optional[int] = None
+) -> List[BodyLine]:
     """The lines of a plain body; each is canonical, the order strict and the streams the clone's."""
     if plain and not plain.endswith(b"\n"):
         raise _refuse(tick, "the body does not end in a line feed")
     wanted = set(streams)
     found: List[BodyLine] = []
     previous: Optional[Tuple[str, int]] = None
-    for number, raw in enumerate(plain.split(b"\n")[:-1] if plain else [], start=1):
+    for number, raw in enumerate(_lines_of(plain), start=1):
+        if entities is not None and number > entities:
+            raise _refuse(tick, f"the body holds more lines than its {entities} entities")
         if len(raw) > _MAX_LINE_BYTES:
             raise _refuse(tick, f"body line {number} is longer than its cap")
         document = _json(raw, f"body line {number}", tick, encode=canonical_line)
@@ -358,8 +391,8 @@ def _read_header(data: bytes, tick: int, streams: Sequence[str]) -> Header:
     plain_digest = _digest_text(plain["digest"], "the stated plain digest", tick)
     try:
         body = parse_descriptor(document["body"])
-    except FluxError as error:
-        raise _refuse(tick, f"the body's descriptor is refused: {error.detail}") from None
+    except FluxError:
+        raise _refuse(tick, "the body's descriptor is not one the store accepts") from None
     if body.media_type != NDJSON_GZIP:
         raise _refuse(tick, "the body is not of the gzip NDJSON media type")
     return Header(
@@ -401,6 +434,8 @@ def encode_receipt(entries: Sequence[ReceiptEntry]) -> bytes:
 
 def decode_receipt(data: bytes) -> List[ReceiptEntry]:
     """The entries of ``checkpoints.json``, by tick; genesis (tick 0) first."""
+    if len(data) > _MAX_RECEIPT_BYTES:
+        raise _refuse(None, "it is longer than a receipt of its most entries can be")
     if not data.endswith(b"\n"):
         raise _refuse(None, "it does not end in a line feed")
     document = _json(data[:-1], "it", None)
@@ -421,8 +456,8 @@ def decode_receipt(data: bytes) -> List[ReceiptEntry]:
         head = _digest_text(item["head"], "an entry's head", None)
         try:
             header = parse_descriptor(item["header"])
-        except FluxError as error:
-            raise _refuse(None, f"a header's descriptor is refused: {error.detail}") from None
+        except FluxError:
+            raise _refuse(None, "a header's descriptor is not one the store accepts") from None
         if header.media_type != RECORD_JSON:
             raise _refuse(None, "a header is not of the record media type")
         if entries and int(tick) <= entries[-1].tick:
@@ -480,26 +515,38 @@ def write_checkpoint(
     return ReceiptEntry(tick, head, header)
 
 
-def read_checkpoint(
-    store: Path, entry: ReceiptEntry, *, streams: Sequence[str]
-) -> Tuple[Header, List[BodyLine]]:
-    """The header and body lines of the checkpoint *entry* cites, each blob read through ADR 0040's reader.
+def read_header(store: Path, entry: ReceiptEntry, *, streams: Sequence[str]) -> Header:
+    """The header the receipt *entry* cites, read through ADR 0040's reader and checked for its shape.
 
-    Checked here: the header's shape, the ceiling on its stated plain size (before the body is
-    opened), the body's stored size and digest, its inflation within the stated size and its plain
-    digest, then each line. The caller checks what only the clone knows: the kernel, the clone id,
-    the plan digest, the tree edge against the receipt's head and the recorded leaves, the rows,
-    and each cursor against its stream.
+    The caller checks what only the clone knows (the receipt's head against the recorded leaves,
+    the kernel, the clone id, the plan digest, the tree edge and the rows) before it reads the body
+    with :func:`read_body`, so a header that does not hold costs no inflation.
+    """
+    from flux_engine.store.blobs import read_blob
+
+    try:
+        data = read_blob(store, entry.header)
+    except FluxError as error:
+        # The store's refusals name the store, the digest and the check, never a byte of a blob.
+        raise _refuse(entry.tick, f"the header fails its read: {error.detail}") from None
+    return _read_header(data, entry.tick, streams)
+
+
+def read_body(
+    store: Path, header: Header, *, streams: Sequence[str], entities: int
+) -> List[BodyLine]:
+    """The lines of *header*'s body: read, inflated and decoded, one line for each of *entities*.
+
+    A body holds one line for each entity of each stream, each at most 1 MiB, so a stated plain
+    size above that is refused before the body is opened, as one above the 1 GiB ceiling is, and
+    a body with more lines than *entities* is refused at the first line past them.
     """
     from flux_engine.store.blobs import read_blob
     from flux_engine.store.media import inflate_ndjson
 
-    tick = entry.tick
-    try:
-        data = read_blob(store, entry.header)
-    except FluxError as error:
-        raise _refuse(tick, f"the header fails its read: {error.detail}") from None
-    header = _read_header(data, tick, streams)
+    tick = header.tick
+    if header.plain_size > entities * (_MAX_LINE_BYTES + 1):
+        raise _refuse(tick, "the stated plain size is more than its entities' lines can hold")
     try:
         stored = read_blob(store, header.body)
         plain = inflate_ndjson(
@@ -507,7 +554,8 @@ def read_checkpoint(
         )
     except FluxError as error:
         raise _refuse(tick, f"the body fails its read: {error.detail}") from None
-    return header, _decode_body(plain, streams, tick)
+    del stored
+    return _decode_body(plain, streams, tick, entities=entities)
 
 
 def cited_blobs(
@@ -524,7 +572,7 @@ def cited_blobs(
     for entry in entries:
         try:
             header = _read_header(read_blob(store, entry.header), entry.tick, streams)
-        except FluxError:
+        except (FluxError, RecursionError, ValueError):
             return None
         found.extend((entry.header, header.body))
     return found

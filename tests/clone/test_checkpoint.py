@@ -640,3 +640,172 @@ def test_a_body_past_the_ceiling_turns_checkpoints_off_and_the_run_goes_on(
     assert [entry.tick for entry in _receipt(clone)] == [0, 2]
     monkeypatch.undo()
     assert step_clone(clone, ticks=1).head == _start(recorded, tmp_path, "r", ticks=6).head
+
+
+# -- after the runtime review ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("left", ["empty", "no sha256"])
+def test_a_store_a_crash_left_half_laid_out_does_not_block_a_resume(
+    recorded: Recorded, tmp_path: Path, left: str
+) -> None:
+    _start(recorded, tmp_path, "half", ticks=3)
+    clone = tmp_path / "half"
+    shutil.rmtree(_store(clone))
+    _store(clone).mkdir()
+    if left == "no sha256":
+        (_store(clone) / "blobs").mkdir()
+    (clone / "checkpoints.json").unlink()
+    report = resume_clone(clone, ticks=1)
+    assert report.head == _start(recorded, tmp_path, "r", ticks=4).head
+    assert [entry.tick for entry in _receipt(clone)] == [0, 4]
+
+
+def test_a_signal_while_the_stop_checkpoint_is_written_does_not_cut_it(
+    recorded: Recorded, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import signal as signal_mod
+
+    _start(recorded, tmp_path, "sig", ticks=2)
+    clone = tmp_path / "sig"
+    real = checkpoint_mod.write_checkpoint
+
+    def interrupted(*args: Any, **kwargs: Any) -> Any:
+        os.kill(os.getpid(), signal_mod.SIGINT)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(checkpoint_mod, "write_checkpoint", interrupted)
+    report = step_clone(clone, ticks=2)
+    assert report.tick == 4 and _receipt(clone)[-1].tick == 4
+
+
+def test_a_from_genesis_resume_that_is_refused_keeps_the_old_checkpoints(
+    recorded: Recorded, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.clone import run as run_module
+
+    _start(recorded, tmp_path, "keep", ticks=4)
+    clone = tmp_path / "keep"
+    before = (clone / "checkpoints.json").read_bytes(), _blobs(clone)
+    original = run_module._Stream.tick_bytes
+
+    def changed(self: Any, end_ms: int) -> bytes:
+        return original(self, end_ms) + b"[0]\n"
+
+    monkeypatch.setattr(run_module._Stream, "tick_bytes", changed)
+    with pytest.raises(FluxError) as refused:
+        resume_clone(clone, ticks=1, from_genesis=True)
+    assert refused.value.code.code == "FLX-3407"
+    assert ((clone / "checkpoints.json").read_bytes(), _blobs(clone)) == before
+
+
+def test_status_and_the_report_say_when_a_kept_header_stops_the_prune(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    _start(recorded, tmp_path, "np", ticks=2)
+    clone = tmp_path / "np"
+    path = _store(clone) / "blobs" / "sha256" / _receipt(clone)[0].header.hex
+    os.chmod(path, 0o600)
+    path.write_bytes(path.read_bytes()[:-1])
+    report = step_clone(clone, ticks=1)
+    assert "the store is not pruned" in report.stopped
+    assert "not pruned" in (clone_status(clone).checkpoint_problem or "")
+    resume_clone(clone, ticks=0, from_genesis=True)
+    assert clone_status(clone).checkpoint_problem is None
+
+
+def test_a_body_is_encoded_line_by_line_and_refused_out_of_order() -> None:
+    from flux_engine.clone.checkpoint import BodyLine, encode_body
+
+    cursor: Dict[str, Any] = {"x": "y"}
+    lines = [BodyLine("a", 2, cursor, False), BodyLine("b", 1, cursor, True)]
+    assert encode_body(iter(lines)) == encode_body(lines)
+    assert encode_body(lines, limit=10) is None
+    with pytest.raises(ValueError):
+        encode_body(list(reversed(lines)))
+
+
+# -- after the security review -----------------------------------------------------------------
+
+
+def test_a_header_that_does_not_hold_is_refused_before_the_body_is_read(
+    recorded: Recorded, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _start(recorded, tmp_path, "cheap", ticks=4)
+    clone = tmp_path / "cheap"
+    _rewrite(clone, tick=4, header=lambda d: d.update(kernel="0.1.0"))
+    body = _header(clone, _receipt(clone)[-1])["body"]["digest"]
+    real = blobs_mod.read_blob
+    read: List[str] = []
+
+    def watched(root: Any, descriptor: Any) -> bytes:
+        read.append(descriptor.digest)
+        return real(root, descriptor)
+
+    monkeypatch.setattr(blobs_mod, "read_blob", watched)
+    with pytest.raises(FluxError, match="another kernel"):
+        step_clone(clone, ticks=1)
+    assert read and body not in read
+
+
+def test_a_body_stated_larger_than_its_entities_lines_is_refused_before_it_is_read(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    _start(recorded, tmp_path, "lines", ticks=4)
+    clone = tmp_path / "lines"
+    # Under the 1 GiB ceiling, but more than one 1 MiB line for each of the fleet's entities.
+    _rewrite(clone, tick=4, header=lambda d: d["plain"].update(size=512 * 1024 * 1024))
+    with pytest.raises(FluxError) as refused:
+        step_clone(clone, ticks=1)
+    assert "more than its entities' lines can hold" in str(refused.value)
+
+
+def test_a_body_with_more_lines_than_entities_is_refused() -> None:
+    from flux_engine.clone.checkpoint import BodyLine, CheckpointError, _decode_body, encode_body
+
+    cursor: Dict[str, Any] = {"x": "y"}
+    plain = encode_body([BodyLine("a", n, cursor, False) for n in range(3)])
+    assert plain is not None
+    with pytest.raises(CheckpointError, match="more lines than its 2 entities"):
+        _decode_body(plain, ["a"], 1, entities=2)
+
+
+@pytest.mark.parametrize("where", ["receipt", "header"])
+def test_deep_nesting_is_a_refusal_not_a_recursion_error(
+    recorded: Recorded, tmp_path: Path, where: str
+) -> None:
+    _start(recorded, tmp_path, "deep", ticks=2)
+    clone = tmp_path / "deep"
+    deep = b"[" * 2000 + b"]" * 2000
+    if where == "receipt":
+        (clone / "checkpoints.json").write_bytes(deep + b"\n")
+        assert clone_status(clone).checkpoint_problem is not None
+    else:
+        written = write_blob(_store(clone), RECORD_JSON, deep)
+        receipt = json.loads((clone / "checkpoints.json").read_bytes())
+        receipt["checkpoints"][-1]["header"] = written.as_document()
+        (clone / "checkpoints.json").write_bytes(canonical_bytes(receipt) + b"\n")
+    with pytest.raises(FluxError) as refused:
+        step_clone(clone, ticks=1)
+    assert refused.value.code.code == "FLX-3409"
+
+
+def test_a_receipt_longer_than_its_most_entries_is_refused_before_it_is_parsed(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    _start(recorded, tmp_path, "long", ticks=1)
+    clone = tmp_path / "long"
+    (clone / "checkpoints.json").write_bytes(b" " * (64 * 1024 + 1) + b"\n")
+    held = clone_status(clone)
+    assert held.checkpoint_problem is not None and "longer than" in held.checkpoint_problem
+
+
+def test_a_refused_descriptor_names_no_member_of_the_blob(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    _start(recorded, tmp_path, "member", ticks=2)
+    clone = tmp_path / "member"
+    _rewrite(clone, tick=2, header=lambda d: d["body"].update({"MEMBER-CANARY": "x"}))
+    with pytest.raises(FluxError) as refused:
+        step_clone(clone, ticks=1)
+    assert refused.value.code.code == "FLX-3409" and "MEMBER-CANARY" not in str(refused.value)

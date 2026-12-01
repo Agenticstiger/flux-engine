@@ -61,6 +61,15 @@ def test_a_directory_in_sha256_is_refused_as_a_damaged_store(store: Path) -> Non
     assert blob_path(store, kept).exists()
 
 
+def test_a_refused_prune_removes_nothing_at_all(store: Path) -> None:
+    kept = write_blob(store, TEXT_MARKDOWN, b"mulch\n")
+    other = write_blob(store, TEXT_MARKDOWN, b"bark\n")
+    (store / "blobs" / "sha256" / ("ff" * 32)).mkdir()
+    with pytest.raises(FluxError):
+        prune_blobs(store, [kept])
+    assert blob_path(store, other).exists()
+
+
 @pytest.mark.parametrize("where", ["root", "blobs", "sha256"])
 def test_a_link_in_the_layout_is_refused_and_nothing_behind_it_is_removed(
     tmp_path: Path, where: str
@@ -91,3 +100,13 @@ def test_a_kept_descriptor_is_checked_before_the_store_is_touched(store: Path) -
         prune_blobs(store, [{"mediaType": TEXT_MARKDOWN, "digest": "sha256:XYZ", "size": 1}])
     assert refused.value.code.code == "FLX-3800"
     assert _names(store) == before
+
+
+@pytest.mark.parametrize("made", [(), ("blobs",)])
+def test_a_store_whose_layout_is_not_finished_has_nothing_to_prune(
+    store: Path, made: "tuple[str, ...]"
+) -> None:
+    store.mkdir()
+    if made:
+        (store / "blobs").mkdir()
+    assert prune_blobs(store, []) == []

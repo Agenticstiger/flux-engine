@@ -113,8 +113,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
 - `fluxsim clone start`, `step`, `status` and `replay` run a bundle's continuation forward on a clock, past the end
   of its recorded history, one tick at a time. Each tick is a leaf, the clone's head is an RFC 9162 tree head over
-  the tick leaves, and a clone directory is the record: stepping it on again regenerates its committed ticks first
-  and refuses the first leaf that differs, and `replay --assert-head` recomputes a head from the bundle and the run
+  the tick leaves, and a clone directory is the record: stepping it on again regenerates its committed ticks after
+  its latest checkpoint first and refuses the first leaf that differs, and `replay --assert-head` recomputes a head from the bundle and the run
   alone. The pace and where a run paused are in no digest. No row depends on the tick size, but the head does.
   `plan` prints one clone reach line, the least over the histories, plus each continued history's key room and its
   change rates before and after the end of its history, and accepts the continuation block it used to refuse. A
@@ -185,8 +185,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   checkpoint and starts the checkpoints again from a new genesis checkpoint, as a resume of a clone with no receipt
   does. A checkpoint that does not hold is `FLX-3409`, naming the tick and the check. A header stating a body above
   1 GiB is refused before the body is opened, and a body is inflated to at most the size its header states; a body
-  that would pass 1 GiB turns checkpoints off for the run, which says so. The prune reads back the receipt it wrote
-  and deletes nothing when it, or a header it keeps, does not read. `status` lists the kept checkpoints, or says why
+  that would pass 1 GiB turns checkpoints off for the run, which says so. The prune removes every entry of
+  `blobs/sha256/` the kept checkpoints do not cite, a staged name or a link included and never followed; it reads
+  back the receipt it wrote and deletes nothing when it, or a header it keeps, does not read, and says so. `status` lists the kept checkpoints, or says why
   the receipt does not hold, and a step's report names the checkpoint it resumed from and the ticks it regenerated.
   A checkpoint is a cache: no head or row reads it. A body line is about 350 bytes per entity before gzip; for
   100,000 entities a body is 37 MB plain and under 1 MB stored, written in about 6 seconds and read back in about 7.
