@@ -182,6 +182,37 @@ def test_a_curve_is_computed_once_for_each_distinct_event_in_a_call(
     assert sorted(calls) == [Decimal(4), Decimal(8)]
 
 
+def test_one_delta_costs_one_logarithm_whatever_the_orders(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    curve = L.rdp_curve(L.ZCDpEvent(Decimal("0.5")))
+    L._ln_orders_dn()
+    calls: List[Decimal] = []
+    real = L._ln_dn
+
+    def counting(value: Decimal) -> Decimal:
+        calls.append(value)
+        return real(value)
+
+    monkeypatch.setattr(L, "_ln_dn", counting)
+    L.epsilon_at(curve, Decimal("3.17e-7"))
+    assert calls == [Decimal("3.17e-7")]
+
+
+def test_a_thousand_entries_each_stating_its_own_delta_return_quickly() -> None:
+    entries = [
+        entry(
+            zc("0.01"),
+            f"own-delta-{index}",
+            stated=L.Stated(Decimal(9), Decimal(f"{index + 1}e-9")),
+        )
+        for index in range(1000)
+    ]
+    started = time.perf_counter()
+    L.compose(entries, "1e-5", LEDGER_UNIT)
+    assert time.perf_counter() - started < 10
+
+
 def test_two_thousand_entries_that_state_an_epsilon_return_quickly() -> None:
     stated = L.Stated(Decimal("9"), Decimal("1e-5"))
     entries = [

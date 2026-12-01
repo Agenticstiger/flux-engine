@@ -1320,10 +1320,14 @@ def _gap_covers(r: Decimal, squared: Decimal) -> bool:
     return squared <= _sub_dn(r, _div_up(_mul_up(r, r), _TWO))
 
 
-@lru_cache(maxsize=8192)
-def _ln_delta_alpha(delta_c: Decimal, alpha: Decimal) -> Decimal:
-    """A lower bound of ``ln(delta_c * alpha)``; one delta asks for it at all 156 orders, call after call."""
-    return _ln_dn(_mul_dn(delta_c, alpha))
+@lru_cache(maxsize=1)
+def _ln_orders_dn() -> tuple[Decimal, ...]:
+    """A lower bound of ``ln(alpha)`` for each order.
+
+    With a lower bound of ``ln(delta_c)`` added, rounded down, it is a lower bound of
+    ``ln(delta_c * alpha)``, so one delta costs one logarithm and not one for each of the 156 orders.
+    """
+    return tuple(_ln_dn(alpha) for alpha in ORDERS)
 
 
 def epsilon_at(curve: Sequence[Decimal], delta_c: Decimal) -> tuple[Decimal, Decimal]:
@@ -1342,7 +1346,9 @@ def epsilon_at(curve: Sequence[Decimal], delta_c: Decimal) -> tuple[Decimal, Dec
         squared = _mul_dn(delta_c, delta_c)
         best: Optional[Decimal] = None
         best_order = ORDERS[0]
-        for alpha, r, (am1, _, ln_part) in zip(ORDERS, curve, _order_constants(), strict=True):
+        ln_delta_c: Optional[Decimal] = None
+        rows = zip(ORDERS, curve, _order_constants(), _ln_orders_dn(), strict=True)
+        for alpha, r, (am1, _, ln_part), ln_alpha in rows:
             if r.is_infinite():
                 value = _INFINITY
             elif r.is_zero():
@@ -1352,7 +1358,9 @@ def epsilon_at(curve: Sequence[Decimal], delta_c: Decimal) -> tuple[Decimal, Dec
                 if not _gap_covers(r, squared) and squared > _sub_up(_ONE, _exp_dn(_neg(r))):
                     value = _ZERO
                 else:
-                    ln_delta = _ln_delta_alpha(delta_c, alpha)
+                    if ln_delta_c is None:
+                        ln_delta_c = _ln_dn(delta_c)
+                    ln_delta = _add_dn(ln_delta_c, ln_alpha)
                     value = _add_up(_add_up(r, ln_part), _div_up(_neg(ln_delta), am1))
             if best is None or value < best:
                 best, best_order = value, alpha
@@ -1567,7 +1575,7 @@ def _closed_form(rho: Decimal, delta: Decimal) -> Decimal:
 
 def _check_stated(entry: Entry, calc: _Calc) -> None:
     """``check_stated`` over the curves of a call that are already computed."""
-    if entry.stated is None or isinstance(entry.event, EpsilonDeltaDpEvent):
+    if entry.stated is None:
         return
     who = f"the entry {_short(entry.release)}"
     delta, epsilon = entry.stated.delta, entry.stated.epsilon
@@ -1578,6 +1586,14 @@ def _check_stated(entry: Entry, calc: _Calc) -> None:
             FLX_4008,
             f"{who}: the stated epsilon is not a finite number (it is NaN, infinite or below zero)",
         )
+    if isinstance(entry.event, EpsilonDeltaDpEvent):
+        # Its own (epsilon, delta) is the one bound known, and only at a delta at or above its own.
+        if delta < entry.event.delta or epsilon < entry.event.epsilon:
+            raise FluxError(
+                FLX_4008,
+                f"{who} states less than its own epsilon and delta: the event's (epsilon, delta)",
+            )
+        return
     conversion, _ = calc.conversion(entry.event, delta)
     known = [("the ledger's conversion", conversion)]
     with _arithmetic():
@@ -1607,8 +1623,9 @@ def check_stated(entry: Entry) -> None:
     ``LaplaceDpEvent`` parts the pure-DP bound ``sum(count / noise_multiplier)``, which holds at any
     delta. Stating more than the smallest of them is accepted: a release checked by
     ``flux_stats.noise`` stays accepted where the pinned orders make the ledger's figure the larger.
-    An entry that states nothing, and an ``EpsilonDeltaDpEvent``, which is its own statement, have
-    nothing to check. A stated delta outside ``(0, 1)`` and a stated epsilon that is not a finite
+    An entry that states nothing has nothing to check. An ``EpsilonDeltaDpEvent`` knows one bound,
+    its own epsilon at a delta at or above its own: a stated delta below the event's, or a stated
+    epsilon below it, is refused. A stated delta outside ``(0, 1)`` and a stated epsilon that is not a finite
     number at or above zero are refused here too.
     """
     _check_stated(entry, _Calc([entry.event]))

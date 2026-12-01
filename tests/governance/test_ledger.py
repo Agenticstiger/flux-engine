@@ -34,11 +34,6 @@ from tests.governance._ledger_support import (
     zc,
 )
 
-# The Laplace comparison alone allows a slack: the reference library evaluates the Laplace curve in
-# binary64, and a float result can sit a few units of its last place above the exact value. Every
-# other comparison with the library meets "never below" strictly.
-FLOAT_SLACK = Decimal("1e-12")
-
 
 def _total(case: Dict[str, Any]) -> L.Total:
     unit = L.Unit(case["ledgerUnit"]["expose"], tuple(case["ledgerUnit"]["relationships"]))
@@ -125,8 +120,7 @@ def test_the_group_privacy_row_equals_rho_one() -> None:
 # Against the reference library (the oracle file)
 # ---------------------------------------------------------------------------------------------
 
-_TIGHT = ("zcdp_", "gaussian_", "discrete_gaussian_", "poisson_q_1_")
-_LAPLACE = ("laplace_",)
+_TIGHT = ("zcdp_", "gaussian_", "discrete_gaussian_", "poisson_q_1_", "laplace_")
 _SAMPLED = ("poisson_q_0",)
 
 
@@ -142,19 +136,14 @@ def test_the_oracle_names_its_library_and_command() -> None:
 
 
 @pytest.mark.parametrize("name", _oracle_names(_TIGHT))
-def test_zcdp_and_gaussian_cases_equal_the_libraries_within_a_billionth(name: str) -> None:
+def test_zcdp_gaussian_and_laplace_cases_equal_the_libraries_within_a_relative_billionth(
+    name: str,
+) -> None:
     total = _oracle_total(name)
     reference = Decimal(ORACLE_BY_NAME[name]["rdp"]["epsilon"])
-    assert abs(total.epsilon - reference) < Decimal("1e-9")
+    assert reference > 0
+    assert abs(total.epsilon - reference) <= Decimal("1e-9") * reference
     assert total.best_order == Decimal(ORACLE_BY_NAME[name]["rdp"]["order"])
-
-
-@pytest.mark.parametrize("name", _oracle_names(_LAPLACE))
-def test_laplace_cases_are_never_below_and_within_a_thousandth(name: str) -> None:
-    total = _oracle_total(name)
-    reference = Decimal(ORACLE_BY_NAME[name]["rdp"]["epsilon"])
-    assert total.epsilon >= reference - FLOAT_SLACK
-    assert total.epsilon - reference < Decimal("1e-3")
 
 
 @pytest.mark.parametrize("name", _oracle_names(_SAMPLED))

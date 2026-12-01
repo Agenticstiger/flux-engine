@@ -137,6 +137,27 @@ def test_a_stated_epsilon_that_is_not_a_finite_number_at_or_above_zero_is_refuse
     refused(lambda: L.compose([bad], "1e-5", LEDGER_UNIT), "FLX-4008")
 
 
+def _approximate(epsilon: str, delta: str) -> L.EpsilonDeltaDpEvent:
+    return L.EpsilonDeltaDpEvent(D(epsilon), D(delta))
+
+
+def test_an_epsilon_delta_entry_stating_its_own_figures_or_more_is_accepted() -> None:
+    event = _approximate("2", "1e-7")
+    L.check_stated(entry(event, "own", stated=_stated("2", "1e-7")))
+    L.check_stated(entry(event, "more", stated=_stated("2.5", "1e-6")))
+
+
+@pytest.mark.parametrize(("epsilon", "delta"), [("0.1", "1e-6"), ("2", "1e-8"), ("1.9", "1e-7")])
+def test_an_epsilon_delta_entry_stating_less_than_its_own_figures_is_refused(
+    epsilon: str, delta: str
+) -> None:
+    event = _approximate("2", "1e-7")
+    error = refused(
+        lambda: L.check_stated(entry(event, "less", stated=_stated(epsilon, delta))), "FLX-4008"
+    )
+    assert "its own epsilon and delta" in str(error)
+
+
 def test_a_stated_figure_that_is_not_a_decimal_is_refused_not_raised_raw() -> None:
     for stated in (L.Stated(9, D("1e-5")), L.Stated(D(9), "1e-5"), L.Stated(None, None)):  # type: ignore[arg-type]
         refused(lambda stated=stated: L.check_stated(entry(zc("1"), stated=stated)), "FLX-4008")
