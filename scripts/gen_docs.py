@@ -628,16 +628,19 @@ def schemas_page() -> Dict[str, str]:
 # --------------------------------------------------------------------------- result schemas
 
 
-def result_schema_copies() -> Dict[str, str]:
-    """The ``--json`` result schemas, keyed by their path under ``docs/``, as the package holds them."""
-    from flux_engine.result_format import SCHEMA_STAGES, schema_file_name
+RESULT_SCHEMAS = REPO_ROOT / "flux_engine" / "result_format" / "schemas"
 
-    source = REPO_ROOT / "flux_engine" / "result_format" / "schemas"
+
+def result_schema_copies(source: Path = RESULT_SCHEMAS) -> Dict[str, str]:
+    """The ``--json`` result schemas, keyed by their path under ``docs/``, as the package holds them.
+
+    Every schema file in the package is copied, whatever its major version: a major version
+    adds its schemas beside the old ones (docs/spec/RESULT-SPEC.md, section 5), so the copies
+    of an older major stay generated and are never reported stale or removed.
+    """
     return {
-        f"spec/{schema_file_name(stage)}": (source / schema_file_name(stage)).read_text(
-            encoding="utf-8"
-        )
-        for stage in SCHEMA_STAGES
+        f"spec/{path.name}": path.read_text(encoding="utf-8")
+        for path in sorted(source.glob("result-*.schema.json"))
     }
 
 
