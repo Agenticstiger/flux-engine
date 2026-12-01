@@ -12,7 +12,7 @@ aggregates, with every number labelled in the parameter register.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, List
 
 if TYPE_CHECKING:
     from flux_engine.author.bundle import (
@@ -53,3 +53,8 @@ def __getattr__(name: str) -> Any:
         globals()[name] = value
         return value
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> List[str]:
+    """The module's names with the ones :func:`__getattr__` loads on first use, none of them loaded."""
+    return sorted({*globals(), *__all__})
