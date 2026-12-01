@@ -152,6 +152,12 @@ class Noise:
     mechanism: str
     scale: Fraction
     loss: PrivacyLoss
+    #: The L1 sensitivity and the squared L2 sensitivity the share was checked at, under adding or
+    #: removing one unit of privacy (:func:`read_noise`), so an accountant can recompute the loss
+    #: from the mechanism and the scale. ``None`` for a part built without them. Neither takes part in
+    #: equality or hashing: they follow from where the part sits, not from what it publishes.
+    l1: Optional[Fraction] = field(default=None, compare=False)
+    l2_squared: Optional[Fraction] = field(default=None, compare=False)
 
     @property
     def variance(self) -> Fraction:
@@ -425,7 +431,7 @@ def read_noise(
         raise refuse(f"{where}.scale", "a noise scale is above zero")
     loss = _loss(raw["privacyLoss"], f"{where}.privacyLoss", accounting.measure)
     _require_spent(mechanism, scale, loss, f"{where}.privacyLoss", l1=l1, l2_squared=l2_squared)
-    return Noise(mechanism=mechanism, scale=scale, loss=loss)
+    return Noise(mechanism=mechanism, scale=scale, loss=loss, l1=l1, l2_squared=l2_squared)
 
 
 def read_share(value: Any, where: str, accounting: Accounting) -> PrivacyShare:

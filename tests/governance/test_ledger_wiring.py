@@ -40,9 +40,7 @@ from ._ledger_support import code_of, entry, rel, zc
 
 pytestmark = pytest.mark.unit
 
-FIXTURE = (
-    Path(__file__).resolve().parents[1] / "fixtures" / "private-telco" / "telco.profile.json"
-)
+FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "private-telco" / "telco.profile.json"
 PINNED = rel("the pinned profile")
 UNIT = L.Unit("subscriber", ())
 
@@ -114,7 +112,9 @@ def test_the_profile_entry_is_built_from_its_parts_and_not_from_the_loss_it_stat
     )
     total = L.compose([item], "1e-9", UNIT)
     # The parts spend rho 2 / (2 * 2.24^2), below the 0.3 the profile states.
-    stated_only = L.compose([L.Entry(PINNED, L.ZCDpEvent(Decimal("0.3")), "full", UNIT)], "1e-9", UNIT)
+    stated_only = L.compose(
+        [L.Entry(PINNED, L.ZCDpEvent(Decimal("0.3")), "full", UNIT)], "1e-9", UNIT
+    )
     assert total.epsilon < stated_only.epsilon
 
 
@@ -242,7 +242,9 @@ def test_a_generator_of_other_records_keeps_a_ledger_of_its_own() -> None:
     assert [len(ledger.total.applied) for ledger in ledgers] == [1, 1]
 
 
-def test_a_generator_ledger_of_the_pinned_records_that_omits_the_pinned_release_is_refused() -> None:
+def test_a_generator_ledger_of_the_pinned_records_that_omits_the_pinned_release_is_refused() -> (
+    None
+):
     profile = copy.copy(_profile())
     object.__setattr__(profile, "records", "garden-members")
     model = GeneratorAccount(
