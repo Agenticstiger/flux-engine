@@ -503,7 +503,9 @@ def store_files(
     return dict(sorted(files.items()))
 
 
-def prune_blobs(root: PathLike, keep: Iterable[Union[Descriptor, Mapping[str, Any]]]) -> List[str]:
+def prune_blobs(
+    root: PathLike, keep: Iterable[Union[Descriptor, Mapping[str, Any]]], *, dry_run: bool = False
+) -> List[str]:
     """Delete every entry of the store at *root*'s ``blobs/sha256/`` that no descriptor in *keep* cites.
 
     The one deletion the engine makes in a store (ADR 0040's amendment of 2026-11-29): a living
@@ -515,6 +517,9 @@ def prune_blobs(root: PathLike, keep: Iterable[Union[Descriptor, Mapping[str, An
     nobody cites. A directory in ``sha256/`` is refused as a damaged store (``FLX-3802``), and so is
     a failure to remove an entry. ``index.json`` is then rewritten to list the kept blobs alone.
     Returns the removed names, sorted. The kept blobs are not read here: their reader checks them.
+    With *dry_run*, every check runs and nothing is removed or rewritten: the names come back as
+    the ones a prune would remove, so a caller learns that a store would be refused before it
+    changes anything else.
     """
     parsed = {item if isinstance(item, Descriptor) else parse_descriptor(item) for item in keep}
     kept = sorted(parsed, key=lambda item: item.digest)
@@ -545,6 +550,8 @@ def prune_blobs(root: PathLike, keep: Iterable[Union[Descriptor, Mapping[str, An
             for name in doomed:
                 if algorithm.is_directory(name):
                     raise FluxError(FLX_3802, f"store {store}: a directory stands in blobs/sha256")
+            if dry_run:
+                return doomed
             for name in doomed:
                 algorithm.remove(name)
                 removed.append(name)

@@ -609,9 +609,14 @@ def test_a_store_the_prune_refuses_keeps_its_blobs_and_the_run_goes_on(
     (_store(clone) / "blobs" / "sha256" / ("ef" * 32)).mkdir()
     report = step_clone(clone, ticks=2)
     assert report.tick == 4 and [entry.tick for entry in _receipt(clone)] == [0, 2, 4]
+    assert any("a directory among its blobs" in note for note in report.notes)
+    receipt = (clone / "checkpoints.json").read_bytes()
     with pytest.raises(FluxError) as refused:
         resume_clone(clone, ticks=0, from_genesis=True)
     assert refused.value.code.code == "FLX-3802" and "directory" in str(refused.value)
+    # Refused before anything was removed: the receipt and its checkpoints stand.
+    assert (clone / "checkpoints.json").read_bytes() == receipt
+    assert step_clone(clone, ticks=1).resumed_from == 4
 
 
 def test_status_names_a_receipt_that_does_not_hold_rather_than_refusing(
@@ -825,3 +830,39 @@ def test_a_resume_past_a_newer_format_writes_a_checkpoint_of_its_own_at_the_stop
     assert _header(clone, _receipt(clone)[-1])["checkpoint"] == "flux-clone-checkpoint/1"
     again = step_clone(clone, ticks=0)
     assert again.resumed_from == 4 and again.regenerated == 0
+
+
+def test_a_kept_checkpoint_of_another_format_is_named_as_such_when_it_stops_the_prune(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    _start(recorded, tmp_path, "older", ticks=2)
+    clone = tmp_path / "older"
+    _rewrite(clone, tick=0, header=lambda d: d.update(checkpoint="flux-clone-checkpoint/9"))
+    report = step_clone(clone, ticks=1)
+    assert any("tick 0 is of another format" in note for note in report.notes)
+    assert "of another format" in (clone_status(clone).checkpoint_problem or "")
+
+
+def test_a_receipt_that_does_not_read_back_is_named_in_the_run(
+    recorded: Recorded, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = CloneDirectory.write_receipt
+
+    def unreadable(self: Any, data: bytes) -> None:
+        real(self, data[:-2] + b"\n")
+
+    monkeypatch.setattr(CloneDirectory, "write_receipt", unreadable)
+    report = _start(recorded, tmp_path, "rb", ticks=1)
+    assert any("does not read back" in note for note in report.notes)
+
+
+def test_a_good_prune_clears_an_earlier_note(
+    recorded: Recorded, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(checkpoint_mod, "EVERY_TICKS", 1)
+    _start(recorded, tmp_path, "clear", ticks=1)
+    clone = tmp_path / "clear"
+    _rewrite(clone, tick=1, header=lambda d: d.update(checkpoint="flux-clone-checkpoint/9"))
+    # Tick 1's checkpoint of another format falls out of the kept set at tick 5.
+    report = step_clone(clone, ticks=5)
+    assert report.notes == ()

@@ -319,7 +319,8 @@ its description and is reviewed against this table before it merges.
   skipped, and `resume --from genesis` is the way past it. That resume trusts nothing the directory holds: once every
   committed tick is regenerated and checked, it removes the receipt, then the store's blobs, and writes a new genesis
   checkpoint from the bundle, so a regeneration that is cut off or refused leaves the old checkpoints as they were. A
-  clone with no receipt starts its checkpoints again the same way. A link or a pipe under `checkpoints/` is threat row
+  clone with no receipt starts its checkpoints again the same way. A store the prune would refuse is refused before
+  either is removed. A link or a pipe under `checkpoints/` is threat row
   C9's, not a checkpoint's: the clone directory cannot be used (`FLX-3408`) until it is removed.
 - **What a checkpoint does not stop.** A body that would pass the 1 GiB ceiling turns checkpoints off for the run,
   which says so when it stops, and a store the prune refuses keeps its blobs while the run goes on. A blob or a

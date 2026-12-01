@@ -995,16 +995,20 @@ class _Checkpoints:
         try:
             on_disk = _receipt_entries(directory)
         except CheckpointError:
+            self.unpruned = (
+                "the store is not pruned: the receipt just written does not read back; resume "
+                "--from genesis starts the checkpoints again"
+            )
             return
         if not on_disk:
             return
-        cited = checkpoint_mod.cited_blobs(
+        cited, why = checkpoint_mod.cited_blobs(
             directory.checkpoint_store, on_disk, streams=list(directory.manifest["streams"])
         )
         if cited is None:
             self.unpruned = (
-                "the store is not pruned while a kept checkpoint's header does not read; "
-                "resume --from genesis starts the checkpoints again"
+                f"the store is not pruned while {why}; resume --from genesis starts the "
+                "checkpoints again"
             )
             return
         from flux_engine.store.blobs import prune_blobs
@@ -1014,22 +1018,28 @@ class _Checkpoints:
         except FluxError:
             # A store the prune refuses (a directory among the blobs) keeps what it holds; the
             # checkpoint just written stands, and the run goes on.
+            self.unpruned = "the store is not pruned: it holds a directory among its blobs"
             return
+        self.unpruned = None
 
     def reset(self) -> None:
         """Start the checkpoints again: the receipt removed, then every blob of the store.
 
         For a resume from genesis, which trusts nothing the directory holds, and for a clone that
-        has no receipt. The receipt goes first, so a crash part way leaves a clone with no receipt,
-        which the next resume starts again the same way. A store the prune refuses is refused here
-        too (``FLX-3802``), naming the store.
+        has no receipt. A store the prune would refuse is refused first (``FLX-3802``, naming the
+        store), before anything is removed, so the receipt and the checkpoints stay as they were.
+        Then the receipt goes, so a crash part way leaves a clone with no receipt, which the next
+        resume starts again the same way, and then the blobs.
         """
         directory = self.directory
-        directory.remove_receipt()
-        if os.path.lexists(directory.checkpoint_store):
-            from flux_engine.store.blobs import prune_blobs
+        from flux_engine.store.blobs import prune_blobs
 
-            prune_blobs(directory.checkpoint_store, [])
+        store = directory.checkpoint_store
+        if os.path.lexists(store):
+            prune_blobs(store, [], dry_run=True)
+        directory.remove_receipt()
+        if os.path.lexists(store):
+            prune_blobs(store, [])
         self.entries = []
         self.last_tick = -1
 
@@ -1524,16 +1534,15 @@ def clone_status(clone_dir: Union[str, Path]) -> CloneStatus:
     except CheckpointError as error:
         # A diagnostic says what does not hold rather than refuse: resume is what refuses.
         entries, checkpoints, problem = [], (), error.detail
-    if entries and (
-        checkpoint_mod.cited_blobs(
+    if entries:
+        cited, why = checkpoint_mod.cited_blobs(
             directory.checkpoint_store, entries, streams=list(manifest["streams"])
         )
-        is None
-    ):
-        problem = (
-            "a kept checkpoint's header does not read, so the store is not pruned; resume "
-            "--from genesis starts the checkpoints again"
-        )
+        if cited is None:
+            problem = (
+                f"the store is not pruned while {why}; resume --from genesis starts the "
+                "checkpoints again"
+            )
     return CloneStatus(
         clone_id=directory.clone_id,
         tick=directory.committed_tick(),

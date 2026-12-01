@@ -110,3 +110,14 @@ def test_a_store_whose_layout_is_not_finished_has_nothing_to_prune(
     if made:
         (store / "blobs").mkdir()
     assert prune_blobs(store, []) == []
+
+
+def test_a_dry_run_checks_everything_and_removes_nothing(store: Path) -> None:
+    kept = write_blob(store, TEXT_MARKDOWN, b"seed\n")
+    other = write_blob(store, TEXT_MARKDOWN, b"sprout\n")
+    index = (store / "index.json").read_bytes()
+    assert prune_blobs(store, [kept], dry_run=True) == [other.hex]
+    assert blob_path(store, other).exists() and (store / "index.json").read_bytes() == index
+    (store / "blobs" / "sha256" / ("ee" * 32)).mkdir()
+    with pytest.raises(FluxError):
+        prune_blobs(store, [kept], dry_run=True)

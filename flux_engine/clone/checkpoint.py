@@ -560,11 +560,12 @@ def read_body(
 
 def cited_blobs(
     store: Path, entries: Sequence[ReceiptEntry], *, streams: Sequence[str]
-) -> Optional[List[Descriptor]]:
-    """Every blob the checkpoints *entries* cite (each header and its body), or ``None`` when one header does not read.
+) -> Tuple[Optional[List[Descriptor]], Optional[str]]:
+    """Every blob the checkpoints *entries* cite (each header and its body) and ``None``; or ``None`` and why not.
 
-    A prune keeps exactly these. When a kept header cannot be read its body cannot be named, so
-    the caller prunes nothing rather than delete a blob a checkpoint may still cite.
+    A prune keeps exactly these. When a kept header is of another format, or cannot be read, its
+    body cannot be named, so the caller prunes nothing rather than delete a blob a checkpoint may
+    still cite, and says which of the two it is.
     """
     from flux_engine.store.blobs import read_blob
 
@@ -572,7 +573,9 @@ def cited_blobs(
     for entry in entries:
         try:
             header = _read_header(read_blob(store, entry.header), entry.tick, streams)
+        except UnknownCheckpoint:
+            return None, f"the checkpoint of tick {entry.tick} is of another format"
         except (FluxError, RecursionError, ValueError):
-            return None
+            return None, f"the header of the checkpoint of tick {entry.tick} does not read"
         found.extend((entry.header, header.body))
-    return found
+    return found, None
