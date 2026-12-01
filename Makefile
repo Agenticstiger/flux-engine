@@ -39,7 +39,7 @@
 #   Proof material            proof-guard
 #   CI gate                   aggregate only, no target of its own
 
-.PHONY: ci-local lint format-check typecheck imports register-lint guardrail skills-check reuse proof-guard \
+.PHONY: ci-local lint format-check typecheck imports register-lint guardrail skills-check reuse proof-guard test-sandbox \
         test test-fast test-fast-cov test-fast-shard test-fast-cov-shard coverage-combine fast-partition \
         fast-durations test-vectors test-digests test-determinism \
         test-slow test-slow-acceptance test-slow-rest test-slow-rest-shard slow-durations slow-partition \
@@ -316,6 +316,12 @@ fast-durations:
 # the determinism cell needs both selections rather than one.
 test-vectors:
 	$(BIN)pytest $(OFFLINE) -m golden $(PARALLEL)
+
+# The generator plugin sandbox on this machine: the hostile-plugin probes, the limits and the
+# parity of the worker with the engine's own process. Its tests fail, not skip, where the engine
+# should apply a sandbox and none works, so a runner that lost its sandbox is a red check.
+test-sandbox:
+	$(BIN)pytest $(OFFLINE) tests/generators/sandbox $(PARALLEL)
 
 # Mirrors a step that runs on EVERY cell of every matrix shape. The pinned
 # plan.json, run-digest.json, component digests, artifact-size baseline and

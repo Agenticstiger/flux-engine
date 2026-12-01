@@ -11,12 +11,13 @@ import json
 import shutil
 import sys
 from pathlib import Path
-from typing import Any, Dict, Iterator, Optional, Sequence
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 import pytest
 import yaml
 
 from flux_engine.generators import registry
+from flux_engine.generators.sandbox import _host
 from tests.bundles import edit_simulation
 
 PACKAGE = "fxgenpkg"
@@ -191,6 +192,27 @@ def _forget_package() -> None:
     for name in [m for m in sys.modules if m.split(".")[0] in _BUILT]:
         del sys.modules[name]
     importlib.invalidate_caches()
+
+
+#: Every ``(start, stop)`` the engine asked a plugin's worker to generate, in the order asked. The
+#: plugin runs in a worker process, so its own record is out of reach; the engine's stand-in for it
+#: keeps this one.
+CALLS: List[Tuple[int, int]] = []
+
+
+@pytest.fixture(autouse=True)
+def _count_generate_calls(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Record each ``generate`` call the engine makes of a plugin, as ``CALLS``."""
+    CALLS.clear()
+    original = _host.SandboxedGenerator.generate
+
+    def counted(self: Any, request: Any, start: int, stop: int) -> Any:
+        CALLS.append((start, stop))
+        return original(self, request, start, stop)
+
+    monkeypatch.setattr(_host.SandboxedGenerator, "generate", counted)
+    yield
+    CALLS.clear()
 
 
 @pytest.fixture(autouse=True)

@@ -12,8 +12,11 @@ code it guards runs:
 2. :func:`load_declared` resolves every declared plugin to one entry point of the plugin directory
    (``--generator-path``) whose code lies in it and outside the bundle directory, the state directory and the
    current directory (``FLX-3114`` to ``FLX-3117``), before it imports any of them.
-3. It then loads each entry point (``FLX-3118`` when the code that loaded is not the code that was
-   checked) and calls ``factory(options)``.
+3. Unless the command said ``--generator-sandbox none``, it picks the sandbox this machine can apply
+   (``FLX-3126`` where there is none), then starts each plugin's worker under it, where the entry
+   point is loaded and ``factory(options)`` called (:mod:`flux_engine.generators.sandbox`). With
+   ``none`` it starts the same worker without a sandbox: a process of its own, never this one.
+   Either way ``FLX-3118`` is the code that loaded not being the code that was checked.
 4. :func:`check_statement` reads the plugin's ``statement(request)`` and refuses (``FLX-3120``)
    any part that differs from the declaration: the grade, the privacy account (its unit, its loss
    and its accounting), the model digest and the reproducibility.
@@ -24,20 +27,52 @@ is still carried, because a plan records it.
 
 from __future__ import annotations
 
+import contextvars
 import copy
-from dataclasses import dataclass
+import functools
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, TypeVar, cast
 
 from flux_engine.core.errors import FluxError
-from flux_engine.generators import registry
-from flux_engine.generators.errors import FLX_3119, FLX_3120, FLX_3124
+from flux_engine.generators import registry, sandbox
+from flux_engine.generators.errors import FLX_3119, FLX_3120
 from flux_engine.generators.registry import ResolvedGenerator
 from flux_engine.generators.request import Request
 from flux_engine.seam.coverage import printable
 from flux_engine.seam.generators import GeneratorDeclaration
 
+#: The workers :func:`load_declared` started inside the innermost :func:`closes_workers` call.
+_STARTED: contextvars.ContextVar[Optional[List[Any]]] = contextvars.ContextVar(
+    "flux_generator_workers", default=None
+)
+
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+def closes_workers(function: _F) -> _F:
+    """Run *function* so that every plugin worker loaded inside it ends when it returns or raises.
+
+    A run asks its plugins for rows only while it runs; what it returns names them, it does not call
+    them. So the workers, their pipes and their threads end with the call, whatever ends it.
+    """
+
+    @functools.wraps(function)
+    def closing(*args: Any, **kwargs: Any) -> Any:
+        started: List[Any] = []
+        token = _STARTED.set(started)
+        try:
+            return function(*args, **kwargs)
+        finally:
+            _STARTED.reset(token)
+            for worker in started:
+                worker.close()
+
+    return cast(_F, closing)
+
+
 __all__ = [
+    "closes_workers",
     "LoadedGenerator",
     "check_statement",
     "declared_statement",
@@ -59,6 +94,11 @@ class LoadedGenerator:
     declaration: GeneratorDeclaration
     resolved: ResolvedGenerator
     plugin: Any
+    #: How its worker runs: ``seatbelt``, ``bubblewrap`` or ``landlock`` for a sandboxed worker,
+    #: ``none`` for a worker without a sandbox (``--generator-sandbox none``).
+    sandbox: str = "none"
+    #: What the plan records of how the worker ran: ``mechanism``, ``policyDigest`` and ``limits``.
+    sandbox_record: Mapping[str, Any] = field(default_factory=dict)
 
     @property
     def editable(self) -> bool:
@@ -102,8 +142,10 @@ def load_declared(
     """Every declared plugin, loaded, by the ``exposeId`` it generates; ``{}`` when none is declared.
 
     The permission is checked for every plugin first, then every plugin is resolved (nothing is
-    imported), and only then is the first one imported, so a refusal of the third plugin never
-    follows the code of the first.
+    imported), then the sandbox is chosen, and only then is the first one imported, so a refusal of
+    the third plugin never follows the code of the first. *allowed* says how they run
+    (:class:`~flux_engine.generators.sandbox.AllowedGenerators`); a plain sequence of names means
+    ``auto``.
     """
     if not declarations:
         return {}
@@ -118,20 +160,45 @@ def load_declared(
         )
         for item in declarations
     ]
+    from flux_engine.generators.sandbox import _host
+
+    limits = _host.default_limits()
+    mode = sandbox.mode_of(allowed)
+    mechanism = (
+        sandbox.NONE
+        if mode == sandbox.NONE
+        else _host.choose([item.plugin for item in declarations], mode)
+    )
     loaded: Dict[str, LoadedGenerator] = {}
-    for item, found in zip(declarations, resolved, strict=True):
-        factory = registry.load(found, expose_id=item.expose_id)
-        try:
-            plugin = factory(copy.deepcopy(dict(item.options)))
-        except FluxError:
-            raise
-        except Exception as error:  # noqa: BLE001 (a plugin's own failure is its refusal, by name)
-            raise FluxError(
-                FLX_3124,
-                f"{registry.plugin_label(found, item.expose_id)}: calling the factory failed "
-                f"({registry.failure_text(error)})",
-            ) from error
-        loaded[item.expose_id] = LoadedGenerator(declaration=item, resolved=found, plugin=plugin)
+    try:
+        for item, found in zip(declarations, resolved, strict=True):
+            distribution = f"{found.distribution} {found.version}"
+            worker = _host.start(
+                found,
+                expose_id=item.expose_id,
+                options=copy.deepcopy(dict(item.options)),
+                name=f"{item.plugin} ({printable(distribution)})",
+                mechanism=mechanism,
+                limits=limits,
+            )
+            started = _STARTED.get()
+            if started is not None:
+                started.append(worker)
+            loaded[item.expose_id] = LoadedGenerator(
+                declaration=item,
+                resolved=found,
+                plugin=worker,
+                sandbox=mechanism,
+                sandbox_record={
+                    "mechanism": mechanism,
+                    "policyDigest": _host.policy_digest(mechanism),
+                    "limits": _host.limits_document(limits),
+                },
+            )
+    except BaseException:
+        for done in loaded.values():
+            done.plugin.close()
+        raise
     return loaded
 
 

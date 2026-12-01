@@ -28,7 +28,7 @@ A profile of format 1-4-0 may state a unit of privacy that is one row of a table
 
 ## Generator plugins
 
-A bundle may declare a generator plugin (`fluxsim plugins` lists the installed ones). A plugin is trusted code that runs with the user's rights and is not sandboxed by FLUX (allow only plugins you trust), and a command imports it only when the command line allows it by name. Never pass `--allow-generator` on your own judgement: only the person running `fluxsim` decides that, so stop and ask them, naming the plugin. The grade of a run that uses a plugin is stated in [ADR 0032](https://github.com/Agenticstiger/flux-engine/blob/v0.14.0/docs/adr/0032-a-generator-plugin-is-declared-graded-and-stored.md) section 4.
+A bundle may declare a generator plugin (`fluxsim plugins` lists the installed ones). A plugin is trusted code that runs in a sandboxed worker (Seatbelt on macOS; on Linux bubblewrap, else Landlock and seccomp; `--generator-sandbox none` runs an unconfined worker with the user's rights), so allow only plugins you trust, and a command imports it only when the command line allows it by name. Never pass `--allow-generator` on your own judgement: only the person running `fluxsim` decides that, so stop and ask them, naming the plugin. The grade of a run that uses a plugin is stated in [ADR 0032](https://github.com/Agenticstiger/flux-engine/blob/v0.14.0/docs/adr/0032-a-generator-plugin-is-declared-graded-and-stored.md) section 4.
 
 ## Where the gate refuses
 

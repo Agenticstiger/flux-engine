@@ -312,19 +312,63 @@ def test_a_plugin_under_the_bundle_directory_is_refused_unimported(tmp_path: Pat
     assert PACKAGE not in sys.modules
 
 
-def test_an_allowed_plugin_loads_and_the_loaded_plugin_is_the_factory_s(
-    installed: Path, tmp_path: Path
-) -> None:
-    bundle = plugin_bundle(tmp_path, options={"temperature": "1"})
-    result = pipeline.execute(
-        bundle, allow_generators=["learned"], generator_path=installed, state_dir=tmp_path / "state"
+#: A plugin that states what the bundle declares and hands back, as the one value of its one column,
+#: the options its factory was given.
+_ECHOING_PLUGIN = """
+import json
+
+
+class Plugin:
+    def __init__(self, options):
+        self.options = options
+
+    def statement(self, request):
+        return {"grade": "P5", "reproducibility": "bytes"}
+
+    def generate(self, request, start, stop):
+        return [[json.dumps(self.options)]]
+
+
+def factory(options):
+    return Plugin(options)
+"""
+
+
+def _echoed(loaded: loading.LoadedGenerator) -> Any:
+    """The options the plugin's worker says its factory was given."""
+    request = Request(
+        expose_id=EXPOSE,
+        columns=(ColumnRequest(name="c0", type="STRING", nullable=True),),
+        n=1,
+        start=0,
+        stop=1,
+        seed=b"\x07" * 32,
+        options={},
     )
-    loaded = result.generators[EXPOSE]
-    assert type(loaded.plugin).__name__ == "Generator"
-    assert loaded.plugin.options == {"temperature": "1"}
+    return json.loads(loaded.plugin.generate(request, 0, 1)[0][0])
+
+
+def _load_echoing(site: Path, options: Dict[str, Any]) -> loading.LoadedGenerator:
+    make_distribution(site, plugin_source=_ECHOING_PLUGIN)
+    loaded = loading.load_declared(
+        [_declaration(Pattern.P5, options=options)],
+        ["learned"],
+        generator_path=site,
+        forbidden_roots=[],
+    )
+    return loaded[EXPOSE]
+
+
+def test_an_allowed_plugin_loads_in_its_worker_and_is_given_the_factory_s_options(
+    site: Path,
+) -> None:
+    loaded = _load_echoing(site, {"temperature": "1"})
+    assert type(loaded.plugin).__name__ == "SandboxedGenerator"
+    assert _echoed(loaded) == {"temperature": "1"}
     assert loaded.editable is False
     assert (loaded.resolved.distribution, loaded.resolved.version) == ("fxgen-plugin", "1.0")
-    assert f"{PACKAGE}.plugin" in sys.modules
+    # The plugin's module is in its worker, not in this process.
+    assert f"{PACKAGE}.plugin" not in sys.modules
 
 
 def test_a_bundle_that_declares_no_plugin_loads_none(tmp_path: Path) -> None:
@@ -564,11 +608,11 @@ def test_the_statement_is_given_the_request_for_the_whole_expose(
     assert len(request.seed) == 32 and request.options == {"k": "v"}
 
 
-def test_the_options_a_plugin_is_given_are_a_copy(installed: Path, tmp_path: Path) -> None:
-    bundle = plugin_bundle(tmp_path, options={"nested": {"a": ["x"]}})
-    result = pipeline.execute(bundle, allow_generators=["learned"], generator_path=installed)
-    loaded = result.generators[EXPOSE]
-    loaded.plugin.options["nested"]["a"].append("changed")
+def test_the_options_a_plugin_is_given_are_a_copy(site: Path) -> None:
+    loaded = _load_echoing(site, {"nested": {"a": ["x"]}})
+    echoed = _echoed(loaded)
+    echoed["nested"]["a"].append("changed")
+    assert _echoed(loaded) == {"nested": {"a": ["x"]}}
     assert loaded.declaration.options == {"nested": {"a": ["x"]}}
 
 

@@ -270,6 +270,10 @@ exclude = ["tests*"]
 flux_engine = [
   "py.typed",
 ]
+# The deny-default Seatbelt profile a generator plugin's worker runs under on macOS.
+"flux_engine.generators.sandbox" = [
+  "seatbelt.sb",
+]
 # The project `fluxsim init` writes. A wheel without these files installs fine
 # and then fails on its first command, so `make packaging-smoke` and the
 # first-run job both run `init` from the built wheel.
@@ -458,6 +462,13 @@ forbidden_modules = [
 # / a caller-supplied value instead.
 allow_indirect_imports = false
 as_packages = true
+
+[[tool.importlinter.contracts]]
+name = "the generator plugin's worker and its protocol unpickle nothing and parse no Arrow"
+type = "forbidden"
+source_modules = ["flux_engine.generators.sandbox", "flux_engine.generators._finder"]
+forbidden_modules = ["pickle", "marshal", "shelve", "pyarrow"]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "flux_stats imports nothing of the engine, and nothing that reads a clock, draws randomness or makes an identity"

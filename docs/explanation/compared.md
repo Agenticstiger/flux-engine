@@ -55,8 +55,8 @@ against the [sources](#sources) at the end. They are checked again at each FLUX 
 - **Not evidence, and not a privacy tool by itself.** The rows reproduce the scenario you describe, not the real
   world. Only a P3 run carries a formal privacy guarantee: the profiler adds the noise, and FLUX checks the stated
   budget.
-- **Unfinished parts.** A bundle asking for `fidelity: stochastic` is refused, the agentic tier is not built, and
-  generator plugins are not sandboxed. Plain `validate` still reads no profile, so it passes a bundle that `plan`
+- **Unfinished parts.** A bundle asking for `fidelity: stochastic` is refused, and the agentic tier is not
+  built. Plain `validate` still reads no profile, so it passes a bundle that `plan`
   refuses for the profile the bundle pins. `validate --profile FILE` (added in 0.12.0) refuses what `plan` refuses
   about that profile; see [`validate`](../reference/cli/validate.md). A profile that a private release published
   with a noisy history, a noisy `nullCount/2` or noisy query rates (profile format 1-5-0) can stay at grade P3;
