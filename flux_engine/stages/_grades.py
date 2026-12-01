@@ -223,6 +223,63 @@ def _units_published(
     return count
 
 
+def _ceiling(
+    simulation: Mapping[str, Any],
+    profile: Optional[Mapping[str, Any]],
+    accounting: Optional[Accounting],
+    *,
+    where: str,
+) -> Any:
+    """The ceiling of the run's ledger: the bundle's ``privacy.maximumLoss`` or the built-in one."""
+    from flux_engine.governance.ledger_wiring import read_maximum_loss
+
+    return read_maximum_loss(
+        privacy_maximum_loss(simulation, where=where),
+        units=_units_published(profile, accounting),
+        where=f"{where}: privacy.maximumLoss",
+    )
+
+
+def _evidence_ledgers(
+    simulation: Mapping[str, Any],
+    profile: Optional[Mapping[str, Any]],
+    release: Optional[str],
+    accounting: Optional[Accounting],
+    *,
+    where: str,
+) -> Tuple[Tuple[Any, ...], Optional[str]]:
+    """The run's ledgers for its evidence, at the ceiling's delta, and why not when they cannot be.
+
+    Nothing is refused here: the gates refuse before a run is written, and the evidence states
+    what it can. A run that rests on no release with an account has no ledger.
+    """
+    has_account = isinstance(profile, Mapping) and isinstance(profile.get("privacy"), Mapping)
+    declared = [
+        item for item in declared_generators(simulation, where=where) if item.grade is Pattern.P4
+    ]
+    if not has_account and not declared:
+        return (), None
+    from flux_engine.governance.ledger_wiring import (
+        generator_account,
+        profile_account,
+        run_ledgers,
+    )
+
+    try:
+        pinned = (
+            profile_account(profile, release=release)
+            if profile is not None and release is not None
+            else None
+        )
+        generators = [account for account in map(generator_account, declared) if account]
+        if pinned is None and not generators:
+            return (), None
+        ceiling = _ceiling(simulation, profile, accounting, where=where)
+        return run_ledgers(pinned, generators, delta=ceiling.delta), None
+    except FluxError as error:
+        return (), f"the engine refused it ({error.code.code})"
+
+
 def require_within_ceiling(
     emits: Sequence[ResolvedEmit],
     simulation: Mapping[str, Any],
@@ -262,7 +319,6 @@ def require_within_ceiling(
         check_ceiling,
         generator_account,
         profile_account,
-        read_maximum_loss,
         run_ledgers,
     )
     from flux_engine.governance.privacy import _name
@@ -290,11 +346,7 @@ def require_within_ceiling(
     )
     if pinned is None and not generators:
         return ()
-    ceiling = read_maximum_loss(
-        privacy_maximum_loss(simulation, where=where),
-        units=_units_published(profile, accounting),
-        where=f"{where}: privacy.maximumLoss",
-    )
+    ceiling = _ceiling(simulation, profile, accounting, where=where)
     ledgers = run_ledgers(pinned, generators, delta=ceiling.delta)
     for ledger in ledgers:
         check_ceiling(ledger.total, ceiling, column=column, floor=floor)
@@ -338,6 +390,7 @@ def run_grade(
     pinned: bool,
     recorded: Optional[Pattern] = None,
     where: str,
+    release: Optional[str] = None,
 ) -> RunGrade:
     """The run's grade: the weakest of the pinned profile's, any *recorded* one and every plugin's.
 
@@ -367,8 +420,15 @@ def run_grade(
         for item in declared_generators(simulation, where=where)
     )
     result = RunGrade(graded, (), generators)
+    ledgers, problem = (
+        _evidence_ledgers(simulation, profile, release, graded.accounting, where=where)
+        if release is not None or generators
+        else ((), None)
+    )
     return RunGrade(
         graded,
         column_floors(result.pattern, emits, simulation, where=where, accounting=graded.accounting),
         generators,
+        ledgers,
+        problem,
     )

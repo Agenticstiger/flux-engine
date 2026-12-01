@@ -174,3 +174,28 @@ def test_a_generator_event_joins_the_pinned_profile_and_the_total_is_held(tmp_pa
         _gate(_with_generator(_bundle(second), above), second)
     assert caught.value.code.code == "FLX-4005"
     assert "epsilon 10" in str(caught.value)
+
+
+def test_a_shipped_run_states_its_ledger_in_its_evidence(tmp_path: Path) -> None:
+    from flux_engine.stages.apply import apply
+    from flux_engine.stages.ship import ship
+
+    bundle = _bundle(tmp_path)
+    state = tmp_path / "state"
+    planned = _planned(bundle, tmp_path)
+    run_id = planned.artifacts["run_id"]
+    committed = apply(bundle, run_id=run_id, state_dir=state)
+    assert committed.artifacts.get("committed_from_stage") is True, committed.stderr
+    shipped = ship(
+        bundle,
+        run_id=run_id,
+        out_dir=tmp_path / "out",
+        state_dir=state,
+        profile=tmp_path / "telco.profile.json",
+    )
+    assert shipped.exit_code == 0, shipped.stderr
+    text = (state / "runs" / run_id / "EVIDENCE.md").read_text(encoding="utf-8")
+    assert "Privacy ledger (flux-ledger/1)" in text
+    assert "ComposedDpEvent of 2 parts (2 x GaussianDpEvent (noise_multiplier 2.24))" in text
+    assert "recomputed from its parameters" in text
+    assert text.index("Privacy ledger") < text.index("| `subscriber` | `tier` |")

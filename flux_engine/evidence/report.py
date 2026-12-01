@@ -826,6 +826,13 @@ def render_privacy_section(grade: Optional[RunGrade]) -> str:
         blocks.append("\n".join(lines))
     if grade.generators:
         blocks.append(_generator_lines(grade.generators))
+    if grade.ledgers:
+        blocks.append(render_ledger_section(grade.ledgers))
+    elif grade.ledger_problem is not None:
+        blocks.append(
+            "The run's privacy ledger could not be composed: "
+            f"{grade.ledger_problem}. No total is stated for the records it rests on."
+        )
     if grade.columns:
         rows = [
             "| Expose | Column | Sensitivity | Minimum | Met |",

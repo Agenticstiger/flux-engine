@@ -245,6 +245,11 @@ class RunGrade:
     profile: ProfileGrade
     columns: Tuple[ColumnFloor, ...] = ()
     generators: Tuple[GeneratorGrade, ...] = ()
+    #: The run's privacy ledgers (ADR 0041), one per set of records, when a release it rests on
+    #: states an account (:class:`flux_engine.governance.ledger_wiring.RunLedger`); empty otherwise.
+    ledgers: Tuple[Any, ...] = ()
+    #: Why the ledgers could not be composed, naming the refusal's code, or ``None``.
+    ledger_problem: Optional[str] = None
 
     @property
     def pattern(self) -> Pattern:

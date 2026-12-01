@@ -1557,6 +1557,7 @@ def _privacy_grade(
         simulation,
         paired.document if paired is not None else None,
         pinned=paired is not None,
+        release=paired.digest.value if paired is not None else None,
         recorded=recorded_grade(
             plan_document,
             pinned=profile_reference(simulation, where=simulation_id) is not None,
