@@ -578,10 +578,21 @@ def _profile_entries(result: "_pipeline.PipelineResult") -> Dict[str, Any]:
     return entries
 
 
+def _store_entries(result: "_pipeline.PipelineResult") -> Dict[str, Any]:
+    """The descriptor of every artefact-store blob the load read, sorted by digest (ADR 0040).
+
+    A bundle that keeps no table in a store has no key, so its plan keeps the bytes and the planDigest
+    it had.
+    """
+    blobs = result.loaded.store_blobs
+    return {"storeBlobs": [dict(blob) for blob in blobs]} if blobs else {}
+
+
 def build_plan_document(result: "_pipeline.PipelineResult") -> Dict[str, Any]:
     """The document ``plan.json`` holds, before ``planDigest`` is folded in."""
     return {
         **_profile_entries(result),
+        **_store_entries(result),
         **_register_entries(result),
         **_generator_entries(result),
         **_end_share_entries(result),

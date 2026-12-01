@@ -78,7 +78,15 @@ def test_the_preload_is_the_worker_module_and_imports_no_stage() -> None:
 def test_the_early_start_imports_nothing_of_the_engine() -> None:
     modules = _imported_by("import flux_engine.stages._prewarm")
     engine = [name for name in modules if name.startswith(("flux_engine", "flux_stats"))]
-    assert sorted(engine) == ["flux_engine", "flux_engine.stages", "flux_engine.stages._prewarm"]
+    # The root package registers the artefact store's reader through a hook module that imports
+    # only `typing`; the store itself loads on the first read.
+    assert sorted(engine) == [
+        "flux_engine",
+        "flux_engine.seam",
+        "flux_engine.seam.store_reader",
+        "flux_engine.stages",
+        "flux_engine.stages._prewarm",
+    ]
 
 
 @pytest.mark.unit

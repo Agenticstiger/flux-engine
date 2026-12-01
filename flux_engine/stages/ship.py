@@ -1796,6 +1796,7 @@ def _write_evidence_report(
     forecast_accuracy: Optional[ForecastAccuracy] = None,
     held_out_grade: Optional[Pattern] = None,
     copulas: Sequence[CopulaEmit] = (),
+    store_blobs: Sequence[Mapping[str, Any]] = (),
 ) -> None:
     """Write ``EVIDENCE.md`` into the run directory, ahead of packing.
 
@@ -1817,11 +1818,14 @@ def _write_evidence_report(
     *stored* is each expose a generator plugin made, as the plan records it
     (:func:`~flux_engine.stages.stored.stored_generators`): "Reproducibility" says its bytes
     were stored, not regenerated, and with what reproducibility.
+    *store_blobs* is each descriptor the plan records as read from the bundle's store, named under
+    "Reproducibility".
     *injected* is the paragraph of violations the run injected on purpose
     (:func:`_injected_violations_text`), empty for a run with none.
     """
     report = render_evidence_report(
         stored_generators=stored,
+        store_blobs=store_blobs,
         bundle_name=bundle_name,
         kernel_version=kernel_version,
         run_digest=run_digest,
@@ -2267,6 +2271,7 @@ def ship(
             forecast_accuracy=accuracy,
             held_out_grade=held_out_grade,
             copulas=_declared_copulas(directory, simulation_id, plan_document),
+            store_blobs=tuple(plan_document.get("storeBlobs") or ()),
         )
     except FluxError as error:
         return StageResult(

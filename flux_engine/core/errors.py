@@ -112,6 +112,7 @@ _CORE_CODE_MODULES: Tuple[str, ...] = (
     "flux_engine.sinks.errors",
     "flux_engine.core.sizing",
     "flux_engine.stages.errors",
+    "flux_engine.store.errors",
     "flux_engine.stages.layout",
     "flux_engine.stages.staging",
     "flux_engine.verticals",

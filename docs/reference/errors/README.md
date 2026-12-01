@@ -196,6 +196,10 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 | [FLX-3714](./FLX-3714.md) | a consumer query holds a LIKE pattern of more than 512 characters |
 | [FLX-3715](./FLX-3715.md) | a consumer query or registry derives more requirements than the engine reads |
 | [FLX-3716](./FLX-3716.md) | a calibrated parameter declares a held-out gap larger than its tolerance |
+| [FLX-3800](./FLX-3800.md) | a store descriptor is not one the engine accepts |
+| [FLX-3801](./FLX-3801.md) | a blob of the artefact store fails a read check |
+| [FLX-3802](./FLX-3802.md) | the artefact store cannot be written as it stands |
+| [FLX-3803](./FLX-3803.md) | the bytes of a store blob are not a body its media type defines |
 
 ## 4000: governance/sovereignty
 
