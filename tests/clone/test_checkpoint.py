@@ -636,7 +636,8 @@ def test_a_body_past_the_ceiling_turns_checkpoints_off_and_the_run_goes_on(
     monkeypatch.setattr(checkpoint_mod, "EVERY_TICKS", 1)
     monkeypatch.setattr(checkpoint_mod, "over_ceiling", lambda plain: True)
     report = step_clone(clone, ticks=3)
-    assert report.tick == 5 and "checkpoints are off from tick 3" in report.stopped
+    assert report.tick == 5 and report.stopped == "ticks"
+    assert any("checkpoints are off from tick 3" in note for note in report.notes)
     assert [entry.tick for entry in _receipt(clone)] == [0, 2]
     monkeypatch.undo()
     assert step_clone(clone, ticks=1).head == _start(recorded, tmp_path, "r", ticks=6).head
@@ -708,7 +709,8 @@ def test_status_and_the_report_say_when_a_kept_header_stops_the_prune(
     os.chmod(path, 0o600)
     path.write_bytes(path.read_bytes()[:-1])
     report = step_clone(clone, ticks=1)
-    assert "the store is not pruned" in report.stopped
+    assert report.stopped == "ticks"
+    assert any("the store is not pruned" in note for note in report.notes)
     assert "not pruned" in (clone_status(clone).checkpoint_problem or "")
     resume_clone(clone, ticks=0, from_genesis=True)
     assert clone_status(clone).checkpoint_problem is None
@@ -809,3 +811,17 @@ def test_a_refused_descriptor_names_no_member_of_the_blob(
     with pytest.raises(FluxError) as refused:
         step_clone(clone, ticks=1)
     assert refused.value.code.code == "FLX-3409" and "MEMBER-CANARY" not in str(refused.value)
+
+
+def test_a_resume_past_a_newer_format_writes_a_checkpoint_of_its_own_at_the_stop(
+    recorded: Recorded, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(checkpoint_mod, "EVERY_TICKS", 2)
+    _start(recorded, tmp_path, "fmt", ticks=4)
+    clone = tmp_path / "fmt"
+    _rewrite(clone, tick=4, header=lambda d: d.update(checkpoint="flux-clone-checkpoint/9"))
+    first = step_clone(clone, ticks=0)
+    assert first.resumed_from == 2 and first.regenerated == 2
+    assert _header(clone, _receipt(clone)[-1])["checkpoint"] == "flux-clone-checkpoint/1"
+    again = step_clone(clone, ticks=0)
+    assert again.resumed_from == 4 and again.regenerated == 0

@@ -158,6 +158,8 @@ class CloneReport:
     resumed_from: Optional[int] = None
     #: The ticks regenerated and checked against their recorded leaves before the run went on.
     regenerated: int = 0
+    #: What the run says about its checkpoints: off past the ceiling, or a store left unpruned.
+    notes: Tuple[str, ...] = ()
 
     def as_document(self) -> Dict[str, Any]:
         return {
@@ -171,6 +173,7 @@ class CloneReport:
             "tickMs": str(self.tick_ms),
             "resumedFrom": self.resumed_from,
             "regenerated": self.regenerated,
+            "notes": list(self.notes),
         }
 
 
@@ -1030,6 +1033,9 @@ class _Checkpoints:
         self.entries = []
         self.last_tick = -1
 
+    def notes(self) -> Tuple[str, ...]:
+        return tuple(note for note in (self.off, self.unpruned) if note is not None)
+
     def at_stop(self) -> None:
         if self.directory.committed_tick() != self.last_tick:
             self.write()
@@ -1133,9 +1139,6 @@ def _drive(
             checkpoints=checkpoints,
         )
         checkpoints.at_stop()
-    for note in (checkpoints.off, checkpoints.unpruned):
-        if note is not None:
-            stopped = f"{stopped} ({note})"
     return stopped, made
 
 
@@ -1239,11 +1242,13 @@ def _report(
     *,
     resumed_from: Optional[int] = None,
     regenerated: int = 0,
+    notes: Tuple[str, ...] = (),
 ) -> CloneReport:
     manifest = directory.manifest
     return CloneReport(
         resumed_from=resumed_from,
         regenerated=regenerated,
+        notes=notes,
         clone_id=directory.clone_id,
         tick=directory.committed_tick(),
         head=directory.head(),
@@ -1316,7 +1321,7 @@ def start_clone(
             stop=stop or threading.Event(),
             checkpoints=checkpoints,
         )
-        return _report(directory, world, stopped, made)
+        return _report(directory, world, stopped, made, notes=checkpoints.notes())
 
 
 def step_clone(
@@ -1404,6 +1409,10 @@ def resume_clone(
         else:
             resumed = _restore_latest(world, directory, entries)
             checkpoints = _Checkpoints(world, directory, wall, entries)
+            # The world stands at the checkpoint it was restored from, which is older than the
+            # receipt's last entry when that one is of another format: the stop writes one of
+            # this format whatever the receipt's last tick.
+            checkpoints.last_tick = -1 if resumed is None else resumed
         recorded = directory.leaves()
         first = 0 if resumed is None else resumed
         for k in range(first + 1, directory.committed_tick() + 1):
@@ -1440,6 +1449,7 @@ def resume_clone(
             stopped,
             made,
             resumed_from=resumed,
+            notes=checkpoints.notes(),
             regenerated=directory.committed_tick() - made - first,
         )
 

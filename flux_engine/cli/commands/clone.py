@@ -244,6 +244,8 @@ def _report_text(report: Any) -> str:
         text += f"\nresumed from the checkpoint of tick {start}, {regenerated} ticks regenerated"
     elif regenerated:
         text += f"\nresumed from genesis, {regenerated} ticks regenerated"
+    for note in getattr(report, "notes", ()):
+        text += f"\n{note}"
     return text
 
 
