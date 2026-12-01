@@ -90,6 +90,7 @@ __all__ = [
     "ASSOCIATE_PATH_SHAPE",
     "CHANGE_PATH_SHAPE",
     "COPULA_PATH_SHAPE",
+    "CONTINUE_PATH_SHAPE",
     "COUNT_PATH_SHAPE",
     "DEPENDENCY_PATH_SHAPE",
     "DEPENDENCY_ROW_PATH_SHAPE",
@@ -109,6 +110,7 @@ __all__ = [
     "allocate_path",
     "associate_path",
     "change_path",
+    "continue_path",
     "copula_path",
     "count_path",
     "dependency_path",
@@ -379,6 +381,27 @@ REASON_PATH_SHAPE = PathShape(
 )
 
 
+#: KERNEL-SPEC-2 section 8.8's path of one version after a history's horizon: ``("sim", sim_id, "gen",
+#: exposeId, "continue", entity, version)``, two ordinals like ``change``, which kernel ``0.2.0``
+#: keeps in the counter, with the draw at the position the section fixes. ``continue`` is a literal no
+#: other shape has after ``exposeId``, so every address is new, and only a bundle with a
+#: ``continuation`` block reads it. Outside the seed-path ledger, as ``change`` is. An events emit
+#: reads the same shape under its own ``exposeId`` for the lag of an event after the horizon.
+CONTINUE_PATH_SHAPE = PathShape(
+    name="sim.clone.continue",
+    consumer="every draw of one version after a history's horizon",
+    pattern=(
+        "sim",
+        PathKind.NAME,
+        "gen",
+        PathKind.NAME,
+        "continue",
+        PathKind.ORDINAL,
+        PathKind.ORDINAL,
+    ),
+)
+
+
 #: ADR 0035 decision 6's path of one row of an emit's copula: ``("sim", sim_id, "gen", exposeId,
 #: "copula", row)``, one ordinal, the row, which kernel ``0.2.0`` keeps in the counter. Draw ``d``
 #: of the row is the copula's column at position ``d``. ``copula`` is a literal no other shape has
@@ -437,6 +460,16 @@ def change_path(sim_id: str, expose_id: str, entity: int, version: int) -> SeedP
     return (
         *_history_head(sim_id, expose_id),
         "change",
+        _require_ordinal(entity, "entity"),
+        _require_ordinal(version, "version"),
+    )
+
+
+def continue_path(sim_id: str, expose_id: str, entity: int, version: int) -> SeedPath:
+    """Section 8.8's path: ``("sim", sim_id, "gen", exposeId, "continue", entity, version)``."""
+    return (
+        *_history_head(sim_id, expose_id),
+        "continue",
         _require_ordinal(entity, "entity"),
         _require_ordinal(version, "version"),
     )

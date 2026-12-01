@@ -1,0 +1,142 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""The kernel of continuing one history past its horizon (KERNEL-SPEC-2 section 8.8, ADR 0043).
+
+Pure functions and immutable dataclasses: the ``continuation`` block (:mod:`~flux_engine.clone.block`),
+the state of each entity at ``G`` and the steps it takes after it
+(:mod:`~flux_engine.clone.continuation`), the events those steps make, with their lags and record
+times (:mod:`~flux_engine.clone.events`), the deltas to the versions table
+(:mod:`~flux_engine.clone.deltas`), the key policy and the reach (:mod:`~flux_engine.clone.keys`) and
+what a continued history refuses (:mod:`~flux_engine.clone.refusals`).
+
+Nothing here reads a clock, a tick, a window or ``spec.timeBounds.end``, and nothing in the
+engine imports this package yet: no sink, command or stage runs a continuation.
+"""
+
+from __future__ import annotations
+
+from flux_engine.clone.block import (
+    CONTINUATION_KEY,
+    NAMESPACE,
+    YEAR_DAYS,
+    ContinuationBlock,
+    ContinuedHistory,
+    Hazard,
+    continuation_member,
+    read_continuation_block,
+    without_continuation,
+)
+from flux_engine.clone.continuation import (
+    CHANGE,
+    END_CLOSE,
+    END_FINAL,
+    POSITION_END,
+    POSITION_LENGTH,
+    POSITION_LIFE,
+    POSITION_REASON,
+    POSITION_VALUE,
+    UNTRACKED,
+    Continuation,
+    ContinuationStats,
+    EntityAtHorizon,
+    EntityCursor,
+    Step,
+    StepCursor,
+    advance,
+    continuation_for,
+    continue_entity,
+    horizon_state,
+    horizon_states,
+    start_cursor,
+)
+from flux_engine.clone.deltas import CLOSE, INSERT, VersionDelta, version_deltas
+from flux_engine.clone.events import (
+    OPS,
+    ContinuedEvent,
+    EventCursor,
+    EventStream,
+    advance_events,
+    continued_events,
+    event_stream,
+    record_order,
+    record_times,
+    start_events,
+)
+from flux_engine.clone.keys import (
+    COUNTER,
+    IDENTIFIER,
+    VERSION,
+    KeyColumn,
+    KeyRule,
+    Reach,
+    ReachColumn,
+    check_reach,
+    continued_key,
+    key_rule,
+    reach_column,
+    reach_of,
+)
+from flux_engine.clone.refusals import check_continuable, refuse
+
+__all__ = [
+    "CHANGE",
+    "CLOSE",
+    "CONTINUATION_KEY",
+    "COUNTER",
+    "END_CLOSE",
+    "END_FINAL",
+    "IDENTIFIER",
+    "INSERT",
+    "NAMESPACE",
+    "OPS",
+    "POSITION_END",
+    "POSITION_LENGTH",
+    "POSITION_LIFE",
+    "POSITION_REASON",
+    "POSITION_VALUE",
+    "UNTRACKED",
+    "VERSION",
+    "YEAR_DAYS",
+    "Continuation",
+    "ContinuationBlock",
+    "ContinuationStats",
+    "ContinuedEvent",
+    "ContinuedHistory",
+    "EntityAtHorizon",
+    "EntityCursor",
+    "EventCursor",
+    "EventStream",
+    "Hazard",
+    "KeyColumn",
+    "KeyRule",
+    "Reach",
+    "ReachColumn",
+    "Step",
+    "StepCursor",
+    "VersionDelta",
+    "advance",
+    "advance_events",
+    "check_continuable",
+    "check_reach",
+    "continuation_for",
+    "continuation_member",
+    "continue_entity",
+    "continued_events",
+    "continued_key",
+    "event_stream",
+    "horizon_state",
+    "horizon_states",
+    "key_rule",
+    "reach_column",
+    "reach_of",
+    "read_continuation_block",
+    "record_order",
+    "record_times",
+    "refuse",
+    "start_cursor",
+    "start_events",
+    "version_deltas",
+    "without_continuation",
+]
