@@ -1,7 +1,9 @@
 usage: fluxsim replay [-h] --run-id RUN_ID --assert-digest sha256:HEX
                       [--simulation-id SIMULATION_ID] [--zone ZONE]
-                      [--allow-generator NAME] [--generator-path DIR]
-                      [--jobs N] [--state-dir STATE_DIR] [-j]
+                      [--allow-generator NAME]
+                      [--generator-sandbox {auto,seatbelt,bubblewrap,landlock,none}]
+                      [--generator-path DIR] [--jobs N]
+                      [--state-dir STATE_DIR] [-j]
                       bundle
 
 Re-execute a recorded plan and refuse unless the run digest it produces is the
@@ -33,9 +35,22 @@ options:
                         rows again; repeat it for each plugin the bundle
                         declares under generators (without it the command is
                         refused, FLX-3119, before anything is imported); a
-                        plugin is trusted code that runs with your rights, so
-                        name only plugins you have reviewed; no environment
-                        variable and no bundle key allows one
+                        plugin is trusted code, so name only plugins you have
+                        reviewed; no environment variable and no bundle key
+                        allows one
+  --generator-sandbox {auto,seatbelt,bubblewrap,landlock,none}
+                        how an allowed generator plugin runs: auto (the
+                        default) runs it in a worker process under the first
+                        deny-default sandbox that works here (seatbelt on
+                        macOS; bubblewrap, then landlock with seccomp, on
+                        Linux), with no network, no writes and no file beyond
+                        the interpreter, its installed packages and the
+                        plugin's own, and refuses where none works (FLX-3126);
+                        a sandbox named is used or refused; none runs it in an
+                        unconfined worker process of its own, never in the
+                        engine's process, with your rights, which the plan and
+                        EVIDENCE.md record; no environment variable and no
+                        bundle key sets it
   --generator-path DIR  the plugin directory that holds generator plugins,
                         filled with 'pip install --only-binary :all: --target
                         DIR <plugin>', with --no-deps and the plugin's own

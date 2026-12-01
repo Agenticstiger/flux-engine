@@ -1,0 +1,112 @@
+(version 1)
+; SPDX-FileCopyrightText: 2025 OpenAI
+; SPDX-FileCopyrightText: 2026 Agentics Transformation Limited
+; SPDX-License-Identifier: Apache-2.0
+;
+; The deny-default Seatbelt profile a generator plugin's worker runs under on macOS.
+;
+; Adapted from OpenAI Codex, https://github.com/openai/codex, file
+; codex-rs/sandboxing/src/seatbelt_base_policy.sbpl at commit
+; 696b4502dfaacd91133c3691a23dc91ae3b14bc9 (2026-08-21), Apache-2.0; that policy says it
+; is inspired by Chrome's sandbox policy. Changed here (Apache-2.0 section 4(b)):
+; - process-exec is allowed only for the interpreter as started and as resolved, and
+;   for a framework build's launcher target, each by literal path, given as
+;   parameters, and process-fork is not allowed (Codex allows both);
+; - signal and process-info are allowed only for the worker itself (Codex: the
+;   same sandbox);
+; - removed: pseudo-tty, /dev/ptmx and the ttys, iokit-open, every mach-lookup,
+;   ipc-posix-sem, the kern.grade_cputype sysctl write, and the sysctl names
+;   kern.proc.pgrp.*, kern.proc.pid.* and net.routetable.*;
+; - added: reads of the system libraries, the time zone database and the
+;   random devices, metadata reads, and the reads the engine appends below this
+;   file for the interpreter, its installation directories, the engine's own
+;   package and the plugin's directory, each one a parameter, never a path
+;   written into the profile;
+; - no network rule, so every network operation stays denied.
+; The NOTICE file of this distribution carries Codex's NOTICE line (section 4(d)).
+
+; start with closed-by-default
+(deny default)
+
+; the worker itself, and nothing else
+(allow signal (target self))
+(allow process-info* (target self))
+
+(allow file-write-data
+  (require-all
+    (path "/dev/null")
+    (vnode-type CHARACTER-DEVICE)))
+
+; the system libraries, the dyld cache, the time zone database and the random devices
+(allow file-read*
+  (subpath "/usr/lib")
+  (subpath "/usr/share")
+  (subpath "/System/Library")
+  (subpath "/System/Cryptexes")
+  (subpath "/System/Volumes/Preboot/Cryptexes")
+  (subpath "/Library/Preferences/Logging")
+  (literal "/dev/null")
+  (literal "/dev/random")
+  (literal "/dev/urandom")
+  (literal "/private/etc/localtime")
+  (subpath "/private/var/db/timezone"))
+
+; stat without content, so path lookups work; listing a directory still needs
+; file-read-data on it. dyld and the interpreter read the root entry itself.
+(allow file-read-metadata)
+(allow file-read-data (literal "/"))
+
+; sysctls permitted.
+(allow sysctl-read
+  (sysctl-name "hw.activecpu")
+  (sysctl-name "hw.busfrequency_compat")
+  (sysctl-name "hw.byteorder")
+  (sysctl-name "hw.cacheconfig")
+  (sysctl-name "hw.cachelinesize_compat")
+  (sysctl-name "hw.cpufamily")
+  (sysctl-name "hw.cpufrequency_compat")
+  (sysctl-name "hw.cputype")
+  (sysctl-name "hw.l1dcachesize_compat")
+  (sysctl-name "hw.l1icachesize_compat")
+  (sysctl-name "hw.l2cachesize_compat")
+  (sysctl-name "hw.l3cachesize_compat")
+  (sysctl-name "hw.logicalcpu_max")
+  (sysctl-name "hw.machine")
+  (sysctl-name "hw.model")
+  (sysctl-name "hw.memsize")
+  (sysctl-name "hw.ncpu")
+  (sysctl-name "hw.nperflevels")
+  (sysctl-name-prefix "hw.optional.arm.")
+  (sysctl-name-prefix "hw.optional.armv8_")
+  (sysctl-name "hw.packages")
+  (sysctl-name "hw.pagesize_compat")
+  (sysctl-name "hw.pagesize")
+  (sysctl-name "hw.physicalcpu")
+  (sysctl-name "hw.physicalcpu_max")
+  (sysctl-name "hw.logicalcpu")
+  (sysctl-name "hw.cpufrequency")
+  (sysctl-name "hw.tbfrequency_compat")
+  (sysctl-name "hw.vectorunit")
+  (sysctl-name "machdep.cpu.brand_string")
+  (sysctl-name "kern.argmax")
+  (sysctl-name "kern.hostname")
+  (sysctl-name "kern.maxfilesperproc")
+  (sysctl-name "kern.maxproc")
+  (sysctl-name "kern.osproductversion")
+  (sysctl-name "kern.osrelease")
+  (sysctl-name "kern.ostype")
+  (sysctl-name "kern.osvariant_status")
+  (sysctl-name "kern.osversion")
+  (sysctl-name "kern.secure_kernel")
+  (sysctl-name "kern.sysv.semmns")
+  (sysctl-name "kern.usrstack64")
+  (sysctl-name "kern.version")
+  (sysctl-name "sysctl.proc_cputype")
+  (sysctl-name "vm.loadavg")
+  (sysctl-name-prefix "hw.perflevel"))
+
+; Needed for PyTorch/libomp on macOS to register OpenMP runtimes.
+(allow ipc-posix-shm-read-data
+  ipc-posix-shm-write-create
+  ipc-posix-shm-write-unlink
+  (ipc-posix-name-regex #"^/__KMP_REGISTERED_LIB_[0-9]+$"))

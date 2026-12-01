@@ -29,6 +29,8 @@ __all__ = [
     "FLX_3122",
     "FLX_3123",
     "FLX_3124",
+    "FLX_3126",
+    "FLX_3127",
 ]
 
 FLX_3114: ErrorCode = register(
@@ -111,9 +113,10 @@ FLX_3119: ErrorCode = register(
     "with the rights of the person who runs it, so only the person running fluxsim decides "
     "whether a plugin runs, after reviewing it, and they do so by adding "
     "--allow-generator NAME themselves. An agent never adds --allow-generator on its own "
-    "judgement: it stops and asks that person, naming the plugin. FLUX does not sandbox "
-    "a plugin's network or file access, so allow only plugins you trust, and run a bundle "
-    "you did not write in a container with no network. Nothing was imported.",
+    "judgement: it stops and asks that person, naming the plugin. A plugin runs in a "
+    "worker process under a sandbox where one can be applied, and with --generator-sandbox "
+    "none in an unconfined worker, so allow only plugins you trust, and run a bundle you "
+    "did not write in a container with no network. Nothing was imported.",
 )
 
 FLX_3120: ErrorCode = register(
@@ -136,7 +139,9 @@ FLX_3121: ErrorCode = register(
     "each as long as the range, and every value against its column: its type, its "
     "nullability, its declared range, its length and its levels, and the contract's "
     "checks, which the engine holds on every row it covers. It refuses the first failure, "
-    "naming the plugin, the column and the row, and repairs nothing. The message never "
+    "naming the plugin, the column and the row, and repairs nothing. A worker's answer is refused the same way when one value is larger than "
+    "the 64 MiB frame of the worker, or is one the frames cannot carry: a whole number with more "
+    "digits than the interpreter writes, or text that is not Unicode. The message never "
     "quotes a value. A plugin that raises is refused the same way, by the name of the "
     "error. Correct the plugin, or the declaration the plugin is held to.",
 )
@@ -193,4 +198,36 @@ FLX_3124: ErrorCode = register(
     "message says whether it is the plugin's own module or one it imports. The "
     "message never quotes the plugin's options and prints no traceback. Install the "
     "plugin's dependencies, or correct the plugin, and run the command again.",
+)
+
+FLX_3126: ErrorCode = register(
+    "FLX-3126",
+    "no sandbox can be applied to a generator plugin on this machine",
+    "A generator plugin runs in a worker process of its own, under the platform's deny-default "
+    "sandbox: Seatbelt on macOS, and on Linux bubblewrap when a probe run of it works, else "
+    "Landlock and seccomp, which the worker applies to itself before any plugin code runs. None "
+    "of them could be applied here, or the worker could not confine itself, so the command was "
+    "refused before any plugin code ran. The message says what was missing: sandbox-exec, which "
+    "Apple marks deprecated, a bubblewrap of 0.12.0 or later that runs, a kernel with Landlock, "
+    "an architecture the seccomp filter knows, or a platform with a sandbox at all (Windows has "
+    "none the engine applies). Install bubblewrap, or run on a kernel with Landlock. Only the "
+    "person running fluxsim may run the plugin unconfined, in an unconfined worker process of "
+    "its own (never in the engine's process) with their rights, by adding --generator-sandbox "
+    "none to their own command after reviewing the plugin; the plan and EVIDENCE.md then "
+    "record the run as unsandboxed.",
+)
+
+FLX_3127: ErrorCode = register(
+    "FLX-3127",
+    "a generator plugin's sandboxed worker failed",
+    "The worker a generator plugin runs in ended before it answered, closed its pipe, sent "
+    "something that is not its protocol (a frame past its bound, a value that does not read, a "
+    "shape other than the one asked for), was never sent a request of the engine's that is "
+    "larger than the frame bound or nests too deep, or passed one of its limits: an hour of wall clock "
+    "or of CPU, or half of the machine's physical memory. The engine ended the worker, and the "
+    "command stopped: nothing it would have made is written. The message names the plugin and "
+    "what happened, and quotes no value of the data; when the worker wrote to its standard "
+    "error, the message quotes the end of it, scrubbed and cut short. A plugin that needs more time or memory than the limits "
+    "allow, or one that writes to its standard streams in a way the sandbox refuses, is the "
+    "plugin's to change.",
 )

@@ -41,6 +41,7 @@ from flux_engine.stages.plan import plan
 from flux_engine.stages.validate import validate
 
 from .conftest import (
+    CALLS,
     EXPOSE,
     FIXTURE,
     PACKAGE,
@@ -56,7 +57,7 @@ HEX32 = re.compile(r"[0-9a-f]{32}")
 
 
 def _calls() -> List[Any]:
-    return list(sys.modules[f"{PACKAGE}.plugin"].CALLS)
+    return list(CALLS)
 
 
 def _lines(result: pipeline.PipelineResult, expose_id: str = EXPOSE) -> bytes:
@@ -465,7 +466,7 @@ def test_the_shares_joined_in_order_are_the_bytes_of_the_whole_run(
     bundle = plugin_bundle(tmp_path)
     options: Dict[str, Any] = {} if scale is None else {"scale": Decimal(scale)}
     whole = _run(bundle, **options)
-    sys.modules[f"{PACKAGE}.plugin"].CALLS.clear()
+    CALLS.clear()
     parts = [_run(bundle, shard=(index, count), jobs=4, **options) for index in range(1, count + 1)]
     assert b"".join(_lines(part) for part in parts) == _lines(whole)
     # Each share asked the plugin for its own range, once.
@@ -496,7 +497,7 @@ def test_apply_shard_of_a_stored_run_is_refused_and_generates_nothing(
         == 0
     )
     run_id = json.loads(capsys.readouterr().out)["artifacts"]["run_id"]
-    sys.modules[f"{PACKAGE}.plugin"].CALLS.clear()
+    CALLS.clear()
     layout = RunLayout.for_state_dir(tmp_path / "state", run_id)
     for flags in ([], ["--allow-generator", "learned", "--generator-path", str(installed)]):
         for index in (1, 2, 3):

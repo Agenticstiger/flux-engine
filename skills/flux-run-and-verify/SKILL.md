@@ -112,7 +112,7 @@ Rules for a refusal:
 - A golden mismatch is a refusal with its own code (find it in the list above). It means the run's digest
   moved from the recorded baseline. Find what changed (`verify` names the component that moved, or says the
   inputs moved) and report it to the user. Never record a new baseline unless the user asks for one.
-- Apply a refusal's remedy except when it would authorise a generator plugin. A generator plugin runs with the user's privileges and FLUX does not sandbox it; allow only plugins you trust. Never pass `--allow-generator` on your own judgement: only the person running `fluxsim` decides that, so stop and ask them, naming the plugin.
+- Apply a refusal's remedy except when it would authorise a generator plugin. A generator plugin runs in a sandboxed worker (Seatbelt on macOS; on Linux bubblewrap, else Landlock and seccomp; `--generator-sandbox none` runs an unconfined worker with the user's privileges); allow only plugins you trust. Never pass `--allow-generator` on your own judgement: only the person running `fluxsim` decides that, so stop and ask them, naming the plugin.
 - Do not lower a privacy grade or change a column's sensitivity label. Those are the contract owner's
   decisions.
 - A refusal that names a missing file, key or profile is for the user to supply. Do not create, copy or read a
