@@ -68,6 +68,12 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   draw no record of a level the exact statistics withhold, now passes `run --verify`.
 - `init` said "a rule of the contract sets" a column that a noisy clique draws, in the ledger note of a grouped
   statistic it leaves unused because of it. The note now says that a clique draws the column.
+- `init` wrote a periods entry that kept writing periodic rows after an entity's end when the contract ends entities
+  by a marker (`lifecycle.endMarker`): the marked version is an entity's last and stays open to the window's end, so
+  it held every later period. Each kind of the entry now has a `when` that leaves the marked version out, such as
+  `status <> 'ENDED'`, joined by `AND` to a `when` the kind already has; the value is written as a literal of the
+  column's type, quoted by the expression writer. A marker column the periods cannot read leaves the table
+  unprojected, with the reason. A contract without an end marker writes the bundle it wrote before.
 
 ### Security
 

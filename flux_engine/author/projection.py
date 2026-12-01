@@ -20,7 +20,8 @@ An expose that meets part of a rule is not projected: it is recorded as unused, 
 misses (ADR 0014). A projected emit declares no ``rows``, since its rows follow from the history.
 A profile publishes nothing about a projection, so no lag, no rows per entity and one row per pair
 are written. A periods entry reads one thing of its emit's profile table: when the period column
-publishes its histogram, the months it covers bound the periods (``from`` and ``through``). A
+publishes its histogram, the months it covers bound the periods (``from`` and ``through``). Under
+the contract's end marker each kind's ``when`` leaves the marked version out (:func:`with_end_marker`). A
 profile's count of an events or periodic emit's rows per entity follows from the history, so it is
 unused, and :func:`say_per_entity` gives the reason.
 """
@@ -29,7 +30,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.author.basis import Label, assumed
@@ -42,8 +43,10 @@ from flux_engine.author.history import (
     structural_record,
 )
 from flux_engine.core.clock import parse_rfc3339_ms
-from flux_engine.expr2.ast import Column, unparse
+from flux_engine.expr2.ast import And, Column, Compare, unparse
 from flux_engine.expr2.functions import add_months
+from flux_engine.expr2.parser import Side, parse
+from flux_engine.expr2.rules import _literal
 from flux_engine.seam.contract import CompiledColumn, LogicalKind, compile_expose
 from flux_engine.seam.keys import ExposeKeys
 from flux_engine.seam.projections import EVENTS_KEY, PERIODS_KEY, SNAPSHOTS_KEY
@@ -61,6 +64,7 @@ __all__ = [
     "release_counts",
     "say_per_entity",
     "span_primary_key",
+    "with_end_marker",
 ]
 
 _OPS = frozenset({"c", "u", "d"})
@@ -93,6 +97,9 @@ class HistoryTarget:
     #: relationship, with every (expose, toColumns) such a relationship reaches: the key every
     #: version of an entity holds there is a key of each of them, and never NULL.
     keyed: Mapping[str, FrozenSet[Tuple[str, Tuple[str, ...]]]] = field(default_factory=dict)
+    #: The column and the level (as text) the history's marked last version holds, when the
+    #: history ends entities by the contract's end marker (``end`` as ``finalVersion``).
+    marker: Optional[Tuple[str, str]] = None
 
 
 @dataclass(frozen=True)
@@ -567,6 +574,9 @@ def _as_periods(
     misses = _periods_misses(source, columns, dimensions, target, kinds)
     if misses or target is None:
         return "periods", misses
+    held, miss = with_end_marker([{"count": 1}], target)
+    if miss is not None:
+        return "periods", [miss]
     column, grain = dimensions[0]
     # A periodic row carries the version valid in its period in each column that names a column
     # of the history (ADR 0027 section 5), but for the period's own.
@@ -592,9 +602,76 @@ def _as_periods(
                 source.spans.get(column),
             )
         )
-    entry["kinds"] = [{"count": 1}]
+    entry["kinds"] = held
     projected.periods.append(entry)
     return "periods", []
+
+
+#: The column kinds whose levels read as a literal: the ones a categorical level is drawn as.
+_LEVEL_KINDS = (LogicalKind.STRING, LogicalKind.BOOL, LogicalKind.INT, LogicalKind.DECIMAL)
+#: The digits of the widest value of an ``INT`` column, a signed 64-bit integer.
+_INT_DIGITS = 19
+
+
+def _level_literal(level: str, column: CompiledColumn) -> Optional[Any]:
+    """The value the level *level* of *column* reads as, ``None`` when no literal names it."""
+    kind = column.logical_type.kind
+    if kind is LogicalKind.STRING:
+        return level
+    if kind is LogicalKind.BOOL:
+        return {"true": True, "false": False}.get(level)
+    if kind in _LEVEL_KINDS:
+        held = column.logical_type
+        places = 0 if kind is LogicalKind.INT else held.scale or 0
+        try:
+            number = Decimal(level)
+            if not number.is_finite():
+                return None
+            # At the column's own digits and places: a level with more digits than the column
+            # holds is refused, and one finer than it would be rounded in the cell and never
+            # equal it.
+            with localcontext() as context:
+                context.prec = _INT_DIGITS if kind is LogicalKind.INT else held.precision or 1
+                value = number.quantize(Decimal(1).scaleb(-places))
+        except ArithmeticError:
+            return None
+        return value if value == number else None
+    return None
+
+
+def with_end_marker(
+    kinds: Sequence[Mapping[str, Any]], target: HistoryTarget
+) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+    """*kinds* with a ``when`` that leaves out the version holding the history's end marker.
+
+    Under an end marker the marked version is an entity's last and stays open to the window's
+    end, so it would hold every later period; ``<column> <> <value>`` leaves it out, joined by
+    ``AND`` to a ``when`` a kind already holds. The value is written as a literal of the
+    column's type through the expression writer, so a quote in it is quoted. The second member
+    is ``None``, or why the periods cannot read the marker column, with *kinds* as they were.
+    """
+    found = [dict(kind) for kind in kinds]
+    if target.marker is None:
+        return found, None
+    name, level = target.marker
+    held = target.columns.get(name)
+    value = _level_literal(level, held) if held is not None else None
+    if held is None or value is None:
+        why = (
+            f"it is not a column of {target.expose_id}"
+            if held is None
+            else f"its level {level!r} reads as no literal of its type, {held.logical_type}"
+        )
+        return found, (
+            f"the end marker of {target.expose_id} is on {name!r}, which a periods kind cannot "
+            f"read: {why}, so the periods would go on past an entity's end"
+        )
+    ended = Compare("<>", Column(name=name), _literal(value, f"lifecycle.endMarker of {name}"))
+    for kind in found:
+        before = kind.get("when")
+        tree = ended if before is None else And(parse(str(before), side=Side.FLUX).tree, ended)
+        kind["when"] = unparse(tree, flux_side=True)
+    return found, None
 
 
 _DAY_MS = 86_400_000
@@ -793,7 +870,18 @@ def history_target(
         start,
         "end" in entry,
         {column: frozenset(reaches) for column, reaches in _keyed_columns(held, by_name).items()},
+        _final_marker(entry.get("end")),
     )
+
+
+def _final_marker(end: Any) -> Optional[Tuple[str, str]]:
+    """The column and the value of a ``finalVersion`` *end*, else ``None``."""
+    if not isinstance(end, Mapping) or end.get("mode") != "finalVersion":
+        return None
+    column, value = end.get("column"), end.get("value")
+    if not isinstance(column, str) or value is None:
+        return None
+    return column, str(value).lower() if isinstance(value, bool) else str(value)
 
 
 def _keyed_columns(
