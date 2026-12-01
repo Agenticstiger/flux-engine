@@ -984,6 +984,9 @@ class LoadedBundle:
     flux_file_names: Tuple[str, ...]
     fluid_file_names: Tuple[str, ...]
     tolerated_additive_fields: Mapping[str, Tuple[str, ...]]
+    #: The descriptors of the artefact-store blobs the load read (ADR 0040), sorted by digest. A
+    #: bundle with no stored table holds none, so a plan of it records nothing about a store.
+    store_blobs: Tuple[Mapping[str, Any], ...] = ()
 
     def digest_inputs(self) -> BundleDigestInputs:
         """Partition :attr:`file_bytes` into KERNEL-SPEC §11's input maps.
@@ -1179,6 +1182,13 @@ def _load_bundle_once(directory: Path, *, tolerate_additive: bool = True) -> Loa
 
     _require_same_document_set(bundle, flux_documents, fluid_documents)
 
+    # A weight table the Simulation keeps in the bundle's store is read back here, so every reader
+    # below sees the nested mapping the inline form holds. The file bytes stay as authored: the
+    # descriptors are inside ``inputDigest``, and the store is not.
+    from flux_engine.seam.stored_tables import restore_stored_tables
+
+    flux_documents, store_blobs = restore_stored_tables(flux_documents, root)
+
     file_bytes = {path.name: read_bundle_file(path) for path in files}
     return LoadedBundle(
         directory=root,
@@ -1188,6 +1198,7 @@ def _load_bundle_once(directory: Path, *, tolerate_additive: bool = True) -> Loa
         flux_file_names=flux_file_names,
         fluid_file_names=fluid_file_names,
         tolerated_additive_fields=dict(bundle.tolerated),
+        store_blobs=store_blobs,
     )
 
 

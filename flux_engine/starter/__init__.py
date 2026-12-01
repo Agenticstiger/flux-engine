@@ -131,6 +131,17 @@ def scaffold(directory: Path) -> Tuple[str, ...]:
     return write_project(directory, lambda: starter_files())
 
 
+def _make_parents(directory: Path, target: Path, created: List[Path]) -> List[Path]:
+    """Make *directory* below *target*; return *created* with each directory this call made first."""
+    made = [
+        parent
+        for parent in (directory, *directory.parents)
+        if target in parent.parents and not parent.exists()
+    ]
+    directory.mkdir(parents=True, exist_ok=True)
+    return [*made, *created]
+
+
 def write_project(directory: Path, files: Callable[[], Sequence[StarterFile]]) -> Tuple[str, ...]:
     """Write the files *files* returns into *directory* and return the names written.
 
@@ -158,6 +169,9 @@ def write_project(directory: Path, files: Callable[[], Sequence[StarterFile]]) -
             target.mkdir(parents=True)
         for entry in files():
             path = target / entry.name
+            # A name with a directory in it (a bundle's `store/`) is written into that directory.
+            if path.parent != target:
+                to_create = _make_parents(path.parent, target, to_create)
             handle = path.open("xb")
             # From here the file is ours, even if the write below fails halfway.
             written.append(path)
@@ -177,4 +191,4 @@ def write_project(directory: Path, files: Callable[[], Sequence[StarterFile]]) -
             f"could not write into {target}: {error.strerror or error}; "
             "what was written so far was removed"
         ) from error
-    return tuple(path.name for path in written)
+    return tuple(path.relative_to(target).as_posix() for path in written)

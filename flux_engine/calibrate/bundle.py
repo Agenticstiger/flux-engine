@@ -191,6 +191,8 @@ def write_calibrated_bundle(
     validate or plan.
     """
     from flux_engine.seam.resolve import LOCK_FILE_NAME, load_bundle
+    from flux_engine.seam.stored_tables import STORE_DIRECTORY
+    from flux_engine.store import store_files
 
     if out.exists() or out.is_symlink():
         raise FluxError(FLX_3710, f"{out} already exists; nothing was written")
@@ -212,6 +214,9 @@ def write_calibrated_bundle(
         for name in (*loaded.flux_file_names, *loaded.fluid_file_names, LOCK_FILE_NAME)
         if name in loaded.file_bytes
     }
+    # A stored table's blobs are cited by digest in the Simulation, and calibration leaves them as they are.
+    stored = store_files(Path(bundle) / STORE_DIRECTORY, loaded.store_blobs)
+    files.update({f"{STORE_DIRECTORY}/{name}": data for name, data in stored.items()})
     added = [
         register_entry(
             parameter,

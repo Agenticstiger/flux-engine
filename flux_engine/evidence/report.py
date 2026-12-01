@@ -789,6 +789,20 @@ _REPRODUCIBILITY_MEANS = {
 }
 
 
+def _store_blobs_block(store_blobs: Sequence[Mapping[str, Any]]) -> str:
+    """The sentence and the lines that name each blob a run read from its bundle's store."""
+    lines = [
+        f"- {_cell(str(blob.get('mediaType')), 'an unknown media type')}, "
+        f"{_cell(str(blob.get('digest')), 'an unreadable digest')}, "
+        f"{_cell(str(blob.get('size')), 'an unknown size')} bytes"
+        for blob in store_blobs
+    ]
+    return (
+        "Read from the bundle's store: the run read the blobs below, each checked by size and "
+        "digest before it was used. The plan records each one.\n\n" + "\n".join(lines)
+    )
+
+
 #: What the plan records of how each plugin ran, in ``EVIDENCE.md``'s words.
 _SANDBOX_MEANS = {
     "seatbelt": "It ran in a worker process under macOS's Seatbelt sandbox: no network, no write, "
@@ -826,7 +840,9 @@ def _sandbox_record(item: StoredGenerator) -> str:
 
 
 def render_reproducibility_section(
-    reproducibility: Reproducibility, stored: Sequence[StoredGenerator] = ()
+    reproducibility: Reproducibility,
+    stored: Sequence[StoredGenerator] = (),
+    store_blobs: Sequence[Mapping[str, Any]] = (),
 ) -> str:
     """The body of ``EVIDENCE.md``'s "Reproducibility" section.
 
@@ -835,8 +851,9 @@ def render_reproducibility_section(
     and, for an editable install, why that is ``none``.
     """
     head = f"reproducibility: {reproducibility.value}"
+    blob_block = _store_blobs_block(store_blobs) if store_blobs else ""
     if not stored:
-        return head
+        return f"{head}\n\n{blob_block}" if blob_block else head
     unconfined = [item.expose_id for item in stored if item.sandbox == "none"]
     blocks = [head]
     if unconfined:
@@ -881,6 +898,8 @@ def render_reproducibility_section(
             + ", ".join(_cell(digest, "an unreadable digest") for digest in environments)
             + "."
         )
+    if blob_block:
+        blocks.append(blob_block)
     return "\n\n".join(blocks)
 
 
@@ -907,8 +926,13 @@ def render_evidence_report(
     forecast_accuracy: Optional[ForecastAccuracy] = None,
     held_out_grade: Optional[Pattern] = None,
     copulas: Sequence[CopulaEmit] = (),
+    store_blobs: Sequence[Mapping[str, Any]] = (),
 ) -> str:
     """Render ``EVIDENCE.md``'s eight fixed sections for one bundle, and a ninth for forecasts.
+
+    *store_blobs* is each descriptor the run read from its bundle's store, as the plan records it
+    (``storeBlobs``): "Reproducibility" names the media type, digest and size of each. Empty, the
+    default, adds nothing.
 
     *stored_generators* is each expose a generator plugin made, as the bundle declares it and the
     plan recorded it (:func:`flux_engine.stages.stored.stored_generators`): "Reproducibility" says that its bytes were stored and not
@@ -984,7 +1008,9 @@ def render_evidence_report(
             f"- Generated at: {generated_at}"
         ),
         "Conformance": conformance_summary,
-        "Reproducibility": render_reproducibility_section(reproducibility, stored_generators),
+        "Reproducibility": render_reproducibility_section(
+            reproducibility, stored_generators, store_blobs
+        ),
         "Fidelity": "\n\n".join(
             part for part in (fidelity_summary, render_copula_note(copulas)) if part
         ),

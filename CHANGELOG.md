@@ -95,6 +95,26 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   read from `continuation` under the engine's extension namespace and left out of genesis, so no plan, run or golden
   moves; `plan` still refuses the key until the clock reads it. A continued emit's keys, its reach and the features a
   clone refuses in this version are checked by name. `tests/vectors/kernel2-continuation-vectors.json` pins the path.
+- An artefact store. A bundle may keep a blob too big for its YAML under `<bundle>/store/`, laid out as an OCI
+  image layout (`oci-layout`, `index.json` and `blobs/sha256/<digest>`) and cited by a descriptor of a media type, a
+  digest and a size. The one reader checks the size first and then the digest before any parser sees a byte, and
+  refuses a link, a file that is not regular and a store that is not what the descriptor says. `FLX-3800` to
+  `FLX-3803` name a descriptor the engine does not accept, a blob that fails a read check, a blob that cannot be
+  written and a body its media type refuses. A blob is written readable by its owner only (`0o600`). ADR 0040.
+- `fluxsim init` keeps a conditional weight table of 1024 cells or more (`levelWeightsGiven`, `binWeightsGiven`) in
+  the bundle's store, as an `int64` `.npy` at one decimal scale, and the Simulation holds its axes, the scale and a
+  descriptor. The loader restores the same decimal texts the inline form holds, so a run draws the same rows and
+  carries the same generator digest. The plan lists these blobs under `storeBlobs`. A smaller table, a table that
+  is not dense or not spelled canonically, one that needs more than 18 decimal places, and one whose blob would pass
+  the clique-table cap of 32 MiB (just under 4.2 million cells) stay inline. A stored form that gives more cells
+  than the cap holds is refused (`FLX-3105`) before the store is opened, and so is a stored form that would take one
+  load past the cells one blob at the cap holds, every citation counted. `fluxsim calibrate` carries into its
+  candidates and into the calibrated bundle a store of the blobs the bundle's documents cite, each read and checked as
+  on any read, and nothing else under `store/`. A bundle `init` writes from a profile with a large clique now has
+  another `inputDigest` and `planDigest` than before, since its Simulation holds descriptors; its rows and
+  `outputDigest` are the same.
+- `EVIDENCE.md` names, under "Reproducibility", the media type, digest and size of each blob a shipped run read
+  from its bundle's store. A run that read none has the section as before.
 
 ## 0.14.0 - 2026-11-29
 

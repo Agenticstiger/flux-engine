@@ -57,6 +57,7 @@ Top level:
 | `references` | The rows the pinned profile publishes for each reference expose, as `columns` and `rows`, so `apply --run-id`, `replay` and `verify` need no profile for them. |
 | `responseEstimates` | The estimates the response families took from the pinned profile, as `estimates` and `unestimated`. |
 | `replicate` | The run `r` of `R` that a forecast's replicate is, with the `effects` it took, so `replay` applies the same ones. |
+| `storeBlobs` | The descriptor (`mediaType`, `digest`, `size`) of each blob of the bundle's `store/` the load read, sorted by digest, when the bundle keeps a large conditional weight table there. |
 | `scale` | The `--scale` of the plan, as text, when it is not 1. |
 | `scaleFloors` | `"trackedLevels"`: under a `--scale` below 1, a parent was kept at more rows than the scale gives it, so that its children's tracked levels still occur. |
 | `maxRows` | The budget `--max-rows` set for the rows a periodic emit may derive, when it is not the default. |

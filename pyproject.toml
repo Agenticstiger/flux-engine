@@ -507,6 +507,17 @@ allow_indirect_imports = true
 as_packages = true
 
 [[tool.importlinter.contracts]]
+name = "the artefact store imports no module that runs code from the bytes it reads"
+type = "forbidden"
+source_modules = ["flux_engine.store"]
+forbidden_modules = ["pickle", "marshal", "pyarrow", "torch", "yaml"]
+# The store's readers (ADR 0040 section 5) run no code from a blob: no pickle, no marshal,
+# no torch.load, no Arrow IPC, no YAML tags. Only direct imports are checked, because numpy
+# itself reaches pickle for the object arrays that these readers never ask it to load.
+allow_indirect_imports = true
+as_packages = true
+
+[[tool.importlinter.contracts]]
 name = "only the Kafka sink may import confluent_kafka"
 type = "forbidden"
 source_modules = ["flux_engine"]

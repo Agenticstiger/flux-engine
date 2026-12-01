@@ -12,9 +12,33 @@ production.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any, Mapping, Tuple
+
+# The root imports only `typing` and this hook at import time, so a process that imports a small
+# part of the engine, such as a worker pool started early, loads no more than these.
+from flux_engine.seam.store_reader import register_store_reader
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 __all__ = ["__version__"]
+
+
+def _read_blob(root: "Path", descriptor: Mapping[str, Any]) -> bytes:
+    # The store reads files and names temporary ones; the kernel's loader reaches it only through
+    # this registration, and `flux_engine.store` (which imports numpy) loads on the first read.
+    from flux_engine.store import read_blob
+
+    return read_blob(root, descriptor)
+
+
+def _decode_table(data: bytes, shape: Tuple[int, ...]) -> Any:
+    from flux_engine.store import decode_clique_table
+
+    return decode_clique_table(data, shape)
+
+
+register_store_reader(_read_blob, _decode_table)
 
 
 def __getattr__(name: str) -> Any:
