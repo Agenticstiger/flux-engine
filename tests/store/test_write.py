@@ -89,11 +89,11 @@ def test_oci_layout_is_written_once(store: Path) -> None:
     assert (store / "oci-layout").read_bytes() == b"kept"
 
 
-def test_blob_files_have_a_plain_mode_and_one_link(store: Path) -> None:
+def test_blob_files_are_the_owners_alone_and_have_one_link(store: Path) -> None:
     descriptor = write_blob(store, TEXT_MARKDOWN, b"four\n")
     status = blob_path(store, descriptor).stat()
     assert status.st_nlink == 1
-    assert status.st_mode & 0o777 & ~0o644 == 0
+    assert status.st_mode & 0o777 & ~0o600 == 0
 
 
 def test_a_symlink_planted_at_a_temporary_name_is_not_followed(

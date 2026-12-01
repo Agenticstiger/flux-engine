@@ -55,7 +55,8 @@ _RELATIVE = bool(_NOFOLLOW) and os.open in os.supports_dir_fd and os.stat in os.
 _OCI_LAYOUT = b'{"imageLayoutVersion":"1.0.0"}'
 _INDEX_MEDIA_TYPE = "application/vnd.oci.image.index.v1+json"
 _MAX_INDEX_BYTES = 16 * 1024 * 1024
-_FILE_MODE = 0o644
+#: A blob is written readable by its owner only; a person who shares a bundle grants more.
+_FILE_MODE = 0o600
 _DIRECTORY_MODE = 0o755
 
 PathLike = Union[str, "os.PathLike[str]"]

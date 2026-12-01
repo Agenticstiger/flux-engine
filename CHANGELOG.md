@@ -78,7 +78,7 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   digest and a size. The one reader checks the size first and then the digest before any parser sees a byte, and
   refuses a link, a file that is not regular and a store that is not what the descriptor says. `FLX-3800` to
   `FLX-3803` name a descriptor the engine does not accept, a blob that fails a read check, a blob that cannot be
-  written and a body its media type refuses. ADR 0040.
+  written and a body its media type refuses. A blob is written readable by its owner only (`0o600`). ADR 0040.
 - `fluxsim init` keeps a conditional weight table of 1024 cells or more (`levelWeightsGiven`, `binWeightsGiven`) in
   the bundle's store, as an `int64` `.npy` at one decimal scale, and the Simulation holds its axes, the scale and a
   descriptor. The loader restores the same decimal texts the inline form holds, so a run draws the same rows and
