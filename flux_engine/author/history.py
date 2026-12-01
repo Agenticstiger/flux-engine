@@ -47,7 +47,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import Decimal
 from fractions import Fraction
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Sequence, Tuple, Union
 
 from flux_engine.author.basis import Label, assumed
 from flux_engine.author.catalogue import published_levels
@@ -643,18 +643,121 @@ def _level_weights(
 
 
 def _moves(node: Any) -> bool:
-    """Whether the column moves in at least one published change: a count off the diagonal."""
+    """Whether the column moves in at least one published change.
+
+    A count off the diagonal shows a move, and so does a withheld cell off it in a group whose size
+    leaves records over for its withheld cells (or whose size is withheld): a withheld cell is
+    unknown, not zero.
+    """
     groups = node.get("groups") if isinstance(node, Mapping) else None
     levels = node.get("levels") if isinstance(node, Mapping) else None
     if not isinstance(groups, list) or not isinstance(levels, list):
         return False
-    for group in groups:
+    return any(_group_moves(group, levels) for group in groups if isinstance(group, Mapping))
+
+
+def _published_moves(node: Mapping[str, Any]) -> bool:
+    """Whether a published count off the diagonal shows the column moving."""
+    levels = node.get("levels") or ()
+    for group in node.get("groups") or ():
         if not isinstance(group, Mapping):
             continue
         for level, cell in zip(levels, count_cells(group, "levelCounts"), strict=False):
             if str(level) != str(group.get("group")) and (cell.count or 0) > 0:
                 return True
     return False
+
+
+def _group_moves(group: Mapping[str, Any], levels: Sequence[Any]) -> bool:
+    """Whether one published group of a column's transitions shows, or leaves room for, a move."""
+    own = str(group.get("group"))
+    cells = count_cells(group, "levelCounts")
+    off = [cell for level, cell in zip(levels, cells, strict=False) if str(level) != own]
+    if any((cell.count or 0) > 0 for cell in off):
+        return True
+    if not any(cell.count is None for cell in off):
+        return False
+    size = _whole(group.get("k"))
+    return size is None or size > sum(cell.count or 0 for cell in cells)
+
+
+#: Bytes each entry of an even row takes in the bundle at the least (``  b: '0.5'`` and its line end).
+_EVEN_ENTRY_BYTES = 8
+
+
+def _usable(
+    level: str, declared: Sequence[str], ended: Optional[str], dropped: Sequence[str]
+) -> bool:
+    """Whether a chain can hold *level*: the column declares it, and it is not *ended* or *dropped*."""
+    return level in declared and level != ended and level not in dropped
+
+
+def _usable_moves(
+    node: Mapping[str, Any],
+    declared: Sequence[str],
+    ended: Optional[str],
+    dropped: Sequence[str],
+) -> bool:
+    """Whether a published group of a level a chain holds shows, or leaves room for, a move to one."""
+    levels = node.get("levels") or ()
+    for group in node.get("groups") or ():
+        if not isinstance(group, Mapping) or group.get("status") != _FREE:
+            continue
+        if not _usable(str(group.get("group")), declared, ended, dropped):
+            continue
+        kept = [
+            str(level) if _usable(str(level), declared, ended, dropped) else str(group.get("group"))
+            for level in levels
+        ]
+        if _group_moves(group, kept):
+            return True
+    return False
+
+
+def _censored_rows(
+    node: Mapping[str, Any],
+    rows: Dict[str, Dict[str, str]],
+    declared: Sequence[str],
+    ended: Optional[str] = None,
+    dropped: Sequence[str] = (),
+) -> List[str]:
+    """Add an even row to *rows* for each withheld group of *node*; return their levels.
+
+    A group the release withholds says the column moves out of its level, but not where to, so
+    the move goes evenly to every level the column can move to: a level of the table the column
+    declares, not its own, not *ended* (only the ending version holds it) and none of *dropped*.
+    It is read only where a published group of such a level shows a move, and refused with
+    :class:`_Skip` where the even rows could not fit in a bundle file.
+    """
+    from flux_engine.seam.resolve import MAX_FILE_BYTES
+
+    levels = [str(level) for level in node.get("levels") or ()]
+    usable = [level for level in levels if _usable(level, declared, ended, dropped)]
+    withheld = [
+        str(group.get("group"))
+        for group in node.get("groups") or ()
+        if isinstance(group, Mapping) and group.get("status") != _FREE
+    ]
+    withheld = [level for level in withheld if level in usable and level not in rows]
+    if not withheld or len(usable) < 2 or not _usable_moves(node, declared, ended, dropped):
+        return []
+    if len(withheld) * (len(usable) - 1) * _EVEN_ENTRY_BYTES > MAX_FILE_BYTES:
+        raise _Skip(
+            "the release withholds more rows of its moves than a bundle file could hold read "
+            "evenly, so it is carried"
+        )
+    shares = share_texts([Fraction(1)] * (len(usable) - 1))
+    for level in withheld:
+        rows[level] = dict(
+            zip([target for target in usable if target != level], shares, strict=True)
+        )
+    return withheld
+
+
+def _listed(levels: Sequence[str]) -> str:
+    """Levels in quotes, the last joined by ``and``."""
+    quoted = [repr(level) for level in levels]
+    return quoted[0] if len(quoted) == 1 else ", ".join(quoted[:-1]) + " and " + quoted[-1]
 
 
 def _rows(
@@ -690,17 +793,19 @@ def _rows(
 
 def _reachable(start: Sequence[str], rows: Mapping[str, Mapping[str, str]]) -> List[str]:
     """The levels a chain can reach from *start* that have no row to leave by."""
-    seen, pending, missing = set(start), list(start), []
+    return sorted(level for level in _reached(start, rows) if level not in rows)
+
+
+def _reached(start: Sequence[str], rows: Mapping[str, Mapping[str, str]]) -> FrozenSet[str]:
+    """The levels a chain can reach from *start*, by the moves of *rows*."""
+    seen, pending = set(start), list(start)
     while pending:
         level = pending.pop()
-        if level not in rows:
-            missing.append(level)
-            continue
-        for target in rows[level]:
+        for target in rows.get(level, ()):
             if target not in seen:
                 seen.add(target)
                 pending.append(target)
-    return sorted(missing)
+    return frozenset(seen)
 
 
 def _initial(
@@ -731,6 +836,33 @@ class _Tracking:
     columns: List[Dict[str, Any]] = field(default_factory=list)
     used: List[_Note] = field(default_factory=list)
     unused: List[_Note] = field(default_factory=list)
+    #: What is assumed, by subject: a sentence a person reads.
+    notes: List[Tuple[str, str]] = field(default_factory=list)
+    #: The rows of a tracked column read from no count, by their place under the entry.
+    derived: Dict[Tuple[str, ...], str] = field(default_factory=dict)
+
+
+class _Found(NamedTuple):
+    """A candidate column the history can track, before every candidate is known."""
+
+    item: Dict[str, Any]
+    #: The levels whose rows the release withholds, read as even moves.
+    censored: List[str]
+    #: Whether a published count off the diagonal shows the column moving.
+    published: bool
+    #: The reference table's keys to declare as the column's levels once it is tracked.
+    keys: Optional[Tuple[ColumnPlan, Sequence[str], str]] = None
+
+    @property
+    def withheld_only(self) -> bool:
+        """Whether its reading rests on what the release withholds: a withheld row, or no published move."""
+        return bool(self.censored) or not self.published
+
+    def unreasoned(self) -> str:
+        """Why it is carried beside another tracked column when no ``reasons`` share the changes."""
+        if self.published:
+            return _UNREASONED_ROWS.format(levels=_listed(self.censored))
+        return _UNREASONED
 
 
 def _refusal_of(
@@ -779,17 +911,26 @@ def _track_one(
     declared: Tuple[str, ...],
     ended: Optional[str] = None,
     dropped: Sequence[str] = (),
-) -> Dict[str, Any]:
-    """The ``tracked`` item of one column, or :class:`_Skip` with why it is carried.
+) -> _Found:
+    """The ``tracked`` item of one column and the levels of its withheld rows, or :class:`_Skip`.
 
     *ended* is the value the entry's ending version holds in this column, which no tracked change
     or first value takes; without a published first value the column's own weights would take it,
-    so the column is carried.
+    so the column is carried. A row the release withholds is read as an even move
+    (:func:`_censored_rows`), and its level is returned.
     """
     moves = entry.get("transitions")
     if not isinstance(moves, Mapping) or not _moves(moves):
         raise _Skip("no published change moves the column, so it is carried")
     rows = _rows(moves, base + ("transitions",), source, ended, dropped)
+    censored = _censored_rows(moves, rows, declared, ended, dropped)
+    if censored:
+        order = [
+            str(group.get("group"))
+            for group in moves.get("groups") or ()
+            if isinstance(group, Mapping)
+        ]
+        rows = {level: rows[level] for level in order if level in rows}
     initial = _initial(entry.get("initial"), base + ("initial",), source, ended, dropped)
     if ended is not None and initial is None:
         raise _Skip(
@@ -804,11 +945,18 @@ def _track_one(
     missing = _reachable(start, rows)
     if missing:
         raise _Skip(f"no published transition leaves the level {missing[0]!r}, so it is carried")
+    if censored:
+        # A withheld row of a level no chain reaches would be read for nothing.
+        reached = _reached(start, rows)
+        rows = {
+            level: row for level, row in rows.items() if level not in censored or level in reached
+        }
+        censored = [level for level in censored if level in reached]
     item: Dict[str, Any] = {"column": name}
     if initial is not None:
         item["initial"] = initial
     item["transitions"] = rows
-    return item
+    return _Found(item, censored, _published_moves(moves))
 
 
 _KEYS_REASON = (
@@ -863,8 +1011,8 @@ def _track_candidate(
     source: HistorySource,
     held: Tuple[FrozenSet[str], FrozenSet[str], FrozenSet[str]],
     end_marker: Optional[Tuple[str, str]] = None,
-) -> Union[Dict[str, Any], str]:
-    """The ``tracked`` item of candidate column *name*, or the sentence that says why it is carried.
+) -> Union[_Found, str]:
+    """The ``tracked`` item of candidate column *name* and its withheld rows, or why it is carried.
 
     *held* is the columns the history sets or a key holds, the columns another column is drawn
     given, and the columns another candidate is drawn given.
@@ -883,7 +1031,7 @@ def _track_candidate(
     assert plan is not None
     try:
         ended = end_marker[1] if end_marker is not None and end_marker[0] == name else None
-        item = _track_one(
+        found = _track_one(
             name, entry, where, source, keys or _levels_of(plan) or (), ended, plan.dropped_levels
         )
     except _Skip as skipped:
@@ -898,8 +1046,36 @@ def _track_candidate(
     if name in given_by_candidates:
         return "another column is drawn given it, and a carried column keeps its first value"
     if keys:
-        _declare_keys(plan, keys, source.catalogues[name][0])
-    return item
+        return found._replace(keys=(plan, keys, source.catalogues[name][0]))
+    return found
+
+
+_MOVES_NOTE = "the moves between levels of the tracked column, per level"
+_CENSORED_NOTE = (
+    "; the release withholds the moves out of {levels}, which are read as even over the levels "
+    "each can move to"
+)
+_CENSORED_LABEL = (
+    "The release withholds this row of the tracked column's moves, so it is read as an even move "
+    "to the levels it can move to: a withheld count is unknown, not zero."
+)
+_UNREASONED = (
+    "it moves only where the release withholds its counts, and beside another tracked column the "
+    "history needs the share of changes each makes, which the release does not publish, so it is "
+    "carried"
+)
+_UNREASONED_ROWS = (
+    "the release withholds its moves out of {levels}, and beside another tracked column the "
+    "history needs the share of changes each makes, which the release does not publish, so it is "
+    "carried"
+)
+_CENSORED_ASSUMED = (
+    "The release withholds the moves of {column} out of {levels}: each such row is read as an "
+    "even move to the levels it can move to, since a withheld count is unknown, not zero."
+)
+
+
+_Candidate = Tuple[str, Tuple[str, ...], _Found]
 
 
 def _track(
@@ -911,6 +1087,22 @@ def _track(
 ) -> _Tracking:
     """Each candidate column that moves, with its ``initial`` and ``transitions``; the others are carried."""
     result = _Tracking()
+    found = _candidates(history, base, source, fixed, end_marker, result)
+    found = _reasoned(history, base, source, found, result)
+    for name, where, candidate in found:
+        _record(name, where, candidate, result)
+    return result
+
+
+def _candidates(
+    history: Mapping[str, Any],
+    base: Tuple[str, ...],
+    source: HistorySource,
+    fixed: FrozenSet[str],
+    end_marker: Optional[Tuple[str, str]],
+    result: _Tracking,
+) -> List[_Candidate]:
+    """The candidate columns the history can track, by name; the others are listed unused in *result*."""
     columns = history.get("columns")
     candidates = columns if isinstance(columns, Mapping) else {}
     given = frozenset(
@@ -925,28 +1117,65 @@ def _track(
         if other in candidates
         for parent in _given_names(plan)
     )
+    found: List[_Candidate] = []
     for name in sorted(str(key) for key in candidates):
         where = base + ("columns", name)
-        item = _track_candidate(
+        candidate = _track_candidate(
             name, candidates[name], where, source, (fixed, given, given_by_candidates), end_marker
         )
-        if isinstance(item, str):
-            result.unused += [(where + (key,), item) for key in ("initial", "transitions")]
-            continue
-        result.columns.append(item)
-        result.used.append(
-            (where + ("transitions",), "the moves between levels of the tracked column, per level")
-        )
-        if "initial" in item:
-            result.used.append((where + ("initial",), "the level a first version takes"))
+        if isinstance(candidate, str):
+            result.unused += [(where + (key,), candidate) for key in ("initial", "transitions")]
         else:
-            result.unused.append(
-                (
-                    where + ("initial",),
-                    "withheld or empty, so the column's own levels give its first value",
-                )
+            found.append((name, where, candidate))
+    return found
+
+
+def _reasoned(
+    history: Mapping[str, Any],
+    base: Tuple[str, ...],
+    source: HistorySource,
+    found: List[_Candidate],
+    result: _Tracking,
+) -> List[_Candidate]:
+    """*found* less the columns whose reading rests on withheld counts, where several need ``reasons`` the release lacks.
+
+    Several tracked columns need ``reasons``; a column that only withheld counts show moving, or
+    that has a withheld row, is carried rather than lose the whole history to it.
+    """
+    names = [name for name, _, _ in found]
+    if len(names) < 2 or _reasons(history.get("reasons"), base + ("reasons",), names, source):
+        return found
+    for _name, where, candidate in found:
+        if candidate.withheld_only:
+            why = candidate.unreasoned()
+            result.unused += [(where + (key,), why) for key in ("initial", "transitions")]
+    return [entry for entry in found if not entry[2].withheld_only]
+
+
+def _record(name: str, where: Tuple[str, ...], candidate: _Found, result: _Tracking) -> None:
+    """Track *candidate*: its item, what the ledger says of it, and its rows read from no count."""
+    item, censored = candidate.item, candidate.censored
+    if candidate.keys is not None:
+        _declare_keys(*candidate.keys)
+    index = str(len(result.columns))
+    result.columns.append(item)
+    note = _MOVES_NOTE
+    if censored:
+        note += _CENSORED_NOTE.format(levels=_listed(censored))
+        text = _CENSORED_ASSUMED.format(column=name, levels=_listed(censored))
+        result.notes.append(("history tracked column", text))
+        for level in censored:
+            result.derived[("tracked", index, "transitions", level)] = _CENSORED_LABEL
+    result.used.append((where + ("transitions",), note))
+    if "initial" in item:
+        result.used.append((where + ("initial",), "the level a first version takes"))
+    else:
+        result.unused.append(
+            (
+                where + ("initial",),
+                "withheld or empty, so the column's own levels give its first value",
             )
-    return result
+        )
 
 
 def _given_names(plan: ColumnPlan) -> List[str]:
@@ -2179,6 +2408,8 @@ def _tracked_and_end(
     tracking = _track(history, base, source, written.exempt - source.set_by_rules, marker)
     written.used += tracking.used
     written.unused += tracking.unused
+    written.notes += tracking.notes
+    written.derived.update(tracking.derived)
     names = [str(item["column"]) for item in tracking.columns]
     if tracking.columns:
         entry["tracked"] = tracking.columns

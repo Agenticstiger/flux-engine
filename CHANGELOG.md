@@ -68,6 +68,18 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   draw no record of a level the exact statistics withhold, now passes `run --verify`.
 - `init` said "a rule of the contract sets" a column that a noisy clique draws, in the ledger note of a grouped
   statistic it leaves unused because of it. The note now says that a clique draws the column.
+- `init` carried a tracked column whose release withholds one row of its moves, or whose every move is a withheld
+  cell, so every later version kept the column's first value. A withheld cell of a published row still shares what
+  the row's size leaves, and now shows that the column moves when that is more than nothing or the size is withheld
+  too. A withheld row is read as an even move to every level the column declares and can move to (not its own
+  level, not the end marker's value, not a level the contract drops), as a row with no data reads under a uniform
+  prior, when a published row of such a level shows a move and a chain can reach the row's level; where those rows
+  could not fit in a bundle file, the column is carried. The ledger note of the column's `transitions` and the notes
+  `init` prints name each row read that way, and the register marks each one assumed. Where several columns would
+  be tracked and the release publishes no `reasons` to share the changes between them, a column whose reading rests
+  on withheld counts (a withheld row, or moves no published count shows) is carried, so the history is still
+  written. A `transitions` withheld whole is still carried. A profile that withholds no cell of a tracked column
+  writes the bundle it wrote before (ADR 0017, amendment of 2026-12-01).
 
 ### Security
 
