@@ -1,0 +1,270 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""A run's privacy ledger is built from the releases it rests on (ADR 0041 sections 1, 6, 7 and 9).
+
+The pinned profile's entry is built by the engine from the profile itself: each noisy part becomes
+the event of its mechanism, scale and sensitivity, never the loss the profile states. A generator's
+account joins the same ledger unless both name different records. A total is held to a ceiling.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+from decimal import Decimal
+from fractions import Fraction
+from pathlib import Path
+from typing import Any, Dict
+
+import pytest
+
+from flux_engine.core.errors import FluxError
+from flux_engine.evidence.grades import grade_profile
+from flux_engine.governance import ledger as L
+from flux_engine.governance.ledger_wiring import (
+    BUILT_IN_EPSILON,
+    Ceiling,
+    GeneratorAccount,
+    built_in_ceiling,
+    check_ceiling,
+    part_event,
+    profile_account,
+    read_maximum_loss,
+    run_ledgers,
+)
+from flux_stats.noise import Noise, PrivacyLoss
+
+from ._ledger_support import code_of, entry, rel, zc
+
+pytestmark = pytest.mark.unit
+
+FIXTURE = (
+    Path(__file__).resolve().parents[1] / "fixtures" / "private-telco" / "telco.profile.json"
+)
+PINNED = rel("the pinned profile")
+UNIT = L.Unit("subscriber", ())
+
+
+def _telco() -> Dict[str, Any]:
+    document: Dict[str, Any] = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    return document
+
+
+def _noise(mechanism: str, scale: str, *, l1: int, l2_squared: int) -> Noise:
+    return Noise(
+        mechanism=mechanism,
+        scale=Fraction(scale),
+        loss=PrivacyLoss(rho=Fraction(1)),
+        l1=Fraction(l1),
+        l2_squared=Fraction(l2_squared),
+    )
+
+
+# ------------------------------------------------------------------------------------------------
+# One part, one event
+# ------------------------------------------------------------------------------------------------
+
+
+def test_a_gaussian_part_is_entered_with_its_sensitivity_folded_into_the_multiplier() -> None:
+    event = part_event(_noise("gaussian", "4.48", l1=2, l2_squared=4))
+    assert event == L.GaussianDpEvent(Decimal("2.24"))
+
+
+def test_a_gaussian_part_whose_sensitivity_is_not_a_square_rounds_toward_the_larger_loss() -> None:
+    noise = _noise("gaussian", "3", l1=2, l2_squared=2)
+    event = part_event(noise)
+    assert isinstance(event, L.GaussianDpEvent)
+    exact_rho = Fraction(2, 2 * 9)
+    # alpha / (2 z^2) at alpha = 1 is the part's rho: never below the exact one.
+    assert Fraction(1) / (2 * Fraction(event.noise_multiplier) ** 2) >= exact_rho
+    assert Fraction(1) / (2 * Fraction(event.noise_multiplier) ** 2) - exact_rho < Fraction(
+        1, 10**25
+    )
+
+
+def test_a_laplace_part_is_its_scale_over_its_l1_sensitivity_rounded_down() -> None:
+    event = part_event(_noise("laplace", "1", l1=3, l2_squared=9))
+    assert isinstance(event, L.LaplaceDpEvent)
+    assert Fraction(event.noise_multiplier) <= Fraction(1, 3)
+    assert Fraction(1, 3) - Fraction(event.noise_multiplier) < Fraction(1, 10**25)
+
+
+def test_a_discrete_gaussian_part_keeps_its_scale_and_states_its_sensitivity() -> None:
+    event = part_event(_noise("discreteGaussian", "5", l1=3, l2_squared=9))
+    assert event == L.DiscreteGaussianDpEvent(Decimal("5"), Decimal("3"))
+
+
+# ------------------------------------------------------------------------------------------------
+# The pinned profile's entry
+# ------------------------------------------------------------------------------------------------
+
+
+def test_the_profile_entry_is_built_from_its_parts_and_not_from_the_loss_it_states() -> None:
+    account = profile_account(_telco(), release=PINNED)
+    assert account is not None
+    assert account.records is None
+    item = account.entry
+    assert item.release == PINNED
+    assert item.unit == UNIT
+    assert item.covers == "full" and item.leaves_out == ()
+    assert item.event == L.ComposedDpEvent(
+        (L.GaussianDpEvent(Decimal("2.24")), L.GaussianDpEvent(Decimal("2.24")))
+    )
+    total = L.compose([item], "1e-9", UNIT)
+    # The parts spend rho 2 / (2 * 2.24^2), below the 0.3 the profile states.
+    stated_only = L.compose([L.Entry(PINNED, L.ZCDpEvent(Decimal("0.3")), "full", UNIT)], "1e-9", UNIT)
+    assert total.epsilon < stated_only.epsilon
+
+
+def test_a_profile_with_no_privacy_block_has_no_entry() -> None:
+    document = _telco()
+    del document["privacy"]
+    assert profile_account(document, release=PINNED) is None
+
+
+def test_an_older_profile_that_is_not_p3_is_read_as_partial_with_its_grade_reasons() -> None:
+    document = _telco()
+    document["tables"]["subscriber"]["rowCount"] = 9195
+    reasons = grade_profile(document, pinned=True).reasons
+    assert reasons, "the exact row count keeps the profile from P3"
+    account = profile_account(document, release=PINNED)
+    assert account is not None
+    assert account.entry.covers == "partial"
+    assert account.entry.leaves_out == tuple(sorted(set(reasons)))
+    total = L.compose([account.entry], "1e-9", UNIT)
+    assert not total.complete and total.applied == ()
+
+
+# ------------------------------------------------------------------------------------------------
+# The ceiling (section 7)
+# ------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("units", "delta"),
+    [(None, "1e-9"), (100, "0.000001"), (1000, "0.000001"), (10_000, "1e-8")],
+)
+def test_the_built_in_ceiling(units: Any, delta: str) -> None:
+    ceiling = built_in_ceiling(units)
+    assert ceiling.epsilon == BUILT_IN_EPSILON == Decimal(10)
+    assert ceiling.delta == Decimal(delta)
+
+
+@pytest.mark.parametrize(
+    ("block", "units"),
+    [
+        ({"epsilon": "10.5", "delta": "1e-10"}, None),
+        ({"epsilon": "1", "delta": "0.5"}, None),
+        ({"epsilon": "1", "delta": "1e-8"}, None),
+        ({"epsilon": "1", "delta": "1e-7"}, 10_000),
+        ({"epsilon": "1"}, None),
+        ({"epsilon": 1, "delta": "1e-10"}, None),
+        ({"epsilon": "1", "delta": "1e-10", "rho": "1"}, None),
+    ],
+)
+def test_a_maximum_loss_that_loosens_or_is_malformed_is_refused(block: Any, units: Any) -> None:
+    with pytest.raises(FluxError) as caught:
+        read_maximum_loss(block, units=units, where="privacy.maximumLoss")
+    assert code_of(caught.value) == "FLX-3105"
+
+
+def test_a_maximum_loss_that_tightens_is_taken_at_the_smaller_delta() -> None:
+    ceiling = read_maximum_loss(
+        {"epsilon": "3", "delta": "1e-12"}, units=None, where="privacy.maximumLoss"
+    )
+    assert ceiling == Ceiling(Decimal("3"), Decimal("1e-12"), "the bundle's maximumLoss")
+    assert read_maximum_loss(None, units=None, where="privacy.maximumLoss") == built_in_ceiling(
+        None
+    )
+
+
+def test_a_total_above_the_ceiling_is_refused_by_the_floor_gate() -> None:
+    ceiling = built_in_ceiling(None)
+    within = L.compose([entry(zc("0.25"))], ceiling.delta, L.Unit("customers", ("orders",)))
+    check_ceiling(within, ceiling, column="members.email", floor="P3")
+    above = L.compose([entry(zc("2"))], ceiling.delta, L.Unit("customers", ("orders",)))
+    with pytest.raises(FluxError) as caught:
+        check_ceiling(above, ceiling, column="members.email", floor="P3")
+    assert code_of(caught.value) == "FLX-4005"
+    message = str(caught.value)
+    for needed in ("members.email", "P3", "epsilon 10", "1e-9", "14.15"):
+        assert needed in message, needed
+
+
+def test_a_total_with_a_partial_entry_never_meets_the_ceiling() -> None:
+    unit = L.Unit("customers", ("orders",))
+    total = L.compose(
+        [entry(zc("0.01")), entry(zc("0.01"), "other", covers="partial", leaves_out=("counts",))],
+        "1e-9",
+        unit,
+    )
+    with pytest.raises(FluxError) as caught:
+        check_ceiling(total, built_in_ceiling(None), column="members.email", floor="P3")
+    assert code_of(caught.value) == "FLX-4005"
+    assert "no total bounds every release" in str(caught.value)
+
+
+# ------------------------------------------------------------------------------------------------
+# One ledger per set of records (section 9)
+# ------------------------------------------------------------------------------------------------
+
+
+def _profile() -> Any:
+    account = profile_account(_telco(), release=PINNED)
+    assert account is not None
+    return account
+
+
+def test_a_generator_with_no_records_is_composed_with_the_pinned_profile() -> None:
+    model = GeneratorAccount(
+        L.Entry(rel("a model"), L.ZCDpEvent(Decimal("0.5")), "full", UNIT),
+        records=None,
+        charged=(),
+    )
+    (ledger,) = run_ledgers(_profile(), [model], delta="1e-9")
+    assert {item.release for item in ledger.total.applied} == {PINNED, rel("a model")}
+    alone = L.compose([_profile().entry], "1e-9", UNIT)
+    assert ledger.total.epsilon > alone.epsilon
+
+
+def test_a_generator_of_other_records_keeps_a_ledger_of_its_own() -> None:
+    profile = copy.copy(_profile())
+    object.__setattr__(profile, "records", "garden-members")
+    model = GeneratorAccount(
+        L.Entry(rel("a model"), L.ZCDpEvent(Decimal("0.5")), "full", UNIT),
+        records="garden-visits",
+        charged=(),
+    )
+    ledgers = run_ledgers(profile, [model], delta="1e-9")
+    assert [ledger.records for ledger in ledgers] == ["garden-members", "garden-visits"]
+    assert [len(ledger.total.applied) for ledger in ledgers] == [1, 1]
+
+
+def test_a_generator_ledger_of_the_pinned_records_that_omits_the_pinned_release_is_refused() -> None:
+    profile = copy.copy(_profile())
+    object.__setattr__(profile, "records", "garden-members")
+    model = GeneratorAccount(
+        L.Entry(rel("a model"), L.ZCDpEvent(Decimal("0.5")), "full", UNIT),
+        records="garden-members",
+        charged=(rel("an older profile"),),
+    )
+    with pytest.raises(FluxError) as caught:
+        run_ledgers(profile, [model], delta="1e-9")
+    assert code_of(caught.value) == "FLX-4006"
+
+
+def test_a_partial_profile_cannot_seed_a_generator_ledger() -> None:
+    document = _telco()
+    document["tables"]["subscriber"]["rowCount"] = 9195
+    profile = profile_account(document, release=PINNED)
+    model = GeneratorAccount(
+        L.Entry(rel("a model"), L.ZCDpEvent(Decimal("0.5")), "full", UNIT),
+        records=None,
+        charged=(PINNED,),
+    )
+    with pytest.raises(FluxError) as caught:
+        run_ledgers(profile, [model], delta="1e-9")
+    assert code_of(caught.value) == "FLX-4006"
+    assert "partial" in str(caught.value)
