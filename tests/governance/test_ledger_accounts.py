@@ -11,14 +11,14 @@ from typing import Any, List
 
 import pytest
 
-from flux_engine.core.errors import FluxError
 from flux_engine.governance import ledger as L
 from tests.governance._ledger_support import (
     FINER_UNIT,
     LEDGER_UNIT,
-    code_of,
     entry,
     gaussian,
+    parse_refused,
+    refused,
     rel,
     repeated,
     zc,
@@ -29,13 +29,6 @@ D = Decimal
 
 def _stated(epsilon: str, delta: str = "1e-5") -> L.Stated:
     return L.Stated(D(epsilon), D(delta))
-
-
-def _refused(call: Any, code: str) -> FluxError:
-    with pytest.raises(FluxError) as caught:
-        call()
-    assert code_of(caught.value) == code
-    return caught.value
 
 
 def _laplace(scale: str) -> dict:
@@ -63,16 +56,16 @@ def test_a_laplace_entry_stating_the_pure_dp_epsilon_is_accepted() -> None:
 
 def test_a_laplace_entry_stating_less_than_the_pure_dp_epsilon_is_refused() -> None:
     low = entry(_laplace("4"), stated=_stated("0.2"))
-    error = _refused(lambda: L.check_stated(low), "FLX-4008")
+    error = refused(lambda: L.check_stated(low), "FLX-4008")
     assert "pure-DP" in str(error)
     both = {"class_name": "ComposedDpEvent", "events": [_laplace("2"), _laplace("4")]}
-    _refused(lambda: L.check_stated(entry(both, stated=_stated("0.5"))), "FLX-4008")
+    refused(lambda: L.check_stated(entry(both, stated=_stated("0.5"))), "FLX-4008")
 
 
 def test_the_pure_dp_bound_needs_every_part_to_be_laplace() -> None:
     mixed = {"class_name": "ComposedDpEvent", "events": [_laplace("4"), zc("0.001")]}
     own = L.compose([entry(mixed)], "1e-5", LEDGER_UNIT).epsilon
-    _refused(lambda: L.check_stated(entry(mixed, stated=_stated("0.25"))), "FLX-4008")
+    refused(lambda: L.check_stated(entry(mixed, stated=_stated("0.25"))), "FLX-4008")
     assert own > D("0.25")
 
 
@@ -82,7 +75,7 @@ def test_the_closed_form_holds_for_a_composition_of_zcdp_shaped_parts() -> None:
     L.check_stated(entry(both, stated=_stated("0.0022")))
     L.check_stated(entry(zc("1e-7"), stated=_stated("0.0022")))
     L.compose([entry(both, stated=_stated("0.0022"))], "1e-5", LEDGER_UNIT)
-    _refused(lambda: L.check_stated(entry(both, stated=_stated("0.0021"))), "FLX-4008")
+    refused(lambda: L.check_stated(entry(both, stated=_stated("0.0021"))), "FLX-4008")
 
 
 def test_the_closed_form_holds_for_gaussian_and_discrete_gaussian_parts_and_their_repeats() -> None:
@@ -103,7 +96,7 @@ def test_the_closed_form_holds_for_gaussian_and_discrete_gaussian_parts_and_thei
         ],
     }
     L.check_stated(entry(mixed, stated=stated))
-    _refused(lambda: L.check_stated(entry(mixed, stated=_stated("0.002"))), "FLX-4008")
+    refused(lambda: L.check_stated(entry(mixed, stated=_stated("0.002"))), "FLX-4008")
 
 
 def test_the_closed_form_does_not_apply_to_a_sampled_part() -> None:
@@ -118,7 +111,7 @@ def test_the_closed_form_does_not_apply_to_a_sampled_part() -> None:
             zc("1e-7"),
         ],
     }
-    _refused(lambda: L.check_stated(entry(sampled, stated=_stated("0.0022"))), "FLX-4008")
+    refused(lambda: L.check_stated(entry(sampled, stated=_stated("0.0022"))), "FLX-4008")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -129,9 +122,9 @@ def test_the_closed_form_does_not_apply_to_a_sampled_part() -> None:
 @pytest.mark.parametrize("delta", ["0", "1", "1.5", "-1e-5", "NaN", "Infinity"])
 def test_a_stated_delta_outside_zero_one_is_refused_as_a_stated_figure(delta: str) -> None:
     bad = entry(zc("1"), stated=L.Stated(D("9"), D(delta)))
-    error = _refused(lambda: L.check_stated(bad), "FLX-4008")
+    error = refused(lambda: L.check_stated(bad), "FLX-4008")
     assert "the stated delta is not strictly between 0 and 1" in str(error)
-    _refused(lambda: L.compose([bad], "1e-5", LEDGER_UNIT), "FLX-4008")
+    refused(lambda: L.compose([bad], "1e-5", LEDGER_UNIT), "FLX-4008")
 
 
 @pytest.mark.parametrize("epsilon", ["NaN", "Infinity", "-Infinity", "-1", "-1e-30"])
@@ -139,25 +132,25 @@ def test_a_stated_epsilon_that_is_not_a_finite_number_at_or_above_zero_is_refuse
     epsilon: str,
 ) -> None:
     bad = entry(zc("1"), stated=L.Stated(D(epsilon), D("1e-5")))
-    error = _refused(lambda: L.check_stated(bad), "FLX-4008")
+    error = refused(lambda: L.check_stated(bad), "FLX-4008")
     assert "the stated epsilon is not a finite number" in str(error)
-    _refused(lambda: L.compose([bad], "1e-5", LEDGER_UNIT), "FLX-4008")
+    refused(lambda: L.compose([bad], "1e-5", LEDGER_UNIT), "FLX-4008")
 
 
 def test_a_stated_figure_that_is_not_a_decimal_is_refused_not_raised_raw() -> None:
     for stated in (L.Stated(9, D("1e-5")), L.Stated(D(9), "1e-5"), L.Stated(None, None)):  # type: ignore[arg-type]
-        _refused(lambda stated=stated: L.check_stated(entry(zc("1"), stated=stated)), "FLX-4008")
+        refused(lambda stated=stated: L.check_stated(entry(zc("1"), stated=stated)), "FLX-4008")
 
 
 def test_a_refusal_names_the_bounds_that_were_missed_and_the_entry() -> None:
     low = entry(zc("1"), "named", stated=_stated("7.0"))
-    error = _refused(lambda: L.check_stated(low), "FLX-4008")
+    error = refused(lambda: L.check_stated(low), "FLX-4008")
     text = str(error)
     assert rel("named")[:24] in text
     assert "the ledger's conversion" in text
     assert "closed form" in text
     assert "pure-DP" not in text
-    laplace = _refused(
+    laplace = refused(
         lambda: L.check_stated(entry(_laplace("2"), stated=_stated("0.01"))), "FLX-4008"
     )
     assert "the ledger's conversion" in str(laplace)
@@ -192,13 +185,13 @@ def test_a_stated_total_is_a_decimal_or_a_decimal_string() -> None:
 )
 def test_a_stated_total_of_any_other_kind_is_refused_as_a_stated_figure(bad: Any) -> None:
     entries = [entry(zc("0.5"), "a")]
-    error = _refused(lambda: L.check_stated_total(entries, LEDGER_UNIT, bad, "1e-5"), "FLX-4008")
+    error = refused(lambda: L.check_stated_total(entries, LEDGER_UNIT, bad, "1e-5"), "FLX-4008")
     assert "stated total" in str(error)
 
 
 def test_a_stated_total_below_the_composition_names_the_total() -> None:
     entries = [entry(zc("0.5"), "a")]
-    error = _refused(lambda: L.check_stated_total(entries, LEDGER_UNIT, "0.01", "1e-5"), "FLX-4008")
+    error = refused(lambda: L.check_stated_total(entries, LEDGER_UNIT, "0.01", "1e-5"), "FLX-4008")
     assert "stated total" in str(error)
     assert "conversion" in str(error)
 
@@ -214,20 +207,20 @@ def _partial(event: Any, release: str = "partial", **kwargs: Any) -> L.Entry:
 
 def test_a_partial_entry_is_held_to_the_unit_rule() -> None:
     other = L.Unit("accounts", ())
-    _refused(
+    refused(
         lambda: L.compose([_partial(zc("1"), unit=other, group_size=2)], "1e-5", LEDGER_UNIT),
         "FLX-4007",
     )
-    _refused(
+    refused(
         lambda: L.compose(
             [_partial(gaussian("3"), unit=FINER_UNIT, group_size=2)], "1e-5", LEDGER_UNIT
         ),
         "FLX-4007",
     )
-    _refused(
+    refused(
         lambda: L.compose([_partial(zc("1"), unit=FINER_UNIT)], "1e-5", LEDGER_UNIT), "FLX-4007"
     )
-    _refused(lambda: L.compose([_partial(zc("1"), group_size=2)], "1e-5", LEDGER_UNIT), "FLX-4007")
+    refused(lambda: L.compose([_partial(zc("1"), group_size=2)], "1e-5", LEDGER_UNIT), "FLX-4007")
     ok = L.compose([_partial(zc("1"), unit=FINER_UNIT, group_size=2)], "1e-5", LEDGER_UNIT)
     assert ok.epsilon == 0
     assert len(ok.partial) == 1
@@ -235,7 +228,7 @@ def test_a_partial_entry_is_held_to_the_unit_rule() -> None:
 
 def test_a_partial_entry_has_its_stated_epsilon_checked() -> None:
     low = _partial(zc("1"), stated=_stated("1.0"))
-    _refused(lambda: L.compose([low], "1e-5", LEDGER_UNIT), "FLX-4008")
+    refused(lambda: L.compose([low], "1e-5", LEDGER_UNIT), "FLX-4008")
     fine = _partial(zc("1"), stated=_stated("9.0"))
     total = L.compose([fine], "1e-5", LEDGER_UNIT)
     assert total.epsilon == 0
@@ -276,8 +269,8 @@ def test_the_same_account_listed_twice_counts_once_whatever_it_states() -> None:
 def test_every_stated_epsilon_of_a_duplicated_release_is_still_checked() -> None:
     good = entry(zc("1"), "same", stated=_stated("9"))
     low = entry(zc("1"), "same", stated=_stated("1"))
-    _refused(lambda: L.compose([good, low], "1e-5", LEDGER_UNIT), "FLX-4008")
-    _refused(lambda: L.compose([low, good], "1e-5", LEDGER_UNIT), "FLX-4008")
+    refused(lambda: L.compose([good, low], "1e-5", LEDGER_UNIT), "FLX-4008")
+    refused(lambda: L.compose([low, good], "1e-5", LEDGER_UNIT), "FLX-4008")
 
 
 def test_what_a_partial_entry_leaves_out_is_the_sorted_union_of_its_duplicates() -> None:
@@ -301,14 +294,14 @@ def test_what_a_partial_entry_leaves_out_is_the_sorted_union_of_its_duplicates()
 )
 def test_one_digest_with_a_different_event_unit_cover_or_group_size_is_refused(other: Any) -> None:
     base = entry(zc("1"), "same")
-    error = _refused(lambda: L.compose([base, other()], "1e-5", LEDGER_UNIT), "FLX-4006")
+    error = refused(lambda: L.compose([base, other()], "1e-5", LEDGER_UNIT), "FLX-4006")
     assert "different accounts" in str(error)
 
 
 def test_one_digest_at_a_finer_unit_with_two_group_sizes_is_refused() -> None:
     one = entry(zc("1"), "same", unit=FINER_UNIT, group_size=2)
     two = entry(zc("1"), "same", unit=FINER_UNIT, group_size=3)
-    _refused(lambda: L.compose([one, two], "1e-5", LEDGER_UNIT), "FLX-4006")
+    refused(lambda: L.compose([one, two], "1e-5", LEDGER_UNIT), "FLX-4006")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -316,15 +309,12 @@ def test_one_digest_at_a_finer_unit_with_two_group_sizes_is_refused() -> None:
 # ---------------------------------------------------------------------------------------------
 
 
-def _parse_refused(document: Any) -> str:
-    with pytest.raises(FluxError) as caught:
-        L.parse_event(document)
-    assert code_of(caught.value) == "FLX-4006"
-    return str(caught.value)
+def _parse_message(document: Any) -> str:
+    return str(parse_refused(document))
 
 
 def test_an_unknown_key_is_printed_only_when_it_is_a_plain_name() -> None:
-    plain = _parse_refused({"class_name": "ZCDpEvent", "rho": "1", "tau": "1"})
+    plain = _parse_message({"class_name": "ZCDpEvent", "rho": "1", "tau": "1"})
     assert "tau" in plain
     for key in (
         "api_key=hunter2 and more",
@@ -336,35 +326,35 @@ def test_an_unknown_key_is_printed_only_when_it_is_a_plain_name() -> None:
         "",
         "x-y",
     ):
-        message = _parse_refused({"class_name": "ZCDpEvent", "rho": "1", key: "1"})
+        message = _parse_message({"class_name": "ZCDpEvent", "rho": "1", key: "1"})
         assert "an unrecognised field" in message
         assert key not in message or key == ""
     named_32 = "a" * 32
-    assert named_32 in _parse_refused({"class_name": "ZCDpEvent", "rho": "1", named_32: "1"})
-    assert "an unrecognised field" in _parse_refused(
+    assert named_32 in _parse_message({"class_name": "ZCDpEvent", "rho": "1", named_32: "1"})
+    assert "an unrecognised field" in _parse_message(
         {"class_name": "ZCDpEvent", "rho": "1", 7: "1"}
     )
 
 
 def test_a_plain_unknown_key_is_named_beside_odd_ones() -> None:
-    message = _parse_refused({"class_name": "ZCDpEvent", "rho": "1", "tau": "1", "x y": "1"})
+    message = _parse_message({"class_name": "ZCDpEvent", "rho": "1", "tau": "1", "x y": "1"})
     assert "tau" in message
     assert "x y" not in message
 
 
 def test_an_entry_message_prints_only_a_matched_digest() -> None:
     low = entry(zc("1"), "digest", stated=_stated("1"))
-    error = _refused(lambda: L.check_stated(low), "FLX-4008")
+    error = refused(lambda: L.check_stated(low), "FLX-4008")
     assert rel("digest")[:24] in str(error)
     assert rel("digest") not in str(error)
 
 
 def test_class_names_and_values_of_a_document_do_not_reach_the_message() -> None:
     secret = "token-0123456789"
-    message = _parse_refused({"class_name": secret, "rho": "1"})
+    message = _parse_message({"class_name": secret, "rho": "1"})
     assert secret not in message
-    message = _parse_refused({"class_name": "ZCDpEvent", "rho": secret})
+    message = _parse_message({"class_name": "ZCDpEvent", "rho": secret})
     assert secret not in message
     members: List[Any] = [zc("1"), {"class_name": "ZCDpEvent", "rho": secret}]
-    message = _parse_refused({"class_name": "ComposedDpEvent", "events": members})
+    message = _parse_message({"class_name": "ComposedDpEvent", "events": members})
     assert secret not in message

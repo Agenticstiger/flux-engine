@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared readers for the privacy ledger's tests: the vectors, the oracle and entry builders."""
+"""Shared readers for the privacy ledger's tests: the vectors, the oracle, entry builders and refusals."""
 
 from __future__ import annotations
 
@@ -10,7 +10,9 @@ import hashlib
 import json
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
+
+import pytest
 
 from flux_engine.core.errors import FluxError
 from flux_engine.governance import ledger as L
@@ -75,3 +77,21 @@ def code_of(exc: FluxError) -> str:
 
 def decimal(text: str) -> Decimal:
     return Decimal(text)
+
+
+def refused(call: Callable[[], Any], code: str = "FLX-4006") -> FluxError:
+    """The call raises a ``FluxError`` with *code*, which is returned for its message."""
+    with pytest.raises(FluxError) as caught:
+        call()
+    assert code_of(caught.value) == code
+    return caught.value
+
+
+def parse_refused(document: Any, code: str = "FLX-4006") -> FluxError:
+    """Reading *document* as an event is refused with *code*."""
+    return refused(lambda: L.parse_event(document), code)
+
+
+def compose_refused(entries: List[L.Entry], code: str, delta: str = "1e-5") -> FluxError:
+    """Composing *entries* at *delta* under the ledger's unit is refused with *code*."""
+    return refused(lambda: L.compose(entries, delta, LEDGER_UNIT), code)

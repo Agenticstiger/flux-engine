@@ -18,6 +18,7 @@ from tests.governance._ledger_support import (
     LEDGER_UNIT,
     code_of,
     entry,
+    refused,
     rel,
     zc,
 )
@@ -36,11 +37,9 @@ def _laplace(scale: Decimal) -> L.LaplaceDpEvent:
 def _refused_fast(call: Callable[[], Any], code: str = "FLX-4006") -> FluxError:
     """The call is refused with *code*, and returns in under a second (no curve was computed)."""
     started = time.perf_counter()
-    with pytest.raises(FluxError) as caught:
-        call()
+    error = refused(call, code)
     assert time.perf_counter() - started < 1.0
-    assert code_of(caught.value) == code
-    return caught.value
+    return error
 
 
 def _entries(events: List[L.Event], covers: str = "full") -> List[L.Entry]:

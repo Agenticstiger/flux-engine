@@ -24,9 +24,11 @@ from tests.governance._ledger_support import (
     ORACLE_BY_NAME,
     VECTORS,
     code_of,
+    compose_refused,
     entries_of,
     entry,
     gaussian,
+    parse_refused,
     rel,
     repeated,
     zc,
@@ -277,57 +279,50 @@ def test_a_ledger_of_many_leaves_returns() -> None:
 # ---------------------------------------------------------------------------------------------
 
 
-def _refused(document: Any, code: str = "FLX-4006") -> FluxError:
-    with pytest.raises(FluxError) as caught:
-        L.parse_event(document)
-    assert code_of(caught.value) == code
-    return caught.value
-
-
 def test_an_unknown_class_or_shape_is_refused() -> None:
-    _refused({"class_name": "ExponentialMechanismDpEvent", "epsilon": "1"})
-    _refused({"class_name": 3})
-    _refused({"rho": "1"})
-    _refused([])
-    _refused("ZCDpEvent")
+    parse_refused({"class_name": "ExponentialMechanismDpEvent", "epsilon": "1"})
+    parse_refused({"class_name": 3})
+    parse_refused({"rho": "1"})
+    parse_refused([])
+    parse_refused("ZCDpEvent")
 
 
 def test_an_unknown_or_missing_field_is_refused() -> None:
-    _refused({"class_name": "ZCDpEvent", "rho": "1", "tau": "1"})
-    _refused({"class_name": "ZCDpEvent"})
-    _refused({"class_name": "GaussianDpEvent", "sigma": "1"})
-    _refused({"class_name": "LaplaceDpEvent", "parameter": "1"})
-    _refused({"class_name": "DiscreteGaussianDpEvent", "sigma": "1", "dimension": "2"})
-    _refused({"class_name": "EpsilonDeltaDpEvent", "epsilon": "1"})
+    parse_refused({"class_name": "ZCDpEvent", "rho": "1", "tau": "1"})
+    parse_refused({"class_name": "ZCDpEvent"})
+    parse_refused({"class_name": "GaussianDpEvent", "sigma": "1"})
+    parse_refused({"class_name": "LaplaceDpEvent", "parameter": "1"})
+    parse_refused({"class_name": "DiscreteGaussianDpEvent", "sigma": "1", "dimension": "2"})
+    parse_refused({"class_name": "EpsilonDeltaDpEvent", "epsilon": "1"})
 
 
 def test_xi_must_be_zero() -> None:
     assert L.parse_event({"class_name": "ZCDpEvent", "rho": "1", "xi": "0"}) == L.ZCDpEvent(
         Decimal(1)
     )
-    _refused({"class_name": "ZCDpEvent", "rho": "1", "xi": "0.001"})
+    parse_refused({"class_name": "ZCDpEvent", "rho": "1", "xi": "0.001"})
 
 
 @pytest.mark.parametrize(
     "bad", [1, 1.5, True, None, "-1", "NaN", "Infinity", "1_0", " 1", "1e", ""]
 )
 def test_a_number_that_is_not_a_decimal_string_is_refused(bad: Any) -> None:
-    _refused({"class_name": "ZCDpEvent", "rho": bad})
+    parse_refused({"class_name": "ZCDpEvent", "rho": bad})
 
 
 def test_a_parameter_at_zero_where_it_must_be_positive_is_refused() -> None:
-    _refused({"class_name": "GaussianDpEvent", "noise_multiplier": "0"})
-    _refused({"class_name": "LaplaceDpEvent", "noise_multiplier": "0.0"})
-    _refused({"class_name": "DiscreteGaussianDpEvent", "sigma": "0"})
-    _refused({"class_name": "DiscreteGaussianDpEvent", "sigma": "1", "sensitivity": "0"})
+    parse_refused({"class_name": "GaussianDpEvent", "noise_multiplier": "0"})
+    parse_refused({"class_name": "LaplaceDpEvent", "noise_multiplier": "0.0"})
+    parse_refused({"class_name": "DiscreteGaussianDpEvent", "sigma": "0"})
+    parse_refused({"class_name": "DiscreteGaussianDpEvent", "sigma": "1", "sensitivity": "0"})
     assert L.parse_event(zc("0")) == L.ZCDpEvent(Decimal(0))
 
 
 def test_a_number_the_arithmetic_cannot_hold_is_refused() -> None:
-    _refused(zc("1e1000000000"))
-    _refused(zc("1e-1000000000"))
-    _refused(zc("0." + "0" * 60 + "1" * 10))
-    _refused(zc("1" * 65))
+    parse_refused(zc("1e1000000000"))
+    parse_refused(zc("1e-1000000000"))
+    parse_refused(zc("0." + "0" * 60 + "1" * 10))
+    parse_refused(zc("1" * 65))
 
 
 def test_a_sampling_probability_outside_zero_one_is_refused() -> None:
@@ -338,17 +333,17 @@ def test_a_sampling_probability_outside_zero_one_is_refused() -> None:
             "event": gaussian("1"),
         }
 
-    _refused(poisson("0"))
-    _refused(poisson("1.0000001"))
-    _refused(poisson(0.5))
+    parse_refused(poisson("0"))
+    parse_refused(poisson("1.0000001"))
+    parse_refused(poisson(0.5))
     assert L.parse_event(poisson("1")).sampling_probability == 1  # type: ignore[union-attr]
 
 
 def test_a_sampled_event_must_wrap_a_gaussian_one() -> None:
-    _refused(
+    parse_refused(
         {"class_name": "PoissonSampledDpEvent", "sampling_probability": "0.5", "event": zc("1")}
     )
-    _refused(
+    parse_refused(
         {
             "class_name": "PoissonSampledDpEvent",
             "sampling_probability": "0.5",
@@ -359,23 +354,23 @@ def test_a_sampled_event_must_wrap_a_gaussian_one() -> None:
 
 @pytest.mark.parametrize("bad", ["0", "01", "1.5", "-1", "1e3", 3, 1.0, None, "", "9" * 65])
 def test_a_count_must_be_a_whole_number_of_at_least_one(bad: Any) -> None:
-    _refused(repeated(zc("1"), bad))
+    parse_refused(repeated(zc("1"), bad))
     assert L.parse_event(repeated(zc("1"), "7")) == L.SelfComposedDpEvent(
         L.ZCDpEvent(Decimal(1)), 7
     )
 
 
 def test_an_empty_or_malformed_composition_is_refused() -> None:
-    _refused({"class_name": "ComposedDpEvent", "events": []})
-    _refused({"class_name": "ComposedDpEvent", "events": "x"})
-    _refused({"class_name": "ComposedDpEvent", "events": {"a": zc("1")}})
+    parse_refused({"class_name": "ComposedDpEvent", "events": []})
+    parse_refused({"class_name": "ComposedDpEvent", "events": "x"})
+    parse_refused({"class_name": "ComposedDpEvent", "events": {"a": zc("1")}})
 
 
 def test_more_than_65536_events_are_refused_before_any_arithmetic() -> None:
     at_limit = {"class_name": "ComposedDpEvent", "events": [zc("1")] * (L.MAX_EVENTS - 1)}
     assert len(L.parse_event(at_limit).events) == L.MAX_EVENTS - 1  # type: ignore[union-attr]
     over = {"class_name": "ComposedDpEvent", "events": [zc("1")] * L.MAX_EVENTS}
-    _refused(over)
+    parse_refused(over)
 
 
 def test_nesting_deeper_than_eight_is_refused() -> None:
@@ -386,8 +381,8 @@ def test_nesting_deeper_than_eight_is_refused() -> None:
         return event
 
     assert L.parse_event(nested(8))
-    _refused(nested(9))
-    _refused(nested(5000))
+    parse_refused(nested(9))
+    parse_refused(nested(5000))
 
 
 def test_a_decimal_overflow_is_refused_never_raised_raw() -> None:
@@ -411,7 +406,7 @@ def test_a_decimal_overflow_is_refused_never_raised_raw() -> None:
 
 def test_a_message_names_the_field_and_never_its_value() -> None:
     marker = "0.123456789"
-    error = _refused({"class_name": "GaussianDpEvent", "noise_multiplier": marker + "x"})
+    error = parse_refused({"class_name": "GaussianDpEvent", "noise_multiplier": marker + "x"})
     assert marker not in str(error)
     assert "noise_multiplier" in str(error)
 
@@ -427,7 +422,7 @@ def test_an_approximate_part_inside_another_event_is_refused() -> None:
 
 
 def test_an_epsilon_delta_event_needs_a_delta_below_one() -> None:
-    _refused({"class_name": "EpsilonDeltaDpEvent", "epsilon": "1", "delta": "1"})
+    parse_refused({"class_name": "EpsilonDeltaDpEvent", "epsilon": "1", "delta": "1"})
     assert L.parse_event({"class_name": "EpsilonDeltaDpEvent", "epsilon": "0", "delta": "0"})
 
 
@@ -436,18 +431,12 @@ def test_an_epsilon_delta_event_needs_a_delta_below_one() -> None:
 # ---------------------------------------------------------------------------------------------
 
 
-def _refused_compose(entries: List[L.Entry], code: str, delta: str = "1e-5") -> None:
-    with pytest.raises(FluxError) as caught:
-        L.compose(entries, delta, LEDGER_UNIT)
-    assert code_of(caught.value) == code
-
-
 def test_a_finer_unit_converts_a_zcdp_entry_and_nothing_else() -> None:
     converted = L.compose([entry(zc("0.04"), unit=FINER_UNIT, group_size=5)], "1e-5", LEDGER_UNIT)
     plain = L.compose([entry(zc("1"))], "1e-5", LEDGER_UNIT)
     assert converted.epsilon == plain.epsilon
-    _refused_compose([entry(gaussian("3"), unit=FINER_UNIT, group_size=5)], "FLX-4007")
-    _refused_compose(
+    compose_refused([entry(gaussian("3"), unit=FINER_UNIT, group_size=5)], "FLX-4007")
+    compose_refused(
         [
             entry(
                 {"class_name": "EpsilonDeltaDpEvent", "epsilon": "1", "delta": "1e-7"},
@@ -463,12 +452,12 @@ def test_a_unit_that_is_not_finer_is_refused() -> None:
     other = L.Unit("accounts", ())
     coarser = L.Unit("customers", ("orders", "items"))
     for unit in (other, coarser):
-        _refused_compose([entry(zc("1"), unit=unit, group_size=3)], "FLX-4007")
+        compose_refused([entry(zc("1"), unit=unit, group_size=3)], "FLX-4007")
 
 
 def test_a_finer_unit_needs_its_bound_and_the_ledger_unit_needs_none() -> None:
-    _refused_compose([entry(zc("1"), unit=FINER_UNIT)], "FLX-4007")
-    _refused_compose([entry(zc("1"), group_size=2)], "FLX-4007")
+    compose_refused([entry(zc("1"), unit=FINER_UNIT)], "FLX-4007")
+    compose_refused([entry(zc("1"), group_size=2)], "FLX-4007")
 
 
 def test_a_partial_entry_is_returned_apart_and_never_adds() -> None:
@@ -504,7 +493,7 @@ def test_one_release_digest_counts_once() -> None:
 
 
 def test_one_digest_with_two_different_accounts_is_refused_as_an_unrecomputable_event() -> None:
-    _refused_compose([entry(zc("1"), "same"), entry(zc("2"), "same")], "FLX-4006")
+    compose_refused([entry(zc("1"), "same"), entry(zc("2"), "same")], "FLX-4006")
 
 
 def test_no_entries_is_a_total_of_zero() -> None:
@@ -524,8 +513,8 @@ def _approx(epsilon: str, delta: str, release: str) -> L.Entry:
 
 
 def test_a_split_that_leaves_nothing_is_refused() -> None:
-    _refused_compose([entry(zc("1")), _approx("1", "1e-5", "b")], "FLX-4009")
-    _refused_compose(
+    compose_refused([entry(zc("1")), _approx("1", "1e-5", "b")], "FLX-4009")
+    compose_refused(
         [entry(zc("1")), _approx("1", "6e-6", "b"), _approx("1", "6e-6", "c")], "FLX-4009"
     )
     ok = L.compose([entry(zc("1")), _approx("1", "5e-6", "b")], "1e-5", LEDGER_UNIT)
@@ -534,7 +523,7 @@ def test_a_split_that_leaves_nothing_is_refused() -> None:
 
 @pytest.mark.parametrize("delta", ["0", "1", "1.5", "-1e-5", "abc", "NaN", ""])
 def test_a_ledger_delta_outside_zero_one_is_refused(delta: str) -> None:
-    _refused_compose([entry(zc("1"))], "FLX-4009", delta)
+    compose_refused([entry(zc("1"))], "FLX-4009", delta)
 
 
 def test_a_delta_that_is_not_a_decimal_is_refused() -> None:
@@ -556,7 +545,7 @@ def test_a_stated_epsilon_below_every_bound_is_refused() -> None:
     with pytest.raises(FluxError) as caught:
         L.check_stated(low)
     assert code_of(caught.value) == "FLX-4008"
-    _refused_compose([low], "FLX-4008")
+    compose_refused([low], "FLX-4008")
     assert "7.0" not in str(caught.value)
 
 
