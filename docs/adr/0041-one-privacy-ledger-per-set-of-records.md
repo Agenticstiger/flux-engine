@@ -6,11 +6,41 @@ title: "ADR 0041: one privacy ledger per set of records"
 
 ## Status
 
-Accepted 2026-11-29. Not built yet. It amends [ADR 0019](./0019-one-privacy-budget-per-profile-release.md) (one budget
+Accepted 2026-11-29. The computation of sections 2 to 5 and 8 is built (`flux_engine.governance.ledger`); no command
+reads it yet, and the profile fields, the run's ledger, the ceiling and the evidence of sections 1, 6, 7, 9 and 10 are
+not built. It amends [ADR 0019](./0019-one-privacy-budget-per-profile-release.md) (one budget
 per profile release) with a total across the releases of the same records, [ADR 0020](./0020-privacy-grades.md)
 (privacy grades) with a ceiling and the grade of a partial account, and
 [ADR 0032](./0032-a-generator-plugin-is-declared-graded-and-stored.md) (a plugin's account) with a recomputation. The
 unit of privacy is [ADR 0037](./0037-child-columns-and-child-counts-follow-their-parent-and-a-unit-can-follow-its-children.md)'s.
+
+**Amended 2026-12-01:** section 2 names the Laplace event's field `noise_multiplier`, which is dp-accounting
+0.7.0's name, not `parameter`. dp-accounting is not a development dependency group: version 0.7.0 pins
+`typing-extensions~=4.9.0`, `attrs<24` and `dm-tree~=0.1.8` (no wheels past CPython 3.12), which the engine's lock
+cannot hold beside its own. It runs in an isolated environment (`scripts/ledger_oracle.py` says how), and its output
+is committed as `tests/vectors/privacy-ledger-oracle.json`, which the tests compare against. The refusals of
+section 8 and the split of section 4 take the codes `FLX-4006` to `FLX-4009`.
+
+*The tail.* For a Poisson-sampled Gaussian at a fractional order, the series stops where the library's does, at
+`exp(-30)` of the total, and only once `i > alpha`; the neglected tail is allowed for as `4 (i + 1) exp(-30)` of the
+total. The argument: each term is `|c_i| g_i`, with `c_i` the binomial coefficient of `alpha`. `g_i` does not rise
+with `i` on either side, because `f(u) = u^2 + ln erfc(u)` is strictly decreasing (trivially for `u <= 0`, and for
+`u > 0` by the Mills-ratio bound `erfc(u) < exp(-u^2) / (u sqrt(pi))`) and both arguments of `erfc` rise with `i`. For
+`i > alpha`, `|c_n| / |c_i| <= (i / n)^(alpha + 1)`, since each ratio `1 - (alpha + 1) / (m + 1)` is at most
+`(m / (m + 1))^(alpha + 1)`. So each side's tail beyond `i` is at most `s_i i / alpha`, which is at most
+`2 (i + 1) s_i` for `alpha >= 1.1`.
+
+*What a call may ask for.* Beyond section 8's bounds, which hold over every entry of one call together (full and
+partial) and for an event built in code as for one read from a document, the work is bounded: at most 65,536 event
+nodes, at most 4 distinct Poisson-sampled `(sampling_probability, noise_multiplier)` pairs and at most 256 distinct
+Laplace scales (`MAX_EVENTS`, `MAX_SAMPLED_PAIRS`, `MAX_LAPLACE_SCALES`), each refused with `FLX-4006` before any
+arithmetic. One Poisson-sampled Gaussian curve costs 0.3 to 8 seconds and one Laplace curve about 18 milliseconds, and
+each distinct event's curve is computed once in a call. The curve of a composition does not depend on how its parts are
+nested. A stated epsilon is checked against every bound the engine knows for the entry alone: the ledger's conversion;
+the closed form `rho + 2 sqrt(rho ln(1/delta))` for an event made only of zCDP-shaped parts, with rho their sum; and,
+for an event made only of Laplace parts, the pure-DP sum of `count / noise_multiplier` at any delta. Entries that name
+one release digest count once when they give the same account (event, unit, group size and cover), each one's stated
+epsilon is still checked, and a total with a partial entry in it says it is not complete.
 
 ## Context
 
@@ -58,8 +88,8 @@ one (ADR 0032 section 4). `flux_engine/evidence/grades.py` states the plugin's a
   opacus 1.6.0 (Apache-2.0): an RDP accountant for DP-SGD whose `get_privacy_spent` uses the same improved bound.
 
 The pattern taken: one budget per set of records, entries in dp-accounting's vocabulary, composition in one currency,
-and one conversion at the end. dp-accounting stays a development tool that the tests compare against; the engine
-depends on nothing new.
+and one conversion at the end. dp-accounting stays a reference the tests compare against, run apart from the
+engine; the engine depends on nothing new.
 
 ## Decision
 
@@ -84,7 +114,7 @@ The ledger's version is `flux-ledger/1`. The orders and the conversion of sectio
 
 An event is one of dp-accounting's, with its class name and field names, and numbers written as decimal strings,
 never as floats: `ZCDpEvent` (`rho`; `xi` must be zero), `GaussianDpEvent` (`noise_multiplier`),
-`DiscreteGaussianDpEvent` (`sigma`, `sensitivity`), `LaplaceDpEvent` (`parameter`), `PoissonSampledDpEvent`
+`DiscreteGaussianDpEvent` (`sigma`, `sensitivity`), `LaplaceDpEvent` (`noise_multiplier`), `PoissonSampledDpEvent`
 (`sampling_probability`, `event`), `SelfComposedDpEvent` (`event`, `count`), `ComposedDpEvent` (`events`) and
 `EpsilonDeltaDpEvent` (`epsilon`, `delta`). Any other class is refused, and so is an event the engine cannot
 recompute, so an unknown mechanism cannot support `P3` or `P4`.
@@ -276,7 +306,7 @@ privacy claim it prints is read against this record before it merges.
   covers.
 - The ledger's epsilon for a zCDP release is lower than the closed form `flux_stats.noise` uses to check that release,
   and the evidence names which conversion made each figure.
-- No runtime dependency is added. dp-accounting is a development tool the tests compare against.
+- No dependency is added. dp-accounting is a reference the tests compare against, run in an environment of its own.
 
 ## What would change this decision
 

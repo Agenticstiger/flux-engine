@@ -1,0 +1,431 @@
+{
+  "cases": [
+    {
+      "delta": "1e-5",
+      "document": {
+        "class_name": "ZCDpEvent",
+        "rho": "1"
+      },
+      "name": "zcdp_rho_1_at_1e-5",
+      "pld": null,
+      "rdp": {
+        "epsilon": "7.077391578166641",
+        "order": "4.2"
+      }
+    },
+    {
+      "delta": "1e-5",
+      "document": {
+        "class_name": "ZCDpEvent",
+        "rho": "0.25"
+      },
+      "name": "zcdp_rho_0.25_at_1e-5",
+      "pld": null,
+      "rdp": {
+        "epsilon": "3.1889915626335874",
+        "order": "7.2"
+      }
+    },
+    {
+      "delta": "1e-6",
+      "document": {
+        "class_name": "ZCDpEvent",
+        "rho": "0.08"
+      },
+      "name": "zcdp_rho_0.08_at_1e-6",
+      "pld": null,
+      "rdp": {
+        "epsilon": "1.897504059035025",
+        "order": "13.0"
+      }
+    },
+    {
+      "delta": "1e-6",
+      "document": {
+        "class_name": "ZCDpEvent",
+        "rho": "0.02"
+      },
+      "name": "zcdp_rho_0.02_at_1e-6",
+      "pld": null,
+      "rdp": {
+        "epsilon": "0.8999385041732184",
+        "order": "24.0"
+      }
+    },
+    {
+      "delta": "1e-9",
+      "document": {
+        "class_name": "ZCDpEvent",
+        "rho": "2"
+      },
+      "name": "zcdp_rho_2_at_1e-9",
+      "pld": null,
+      "rdp": {
+        "epsilon": "14.150182513018304",
+        "order": "4.1"
+      }
+    },
+    {
+      "delta": "1e-5",
+      "document": {
+        "class_name": "ZCDpEvent",
+        "rho": "1e-7"
+      },
+      "name": "zcdp_rho_1e-7_at_1e-5",
+      "pld": null,
+      "rdp": {
+        "epsilon": "0.003603809677071506",
+        "order": "1024.0"
+      }
+    },
+    {
+      "delta": "1e-5",
+      "document": {
+        "class_name": "ComposedDpEvent",
+        "events": [
+          {
+            "class_name": "ZCDpEvent",
+            "rho": "0.25"
+          },
+          {
+            "class_name": "EpsilonDeltaDpEvent",
+            "delta": "1e-7",
+            "epsilon": "0.5"
+          }
+        ]
+      },
+      "name": "mixed_zcdp_0.25_epsilon_delta_0.5_1e-7_at_1e-5",
+      "pld": null,
+      "rdp": {
+        "epsilon": "3.6132644664640843",
+        "order": "7.0"
+      }
+    },
+    {
+      "delta": "1e-5",
+      "document": {
+        "class_name": "SelfComposedDpEvent",
+        "count": "1",
+        "event": {
+          "class_name": "GaussianDpEvent",
+          "noise_multiplier": "1"
+        }
+      },
+      "name": "gaussian_sigma_1_count_1_at_1e-5",
+      "pld": {
+        "epsilon": "4.377178100024923"
+      },
+      "rdp": {
+        "epsilon": "4.728507067217623",
+        "order": "5.4"
+      }
+    },
+    {
+      "delta": "1e-6",
+      "document": {
+        "class_name": "SelfComposedDpEvent",
+        "count": "100",
+        "event": {
+          "class_name": "GaussianDpEvent",
+          "noise_multiplier": "2"
+        }
+      },
+      "name": "gaussian_sigma_2_count_100_at_1e-6",
+      "pld": {
+        "epsilon": "35.56634371597716"
+      },
+      "rdp": {
+        "epsilon": "37.429216196844386",
+        "order": "2.0"
+      }
+    },
+    {
+      "delta": "1e-5",
+      "document": {
+        "class_name": "SelfComposedDpEvent",
+        "count": "10",
+        "event": {
+          "class_name": "GaussianDpEvent",
+          "noise_multiplier": "0.7"
+        }
+      },
+      "name": "gaussian_sigma_0.7_count_10_at_1e-5",
+      "pld": {
+        "epsilon": "28.769262328309352"
+      },
+      "rdp": {
+        "epsilon": "30.53479436915647",
+        "order": "2.0"
+      }
+    },
+    {
+      "delta": "1e-5",
+      "document": {
+        "class_name": "SelfComposedDpEvent",
+        "count": "10",
+        "event": {
+          "class_name": "DiscreteGaussianDpEvent",
+          "sensitivity": "1",
+          "sigma": "3"
+        }
+      },
+      "name": "discrete_gaussian_sigma_3_count_10_at_1e-5",
+      "pld": null,
+      "rdp": {
+        "epsilon": "5.023949750348651",
+        "order": "5.2"
+      }
+    },
+    {
+      "delta": "1e-6",
+      "document": {
+        "class_name": "SelfComposedDpEvent",
+        "count": "5",
+        "event": {
+          "class_name": "DiscreteGaussianDpEvent",
+          "sensitivity": "2",
+          "sigma": "2"
+        }
+      },
+      "name": "discrete_gaussian_sigma_2_sensitivity_2_count_5_at_1e-6",
+      "pld": null,
+      "rdp": {
+        "epsilon": "13.37637916335795",
+        "order": "3.2"
+      }
+    },
+    {
+      "delta": "1e-5",
+      "document": {
+        "class_name": "SelfComposedDpEvent",
+        "count": "1",
+        "event": {
+          "class_name": "LaplaceDpEvent",
+          "noise_multiplier": "1"
+        }
+      },
+      "name": "laplace_b_1_count_1_at_1e-5",
+      "pld": {
+        "epsilon": "0.9999800002999969"
+      },
+      "rdp": {
+        "epsilon": "1.0028243238705594",
+        "order": "1024.0"
+      }
+    },
+    {
+      "delta": "1e-5",
+      "document": {
+        "class_name": "SelfComposedDpEvent",
+        "count": "50",
+        "event": {
+          "class_name": "LaplaceDpEvent",
+          "noise_multiplier": "1"
+        }
+      },
+      "name": "laplace_b_1_count_50_at_1e-5",
+      "pld": {
+        "epsilon": "39.5787893428979"
+      },
+      "rdp": {
+        "epsilon": "40.94433047683358",
+        "order": "2.2"
+      }
+    },
+    {
+      "delta": "1e-5",
+      "document": {
+        "class_name": "SelfComposedDpEvent",
+        "count": "1",
+        "event": {
+          "class_name": "LaplaceDpEvent",
+          "noise_multiplier": "2"
+        }
+      },
+      "name": "laplace_b_2_count_1_at_1e-5",
+      "pld": {
+        "epsilon": "0.499980000299997"
+      },
+      "rdp": {
+        "epsilon": "0.5028243238705594",
+        "order": "1024.0"
+      }
+    },
+    {
+      "delta": "1e-5",
+      "document": {
+        "class_name": "SelfComposedDpEvent",
+        "count": "50",
+        "event": {
+          "class_name": "LaplaceDpEvent",
+          "noise_multiplier": "2"
+        }
+      },
+      "name": "laplace_b_2_count_50_at_1e-5",
+      "pld": {
+        "epsilon": "17.473913386351086"
+      },
+      "rdp": {
+        "epsilon": "18.327318756451003",
+        "order": "2.8"
+      }
+    },
+    {
+      "delta": "1e-5",
+      "document": {
+        "class_name": "SelfComposedDpEvent",
+        "count": "1",
+        "event": {
+          "class_name": "LaplaceDpEvent",
+          "noise_multiplier": "10"
+        }
+      },
+      "name": "laplace_b_10_count_1_at_1e-5",
+      "pld": {
+        "epsilon": "0.09998000029999714"
+      },
+      "rdp": {
+        "epsilon": "0.10282432387055945",
+        "order": "1024.0"
+      }
+    },
+    {
+      "delta": "1e-5",
+      "document": {
+        "class_name": "SelfComposedDpEvent",
+        "count": "50",
+        "event": {
+          "class_name": "LaplaceDpEvent",
+          "noise_multiplier": "10"
+        }
+      },
+      "name": "laplace_b_10_count_50_at_1e-5",
+      "pld": {
+        "epsilon": "2.796601104334101"
+      },
+      "rdp": {
+        "epsilon": "2.99766356954596",
+        "order": "8.1"
+      }
+    },
+    {
+      "delta": "1e-5",
+      "document": {
+        "class_name": "SelfComposedDpEvent",
+        "count": "1000",
+        "event": {
+          "class_name": "PoissonSampledDpEvent",
+          "event": {
+            "class_name": "GaussianDpEvent",
+            "noise_multiplier": "1"
+          },
+          "sampling_probability": "0.01"
+        }
+      },
+      "name": "poisson_q_0.01_sigma_1_count_1000_at_1e-5",
+      "pld": {
+        "epsilon": "1.828243645555682"
+      },
+      "rdp": {
+        "epsilon": "2.101366525420273",
+        "order": "7.8"
+      }
+    },
+    {
+      "delta": "1e-5",
+      "document": {
+        "class_name": "SelfComposedDpEvent",
+        "count": "10000",
+        "event": {
+          "class_name": "PoissonSampledDpEvent",
+          "event": {
+            "class_name": "GaussianDpEvent",
+            "noise_multiplier": "0.8"
+          },
+          "sampling_probability": "0.001"
+        }
+      },
+      "name": "poisson_q_0.001_sigma_0.8_count_10000_at_1e-5",
+      "pld": {
+        "epsilon": "0.7825248315584038"
+      },
+      "rdp": {
+        "epsilon": "1.3838218010196532",
+        "order": "8.2"
+      }
+    },
+    {
+      "delta": "1e-5",
+      "document": {
+        "class_name": "SelfComposedDpEvent",
+        "count": "100",
+        "event": {
+          "class_name": "PoissonSampledDpEvent",
+          "event": {
+            "class_name": "GaussianDpEvent",
+            "noise_multiplier": "2"
+          },
+          "sampling_probability": "0.1"
+        }
+      },
+      "name": "poisson_q_0.1_sigma_2_count_100_at_1e-5",
+      "pld": {
+        "epsilon": "2.337400192508201"
+      },
+      "rdp": {
+        "epsilon": "2.5805709505045913",
+        "order": "7.6"
+      }
+    },
+    {
+      "delta": "1e-5",
+      "document": {
+        "class_name": "SelfComposedDpEvent",
+        "count": "10",
+        "event": {
+          "class_name": "PoissonSampledDpEvent",
+          "event": {
+            "class_name": "GaussianDpEvent",
+            "noise_multiplier": "3"
+          },
+          "sampling_probability": "0.5"
+        }
+      },
+      "name": "poisson_q_0.5_sigma_3_count_10_at_1e-5",
+      "pld": {
+        "epsilon": "2.3614142907208"
+      },
+      "rdp": {
+        "epsilon": "2.60093490918568",
+        "order": "7.6"
+      }
+    },
+    {
+      "delta": "1e-5",
+      "document": {
+        "class_name": "SelfComposedDpEvent",
+        "count": "5",
+        "event": {
+          "class_name": "PoissonSampledDpEvent",
+          "event": {
+            "class_name": "GaussianDpEvent",
+            "noise_multiplier": "2"
+          },
+          "sampling_probability": "1"
+        }
+      },
+      "name": "poisson_q_1_sigma_2_count_5_at_1e-5",
+      "pld": {
+        "epsilon": "4.983306422909143"
+      },
+      "rdp": {
+        "epsilon": "5.377728336819822",
+        "order": "5.0"
+      }
+    }
+  ],
+  "command": "uv run -q --isolated --no-project --python 3.12 --exclude-newer 2026-11-30 --with dp-accounting==0.7.0 python -I scripts/ledger_oracle.py tests/vectors/privacy-ledger-oracle.json",
+  "library": "dp-accounting",
+  "library_version": "0.7.0",
+  "python_version": "3.12.13"
+}

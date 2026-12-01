@@ -152,6 +152,15 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   that leaves out an input its build reads. The pipeline reads the variable once, when it is imported, and hands it to
   its workers; it is off by default, and no plan, digest or receipt records it; the rows and every digest are the same
   with it on. A new CI job runs the generation suites and the golden fixtures with it on (`make test-memo-check`).
+- The arithmetic of a privacy ledger (ADR 0041), in `flux_engine.governance.ledger`, which no command reads yet. It
+  reads a release's account as dp-accounting's events (zCDP, Gaussian, discrete Gaussian, Laplace, a Poisson-sampled
+  Gaussian, and their compositions), turns each into a Renyi curve at the library's 156 default orders, composes the
+  curves and converts once to an epsilon at a delta by Canonne, Kamath and Steinke's bound, in 60-digit `decimal` with
+  every step rounded toward the larger epsilon. An approximate-DP part adds after the conversion with its delta split
+  off, and a zCDP account at a finer unit takes `rho k^2`. An account it cannot recompute, a unit it cannot convert, a
+  stated loss below its recomputation and a delta split with nothing left are refused (`FLX-4006` to `FLX-4009`).
+  `tests/vectors/privacy-ledger-vectors.json` pins the figures, and `tests/vectors/privacy-ledger-oracle.json` holds
+  dp-accounting 0.7.0's, run apart by `scripts/ledger_oracle.py`. No plan, run or golden moves.
 
 ## 0.14.0 - 2026-11-29
 

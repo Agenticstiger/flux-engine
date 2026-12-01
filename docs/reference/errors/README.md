@@ -213,6 +213,10 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 | [FLX-4003](./FLX-4003.md) | decision record does not satisfy the RFC-04 decision contract |
 | [FLX-4004](./FLX-4004.md) | cumulative token spend exceeds the effective budget across calls |
 | [FLX-4005](./FLX-4005.md) | the run's grade is below the minimum a column's sensitivity sets |
+| [FLX-4006](./FLX-4006.md) | a ledger entry's event is one the engine cannot recompute |
+| [FLX-4007](./FLX-4007.md) | a ledger entry is stated at a unit the ledger cannot convert |
+| [FLX-4008](./FLX-4008.md) | a stated epsilon is below what the engine recomputes |
+| [FLX-4009](./FLX-4009.md) | the ledger's delta cannot be split |
 | [FLX-4101](./FLX-4101.md) | fidelity: agentic declared without the agentic extension installed |
 | [FLX-4102](./FLX-4102.md) | skill binding is not permitted by the document's agentPolicy |
 | [FLX-4103](./FLX-4103.md) | fidelity: stochastic declared with no sweep executor available |

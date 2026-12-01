@@ -90,6 +90,7 @@ _CORE_CODE_MODULES: Tuple[str, ...] = (
     "flux_engine.generators.errors",
     "flux_engine.governance.audit",
     "flux_engine.governance.gate",
+    "flux_engine.governance.ledger_errors",
     "flux_engine.governance.privacy",
     "flux_engine.governance.skills",
     "flux_engine.governance.sovereignty",
