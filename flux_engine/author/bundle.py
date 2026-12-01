@@ -155,8 +155,10 @@ from flux_engine.author.order_activation import OrderedBy
 from flux_engine.author.orders import contract_date_orders
 from flux_engine.author.projection import (
     DateSpan,
+    PeriodReading,
     Projected,
     ProjectionSource,
+    count_periods,
     follow_history,
     history_target,
     project,
@@ -316,6 +318,8 @@ class AuthoredExpose:
     #: Why the published rowCount is not read, for an emit a ``snapshots``, ``events`` or ``periods``
     #: entry names: its rows follow from the history, so no ``rows`` is written.
     projected: Optional[str] = None
+    #: How a periodic emit's published rowCount is read, when its rows per pair rest on it.
+    rows_read: Optional[str] = None
     #: The columns of linked rows a property of this expose is grouped by, under their
     #: ``<relationship>.<column>`` names: the levels the check counts the groups over.
     linked: Dict[str, ColumnPlan] = field(default_factory=dict)
@@ -2015,7 +2019,9 @@ def _cite(ledger: Ledger, basis: Optional[Basis]) -> None:
 def _projected_unused(ledger: Ledger, exposes: Sequence[AuthoredExpose]) -> None:
     """Say why the published rowCount of each projected emit is not read."""
     for expose in exposes:
-        if expose.projected is not None:
+        if expose.rows_read is not None:
+            ledger.use(("tables", expose.expose_id, "rowCount"), expose.rows_read)
+        elif expose.projected is not None:
             ledger.unused(("tables", expose.expose_id, "rowCount"), expose.projected)
 
 
@@ -2964,13 +2970,14 @@ def _projections(
     published: Published,
     declined: Optional[str],
     window: Tuple[str, str],
+    pairs: Optional[Mapping[str, Any]] = None,
 ) -> Projected:
     """The ``snapshots``, ``events`` and ``periods`` entries of the written exposes (ADR 0027 section 9).
 
     Each expose without a validity window is read against each expose that has a history
     (:func:`flux_engine.author.projection.project`); a periods entry also reads its emit's
-    profile table and the run's *window*. With *declined*, the reason plan refuses the bundle
-    that holds them, none is written and the note says so.
+    profile table, the run's *window* and the *pairs* a plan counted. With *declined*, the reason
+    plan refuses the bundle that holds them, none is written and the note says so.
     """
     exposes, keys, contract = planned.authored, planned.keys, planned.contract
     tables = planned.reading.tables
@@ -3016,9 +3023,12 @@ def _projections(
         )
         return Projected(notes=[(f"{emit}: projection", why) for emit in sorted(found.emits)])
     freed = release_counts(found, histories.entries, keys.expose, published)
+    reading = PeriodReading(tables, pairs or {}, planned.reading.fractional_bits)
+    count_periods(found, targets, keys.expose, published, reading)
     say_per_entity(found, targets, keys.expose, published)
     for emit, reason in found.emits.items():
         index[emit].projected = reason
+        index[emit].rows_read = found.rows_read.get(emit)
         if emit in found.carried:
             _release_carried(index[emit], *found.carried[emit])
     for emit, column in freed:
@@ -3924,6 +3934,18 @@ class _ExposuresDeclined(Exception):
         self.rates = dict(rates or {})
 
 
+class _PeriodsCounted(Exception):
+    """A plan of the bundle counted the pairs of its periodic emits: the bundle is written again with them.
+
+    ``pairs`` holds, per periodic emit, the (version, period) pairs per entity the plan holds, or
+    why it could not count them. Each emit is counted once, so the next pass writes its kinds.
+    """
+
+    def __init__(self, pairs: Mapping[str, Any]) -> None:
+        super().__init__("the pairs of the periodic emits are counted")
+        self.pairs = dict(pairs)
+
+
 #: The most times a bundle is written again with wider ranges: each pass widens a range or ends.
 _MOST_WIDENINGS = 8
 
@@ -3972,6 +3994,9 @@ class _Fallbacks:
     unrated: Dict[Tuple[str, str], str]
     #: The statistics of the entries that asked for each widened range, by exposeId and column.
     asked_by: Dict[Tuple[str, str], List[_Note]] = field(default_factory=dict)
+    #: The (version, period) pairs per entity a plan of the bundle holds, by periodic emit, or
+    #: why the plan could not count them.
+    pairs: Dict[str, Any] = field(default_factory=dict)
 
 
 def author_bundle(inputs: AuthorInputs) -> AuthoredBundle:
@@ -4011,16 +4036,21 @@ def author_bundle(inputs: AuthorInputs) -> AuthoredBundle:
     asked: Mapping[Tuple[str, str], Tuple[int, int]] = {}
     for _ in range(_MOST_WIDENINGS):
         try:
-            return _author_with_fallbacks(inputs, fallbacks)
+            return _author_counting_pairs(inputs, fallbacks)
         except _WithinDeclined as fewer_dates:
             last_was_trial = True
             _leave_undated(fallbacks, fewer_dates.reasons)
+            fallbacks.pairs.clear()
         except _ExposuresDeclined as fewer:
             last_was_trial = True
             fallbacks.declined.update(fewer.reasons)
             fallbacks.unrated.update(fewer.rates)
+        except _PeriodsCounted as counted:
+            last_was_trial = True
+            fallbacks.pairs.update(counted.pairs)
         except _RangesWidened as more:
             last_was_trial = False
+            fallbacks.pairs.clear()
             asked = more.ranges
             _remember_asked(fallbacks.asked_by, more.reads)
             before = dict(fallbacks.widened)
@@ -4033,6 +4063,21 @@ def author_bundle(inputs: AuthorInputs) -> AuthoredBundle:
             f"run reproduces within {_MOST_WIDENINGS} passes"
         )
     raise FluxError(FLX_6204, _unwidened(asked))
+
+
+def _author_counting_pairs(inputs: AuthorInputs, fallbacks: _Fallbacks) -> AuthoredBundle:
+    """:func:`_author_with_fallbacks`, written again once a plan has counted its periodic emits' pairs.
+
+    The pass that counts is not one of :data:`_MOST_WIDENINGS`: it changes no range and no entry,
+    only the kinds of a periods entry. A pass that widens a range or leaves a date undated clears
+    the pairs, since the window and the history they were counted on may move, so they are
+    counted again on the bundle that pass writes.
+    """
+    try:
+        return _author_with_fallbacks(inputs, fallbacks)
+    except _PeriodsCounted as counted:
+        fallbacks.pairs.update(counted.pairs)
+    return _author_with_fallbacks(inputs, fallbacks)
 
 
 def _unwidened(asked: Mapping[Tuple[str, str], Tuple[int, int]]) -> str:
@@ -4876,6 +4921,7 @@ def _author_bundle(
         declared,
         inputs.window is not None,
     )
+    _count_pairs(files, projections, histories, Path(inputs.profile_path))
     _refuse_unless_reproduced(
         files, dated.within, dated.rates, planned.keys, Path(inputs.profile_path)
     )
@@ -4992,7 +5038,7 @@ def _laid_out(
         _hold_derived_ranges(planned.authored, planned.contract)
         if given_window is not None:
             _refuse_a_window_that_misses_ranges(planned, window, inputs, declared)
-        written = _histories_and_projections(planned, window, declared, declined)
+        written = _histories_and_projections(planned, window, declared, declined, fallbacks.pairs)
         gone = planned.held - {str(entry["emit"]) for entry in written[0].entries}
         if not gone:
             return planned, window, (window_note, given_window), written
@@ -5224,6 +5270,7 @@ def _histories_and_projections(
     window: Tuple[str, str],
     declared: Optional[DeclaredHistory],
     declined: Tuple[Optional[str], Optional[str]],
+    pairs: Optional[Mapping[str, Any]] = None,
 ) -> Tuple[_Histories, Projected]:
     """The histories and the projections: the history file's, or those the profile and the contract give.
 
@@ -5250,7 +5297,7 @@ def _histories_and_projections(
         declined=declined[0],
         rounding_base=_rounding_base(planned.reading.profile),
     )
-    projections = _projections(planned, histories, published, declined[1], window)
+    projections = _projections(planned, histories, published, declined[1], window, pairs)
     return histories, projections
 
 
@@ -6628,6 +6675,104 @@ def _rates_reason(key: Tuple[str, str], trial: _Trial, scale: Optional[str]) -> 
         + (f" at scale {scale}" if scale is not None else "")
         + f" puts this column's calendar outside its tolerance ({found}), {_NOT_GATING}"
     )
+
+
+def _count_pairs(
+    files: Sequence[StarterFile],
+    projections: Projected,
+    histories: _Histories,
+    profile_path: Path,
+) -> None:
+    """Raise :class:`_PeriodsCounted` with the pairs per entity of each periodic emit that waits for them.
+
+    A periodic emit takes rows for each (version, period) pair its history holds, which follow
+    from the versions the run draws, so no statistic of the profile gives their number. A plan of
+    the bundle (at a scale that follows the histories, :func:`_counting_scale`) lays out the
+    versions and the pairs
+    without drawing a cell: the emit's planned rows, one per pair while it waits, over the
+    history's entities at that scale are its pairs per entity. A plan that cannot be made names
+    the code it refused with, for each emit.
+    """
+    wanting = sorted(set(projections.wanting))
+    if not wanting:
+        return
+    from flux_engine.stages.plan import plan
+
+    of = {str(entry["emit"]): str(entry["of"]) for entry in projections.periods}
+    entities = {
+        str(entry["emit"]): entry.get("entities")
+        for entry in histories.entries
+        if isinstance(entry, Mapping)
+    }
+    scale = _counting_scale([entities.get(of.get(emit, "")) for emit in wanting])
+    with tempfile.TemporaryDirectory(prefix="fluxsim-init-") as scratch:
+        directory = Path(scratch) / "bundle"
+        directory.mkdir()
+        write_scratch_files(directory, files)
+        try:
+            result = plan(
+                directory,
+                state_dir=Path(scratch) / "state",
+                profile=profile_path,
+                stage=False,
+                scale=scale,
+                max_rows=_MOST_COUNTED_PAIRS,
+            )
+        except FluxError as error:
+            reason = (
+                f"a plan of the bundle could not be made ({_named(error.code.code, str(error))})"
+            )
+            raise _PeriodsCounted({emit: reason for emit in wanting}) from error
+    if not result.success:
+        unmade = _named(result.error_code or f"exit {result.exit_code}", result.stderr)
+        reason = f"a plan of the bundle could not be made ({unmade})"
+        raise _PeriodsCounted({emit: reason for emit in wanting})
+    emits = result.artifacts["plan_document"].get("emits", {})
+    raise _PeriodsCounted(
+        {
+            emit: _pairs_per_entity(emits.get(emit), entities.get(of.get(emit, "")), scale)
+            for emit in wanting
+        }
+    )
+
+
+#: The most entities of a history the plan that counts its pairs lays out: enough that the pairs
+#: per entity hold to well within a check's tolerance, few enough that the plan stays quick.
+_MOST_COUNTED_ENTITIES = 2000
+
+
+#: The most pairs the plan that counts them may lay out. It draws no cell, so its cost follows the
+#: versions and the periods, and a long or fine-grained window over the entities it lays out fits.
+_MOST_COUNTED_PAIRS = 2_000_000
+
+
+def _counting_scale(entities: Sequence[Any]) -> Optional[str]:
+    """The ``--scale`` that brings the largest of *entities* to :data:`_MOST_COUNTED_ENTITIES`, else ``None``.
+
+    The scale follows the histories alone, not the rows of the other tables, so a large table
+    beside a history leaves the pairs counted over as many entities.
+    """
+    held = [count for count in entities if isinstance(count, int) and not isinstance(count, bool)]
+    most = max(held, default=0)
+    if most <= _MOST_COUNTED_ENTITIES:
+        return None
+    rounded = Context(prec=3, rounding=ROUND_DOWN).divide(
+        Decimal(_MOST_COUNTED_ENTITIES), Decimal(most)
+    )
+    return format(rounded, "f")
+
+
+def _pairs_per_entity(planned: Any, entities: Any, scale: Optional[str]) -> Any:
+    """A periodic emit's planned rows over its history's *entities* at *scale*, or why there are none."""
+    from flux_engine.stages.scaling import scaled_rows
+
+    rows = planned.get("rows") if isinstance(planned, Mapping) else None
+    if not isinstance(entities, int) or isinstance(entities, bool) or entities <= 0:
+        return "the history it is projected from declares no number of entities"
+    if not isinstance(rows, int) or isinstance(rows, bool):
+        return "a plan of the bundle holds no row count for it"
+    at = entities if scale is None else scaled_rows(entities, Decimal(scale))
+    return Fraction(rows, at)
 
 
 def _refuse_unless_reproduced(

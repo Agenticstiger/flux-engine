@@ -57,6 +57,15 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   each replacing the one `init` would write for its emit (the entries that read an emit's lifetime are written
   against the one in force), so a history whose parent holds `lifetime: true` can be
   declared in the file.
+- `init` reads a periodic table's rows per period and its kinds from the profile. A periods entry used to write one
+  row for each (version, period) pair, whatever the table's published size. Its rows per entity (the relationship's
+  mean children per entity, else the table's row count over the entities it counts) are now read over the pairs per
+  entity a plan of the bundle holds, which gives the rows a pair takes. Each level of the table's one categorical
+  column of its own (one the history does not hold, not the period column, no key, and no NULL) is a kind that writes
+  its level (`overrides`) and takes its share of the pair's rows, as a count shape over two whole counts with that
+  mean. A withheld count keeps one row a pair, a level histogram not published whole keeps one kind, and the notes say
+  why. A bundle moves only where its contract has a table init projects as periods and the profile counts its rows per
+  entity or publishes the levels of such a column; no plan of an existing bundle and no recorded plan changes.
 
 ### Fixed
 
