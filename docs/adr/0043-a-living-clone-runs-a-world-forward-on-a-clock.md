@@ -305,6 +305,12 @@ its description and is reviewed against this table before it merges.
   lag, the cursor it was taken from: a resume takes it again, as section 2's draws read only the entity and the
   ordinal. The current version's final row, which section 4 lists, is not held: it is the genesis row of the
   entity's last version, which the bundle gives, so holding it would only widen what a forged body could change.
+- **What binds a checkpoint.** Every cursor of the body names the continuation block's digest and is refused under
+  another; the header names the clone id and the plan digest; its tree edge must give the head the receipt records,
+  which must be the head of the recorded leaves through its tick, leaf 0 the genesis run digest included. A checkpoint
+  copied from another clone of the same world has the same head and is refused by its clone id.
+- **The prune fails closed.** It reads back the receipt it has just written and every header that receipt keeps; when
+  one does not read, it deletes nothing. It stays under the store's root and follows no link.
 - **A refused checkpoint stops the resume.** Only a header of another format is passed over for an older one; any
   other checkpoint that does not hold is `FLX-3409`, so a damaged or forged checkpoint is said rather than silently
   skipped, and `resume --from genesis` is the way past it. That resume trusts nothing the directory holds: it writes a

@@ -945,15 +945,32 @@ class _Checkpoints:
         entries = checkpoint_mod.kept([item for item in self.entries if item.tick < tick] + [entry])
         directory.write_receipt(checkpoint_mod.encode_receipt(entries))
         self.entries = entries
-        cited = checkpoint_mod.cited_blobs(
-            directory.checkpoint_store, entries, streams=list(directory.manifest["streams"])
-        )
-        if cited is not None:
-            from flux_engine.store.blobs import prune_blobs
-
-            prune_blobs(directory.checkpoint_store, cited)
+        self._prune()
         self.last_tick = tick
         self.last_wall = self.clock.monotonic()
+
+    def _prune(self) -> None:
+        """Remove every blob of the store that the receipt on disk does not cite, or nothing at all.
+
+        Fails closed: the receipt is read back from disk, and when it, or any header it keeps,
+        cannot be read, nothing is deleted. The store's own prune stays under the store's root and
+        follows no link.
+        """
+        directory = self.directory
+        try:
+            on_disk = _receipt_entries(directory)
+        except CheckpointError:
+            return
+        if not on_disk:
+            return
+        cited = checkpoint_mod.cited_blobs(
+            directory.checkpoint_store, on_disk, streams=list(directory.manifest["streams"])
+        )
+        if cited is None:
+            return
+        from flux_engine.store.blobs import prune_blobs
+
+        prune_blobs(directory.checkpoint_store, cited)
 
     def at_stop(self) -> None:
         if self.directory.committed_tick() != self.last_tick:

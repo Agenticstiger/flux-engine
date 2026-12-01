@@ -10,9 +10,11 @@ and pipes). The kill -9 trials (row C10) are in ``test_checkpoint_crash.py``.
 
 from __future__ import annotations
 
+import functools
 import gzip
 import json
 import os
+import shutil
 from pathlib import Path
 from typing import Any, Callable, Dict, List
 
@@ -20,12 +22,16 @@ import pytest
 
 from flux_engine.clone import checkpoint as checkpoint_mod
 from flux_engine.clone import clone_status, replay_clone, resume_clone, start_clone, step_clone
+from flux_engine.clone import leaf as leaf_mod
 from flux_engine.clone.checkpoint import ReceiptEntry, decode_receipt, encode_receipt
+from flux_engine.clone.directory import CloneDirectory
 from flux_engine.core.canonical import canonical_bytes, sha256_hex
 from flux_engine.core.errors import FluxError
-from flux_engine.store import NDJSON_GZIP, RECORD_JSON, read_blob, write_blob
+from flux_engine.core.kernels import KERNEL_V2
+from flux_engine.store import NDJSON_GZIP, RECORD_JSON, prune_blobs, read_blob, write_blob
 from flux_engine.store import blobs as blobs_mod
-from tests.clone._recorded import EVENTS, Recorded, build
+from tests.clone._recorded import EVENTS, Recorded, build, prepare
+from tests.stages._fleet import apply_module, plan_module
 
 pytestmark = pytest.mark.integration
 
@@ -400,3 +406,158 @@ def test_a_link_or_a_pipe_among_the_checkpoints_is_refused(
     with pytest.raises(FluxError) as refused:
         step_clone(clone, ticks=1)
     assert refused.value.code.code in ("FLX-3408", "FLX-3409")
+
+
+# -- the prune's guards ------------------------------------------------------------------------
+
+
+def _blobs(clone: Path) -> List[str]:
+    return sorted(os.listdir(_store(clone) / "blobs" / "sha256"))
+
+
+def test_prune_deletes_a_blob_no_kept_checkpoint_cites_and_keeps_every_cited_one(
+    recorded: Recorded, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(checkpoint_mod, "EVERY_TICKS", 1)
+    _start(recorded, tmp_path, "g", ticks=2)
+    clone = tmp_path / "g"
+    stray = write_blob(_store(clone), RECORD_JSON, b'{"bed":"compost"}')
+    step_clone(clone, ticks=3)
+    entries = _receipt(clone)
+    cited = {item.header.hex for item in entries}
+    cited |= {_header(clone, item)["body"]["digest"][7:] for item in entries}
+    assert stray.hex not in _blobs(clone) and set(_blobs(clone)) == cited
+
+
+def test_prune_deletes_nothing_when_the_receipt_on_disk_cannot_be_read(
+    recorded: Recorded, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(checkpoint_mod, "EVERY_TICKS", 1)
+    real = CloneDirectory.write_receipt
+
+    def unreadable(self: Any, data: bytes) -> None:
+        real(self, data[:-2] + b"\n")  # cut: not JSON
+
+    monkeypatch.setattr(CloneDirectory, "write_receipt", unreadable)
+    _start(recorded, tmp_path, "u", ticks=6)
+    # Seven checkpoints (genesis and ticks 1 to 6), a header and a body each: none pruned.
+    assert len(_blobs(tmp_path / "u")) == 14
+
+
+def test_prune_deletes_nothing_when_a_kept_header_cannot_be_read(
+    recorded: Recorded, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(checkpoint_mod, "EVERY_TICKS", 1)
+    _start(recorded, tmp_path, "h", ticks=3)
+    clone = tmp_path / "h"
+    genesis = _receipt(clone)[0]
+    path = _store(clone) / "blobs" / "sha256" / genesis.header.hex
+    os.chmod(path, 0o600)
+    path.write_bytes(path.read_bytes() + b" ")
+    before = set(_blobs(clone))
+    step_clone(clone, ticks=2)
+    # Ticks 4 and 5 are written and tick 1 falls out of the kept set, but genesis's header no
+    # longer reads, so its body cannot be named and the prune deletes nothing.
+    assert before <= set(_blobs(clone))
+
+
+@pytest.mark.skipif(os.name != "posix", reason="links are checked on POSIX")
+def test_prune_stays_in_the_store_and_follows_no_link(
+    recorded: Recorded, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(checkpoint_mod, "EVERY_TICKS", 1)
+    _start(recorded, tmp_path, "l", ticks=2)
+    clone = tmp_path / "l"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    keep = outside / ("ab" * 32)
+    keep.write_bytes(b"not the store's")
+    planted = _store(clone) / "blobs" / "sha256" / ("ab" * 32)
+    os.symlink(keep, planted)
+    # The clone's audit refuses the link before anything is read or pruned (row C9); the store's
+    # own prune removes a link without following it (tests/store/test_prune.py).
+    with pytest.raises(FluxError) as refused:
+        step_clone(clone, ticks=3)
+    assert refused.value.code.code == "FLX-3408"
+    assert keep.read_bytes() == b"not the store's" and os.path.islink(planted)
+    os.unlink(planted)
+    os.symlink(keep, planted)
+    prune_blobs(_store(clone), [])
+    assert keep.read_bytes() == b"not the store's" and _blobs(clone) == []
+
+
+# -- what a checkpoint is bound to -------------------------------------------------------------
+
+
+def test_a_checkpoint_copied_from_another_clone_of_the_same_world_is_refused(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    _start(recorded, tmp_path, "mine", ticks=4)
+    _start(recorded, tmp_path, "theirs", ticks=4)
+    mine, theirs = tmp_path / "mine", tmp_path / "theirs"
+    for name in ("checkpoints", "checkpoints.json"):
+        target = mine / name
+        if target.is_dir():
+            shutil.rmtree(target)
+            shutil.copytree(theirs / name, target)
+        else:
+            target.write_bytes((theirs / name).read_bytes())
+    # The two heads are equal (the head never reads the clone id), so the clone id refuses it.
+    with pytest.raises(FluxError) as refused:
+        step_clone(mine, ticks=1)
+    assert refused.value.code.code == "FLX-3409" and "another clone id" in str(refused.value)
+
+
+def test_every_cursor_of_a_checkpoint_names_the_continuation_block_and_the_head_its_genesis(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    _start(recorded, tmp_path, "b", ticks=3)
+    clone = tmp_path / "b"
+    manifest = json.loads((clone / "clone.json").read_bytes())
+    entry = _receipt(clone)[-1]
+    assert {line["cursor"]["block"] for line in _body_lines(clone, entry)} == {
+        manifest["preimage"]["clone"]
+    }
+    leaves = (clone / "leaves.ndjson").read_bytes().splitlines()
+    assert leaves[0] == leaf_mod.genesis_leaf(manifest["genesis"])
+    assert entry.head == leaf_mod.head(leaves[: entry.tick + 1])
+
+
+# -- a resume gives the bytes of one run, at --jobs 1 and 4 ------------------------------------
+
+
+def _record(base: Path, jobs: int) -> Recorded:
+    target = prepare(base, name=f"jobs-{jobs}")
+    state = base / f"state-jobs-{jobs}"
+    planned = plan_module.plan(target, state_dir=state, kernel=KERNEL_V2.version, stage=False)
+    assert planned.success, planned.stderr
+    applied = apply_module.apply(
+        target, run_id=planned.artifacts["run_id"], state_dir=state, jobs=jobs
+    )
+    assert applied.success, applied.stderr
+    return Recorded(target, state, planned.artifacts["run_id"])
+
+
+def _record_bytes(clone: Path) -> Dict[str, bytes]:
+    found = {"leaves.ndjson": (clone / "leaves.ndjson").read_bytes()}
+    for path in sorted((clone / "segments").rglob("*")):
+        if path.is_file():
+            found[path.relative_to(clone).as_posix()] = path.read_bytes()
+    return found
+
+
+@pytest.mark.parametrize("jobs", [1, 4])
+def test_a_resumed_clone_writes_the_bytes_of_an_uninterrupted_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, jobs: int
+) -> None:
+    held = _record(tmp_path, jobs)
+    # The clone's own regeneration of genesis runs at the same --jobs.
+    monkeypatch.setattr(apply_module, "apply", functools.partial(apply_module.apply, jobs=jobs))
+    whole = _start(held, tmp_path, "whole", ticks=10)
+    _start(held, tmp_path, "cut", ticks=3)
+    step_clone(tmp_path / "cut", ticks=4)
+    resumed = resume_clone(tmp_path / "cut", ticks=3)
+    assert resumed.resumed_from == 7 and resumed.head == whole.head
+    assert _record_bytes(tmp_path / "cut") == _record_bytes(tmp_path / "whole")
+    genesis = resume_clone(tmp_path / "cut", ticks=0, from_genesis=True)
+    assert genesis.head == whole.head
