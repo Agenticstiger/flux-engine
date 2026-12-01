@@ -64,7 +64,8 @@ def _keywords(fn: Any) -> Set[str]:
 
 @pytest.mark.unit
 def test_every_stage_has_a_facade_callable() -> None:
-    assert sorted(engine.__all__) == sorted(StageName)
+    """One coroutine per stage, and the one function that renders their results."""
+    assert sorted(engine.__all__) == sorted([*StageName, "envelope"])
     for name in StageName:
         assert asyncio.iscoroutinefunction(getattr(engine, name)), name
 

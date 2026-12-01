@@ -24,6 +24,12 @@ boundaries cannot drift apart again: a library host that could not sign a
 fidelity record, or could not accept a declared-baseline drift, was
 structurally confined to a subset of what the command line can do.
 
+:func:`envelope` turns any result this module returns into the document
+``fluxsim <stage> --json`` prints for it, with its ``formatVersion``
+(:mod:`flux_engine.result_format`): a host that stores or forwards results
+holds one versioned, schema-backed shape whether it called the library or
+ran the command.
+
 Kernel packages (``core``, ``world``, ``runtime``, ``expr``, ``seam``) may
 not import this module -- see the import-linter contract in
 ``pyproject.toml`` -- so nothing here is on any digest path; it is purely
@@ -37,6 +43,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Mapping, Optional, Sequence, Union
 
 from flux_engine.api.stages import StageResult, failure_result
+from flux_engine.result_format import envelope
 from flux_engine.stages.apply import apply as _apply_stage
 from flux_engine.stages.plan import plan as _plan_stage
 from flux_engine.stages.replay import replay as _replay_stage
@@ -48,7 +55,7 @@ from flux_engine.stages.verify import verify as _verify_stage
 if TYPE_CHECKING:
     from flux_engine.concordance.sampling import SampleRequest
 
-__all__ = ["apply", "plan", "replay", "run", "ship", "validate", "verify"]
+__all__ = ["apply", "envelope", "plan", "replay", "run", "ship", "validate", "verify"]
 
 
 async def _call(fn: Any, timeout: Optional[float], stage: str, /, **kwargs: Any) -> StageResult:

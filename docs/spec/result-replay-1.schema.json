@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agenticstiger.github.io/flux/engine/spec/result/1/FluxReplayResult.json",
+  "title": "FLUX replay result, format 1.x",
+  "description": "What `fluxsim replay --json` prints and `flux_engine.engine.envelope` returns for a replay result, format 1.x. docs/spec/RESULT-SPEC.md states the rules: a consumer rejects a document whose major version is not 1 and ignores keys it does not recognise, so every object here is open to keys a later minor version adds.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/succeeded"
+    },
+    {
+      "$ref": "#/$defs/failed"
+    }
+  ],
+  "$defs": {
+    "formatVersion": {
+      "type": "string",
+      "pattern": "^1\\.(0|[1-9][0-9]*)$",
+      "description": "The version of this document's shape, major.minor. This schema covers every 1.x document: a minor version only adds."
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "A content digest, sha256 over the canonical form."
+    },
+    "runId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$",
+      "description": "A run's identifier: the first 16 hex digits of its plan digest."
+    },
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "description": "Why the command failed.",
+      "properties": {
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^FLX-[0-9]{4}$",
+          "description": "The catalogued code of the failure (fluxsim explain <code>), or null for a failure with no catalogued code."
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The failure's message, as stderr printed it, or null when it printed none."
+        }
+      }
+    },
+    "replayArtifacts": {
+      "type": "object",
+      "description": "The run replayed and the digest it reached, equal to the asserted one.",
+      "required": [
+        "run_digest",
+        "run_id"
+      ],
+      "properties": {
+        "run_digest": {
+          "$ref": "#/$defs/digest",
+          "description": "The digest the replay reached."
+        },
+        "run_id": {
+          "$ref": "#/$defs/runId",
+          "description": "The run replayed."
+        }
+      }
+    },
+    "succeeded": {
+      "type": "object",
+      "description": "A replay that exited 0.",
+      "required": [
+        "formatVersion",
+        "stage",
+        "exitCode",
+        "ok",
+        "artifacts",
+        "error"
+      ],
+      "properties": {
+        "formatVersion": {
+          "$ref": "#/$defs/formatVersion"
+        },
+        "stage": {
+          "const": "replay"
+        },
+        "exitCode": {
+          "const": 0
+        },
+        "ok": {
+          "const": true
+        },
+        "artifacts": {
+          "$ref": "#/$defs/replayArtifacts"
+        },
+        "error": {
+          "type": "null"
+        }
+      }
+    },
+    "failed": {
+      "type": "object",
+      "description": "A replay that exited non-zero. The envelope and its error are guaranteed; the artifacts hold what the stage reached before it stopped, and no key in them is.",
+      "required": [
+        "formatVersion",
+        "stage",
+        "exitCode",
+        "ok",
+        "artifacts",
+        "error"
+      ],
+      "properties": {
+        "formatVersion": {
+          "$ref": "#/$defs/formatVersion"
+        },
+        "stage": {
+          "const": "replay"
+        },
+        "exitCode": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ok": {
+          "const": false
+        },
+        "artifacts": {
+          "type": "object"
+        },
+        "error": {
+          "$ref": "#/$defs/error"
+        }
+      }
+    }
+  }
+}

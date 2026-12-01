@@ -351,3 +351,17 @@ def test_the_envelope_the_index_shows_has_the_keys_of_a_real_envelope(
     assert main(["validate", str(tmp_path / "demo"), "--json"]) == 0
     real = json.loads(capsys.readouterr().out)
     assert set(shown) == set(real)
+
+
+def test_every_schema_the_package_ships_is_copied_whatever_its_major(tmp_path: Path) -> None:
+    """A major version adds its schemas beside the old ones (RESULT-SPEC section 5), so the
+    copies follow the files the package holds, not the current major: the published copies of
+    an older major stay generated, and are never reported stale or removed."""
+    for name in ("result-plan-1.schema.json", "result-plan-2.schema.json"):
+        (tmp_path / name).write_text(json.dumps({"name": name}), encoding="utf-8")
+    (tmp_path / "notes.txt").write_text("not a schema", encoding="utf-8")
+    copies = gen_docs.result_schema_copies(tmp_path)
+    assert sorted(copies) == ["spec/result-plan-1.schema.json", "spec/result-plan-2.schema.json"]
+    assert json.loads(copies["spec/result-plan-2.schema.json"]) == {
+        "name": "result-plan-2.schema.json"
+    }
