@@ -29,6 +29,7 @@ from flux_engine.clone import (
     CHANGE,
     END_CLOSE,
     END_FINAL,
+    MAX_STEPS_PER_TICK,
     UNTRACKED,
     Continuation,
     ContinuationStats,
@@ -39,6 +40,7 @@ from flux_engine.clone import (
     Step,
     StepCursor,
     advance,
+    check_step_rate,
     continue_entity,
     horizon_state,
     horizon_states,
@@ -50,7 +52,7 @@ from flux_engine.core.seedtree import key_label
 from flux_engine.generator.history import chain_columns, tracked_levels
 from flux_engine.generator.paths import CONTINUE_PATH_SHAPE, continue_path
 from flux_engine.seam.dates import DwellFamilyDeclaration, ExponentialDeclaration
-from flux_engine.seam.history import HistoryEnd
+from flux_engine.seam.history import Histogram, HistoryEnd
 from tests.clone import _reference as ref
 from tests.clone._world import (
     CLOSE,
@@ -501,7 +503,7 @@ def test_any_split_of_the_time_axis_gives_the_same_steps(
     state = states[pick % len(states)]
     unit = cont.day
     end = cont.horizon + length * unit
-    whole = StepCursor(continue_entity(cont, state)).through(end)
+    whole = StepCursor(continue_entity(cont, state), emit=EXPOSE).through(end)
     # Each piece of the axis is read by a cursor of its own, built afresh from the state at G, as a
     # clone resumed at the piece's start would build it: nothing is carried from one piece to the next.
     bounds = [
@@ -511,7 +513,7 @@ def test_any_split_of_the_time_axis_gives_the_same_steps(
     ]
     pieces: List[Step] = []
     for low, high in zip(bounds[:-1], bounds[1:], strict=True):
-        fresh = StepCursor(continue_entity(cont, state)).through(high)
+        fresh = StepCursor(continue_entity(cont, state), emit=EXPOSE).through(high)
         pieces += [step for step in fresh if step.start > low]
     assert pieces == whole
     assert all(step.start <= end for step in whole)
@@ -539,7 +541,7 @@ def test_for_any_entity_starts_strictly_increase_and_equal_the_reference(
 def test_a_cursor_never_hands_a_step_twice_and_keeps_its_place() -> None:
     cont, states = _cached("date, finalVersion, two tracked columns and untracked", "length")
     state = states[3]
-    cursor = StepCursor(continue_entity(cont, state))
+    cursor = StepCursor(continue_entity(cont, state), emit=EXPOSE)
     first = cursor.through(cont.horizon + 100)
     again = cursor.through(cont.horizon + 100)
     assert again == []
@@ -631,9 +633,9 @@ def test_an_exponential_dwell_mean_too_small_for_scale_zero_is_refused_when_buil
 # -- a cursor -------------------------------------------------------------------------------------------
 
 
-def _round_trip(cursor: EntityCursor) -> EntityCursor:
-    text = json.dumps(cursor.as_document(), sort_keys=True, separators=(",", ":"))
-    return EntityCursor.from_document(json.loads(text))
+def _round_trip(cursor: EntityCursor, cont: Continuation) -> EntityCursor:
+    text = json.dumps(cursor.as_document(continuation=cont), sort_keys=True, separators=(",", ":"))
+    return EntityCursor.from_document(json.loads(text), continuation=cont)
 
 
 @pytest.mark.parametrize("case", PROPERTY_CASES, ids=_id)
@@ -648,7 +650,7 @@ def test_resuming_from_any_cursor_gives_the_steps_of_one_uninterrupted_run(
         cursor = start_cursor(cont, state)
         for taken in range(len(whole) + 1):
             # Resume from the cursor after *taken* steps, saved and read back as JSON.
-            resumed = _round_trip(cursor)
+            resumed = _round_trip(cursor, cont)
             assert resumed == cursor
             rest: List[Step] = []
             while len(rest) + taken < len(whole):
@@ -705,44 +707,350 @@ def test_every_draw_is_the_reference_draw() -> None:
         )
 
 
-_GOOD_CURSOR = {
-    "entity": 3,
-    "version": 2,
-    "levels": ["basic", "annual"],
-    "origin": 100,
-    "changeAt": None,
-    "ended": False,
-}
+@lru_cache(maxsize=None)
+def _default() -> Continuation:
+    return _world("date, finalVersion, two tracked columns and untracked").continuation()
+
+
+def _good(**changes: Any) -> Dict[str, Any]:
+    """A cursor document the default continuation reads, with the fields in *changes* replaced."""
+    cont = _default()
+    document: Dict[str, Any] = {
+        "entity": "3",
+        "version": 2,
+        "levels": ["basic", "annual"],
+        "origin": str(cont.horizon),
+        "changeAt": None,
+        "ended": False,
+        "block": cont.block,
+    }
+    return {**document, **changes}
+
+
+def _read(document: Dict[str, Any]) -> EntityCursor:
+    return EntityCursor.from_document(document, continuation=_default())
 
 
 @pytest.mark.parametrize(
     ("field", "bad"),
     [
-        ("entity", "3"),
+        ("entity", 3),
         ("entity", 3.0),
         ("entity", True),
+        ("entity", None),
         ("version", None),
+        ("version", "2"),
         ("levels", "basic"),
         ("levels", ["basic", 1]),
         ("levels", None),
-        ("origin", "100"),
-        ("changeAt", "7"),
+        ("origin", 100),
+        ("changeAt", 7),
         ("changeAt", False),
         ("ended", "false"),
         ("ended", 0),
         ("ended", None),
+        ("block", 5),
+        ("block", None),
     ],
 )
 def test_a_cursor_document_of_the_wrong_type_is_refused_naming_the_field(
     field: str, bad: Any
 ) -> None:
-    assert EntityCursor.from_document(_GOOD_CURSOR).as_document() == _GOOD_CURSOR
+    assert _read(_good()).as_document(continuation=_default()) == _good()
     with pytest.raises(ValueError, match=field):
-        EntityCursor.from_document({**_GOOD_CURSOR, field: bad})
+        _read(_good(**{field: bad}))
 
 
 def test_a_cursor_document_missing_a_field_is_refused_naming_it() -> None:
-    document = {key: value for key, value in _GOOD_CURSOR.items() if key != "origin"}
+    for name in ("origin", "block", "entity"):
+        document = {key: value for key, value in _good().items() if key != name}
+        with pytest.raises(ValueError, match=name):
+            _read(document)
+    later = str(_default().horizon + 9)
+    assert _read(_good(changeAt=later)).change_at == _default().horizon + 9
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "18446744073709551616",
+        "-1",
+        "+1",
+        "03",
+        "00",
+        " 3",
+        "3 ",
+        "3\n",
+        "",
+        "1e3",
+        "3.0",
+        "٣",
+        "0x3",
+    ],
+)
+@pytest.mark.parametrize("field", ["entity", "origin", "changeAt"])
+def test_an_entity_or_an_instant_is_a_canonical_decimal_string_below_two_to_the_64th(
+    field: str, text: str
+) -> None:
+    with pytest.raises(ValueError, match=field):
+        _read(_good(**{field: text}))
+
+
+def _refused_cursor(match: str, **changes: Any) -> None:
+    with pytest.raises(ValueError, match=match):
+        _read(_good(**changes))
+
+
+def test_a_cursor_document_that_is_out_of_range_or_inconsistent_is_refused() -> None:
+    cont = _default()
+    # The largest entity and the smallest are in range, and the one past the top is not.
+    assert _read(_good(entity="0")).entity == 0
+    assert _read(_good(entity="18446744073709551615")).entity == 2**64 - 1
+    _refused_cursor("entity", entity="18446744073709551616")
+    _refused_cursor("version", version=-1)
+    assert _read(_good(version=0)).version == 0
+    # An origin before the horizon names no version of this history's continuation.
+    _refused_cursor("origin", origin=str(cont.horizon - 1))
+    assert _read(_good(origin=str(cont.horizon))).origin == cont.horizon
+    # The change comes after the instant its end draw counts from.
+    _refused_cursor("changeAt", changeAt=str(cont.horizon))
+    _refused_cursor("changeAt", changeAt=str(cont.horizon - 1))
+    # One level for each tracked column.
+    _refused_cursor("levels", levels=["basic"])
+    _refused_cursor("levels", levels=["basic", "annual", "x"])
+    _refused_cursor("levels", levels=[])
+
+
+def test_a_cursor_document_of_another_continuation_block_is_refused() -> None:
+    held = _world("date, finalVersion, two tracked columns and untracked")
+    other = _continuation(held, RULES["flat hazard"])
+    assert other.block != _default().block
+    document = EntityCursor(0, 1, ("basic", "annual"), other.horizon, None).as_document(
+        continuation=other
+    )
+    with pytest.raises(ValueError, match="block"):
+        _read(document)
+    assert EntityCursor.from_document(document, continuation=other).entity == 0
+    _refused_cursor("block", block="sha256:" + "0" * 64)
+    _refused_cursor("block", block="")
+
+
+def test_the_block_a_cursor_carries_is_the_digest_of_the_block_it_is_read_under() -> None:
+    held = _world("date, finalVersion, two tracked columns and untracked")
+    block = read_continuation_block(
+        {"histories": [{"emit": EXPOSE, **RULES["flat hazard"]}]},
+        histories=[held.entry],
+        where="test",
+    )
+    cont = held.continuation(block.rule_for(EXPOSE))
+    assert cont.block == block.digest()
+    assert (
+        _default().block
+        == read_continuation_block({"histories": []}, histories=[held.entry], where="test").digest()
+    )
+
+
+def test_an_entity_id_above_two_to_the_53rd_round_trips_exactly_as_a_string() -> None:
+    cont = _default()
+    entity = 2**63 + 1
+    cursor = EntityCursor(entity, 4, ("pro", "monthly"), cont.horizon + 2**60, cont.horizon + 2**61)
+    document = cursor.as_document(continuation=cont)
+    assert document["entity"] == str(entity) and isinstance(document["entity"], str)
+    assert isinstance(document["origin"], str) and isinstance(document["changeAt"], str)
+    # JSON numbers above 2**53 do not survive a reader that holds them as binary64: strings do.
+    text = json.dumps(document, sort_keys=True, separators=(",", ":"))
+    assert str(entity) in text
+    assert EntityCursor.from_document(json.loads(text), continuation=cont) == cursor
+    with pytest.raises(ValueError, match="entity"):
+        EntityCursor.from_document({**document, "entity": entity}, continuation=cont)
     with pytest.raises(ValueError, match="origin"):
-        EntityCursor.from_document(document)
-    assert EntityCursor.from_document({**_GOOD_CURSOR, "changeAt": 9}).change_at == 9
+        EntityCursor.from_document({**document, "origin": cursor.origin}, continuation=cont)
+
+
+# -- the step cap ---------------------------------------------------------------------------------------
+
+
+def _dense(mean: str = "1") -> Tuple[World, Continuation]:
+    """A history whose versions last a day or so after ``G``: thousands of steps in a few thousand days."""
+    held = _world("date, finalVersion, two tracked columns and untracked")
+    return held, _continuation(held, {"dwell": {"mean": mean}})
+
+
+def test_the_cap_is_4096_steps_in_a_tick() -> None:
+    assert MAX_STEPS_PER_TICK == 4096
+
+
+def test_a_dwell_whose_mean_is_a_unit_in_a_tick_of_ten_thousand_units_is_refused_before_any_draw(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _held, cont = _dense("1")
+
+    def _no_draw(*_args: Any) -> int:
+        raise AssertionError("check_step_rate drew")
+
+    monkeypatch.setattr(Continuation, "draw", _no_draw)
+    with pytest.raises(FluxError) as caught:
+        check_step_rate(cont, 10_000)
+    assert caught.value.code.code == "FLX-3406"
+    assert EXPOSE in str(caught.value) and "dwell" in str(caught.value)
+    check_step_rate(cont, 4096)
+
+
+def test_the_step_rate_check_reads_the_mean_in_the_chains_unit() -> None:
+    held = _world("timestamp, closeLast")
+    day = 86_400_000
+    cont = _continuation(held, {"dwell": {"mean": "2"}})
+    # A mean of two days is two days of milliseconds, so a tick of a day's milliseconds is fine and
+    # one of more than 4096 * 2 days is not.
+    check_step_rate(cont, 4096 * 2 * day)
+    with pytest.raises(FluxError, match="FLX-3406|dwell"):
+        check_step_rate(cont, 4096 * 2 * day + 1)
+
+
+def test_the_step_rate_message_names_the_window_it_checked() -> None:
+    held = _world("timestamp, closeLast")
+    day = 86_400_000
+    cont = _continuation(held, {"dwell": {"mean": "2"}})
+    cap = 4096 * 2 * day
+    # A tick alone: the old wording, a tick that helps.
+    with pytest.raises(FluxError) as plain:
+        check_step_rate(cont, cap + 1)
+    assert f"in a tick of {cap + 1} units" in str(plain.value)
+    assert f"a tick of at most {cap} units" in str(plain.value)
+    # The tick widened to whole days: the message names both, and a tick is advised only by what
+    # the widening leaves.
+    with pytest.raises(FluxError) as widened:
+        check_step_rate(cont, cap + day, tick_units=cap, widening=day)
+    text = str(widened.value)
+    assert f"a window of {cap + day} units (the tick of {cap} units widened to whole days" in text
+    assert f"a tick of at most {cap - day} units" in text
+    # No tick can help when the cap is less than the widening: a longer mean is the only advice.
+    quick = _continuation(held, {"dwell": {"mean": "0.0001"}})
+    with pytest.raises(FluxError) as hopeless:
+        check_step_rate(quick, day + 5, tick_units=1000, widening=day)
+    text = str(hopeless.value)
+    assert "widened to whole days" in text and "tick of at most" not in text
+    assert f"raise the mean to at least {-(-(day + 5) // 4096)} units" in text
+
+
+def test_a_histogram_dwells_mean_counts_its_open_weight_at_the_last_bins_lower_edge() -> None:
+    held = _world("date, finalVersion, two tracked columns and untracked")
+    # One bin of 100 to 200 (101 days, mean 150) at weight 0.1, and an open weight of 0.9 that never
+    # ends and counts as 100: the mean is 0.1 * 150 + 0.9 * 100 = 105.
+    cont = _continuation(
+        held, {"dwell": {"bins": ["100", "200"], "binWeights": ["0.1"], "open": "0.9"}}
+    )
+    check_step_rate(cont, 4096 * 105)
+    with pytest.raises(FluxError) as caught:
+        check_step_rate(cont, 4096 * 105 + 1)
+    assert caught.value.code.code == "FLX-3406"
+
+
+def test_a_dwell_family_checks_each_member_and_the_length_it_leaves_a_level_to() -> None:
+    held = _world("date, finalVersion, two tracked columns and untracked")
+    slow = {"mean": "1000"}
+    states = {"basic": slow, "pro": slow, "team": slow}
+    # Every level of the tracked column has a dwell, so the history's own length is never read.
+    covered = _continuation(held, {"dwell": {"given": "plan", "states": states}})
+    check_step_rate(covered, 10_000)
+    # One member too fast is refused by name.
+    fast = _continuation(
+        held, {"dwell": {"given": "plan", "states": {**states, "pro": {"mean": "1"}}}}
+    )
+    with pytest.raises(FluxError, match="pro"):
+        check_step_rate(fast, 10_000)
+    # A level with no dwell and no otherwise takes the length, whose mean is over 100 days here.
+    partial = _continuation(held, {"dwell": {"given": "plan", "states": {"basic": slow}}})
+    check_step_rate(partial, 10_000)
+    short = world("DATE", length=Histogram(("1", "2"), ("1",))).continuation(
+        read_continuation_block(
+            {
+                "histories": [
+                    {"emit": EXPOSE, "dwell": {"given": "plan", "states": {"basic": slow}}}
+                ]
+            },
+            histories=[world("DATE").entry],
+            where="test",
+        ).rule_for(EXPOSE)
+    )
+    with pytest.raises(FluxError, match="length"):
+        check_step_rate(short, 10_000)
+
+
+def test_the_history_own_length_is_checked_when_the_rule_declares_no_dwell() -> None:
+    held = world("DATE", length=Histogram(("1", "2"), ("1",)))
+    cont = held.continuation()
+    with pytest.raises(FluxError) as caught:
+        check_step_rate(cont, 10_000)
+    assert caught.value.code.code == "FLX-3406" and "length" in str(caught.value)
+    check_step_rate(
+        _world("date, finalVersion, two tracked columns and untracked").continuation(), 10_000
+    )
+
+
+@pytest.mark.parametrize("tick", [0, -1, True, 1.5, "4"])
+def test_a_tick_is_a_whole_number_of_units(tick: Any) -> None:
+    with pytest.raises(ValueError, match="tick"):
+        check_step_rate(_default(), tick)
+
+
+def test_a_call_that_takes_more_than_the_cap_of_steps_is_refused_naming_the_entity_and_instant() -> (
+    None
+):
+    held, cont = _dense()
+    state = next(horizon_states(cont, held.plan))
+    through = cont.horizon + 10_000
+    cursor = StepCursor(continue_entity(cont, state, max_steps=10**6), emit=EXPOSE)
+    with pytest.raises(FluxError) as caught:
+        cursor.through(through)
+    error = caught.value
+    assert error.code.code == "FLX-3406"
+    assert EXPOSE in str(error) and str(state.entity) in str(error) and str(through) in str(error)
+    assert str(MAX_STEPS_PER_TICK) in str(error)
+    # A call whose cap is above the count passes, and holds more than the default cap.
+    wide = StepCursor(continue_entity(cont, state, max_steps=10**6), emit=EXPOSE)
+    steps = wide.through(through, max_steps=10**6)
+    assert len(steps) > MAX_STEPS_PER_TICK
+    # The cap is exact: a call of n steps passes at n and is refused at n - 1.
+    again = StepCursor(continue_entity(cont, state, max_steps=10**6), emit=EXPOSE)
+    assert len(again.through(through, max_steps=len(steps))) == len(steps)
+    short = StepCursor(continue_entity(cont, state, max_steps=10**6), emit=EXPOSE)
+    with pytest.raises(FluxError, match="FLX-3406"):
+        short.through(through, max_steps=len(steps) - 1)
+
+
+def test_the_steps_of_a_call_within_the_cap_are_the_same_with_any_cap() -> None:
+    held, cont = _dense("30")
+    state = next(horizon_states(cont, held.plan))
+    through = cont.horizon + 3000
+    low = StepCursor(continue_entity(cont, state), emit=EXPOSE).through(through)
+    high = StepCursor(continue_entity(cont, state, max_steps=10**6), emit=EXPOSE).through(
+        through, max_steps=10**6
+    )
+    assert low == high and 0 < len(low) < MAX_STEPS_PER_TICK
+
+
+def test_the_steps_an_iterator_hands_out_stop_at_its_cap() -> None:
+    held, cont = _dense()
+    state = next(horizon_states(cont, held.plan))
+    with pytest.raises(FluxError) as caught:
+        list(islice(continue_entity(cont, state), MAX_STEPS_PER_TICK + 1))
+    assert caught.value.code.code == "FLX-3406"
+    assert EXPOSE in str(caught.value) and str(state.entity) in str(caught.value)
+    assert len(list(islice(continue_entity(cont, state), MAX_STEPS_PER_TICK))) == MAX_STEPS_PER_TICK
+    assert len(list(islice(continue_entity(cont, state, max_steps=9000), 5000))) == 5000
+
+
+def test_exactly_the_cap_of_steps_in_a_call_passes_and_the_step_after_it_is_not_counted() -> None:
+    """The cursor peeks the step after the last one it hands out, which the iterator's cap must not refuse."""
+    held, cont = _dense()
+    state = next(horizon_states(cont, held.plan))
+    every = list(islice(continue_entity(cont, state, max_steps=10**6), MAX_STEPS_PER_TICK + 2))
+    through = every[MAX_STEPS_PER_TICK - 1].start
+    assert every[MAX_STEPS_PER_TICK].start > through
+    cursor = StepCursor(continue_entity(cont, state), emit=EXPOSE)
+    assert cursor.through(through) == every[:MAX_STEPS_PER_TICK]
+    # The step held past the cap is the next call's first, and the iterator's cap still holds.
+    with pytest.raises(FluxError) as refused:
+        cursor.through(every[MAX_STEPS_PER_TICK].start)
+    assert refused.value.code.code == "FLX-3406"

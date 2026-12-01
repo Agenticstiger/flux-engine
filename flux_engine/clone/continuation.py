@@ -20,10 +20,16 @@ at a position of one version's ``continue`` path (:data:`~flux_engine.generator.
 so the steps are the same however the time after ``G`` is cut: :class:`StepCursor` hands them
 out up to any time and keeps its place. The functions are pure; no stream is kept and nothing is
 saved between calls but an :class:`EntityCursor`, which :func:`advance` takes and gives back.
+
+**A tick** is one call that brings an entity's steps up to an instant (:meth:`StepCursor.through`,
+:func:`~flux_engine.clone.events.advance_events`). One entity takes at most
+:data:`MAX_STEPS_PER_TICK` steps in a call (``FLX-3406`` past it), and :func:`check_step_rate`
+refuses a continuation whose dwells would take more in a tick of a given length, before any draw.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
@@ -31,10 +37,12 @@ from functools import lru_cache
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.clone.block import YEAR_DAYS, ContinuedHistory, Hazard
-from flux_engine.clone.refusals import refuse
+from flux_engine.clone.refusals import clip, refuse, refuse_rate, refuse_steps
 from flux_engine.core import kernel2
+from flux_engine.core.errors import FluxError
 from flux_engine.core.kernel2 import exponential_units
 from flux_engine.core.seedtree import SeedTreeRoot, key_label, path_key
+from flux_engine.generator.dates import duration_table
 from flux_engine.generator.dwell import (
     Dwell,
     DwellFamily,
@@ -76,6 +84,7 @@ __all__ = [
     "CHANGE",
     "END_CLOSE",
     "END_FINAL",
+    "MAX_STEPS_PER_TICK",
     "POSITION_END",
     "POSITION_LENGTH",
     "POSITION_LIFE",
@@ -89,6 +98,7 @@ __all__ = [
     "Step",
     "StepCursor",
     "advance",
+    "check_step_rate",
     "continuation_for",
     "continue_entity",
     "horizon_state",
@@ -111,6 +121,10 @@ CHANGE = "change"
 UNTRACKED = "untracked"
 END_CLOSE = "end_close"
 END_FINAL = "end_final"
+
+#: The most steps one entity takes in one call, a tick (KERNEL-SPEC-2 section 8.8): a call brings an
+#: entity's steps or events up to an instant, and refuses (``FLX-3406``) past this many.
+MAX_STEPS_PER_TICK = 4096
 
 #: The largest length a draw is cut to: the least a version's whole length can be capped at.
 _TOP = 1 << 62
@@ -236,6 +250,9 @@ class Continuation:
     hazard: Optional[Hazard]
     hazard_place: Optional[int]
     day_before: bool
+    #: The digest of the continuation block this continuation reads (:meth:`ContinuationBlock.digest`):
+    #: a cursor document carries it, so a cursor is read back only under the block that wrote it.
+    block: str
 
     # -- draws --
 
@@ -435,6 +452,119 @@ def _check_rates(hazard: Optional[Hazard], family: Optional[DwellFamily], day: i
                 exponential_units(0, _rate_of(dwell.mean, day), 0)
 
 
+def _table_mean(table: _StartTable) -> Fraction:
+    """The mean of the values *table* picks, in whole units: each bin by its share of the thresholds, at its middle."""
+    held = Fraction(0)
+    before = 0
+    for threshold, first, count in zip(table.thresholds, table.firsts, table.counts, strict=True):
+        held += (threshold - before) * (first + Fraction(count - 1, 2))
+        before = threshold
+    return held / table.thresholds[-1]
+
+
+def _histogram_mean(histogram: DwellHistogram, unit: int) -> Fraction:
+    """The mean of a histogram dwell in units of *unit*, each bin at the middle of the units it holds.
+
+    The ``open`` weight, which draws no end, counts at the lower edge of the last bin, so the
+    mean is never above what the dwell's finite bins say.
+    """
+    days = duration_table(histogram).days
+    weights = [Fraction(weight) for weight in histogram.bin_weights]
+    opened = Fraction(0) if histogram.open is None else Fraction(histogram.open)
+    held = opened * days[-1][0] * unit
+    for weight, (first, last) in zip(weights, days, strict=True):
+        held += weight * (first * unit + Fraction((last - first + 1) * unit - 1, 2))
+    return held / (sum(weights, Fraction(0)) + opened)
+
+
+def _means(continuation: Continuation) -> List[Tuple[str, Fraction]]:
+    """Each dwell and length a continuation can draw a version's length from, with its mean in the chain's unit."""
+    unit = continuation.day
+    found: List[Tuple[str, Fraction]] = []
+    family = continuation.family
+    members: List[Tuple[str, Dwell]] = []
+    uses_length = family is None
+    if family is not None and family.given is None:
+        assert family.otherwise is not None
+        members = [("dwell", family.otherwise)]
+    elif family is not None:
+        members = [(f"dwell.states[{clip(state)}]", dwell) for state, dwell in family.states]
+        if family.otherwise is not None:
+            members.append(("dwell.otherwise", family.otherwise))
+        else:
+            # A level the family does not list takes the history's own length.
+            assert continuation.family_place is not None
+            held = continuation.entry.tracked[continuation.family_place]
+            levels = {name for name, _ in held.transitions}
+            levels.update(target for _, row in held.transitions for target, _ in row)
+            uses_length = not levels <= {state for state, _ in family.states}
+    for place, dwell in members:
+        if isinstance(dwell, ExponentialDwell):
+            found.append((place, dwell.mean * unit))
+        else:
+            found.append((place, _histogram_mean(dwell.histogram, unit)))
+    if uses_length:
+        found.append(("length", _table_mean(length_table(continuation.entry, continuation.kind))))
+    return found
+
+
+def check_step_rate(
+    continuation: Continuation,
+    window_units: int,
+    *,
+    tick_units: Optional[int] = None,
+    widening: int = 0,
+) -> None:
+    """Refuse (``FLX-3406``) a continuation that takes more than :data:`MAX_STEPS_PER_TICK` steps per entity in a window, before any draw.
+
+    *window_units* is the span one call reaches past the tick before it, in the chain's unit: the tick, or the tick
+    widened to whole days because records are dates (see ``lookahead_units``). A step takes a unit
+    at least, and the expected steps of an entity in a window are ``window_units / mean`` for the
+    mean of the dwell (an exponential's ``mean``, a histogram's weighted mean with its ``open``
+    weight at the last bin's lower edge) or of the history's own ``length`` that its versions draw
+    from: every member of a dwell family, and ``length`` where the rule declares no dwell or a level
+    has none. The refusal names the emit and the dwell or length, from the declarations alone, and
+    the window it checked.
+
+    *tick_units* is the tick in the chain's unit, which the message names when the window is wider
+    than it, and *widening* is the most units a window can exceed its tick by. The message advises
+    a shorter tick only when one can help: a tick of at most the cap less the widening. Otherwise
+    it advises a longer mean alone.
+    """
+    if isinstance(window_units, bool) or not isinstance(window_units, int) or window_units < 1:
+        raise ValueError(
+            f"a tick (the window of a call) is a whole number of units of at least 1, not {window_units!r}"
+        )
+    emit = continuation.entry.emit
+    widened = tick_units is not None and window_units > tick_units
+    for place, mean in _means(continuation):
+        mean = max(mean, Fraction(1))
+        if window_units > MAX_STEPS_PER_TICK * mean:
+            cap = int(MAX_STEPS_PER_TICK * mean)
+            if widened:
+                held = (
+                    f"a window of {window_units} units (the tick of {tick_units} units widened "
+                    "to whole days, because records are dates)"
+                )
+                tick = cap - widening
+            else:
+                held = f"a tick of {window_units} units"
+                tick = cap
+            if tick >= 1:
+                advice = f"raise the mean or take a tick of at most {tick} units"
+            else:
+                advice = (
+                    f"raise the mean to at least {-(-window_units // MAX_STEPS_PER_TICK)} units: "
+                    "no shorter tick helps, as a window is whole days"
+                )
+            raise refuse_rate(
+                emit,
+                place,
+                f"a mean of {float(mean):.6g} units gives more than {MAX_STEPS_PER_TICK} expected "
+                f"steps for one entity in {held}; {advice}",
+            )
+
+
 def continuation_for(
     root: SeedTreeRoot,
     sim_id: str,
@@ -444,8 +574,12 @@ def continuation_for(
     kind: LogicalKind,
     specs: Sequence[TrackedSpec],
     rule: Optional[ContinuedHistory] = None,
+    block: str,
 ) -> Continuation:
     """The continuation of *entry*'s emit under *rule* (the block's entry for it, or ``None`` for none).
+
+    *block* is the digest of the continuation block *rule* is from (:meth:`ContinuationBlock.digest`),
+    which cursor documents carry; it is required, so a cursor is never bound to a digest made up here.
 
     *specs* are the entry's tracked columns' draws in tracked order (:func:`~flux_engine.generator.history.tracked_spec`).
     Refused (``FLX-3403``): a hazard on a history with no ``end`` entry, a ``dayBefore`` chain
@@ -497,6 +631,7 @@ def continuation_for(
         hazard=hazard,
         hazard_place=(None if hazard is None or hazard.given is None else places.get(hazard.given)),
         day_before=day_before,
+        block=block,
     )
 
 
@@ -569,32 +704,90 @@ class EntityCursor:
     change_at: Optional[int]
     ended: bool = False
 
-    def as_document(self) -> Dict[str, Any]:
-        """The cursor as a JSON document: integers, a list of level texts, ``null`` and a boolean."""
+    def as_document(self, *, continuation: "Continuation") -> Dict[str, Any]:
+        """The cursor as a JSON document of the *continuation* it belongs to.
+
+        The entity and every instant are decimal strings, since a JSON number above ``2**53`` is
+        not read back exactly (RFC 7493 section 2.2); ``version`` is an integer, ``levels`` a list
+        of level texts, ``ended`` a boolean and ``block`` the digest of the continuation block.
+        """
         return {
-            "entity": self.entity,
+            "entity": str(self.entity),
             "version": self.version,
             "levels": list(self.levels),
-            "origin": self.origin,
-            "changeAt": self.change_at,
+            "origin": str(self.origin),
+            "changeAt": None if self.change_at is None else str(self.change_at),
             "ended": self.ended,
+            "block": continuation.block,
         }
 
     @classmethod
-    def from_document(cls, document: Mapping[str, Any]) -> "EntityCursor":
-        """The cursor :meth:`as_document` wrote; a field of the wrong type is a ``ValueError`` naming it."""
+    def from_document(
+        cls, document: Mapping[str, Any], *, continuation: "Continuation"
+    ) -> "EntityCursor":
+        """The cursor :meth:`as_document` wrote for *continuation*, or a ``ValueError`` naming the field.
+
+        Refused: a field of the wrong type; an entity or an instant that is not a canonical
+        decimal in ``[0, 2**64)`` (no sign, no leading zero, no space); a negative ``version``;
+        an ``origin`` before ``G``; a ``changeAt`` that is not after ``origin``; a ``levels`` list
+        that is not one level for each tracked column; and a ``block`` that is not the digest of
+        the continuation block *continuation* reads.
+        """
         levels = document_field(document, "levels", (list, tuple))
         if not all(isinstance(text, str) for text in levels):
             raise ValueError("cursor field 'levels' must hold only text")
-        change_at = document_field(document, "changeAt", (int, type(None)))
+        if len(levels) != len(continuation.entry.tracked):
+            raise ValueError(
+                f"cursor field 'levels' must hold one level for each of the "
+                f"{len(continuation.entry.tracked)} tracked columns"
+            )
+        entity = document_instant(document, "entity")
+        version = document_field(document, "version", int)
+        if version < 0:
+            raise ValueError("cursor field 'version' must be 0 or more")
+        origin = document_instant(document, "origin")
+        if origin < continuation.horizon:
+            raise ValueError("cursor field 'origin' must not be before the horizon")
+        change_at = document_instant(document, "changeAt", null=True)
+        if change_at is not None and change_at <= origin:
+            raise ValueError("cursor field 'changeAt' must be after 'origin'")
+        document_block(document, continuation.block)
         return cls(
-            entity=document_field(document, "entity", int),
-            version=document_field(document, "version", int),
+            entity=entity,
+            version=version,
             levels=tuple(levels),
-            origin=document_field(document, "origin", int),
+            origin=origin,
             change_at=change_at,
             ended=document_field(document, "ended", bool),
         )
+
+
+#: A canonical decimal below ``2**64``: no sign, no leading zero, no space, at most 20 digits.
+_DECIMAL_TEXT = re.compile(r"0|[1-9][0-9]{0,19}")
+_BELOW = 1 << 64
+
+
+def document_instant(document: Mapping[str, Any], name: str, *, null: bool = False) -> Any:
+    """Field *name* of a cursor document, an entity or an instant: a canonical decimal string in ``[0, 2**64)``.
+
+    A cursor writes its entity and its instants as decimal strings, since a JSON number above
+    ``2**53`` does not round-trip (RFC 7493 section 2.2), and reads back no other form: not a
+    number, not a sign, a leading zero, a space or a digit outside ``0`` to ``9``. ``None`` is
+    read for a field *null* allows.
+    """
+    kinds: Any = (str, type(None)) if null else str
+    text = document_field(document, name, kinds)
+    if text is None:
+        return None
+    if _DECIMAL_TEXT.fullmatch(text) is None or int(text) >= _BELOW:
+        raise ValueError(f"cursor field {name!r} must be a decimal string below 2**64")
+    return int(text)
+
+
+def document_block(document: Mapping[str, Any], block: str) -> None:
+    """Refuse a cursor document whose ``block`` is not *block*, the digest of the block in use."""
+    if document_field(document, "block", str) != block:
+        raise ValueError("cursor field 'block' is not the digest of the continuation block in use")
 
 
 def document_field(document: Mapping[str, Any], name: str, kinds: Any) -> Any:
@@ -682,8 +875,20 @@ def advance(cont: Continuation, cursor: EntityCursor) -> Tuple[Optional[Step], E
     )
 
 
+class _StepCap(FluxError):
+    """The iterator's own cap, with the step it drew past it: :class:`StepCursor` reads where that step starts."""
+
+    def __init__(self, code: Any, detail: str, step: "Step") -> None:
+        super().__init__(code, detail)
+        self.step = step
+
+
 def continue_entity(
-    cont: Continuation, state: EntityAtHorizon, stats: Optional[ContinuationStats] = None
+    cont: Continuation,
+    state: EntityAtHorizon,
+    stats: Optional[ContinuationStats] = None,
+    *,
+    max_steps: int = MAX_STEPS_PER_TICK,
 ) -> Iterator[Step]:
     """The steps of one entity after ``G``, in time order, drawn lazily: :func:`advance` from :func:`start_cursor`.
 
@@ -691,12 +896,24 @@ def continue_entity(
     reading at a time (:class:`StepCursor`) or at the reach. It ends of its own accord only when
     nothing more can happen: the entity ended, or its version never changes (a dwell drew no end)
     and no hazard ends it. *stats* counts the versions drawn past the last edge of their dwell.
+
+    The iterator is one call: it hands out at most *max_steps* steps, and asked for one more it
+    refuses (``FLX-3406``, naming the emit, the entity and the start of the last step it handed
+    out). A driver that reads across ticks holds a :class:`StepCursor` and gives the iterator a
+    *max_steps* for the whole read.
     """
     cursor = start_cursor(cont, state, stats)
+    handed = 0
+    last = cont.horizon
     while True:
         step, cursor = advance(cont, cursor)
         if step is None:
             return
+        if handed >= max_steps:
+            refusal = refuse_steps(cont.entry.emit, state.entity, last, max_steps)
+            raise _StepCap(refusal.code, refusal.detail, step)
+        handed += 1
+        last = step.start
         yield step
 
 
@@ -705,15 +922,26 @@ class StepCursor:
 
     The steps do not depend on how the time after ``G`` is cut, so any split of ``(G, T]`` into
     consecutive pieces gives the same steps as one read to ``T``.
+
+    *emit* is the history's emit, which a refusal names. *steps* is the entity's
+    :func:`continue_entity`, given a ``max_steps`` for the whole read, since the cap of
+    :meth:`through` is the one that holds a tick.
     """
 
-    def __init__(self, steps: Iterator[Step]) -> None:
+    def __init__(self, steps: Iterator[Step], *, emit: str) -> None:
+        self._emit = emit
         self._steps = steps
         self._held: Optional[Step] = None
         self._done = False
+        self._capped: Optional[FluxError] = None
 
-    def through(self, until: int) -> List[Step]:
-        """Every step not yet handed out whose ``start`` is at or before *until*."""
+    def through(self, until: int, *, max_steps: int = MAX_STEPS_PER_TICK) -> List[Step]:
+        """Every step not yet handed out whose ``start`` is at or before *until*.
+
+        A call is a tick: more than *max_steps* steps in it is ``FLX-3406``, naming the emit, the
+        entity and *until*. The steps that call had taken are not kept, so a cursor that refused
+        is not read again.
+        """
         found: List[Step] = []
         while True:
             if self._held is None:
@@ -724,8 +952,16 @@ class StepCursor:
                 except StopIteration:
                     self._done = True
                     break
+                except _StepCap as capped:
+                    # The step the iterator drew past its cap is only looked at: it counts against
+                    # the cap when it is handed out, and not when it starts after *until*.
+                    self._held, self._capped = capped.step, capped
             if self._held.start > until:
                 break
+            if self._capped is not None:
+                raise self._capped
+            if len(found) >= max_steps:
+                raise refuse_steps(self._emit, self._held.entity, until, max_steps)
             found.append(self._held)
             self._held = None
         return found

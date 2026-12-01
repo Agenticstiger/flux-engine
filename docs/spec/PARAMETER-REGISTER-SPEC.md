@@ -303,8 +303,9 @@ A `levels` list that names the levels of a column, as `history[<n>].tracked[].in
 
 Not counted are the namespace's declarations of what a patch or a consumer asks for, and the ones
 that hold no number: `bridges`, `associations`, `asOf`, `snapshots`, `copies`, `generators`,
-`overlay`, `consumers`, `responses`, `forecasts` and `privacy`. A number there is read by the run but has no
-entry and no share in the record, so a calibration cannot name it (`FLX-3706`).
+`overlay`, `consumers`, `responses`, `forecasts` and `privacy`. Nor is `continuation`, whose numbers a
+clone reads past the end of the run and the run never reads (KERNEL-SPEC-2 section 8.8). A number there
+has no entry and no share in the record, so a calibration cannot name it (`FLX-3706`).
 
 **Counting a position changes the record of a run that declares it.** The numbers of a key a
 Simulation does not declare are not there to count, so a run that declares none of the keys above

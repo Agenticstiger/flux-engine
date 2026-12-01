@@ -98,6 +98,7 @@ from flux_engine.seam.overlay import overlaid_profile
 from flux_engine.seam.parameters import check_profile_citations
 from flux_engine.seam.profile import require_profile
 from flux_engine.seam.resolve import (
+    EXTENSION_NAMESPACE,
     FLX_3105,
     declared_generators,
     declared_overlay,
@@ -974,6 +975,7 @@ def plan_with_result(
             era=_pipeline.PlanEra(periodic_rows=_periodic_budget(max_rows), hold_ranges=True),
         )
         pinned, document, digested = planned_record(result)
+        _check_continuation(result)
     except FluxError as error:
         return (
             StageResult(
@@ -1105,6 +1107,7 @@ def plan_with_result(
                         result.files_not_hashed,
                         tuple(o.coverage for o in result.emits if o.coverage is not None),
                         _not_generated_of(result),
+                        continuation=_continuation_lines(result),
                     ),
                     *(
                         result.scale_floors[name].note(result.scale)
@@ -1144,6 +1147,7 @@ def _plan_stdout(
     files_not_hashed: Sequence[str],
     coverage: Sequence[ExposeCoverage] = (),
     not_generated: Sequence[NotGenerated] = (),
+    continuation: Sequence[str] = (),
 ) -> str:
     """Where the plan landed, which files it did not hash, and which columns defaulted.
 
@@ -1200,7 +1204,37 @@ def _plan_stdout(
             "--strict-coverage refuses the run, and so does strictCoverage in the bundle; "
             "fluxsim explain FLX-3305 says what to do about a declaration"
         )
+    lines.extend(continuation)
     return "\n".join(lines)
+
+
+def _declares_continuation(result: "_pipeline.PipelineResult") -> bool:
+    """Whether the Simulation names a ``continuation`` key, read without loading the clone package."""
+    extensions = result.cast.simulation.get("extensions")
+    namespace = extensions.get(EXTENSION_NAMESPACE) if isinstance(extensions, Mapping) else None
+    return isinstance(namespace, Mapping) and "continuation" in namespace
+
+
+def _check_continuation(result: "_pipeline.PipelineResult") -> None:
+    """Refuse a continuation block no clone could run (``FLX-3403``); nothing for a bundle without one."""
+    if not _declares_continuation(result):
+        return
+    from flux_engine.clone.plan_lines import check_continuation
+
+    check_continuation(result)
+
+
+def _continuation_lines(result: "_pipeline.PipelineResult") -> Tuple[str, ...]:
+    """One line per continued history, for the plan's stdout only; ``()`` without a block.
+
+    Never part of the plan document, so no digest moves. The clone package is imported here and
+    only for a bundle that declares the block, so neither this module nor ``--help`` loads it.
+    """
+    if not _declares_continuation(result):
+        return ()
+    from flux_engine.clone.plan_lines import plan_lines
+
+    return plan_lines(result)
 
 
 def render_document(document: Dict[str, Any]) -> str:

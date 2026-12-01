@@ -19,6 +19,7 @@ from flux_engine.clone import (
     END_CLOSE,
     ContinuedEvent,
     EntityAtHorizon,
+    EntityCursor,
     EventCursor,
     advance_events,
     continue_entity,
@@ -333,8 +334,10 @@ def test_resuming_the_events_from_any_cursor_gives_the_events_of_one_uninterrupt
         whole = list(islice(continued_events(stream, state, through=_FAR), 12))
         cursor = start_events(stream, start_cursor(cont, state))
         for taken in range(len(whole)):
-            text = json.dumps(cursor.as_document(), sort_keys=True, separators=(",", ":"))
-            resumed = EventCursor.from_document(json.loads(text))
+            text = json.dumps(
+                cursor.as_document(stream=stream), sort_keys=True, separators=(",", ":")
+            )
+            resumed = EventCursor.from_document(json.loads(text), stream=stream)
             assert resumed == cursor
             rest: List[ContinuedEvent] = []
             while len(rest) + taken < len(whole):
@@ -438,7 +441,11 @@ def test_resuming_from_the_cursor_a_stop_returns_gives_the_events_of_a_later_thr
             start = start_events(stream, start_cursor(cont, state))
             early, late = cont.horizon + 300 * unit, cont.horizon + 1500 * unit
             first, stopped = _through(stream, start, early)
-            resumed, _ = _through(stream, EventCursor.from_document(stopped.as_document()), late)
+            resumed, _ = _through(
+                stream,
+                EventCursor.from_document(stopped.as_document(stream=stream), stream=stream),
+                late,
+            )
             whole, _ = _through(stream, start, late)
             assert first + resumed == whole
             assert all(event.instant <= late for event in whole)
@@ -461,20 +468,122 @@ def test_an_entity_that_ended_stops_whatever_through_is() -> None:
     assert ended > 0
 
 
-@pytest.mark.parametrize("bad", ["12", 12.0, True, None])
-def test_an_events_cursor_document_of_the_wrong_type_is_refused_naming_the_field(bad: Any) -> None:
-    steps = {
-        "entity": 0,
+def _steps_document(stream: Any, **changes: Any) -> Dict[str, Any]:
+    cont = stream.history
+    document: Dict[str, Any] = {
+        "entity": "0",
         "version": 1,
-        "levels": ["basic"],
-        "origin": 5,
-        "changeAt": 9,
+        "levels": ["basic", "annual"],
+        "origin": str(cont.horizon),
+        "changeAt": str(cont.horizon + 9),
         "ended": False,
+        "block": cont.block,
     }
-    assert EventCursor.from_document({"steps": steps, "record": 12}).record == 12
+    return {**document, **changes}
+
+
+def _stream() -> Any:
+    held = _world("DATE")
+    return event_stream(_continuation(held), _entry(), date_kind=held.kind)
+
+
+@pytest.mark.parametrize("bad", [12, 12.0, True, None])
+def test_an_events_cursor_document_of_the_wrong_type_is_refused_naming_the_field(bad: Any) -> None:
+    stream = _stream()
+    steps = _steps_document(stream)
+    good = {"steps": steps, "record": str(stream.first_record), "block": stream.history.block}
+    assert EventCursor.from_document(good, stream=stream).record == stream.first_record
     with pytest.raises(ValueError, match="record"):
-        EventCursor.from_document({"steps": steps, "record": bad})
+        EventCursor.from_document({**good, "record": bad}, stream=stream)
     with pytest.raises(ValueError, match="steps"):
-        EventCursor.from_document({"steps": [steps], "record": 12})
+        EventCursor.from_document({**good, "steps": [steps]}, stream=stream)
     with pytest.raises(ValueError, match="ended"):
-        EventCursor.from_document({"steps": {**steps, "ended": "false"}, "record": 12})
+        EventCursor.from_document({**good, "steps": {**steps, "ended": "false"}}, stream=stream)
+
+
+def test_an_events_cursor_document_that_is_out_of_range_or_of_another_block_is_refused() -> None:
+    stream = _stream()
+    steps = _steps_document(stream)
+    good = {"steps": steps, "record": str(stream.first_record), "block": stream.history.block}
+    for text in ("-1", "01", " 7", str(2**64)):
+        with pytest.raises(ValueError, match="record"):
+            EventCursor.from_document({**good, "record": text}, stream=stream)
+    # A record before G+ is one the stream never gives: records are held to it.
+    with pytest.raises(ValueError, match="record"):
+        EventCursor.from_document({**good, "record": str(stream.first_record - 1)}, stream=stream)
+    with pytest.raises(ValueError, match="block"):
+        EventCursor.from_document({**good, "block": "sha256:" + "0" * 64}, stream=stream)
+    missing = {key: value for key, value in good.items() if key != "block"}
+    with pytest.raises(ValueError, match="block"):
+        EventCursor.from_document(missing, stream=stream)
+    # The steps are read as an entity cursor reads them: the block they carry is the one in use,
+    # and a changeAt not after the origin is refused.
+    with pytest.raises(ValueError, match="block"):
+        EventCursor.from_document(
+            {**good, "steps": _steps_document(stream, block="sha256:" + "1" * 64)}, stream=stream
+        )
+    with pytest.raises(ValueError, match="changeAt"):
+        EventCursor.from_document(
+            {**good, "steps": _steps_document(stream, changeAt=str(stream.history.horizon))},
+            stream=stream,
+        )
+
+
+def test_an_events_cursor_writes_its_record_as_a_string_and_its_block() -> None:
+    stream = _stream()
+    cursor = EventCursor(
+        EntityCursor(2**63 + 1, 1, ("basic", "annual"), stream.history.horizon, None),
+        stream.first_record + 2**60,
+    )
+    document = cursor.as_document(stream=stream)
+    assert document["record"] == str(cursor.record) and document["block"] == stream.history.block
+    assert document["steps"]["entity"] == str(2**63 + 1)
+    assert EventCursor.from_document(json.loads(json.dumps(document)), stream=stream) == cursor
+
+
+# -- the step cap ---------------------------------------------------------------------------------------
+
+
+def _dense() -> "tuple[Any, Any, EntityAtHorizon]":
+    """A stream over a history whose versions last a day or so after ``G``."""
+    held = _world("DATE")
+    block = read_continuation_block(
+        {"histories": [{"emit": EXPOSE, "dwell": {"mean": "1"}}]},
+        histories=[held.entry],
+        where="test",
+    )
+    cont = held.continuation(block.rule_for(EXPOSE))
+    stream = event_stream(cont, _entry(lag=None, on=("u", "d")), date_kind=held.kind)
+    return stream, cont, next(horizon_states(cont, held.plan))
+
+
+def test_a_feed_that_drops_every_event_is_refused_past_the_cap_of_steps_in_a_call() -> None:
+    stream, cont, state = _dense()
+    start = start_events(stream, start_cursor(cont, state))
+    through = cont.horizon + 10_000
+    with pytest.raises(FluxError) as caught:
+        advance_events(stream, start, through=through, keep=lambda _e: False)
+    error = caught.value
+    assert error.code.code == "FLX-3406"
+    assert EXPOSE in str(error) and str(state.entity) in str(error) and str(through) in str(error)
+    # A call whose cap is above the count passes, and a smaller one is refused at exactly the count.
+    found, cursor = advance_events(
+        stream, start, through=through, keep=lambda _e: False, max_steps=10**6
+    )
+    assert found is None and cursor.steps.change_at is not None and cursor.steps.change_at > through
+    taken = cursor.steps.version - start.steps.version
+    assert taken > 4096
+    assert advance_events(
+        stream, start, through=through, keep=lambda _e: False, max_steps=taken
+    ) == (None, cursor)
+    with pytest.raises(FluxError, match="FLX-3406"):
+        advance_events(stream, start, through=through, keep=lambda _e: False, max_steps=taken - 1)
+
+
+def test_a_feed_that_keeps_events_takes_one_step_a_call_and_is_not_capped() -> None:
+    stream, cont, state = _dense()
+    cursor = start_events(stream, start_cursor(cont, state))
+    for _ in range(5000):
+        found, cursor = advance_events(stream, cursor, through=_FAR)
+        assert found is not None
+    assert cursor.steps.version > 4096

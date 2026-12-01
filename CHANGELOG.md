@@ -92,14 +92,24 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
 ### Added
 
+- `fluxsim clone start`, `step`, `status` and `replay` run a bundle's continuation forward on a clock, past the end
+  of its recorded history, one tick at a time. Each tick is a leaf, the clone's head is an RFC 9162 tree head over
+  the tick leaves, and a clone directory is the record: stepping it on again regenerates its committed ticks first
+  and refuses the first leaf that differs, and `replay --assert-head` recomputes a head from the bundle and the run
+  alone. The pace and where a run paused are in no digest. No row depends on the tick size, but the head does.
+  `plan` prints one clone reach line, the least over the histories, plus each continued history's key room and its
+  change rates before and after the end of its history, and accepts the continuation block it used to refuse. A
+  step cap (`FLX-3406`) and range checks on the cursor bound a continuation. A clone's record that its
+  recomputation does not reproduce is `FLX-3407`, and a clone directory that cannot be used is `FLX-3408`.
+  A bad argument of a clone command exits 2.
 - The kernel of a history's continuation past its `until` (ADR 0043, KERNEL-SPEC-2 section 8.8), in a new
-  `flux_engine.clone` package that no command reads yet. Each entity's open version takes a remaining life given its
+  `flux_engine.clone` package. Each entity's open version takes a remaining life given its
   age, and later versions take a length, a reason and a next level, with an optional end hazard per year, every draw
   on a new `continue` path addressed by entity and version, so the steps are the same however the time after the
   horizon is cut, and resume from a saved cursor with the steps of one uninterrupted run. Change events take an uncut
   lag and never go before the entity's previous record or on or before the horizon. The rules are
   read from `continuation` under the engine's extension namespace and left out of genesis, so no plan, run or golden
-  moves; `plan` still refuses the key until the clock reads it. A continued emit's keys, its reach and the features a
+  moves. A continued emit's keys, its reach and the features a
   clone refuses in this version are checked by name. `tests/vectors/kernel2-continuation-vectors.json` pins the path.
 - An artefact store. A bundle may keep a blob too big for its YAML under `<bundle>/store/`, laid out as an OCI
   image layout (`oci-layout`, `index.json` and `blobs/sha256/<digest>`) and cited by a descriptor of a media type, a

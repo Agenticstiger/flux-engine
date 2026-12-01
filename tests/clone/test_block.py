@@ -285,3 +285,55 @@ def test_a_dwell_family_reads_as_a_lifetime_reads_one() -> None:
     rule = block.rule_for(EXPOSE)
     assert rule is not None and rule.dwell is not None
     assert block.as_document()["histories"][0]["dwell"]["given"] == "plan"
+
+
+# -- a refusal repeats no declared value at full length -----------------------------------------------
+
+LONG_TEXT = "q" * 500
+
+
+def _long_cases() -> List[Any]:
+    return [
+        pytest.param(_one(end={"hazardPerYear": LONG_TEXT}), id="a hazard that is not a decimal"),
+        pytest.param(
+            _one(end={"hazardPerYear": "9" * 1500}), id="a hazard of more than the most digits"
+        ),
+        pytest.param(
+            _one(end={"hazardPerYear": "0.1", LONG_TEXT: 1}), id="a key the end does not carry"
+        ),
+        pytest.param(
+            _one(end={"given": LONG_TEXT, "states": {"a": "0.1"}}),
+            id="an end given that is not tracked",
+        ),
+        pytest.param(
+            _one(end={"given": "plan", "states": {LONG_TEXT: "x" + LONG_TEXT}}),
+            id="a state whose hazard is not a decimal",
+        ),
+        pytest.param(
+            _one(dwell={"given": LONG_TEXT, "states": {"a": {"mean": "1"}}}),
+            id="a dwell given that is not tracked",
+        ),
+        pytest.param(_one(**{LONG_TEXT: 1}), id="a key an entry does not carry"),
+        pytest.param({"histories": [{"emit": LONG_TEXT}]}, id="an emit with no history entry"),
+        pytest.param({LONG_TEXT: 1, "histories": []}, id="a key the block does not carry"),
+    ]
+
+
+@pytest.mark.parametrize("raw", _long_cases())
+def test_a_refusal_never_repeats_a_declared_value_at_full_length(raw: Any) -> None:
+    with pytest.raises(FluxError) as caught:
+        _read(raw)
+    message = str(caught.value)
+    assert caught.value.code.code == "FLX-3403"
+    # Not the whole value, and not even a long run of it: at most sixteen characters of it.
+    assert "q" * 17 not in message and "9" * 17 not in message and "x" * 17 not in message
+    assert len(message) < 400
+
+
+def test_a_refusal_keeps_the_first_sixteen_characters_of_a_value_and_says_it_was_cut() -> None:
+    with pytest.raises(FluxError) as caught:
+        _read(_one(end={"hazardPerYear": LONG_TEXT}))
+    assert repr("q" * 16) + "..." in str(caught.value)
+    with pytest.raises(FluxError) as caught:
+        _read(_one(end={"hazardPerYear": "short"}))
+    assert "'short'" in str(caught.value) and "..." not in str(caught.value)

@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from flux_engine.clone.refusals import refuse
+from flux_engine.clone.refusals import clip, clip_names, declared_names, refuse, short
 from flux_engine.core.canonical import nfc
 from flux_engine.core.digest import digest_of_document
 from flux_engine.core.errors import get
@@ -192,10 +192,10 @@ def _decimal(text: Any, emit: str, key: str) -> str:
         raise refuse(
             emit,
             key,
-            f"a hazard per year is a decimal string of 0 or more, as '0.1', not {text!r}",
+            f"a hazard per year is a decimal string of 0 or more, as '0.1', not {clip(text)}",
         )
     if len(text) - text.count(".") > MOST_DIGITS:
-        raise refuse(emit, key, f"a hazard of more than {MOST_DIGITS} digits: {text[:16]!r}...")
+        raise refuse(emit, key, f"a hazard of more than {MOST_DIGITS} digits: {clip(text)}")
     return text
 
 
@@ -205,7 +205,7 @@ def _hazard(raw: Any, entry: HistoryEntry) -> Hazard:
         raise refuse(emit, key, "end is a mapping of hazardPerYear, or of given and states")
     unknown = sorted(str(name) for name in raw if str(name) not in _HAZARD_KEYS)
     if unknown:
-        raise refuse(emit, key, f"declares {unknown}; it carries {list(_HAZARD_KEYS)}")
+        raise refuse(emit, key, f"declares {clip_names(unknown)}; it carries {list(_HAZARD_KEYS)}")
     if entry.end is None:
         raise refuse(
             emit,
@@ -227,7 +227,8 @@ def _hazard(raw: Any, entry: HistoryEntry) -> Hazard:
         raise refuse(
             emit,
             "end.given",
-            f"{given!r} is not a tracked column of the history (tracked: {sorted(tracked)})",
+            f"{clip(given)} is not a tracked column of the history "
+            f"(tracked: {declared_names(sorted(tracked))})",
         )
     if "states" not in raw and "otherwise" not in raw:
         raise refuse(emit, key, "end.given lists no states and no otherwise: it holds no hazard")
@@ -240,7 +241,7 @@ def _hazard(raw: Any, entry: HistoryEntry) -> Hazard:
     for text, hazard in states_raw.items():
         if not isinstance(text, str) or not text:
             raise refuse(emit, "end.states", "states has a key that is not a non-empty string")
-        found.append((nfc(text), _decimal(hazard, emit, f"end.states[{text!r}]")))
+        found.append((nfc(text), _decimal(hazard, emit, f"end.states[{clip(text)}]")))
     texts = [text for text, _ in found]
     if len(set(texts)) != len(texts):
         raise refuse(emit, "end.states", "states names one level twice (after NFC)")
@@ -261,8 +262,8 @@ def _dwell(raw: Any, entry: HistoryEntry) -> Duration:
             raise refuse(
                 entry.emit,
                 "dwell.given",
-                f"{found.given!r} is not a tracked column of the history (tracked: "
-                f"{sorted(tracked)})",
+                f"{clip(found.given)} is not a tracked column of the history (tracked: "
+                f"{declared_names(sorted(tracked))})",
             )
     return found
 
@@ -274,15 +275,21 @@ def _read_entry(raw: Any, at: str, histories: Mapping[str, HistoryEntry]) -> Con
     emit = nfc(named) if isinstance(named, str) and named else at
     unknown = sorted(str(name) for name in raw if str(name) not in _ENTRY_KEYS)
     if unknown:
-        raise refuse(emit, None, f"declares {unknown}; an entry carries {list(_ENTRY_KEYS)}")
+        raise refuse(
+            # A declared emit (a key of *histories*) is named in full; any other text is clipped.
+            emit if emit in histories else short(emit),
+            None,
+            f"declares {clip_names(unknown)}; an entry carries {list(_ENTRY_KEYS)}",
+        )
     if emit == at:
         raise refuse(at, "emit", "emit is the non-empty name of a history's emit")
     entry = histories.get(emit)
     if entry is None:
         raise refuse(
-            emit,
+            short(emit),
             "emit",
-            f"{emit!r} has no history entry to continue (histories: {sorted(histories)})",
+            f"{clip(emit)} has no history entry to continue "
+            f"(histories: {declared_names(sorted(histories))})",
         )
     return ContinuedHistory(
         emit=emit,
@@ -309,7 +316,9 @@ def read_continuation_block(
         raise refuse(where, None, "the block is a mapping with a histories list")
     unknown = sorted(str(name) for name in raw if str(name) not in _BLOCK_KEYS)
     if unknown:
-        raise refuse(where, None, f"declares {unknown}; the block carries {list(_BLOCK_KEYS)}")
+        raise refuse(
+            where, None, f"declares {clip_names(unknown)}; the block carries {list(_BLOCK_KEYS)}"
+        )
     listed = raw.get("histories")
     if not isinstance(listed, Sequence) or isinstance(listed, (str, bytes)):
         raise refuse(where, "histories", "histories is a list of {emit, dwell, end} entries")
