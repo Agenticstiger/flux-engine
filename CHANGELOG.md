@@ -22,17 +22,6 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
 ## Unreleased
 
-### Added
-
-- Every `--json` envelope carries `formatVersion`, the version of its shape (`"1.0"`), and the result of each of
-  `validate`, `plan`, `apply`, `run`, `verify`, `ship` and `replay` has a JSON Schema (Draft 2020-12). A minor
-  version only adds keys; a major version is the only one that removes, renames or retypes one, so a caller rejects
-  an unknown major and ignores keys it does not recognise (docs/spec/RESULT-SPEC.md). The schemas ship in the
-  package (`flux_engine.result_format.result_schema`) and are copied to `docs/spec/`; `self_describe()` names the
-  version and every schema's `$id` under `result_format`. `flux_engine.engine.envelope(result)` returns, for any
-  result the facade hands back, the document `fluxsim <stage> --json` prints for it, which the command now prints
-  through it. A dict key in the artifacts that is not a string is printed as its string, sorted with the others.
-
 ### Changed
 
 - A run with more than one job starts its worker pool right after the bundle is loaded, so the workers start while
@@ -84,6 +73,15 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   read from `continuation` under the engine's extension namespace and left out of genesis, so no plan, run or golden
   moves; `plan` still refuses the key until the clock reads it. A continued emit's keys, its reach and the features a
   clone refuses in this version are checked by name. `tests/vectors/kernel2-continuation-vectors.json` pins the path.
+
+- Every `--json` envelope carries `formatVersion`, the version of its shape (`"1.0"`), and the result of each of
+  `validate`, `plan`, `apply`, `run`, `verify`, `ship` and `replay` has a JSON Schema (Draft 2020-12). A minor
+  version only adds keys; a major version is the only one that removes, renames or retypes one, so a caller rejects
+  an unknown major and ignores keys it does not recognise (docs/spec/RESULT-SPEC.md). The schemas ship in the
+  package (`flux_engine.result_format.result_schema`) and are copied to `docs/spec/`; `self_describe()` names the
+  version and every schema's `$id` under `result_format`. `flux_engine.engine.envelope(result)` returns, for any
+  result the facade hands back, the document `fluxsim <stage> --json` prints for it, which the command now prints
+  through it. A dict key in the artifacts that is not a string is printed as its string, sorted with the others.
 
 ## 0.14.0 - 2026-11-29
 
