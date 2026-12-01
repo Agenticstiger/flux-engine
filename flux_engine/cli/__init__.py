@@ -74,6 +74,7 @@ from flux_engine.cli.commands.apply import _cmd_apply
 from flux_engine.cli.commands.calibrate import _cmd_calibrate, check_fit_options
 from flux_engine.cli.commands.clone import (
     _cmd_clone_replay,
+    _cmd_clone_resume,
     _cmd_clone_start,
     _cmd_clone_status,
     _cmd_clone_step,
@@ -343,12 +344,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         clone_dispatch = {
             "start": _cmd_clone_start,
             "step": _cmd_clone_step,
+            "resume": _cmd_clone_resume,
             "status": _cmd_clone_status,
             "replay": _cmd_clone_replay,
         }
         if args.clone_command in clone_dispatch:
             return _run_command(clone_dispatch[args.clone_command], args)
-        _children(parser)["clone"].error("clone requires a subcommand: start, step, status, replay")
+        _children(parser)["clone"].error(
+            "clone requires a subcommand: start, step, resume, status, replay"
+        )
 
     if args.command == "accuracy":
         accuracy_dispatch = {

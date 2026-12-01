@@ -11,6 +11,8 @@
     leaves.ndjson                                   one canonical leaf per line, genesis first
     segments/streams/<exposeId>/<tick:012d>.ndjson  one stream's rows for one tick
     segments/<tick:012d>.manifest.json              the tick's commit: streams, entries, leaf
+    checkpoints/                                    the checkpoints' store (ADR 0040)
+    checkpoints.json                                the checkpoints kept, written after their blobs
 
 ``clone.json`` holds the clone's identity (``cloneId`` and the preimage it is the digest of, with
 a 32-byte random nonce), ``g`` and ``tickMs`` as decimal strings, the bundle's ``inputDigest``, the
@@ -108,6 +110,9 @@ _MAX_LINE_BYTES = 1024 * 1024
 _CHUNK = 1024 * 1024
 
 _SOURCE_NAME = "source.json"
+#: The checkpoints' store and their receipt (:mod:`flux_engine.clone.checkpoint` names the same).
+CHECKPOINT_STORE = "checkpoints"
+CHECKPOINT_RECEIPT = "checkpoints.json"
 _STREAMS_DIR = "streams"
 
 _MANIFEST_KEYS = frozenset(
@@ -912,6 +917,31 @@ class CloneDirectory:
             raise
         self._leaves.append(leaf)
 
+    # -- checkpoints ----------------------------------------------------------------------
+
+    @property
+    def checkpoint_store(self) -> Path:
+        """The root of the checkpoints' store; read and written only through ADR 0040's functions."""
+        return self._root / CHECKPOINT_STORE
+
+    @_guarded_io
+    def read_receipt(self) -> Optional[bytes]:
+        """The bytes of ``checkpoints.json``, read without following a link; ``None`` when there is none."""
+        if not os.path.lexists(self._root / CHECKPOINT_RECEIPT):
+            return None
+        return _read(self._root / CHECKPOINT_RECEIPT, CHECKPOINT_RECEIPT)
+
+    @_guarded_io
+    def write_receipt(self, data: bytes) -> None:
+        """Replace ``checkpoints.json`` with *data* (staged, synced, renamed): a checkpoint's commit."""
+        self._require_writer()
+        _real_dir(self._root, create=False)
+        try:
+            safeio.write_bytes_atomic(self._root / CHECKPOINT_RECEIPT, data)
+        except BaseException:
+            self._broken = True
+            raise
+
     @_guarded_io
     def _append_leaf(self, leaf: bytes) -> None:
         stream: BinaryIO = safeio.open_append(self._root / "leaves.ndjson")
@@ -982,6 +1012,7 @@ class CloneDirectory:
         """
         _audit(self._root)
         expected = {"clone.json", "leaves.ndjson", "segments", _SOURCE_NAME}
+        expected |= {CHECKPOINT_STORE, CHECKPOINT_RECEIPT}
         if sys.platform == "win32":  # pragma: no cover - the lock file is Windows only
             expected.add(".lock")
         for entry in os.scandir(self._root):

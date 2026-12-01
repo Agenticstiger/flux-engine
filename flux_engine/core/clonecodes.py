@@ -5,7 +5,8 @@
 """The codes of a continued history and of a living clone (KERNEL-SPEC-2 section 8.8, ADR 0043).
 
 ``FLX-3406`` is the per-tick step cap, ``FLX-3407`` a clone's record that its recomputation does not
-reproduce and ``FLX-3408`` a clone directory that cannot be used.
+reproduce, ``FLX-3408`` a clone directory that cannot be used and ``FLX-3409`` a checkpoint that does
+not hold.
 
 Light on purpose, like :mod:`flux_engine.core.sizing`: ``fluxsim explain`` lists the codes without
 loading the continuation kernel (:mod:`flux_engine.clone`), which raises them.
@@ -15,7 +16,7 @@ from __future__ import annotations
 
 from flux_engine.core.errors import ErrorCode, register
 
-__all__ = ["FLX_3406", "FLX_3407", "FLX_3408"]
+__all__ = ["FLX_3406", "FLX_3407", "FLX_3408", "FLX_3409"]
 
 FLX_3406: ErrorCode = register(
     "FLX-3406",
@@ -54,4 +55,19 @@ FLX_3408: ErrorCode = register(
     "continuation block, plan, run digest, input digest, G or streams differ). Start the clone in "
     "a new directory, wait for the other writer, or restore the directory and the bundle it was "
     "made from.",
+)
+
+FLX_3409: ErrorCode = register(
+    "FLX-3409",
+    "a clone's checkpoint does not hold",
+    "A clone keeps a checkpoint now and then, so that it resumes without regenerating every tick "
+    "from genesis: a header and a body in the store at checkpoints/ in the clone directory, cited "
+    "by checkpoints.json. A checkpoint is a cache and never evidence, and one is refused when it "
+    "does not hold: a blob that fails the store's read checks, a header stating a body larger than "
+    "1 GiB, a body that inflates past what its header states or to other bytes, a header of "
+    "another kernel, clone or plan, a tree edge whose root is not the head the receipt records or "
+    "the recorded leaves give, row counts other than the segments', or a cursor that is not its "
+    "stream's. The message names the tick and the check, never a byte of the checkpoint. Resume "
+    "with --from genesis, which regenerates from the bundle and reads no checkpoint; across a "
+    "trust boundary, resume from genesis and check the head with clone replay --assert-head.",
 )
