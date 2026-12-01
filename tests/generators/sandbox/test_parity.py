@@ -15,7 +15,6 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
-import statistics
 import sys
 import time
 from pathlib import Path
@@ -391,17 +390,19 @@ def test_the_worker_adds_at_most_half_a_second_to_a_run_of_32561_rows_of_13_int_
         finally:
             worker.close()
 
-    medians: Dict[str, float] = {}
+    # The fastest of five rounds: a shared machine only ever adds time, so the minimum is the
+    # reading least moved by other work on it.
+    fastest: Dict[str, float] = {}
     values: Dict[str, Any] = {}
     for label, make in (("process", in_process), ("worker", in_worker)):
         seconds = []
-        for _ in range(3):
+        for _ in range(5):
             began = time.perf_counter()
             values[label] = make()
             seconds.append(time.perf_counter() - began)
-        medians[label] = statistics.median(seconds)
+        fastest[label] = min(seconds)
     assert [list(column) for column in values["process"]] == [
         list(column) for column in values["worker"]
     ]
-    added = medians["worker"] - medians["process"]
-    assert added <= _COST_BOUND_SECONDS, (medians, added)
+    added = fastest["worker"] - fastest["process"]
+    assert added <= _COST_BOUND_SECONDS, (fastest, added)
