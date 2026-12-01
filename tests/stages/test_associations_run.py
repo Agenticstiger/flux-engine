@@ -337,6 +337,7 @@ def test_what_the_pairing_cannot_hold_is_refused_before_any_row(
     assert caught.value.code.code == "FLX-3403" and needle in str(caught.value)
 
 
+@pytest.mark.usefixtures("memo_check_off")
 def test_a_worker_reads_the_pairing_the_run_worked_out(
     outcome: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

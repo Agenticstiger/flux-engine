@@ -437,6 +437,7 @@ def test_kernel_0_1_0_refuses_a_member_and_names_the_kernel(hooks: Callable[...,
 # -- the layout is the rows -------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("memo_check_off")
 def test_the_layout_is_worked_out_once_with_each_parent_read_once(
     hooks: Callable[..., Stub],
 ) -> None:

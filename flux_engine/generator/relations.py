@@ -108,6 +108,7 @@ from flux_engine.core.permute import PERMUTE_MAX_DOMAIN, permute, permute2
 from flux_engine.core.rng import DrawStream, bernoulli, bounded_uint, uniform53
 from flux_engine.core.seedtree import SeedTreeRoot, digest_bytes, path_label
 from flux_engine.expr2.errors import FLX_6106, FLX_6208, FLX_6210, Expr2Error
+from flux_engine.generator import memo_check
 from flux_engine.generator import rows as _rows
 from flux_engine.generator.associations import PairedSide, paired_sides, pairing_for
 from flux_engine.generator.counts import (
@@ -172,6 +173,7 @@ from flux_engine.seam.keys import ContractKeys, ExposeKeys, Relationship
 from flux_engine.seam.projections import EVENTS_KEY, PERIODS_KEY, SNAPSHOTS_KEY
 
 __all__ = [
+    "clear_layouts",
     "FLX_3403",
     "ChainColumn",
     "CompositeKey",
@@ -1414,35 +1416,42 @@ class RelationReader:
             # The hook itself, not its id: the key keeps it alive, so no later hook can take its id.
             hook,
         )
-        found = _LAYOUTS.get(held)
-        if found is None:
+        counted = driver.counted
+
+        def build() -> CountedLayout:
             eligible: Optional[List[int]] = None
             expected: Optional[List[Fraction]] = None
             groups: Optional[List[int]] = None
             if parent is not None:
                 eligible, expected, groups = self._read_parent(
-                    parent, condition, hook, driver.relationship, driver.counted
+                    parent, condition, hook, driver.relationship, counted
                 )
             try:
-                found = counted_layout(
+                return counted_layout(
                     count_key(root, owner.sim_id, owner.expose_id, driver.relationship),
                     driver.parent.rows,
-                    driver.counted.child_rows,
+                    counted.child_rows,
                     shape=shape,
-                    minimum=driver.counted.minimum or 0,
+                    minimum=counted.minimum or 0,
                     eligible=eligible,
                     expected=expected,
-                    one_to_one=driver.counted.one_to_one,
+                    one_to_one=counted.one_to_one,
                     where=(
                         f"expose {owner.expose_id!r} relationship {driver.relationship!r}"
                         + ("" if condition is None else f" with parentWhen {condition.when!r}")
                     ),
-                    class_shapes=_class_shapes(driver.counted),
+                    class_shapes=_class_shapes(counted),
                     groups=groups,
                 )
             except TooFewChildRows as short:
                 short.child, short.parent = owner.expose_id, driver.parent.expose_id
                 raise
+
+        found = _LAYOUTS.get(held)
+        if found is not None:
+            memo_check.check_hit("counted layouts", found, build)
+        else:
+            found = build()
             if len(_LAYOUTS) >= _LAYOUTS_KEPT:
                 _LAYOUTS.clear()
             _LAYOUTS[held] = found
@@ -1745,10 +1754,16 @@ class RelationReader:
             reference = driver.weight_values
             held = ("reference", reference.digest, reference.column)
             found = _THRESHOLDS.get(held)
-            if found is None:
-                found = weight_thresholds(
-                    reference.values, f"reference column {reference.column!r}"
+
+            def from_reference() -> Tuple[int, ...]:
+                return weight_thresholds(reference.values, f"reference column {reference.column!r}")
+
+            if found is not None:
+                memo_check.check_hit(
+                    "weighted pick thresholds", found, from_reference, once_for=(self, driver)
                 )
+            else:
+                found = from_reference()
                 _remember(held, found)
             return found
         parent = self._plans.get(driver.parent.expose_id)
@@ -1767,11 +1782,10 @@ class RelationReader:
             run_set_key(parent),
             driver.weight,
         )
-        found = _THRESHOLDS.get(key)
-        if found is None:
-            position = [column_plan.column.name for column_plan in parent.columns].index(
-                driver.weight
-            )
+        weight = driver.weight
+
+        def from_parent() -> Tuple[int, ...]:
+            position = [column_plan.column.name for column_plan in parent.columns].index(weight)
             weights: List[Any] = []
             for start in range(0, parent.rows, _WEIGHT_CHUNK):
                 stop = min(start + _WEIGHT_CHUNK, parent.rows)
@@ -1779,9 +1793,15 @@ class RelationReader:
                     row[position]
                     for row in _rows.generate_row_slice(parent, start, stop, root=root)
                 )
-            found = weight_thresholds(
-                weights, f"column {driver.weight!r} of {parent.expose.expose_id!r}"
+            return weight_thresholds(weights, f"column {weight!r} of {parent.expose.expose_id!r}")
+
+        found = _THRESHOLDS.get(key)
+        if found is not None:
+            memo_check.check_hit(
+                "weighted pick thresholds", found, from_parent, once_for=(self, driver)
             )
+        else:
+            found = from_parent()
             _remember(key, found)
         return found
 
@@ -2226,6 +2246,11 @@ _THRESHOLDS_KEPT = 16
 #: over the parent's rows).
 _LAYOUTS: Dict[Tuple[Any, ...], CountedLayout] = {}
 _LAYOUTS_KEPT = 4
+
+
+def clear_layouts() -> None:
+    """Forget the counted layouts this process worked out; a run calls it when it ends."""
+    _LAYOUTS.clear()
 
 
 def _remember(key: Tuple[Any, ...], thresholds: Tuple[int, ...]) -> None:

@@ -67,6 +67,7 @@ def _layout(identity: str, closes: Optional[int]) -> HistoryPlan:
     )
 
 
+@pytest.mark.usefixtures("memo_check_off")
 def test_two_layouts_that_differ_only_in_the_parents_lifetimes_are_each_found_by_their_own_key() -> (
     None
 ):
