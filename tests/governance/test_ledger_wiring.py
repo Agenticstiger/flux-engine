@@ -270,3 +270,47 @@ def test_a_partial_profile_cannot_seed_a_generator_ledger() -> None:
         run_ledgers(profile, [model], delta="1e-9")
     assert code_of(caught.value) == "FLX-4006"
     assert "partial" in str(caught.value)
+
+
+# ------------------------------------------------------------------------------------------------
+# What EVIDENCE.md says (section 10)
+# ------------------------------------------------------------------------------------------------
+
+
+def test_the_ledger_section_states_the_total_then_entries_then_partial_then_what_it_misses() -> (
+    None
+):
+    from flux_engine.evidence.report import render_ledger_section
+
+    model = GeneratorAccount(
+        L.Entry(
+            rel("a model"),
+            L.ZCDpEvent(Decimal("0.5")),
+            "partial",
+            UNIT,
+            leaves_out=("exact one-way counts",),
+        ),
+        records=None,
+        charged=(rel("an unseen release"),),
+    )
+    ledgers = run_ledgers(_profile(), [model], delta="1e-9")
+    text = render_ledger_section(ledgers)
+    order = [
+        "full-cover total",
+        "epsilon",
+        "delta_c",
+        "Canonne, Kamath and Steinke",
+        "dp-accounting 0.7.0",
+        PINNED[:24],
+        "recomputed",
+        "partial",
+        "exact one-way counts",
+        "P1",
+        "no total bounds every release",
+        rel("an unseen release")[:24],
+        "arithmetic",
+    ]
+    positions = [text.find(needle) for needle in order]
+    assert all(position >= 0 for position in positions), dict(zip(order, positions, strict=True))
+    assert positions == sorted(positions), dict(zip(order, positions, strict=True))
+    assert "training" in text

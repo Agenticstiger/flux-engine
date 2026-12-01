@@ -669,6 +669,116 @@ def _minimum(column: Any) -> str:
     return f"{column.minimum.value} or stronger"
 
 
+def _event_text(event: Any) -> str:
+    """An event as EVIDENCE.md names it: its class, its parameters, and its parts counted."""
+    from flux_engine.governance import ledger as L
+
+    if isinstance(event, L.ComposedDpEvent):
+        counted: Dict[str, int] = {}
+        for member in event.events:
+            text = _event_text(member)
+            counted[text] = counted.get(text, 0) + 1
+        parts = "; ".join(
+            text if count == 1 else f"{count} x {text}" for text, count in sorted(counted.items())
+        )
+        return f"ComposedDpEvent of {len(event.events)} parts ({parts})"
+    if isinstance(event, L.SelfComposedDpEvent):
+        return f"SelfComposedDpEvent, {event.count} x {_event_text(event.event)}"
+    if isinstance(event, L.PoissonSampledDpEvent):
+        return (
+            f"PoissonSampledDpEvent at sampling probability {event.sampling_probability} of "
+            f"{_event_text(event.event)}"
+        )
+    fields = {
+        L.ZCDpEvent: ("rho",),
+        L.GaussianDpEvent: ("noise_multiplier",),
+        L.DiscreteGaussianDpEvent: ("sigma", "sensitivity"),
+        L.LaplaceDpEvent: ("noise_multiplier",),
+        L.EpsilonDeltaDpEvent: ("epsilon", "delta"),
+    }[type(event)]
+    shown = ", ".join(f"{name} {getattr(event, name)}" for name in fields)
+    return f"{type(event).__name__} ({shown})"
+
+
+def _unit_text(unit: Any) -> str:
+    following = f", following {', '.join(unit.relationships)}" if unit.relationships else ""
+    return f"one row of {_cell(unit.expose, 'the unit')}{following}"
+
+
+def _rounded(value: Any, places: int = 6) -> str:
+    """A loss rounded up for the reader, so the printed figure is never below the bound."""
+    from decimal import ROUND_CEILING, Decimal
+
+    text = format(value.quantize(Decimal(1).scaleb(-places), rounding=ROUND_CEILING), "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def render_ledger_section(ledgers: Sequence[Any]) -> str:
+    """The run's privacy ledger as EVIDENCE.md states it (ADR 0041 section 10), one per set of records.
+
+    In this order: the full-cover total; each full-cover entry; each partial-cover entry, apart;
+    and what the total does not cover.
+    """
+    blocks: List[str] = []
+    for ledger in ledgers:
+        total = ledger.total
+        named = (
+            f"the records named {_cell(ledger.records, 'by the owner')}"
+            if ledger.records is not None
+            else "the records the pinned profile was made from"
+        )
+        lines = [
+            f"Privacy ledger ({total.version}) of {named}, the full-cover total: epsilon "
+            f"{_rounded(total.epsilon)} at delta {total.delta:.6g}. The delta is split into "
+            f"delta_c {total.delta_c:.6g}, at which the Renyi DP curve converts, and "
+            f"{total.approx_delta:.6g} for the approximate-DP parts, whose epsilon "
+            f"{_rounded(total.approx_epsilon)} adds by basic composition. The conversion is "
+            "Proposition 12 of Canonne, Kamath and Steinke 2020 (their equation 13), at the 156 "
+            "orders of dp-accounting 0.7.0's RdpAccountant"
+            + (f", best at order {total.best_order}." if total.best_order is not None else ".")
+        ]
+        for applied in total.applied:
+            how = "recomputed from its parameters" if applied.recomputed else "checked as stated"
+            converted = (
+                f", converted by group privacy with k {applied.group_size} to "
+                f"{_event_text(applied.converted)}"
+                if applied.converted is not None
+                else ""
+            )
+            lines.append(
+                f"- Release {applied.release}: {_event_text(applied.event)}; {how}; at "
+                f"{_unit_text(applied.unit)}{converted}."
+            )
+        for partial in total.partial:
+            out = "; ".join(_cell(word, "a part") for word in partial.leaves_out)
+            lines.append(
+                f"- Release {partial.release}, partial: {_event_text(partial.event)}. It leaves "
+                f"out: {out}. Graded P1: the account covers the noisy parts only, so it is not in "
+                "the total, meets no floor and no ceiling."
+            )
+        misses = [
+            "The total covers the releases listed here. Any other release of these records is "
+            "its owner's to declare."
+        ]
+        if not total.complete:
+            misses.append(
+                "A release of these records published something no account bounds, so no total "
+                "bounds every release of these records."
+            )
+        if ledger.listed:
+            misses.append(
+                "Releases a generator's account was charged with and that this run does not "
+                "carry: " + ", ".join(ledger.listed) + "."
+            )
+        misses.append(
+            "The engine checked the arithmetic of each account, not the training or the noise "
+            "behind it."
+        )
+        lines.append(" ".join(misses))
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
 def render_privacy_section(grade: Optional[RunGrade]) -> str:
     """The body of ``EVIDENCE.md``'s "Privacy Grade" section.
 
