@@ -7,7 +7,7 @@
 The wall-clock target (1,000 rows of the FLUID 0.7.7 example, every port, in at most a second
 with the process start) is measured by ``tests/bench/test_sample_cold_start.py``; this module
 holds what a CI runner can check on any machine: which modules a sample loads, how many, and
-the memory a request at the cells bound holds.
+the memory a request at the cells bound, and at the columns bound, holds.
 """
 
 from __future__ import annotations
@@ -95,3 +95,27 @@ def test_a_request_at_the_cells_bound_holds_under_256_mib() -> None:
         tracemalloc.stop()
     assert document["parameters"]["cells"] == BOUNDS.max_cells
     assert peak < 256 * 1024 * 1024, f"{peak / 2**20:.1f} MiB at the cells bound"
+
+
+@pytest.mark.slow
+def test_a_request_at_the_columns_bound_holds_under_256_mib() -> None:
+    import tracemalloc
+
+    from flux_engine.sample import BOUNDS, sample_contract
+
+    columns = [
+        {"name": f"c{i}", "type": ("int", "string", "decimal(18,2)", "date")[i % 4]}
+        for i in range(BOUNDS.max_columns)
+    ]
+    text = json.dumps(
+        {"fluidVersion": "0.7.7", "exposes": [{"exposeId": "w", "contract": {"schema": columns}}]}
+    )
+    rows = BOUNDS.max_cells // BOUNDS.max_columns
+    tracemalloc.start()
+    try:
+        document = sample_contract(text, rows=rows, seed="m", as_of="2026-01-31")
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert document["parameters"]["cells"] == BOUNDS.max_cells
+    assert peak < 256 * 1024 * 1024, f"{peak / 2**20:.1f} MiB at the columns bound"

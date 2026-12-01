@@ -44,8 +44,8 @@ def test_the_command_prints_one_json_row_per_line_under_a_header_per_port(
     )
     assert status == 0
     lines = out.strip().splitlines()
-    assert lines[0].startswith("# output readings: 3 rows, sha256:")
-    assert lines[4].startswith("# input-stream ingest-readings/stream: 3 rows, sha256:")
+    assert lines[0].startswith('# output "readings": 3 rows, sha256:')
+    assert lines[4].startswith('# input-stream "ingest-readings/stream": 3 rows, sha256:')
     assert [list(json.loads(line)) for line in lines[1:4]] == [
         ["bed_id", "moisture", "read_at"]
     ] * 3
@@ -97,7 +97,7 @@ def test_a_file_past_the_text_bound_is_refused_unread(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     path = tmp_path / "big.yaml"
-    path.write_bytes(b"#" * (4 * 1024 * 1024 + 1))
+    path.write_bytes(b"#" * (1024 * 1024 + 1))
     status, out, _ = _run(["sample", str(path), "--json"], capsys)
     assert status == 1 and json.loads(out)["error"]["code"] == "FLX-3414"
 
@@ -117,7 +117,7 @@ def test_self_describe_publishes_the_mode_and_its_bounds() -> None:
     assert described["capabilities"]["sample"] is True
     mode = described["sample"]
     assert mode["version"] == "1" and "0.7.7" in mode["fluidVersions"]
-    assert mode["bounds"]["maxRows"] == 10_000 and mode["bounds"]["maxTextBytes"] == 4 * 1024 * 1024
+    assert mode["bounds"]["maxRows"] == 10_000 and mode["bounds"]["maxTextBytes"] == 1024 * 1024
     assert mode["bounds"]["nullFraction"] == "0.1"
     assert schema_ids()["sample"].endswith("/FluxSampleResult.json")
 
@@ -133,11 +133,11 @@ def test_the_rows_help_names_the_published_bound() -> None:
     assert f"1 to {BOUNDS.max_rows} " in (rows.help or "")
 
 
-def test_the_text_bound_is_the_bundle_file_cap() -> None:
+def test_the_text_bound_is_within_the_bundle_file_cap() -> None:
     from flux_engine.sample.bounds import BOUNDS
     from flux_engine.seam.resolve import MAX_FILE_BYTES
 
-    assert BOUNDS.max_text_bytes == MAX_FILE_BYTES
+    assert BOUNDS.max_text_bytes <= MAX_FILE_BYTES
 
 
 def test_the_fluid_versions_are_the_ones_the_flux_schema_accepts() -> None:

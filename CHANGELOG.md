@@ -182,9 +182,12 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   input stream's records in an illustrative envelope (key, headers, a CRC-32 partition, offsets in timestamp order).
   Every value is made from integer draws on the seed tree, so the same text, seed, options and as-of day give the
   same bytes everywhere; each port carries the SHA-256 of its rows' RFC 8785 form, and the result its own
-  `sampleModeVersion`. Every bound is checked before a row is made and published by `self_describe()` under
-  `sample`; the refusals are `FLX-3410` to `FLX-3414` and `FLX-3416` to `FLX-3419`. The result has its schema,
-  `result-sample-1.schema.json`, so the result format is 1.1. The rows show shape only, and the result says so.
+  `sampleModeVersion`. No arithmetic reads the caller's decimal context. Every bound (rows, cells, columns, the
+  bytes the rows can take, a regex's steps per value) is checked before a row is made and published by
+  `self_describe()` under `sample`, and a port's columns are made one at a time, so memory grows with the values and
+  not with the columns; the refusals are `FLX-3410` to `FLX-3414` and `FLX-3416` to `FLX-3420`. The result has its
+  schema, `result-sample-1.schema.json`, so the result format is 1.1. The rows show shape only, and the result says
+  so.
 
 ## 0.14.0 - 2026-11-29
 

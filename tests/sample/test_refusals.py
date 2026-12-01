@@ -162,7 +162,7 @@ def test_flx_3413_a_unique_column_with_too_few_values(sample: Any) -> None:
     [
         ({"rows": 10_001}, None, "10000"),
         ({"seed": "s" * 65}, None, "64"),
-        ({}, "x: " + "a" * (4 * 1024 * 1024), "4194304"),
+        ({}, "x: " + "a" * (1024 * 1024), "1048576"),
         ({"rows": 10_000}, "wide", "1000000"),
         ({}, contract([{"name": "deep", "type": "ARRAY<" * 17 + "INT" + ">" * 17}]), "16"),
     ],

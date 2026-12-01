@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The refusals of ``fluxsim sample``: ``FLX-3410`` to ``FLX-3419``.
+"""The refusals of ``fluxsim sample``: ``FLX-3410`` to ``FLX-3420``.
 
 One code for each reason a sample is refused, so a host can branch on the code and a person
 can read ``fluxsim explain`` for it. Each message names what it refuses (a column, a type, a
@@ -24,6 +24,7 @@ __all__ = [
     "FLX_3417",
     "FLX_3418",
     "FLX_3419",
+    "FLX_3420",
 ]
 
 FLX_3410: ErrorCode = register(
@@ -74,9 +75,13 @@ FLX_3414: ErrorCode = register(
     "a sample request is past a published bound",
     "Every bound is published by `fluxsim describe --self` under `sample.bounds`, and checked "
     "before anything is made: the rows per port, the cells of the whole request (rows times "
-    "every port's leaf columns, a collection counted at its largest size), the nesting depth "
-    "of a type, and the size of the contract text. The message states the value and the limit. "
-    "Ask for fewer rows, or sample one port with `--port`.",
+    "every port's leaf columns, a collection counted at its largest size), the columns read "
+    "(every struct member, element, key and value counted), the bytes the rows may take "
+    "as JSON (estimated from the declared types, names and allowed values), the nesting depth "
+    "of a type, the length of a column name, a port id, a fixed-length text type and the seed, "
+    "and the size of the contract text. The message states the value and the limit. Ask for "
+    "fewer rows; `--port` lowers the cells, output and regex work of a request, while every "
+    "port is still read and counted against the columns bound.",
 )
 
 FLX_3416: ErrorCode = register(
@@ -107,6 +112,19 @@ FLX_3418: ErrorCode = register(
 FLX_3419: ErrorCode = register(
     "FLX-3419",
     "an option of the sample request is not usable",
-    "`--rows` is a whole number, `--seed` is one to 64 printable ASCII characters, and "
-    "`--as-of` is an ISO date such as `2026-01-31`. The message names the option.",
+    "`--rows` is a whole number, `--seed` is printable ASCII characters with no space (its "
+    "length is a published bound, `FLX-3414`), `--as-of` is an ISO date such as `2026-01-31`, "
+    "and `--deadline` is a finite number of seconds above zero. The message names the option.",
+)
+
+FLX_3420: ErrorCode = register(
+    "FLX-3420",
+    "a regex rule costs more steps per value than fluxsim sample spends",
+    "A `regex` rule's value is made by walking its pattern, and nested repeats multiply: "
+    "`((a?){1000}){1000}` visits a million nodes for every value, however short the value is. "
+    "The steps one value can take are counted when the rule is read, before anything is made, "
+    "and a rule past the published bound (`fluxsim describe --self`, `sample.bounds`) is refused, "
+    "as is a request whose regex values take more steps together than the published work "
+    "bound. The message names the column, or the sample as a whole, and the steps. Write the pattern with "
+    "fewer nested repeats, or ask for fewer rows.",
 )

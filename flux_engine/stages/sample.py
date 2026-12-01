@@ -8,7 +8,8 @@ A stage like the others: a function of its arguments returning a
 :class:`~flux_engine.api.stages.StageResult`, called by the command line and by
 :func:`flux_engine.engine.sample`. It reads no file: the caller passes the contract text.
 Its artifacts are the sample (:func:`flux_engine.sample.sample_contract`), and its stdout is
-each port's rows, one JSON document per line under a ``#`` header line per port. A refusal is
+each port's rows, one JSON document per line under a ``#`` header line per port that names
+the port's id as a JSON string. A refusal is
 a failed result carrying its ``FLX-341x`` code.
 """
 
@@ -28,7 +29,9 @@ __all__ = ["sample"]
 def _lines(document: Any) -> str:
     lines: List[str] = []
     for port in document["ports"]:
-        lines.append(f"# {port['kind']} {port['id']}: {port['rowCount']} rows, {port['digest']}")
+        # The id is quoted and escaped as JSON text, so no id can end the line or forge one.
+        shown = json.dumps(port["id"])
+        lines.append(f"# {port['kind']} {shown}: {port['rowCount']} rows, {port['digest']}")
         for item in port.get("rows", port.get("records", ())):
             lines.append(json.dumps(item, ensure_ascii=False, separators=(",", ":")))
     return "\n".join(lines)

@@ -127,9 +127,9 @@ against, not extension points to ship against, and the tables below mark them.
 | Name | What it is |
 |---|---|
 | `StageResult` | What one stage returned: its exit code, its captured output, and a read-only view of its structured artefacts. |
-| `StageName` | The seven stages, in order: validate, plan, apply, run, verify, ship, replay. |
+| `StageName` | The seven stages of the loop, in order: validate, plan, apply, run, verify, ship, replay. `sample` is outside the loop and not one of them. |
 | `EngineError` | Base failure. Catch it to handle any stage. |
-| `ValidateFailed`, `PlanFailed`, `ApplyFailed`, `RunFailed`, `VerifyFailed`, `ShipFailed`, `ReplayFailed` | One per stage, so a caller that cares about exactly one (a withheld bundle, say) does not have to match on text. |
+| `ValidateFailed`, `PlanFailed`, `ApplyFailed`, `RunFailed`, `VerifyFailed`, `ShipFailed`, `ReplayFailed` | One per stage, so a caller that cares about exactly one (a withheld bundle, say) does not have to match on text. A failed `sample` raises `EngineError` itself; branch on its `FLX-341x` code. |
 
 `StageResult.success` answers one question about one stage. It is not a
 verdict about a run; that is `VerifyVerdict`, and it deliberately does not

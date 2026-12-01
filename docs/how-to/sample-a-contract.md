@@ -49,13 +49,13 @@ Sample it. Each port starts with a `#` line naming it, its row count and the dig
 
 ```console
 $ fluxsim sample plants.fluid.yaml --rows 3 --seed demo --as-of 2026-01-31
-# output plants: 3 rows, sha256:32bbb16f6c033a885a005ee79487d40a9592d9361374dea9eb3c22de9dc328c0
+# output "plants": 3 rows, sha256:32bbb16f6c033a885a005ee79487d40a9592d9361374dea9eb3c22de9dc328c0
 {"plant_id":1,"bed":"North","height_cm":"282.5","planted_on":"2025-04-20","tags":null}
 {"plant_id":2,"bed":"South, by the wall","height_cm":"259.6","planted_on":"2025-02-27","tags":["tags_0vpbvk","tags_0gmhl8"]}
 {"plant_id":3,"bed":"North","height_cm":"91.8","planted_on":"2025-10-14","tags":["tags_cljc33"]}
 ```
 
-Every row holds every column, in declared order. `plant_id` is the contract's primary key, so it is unique and never null; `bed` takes only its allowed values, one of which holds a comma; `height_cm` keeps its precision, scale and range, written as decimal text so no binary float rounds it; `tags` is null in a tenth of its rows because the contract does not require it.
+Every row holds every column, in declared order. `plant_id` is the contract's primary key, so it is unique and never null; `bed` takes only its allowed values, one of which holds a comma; `height_cm` keeps its precision, scale and range, written as decimal text so no binary float rounds it; `tags` is null with a probability of a tenth per row because the contract does not require it.
 
 ## Reproduce a sample
 
@@ -79,7 +79,7 @@ FLX-3411: the contract has no port by that name -- no port 'trees'; the contract
 more: fluxsim explain FLX-3411  https://agenticstiger.github.io/flux/engine/reference/errors/FLX-3411.html
 ```
 
-An input stream's records carry a key, the value, headers when the stream's metadata reads them, and an illustrative envelope: a partition (the CRC-32 of the key), an offset per partition in timestamp order, and a timestamp from the build's event-time column. The result says these are not read from a broker.
+An input stream's records carry a key, the value, headers when the stream's metadata reads them, and an illustrative envelope: a partition (the CRC-32 of the key, or of the record's position when the stream has no key), an offset per partition in timestamp order, and a timestamp from the build's event-time column. The result says these are not read from a broker.
 
 ## Know what is refused
 

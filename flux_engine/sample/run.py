@@ -4,15 +4,16 @@
 
 """Make one sample: check the options, read the contract, make every port's rows in chunks.
 
-The order is fixed, and nothing is allocated before the last check: the options, the contract
-text and its read, the ports, the port asked for, the cells bound, then every column's own
-constraints against the rows asked for. Only then are rows made, a chunk at a time, with the
-deadline checked between chunks (the order follows the engine's earlier sample work, which
-checked the view and the rows before it read any port).
+The order is fixed, and no row is made before the last check: the options, the contract text
+and its read (with its columns bound), the ports, the port asked for, the cells bound, every
+column's own constraints against the rows asked for, then the bytes the rows can take. Only
+then are rows made: a port's columns one at a time, each a chunk of rows at a time, with the
+deadline checked between chunks. A column's streams are let go once it is made, so the memory a sample holds grows with its values, not with its columns.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import time
 import zlib
@@ -24,9 +25,34 @@ from flux_engine.core.canonical import canonical_bytes, sha256_hex
 from flux_engine.core.errors import FluxError
 from flux_engine.core.seedtree import derive_root
 from flux_engine.sample.bounds import BOUNDS
-from flux_engine.sample.errors import FLX_3411, FLX_3414, FLX_3417, FLX_3418, FLX_3419
-from flux_engine.sample.model import Contract, Field, Port, read_contract
-from flux_engine.sample.values import Draws, Maker, Streams, cells_of, maker_for
+from flux_engine.sample.errors import (
+    FLX_3411,
+    FLX_3413,
+    FLX_3414,
+    FLX_3417,
+    FLX_3418,
+    FLX_3419,
+    FLX_3420,
+)
+from flux_engine.sample.model import (
+    Contract,
+    Field,
+    Port,
+    contract_bytes,
+    read_contract,
+    safe_text,
+)
+from flux_engine.sample.values import (
+    Draws,
+    Maker,
+    Streams,
+    cells_of,
+    key_member,
+    line_bytes,
+    maker_for,
+    object_bytes,
+    pattern_steps_of,
+)
 
 __all__ = ["SAMPLE_MODE_VERSION", "SCOPE", "sample_contract"]
 
@@ -41,19 +67,26 @@ SCOPE = (
 )
 
 _DOMAIN = f"flux-sample/{SAMPLE_MODE_VERSION}".encode("ascii")
+#: Bytes of a stream record's envelope around its key, value and headers in the indented
+#: ``--json`` document, at most: six member lines 12 spaces in, the offsets and the timestamp.
+_ENVELOPE_BYTES = 256
+_HEADER_BYTES = len('\n              "header-0": "0123456789abcdef",')
 _SEED = re.compile(r"[\x21-\x7e]+")
 _DAY_MS = 86_400_000
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_FIRST_MS = (datetime(1, 1, 1, tzinfo=timezone.utc) - _EPOCH) // timedelta(milliseconds=1)
 
 
 def _require_rows(rows: Any) -> int:
     if isinstance(rows, bool) or not isinstance(rows, int):
         raise FluxError(FLX_3419, "rows must be a whole number")
+    # A count is shown only while it is short: a host may pass any integer.
+    shown = str(rows) if abs(rows) < 10**18 else "a count of more than 18 digits"
     if rows < 1:
-        raise FluxError(FLX_3419, f"rows must be at least 1, not {rows}")
+        raise FluxError(FLX_3419, f"rows must be at least 1, not {shown}")
     if rows > BOUNDS.max_rows:
         raise FluxError(
-            FLX_3414, f"{rows} rows per port, above the {BOUNDS.max_rows} a sample makes"
+            FLX_3414, f"{shown} rows per port, above the {BOUNDS.max_rows} a sample makes"
         )
     return rows
 
@@ -132,13 +165,38 @@ def _cells(ports: Sequence[Port], rows: int) -> int:
     return total
 
 
+def _keyed(port: Port, streams: Streams, rows: int) -> Tuple[Field, ...]:
+    """The port's columns, one member of each composite key made unique and every member
+    made non-null; ``FLX-3413`` names a key none of whose columns holds *rows* values."""
+    columns = list(port.columns)
+    for key in port.composite_keys:
+        chosen = key_member(columns, key, streams, rows)
+        if chosen is None:
+            raise FluxError(
+                FLX_3413,
+                f"{port.id}: key ({', '.join(key)}) has no column that holds {rows} different "
+                "values, so no sample of that many rows keeps it unique",
+            )
+        columns = [
+            (
+                dataclasses.replace(c, unique=c is chosen or c.unique, nullable=False)
+                if c.name in key
+                else c
+            )
+            for c in columns
+        ]
+    return tuple(columns)
+
+
 class _PortMaker:
     """The makers of one port's columns, its key columns and its headers."""
 
     def __init__(self, port: Port, root: Any, rows: int, as_of_day: int) -> None:
-        self.port = port
         prefix = ("sample", port.kind, port.id)
         values = Streams(root, prefix + ("value",), as_of_day)
+        if port.composite_keys:
+            port = dataclasses.replace(port, columns=_keyed(port, values, rows))
+        self.port = port
         self.columns: List[Tuple[Field, Maker]] = [
             (c, maker_for(c, values, rows)) for c in port.columns
         ]
@@ -155,14 +213,58 @@ class _PortMaker:
         self.keys_made: List[Dict[str, Any]] = []
         self.headers_made: List[Dict[str, str]] = []
 
-    def chunk(self, start: int, count: int) -> None:
-        made = [(c.name, m.make(count, start)) for c, m in self.columns]
-        self.rows.extend({name: values[i] for name, values in made} for i in range(count))
+    def most_bytes(self) -> int:
+        """The most bytes one row (or record) of this port takes as JSON, in the compact rows
+        or in the ``--json`` document, whose row members sit 12 spaces in (a record's value
+        and key members 14)."""
+        if self.port.kind != "input-stream":
+            return line_bytes(10) + object_bytes(self._named(self.columns), 12) + 1
+        row = object_bytes(self._named(self.columns), 14)
+        key = object_bytes(self._named(self.keys), 14)
+        headers = 2 + BOUNDS.collection_max * _HEADER_BYTES if self.headers is not None else 2
+        return line_bytes(10) + _ENVELOPE_BYTES + row + key + headers
+
+    @staticmethod
+    def _named(makers: List[Tuple[Field, Maker]]) -> List[Tuple[str, Maker]]:
+        return [(field.name, maker) for field, maker in makers]
+
+    def make(self, rows: int, check_deadline: Callable[[], None]) -> None:
+        """Every row: a column at a time, a chunk of rows at a time, the deadline checked
+        between chunks; a column's maker and its streams are let go once it is made."""
+        self.rows = self._columns(self.columns, rows, check_deadline)
+        self.columns = []
         if self.keys:
-            keyed = [(c.name, m.make(count, start)) for c, m in self.keys]
-            self.keys_made.extend({name: values[i] for name, values in keyed} for i in range(count))
+            self.keys_made = self._columns(self.keys, rows, check_deadline)
+            self.keys = []
         if self.headers is not None:
-            draws = self.headers
+            for start in range(0, rows, BOUNDS.chunk_rows):
+                check_deadline()
+                self._headers(min(BOUNDS.chunk_rows, rows - start))
+            self.headers = None
+
+    @staticmethod
+    def _columns(
+        makers: List[Tuple[Field, Maker]], rows: int, check_deadline: Callable[[], None]
+    ) -> List[Dict[str, Any]]:
+        made: List[Tuple[str, List[Any]]] = []
+        pending = makers[::-1]
+        makers.clear()
+        while pending:
+            field, maker = pending.pop()
+            values: List[Any] = []
+            # A wide column takes fewer rows to a chunk, so the deadline is checked about
+            # every chunk_rows cells whatever the column holds.
+            step = max(1, BOUNDS.chunk_rows // cells_of(field))
+            for start in range(0, rows, step):
+                check_deadline()
+                values.extend(maker.make(min(step, rows - start), start))
+            made.append((field.name, values))
+            del maker
+        return [{name: values[i] for name, values in made} for i in range(rows)]
+
+    def _headers(self, count: int) -> None:
+        draws = self.headers
+        if draws is not None:
             for _ in range(count):
                 size = BOUNDS.collection_min + draws.below(
                     BOUNDS.collection_max - BOUNDS.collection_min + 1
@@ -196,16 +298,20 @@ def _records(maker: _PortMaker, as_of_ms: int) -> List[Dict[str, Any]]:
     Timestamps come from the build's event-time column where it holds one, else count back a
     second per record from the as-of day. The partition is the CRC-32 of the record's key
     (its canonical JSON), or of its position when it has none, modulo the published count;
-    offsets count up per partition in timestamp order, ties kept in record order. Adapted from
-    the engine's earlier sample work, without its float path.
+    offsets count up per partition in timestamp order, ties kept in record order. Offsets and
+    the counted-back timestamps are computed over the whole sample, so they are the one part of
+    a record that depends on how many records were asked for.
     """
     port = maker.port
     rows = maker.rows
     n = len(rows)
     stamps: List[int] = []
+    # A second per record back from the as-of day, kept within the calendar: at its first
+    # day the records count forward from its first instant.
+    first = max(as_of_ms - n * 1000, _FIRST_MS)
     for i, row in enumerate(rows):
         stamp = _instant_ms(row.get(port.event_time)) if port.event_time else None
-        stamps.append(stamp if stamp is not None else as_of_ms - (n - i) * 1000)
+        stamps.append(stamp if stamp is not None else first + i * 1000)
     partitions = BOUNDS.stream_partitions
     keys: List[Any] = []
     for i in range(n):
@@ -317,6 +423,41 @@ def sample_contract(
     *input_streams* includes the builds' input streams; *deadline* is seconds, checked between
     chunks of rows.
     """
+    try:
+        return _sample(
+            contract,
+            port=port,
+            rows=rows,
+            seed=seed,
+            as_of=as_of,
+            input_streams=input_streams,
+            deadline=deadline,
+            engine_version=engine_version,
+            clock=clock,
+            today=today,
+        )
+    except FluxError as error:
+        # A refusal may name a key or a name read from the contract: its message escapes any
+        # control, line separator or bidirectional control, so it forges no log line.
+        safe = safe_text(error.detail)
+        if safe == error.detail:
+            raise
+        raise FluxError(error.code, safe) from None
+
+
+def _sample(
+    contract: Union[str, bytes],
+    *,
+    port: Optional[str] = None,
+    rows: int = 100,
+    seed: str = "0",
+    as_of: Union[date, str, None] = None,
+    input_streams: bool = True,
+    deadline: Union[int, float, Decimal, None] = None,
+    engine_version: str = "",
+    clock: Callable[[], float] = time.monotonic,
+    today: Callable[[], date] = _utc_today,
+) -> Dict[str, Any]:
     started = clock()
     rows = _require_rows(rows)
     seed = _require_seed(seed)
@@ -324,7 +465,7 @@ def sample_contract(
     limit = _require_deadline(deadline)
     if port is not None and not isinstance(port, str):
         raise FluxError(FLX_3419, "port is a port's id, as text")
-    raw = contract.encode("utf-8") if isinstance(contract, str) else bytes(contract)
+    raw = contract_bytes(contract)
     read = read_contract(raw, input_streams=input_streams)
     ports = _select(read, port)
     cells = _cells(ports, rows)
@@ -336,19 +477,33 @@ def sample_contract(
         )
     as_of_day = (datetime(day.year, day.month, day.day, tzinfo=timezone.utc) - _EPOCH).days
     root = derive_root(_DOMAIN, _seed_integer(seed))
+    work = rows * sum(pattern_steps_of(c) for p in ports for c in p.columns + p.key_columns)
+    if work > BOUNDS.max_pattern_work:
+        raise FluxError(
+            FLX_3420,
+            f"this sample's regex values take up to {work} steps, above the "
+            f"{BOUNDS.max_pattern_work} a sample spends; ask for fewer rows or one port",
+        )
     makers = [_PortMaker(p, root, rows, as_of_day) for p in ports]
+    most = rows * sum(m.most_bytes() for m in makers)
+    if most > BOUNDS.max_output_bytes:
+        raise FluxError(
+            FLX_3414,
+            f"this sample's rows can take up to {most} bytes as JSON, above the "
+            f"{BOUNDS.max_output_bytes} bytes a sample makes; ask for fewer rows or one port",
+        )
+    seconds = None if limit is None else float(limit)
 
     def check_deadline() -> None:
-        if limit is not None and Decimal(str(clock() - started)) > limit:
+        if seconds is not None and clock() - started > seconds:
             raise FluxError(
                 FLX_3417, f"the deadline of {limit} seconds passed before the sample was made"
             )
 
-    for start in range(0, rows, BOUNDS.chunk_rows):
-        count = min(BOUNDS.chunk_rows, rows - start)
-        for maker in makers:
-            check_deadline()
-            maker.chunk(start, count)
+    check_deadline()
+
+    for maker in makers:
+        maker.make(rows, check_deadline)
     check_deadline()
 
     as_of_ms = as_of_day * _DAY_MS
