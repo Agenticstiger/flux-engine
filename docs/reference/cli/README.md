@@ -58,6 +58,7 @@ With `--json` every command prints one document of the same shape, so a caller n
 
 ```json
 {
+  "formatVersion": "1.0",
   "stage": "validate",
   "exitCode": 0,
   "ok": true,
@@ -67,6 +68,8 @@ With `--json` every command prints one document of the same shape, so a caller n
 ```
 
 `artifacts` is the command's own output. `error` is `null` on success, otherwise `{"code": "FLX-nnnn", "message": "..."}`, where `code` is `null` for a failure with no catalogued code. A usage error is an envelope too, with `exitCode` 2.
+
+`formatVersion` is the version of this shape, `major.minor`: a minor version only adds keys, a major version is the only one that removes, renames or retypes one. Reject a document whose major version you do not know, and ignore keys you do not recognise. The result of each of `validate`, `plan`, `apply`, `run`, `verify`, `ship` and `replay` has a JSON Schema; [RESULT-SPEC](../../spec/RESULT-SPEC.md) states the rules and lists them.
 
 One command tells its output differently. `fluxsim story --json` prints a story it tells as JSON lines, one object per row, and no envelope, because the rows are the output; a story it refuses is the envelope above, with `exitCode` 1.
 

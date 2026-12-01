@@ -280,6 +280,11 @@ flux_engine = [
 "flux_engine.starter" = [
   "bundle/*.yml",
 ]
+# The schemas of the --json result (flux_engine.result_format.result_schema), read offline
+# by a host at the version it runs; scripts/gen_docs.py copies them to docs/spec/.
+"flux_engine.result_format" = [
+  "schemas/*.schema.json",
+]
 
 # ---- The uv workspace ----
 #
