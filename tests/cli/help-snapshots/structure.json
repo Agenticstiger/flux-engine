@@ -135,7 +135,7 @@
           },
           {
             "name": "clone",
-            "help": "run a recorded world forward on a clock: start, step, status, replay"
+            "help": "run a recorded world forward on a clock: start, step, resume, status, replay"
           },
           {
             "name": "story",
@@ -2341,6 +2341,7 @@
         "choices": [
           "start",
           "step",
+          "resume",
           "status",
           "replay"
         ],
@@ -2352,6 +2353,10 @@
           {
             "name": "step",
             "help": "step a clone on"
+          },
+          {
+            "name": "resume",
+            "help": "resume a clone from its latest checkpoint, or from genesis"
           },
           {
             "name": "status",
@@ -2573,7 +2578,7 @@
     "class": "_FluxArgumentParser",
     "prog": "fluxsim clone step",
     "usage": null,
-    "description": "Step a clone on. Its committed ticks are regenerated from the bundle and the run first, and the first leaf that differs from the recorded one is refused.",
+    "description": "Step a clone on from its latest checkpoint. The committed ticks after the checkpoint are regenerated from the bundle and the run first, and the first leaf that differs from the recorded one is refused.",
     "epilog": null,
     "formatter_class": "_HelpFormatter",
     "defaults": {
@@ -2728,11 +2733,191 @@
       }
     ]
   },
+  "fluxsim clone resume": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim clone resume",
+    "usage": null,
+    "description": "Resume a clone after a stop or a crash. The latest checkpoint the clone keeps is checked against the recorded leaves, the kernel and the clone, the ticks after it are regenerated and checked, and the clone steps on. A checkpoint is a cache, trusted only as far as the clone directory is: with --from genesis no checkpoint is read and every tick is regenerated from the bundle.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'clone-resume'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim clone resume ./clone --ticks 7",
+        "note": "resume from the latest checkpoint and step seven more ticks"
+      },
+      {
+        "command": "fluxsim clone resume ./clone --from genesis --ticks 0",
+        "note": "read no checkpoint: regenerate every tick from the bundle and check each leaf"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [],
+        "dest": "clone",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "the clone directory",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--from"
+        ],
+        "dest": "from_",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "genesis: read no checkpoint, regenerate every committed tick from the bundle",
+        "metavar": null,
+        "choices": [
+          "genesis"
+        ]
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--bundle"
+        ],
+        "dest": "bundle",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the bundle (default: the one it started from)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--pace"
+        ],
+        "dest": "pace",
+        "nargs": null,
+        "const": "None",
+        "default": "'max'",
+        "type": null,
+        "required": false,
+        "help": "how world time maps to wall time, outside every digest: max (no wait), realtime, xN (N world seconds per wall second) or live (catch up, then follow the wall clock)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--behind"
+        ],
+        "dest": "behind",
+        "nargs": null,
+        "const": "None",
+        "default": "'wait'",
+        "type": null,
+        "required": false,
+        "help": "when a paced run falls a whole tick behind: wait (catch up, the default) or fail (stop with a refusal); a tick is never skipped or reordered",
+        "metavar": null,
+        "choices": [
+          "wait",
+          "fail"
+        ]
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--ticks"
+        ],
+        "dest": "ticks",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "int",
+        "required": false,
+        "help": "stop after N more ticks",
+        "metavar": "N",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--to"
+        ],
+        "dest": "to",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "stop at the last tick that ends by T, an ISO 8601 date or UTC instant",
+        "metavar": "T",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--state-dir"
+        ],
+        "dest": "state_dir",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "run-state directory (default: ./.flux)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "-j",
+          "--json"
+        ],
+        "dest": "json",
+        "nargs": 0,
+        "const": "True",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
   "fluxsim clone status": {
     "class": "_FluxArgumentParser",
     "prog": "fluxsim clone status",
     "usage": null,
-    "description": "Show a clone's committed tick, head, G, tick, reach and rows per stream.",
+    "description": "Show a clone's committed tick, head, G, tick, reach, rows per stream and the ticks of the checkpoints it keeps.",
     "epilog": null,
     "formatter_class": "_HelpFormatter",
     "defaults": {

@@ -68,6 +68,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   draw no record of a level the exact statistics withhold, now passes `run --verify`.
 - `init` said "a rule of the contract sets" a column that a noisy clique draws, in the ledger note of a grouped
   statistic it leaves unused because of it. The note now says that a clique draws the column.
+- A clone directory whose creation was refused after it made the missing directories above it now removes them. A
+  reader's check no longer refuses a tick a live writer committed after the reader loaded. A clone directory handle
+  whose write failed part way takes no further write until the clone is opened again, which repairs it. A stream
+  file of a clone that does not end in a line feed is named as such, and the step-rate refusal of a `dayBefore`
+  chain names its extra day instead of saying that records are dates.
 
 ### Security
 
@@ -170,6 +175,18 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   stated loss below its recomputation and a delta split with nothing left are refused (`FLX-4006` to `FLX-4009`).
   `tests/vectors/privacy-ledger-vectors.json` pins the figures, and `tests/vectors/privacy-ledger-oracle.json` holds
   dp-accounting 0.7.0's, run apart by `scripts/ledger_oracle.py`. No plan, run or golden moves.
+- A clone keeps checkpoints, and `fluxsim clone resume [--from genesis]` resumes one. A checkpoint is a header and a
+  gzip NDJSON body in an artefact store at `checkpoints/` in the clone directory, committed by `checkpoints.json`
+  after both blobs: the genesis checkpoint at `start`, one after a committed tick every 100 ticks or 5 wall
+  minutes, and one at every stop. Genesis and the last three are kept, and the store is pruned of every other blob
+  (`flux_engine.store.prune_blobs`, the one deletion the engine makes in a store). `step` and `resume` restore the
+  latest kept checkpoint, check it against the recorded leaves, the kernel, the clone, the plan and the segments'
+  row counts, regenerate the ticks after it and check each leaf, then step on; `resume --from genesis` reads no
+  checkpoint and starts the checkpoints again. A checkpoint that does not hold is `FLX-3409`, naming the tick and
+  the check. A header stating a body above 1 GiB is refused before the body is opened, and a body is inflated to at
+  most the size its header states. `status` lists the kept checkpoints, and a step's report names the checkpoint it
+  resumed from and the ticks it regenerated. A checkpoint is a cache: no head or row reads it. Writing one costs a
+  pass over the committed leaves for the tree edge and one line per entity of the body.
 
 ## 0.14.0 - 2026-11-29
 

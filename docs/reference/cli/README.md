@@ -32,7 +32,7 @@ fluxsim explain FLX-3105
 | [`fluxsim verify`](./verify.md) | golden regression + row conformance + RFC-04 + fidelity |
 | [`fluxsim ship`](./ship.md) | the fidelity gate, then the evidence pack |
 | [`fluxsim replay`](./replay.md) | re-execute a recorded plan; assert its digest |
-| [`fluxsim clone`](./clone.md) | run a recorded world forward on a clock: start, step, status, replay |
+| [`fluxsim clone`](./clone.md) | run a recorded world forward on a clock: start, step, resume, status, replay |
 | [`fluxsim story`](./story.md) | one entity's history, read from a committed run |
 | [`fluxsim calibrate`](./calibrate.md) | declared-scorecard calibration for a Playback |
 | [`fluxsim accuracy`](./accuracy.md) | outcome-accuracy gate: register, score, record |

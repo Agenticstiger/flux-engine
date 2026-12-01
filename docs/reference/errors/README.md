@@ -107,6 +107,7 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 | [FLX-3406](./FLX-3406.md) | a continued history takes more steps in one tick than the cap allows |
 | [FLX-3407](./FLX-3407.md) | a clone's record and its recomputation disagree |
 | [FLX-3408](./FLX-3408.md) | a clone directory cannot be used |
+| [FLX-3409](./FLX-3409.md) | a clone's checkpoint does not hold |
 | [FLX-3501](./FLX-3501.md) | a sink needs an optional extra that is not installed |
 | [FLX-3502](./FLX-3502.md) | a value has no exact representation in the sink's format |
 | [FLX-3503](./FLX-3503.md) | the data read back is not the stream it is read as |
