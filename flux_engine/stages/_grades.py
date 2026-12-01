@@ -40,6 +40,7 @@ from flux_engine.seam.resolve import (
     ResolvedEmit,
     declared_generators,
     privacy_floors,
+    privacy_maximum_loss,
     profile_reference,
     resolve_all_emits,
 )
@@ -52,6 +53,7 @@ __all__ = [
     "require_declared_grade",
     "require_minimum_grade",
     "require_recorded_minimum",
+    "require_within_ceiling",
     "run_grade",
     "with_generators",
 ]
@@ -203,6 +205,100 @@ def require_declared_grade(
     declared = generator_grades(simulation, where=where)
     if declared:
         require_minimum_grade(weakest(declared), emits, simulation, where=where)
+
+
+def _units_published(
+    profile: Optional[Mapping[str, Any]], accounting: Optional[Accounting]
+) -> Optional[int]:
+    """N, the number of units in the records, when the pinned profile publishes it: the exact row
+    count of the unit's own table. A noisy count is not N, and a profile without one publishes none.
+    """
+    if profile is None or accounting is None:
+        return None
+    tables = profile.get("tables")
+    table = tables.get(accounting.unit) if isinstance(tables, Mapping) else None
+    count = table.get("rowCount") if isinstance(table, Mapping) else None
+    if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+        return None
+    return count
+
+
+def require_within_ceiling(
+    emits: Sequence[ResolvedEmit],
+    simulation: Mapping[str, Any],
+    profile: Optional[Mapping[str, Any]],
+    release: Optional[str],
+    *,
+    where: str,
+    accounting: Optional[Accounting] = None,
+) -> Tuple[Any, ...]:
+    """Refuse (``FLX-4005``) a run that meets a floor of ``P3`` or ``P4`` outside its ledger's ceiling.
+
+    Read after :func:`require_minimum_grade` has passed (ADR 0041 section 7). A run whose labelled
+    columns set no floor of ``P3`` or stronger is not checked, and states its ledger without being
+    refused by it. Otherwise the ledger of every set of records the run rests on (the pinned
+    profile, *release*, and each ``P4`` generator's account) must be within the ceiling: the
+    bundle's ``privacy.maximumLoss`` or the built-in one. A ``P4`` generator whose account states no
+    event enters no total, so the run meets no such floor. Returns the ledgers, empty when there is
+    nothing to check.
+    """
+    from flux_engine.core.grades import at_least
+
+    floors = effective_floors(privacy_floors(simulation, where=where))
+    labels, columns = _labels(emits)
+    fixed = accounting.unreached({name for name, _ in columns}) if accounting else frozenset()
+    emitted = set(columns)
+    strict = sorted(
+        (expose_id, name, label)
+        for (expose_id, name), label in labels.items()
+        if label in floors
+        and at_least(floors[label], Pattern.P3)
+        and expose_id not in fixed
+        and (expose_id, name) in emitted
+    )
+    if not strict:
+        return ()
+    from flux_engine.governance.ledger_wiring import (
+        check_ceiling,
+        generator_account,
+        profile_account,
+        read_maximum_loss,
+        run_ledgers,
+    )
+    from flux_engine.governance.privacy import _name
+
+    expose_id, name, label = strict[0]
+    column = f"{_name(expose_id)}.{_name(name)}"
+    floor = floors[label].value
+    declared = [
+        item for item in declared_generators(simulation, where=where) if item.grade is Pattern.P4
+    ]
+    unaccounted = sorted(item.expose_id for item in declared if generator_account(item) is None)
+    if unaccounted:
+        raise FluxError(
+            FLX_4005,
+            f"{column} is {label}, which needs {floor} or stronger, and the generator of "
+            f"{_name(unaccounted[0])} states its loss with no event the engine can recompute, so "
+            "it enters no total and the run meets no such floor; state the account's event and "
+            "the unit it is stated at (ADR 0041)",
+        )
+    generators = [account for account in map(generator_account, declared) if account is not None]
+    pinned = (
+        profile_account(profile, release=release)
+        if profile is not None and release is not None
+        else None
+    )
+    if pinned is None and not generators:
+        return ()
+    ceiling = read_maximum_loss(
+        privacy_maximum_loss(simulation, where=where),
+        units=_units_published(profile, accounting),
+        where=f"{where}: privacy.maximumLoss",
+    )
+    ledgers = run_ledgers(pinned, generators, delta=ceiling.delta)
+    for ledger in ledgers:
+        check_ceiling(ledger.total, ceiling, column=column, floor=floor)
+    return ledgers
 
 
 def column_floors(

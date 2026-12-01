@@ -115,6 +115,9 @@ BUILT_IN_FLOORS: Mapping[str, Pattern] = {
 }
 
 _KEY = "minimumGrade"
+#: The ceiling a bundle may set on its run's privacy ledger (ADR 0041 section 7), read by
+#: :func:`flux_engine.governance.ledger_wiring.read_maximum_loss`.
+MAXIMUM_LOSS_KEY = "maximumLoss"
 
 
 def read_floors(block: Any, *, where: str, code: ErrorCode) -> Mapping[str, Pattern]:
@@ -129,9 +132,11 @@ def read_floors(block: Any, *, where: str, code: ErrorCode) -> Mapping[str, Patt
         return {}
     if not isinstance(block, Mapping):
         raise FluxError(code, f"{where} is a mapping holding {_KEY}")
-    unknown = sorted(str(key) for key in block if key != _KEY)
+    unknown = sorted(str(key) for key in block if key not in (_KEY, MAXIMUM_LOSS_KEY))
     if unknown:
-        raise FluxError(code, f"{where} declares {unknown}; it carries only {_KEY}")
+        raise FluxError(
+            code, f"{where} declares {unknown}; it carries only {_KEY} and {MAXIMUM_LOSS_KEY}"
+        )
     floors = block.get(_KEY)
     if floors is None:
         return {}

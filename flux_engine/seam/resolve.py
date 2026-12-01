@@ -287,6 +287,7 @@ __all__ = [
     "parameter_entries",
     "unused_statistics",
     "privacy_floors",
+    "privacy_maximum_loss",
     "profile_reference",
     "resolve_all_emits",
     "resolve_emit",
@@ -1636,6 +1637,30 @@ def privacy_floors(simulation: Mapping[str, Any], *, where: str = "") -> Mapping
     )
 
 
+def privacy_maximum_loss(simulation: Mapping[str, Any], *, where: str = "") -> Any:
+    """The ceiling *simulation* sets on its privacy ledger, ``extensions[...].privacy.maximumLoss``.
+
+    Returned as written, or ``None`` when it sets none: the ceiling depends on the number of units a
+    release publishes, which only a stage holding the profile knows
+    (:func:`flux_engine.governance.ledger_wiring.read_maximum_loss`). Its shape, and an epsilon or a
+    delta above any the built-in ceiling allows, are refused here (``FLX-3105``), so ``validate``
+    refuses a ceiling that loosens.
+    """
+    block = _namespace_value(simulation, _PRIVACY_KEY)
+    value = block.get("maximumLoss") if isinstance(block, Mapping) else None
+    if value is not None:
+        from flux_engine.governance.ledger_wiring import read_maximum_loss
+
+        prefix = f"{where}: " if where else ""
+        # One unit: the loosest delta the built-in ceiling ever allows.
+        read_maximum_loss(
+            value,
+            units=1,
+            where=f"{prefix}extensions[{EXTENSION_NAMESPACE!r}].{_PRIVACY_KEY}.maximumLoss",
+        )
+    return value
+
+
 def _declared_fidelity_properties(
     simulation: Mapping[str, Any], namespace: Mapping[str, Any]
 ) -> Dict[str, Optional[Tuple[DeclaredProperty, ...]]]:
@@ -2195,6 +2220,7 @@ def _require_namespace(simulation: Mapping[str, Any], simulation_id: str) -> Non
     declared_responses(simulation, where=simulation_id)
     declared_conditions(simulation, where=simulation_id)
     privacy_floors(simulation, where=simulation_id)
+    privacy_maximum_loss(simulation, where=simulation_id)
     declared_continuation(simulation, where=simulation_id)
 
 
