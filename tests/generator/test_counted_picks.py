@@ -365,6 +365,7 @@ def test_the_foreign_key_columns_stream_is_never_read(monkeypatch: pytest.Monkey
     assert keys and forbidden not in keys
 
 
+@pytest.mark.usefixtures("memo_check_off")
 def test_the_layout_is_worked_out_once_per_process(monkeypatch: pytest.MonkeyPatch) -> None:
     plans = plans_of()
     root = root_for()
@@ -825,6 +826,7 @@ def test_the_column_path_equals_the_per_row_path_under_a_condition(
     assert by_columns == by_rows and taken and all(taken)
 
 
+@pytest.mark.usefixtures("memo_check_off")
 def test_a_slice_is_the_whole_tables_slice_and_the_layout_is_worked_out_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

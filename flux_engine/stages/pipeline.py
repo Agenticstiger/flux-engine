@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import copy
 import functools
+import os
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, localcontext
@@ -90,12 +91,17 @@ from flux_engine.core.trace import RunComponents
 from flux_engine.expr.attrs import AttributeModel, build_attribute_model
 from flux_engine.expr2.errors import FLX_6204, Expr2Error
 from flux_engine.expr2.rules import check_rule_ids
-from flux_engine.generator import GeneratorPlan, build_plan, generate_rows
+from flux_engine.generator import GeneratorPlan, build_plan, generate_rows, memo_check
 
 # Imported for its registration: the exposure hook gives the counted layout a parent's expected
 # count (ADR 0025 section 4), and must be registered before any plan is related.
 from flux_engine.generator import exposure as _exposure  # noqa: F401
-from flux_engine.generator.associations import association_notes
+from flux_engine.generator.associations import (
+    Pairing,
+    association_notes,
+    clear_pairings,
+    held_pairings,
+)
 from flux_engine.generator.conditions import with_conditions
 from flux_engine.generator.copula import declares_copula
 from flux_engine.generator.counts import TooFewChildRows, TooManyChildRows
@@ -157,6 +163,7 @@ from flux_engine.generator.relations import (
     relate_plans,
     related_columns,
 )
+from flux_engine.generator.relations import clear_layouts as clear_counted_layouts
 from flux_engine.generator.rows import (
     GENERATOR_VERSION,
     GENERATOR_VERSION_2,
@@ -345,6 +352,13 @@ from flux_engine.world import (
     materialise_population,
 )
 
+#: ``FLUX_CHECK_MEMOS``, read once, when the pipeline is first imported. The generator reads no
+#: environment (the kernel packages that import it may not), so the stage that runs it turns the
+#: switch on (:mod:`flux_engine.generator.memo_check`), and hands it to each worker it starts. It
+#: never turns off a switch a host set before.
+if os.environ.get(memo_check.ENV_VAR):
+    memo_check.check_memos(True)
+
 __all__ = [
     "EmitOutcome",
     "PipelineResult",
@@ -532,6 +546,11 @@ class PipelineResult:
     #: notes (:func:`advice_notes`) are written after. Empty for a run that stopped before its
     #: rows (``deferred``).
     history_layouts: Mapping[str, HistoryPlan] = field(
+        default_factory=dict, compare=False, repr=False
+    )
+    #: The pairing of each association, by the key it was worked out under, handed over for the
+    #: plan stage's report and notes as :attr:`history_layouts` is. Empty for a ``deferred`` run.
+    pairings: Mapping[Tuple[Any, ...], Pairing] = field(
         default_factory=dict, compare=False, repr=False
     )
 
@@ -862,7 +881,7 @@ def advice_notes(result: PipelineResult) -> Tuple[str, ...]:
         + end_share_notes(plans, result.root, result.history_layouts)
         + parent_bound_history_notes(plans, result.root, result.history_layouts)
         + fit_fallback_notes(plans)
-        + association_notes(plans, result.root)
+        + association_notes(plans, result.root, result.pairings)
         + tuple(note for plan in plans for note in fallback_notes(plan))
         + tuple(
             note for plan in plans for note in range_cut_notes(plan.expose.expose_id, plan.columns)
@@ -1961,9 +1980,11 @@ def compile_declared_fidelity(resolved: ResolvedEmit) -> Optional[CompiledFideli
 def _memos_for_one_run() -> Iterator[None]:
     """Clear every memo the run's draws and layouts filled when the run inside ends, however it ends.
 
-    That includes the history layouts: a run keeps each one it works out until then, and a
-    long-lived process holds none between runs. What a stage writes after the run and reads from a
-    layout is handed over in the result (:attr:`PipelineResult.history_layouts`).
+    That includes the history layouts, the entities per parent, the counted layouts and the
+    association pairings, and the hits the memo check marked as checked: a run keeps each one it
+    works out until then, and a long-lived process holds none between runs. What a stage writes
+    after the run and reads from a layout or a pairing is handed over in the result
+    (:attr:`PipelineResult.history_layouts`, :attr:`PipelineResult.pairings`).
     """
     try:
         yield
@@ -1971,6 +1992,9 @@ def _memos_for_one_run() -> Iterator[None]:
         clear_draw_memos()
         kernel2.clear_memos()
         clear_generator_memos()
+        clear_counted_layouts()
+        clear_pairings()
+        memo_check.clear_once()
 
 
 @dataclass(frozen=True)
@@ -2593,6 +2617,7 @@ def execute(
                 history_layouts=(
                     {} if deferred else _layouts_of(_plans_of(made, hidden_emits), root)
                 ),
+                pairings={} if deferred else held_pairings(_plans_of(made, hidden_emits), root),
             )
 
         if probing:

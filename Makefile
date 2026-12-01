@@ -37,11 +37,13 @@
 #   Packaging (wheel smoke)   packaging-smoke
 #   flux-stats alone          test-stats-alone
 #   Proof material            proof-guard
+#   Memo keys (FLUX_CHECK_MEMOS)
+#                             test-memo-check
 #   CI gate                   aggregate only, no target of its own
 
 .PHONY: ci-local lint format-check typecheck imports register-lint guardrail skills-check reuse proof-guard test-sandbox \
         test test-fast test-fast-cov test-fast-shard test-fast-cov-shard coverage-combine fast-partition \
-        fast-durations test-vectors test-digests test-determinism \
+        fast-durations test-vectors test-digests test-memo-check test-determinism \
         test-slow test-slow-acceptance test-slow-rest test-slow-rest-shard slow-durations slow-partition \
         describe gate-conform packaging-smoke test-stats-alone lineage-extra publish-extra kafka-extra kafka-integration \
         third-party-licenses release-guard first-run docs-gen docs-check docs-test help-snapshots check bench
@@ -166,7 +168,7 @@ SLOW_REST := -m slow --ignore=tests/acceptance --ignore=tests/golden
 # misses and a `fluxsim run` subprocess killed on its timeout. A gate that fails
 # on a configuration nothing ships is worse than no gate, so ci-local now runs
 # the CI selections and `test` stays available for a developer who wants it.
-ci-local: lineage-extra publish-extra kafka-extra lint format-check typecheck imports register-lint guardrail skills-check reuse \
+ci-local: lineage-extra publish-extra kafka-extra test-memo-check lint format-check typecheck imports register-lint guardrail skills-check reuse \
           proof-guard describe gate-conform slow-partition fast-partition test-fast-cov test-digests \
           test-slow-acceptance test-slow-rest packaging-smoke test-stats-alone
 
@@ -329,6 +331,16 @@ test-sandbox:
 # this pipeline they only ever ran in one job on one operating system.
 test-digests:
 	$(BIN)pytest $(OFFLINE) $(DIGESTS) $(DIGESTS_EXTRA) $(PARALLEL_SLOW)
+
+# The generation suites with FLUX_CHECK_MEMOS on (flux_engine/generator/memo_check.py): every
+# value a memo hands back is built again and compared, so a memo key that leaves out an input
+# its build reads fails here instead of serving one plan's value to another. The fast subset of
+# the suites that generate rows, then the golden fixtures, which tests/conftest.py marks slow as
+# a whole. The memo-check job in CI runs this target, and so does `make ci-local`.
+MEMO_CHECK_SUITES := tests/stages tests/generator tests/kernel2 tests/seam tests/concordance
+test-memo-check:
+	FLUX_CHECK_MEMOS=1 $(BIN)pytest $(OFFLINE) -m "not slow" $(MEMO_CHECK_SUITES) $(PARALLEL)
+	FLUX_CHECK_MEMOS=1 $(BIN)pytest $(OFFLINE) tests/golden $(PARALLEL_SLOW)
 
 test-determinism: test-vectors test-digests
 

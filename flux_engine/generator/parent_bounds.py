@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Dict, Hashable, Optional, Tuple
 import numpy as np
 
 from flux_engine.core.seedtree import SeedTreeRoot
+from flux_engine.generator import memo_check
 from flux_engine.generator.dates import (
     KIND_DATE,
     KIND_TIMESTAMP,
@@ -69,6 +70,12 @@ def deferred_bound(
             found = _read_bound(parent, root, columns, chain_kind, held)
             while len(_BOUNDS) >= _BOUNDS_KEPT:
                 del _BOUNDS[next(iter(_BOUNDS))]  # the one used least recently
+        else:
+            memo_check.check_hit(
+                "parent lifetimes",
+                found,
+                lambda: _read_bound(parent, root, columns, chain_kind, held),
+            )
         _BOUNDS[held] = found
         return found
 

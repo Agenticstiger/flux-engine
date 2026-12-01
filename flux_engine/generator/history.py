@@ -68,6 +68,7 @@ from flux_engine.core.lrm import largest_remainder
 from flux_engine.core.permute import permute2
 from flux_engine.core.rng import bounded_uint, uniform53
 from flux_engine.core.seedtree import SeedTreeRoot, counter_stream, key_label, path_key
+from flux_engine.generator import memo_check
 from flux_engine.generator.counts import (
     CountedLayout,
     TooFewChildRows,
@@ -181,6 +182,8 @@ _PLANS_BOUND = 64
 #: entity, and a history dropped to make room for another would be worked out a second time. A
 #: layout is found under its whole key (:attr:`HistoryPlan.key`): everything its build reads.
 _PLANS: Dict[Tuple[Any, ...], "HistoryPlan"] = {}
+#: The entities per parent this process worked out (:func:`_outer_layout`), up to
+#: :data:`_PLANS_KEPT`, forgotten with the history layouts at the end of every run.
 _OUTERS: Dict[Tuple[Any, ...], CountedLayout] = {}
 #: The layouts a worker process was handed (:func:`seed_chains`), by the same whole key. A process
 #: that starts no pool holds none.
@@ -1468,11 +1471,9 @@ def plan_history(
     if bound is not None:
         assert outer is not None
         held = held + (outer.cache_key(), bound.identity)
-    chain = _PLANS.get(held)
-    if chain is None:
-        chain = _HANDED.get(held)
-    if chain is None:
-        chain = replace(
+
+    def build() -> HistoryPlan:
+        return replace(
             _chain(
                 root,
                 sim_id,
@@ -1486,6 +1487,19 @@ def plan_history(
             ),
             key=held,
         )
+
+    chain = _PLANS.get(held)
+    if chain is not None:
+        memo_check.check_hit("history chains", chain, build)
+    else:
+        chain = _HANDED.get(held)
+        if chain is not None:
+            # A handed layout comes without its entities' parents (hand_chains).
+            memo_check.check_hit(
+                "handed history chains", chain, lambda: replace(build(), per_parent=None)
+            )
+    if chain is None:
+        chain = build()
         if len(_PLANS) >= _PLANS_BOUND:
             _PLANS.clear()
         _PLANS[held] = chain
@@ -1497,13 +1511,15 @@ def plan_history(
 
 
 def clear_chains() -> None:
-    """Forget the history layouts this process worked out, and those it was handed.
+    """Forget the history layouts this process worked out, those it was handed, and the entities
+    per parent it worked out for them (:data:`_OUTERS`).
 
     Called with the run's other memos (:func:`flux_engine.generator.rows.clear_memos`), at the end
     of every run, however it ends.
     """
     _PLANS.clear()
     _HANDED.clear()
+    _OUTERS.clear()
 
 
 def chain_builds() -> int:
@@ -1539,9 +1555,9 @@ def _outer_layout(
         entities,
         outer.cache_key(),
     )
-    per_parent = _OUTERS.get(outer_held)
-    if per_parent is None:
-        per_parent = counted_layout(
+
+    def build() -> CountedLayout:
+        return counted_layout(
             entities_key(root, sim_id, expose_id, outer.relationship),
             outer.parents,
             entities,
@@ -1550,6 +1566,12 @@ def _outer_layout(
             eligible=outer.eligible,
             expected=outer.expected,
         )
+
+    per_parent = _OUTERS.get(outer_held)
+    if per_parent is not None:
+        memo_check.check_hit("entity layouts", per_parent, build)
+    else:
+        per_parent = build()
         if len(_OUTERS) >= _PLANS_KEPT:
             _OUTERS.clear()
         _OUTERS[outer_held] = per_parent

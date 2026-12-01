@@ -395,6 +395,7 @@ def test_the_events_draw_nothing_the_history_does_not() -> None:
     assert run_of(plans) == before
 
 
+@pytest.mark.usefixtures("memo_check_off")
 def test_a_process_works_out_its_layout_once(monkeypatch: pytest.MonkeyPatch) -> None:
     plan = events_plan(held(FINAL))
     made: List[int] = []

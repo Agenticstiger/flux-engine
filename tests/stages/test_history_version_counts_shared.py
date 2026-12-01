@@ -46,6 +46,7 @@ def _big(tmp_path: Path) -> Path:
 
 @pytest.mark.slow
 @pytest.mark.skipif(parallel.cpu_jobs() < 2, reason="one CPU: every emit stays in one process")
+@pytest.mark.usefixtures("memo_check_off")
 def test_a_run_with_workers_works_the_layout_out_once_and_makes_the_bytes_one_job_makes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -88,6 +89,7 @@ def test_the_shares_of_a_run_joined_are_the_whole_run_under_the_fit(tmp_path: Pa
     assert_shares_join_to_the_run(fleet_bundle(tmp_path), tmp_path, run_bundle, 3, (HISTORY,))
 
 
+@pytest.mark.usefixtures("memo_check_off")
 def test_the_plan_stage_works_the_layout_out_once_though_its_notes_read_it_after_the_run(
     tmp_path: Path,
 ) -> None:

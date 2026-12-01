@@ -42,6 +42,7 @@ from flux_engine.core.errors import FluxError
 from flux_engine.core.seedtree import SeedTreeRoot
 from flux_engine.core.sizing import FLX_3405, MOST_ROWS
 from flux_engine.generator import events as _events
+from flux_engine.generator import memo_check
 from flux_engine.generator import periods as _periods
 from flux_engine.generator.families import Family
 from flux_engine.generator.history import HistoryPlan, plan_history
@@ -989,11 +990,17 @@ def sources_of(plan: GeneratorPlan, root: SeedTreeRoot) -> Any:
         plan.digest().value,
         run_set_key(plan),
     )
-    found = _SOURCES.get(held)
-    if found is None:
-        found = KINDS[projection.kind].sources(
+
+    def build() -> Any:
+        return KINDS[projection.kind].sources(
             chain_of(projection.history, root), replace(projection, root=root)
         )
+
+    found = _SOURCES.get(held)
+    if found is not None:
+        memo_check.check_hit("projection sources", found, build)
+    else:
+        found = build()
         if len(_SOURCES) >= _SOURCES_KEPT:
             _SOURCES.clear()
         _SOURCES[held] = found
@@ -1061,9 +1068,19 @@ def _whole(
     from flux_engine.generator.relations import run_set_key
 
     held = (root.digest, root.seed_tree_version, plan.digest().value, run_set_key(plan))
-    if held not in _WHOLE:
-        if len(_WHOLE) >= _WHOLE_KEPT:
-            _WHOLE.clear()
+
+    def build() -> Tuple[Tuple[Any, ...], ...]:
         sources = sources_of(plan, root)
-        _WHOLE[held] = with_rules(own, made(plan, sources, 0, plan.rows, root), 0, root=root)
-    return _WHOLE[held]
+        return with_rules(own, made(plan, sources, 0, plan.rows, root), 0, root=root)
+
+    found = _WHOLE.get(held)
+    if found is not None:
+        # Every slice asks for the whole emit: it is checked once for the objects its build reads.
+        memo_check.check_hit(
+            "whole projected emits", found, build, once_for=(plan, own, made, root)
+        )
+        return found
+    if len(_WHOLE) >= _WHOLE_KEPT:
+        _WHOLE.clear()
+    _WHOLE[held] = found = build()
+    return found

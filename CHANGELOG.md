@@ -43,6 +43,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   worker's refusal now carries its catalog entry, so the run raises it again even when the module that registers
   its code was never imported in the run's own process. A one-job run of that fixture started in 466 ms instead of
   503 ms; no benchmark world is slower by more than its own spread, at 1 or 16 jobs.
+- A run forgets the counted layouts, the association pairings and the entities per parent it worked out when it
+  ends, as it already forgot its history layouts, so a long-lived process holds none of them between runs. The run
+  hands its pairings over in its result (`PipelineResult.pairings`), as it hands over its history layouts, so the
+  plan's association report and notes read them without working them out again. Each was kept under a key that holds
+  everything its build reads, so no row, byte or digest changes.
 
 ### Fixed
 
@@ -130,6 +135,13 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   version and every schema's `$id` under `result_format`. `flux_engine.engine.envelope(result)` returns, for any
   result the facade hands back, the document `fluxsim <stage> --json` prints for it, which the command now prints
   through it. A dict key in the artifacts that is not a string is printed as its string, sorted with the others.
+- `FLUX_CHECK_MEMOS`: any non-empty value makes every value the generator kept for reuse (counted layouts, entities
+  per parent, history layouts, parent lifetimes, pairings, period and event layouts, projection sources, whole
+  projected emits, version views and weighted pick thresholds) be built again on each hit and compared with the kept
+  one. A difference stops the run with `MemoKeyMismatch`, naming the memo and the first field that differs: a memo key
+  that leaves out an input its build reads. The pipeline reads the variable once, when it is imported, and hands it to
+  its workers; it is off by default, and no plan, digest or receipt records it; the rows and every digest are the same
+  with it on. A new CI job runs the generation suites and the golden fixtures with it on (`make test-memo-check`).
 
 ## 0.14.0 - 2026-11-29
 
