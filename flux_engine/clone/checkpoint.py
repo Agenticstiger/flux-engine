@@ -44,7 +44,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from flux_engine.core.canonical import canonical_bytes, sha256_hex
+from flux_engine.core.canonical import JCS_MAX_SAFE_INTEGER, canonical_bytes, nfc, sha256_hex
 from flux_engine.core.clonecodes import FLX_3409
 from flux_engine.core.errors import FluxError
 from flux_engine.store.descriptor import Descriptor, parse_descriptor
@@ -62,6 +62,8 @@ __all__ = [
     "Header",
     "ReceiptEntry",
     "UnknownCheckpoint",
+    "body_size",
+    "canonical_line",
     "cited_blobs",
     "decode_receipt",
     "encode_body",
@@ -141,14 +143,62 @@ def _digest_text(value: Any, what: str, tick: Optional[int]) -> str:
     return value
 
 
-def _json(data: bytes, what: str, tick: Optional[int]) -> Any:
+def _plain_json(value: Any) -> Any:
+    """*value* with every string NFC, or ``None`` when it holds what the quick path does not spell as JCS does.
+
+    The quick path takes mappings with ASCII keys, lists, strings, booleans, ``None`` and
+    integers in the JCS domain. ASCII keys sort the same by code point as by UTF-16 code unit,
+    and the standard library's encoder escapes a string as JCS does (see
+    :func:`flux_engine.core.canonical.canonical_array_bytes`), so the two give the same bytes.
+    """
+    kind = type(value)
+    if kind is str:
+        return nfc(value)
+    if kind is bool or value is None:
+        return value
+    if kind is int:
+        return value if abs(value) <= JCS_MAX_SAFE_INTEGER else None
+    if kind is list:
+        items = [_plain_json(item) for item in value]
+        return (
+            None
+            if any(item is None and raw is not None for item, raw in zip(items, value, strict=True))
+            else items
+        )
+    if kind is dict:
+        out: Dict[str, Any] = {}
+        for key, item in value.items():
+            if type(key) is not str or not key.isascii():
+                return None
+            found = _plain_json(item)
+            if found is None and item is not None:
+                return None
+            out[key] = found
+        return out
+    return None
+
+
+def canonical_line(document: Mapping[str, Any]) -> bytes:
+    """``canonical_bytes(document)``, quicker for a body line: RFC 8785, checked by a property test."""
+    plain = _plain_json(dict(document))
+    if plain is not None:
+        try:
+            return json.dumps(
+                plain, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            ).encode("utf-8")
+        except UnicodeEncodeError:
+            pass  # a lone surrogate: JCS refuses it, and the refusal is canonical_bytes's
+    return canonical_bytes(document)
+
+
+def _json(data: bytes, what: str, tick: Optional[int], *, encode: Any = canonical_bytes) -> Any:
     """*data* as canonical JSON (RFC 8785): any other spelling of the same document is refused."""
     try:
         document = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError):
         raise _refuse(tick, f"{what} is not JSON") from None
     try:
-        canonical = canonical_bytes(document)
+        canonical = encode(document)
     except (FluxError, TypeError, ValueError):
         raise _refuse(tick, f"{what} cannot be put in its canonical form") from None
     if canonical != data:
@@ -177,10 +227,15 @@ class BodyLine:
         }
 
 
+def body_size(lines: Sequence[BodyLine]) -> int:
+    """The plain size :func:`encode_body` would give, without holding the body."""
+    return sum(len(canonical_line(line.as_document())) + 1 for line in lines)
+
+
 def encode_body(lines: Sequence[BodyLine]) -> bytes:
     """The plain body: one canonical line per :class:`BodyLine`, sorted by stream then entity."""
     ordered = sorted(lines, key=lambda line: (line.stream, line.entity))
-    return b"".join(canonical_bytes(line.as_document()) + b"\n" for line in ordered)
+    return b"".join(canonical_line(line.as_document()) + b"\n" for line in ordered)
 
 
 def _decode_body(plain: bytes, streams: Sequence[str], tick: int) -> List[BodyLine]:
@@ -193,7 +248,7 @@ def _decode_body(plain: bytes, streams: Sequence[str], tick: int) -> List[BodyLi
     for number, raw in enumerate(plain.split(b"\n")[:-1] if plain else [], start=1):
         if len(raw) > _MAX_LINE_BYTES:
             raise _refuse(tick, f"body line {number} is longer than its cap")
-        document = _json(raw, f"body line {number}", tick)
+        document = _json(raw, f"body line {number}", tick, encode=canonical_line)
         if not isinstance(document, dict) or frozenset(document) != _LINE_KEYS:
             raise _refuse(tick, f"body line {number} holds exactly cursor, entity, pending, stream")
         stream, entity, pending = document["stream"], document["entity"], document["pending"]

@@ -932,6 +932,18 @@ class CloneDirectory:
         return _read(self._root / CHECKPOINT_RECEIPT, CHECKPOINT_RECEIPT)
 
     @_guarded_io
+    def remove_receipt(self) -> None:
+        """Remove ``checkpoints.json``, a plain file, if there is one; a link there is refused."""
+        self._require_writer()
+        path = self._root / CHECKPOINT_RECEIPT
+        if not os.path.lexists(path):
+            return
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            raise CloneDirectoryError(f"{CHECKPOINT_RECEIPT} is not a plain file")
+        os.unlink(path)
+        safeio._fsync_directory(self._root)
+
+    @_guarded_io
     def write_receipt(self, data: bytes) -> None:
         """Replace ``checkpoints.json`` with *data* (staged, synced, renamed): a checkpoint's commit."""
         self._require_writer()

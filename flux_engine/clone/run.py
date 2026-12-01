@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import os
 import re
 import shutil
 import signal
@@ -187,10 +188,13 @@ class CloneStatus:
     streams: Tuple[str, ...]
     #: The ticks of the checkpoints the receipt keeps, genesis first; empty when there is none.
     checkpoints: Tuple[int, ...] = ()
+    #: Why the receipt does not hold, when it does not.
+    checkpoint_problem: Optional[str] = None
 
     def as_document(self) -> Dict[str, Any]:
         return {
             "checkpoints": list(self.checkpoints),
+            "checkpointProblem": self.checkpoint_problem,
             "cloneId": self.clone_id,
             "tick": self.tick,
             "head": self.head,
@@ -915,8 +919,12 @@ class _Checkpoints:
         self.entries = list(entries)
         self.last_tick = self.entries[-1].tick if self.entries else -1
         self.last_wall = clock.monotonic()
+        #: Why checkpoints are off for this run (a body above the ceiling), or ``None``.
+        self.off: Optional[str] = None
 
     def due(self) -> bool:
+        if self.off is not None:
+            return False
         tick = self.directory.committed_tick()
         if tick - self.last_tick >= checkpoint_mod.EVERY_TICKS:
             return True
@@ -930,7 +938,14 @@ class _Checkpoints:
         """
         directory, world = self.directory, self.world
         tick = directory.committed_tick() if tick is None else tick
+        if self.off is not None:
+            return
         leaves = directory.leaves()[: tick + 1]
+        lines = world.snapshot()
+        if checkpoint_mod.body_size(lines) > checkpoint_mod.PLAIN_CEILING:
+            # A checkpoint is a cache: the run goes on without one, and says so in its report.
+            self.off = f"checkpoints are off from tick {tick}: the body would be above the ceiling of 1 GiB"
+            return
         entry = checkpoint_mod.write_checkpoint(
             directory.checkpoint_store,
             tick=tick,
@@ -940,7 +955,7 @@ class _Checkpoints:
             clone_id=directory.clone_id,
             rows=world.rows(),
             tree_edge=["sha256:" + node.hex() for node in tree.edge_of(leaves)],
-            lines=world.snapshot(),
+            lines=lines,
         )
         entries = checkpoint_mod.kept([item for item in self.entries if item.tick < tick] + [entry])
         directory.write_receipt(checkpoint_mod.encode_receipt(entries))
@@ -970,7 +985,29 @@ class _Checkpoints:
             return
         from flux_engine.store.blobs import prune_blobs
 
-        prune_blobs(directory.checkpoint_store, cited)
+        try:
+            prune_blobs(directory.checkpoint_store, cited)
+        except FluxError:
+            # A store the prune refuses (a directory among the blobs) keeps what it holds; the
+            # checkpoint just written stands, and the run goes on.
+            return
+
+    def reset(self) -> None:
+        """Start the checkpoints again: the receipt removed, then every blob of the store.
+
+        For a resume from genesis, which trusts nothing the directory holds, and for a clone that
+        has no receipt. The receipt goes first, so a crash part way leaves a clone with no receipt,
+        which the next resume starts again the same way. A store the prune refuses is refused here
+        too (``FLX-3802``), naming the store.
+        """
+        directory = self.directory
+        directory.remove_receipt()
+        if os.path.lexists(directory.checkpoint_store):
+            from flux_engine.store.blobs import prune_blobs
+
+            prune_blobs(directory.checkpoint_store, [])
+        self.entries = []
+        self.last_tick = -1
 
     def at_stop(self) -> None:
         if self.directory.committed_tick() != self.last_tick:
@@ -1066,6 +1103,8 @@ def _drive(
         checkpoints=checkpoints,
     )
     checkpoints.at_stop()
+    if checkpoints.off is not None:
+        stopped = f"{stopped} ({checkpoints.off})"
     return stopped, made
 
 
@@ -1321,16 +1360,19 @@ def resume_clone(
         )
         _require_same_clone(world, manifest)
         wall = clock or WallClock()
-        if from_genesis:
-            # Nothing the directory holds is trusted: the receipt starts again from a genesis
-            # checkpoint of the world the bundle gives, and the old checkpoints are pruned.
+        entries = None if from_genesis else _receipt_entries(directory)
+        if entries is None:
+            # From genesis, nothing the directory holds is trusted; with no receipt (a clone cut
+            # off before its first checkpoint, or one whose checkpoints were removed) there is
+            # nothing to trust. Either way the checkpoints start again from a genesis checkpoint
+            # of the world the bundle gives.
             checkpoints = _Checkpoints(world, directory, wall, [])
+            checkpoints.reset()
             checkpoints.write(0)
             resumed = None
         else:
-            entries = _receipt_entries(directory)
             resumed = _restore_latest(world, directory, entries)
-            checkpoints = _Checkpoints(world, directory, wall, entries or [])
+            checkpoints = _Checkpoints(world, directory, wall, entries)
         recorded = directory.leaves()
         first = 0 if resumed is None else resumed
         for k in range(first + 1, directory.committed_tick() + 1):
@@ -1427,6 +1469,12 @@ def clone_status(clone_dir: Union[str, Path]) -> CloneStatus:
     directory = CloneDirectory.open(clone_dir)
     manifest = directory.manifest
     source = directory.read_source()
+    problem: Optional[str] = None
+    try:
+        checkpoints = tuple(entry.tick for entry in (_receipt_entries(directory) or []))
+    except CheckpointError as error:
+        # A diagnostic says what does not hold rather than refuse: resume is what refuses.
+        checkpoints, problem = (), error.detail
     return CloneStatus(
         clone_id=directory.clone_id,
         tick=directory.committed_tick(),
@@ -1436,5 +1484,6 @@ def clone_status(clone_dir: Union[str, Path]) -> CloneStatus:
         reach=source.get("reach"),
         rows=_rows_of(directory),
         streams=tuple(manifest["streams"]),
-        checkpoints=tuple(entry.tick for entry in (_receipt_entries(directory) or [])),
+        checkpoints=checkpoints,
+        checkpoint_problem=problem,
     )

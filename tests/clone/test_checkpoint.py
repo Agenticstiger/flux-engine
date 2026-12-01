@@ -561,3 +561,82 @@ def test_a_resumed_clone_writes_the_bytes_of_an_uninterrupted_one(
     assert _record_bytes(tmp_path / "cut") == _record_bytes(tmp_path / "whole")
     genesis = resume_clone(tmp_path / "cut", ticks=0, from_genesis=True)
     assert genesis.head == whole.head
+
+
+# -- a clone with no receipt, damaged genesis blobs, a damaged receipt, a body past the ceiling -
+
+
+@pytest.mark.parametrize("removed", [("checkpoints.json",), ("checkpoints.json", "checkpoints")])
+def test_a_clone_with_no_receipt_starts_its_checkpoints_again_from_genesis(
+    recorded: Recorded, tmp_path: Path, removed: Any
+) -> None:
+    _start(recorded, tmp_path, "bare", ticks=3)
+    clone = tmp_path / "bare"
+    for name in removed:
+        target = clone / name
+        shutil.rmtree(target) if target.is_dir() else target.unlink()
+    first = step_clone(clone, ticks=1)
+    assert first.resumed_from is None and first.regenerated == 3
+    assert [entry.tick for entry in _receipt(clone)] == [0, 4]
+    second = step_clone(clone, ticks=1)
+    assert second.resumed_from == 4 and second.head == _start(recorded, tmp_path, "r", ticks=5).head
+    assert clone_status(clone).checkpoints == (0, 4, 5)
+
+
+def test_from_genesis_replaces_a_damaged_genesis_blob(recorded: Recorded, tmp_path: Path) -> None:
+    _start(recorded, tmp_path, "g", ticks=3)
+    clone = tmp_path / "g"
+    path = _store(clone) / "blobs" / "sha256" / _receipt(clone)[0].header.hex
+    os.chmod(path, 0o600)
+    data = bytearray(path.read_bytes())
+    data[3] ^= 1
+    path.write_bytes(bytes(data))
+    report = resume_clone(clone, ticks=1, from_genesis=True)
+    assert report.head == _start(recorded, tmp_path, "r", ticks=4).head
+    entries = _receipt(clone)
+    assert [entry.tick for entry in entries] == [0, 4]
+    assert _header(clone, entries[0])["tick"] == 0
+    assert set(_blobs(clone)) == {item.header.hex for item in entries} | {
+        _header(clone, item)["body"]["digest"][7:] for item in entries
+    }
+
+
+def test_a_store_the_prune_refuses_keeps_its_blobs_and_the_run_goes_on(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    _start(recorded, tmp_path, "d", ticks=2)
+    clone = tmp_path / "d"
+    (_store(clone) / "blobs" / "sha256" / ("ef" * 32)).mkdir()
+    report = step_clone(clone, ticks=2)
+    assert report.tick == 4 and [entry.tick for entry in _receipt(clone)] == [0, 2, 4]
+    with pytest.raises(FluxError) as refused:
+        resume_clone(clone, ticks=0, from_genesis=True)
+    assert refused.value.code.code == "FLX-3802" and "directory" in str(refused.value)
+
+
+def test_status_names_a_receipt_that_does_not_hold_rather_than_refusing(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    _start(recorded, tmp_path, "s", ticks=2)
+    clone = tmp_path / "s"
+    (clone / "checkpoints.json").write_bytes(b"not a receipt")
+    held = clone_status(clone)
+    assert held.tick == 2 and held.checkpoints == ()
+    assert held.checkpoint_problem is not None and "line feed" in held.checkpoint_problem
+    with pytest.raises(FluxError) as refused:
+        step_clone(clone, ticks=1)
+    assert refused.value.code.code == "FLX-3409"
+
+
+def test_a_body_past_the_ceiling_turns_checkpoints_off_and_the_run_goes_on(
+    recorded: Recorded, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _start(recorded, tmp_path, "big", ticks=2)
+    clone = tmp_path / "big"
+    monkeypatch.setattr(checkpoint_mod, "EVERY_TICKS", 1)
+    monkeypatch.setattr(checkpoint_mod, "body_size", lambda lines: checkpoint_mod.PLAIN_CEILING + 1)
+    report = step_clone(clone, ticks=3)
+    assert report.tick == 5 and "checkpoints are off from tick 3" in report.stopped
+    assert [entry.tick for entry in _receipt(clone)] == [0, 2]
+    monkeypatch.undo()
+    assert step_clone(clone, ticks=1).head == _start(recorded, tmp_path, "r", ticks=6).head
