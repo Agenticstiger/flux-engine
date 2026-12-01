@@ -36,11 +36,23 @@ from flux_engine.core.errors import FluxError
 from flux_engine.stages.apply import apply as run_apply
 from flux_engine.stages.deliver import open_sink
 from flux_engine.stages.plan import plan_with_result as run_plan_with_result
-from flux_engine.stages.ship import ship as run_ship
 from flux_engine.stages.timings import timed
-from flux_engine.stages.verify import verify as run_verify
 
 __all__ = ["run"]
+
+
+def run_verify(*args: Any, **kwargs: Any) -> StageResult:
+    """:func:`flux_engine.stages.verify.verify`, imported only by a run that verifies."""
+    from flux_engine.stages.verify import verify
+
+    return verify(*args, **kwargs)
+
+
+def run_ship(*args: Any, **kwargs: Any) -> StageResult:
+    """:func:`flux_engine.stages.ship.ship`, imported only by a run that ships."""
+    from flux_engine.stages.ship import ship
+
+    return ship(*args, **kwargs)
 
 
 def _is_register_line(line: str) -> bool:

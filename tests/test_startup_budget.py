@@ -13,8 +13,10 @@ function that needs them, never at module scope.
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -98,3 +100,63 @@ def test_the_sql_and_calibrate_extras_carry_exactly_these_pins() -> None:
     assert extras["calibrate"] == [f"{project['name']}[sql]", "cma==4.6.0"]
     for pin in ("duckdb>=2.0.1,<2.1", "sqlglot==30.33.0", "cma==4.6.0"):
         assert pin in extras["dev"]
+
+
+#: The stages a plain ``fluxsim run`` never calls: ``verify`` and ``ship`` load for a run
+#: that asks for them, the stored-generator check for an ``apply`` that runs its own plan,
+#: and authoring for ``fluxsim init``. Each pulls a tree of modules a run would import,
+#: and build dataclasses for, only to start later.
+_NOT_ON_A_PLAIN_RUN = (
+    "flux_engine.stages.verify",
+    "flux_engine.stages.ship",
+    "flux_engine.stages.stored",
+    "flux_engine.author.bundle",
+)
+
+#: The engine modules a one-job run of the related-star fixture may load: a ratchet above
+#: the count at the time it was set (231), so a new module-level import on the run path
+#: fails here rather than adding to every run's start.
+_MOST_ENGINE_MODULES_ON_A_RUN = 235
+
+_RUN_PROBE = """
+import json, sys
+from flux_engine.cli import main
+code = main(["run", sys.argv[1], "--scale", "1", "--jobs", "1", "--state-dir", sys.argv[2]])
+print("probe:" + json.dumps({
+    "code": code,
+    "engine": sum(1 for name in sys.modules if name.split(".")[0] == "flux_engine"),
+    "loaded": [name for name in sys.argv[3].split(",") if name in sys.modules],
+}))
+"""
+
+
+@pytest.mark.integration
+def test_a_plain_run_loads_no_stage_it_does_not_call_and_stays_within_its_module_budget(
+    tmp_path: Path,
+) -> None:
+    bundle = Path(__file__).resolve().parent / "fixtures" / "related-star"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _RUN_PROBE,
+            str(bundle),
+            str(tmp_path / "state"),
+            ",".join(_NOT_ON_A_PLAIN_RUN),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    probe = json.loads(result.stdout.rpartition("probe:")[2])
+    code, count, loaded = probe["code"], probe["engine"], ", ".join(probe["loaded"])
+    assert code == 0, result.stdout + result.stderr
+    assert not loaded, (
+        f"a plain run imported {loaded}: import it inside the function that needs it, "
+        "so a run that never calls it does not pay for it"
+    )
+    assert count <= _MOST_ENGINE_MODULES_ON_A_RUN, (
+        f"a plain run loaded {count} engine modules, above the budget of "
+        f"{_MOST_ENGINE_MODULES_ON_A_RUN}: defer the new import, or raise the budget "
+        "with the reason"
+    )
