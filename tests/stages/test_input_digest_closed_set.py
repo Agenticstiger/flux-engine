@@ -25,6 +25,7 @@ not a gate.
 
 from __future__ import annotations
 
+import inspect
 import json
 import shutil
 from pathlib import Path
@@ -199,7 +200,8 @@ def test_apply_and_verify_are_one_code_path() -> None:
     to one of them would have reported a moved input digest on every run.
     """
     for function in (recompute_input_digest, _pipeline.execute):
-        called = function.__code__.co_names
+        # ``execute`` is wrapped so its plugin workers end with the run; the body is what is read.
+        called = inspect.unwrap(function).__code__.co_names
         assert "input_digest_of" in called, (
             f"{function.__qualname__} no longer calls pipeline.input_digest_of, so "
             "apply time and verify time can hold two opinions about which files "
