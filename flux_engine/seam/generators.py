@@ -95,6 +95,13 @@ _ENTRY_KEYS = (
 )
 _REQUIRED = ("plugin", "distribution", "version", "grade", "reproducibility")
 _PRIVACY_KEYS = ("unit", "accounting", "epsilon", "delta", "rho")
+#: The members an account may add so its loss enters the run's privacy ledger (ADR 0041 section 9).
+_LEDGER_KEYS = ("event", "privacyUnit", "groupSize", "records", "ledger")
+#: An identifier the owner chooses for a set of records: ASCII only, so no normalisation can make two
+#: equal-looking values differ (the profile's ``privacy.records`` takes the same form).
+RECORDS = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}")
+#: A relationship the account's unit follows, as the ledger names it: ``<parent table>/<child table>``.
+_FOLLOWED = re.compile(r"[^/\x00-\x1f]{1,256}/[^/\x00-\x1f]{1,256}")
 _PLUGIN = re.compile(r"[A-Za-z][A-Za-z0-9_.-]*")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 #: An exact decimal: no sign, no exponent, no float.
@@ -124,6 +131,15 @@ class PrivacyAccount:
     epsilon: Optional[str] = None
     delta: Optional[str] = None
     rho: Optional[str] = None
+    #: The loss as one event of the ledger's vocabulary, as written, or ``None`` when the account
+    #: states none (it then enters no total, ADR 0041 section 9).
+    event: Optional[Mapping[str, Any]] = None
+    #: The unit the event is stated at: an expose and the relationships it follows.
+    unit_expose: Optional[str] = None
+    unit_follows: Tuple[str, ...] = ()
+    group_size: Optional[int] = None
+    records: Optional[str] = None
+    ledger: Tuple[str, ...] = ()
 
     @property
     def loss(self) -> str:
@@ -132,13 +148,25 @@ class PrivacyAccount:
             return f"rho = {self.rho}"
         return f"epsilon = {self.epsilon}, delta = {self.delta}"
 
-    def to_document(self) -> Dict[str, str]:
+    def to_document(self) -> Dict[str, Any]:
         """The account as it is bound into ``H``: each part as written, only the ones declared."""
-        document = {"unit": self.unit, "accounting": self.accounting}
+        document: Dict[str, Any] = {"unit": self.unit, "accounting": self.accounting}
         for key in ("epsilon", "delta", "rho"):
             value = getattr(self, key)
             if value is not None:
                 document[key] = value
+        if self.event is not None:
+            document["event"] = _copy(self.event)
+            unit: Dict[str, Any] = {"expose": self.unit_expose}
+            if self.unit_follows:
+                unit["follows"] = list(self.unit_follows)
+            document["privacyUnit"] = unit
+            if self.group_size is not None:
+                document["groupSize"] = self.group_size
+            if self.records is not None:
+                document["records"] = self.records
+            if self.ledger:
+                document["ledger"] = list(self.ledger)
         return document
 
 
@@ -235,7 +263,9 @@ def _read_privacy(block: Any, where: str, code: ErrorCode) -> PrivacyAccount:
         raise FluxError(
             code, f"{where} is a mapping holding unit, accounting, and epsilon and delta or rho"
         )
-    unknown = sorted(_shown(str(key)) for key in block if str(key) not in _PRIVACY_KEYS)
+    unknown = sorted(
+        _shown(str(key)) for key in block if str(key) not in _PRIVACY_KEYS + _LEDGER_KEYS
+    )
     if unknown:
         raise FluxError(
             code, f"{where} declares {unknown}; the account carries {list(_PRIVACY_KEYS)}"
@@ -253,14 +283,91 @@ def _read_privacy(block: Any, where: str, code: ErrorCode) -> PrivacyAccount:
         rho, rho_text = _decimal(block["rho"], f"{where}.rho", code)
         if rho <= 0:
             raise FluxError(code, f"{where}.rho is finite and positive")
-        return PrivacyAccount(unit, accounting, rho=rho_text)
+        return PrivacyAccount(unit, accounting, rho=rho_text, **_read_ledger(block, where, code))
     epsilon, epsilon_text = _decimal(block["epsilon"], f"{where}.epsilon", code)
     if epsilon <= 0:
         raise FluxError(code, f"{where}.epsilon is finite and positive")
     delta, delta_text = _decimal(block["delta"], f"{where}.delta", code)
     if not 0 <= delta < 1:
         raise FluxError(code, f"{where}.delta is at least 0 and below 1")
-    return PrivacyAccount(unit, accounting, epsilon=epsilon_text, delta=delta_text)
+    return PrivacyAccount(
+        unit, accounting, epsilon=epsilon_text, delta=delta_text, **_read_ledger(block, where, code)
+    )
+
+
+def _read_ledger(block: Mapping[str, Any], where: str, code: ErrorCode) -> Dict[str, Any]:
+    """The ledger members of an account (ADR 0041 section 9), or refuse them with *code*.
+
+    ``event`` is one event of the ledger's vocabulary, which the engine recomputes; it needs
+    ``privacyUnit`` (``{expose, follows}``). ``groupSize``, ``records`` and ``ledger`` are read only
+    beside an event. ``records`` is the owner's identifier for the set of records; ``ledger`` is the
+    release digests of the owner's ledger the model was charged to, each once.
+    """
+    declared = [key for key in _LEDGER_KEYS if key in block]
+    if not declared:
+        return {}
+    if "event" not in block or "privacyUnit" not in block:
+        raise FluxError(
+            code,
+            f"{where} declares {declared}; an account enters the ledger with an event and the "
+            "privacyUnit it is stated at, and its records, ledger and groupSize only beside them",
+        )
+    from flux_engine.governance.ledger import parse_event
+
+    try:
+        parse_event(block["event"])
+    except FluxError as error:
+        raise FluxError(code, f"{where}.event: {error.detail}") from None
+    unit = block["privacyUnit"]
+    if not isinstance(unit, Mapping) or not set(map(str, unit)) <= {"expose", "follows"}:
+        raise FluxError(code, f"{where}.privacyUnit is a mapping holding expose and follows")
+    expose = _text(unit.get("expose"), f"{where}.privacyUnit.expose", code)
+    follows = unit.get("follows", [])
+    if (
+        not isinstance(follows, list)
+        or len(follows) > _MOST_ENTRIES
+        or not all(isinstance(item, str) and _FOLLOWED.fullmatch(item) for item in follows)
+        or len(set(follows)) != len(follows)
+    ):
+        raise FluxError(
+            code,
+            f"{where}.privacyUnit.follows is a list of distinct '<parent table>/<child table>' "
+            "names",
+        )
+    found: Dict[str, Any] = {
+        "event": _copy(block["event"]),
+        "unit_expose": expose,
+        "unit_follows": tuple(sorted(follows)),
+    }
+    if "groupSize" in block:
+        size = block["groupSize"]
+        if isinstance(size, bool) or not isinstance(size, int) or not 1 <= size <= 2**31:
+            raise FluxError(code, f"{where}.groupSize is a whole number of at least 1")
+        found["group_size"] = size
+    if "records" in block:
+        records = block["records"]
+        if not isinstance(records, str) or not RECORDS.fullmatch(records):
+            raise FluxError(
+                code,
+                f"{where}.records is 1 to 256 ASCII letters, digits, '.', '_', ':', '/' and '-', "
+                "starting with a letter or a digit",
+            )
+        found["records"] = records
+    if "ledger" in block:
+        ledger = block["ledger"]
+        if (
+            not isinstance(ledger, list)
+            or not 1 <= len(ledger) <= _MOST_ENTRIES
+            or not all(isinstance(item, str) and _DIGEST.fullmatch(item) for item in ledger)
+            or len(set(ledger)) != len(ledger)
+        ):
+            raise FluxError(
+                code,
+                f"{where}.ledger is a list of distinct release digests, each 'sha256:' and 64 "
+                "lowercase hex digits",
+            )
+        found["ledger"] = tuple(sorted(ledger))
+    return found
 
 
 def _read_model_digest(block: Any, where: str, code: ErrorCode) -> Optional[str]:

@@ -49,6 +49,7 @@ __all__ = [
     "RunLedger",
     "built_in_ceiling",
     "check_ceiling",
+    "generator_account",
     "part_event",
     "profile_account",
     "read_maximum_loss",
@@ -211,6 +212,31 @@ def profile_account(document: Mapping[str, Any], *, release: str) -> Optional[Pr
         stated=stated,
     )
     return ProfileAccount(entry, None)
+
+
+def generator_account(declared: Any) -> Optional[GeneratorAccount]:
+    """The ledger entry of a ``P4`` generator a bundle declares, or ``None`` when it has none.
+
+    The entry's release is the model's digest, which the account binds (``model.digest``); its event
+    is the account's ``event``, recomputed like any other; its stated loss, when stated as epsilon
+    and delta, is checked against the event. A ``P5`` plugin, and a ``P4`` whose account states no
+    event, have no entry: the latter enters no total, so its run meets no floor of ``P3`` or ``P4``.
+    """
+    privacy = getattr(declared, "privacy", None)
+    if privacy is None or privacy.event is None or declared.model_digest is None:
+        return None
+    stated: Optional[L.Stated] = None
+    if privacy.epsilon is not None and privacy.delta is not None and Decimal(privacy.delta) > 0:
+        stated = L.Stated(Decimal(privacy.epsilon), Decimal(privacy.delta))
+    entry = L.Entry(
+        declared.model_digest,
+        L.parse_event(privacy.event),
+        "full",
+        L.Unit(privacy.unit_expose, privacy.unit_follows),
+        group_size=privacy.group_size,
+        stated=stated,
+    )
+    return GeneratorAccount(entry, privacy.records, privacy.ledger)
 
 
 def _seed_errors(profile: ProfileAccount, account: GeneratorAccount) -> Optional[str]:
