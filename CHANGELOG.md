@@ -182,11 +182,14 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   (`flux_engine.store.prune_blobs`, the one deletion the engine makes in a store). `step` and `resume` restore the
   latest kept checkpoint, check it against the recorded leaves, the kernel, the clone, the plan and the segments'
   row counts, regenerate the ticks after it and check each leaf, then step on; `resume --from genesis` reads no
-  checkpoint and starts the checkpoints again. A checkpoint that does not hold is `FLX-3409`, naming the tick and
-  the check. A header stating a body above 1 GiB is refused before the body is opened, and a body is inflated to at
-  most the size its header states. `status` lists the kept checkpoints, and a step's report names the checkpoint it
-  resumed from and the ticks it regenerated. A checkpoint is a cache: no head or row reads it. Writing one costs a
-  pass over the committed leaves for the tree edge and one line per entity of the body.
+  checkpoint and starts the checkpoints again from a new genesis checkpoint, as a resume of a clone with no receipt
+  does. A checkpoint that does not hold is `FLX-3409`, naming the tick and the check. A header stating a body above
+  1 GiB is refused before the body is opened, and a body is inflated to at most the size its header states; a body
+  that would pass 1 GiB turns checkpoints off for the run, which says so. The prune reads back the receipt it wrote
+  and deletes nothing when it, or a header it keeps, does not read. `status` lists the kept checkpoints, or says why
+  the receipt does not hold, and a step's report names the checkpoint it resumed from and the ticks it regenerated.
+  A checkpoint is a cache: no head or row reads it. A body line is about 350 bytes per entity before gzip; for
+  100,000 entities a body is 37 MB plain and under 1 MB stored, written in about 6 seconds and read back in about 7.
 
 ## 0.14.0 - 2026-11-29
 
