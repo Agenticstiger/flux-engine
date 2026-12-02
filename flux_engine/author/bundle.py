@@ -59,6 +59,7 @@ from flux_engine.author.basis import Basis, Label, assumed, default, from_profil
 from flux_engine.author.basis import from_contract as contract_basis
 from flux_engine.author.catalogue import (
     catalogue_foreign_keys,
+    count_whole_number_keys,
     link_givens,
     reference_table,
 )
@@ -4437,6 +4438,12 @@ def _draw_and_link(
     try:
         _with_edge_rows(reading, keys, drawn)
         _track_foreign_keys(drawn, keys, reading.profile)
+        declined = count_whole_number_keys(
+            [expose for expose in exposes if expose.skipped is None],
+            keys,
+            reading.references,
+            reading.profile,
+        )
         _span_keys(drawn, keys)
         for expose in drawn:
             for plan in expose.columns:
@@ -4447,7 +4454,7 @@ def _draw_and_link(
         written = [expose for expose in exposes if expose.skipped is None]
 
         def declare_links() -> None:
-            catalogue_foreign_keys(written, keys, reading.references, reading.profile)
+            catalogue_foreign_keys(written, keys, reading.references, reading.profile, declined)
             link_givens(
                 written,
                 keys,

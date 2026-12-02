@@ -103,6 +103,14 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   whose write failed part way takes no further write until the clone is opened again, which repairs it. A stream
   file of a clone that does not end in a line feed is named as such, and the step-rate refusal of a `dayBefore`
   chain names its extra day instead of saying that records are dates.
+- `init` drew a whole-number foreign key into a table the profile publishes whole (a catalogue) by picking a
+  catalogue row uniformly, even when the profile counted the key by level over the catalogue's keys. It read the key
+  as a number, a placeholder over the span of the key it references, and never as the categorical its level
+  histogram names. Such a key now declares those levels, as a text key already did: each catalogue row takes its
+  share of the children, withheld cells share what the published counts leave of the total, and noisy counts are
+  read through their point estimate. A key whose counts name a level that is no published key, that has no counts,
+  or that the profile lists among a table's history columns keeps the plan it had. A bundle moves only where its
+  contract has such a key and its profile counts it; no recorded plan changes.
 
 ### Security
 
