@@ -9,11 +9,13 @@ versioned table's natural entity is counted per entity: the children of every ve
 member, say. A parent row there is a version, not an entity, so no layout places those counts: a
 ``counts`` entry over the relationship is refused when the table has a history (``FLX-3403``), and
 needs each version's entity to be unique when it has none. ``fluxsim init`` leaves the statistic
-unused with the reason, and writes the history and its projections as it would without it.
+unused with the reason, and writes the history and its projections as it would without it, but
+for a periodic table: its rows per member over the (version, period) pairs per member a plan of the
+bundle holds are the rows a pair takes, so that count is read.
 
 Pinned here, in a gym (members, their membership versions, monthly visit rows, change events and
-locker rentals): the history and both projections are written; the ledger says why each count is
-unused, a projection's in its own words; the rental's member is drawn as it is without the count;
+locker rentals): the history and both projections are written; the ledger says why each other
+count is unused, a projection's in its own words, and how the periodic table's is read; the rental's member is drawn as it is without the count;
 the bundle validates, plans, applies and verifies.
 """
 
@@ -110,7 +112,9 @@ def test_rows_per_member_of_the_readers_keep_the_history_and_its_projections(
             "column": "month",
             "grain": "month",
             "match": "overlap",
-            "kinds": [{"count": 1}],
+            "kinds": [
+                {"count": {"levels": ["0", "1"], "levelWeights": ["0.352121801", "0.647878199"]}}
+            ],
         }
     ]
     assert "counts" not in namespace
@@ -125,12 +129,14 @@ def _reasons(tmp_path: Path, profile: Dict[str, Any]) -> Dict[str, Dict[str, Any
 
 def test_each_count_is_unused_and_says_why(tmp_path: Path) -> None:
     states = _reasons(tmp_path, _profile())
-    assert {state["state"] for state in states.values()} == {"unused"}
+    assert {child: state["state"] for child, state in states.items()} == {
+        "visit_month": "used",
+        "membership_change": "unused",
+        "locker_rental": "unused",
+    }
     assert states["visit_month"]["note"] == (
-        "the emit is projected from membership as its periodic rows, one row per version and "
-        "period it holds, so its rows per member_id follow from the versions and their periods; "
-        "the profile counts the rows, not the periods each row holds, so no rows per period are "
-        "read from it"
+        "the rows per member_id of the emit, over the (version, period) pairs per member_id a "
+        "plan of the bundle holds, give the rows per pair its kinds take"
     )
     assert states["membership_change"]["note"] == (
         "the emit is projected from membership as its change events, one row per change, so its "
@@ -145,7 +151,7 @@ def test_each_count_is_unused_and_says_why(tmp_path: Path) -> None:
 def test_the_run_prints_each_projection_reason_once(tmp_path: Path) -> None:
     result = _init(tmp_path, _profile(), GYM)
     lines: List[str] = result.stdout.splitlines()
-    assert sum("visit_month: member: the emit is projected" in line for line in lines) == 1
+    assert sum("visit_month: periods: the rows per member_id" in line for line in lines) == 1
     assert sum("membership_change: member: the emit is projected" in line for line in lines) == 1
 
 
@@ -175,8 +181,15 @@ def test_the_history_and_its_projections_are_those_written_without_the_counts(
     plain.mkdir()
     _init(counted, _profile(), GYM)
     _init(plain, _profile(counted=False), GYM)
-    for key in ("history", EVENTS_KEY, PERIODS_KEY):
+    for key in ("history", EVENTS_KEY):
         assert _namespace(counted)[key] == _namespace(plain)[key]
+    # The periods entry differs in its kinds alone: the counted rows per member set the rows a
+    # pair takes.
+    entries = [
+        [{k: v for k, v in item.items() if k != "kinds"} for item in _namespace(where)[PERIODS_KEY]]
+        for where in (counted, plain)
+    ]
+    assert entries[0] == entries[1]
 
 
 #: sha256 of each file ``fluxsim init`` wrote for the gym's contract and its profile without the
