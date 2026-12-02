@@ -1,0 +1,250 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agenticstiger.github.io/flux/engine/spec/offline-kit/1-0-0/FluxOfflineKit.json",
+  "title": "FLUX offline kit manifest, format 1-0-0",
+  "description": "The manifest, KIT.json, at the root of an offline medium: every file the medium carries, with its role, length and sha256, so a machine with no network checks the medium before it installs anything from it. MODEL-LOCK-SPEC.md section 6 holds the layout and the checks a schema cannot state.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "_schemaURL",
+    "formatVersion",
+    "distributions",
+    "files"
+  ],
+  "properties": {
+    "_schemaURL": {
+      "const": "https://agenticstiger.github.io/flux/engine/spec/offline-kit/1-0-0/FluxOfflineKit.json"
+    },
+    "formatVersion": {
+      "const": "1-0-0"
+    },
+    "distributions": {
+      "description": "The releases the wheelhouse installs, in code point order of distribution: the engine and the distribution that holds the model-assisted mode and the commands that read this kit.",
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "prefixItems": [
+        {
+          "$ref": "#/$defs/Distribution",
+          "properties": {
+            "distribution": {
+              "const": "flux-engine-agentic"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/Distribution",
+          "properties": {
+            "distribution": {
+              "const": "flux-sim-engine"
+            }
+          }
+        }
+      ],
+      "items": false
+    },
+    "python": {
+      "description": "The interpreter and platform the wheelhouse was downloaded for, as pip download was told: a version such as 3.12 and a platform tag.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "platform"
+      ],
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^3\\.[0-9]{1,2}(?![\\s\\S])"
+        },
+        "platform": {
+          "type": "string",
+          "pattern": "^[a-z0-9_.]{1,64}(?![\\s\\S])"
+        }
+      }
+    },
+    "files": {
+      "description": "Every file of the medium but KIT.json itself, in code point order of path, paths unique.",
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 4096,
+      "items": {
+        "$ref": "#/$defs/File"
+      }
+    }
+  },
+  "$defs": {
+    "File": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "role",
+        "sha256",
+        "size"
+      ],
+      "properties": {
+        "path": {
+          "description": "A path relative to the medium's root: segments of letters, digits, dot, underscore, plus and hyphen joined by a slash, none of them '.' or '..', none starting with a dot.",
+          "type": "string",
+          "maxLength": 255,
+          "pattern": "^[A-Za-z0-9_+-][A-Za-z0-9._+-]{0,127}(/[A-Za-z0-9_+-][A-Za-z0-9._+-]{0,127}){0,7}(?![\\s\\S])"
+        },
+        "role": {
+          "description": "verifier: verify_kit.py at the root; requirements: wheelhouse/requirements.txt; wheel: a wheel under wheelhouse/; lock: the model lock at the root; model, runtime and signature: files the lock names, under models/, runtime/ and signatures/.",
+          "enum": [
+            "verifier",
+            "requirements",
+            "wheel",
+            "lock",
+            "model",
+            "runtime",
+            "signature"
+          ]
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1099511627776
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "role": {
+                "const": "verifier"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "path": {
+                "const": "verify_kit.py"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "role": {
+                "const": "requirements"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "path": {
+                "const": "wheelhouse/requirements.txt"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "role": {
+                "const": "wheel"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "path": {
+                "pattern": "^wheelhouse/[A-Za-z0-9_.+-]+\\.whl(?![\\s\\S])"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "role": {
+                "const": "lock"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "path": {
+                "const": "flux-model-lock.json"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "role": {
+                "const": "model"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "path": {
+                "pattern": "^models/"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "role": {
+                "const": "runtime"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "path": {
+                "pattern": "^runtime/"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "role": {
+                "const": "signature"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "path": {
+                "pattern": "^signatures/"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Distribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "distribution",
+        "version"
+      ],
+      "properties": {
+        "distribution": {
+          "enum": [
+            "flux-engine-agentic",
+            "flux-sim-engine"
+          ]
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([a-z0-9.+-]{0,32})?(?![\\s\\S])"
+        }
+      }
+    }
+  }
+}
