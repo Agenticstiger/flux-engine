@@ -17,7 +17,7 @@ import re
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Tuple
 
 import pytest
 
@@ -307,6 +307,22 @@ def test_a_generator_that_names_records_joins_a_pinned_profile_that_names_none()
     assert ledger.listed == ()
 
 
+@pytest.mark.parametrize("charged", [(), (PINNED,)])
+def test_a_generator_with_no_records_joins_a_pinned_profile_that_names_them(
+    charged: Tuple[str, ...],
+) -> None:
+    profile = copy.copy(_profile())
+    object.__setattr__(profile, "records", "garden-members")
+    model = GeneratorAccount(
+        L.Entry(rel("a model"), L.ZCDpEvent(Decimal("0.5")), "full", UNIT),
+        records=None,
+        charged=charged,
+    )
+    (ledger,) = run_ledgers(profile, [model], delta="1e-9")
+    assert ledger.records == "garden-members"
+    assert {item.release for item in ledger.total.applied} == {PINNED, rel("a model")}
+
+
 def test_a_generator_ledger_of_the_pinned_records_that_omits_the_pinned_release_is_refused() -> (
     None
 ):
@@ -421,6 +437,16 @@ def test_an_approximate_dp_share_with_no_mechanism_is_refused_by_name() -> None:
     assert code_of(caught.value) == "FLX-4006"
     assert "profile.tables.subscriber.cliqueSelection.selection" in str(caught.value)
     assert "approximate" in str(caught.value)
+
+
+def test_an_approximate_dp_profile_is_entered_at_the_engines_figure_and_states_no_loss() -> None:
+    # The reader checks each part's stated loss and the total; the ledger needs only its own figure,
+    # so a stated total it cannot bound for mixed mechanisms is never held against the profile.
+    document = _approximate_cliques()
+    del document["tables"]["subscriber"]["cliqueSelection"]
+    account = profile_account(document, release=PINNED)
+    assert account is not None
+    assert account.entry.stated is None
 
 
 def test_a_total_too_large_to_print_in_fixed_digits_is_still_refused_and_stated() -> None:
