@@ -17,6 +17,8 @@ says how `init` reads a released date histogram: only where its counts stand cle
 
 **Amended 2026-11-29:** the releases of the same records add up in one ledger, in Rényi DP, converted once ([ADR 0041](./0041-one-privacy-ledger-per-set-of-records.md); see the last amendment).
 
+**Amended 2026-12-02:** a profile request may weigh classes of statistics against each other, and a profiler splits its total in those proportions; the owner's total stays the only bound (see the last amendment).
+
 ## Context
 
 Borrow-before-build search: "OpenDP composition privacy loss add" (2026-11-21); fetched
@@ -410,3 +412,66 @@ accounts of every other release of the same records; full-cover entries compose 
 epsilon and a delta once, by the conversion that record names; and an account that covers only part of a release is
 stated apart. The checks of this record on each part, and `flux_stats.noise`'s conversion
 `rho + 2 sqrt(rho ln(1/delta))` for the epsilon one release states, are unchanged.
+
+## Amendment of 2026-12-02: a request may weigh the split (request format 1-4-0)
+
+### Context
+
+Point 2 leaves the split to the profiler, and forge divides a release's total equally over its noisy statistics. A
+consumer that needs some statistics more than others has no way to say so. `fluxsim init` is one: it draws versions
+from the members of a history, and at a given total an equal split over many statistics leaves members inside the
+noise, which `init` then reads as withheld (the amendment of 2026-11-25 on a noisy history, point 9).
+
+### Decision
+
+1. **A request of format 1-4-0 may hold relative weights by class of statistics** (PROFILE-REQUEST-SPEC.md section
+   9). The classes are closed and follow the asks of a request: `cliques`, `columns`, `dates`, `history`, `linked`,
+   `nullCounts`, `queries`, `rankCorrelations` and `relationships`. A weight is a whole number, and only the ratios
+   matter.
+2. **The split is fixed before any record is read.** A profiler plans the noisy statistics from the contract, the
+   request and its owner's settings, and gives each class it releases the share `w_c / W` of the total, over the
+   classes it releases (none when it releases nothing with noise). A statistic withheld after the records are read
+   keeps its share unspent, so the records never move a share from one class to another. The split is a
+   function of public inputs alone, so the guarantee rests on the owner's total alone: the parts still add up to at
+   most the total, as point 3 of the Decision above composes them.
+3. **The owner decides.** The owner may follow the weights, replace them, set them aside, or decline to release, and
+   its own record of the release, which the engine does not read, states each class's share and which it did. A
+   request still holds no total, no scale, no mechanism and no absolute share.
+4. **The engine's checks do not change.** It checks each stated share against its mechanism and the sum against the
+   total (point 4 of the Decision above), and reads no weight. A profile made from a weighted request is read as any other.
+5. **`init` asks at least half of the budget for a history.** A first request `fluxsim init` writes that asks a
+   `history`, and one beside a bundle whose profile has a `privacy` block, weighs `history` against the other classes
+   it asks as their number against 1 each (and 1 when `history` is the only class asked), which is half when every
+   asked class is released with noise and more when one is not. Any other request it writes holds no weights and keeps its format and bytes. A request that holds no
+   weights, whoever wrote it, keeps the format it names.
+
+### Consequences
+
+- No profile format changes: every noisy statistic already states its share, so a reader sees the split a profile
+  was made with.
+- A request `fluxsim init` writes with weights names format 1-4-0, and its bytes change. Every other request keeps
+  its format and bytes. A request is not an input of `inputDigest` (ADR 0006), so no bundle, recorded plan or golden moves.
+- A consumer can concentrate precision on one class, within the same total. That is a choice of accuracy, not of
+  loss, and the owner may refuse it.
+
+### Alternatives considered
+
+- **A budget in a request, as absolute shares.** Rejected: shares that add up to something state a total, and the
+  total is the owner's alone.
+- **A weight per statistic.** Rejected: the profiler chooses the cliques and the bins, so a consumer cannot name every
+  statistic in advance, and a class is as fine as a consumer's priorities go.
+- **A split the profiler optimises for a workload** (a least-squares or variance-minimising planner). Left to the
+  profiler: weights are an input such a planner could take, and the choice of mechanism stays the owner's.
+- **A split chosen from a first noisy pass over the records.** Rejected: it spends budget and makes the split depend
+  on the data.
+
+### Prior art
+
+- The 2020 Census TopDown algorithm fixes, before any record is read, each geographic level's and each query's share
+  of a total rho as rational fractions of it (Abowd et al., "The 2020 Census Disclosure Avoidance System TopDown
+  Algorithm", arXiv 2204.08986). The weights here are that shape, offered by the consumer and decided by the owner.
+- MST (smartnoise-synth, MIT) spends fixed fractions of its rho on each step, a third of it on choosing marginals.
+- Tumult Analytics 0.21.0 (Apache-2.0) holds a session's total and subtracts each query's budget from it; OpenDP
+  (MIT) composes zero-concentrated losses by adding rho. Both keep the total with the owner of the data.
+- Pujol et al., "Budget Sharing for Multi-Analyst Differential Privacy" (arXiv 2011.01192), studies how an owner
+  divides one budget among several analysts' workloads, which is the owner's choice point 3 keeps.

@@ -220,6 +220,16 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   schema, `result-sample-1.schema.json`, so the result format is 1.1. The rows show shape only, and the result says
   so.
 
+- Profile request format 1-4-0 (PROFILE-REQUEST-SPEC.md section 9, ADR 0019 amended): an optional `weights`
+  mapping asks a profiler that releases under differential privacy to divide its total among classes of statistics
+  (`cliques`, `columns`, `dates`, `history`, `linked`, `nullCounts`, `queries`, `rankCorrelations`,
+  `relationships`) in proportion to whole-number weights. The split is fixed from public inputs before any record is
+  read, the owner's total stays the only bound, and the owner may follow, replace or set aside the weights. A request
+  still holds no total, scale or absolute share. The specification has `fluxsim init` write weights in a first
+  request that asks a history, and beside a bundle of a private release when it asks one, giving the history at least
+  half of the budget, and every other request keep its format and its bytes; the reader and `init` follow in a later
+  change. No profile format, bundle, plan or golden changes.
+
 ## 0.14.0 - 2026-11-29
 
 Version counts fitted to each entity's room, changes that move no tracked column, and fixes to the bundles
