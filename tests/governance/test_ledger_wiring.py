@@ -287,6 +287,19 @@ def test_a_generator_of_other_records_keeps_a_ledger_of_its_own() -> None:
     assert [len(ledger.total.applied) for ledger in ledgers] == [1, 1]
 
 
+def test_a_generator_that_names_records_joins_a_pinned_profile_that_names_none() -> None:
+    profile = _profile()
+    assert profile.records is None
+    model = GeneratorAccount(
+        L.Entry(rel("a model"), L.ZCDpEvent(Decimal("0.5")), "full", UNIT),
+        records="garden-members",
+        charged=(PINNED,),
+    )
+    (ledger,) = run_ledgers(profile, [model], delta="1e-9")
+    assert {item.release for item in ledger.total.applied} == {PINNED, rel("a model")}
+    assert ledger.listed == ()
+
+
 def test_a_generator_ledger_of_the_pinned_records_that_omits_the_pinned_release_is_refused() -> (
     None
 ):
