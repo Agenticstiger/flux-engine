@@ -710,7 +710,9 @@ def _event_text(event: Any) -> str:
 
 
 def _unit_text(unit: Any) -> str:
-    following = f", following {', '.join(unit.relationships)}" if unit.relationships else ""
+    # Each relationship is the owner's text, from the profile or the bundle: quoted like any name.
+    shown = ", ".join(_cell(name, "a relationship") for name in unit.relationships)
+    following = f", following {shown}" if unit.relationships else ""
     return f"one row of {_cell(unit.expose, 'the unit')}{following}"
 
 
