@@ -363,6 +363,8 @@ def _help_for(parser: argparse.ArgumentParser, child: str) -> str:
 def _cli_index(
     root: argparse.ArgumentParser, commands: Dict[str, argparse.ArgumentParser], source: str
 ) -> str:
+    from flux_engine.result_format import FORMAT_VERSION
+
     lines = [
         _front_matter(
             "Command line", "Every fluxsim command, its options, exit codes and environment."
@@ -398,7 +400,7 @@ def _cli_index(
         "",
         "```json",
         "{",
-        '  "formatVersion": "1.0",',
+        f'  "formatVersion": "{FORMAT_VERSION}",',
         '  "stage": "validate",',
         '  "exitCode": 0,',
         '  "ok": true,',
@@ -414,7 +416,8 @@ def _cli_index(
         "`formatVersion` is the version of this shape, `major.minor`: a minor version only adds "
         "keys, a major version is the only one that removes, renames or retypes one. Reject a "
         "document whose major version you do not know, and ignore keys you do not recognise. The "
-        "result of each of `validate`, `plan`, `apply`, `run`, `verify`, `ship` and `replay` has a "
+        "result of each of `validate`, `plan`, `apply`, `run`, `verify`, `ship`, `replay` and "
+        "`sample` has a "
         "JSON Schema; [RESULT-SPEC](../../spec/RESULT-SPEC.md) states the rules and lists them.",
         "",
         "One command tells its output differently. `fluxsim story --json` prints a story it tells as "

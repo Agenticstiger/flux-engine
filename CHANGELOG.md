@@ -95,6 +95,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   on withheld counts (a withheld row, or moves no published count shows) is carried, so the history is still
   written. A `transitions` withheld whole is still carried. A profile that withholds no cell of a tracked column
   writes the bundle it wrote before (ADR 0017, amendment of 2026-12-01).
+- A clone directory whose creation was refused after it made the missing directories above it now removes them. A
+  reader's check no longer refuses a tick a live writer committed after the reader loaded. A clone directory handle
+  whose write failed part way takes no further write until the clone is opened again, which repairs it. A stream
+  file of a clone that does not end in a line feed is named as such, and the step-rate refusal of a `dayBefore`
+  chain names its extra day instead of saying that records are dates.
 
 ### Security
 
@@ -135,8 +140,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
 - `fluxsim clone start`, `step`, `status` and `replay` run a bundle's continuation forward on a clock, past the end
   of its recorded history, one tick at a time. Each tick is a leaf, the clone's head is an RFC 9162 tree head over
-  the tick leaves, and a clone directory is the record: stepping it on again regenerates its committed ticks first
-  and refuses the first leaf that differs, and `replay --assert-head` recomputes a head from the bundle and the run
+  the tick leaves, and a clone directory is the record: stepping it on again regenerates its committed ticks after
+  its latest checkpoint first and refuses the first leaf that differs, and `replay --assert-head` recomputes a head from the bundle and the run
   alone. The pace and where a run paused are in no digest. No row depends on the tick size, but the head does.
   `plan` prints one clone reach line, the least over the histories, plus each continued history's key room and its
   change rates before and after the end of its history, and accepts the continuation block it used to refuse. A
@@ -197,7 +202,6 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   stated loss below its recomputation and a delta split with nothing left are refused (`FLX-4006` to `FLX-4009`).
   `tests/vectors/privacy-ledger-vectors.json` pins the figures, and `tests/vectors/privacy-ledger-oracle.json` holds
   dp-accounting 0.7.0's, run apart by `scripts/ledger_oracle.py`. No plan, run or golden moves.
-
 - Profile format 1-6-0 (`PROFILE-SPEC.md`, `profile-1-6.schema.json` and `profile-1-6-history-example.json`). The
   `privacy` block gains `records` (an identifier the owner chooses for the set of records the release is made from),
   `covers` (`full` or `partial`, required in a 1-6-0 document that holds a `privacy` block) and `leavesOut` (the parts
@@ -207,6 +211,44 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   relates into no reached table, since the guarantee treats it as fixed public data, and a release that states
   `covers: partial` is never P3 (ADR 0020, amendment of 2026-12-01). A document of an earlier format reads and is
   graded as before.
+- `fluxsim sample` and `flux_engine.engine.sample` make rows with the exact shape of a FLUID contract's ports from
+  the contract text and a seed alone: every output port and every stream a build reads, with nested structs, arrays
+  and maps in either notation, keys unique, allowed values, ranges, lengths and a regex subset honoured, and an
+  input stream's records in an illustrative envelope (key, headers, a CRC-32 partition, offsets in timestamp order).
+  Every value is made from integer draws on the seed tree, so the same text, seed, options and as-of day give the
+  same bytes everywhere; each port carries the SHA-256 of its rows' RFC 8785 form, and the result its own
+  `sampleModeVersion`. No arithmetic reads the caller's decimal context. Every bound (rows, cells, columns, the
+  bytes the rows can take, a regex's steps per value) is checked before a row is made and published by
+  `self_describe()` under `sample`, and a port's columns are made one at a time, so memory grows with the values and
+  not with the columns; the refusals are `FLX-3410` to `FLX-3414` and `FLX-3416` to `FLX-3420`. The result has its
+  schema, `result-sample-1.schema.json`, so the result format is 1.1. The rows show shape only, and the result says
+  so.
+- Profile request format 1-4-0 (PROFILE-REQUEST-SPEC.md section 9, ADR 0019 amended): an optional `weights`
+  mapping asks a profiler that releases under differential privacy to divide its total among classes of statistics
+  (`cliques`, `columns`, `dates`, `history`, `linked`, `nullCounts`, `queries`, `rankCorrelations`,
+  `relationships`) in proportion to whole-number weights. The split is fixed from public inputs before any record is
+  read, the owner's total stays the only bound, and the owner may follow, replace or set aside the weights. A request
+  still holds no total, scale or absolute share. The specification has `fluxsim init` write weights in a first
+  request that asks a history, and beside a bundle of a private release when it asks one, giving the history at least
+  half of the budget, and every other request keep its format and its bytes; the reader and `init` follow in a later
+  change. No profile format, bundle, plan or golden changes.
+
+- A clone keeps checkpoints, and `fluxsim clone resume [--from genesis]` resumes one. A checkpoint is a header and a
+  gzip NDJSON body in an artefact store at `checkpoints/` in the clone directory, committed by `checkpoints.json`
+  after both blobs: the genesis checkpoint at `start`, one after a committed tick every 100 ticks or 5 wall
+  minutes, and one at every stop. Genesis and the last three are kept, and the store is pruned of every other blob
+  (`flux_engine.store.prune_blobs`, the one deletion the engine makes in a store). `step` and `resume` restore the
+  latest kept checkpoint, check it against the recorded leaves, the kernel, the clone, the plan and the segments'
+  row counts, regenerate the ticks after it and check each leaf, then step on; `resume --from genesis` reads no
+  checkpoint and starts the checkpoints again from a new genesis checkpoint, as a resume of a clone with no receipt
+  does. A checkpoint that does not hold is `FLX-3409`, naming the tick and the check. A header stating a body above
+  1 GiB is refused before the body is opened, and a body is inflated to at most the size its header states; a body
+  that would pass 1 GiB turns checkpoints off for the run, which says so. The prune removes every entry of
+  `blobs/sha256/` the kept checkpoints do not cite, a staged name or a link included and never followed; it reads
+  back the receipt it wrote and deletes nothing when it, or a header it keeps, does not read, and says so. `status` lists the kept checkpoints, or says why
+  the receipt does not hold, and a step's report names the checkpoint it resumed from and the ticks it regenerated.
+  A checkpoint is a cache: no head or row reads it. A body line is about 350 bytes per entity before gzip; for
+  100,000 entities a body is 37 MB plain and under 1 MB stored, written in about 6 seconds and read back in about 7.
 
 - A run's privacy ledger (ADR 0041 sections 1, 6, 7, 9 and 10). The profile reader reads format 1-6-0: `records`,
   `covers` and `leavesOut` are checked and read, and a tracked column's `structural` member is refused by name

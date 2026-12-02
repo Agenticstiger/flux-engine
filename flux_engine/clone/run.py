@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The driver of a living clone: start, step, status and replay (ADR 0043 sections 1 and 3).
+"""The driver of a living clone: start, step, resume, status and replay (ADR 0043 sections 1, 3 and 4).
 
 **Genesis is a recorded run.** :func:`start_clone` reads the recorded plan of a run, checks that
 the bundle's ``inputDigest`` is the plan's and that ``run-digest.json`` binds that plan, and
@@ -31,14 +31,21 @@ and ``xN`` map world time to wall time from an anchor reset at each call, ``live
 then follows the wall clock. ``SIGINT`` and ``SIGTERM`` ask the run to stop: the tick in hand is
 committed, then the run ends and says the tick it paused at.
 
-Resume has no checkpoint yet: :func:`step_clone` regenerates ticks ``1..C`` from genesis and
-refuses at the first tick whose leaf is not the recorded one.
+**Checkpoints and resume** (ADR 0043 section 4, :mod:`flux_engine.clone.checkpoint`). A start
+writes the genesis checkpoint; a run writes one after a committed tick every
+:data:`~flux_engine.clone.checkpoint.EVERY_TICKS` ticks or
+:data:`~flux_engine.clone.checkpoint.EVERY_SECONDS` wall seconds, whichever comes first, and at
+every stop. Which ticks get one is outside every digest: the head never reads a checkpoint.
+:func:`step_clone` and :func:`resume_clone` restore the latest kept checkpoint that holds, then
+regenerate the ticks after it up to the committed tick, refusing at the first leaf that is not
+the recorded one. ``from_genesis`` reads no checkpoint and regenerates every tick from the bundle.
 """
 
 from __future__ import annotations
 
 import contextlib
 import dataclasses
+import os
 import re
 import shutil
 import signal
@@ -51,7 +58,10 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple, Union
 
+from flux_engine.clone import checkpoint as checkpoint_mod
 from flux_engine.clone import leaf as leaf_mod
+from flux_engine.clone import tree
+from flux_engine.clone.checkpoint import BodyLine, CheckpointError, ReceiptEntry, UnknownCheckpoint
 from flux_engine.clone.continuation import (
     MAX_STEPS_PER_TICK,
     Continuation,
@@ -105,6 +115,7 @@ __all__ = [
     "parse_instant",
     "parse_pace",
     "replay_clone",
+    "resume_clone",
     "start_clone",
     "clone_status",
     "step_clone",
@@ -143,6 +154,12 @@ class CloneReport:
     rows: Mapping[str, int]
     g_ms: int
     tick_ms: int
+    #: The tick of the checkpoint a step or resume started from; ``None`` when it regenerated from genesis.
+    resumed_from: Optional[int] = None
+    #: The ticks regenerated and checked against their recorded leaves before the run went on.
+    regenerated: int = 0
+    #: What the run says about its checkpoints: off past the ceiling, or a store left unpruned.
+    notes: Tuple[str, ...] = ()
 
     def as_document(self) -> Dict[str, Any]:
         return {
@@ -154,6 +171,9 @@ class CloneReport:
             "rows": dict(self.rows),
             "g": str(self.g_ms),
             "tickMs": str(self.tick_ms),
+            "resumedFrom": self.resumed_from,
+            "regenerated": self.regenerated,
+            "notes": list(self.notes),
         }
 
 
@@ -169,9 +189,15 @@ class CloneStatus:
     reach: Optional[Mapping[str, Any]]
     rows: Mapping[str, int]
     streams: Tuple[str, ...]
+    #: The ticks of the checkpoints the receipt keeps, genesis first; empty when there is none.
+    checkpoints: Tuple[int, ...] = ()
+    #: Why the receipt does not hold, when it does not.
+    checkpoint_problem: Optional[str] = None
 
     def as_document(self) -> Dict[str, Any]:
         return {
+            "checkpoints": list(self.checkpoints),
+            "checkpointProblem": self.checkpoint_problem,
             "cloneId": self.clone_id,
             "tick": self.tick,
             "head": self.head,
@@ -379,6 +405,9 @@ class _Stream:
             state.entity: start_events(self.stream, start_cursor(cont, state)) for state in states
         }
         self.pending: Dict[int, ContinuedEvent] = {}
+        # The cursor each pending event was taken from: a checkpoint holds it, and a resume takes
+        # the event again from it (the same event, the same cursor after, the same steps counted).
+        self.waiting_from: Dict[int, EventCursor] = {}
         self.carried: Dict[int, List[Any]] = {}
         self.placed = 0
 
@@ -419,8 +448,10 @@ class _Stream:
             cursor = self.cursors[entity]
             first = cursor.steps
             held = self.pending.pop(entity, None)
+            prior = self.waiting_from.pop(entity, cursor)
             while True:
                 if held is None:
+                    prior = cursor
                     held, cursor = advance_events(self.stream, cursor, through=through)
                     if steps_between(first, cursor.steps) > MAX_STEPS_PER_TICK:
                         raise refuse_steps(emit, entity, through, MAX_STEPS_PER_TICK)
@@ -428,6 +459,7 @@ class _Stream:
                         break
                 if _ms_of(held.record, self.date_kind) > end_ms:
                     self.pending[entity] = held
+                    self.waiting_from[entity] = prior
                     break
                 check_change_reach(reach, held.instant, chain_kind=self.cont.kind, emit=emit)
                 check_record_reach(reach, held.record, date_kind=self.date_kind, emit=emit)
@@ -553,6 +585,59 @@ class _Stream:
         rows = tuple(zip(*columns, strict=True))
         return with_rules(own_plan, rows, first, root=self.root)
 
+    # -- checkpoints --
+
+    def snapshot(self) -> Iterator[BodyLine]:
+        """The stream's lines of a checkpoint, by entity: each entity's cursor, or the one its waiting event came from."""
+        for entity in sorted(self.cursors):
+            if entity in self.pending:
+                cursor, waiting = self.waiting_from[entity], True
+            else:
+                cursor, waiting = self.cursors[entity], False
+            yield BodyLine(self.expose_id, entity, cursor.as_document(stream=self.stream), waiting)
+
+    def restore(self, lines: Sequence[BodyLine], placed: int, end_ms: int, tick: int) -> None:
+        """Put the stream where a checkpoint at *tick* (ending at *end_ms*) says it stood.
+
+        Every entity of the stream is named exactly once; each cursor is read as
+        :meth:`EventCursor.from_document` reads it, bound to this continuation block, and must be of
+        its own entity. A waiting event is taken again from its cursor with the tick's own
+        lookahead, the most any call up to the tick reached, and must exist and fall past the tick:
+        a checkpoint cannot make an event wait that the bundle does not, nor take one early.
+        """
+        wanted = set(self.states)
+        named = [line.entity for line in lines]
+        if set(named) != wanted or len(named) != len(wanted):
+            raise _checkpoint_refused(tick, f"stream {self.expose_id} does not name its entities")
+        cursors: Dict[int, EventCursor] = {}
+        pending: Dict[int, ContinuedEvent] = {}
+        waiting: Dict[int, EventCursor] = {}
+        for line in lines:
+            try:
+                cursor = EventCursor.from_document(line.cursor, stream=self.stream)
+            except ValueError as error:
+                raise _checkpoint_refused(
+                    tick, f"stream {self.expose_id}, entity {line.entity}: {error}"
+                ) from None
+            if cursor.steps.entity != line.entity:
+                raise _checkpoint_refused(
+                    tick, f"stream {self.expose_id}: a cursor of another entity than its line's"
+                )
+            if line.pending:
+                held, after = advance_events(self.stream, cursor, through=self._through(end_ms))
+                if held is None or _ms_of(held.record, self.date_kind) <= end_ms:
+                    raise _checkpoint_refused(
+                        tick,
+                        f"stream {self.expose_id}, entity {line.entity}: no event waits past the tick",
+                    )
+                pending[line.entity], waiting[line.entity] = held, cursor
+                cursors[line.entity] = after
+            else:
+                cursors[line.entity] = cursor
+        self.cursors = {entity: cursors[entity] for entity in self.cursors}
+        self.pending, self.waiting_from = pending, waiting
+        self.placed = placed
+
     def tick_bytes(self, end_ms: int) -> bytes:
         events = self.events_through(end_ms)
         if not events:
@@ -568,6 +653,10 @@ class _Stream:
         block, count = frame_block(rows, self.outcome.expose, first_row=first)
         self.placed += count
         return block
+
+
+def _checkpoint_refused(tick: int, check: str) -> CheckpointError:
+    return CheckpointError(f"the checkpoint of tick {tick}: {check}")
 
 
 class _World:
@@ -602,6 +691,22 @@ class _World:
         data = {stream.expose_id: stream.tick_bytes(end) for stream in self.streams}
         parts = {name: StreamTick.of(content) for name, content in data.items()}
         return data, leaf_mod.tick_leaf(k, parts, None)
+
+    def snapshot(self) -> Iterator[BodyLine]:
+        """Every stream's lines, sorted by stream then entity, made one at a time."""
+        for stream in sorted(self.streams, key=lambda held: held.expose_id):
+            yield from stream.snapshot()
+
+    def rows(self) -> Dict[str, int]:
+        return {stream.expose_id: stream.placed for stream in self.streams}
+
+    def restore(self, rows: Mapping[str, int], lines: Sequence[BodyLine], tick: int) -> None:
+        end = self.g_ms if tick == 0 else tick_bounds(self.g_ms, self.tick_ms, tick)[1]
+        by_stream: Dict[str, List[BodyLine]] = {stream.expose_id: [] for stream in self.streams}
+        for line in lines:
+            by_stream[line.stream].append(line)
+        for stream in self.streams:
+            stream.restore(by_stream[stream.expose_id], int(rows[stream.expose_id]), end, tick)
 
 
 def _genesis(
@@ -799,6 +904,221 @@ def _wait(
         )
 
 
+class _Checkpoints:
+    """Writes a clone's checkpoints on their cadence, and at a stop, through one writer handle."""
+
+    def __init__(
+        self,
+        world: _World,
+        directory: CloneDirectory,
+        clock: WallClock,
+        entries: Sequence[ReceiptEntry],
+    ) -> None:
+        self.world = world
+        self.directory = directory
+        self.clock = clock
+        self.entries = list(entries)
+        self.last_tick = self.entries[-1].tick if self.entries else -1
+        self.last_wall = clock.monotonic()
+        #: Why checkpoints are off for this run (a body above the ceiling), or ``None``.
+        self.off: Optional[str] = None
+        #: Why the store was not pruned (a kept header that does not read), or ``None``.
+        self.unpruned: Optional[str] = None
+
+    def due(self) -> bool:
+        if self.off is not None:
+            return False
+        tick = self.directory.committed_tick()
+        if tick - self.last_tick >= checkpoint_mod.EVERY_TICKS:
+            return True
+        return self.clock.monotonic() - self.last_wall >= checkpoint_mod.EVERY_SECONDS
+
+    def body(self) -> Optional[bytes]:
+        """The plain body of the world as it stands, or ``None`` when it would pass the ceiling."""
+        plain = checkpoint_mod.encode_body(
+            self.world.snapshot(), limit=checkpoint_mod.PLAIN_CEILING
+        )
+        if plain is None or checkpoint_mod.over_ceiling(plain):
+            return None
+        return plain
+
+    def write(
+        self,
+        tick: Optional[int] = None,
+        *,
+        plain: Optional[bytes] = None,
+        rows: Optional[Mapping[str, int]] = None,
+    ) -> None:
+        """A checkpoint of the world at *tick* (the committed tick by default): body, header, receipt, prune.
+
+        The world must stand at *tick*, unless *plain* and *rows* give the body and the row counts
+        it had there: a resume from genesis takes them before it regenerates a tick, and writes
+        the genesis checkpoint once every tick has been checked.
+        """
+        directory, world = self.directory, self.world
+        tick = directory.committed_tick() if tick is None else tick
+        if self.off is not None:
+            return
+        leaves = directory.leaves()[: tick + 1]
+        if plain is None:
+            plain, rows = self.body(), world.rows()
+        if plain is None:
+            # A checkpoint is a cache: the run goes on without one, and says so in its report.
+            self.off = f"checkpoints are off from tick {tick}: the body would be above the ceiling of 1 GiB"
+            return
+        entry = checkpoint_mod.write_checkpoint(
+            directory.checkpoint_store,
+            tick=tick,
+            head=leaf_mod.head(leaves),
+            kernel=world.kernel,
+            plan_digest=world.plan_digest,
+            clone_id=directory.clone_id,
+            rows=rows if rows is not None else world.rows(),
+            tree_edge=["sha256:" + node.hex() for node in tree.edge_of(leaves)],
+            plain=plain,
+        )
+        entries = checkpoint_mod.kept([item for item in self.entries if item.tick < tick] + [entry])
+        directory.write_receipt(checkpoint_mod.encode_receipt(entries))
+        self.entries = entries
+        self._prune()
+        self.last_tick = tick
+        self.last_wall = self.clock.monotonic()
+
+    def _prune(self) -> None:
+        """Remove every blob of the store that the receipt on disk does not cite, or nothing at all.
+
+        Fails closed: the receipt is read back from disk, and when it, or any header it keeps,
+        cannot be read, nothing is deleted. The store's own prune stays under the store's root and
+        follows no link.
+        """
+        directory = self.directory
+        try:
+            on_disk = _receipt_entries(directory)
+        except CheckpointError:
+            self.unpruned = (
+                "the store is not pruned: the receipt just written does not read back; resume "
+                "--from genesis starts the checkpoints again"
+            )
+            return
+        if not on_disk:
+            return
+        cited, why = checkpoint_mod.cited_blobs(
+            directory.checkpoint_store, on_disk, streams=list(directory.manifest["streams"])
+        )
+        if cited is None:
+            self.unpruned = (
+                f"the store is not pruned while {why}; resume --from genesis starts the "
+                "checkpoints again"
+            )
+            return
+        from flux_engine.store.blobs import prune_blobs
+
+        try:
+            prune_blobs(directory.checkpoint_store, cited)
+        except FluxError:
+            # A store the prune refuses (a directory among the blobs) keeps what it holds; the
+            # checkpoint just written stands, and the run goes on.
+            self.unpruned = "the store is not pruned: it holds a directory among its blobs"
+            return
+        self.unpruned = None
+
+    def reset(self) -> None:
+        """Start the checkpoints again: the receipt removed, then every blob of the store.
+
+        For a resume from genesis, which trusts nothing the directory holds, and for a clone that
+        has no receipt. A store the prune would refuse is refused first (``FLX-3802``, naming the
+        store), before anything is removed, so the receipt and the checkpoints stay as they were.
+        Then the receipt goes, so a crash part way leaves a clone with no receipt, which the next
+        resume starts again the same way, and then the blobs.
+        """
+        directory = self.directory
+        from flux_engine.store.blobs import prune_blobs
+
+        store = directory.checkpoint_store
+        if os.path.lexists(store):
+            prune_blobs(store, [], dry_run=True)
+        directory.remove_receipt()
+        if os.path.lexists(store):
+            prune_blobs(store, [])
+        self.entries = []
+        self.last_tick = -1
+
+    def notes(self) -> Tuple[str, ...]:
+        return tuple(note for note in (self.off, self.unpruned) if note is not None)
+
+    def at_stop(self) -> None:
+        if self.directory.committed_tick() != self.last_tick:
+            self.write()
+
+
+def _receipt_entries(directory: CloneDirectory) -> Optional[List[ReceiptEntry]]:
+    data = directory.read_receipt()
+    return None if data is None else checkpoint_mod.decode_receipt(data)
+
+
+def _rows_through(directory: CloneDirectory, tick: int) -> Dict[str, int]:
+    totals = {name: 0 for name in directory.manifest["streams"]}
+    for k in range(1, tick + 1):
+        for name, part in directory.segment_manifest(k)["streams"].items():
+            totals[name] += part.rows
+    return totals
+
+
+def _restore_latest(
+    world: _World, directory: CloneDirectory, entries: Optional[Sequence[ReceiptEntry]]
+) -> Optional[int]:
+    """Restore *world* from the latest kept checkpoint that holds; its tick, or ``None`` for none.
+
+    ``None`` when the clone has no receipt or every checkpoint it keeps is of a format this
+    engine does not read: the caller regenerates from genesis. Any other checkpoint that does not
+    hold is refused (``FLX-3409``) rather than passed over, so a damaged or forged checkpoint is
+    said, and ``--from genesis`` is the way past it.
+    """
+    if not entries:
+        return None
+    committed = directory.committed_tick()
+    if entries[-1].tick > committed:
+        raise CheckpointError(
+            f"the checkpoint receipt records tick {entries[-1].tick}, after the last committed "
+            f"tick {committed}: the directory was restored from an older copy or edited"
+        )
+    leaves = directory.leaves()
+    streams = list(directory.manifest["streams"])
+    for entry in reversed(entries):
+        tick = entry.tick
+        recorded = leaf_mod.head(leaves[: tick + 1])
+        if entry.head != recorded:
+            raise _checkpoint_refused(tick, "the receipt's head is not the recorded leaves' head")
+        try:
+            header = checkpoint_mod.read_header(directory.checkpoint_store, entry, streams=streams)
+        except UnknownCheckpoint:
+            continue
+        # Every cheap check before the body is opened: a header that does not hold costs no
+        # inflation and no line.
+        wanted = {
+            "kernel": (header.kernel, world.kernel),
+            "clone id": (header.clone_id, directory.clone_id),
+            "plan digest": (header.plan_digest, world.plan_digest),
+        }
+        for what, (held, own) in wanted.items():
+            if held != own:
+                raise _checkpoint_refused(tick, f"it is of another {what} than this clone's")
+        edge = [bytes.fromhex(item[len("sha256:") :]) for item in header.tree_edge]
+        if "sha256:" + tree.edge_root(edge, tick + 1).hex() != recorded:
+            raise _checkpoint_refused(tick, "its tree edge does not give the recorded head")
+        if dict(header.rows) != _rows_through(directory, tick):
+            raise _checkpoint_refused(tick, "its row counts are not the segments' counts")
+        lines = checkpoint_mod.read_body(
+            directory.checkpoint_store,
+            header,
+            streams=streams,
+            entities=sum(len(stream.states) for stream in world.streams),
+        )
+        world.restore(header.rows, lines, tick)
+        return tick
+    return None
+
+
 def _drive(
     world: _World,
     directory: CloneDirectory,
@@ -808,41 +1128,75 @@ def _drive(
     behind_fail: bool,
     clock: WallClock,
     stop: threading.Event,
+    checkpoints: _Checkpoints,
 ) -> Tuple[str, int]:
-    """Commit ticks until *target*, the reach or a signal; the reason and the ticks made."""
+    """Commit ticks until *target*, the reach or a signal; the reason and the ticks made.
+
+    A checkpoint follows a tick when one is due, and the tick a run stops at always has one. A
+    run that fails writes none at the failure: the checkpoint before it stands.
+    """
+    # The stop's checkpoint is written under the same handlers as the ticks: a second signal
+    # while it is written asks again to stop, and does not cut the write.
+    with _signals(stop):
+        stopped, made = _drive_ticks(
+            world,
+            directory,
+            target=target,
+            pace=pace,
+            behind_fail=behind_fail,
+            clock=clock,
+            stop=stop,
+            checkpoints=checkpoints,
+        )
+        checkpoints.at_stop()
+    return stopped, made
+
+
+def _drive_ticks(
+    world: _World,
+    directory: CloneDirectory,
+    *,
+    target: Optional[int],
+    pace: _Pace,
+    behind_fail: bool,
+    clock: WallClock,
+    stop: threading.Event,
+    checkpoints: _Checkpoints,
+) -> Tuple[str, int]:
     limit = world.last_tick()
     anchor_wall = clock.monotonic()
     anchor_tick = directory.committed_tick()
     anchor_world_ms = world.g_ms + anchor_tick * world.tick_ms
     state: Dict[str, bool] = {}
     made = 0
-    with _signals(stop):
-        while True:
-            k = directory.committed_tick() + 1
-            if stop.is_set():
-                return "signal", made
-            if target is not None and k > target:
-                return "ticks", made
-            if target is None and limit is not None and k > limit:
-                return "reach", made
-            _, end = tick_bounds(world.g_ms, world.tick_ms, k)
-            _wait(
-                pace,
-                clock,
-                stop,
-                anchor_wall=anchor_wall,
-                anchor_world_ms=anchor_world_ms,
-                end_ms=end,
-                tick_ms=world.tick_ms,
-                behind_fail=behind_fail,
-                state=state,
-                k=k,
-            )
-            data, leaf = world.step(k)
-            directory.write_tick(k, data, leaf)
-            made += 1
-            if stop.is_set():
-                return "signal", made
+    while True:
+        k = directory.committed_tick() + 1
+        if stop.is_set():
+            return "signal", made
+        if target is not None and k > target:
+            return "ticks", made
+        if target is None and limit is not None and k > limit:
+            return "reach", made
+        _, end = tick_bounds(world.g_ms, world.tick_ms, k)
+        _wait(
+            pace,
+            clock,
+            stop,
+            anchor_wall=anchor_wall,
+            anchor_world_ms=anchor_world_ms,
+            end_ms=end,
+            tick_ms=world.tick_ms,
+            behind_fail=behind_fail,
+            state=state,
+            k=k,
+        )
+        data, leaf = world.step(k)
+        directory.write_tick(k, data, leaf)
+        made += 1
+        if stop.is_set():
+            return "signal", made
+        if checkpoints.due():
+            checkpoints.write()
 
 
 def _target(
@@ -890,9 +1244,21 @@ def _require_a_stop(world: _World, target: Optional[int], pace: _Pace) -> None:
         )
 
 
-def _report(directory: CloneDirectory, world: _World, stopped: str, made: int) -> CloneReport:
+def _report(
+    directory: CloneDirectory,
+    world: _World,
+    stopped: str,
+    made: int,
+    *,
+    resumed_from: Optional[int] = None,
+    regenerated: int = 0,
+    notes: Tuple[str, ...] = (),
+) -> CloneReport:
     manifest = directory.manifest
     return CloneReport(
+        resumed_from=resumed_from,
+        regenerated=regenerated,
+        notes=notes,
         clone_id=directory.clone_id,
         tick=directory.committed_tick(),
         head=directory.head(),
@@ -952,16 +1318,20 @@ def start_clone(
     }
     directory = CloneDirectory.create(clone_dir, manifest, source=source)
     with directory:
+        wall = clock or WallClock()
+        checkpoints = _Checkpoints(world, directory, wall, [])
+        checkpoints.write()
         stopped, made = _drive(
             world,
             directory,
             target=target,
             pace=parsed,
             behind_fail=behind == "fail",
-            clock=clock or WallClock(),
+            clock=wall,
             stop=stop or threading.Event(),
+            checkpoints=checkpoints,
         )
-        return _report(directory, world, stopped, made)
+        return _report(directory, world, stopped, made, notes=checkpoints.notes())
 
 
 def step_clone(
@@ -976,7 +1346,40 @@ def step_clone(
     clock: Optional[WallClock] = None,
     stop: Optional[threading.Event] = None,
 ) -> CloneReport:
-    """Step a clone on. Ticks ``1..C`` are regenerated from genesis first and each leaf checked."""
+    """Step a clone on from its latest checkpoint; the ticks after it are regenerated and checked first."""
+    return resume_clone(
+        clone_dir,
+        ticks=ticks,
+        to=to,
+        pace=pace,
+        behind=behind,
+        bundle_dir=bundle_dir,
+        state_dir=state_dir,
+        clock=clock,
+        stop=stop,
+    )
+
+
+def resume_clone(
+    clone_dir: Union[str, Path],
+    *,
+    from_genesis: bool = False,
+    ticks: Optional[int] = None,
+    to: Optional[int] = None,
+    pace: str = "max",
+    behind: str = "wait",
+    bundle_dir: Union[str, Path, None] = None,
+    state_dir: Union[str, Path, None] = None,
+    clock: Optional[WallClock] = None,
+    stop: Optional[threading.Event] = None,
+) -> CloneReport:
+    """Resume a clone: restore its latest checkpoint, regenerate and check the ticks after it, step on.
+
+    With *from_genesis*, no checkpoint is read: every committed tick is regenerated from the bundle
+    and checked against its recorded leaf, the way across a trust boundary (ADR 0043 section 4). A
+    checkpoint that does not hold is refused (``FLX-3409``); a regenerated leaf that is not the
+    recorded one is ``FLX-3407``.
+    """
     parsed = parse_pace(pace)
     directory = CloneDirectory.open(clone_dir, writer=True)
     with directory:
@@ -1001,8 +1404,28 @@ def step_clone(
             tick_ms=int(manifest["tickMs"]),
         )
         _require_same_clone(world, manifest)
+        wall = clock or WallClock()
+        entries = None if from_genesis else _receipt_entries(directory)
+        genesis: Optional[Tuple[Optional[bytes], Dict[str, int]]] = None
+        if entries is None:
+            # From genesis, nothing the directory holds is trusted; with no receipt (a clone cut
+            # off before its first checkpoint, or one whose checkpoints were removed) there is
+            # nothing to trust. Either way the checkpoints start again from a genesis checkpoint
+            # of the world the bundle gives, written once every committed tick is checked, so a
+            # regeneration that is cut off or refused leaves the old checkpoints as they were.
+            checkpoints = _Checkpoints(world, directory, wall, [])
+            genesis = (checkpoints.body(), world.rows())
+            resumed = None
+        else:
+            resumed = _restore_latest(world, directory, entries)
+            checkpoints = _Checkpoints(world, directory, wall, entries)
+            # The world stands at the checkpoint it was restored from, which is older than the
+            # receipt's last entry when that one is of another format: the stop writes one of
+            # this format whatever the receipt's last tick.
+            checkpoints.last_tick = -1 if resumed is None else resumed
         recorded = directory.leaves()
-        for k in range(1, directory.committed_tick() + 1):
+        first = 0 if resumed is None else resumed
+        for k in range(first + 1, directory.committed_tick() + 1):
             _, leaf = world.step(k)
             if leaf != recorded[k]:
                 raise FluxError(
@@ -1013,16 +1436,32 @@ def step_clone(
                 )
         target = _target(world, directory.committed_tick(), ticks, to)
         _require_a_stop(world, target, parsed)
+        if genesis is not None:
+            checkpoints.reset()
+            plain, rows = genesis
+            if plain is None:
+                checkpoints.off = "checkpoints are off: the genesis body would be above 1 GiB"
+            else:
+                checkpoints.write(0, plain=plain, rows=rows)
         stopped, made = _drive(
             world,
             directory,
             target=target,
             pace=parsed,
             behind_fail=behind == "fail",
-            clock=clock or WallClock(),
+            clock=wall,
             stop=stop or threading.Event(),
+            checkpoints=checkpoints,
         )
-        return _report(directory, world, stopped, made)
+        return _report(
+            directory,
+            world,
+            stopped,
+            made,
+            resumed_from=resumed,
+            notes=checkpoints.notes(),
+            regenerated=directory.committed_tick() - made - first,
+        )
 
 
 def _require_same_clone(world: _World, manifest: Mapping[str, Any]) -> None:
@@ -1088,6 +1527,22 @@ def clone_status(clone_dir: Union[str, Path]) -> CloneStatus:
     directory = CloneDirectory.open(clone_dir)
     manifest = directory.manifest
     source = directory.read_source()
+    problem: Optional[str] = None
+    try:
+        entries = _receipt_entries(directory) or []
+        checkpoints = tuple(entry.tick for entry in entries)
+    except CheckpointError as error:
+        # A diagnostic says what does not hold rather than refuse: resume is what refuses.
+        entries, checkpoints, problem = [], (), error.detail
+    if entries:
+        cited, why = checkpoint_mod.cited_blobs(
+            directory.checkpoint_store, entries, streams=list(manifest["streams"])
+        )
+        if cited is None:
+            problem = (
+                f"the store is not pruned while {why}; resume --from genesis starts the "
+                "checkpoints again"
+            )
     return CloneStatus(
         clone_id=directory.clone_id,
         tick=directory.committed_tick(),
@@ -1097,4 +1552,6 @@ def clone_status(clone_dir: Union[str, Path]) -> CloneStatus:
         reach=source.get("reach"),
         rows=_rows_of(directory),
         streams=tuple(manifest["streams"]),
+        checkpoints=checkpoints,
+        checkpoint_problem=problem,
     )

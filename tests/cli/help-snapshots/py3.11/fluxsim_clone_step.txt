@@ -3,8 +3,9 @@ usage: fluxsim clone step [-h] [--bundle BUNDLE] [--pace PACE]
                           [--state-dir STATE_DIR] [-j]
                           clone
 
-Step a clone on. Its committed ticks are regenerated from the bundle and the
-run first, and the first leaf that differs from the recorded one is refused.
+Step a clone on from its latest checkpoint. The committed ticks after the
+checkpoint are regenerated from the bundle and the run first, and the first
+leaf that differs from the recorded one is refused.
 
 examples:
   # step seven more ticks, one world hour per wall second

@@ -45,7 +45,7 @@ __all__ = [
 ]
 
 #: The version of the ``--json`` result document. See the module docstring.
-FORMAT_VERSION = "1.0"
+FORMAT_VERSION = "1.1"
 
 #: The stages the facade :mod:`flux_engine.engine` exposes, each with a schema of its own.
 #: Every other command prints the same envelope, with artifacts of its own that no schema
@@ -58,6 +58,7 @@ SCHEMA_STAGES: Tuple[str, ...] = (
     "verify",
     "ship",
     "replay",
+    "sample",
 )
 
 #: Where the published copy of each schema lives: the address scheme of the engine's other

@@ -52,7 +52,7 @@ import os
 import secrets
 import stat
 from pathlib import Path
-from typing import IO, Any, BinaryIO, List, Sequence, Tuple, Union
+from typing import IO, Any, BinaryIO, List, Optional, Sequence, Tuple, Union
 
 from flux_engine.core.errors import ErrorCode, FluxError, register
 
@@ -254,7 +254,7 @@ def append_text(path: PathLike, text: str) -> None:
         stream.write(text.encode("utf-8"))
 
 
-def read_bytes_nofollow(path: PathLike) -> bytes:
+def read_bytes_nofollow(path: PathLike, limit: Optional[int] = None) -> bytes:
     """The bytes of the regular file at *path*, read from the file that was opened.
 
     ``FLX-2117`` (an :class:`UnsafeFileError`, which is also an ``OSError``) for a
@@ -262,7 +262,8 @@ def read_bytes_nofollow(path: PathLike) -> bytes:
     a name that is missing or unreadable. The type is checked on the descriptor,
     after the open, and the open does not block, so a name that is swapped for a
     pipe between a check and a read cannot hang the stage, and a link to
-    ``/dev/zero`` cannot be read without end.
+    ``/dev/zero`` cannot be read without end. With *limit*, at most that many bytes are read,
+    so a file that grows after its size was checked is not read whole.
     """
     target = Path(path)
     if not _NOFOLLOW and _lstat_is_link(target):
@@ -280,7 +281,7 @@ def read_bytes_nofollow(path: PathLike) -> bytes:
         os.close(descriptor)
         raise
     with os.fdopen(descriptor, "rb") as stream:
-        return stream.read()
+        return stream.read() if limit is None else stream.read(limit)
 
 
 def read_text_nofollow(path: PathLike) -> str:
