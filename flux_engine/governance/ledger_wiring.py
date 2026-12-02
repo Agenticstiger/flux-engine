@@ -197,7 +197,11 @@ def profile_account(document: Mapping[str, Any], *, release: str) -> Optional[Pr
             leaves.append(_share_event(part, accounting.measure))
     event: L.Event = L.ComposedDpEvent(tuple(leaves)) if leaves else L.ZCDpEvent(Decimal(0))
     grade = grade_profile(document, pinned=True)
+    # A 1-6-0 profile states its cover; an earlier one is full only when graded P3 (ADR 0041
+    # section 6). A stated full cover that the grade contradicts is read as partial: the weaker claim.
     covers, leaves_out = ("full", ()) if not grade.reasons else ("partial", grade.reasons)
+    if accounting.covers == "partial":
+        covers, leaves_out = "partial", accounting.leaves_out
     stated: Optional[L.Stated] = None
     total = accounting.total
     if accounting.measure != "zeroConcentratedDP" and total.epsilon is not None:
@@ -211,7 +215,7 @@ def profile_account(document: Mapping[str, Any], *, release: str) -> Optional[Pr
         leaves_out=tuple(sorted(set(leaves_out))),
         stated=stated,
     )
-    return ProfileAccount(entry, None)
+    return ProfileAccount(entry, accounting.records)
 
 
 def generator_account(declared: Any) -> Optional[GeneratorAccount]:

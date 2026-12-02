@@ -58,7 +58,13 @@ from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Set,
 from flux_engine.core.grades import ORDER, Pattern, at_least, weakest
 from flux_engine.evidence.provenance import quoted_name
 from flux_stats.errors import FluxError
-from flux_stats.profile import SCHEMA_URL_1_4_0, SCHEMA_URL_1_5_0, Profile, parse_profile
+from flux_stats.profile import (
+    FROM_1_5_0,
+    SCHEMA_URL_1_4_0,
+    SCHEMA_URL_1_6_0,
+    Profile,
+    parse_profile,
+)
 
 __all__ = [
     "Accounting",
@@ -93,6 +99,9 @@ GRADED_TOP_LEVEL_MEMBERS = frozenset(
 STRUCTURAL_TOP_LEVEL_MEMBERS = frozenset({"_producer", "_schemaURL", "encoding", "disclosureRules"})
 #: The members of the ``privacy`` block, none of which carries a statistic.
 STRUCTURAL_PRIVACY_MEMBERS = frozenset({"measure", "privacyLoss", "privacyUnit", "publicStructure"})
+#: The members format 1-6-0 adds to the ``privacy`` block: the release's cover (ADR 0041). They carry
+#: no statistic; ``covers: partial`` keeps a profile from P3 by its own rule.
+_COVER_MEMBERS = frozenset({"records", "covers", "leavesOut"})
 
 #: The calendar histograms of a table's ``calendar`` entry (format 1-3-0).
 _CALENDAR_KEYS = ("month", "dayOfWeek", "hourOfWeek")
@@ -297,8 +306,8 @@ def _account(profile: Optional[Mapping[str, Any]]) -> Tuple[Optional[Accounting]
         parts=len(parts or ()),
         spent={key: _decimal(value) for key, value in spent.items()},
         public_structure=block.get("publicStructure") is True,
-        from_1_4=profile.get("_schemaURL") in (SCHEMA_URL_1_4_0, SCHEMA_URL_1_5_0),
-        from_1_5=profile.get("_schemaURL") == SCHEMA_URL_1_5_0,
+        from_1_4=profile.get("_schemaURL") in (SCHEMA_URL_1_4_0, *FROM_1_5_0),
+        from_1_5=profile.get("_schemaURL") in FROM_1_5_0,
         noisy_history=_holds_noisy_history(read),
         noisy_query=_holds_noisy_query(read),
         follows=follows,
@@ -650,16 +659,17 @@ def grade_profile(profile: Optional[Mapping[str, Any]], *, pinned: bool) -> Prof
         if key not in GRADED_TOP_LEVEL_MEMBERS | STRUCTURAL_TOP_LEVEL_MEMBERS
     ]
     privacy = profile.get("privacy")
+    from_1_6 = profile.get("_schemaURL") == SCHEMA_URL_1_6_0
     unknown += [
         f"privacy.{_named(key)}"
         for key in (privacy if isinstance(privacy, Mapping) else ())
-        if key not in STRUCTURAL_PRIVACY_MEMBERS
+        if key not in STRUCTURAL_PRIVACY_MEMBERS and not (from_1_6 and key in _COVER_MEMBERS)
     ]
     data_stated: Set[str] = set()
     tables = profile.get("tables")
     # Format 1-5-0 may release a history and a query's rate with noise, so their statistics are
     # checked for what they state as the columns' are; an earlier document keeps its reasons.
-    noisy_parts = profile.get("_schemaURL") == SCHEMA_URL_1_5_0
+    noisy_parts = profile.get("_schemaURL") in FROM_1_5_0
     for table_id, table in tables.items() if isinstance(tables, Mapping) else ():
         if not isinstance(table, Mapping):
             continue
@@ -782,4 +792,13 @@ def grade_profile(profile: Optional[Mapping[str, Any]], *, pinned: bool) -> Prof
         )
     elif accounting is not None and accounting.parts == 0:
         reasons.append("the profile's account is spent by no noisy statistic or clique")
+    if from_1_6 and isinstance(privacy, Mapping):
+        if privacy.get("covers") == "partial":
+            # ADR 0041 section 6: graded P1, with the account stated beside the grade in these words.
+            reasons.insert(0, "the account covers the noisy parts only")
+        elif privacy.get("covers") == "full" and reasons:
+            reasons.append(
+                "the profile states that its account covers everything it published, and it "
+                "holds what the grade counts as released without noise: the two contradict"
+            )
     return ProfileGrade(Pattern.P3 if not reasons else Pattern.P1, tuple(reasons), accounting, True)
