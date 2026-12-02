@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import json
+import sys
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Tuple
 
@@ -968,6 +969,63 @@ def test_a_range_is_written_into_the_member_only_when_declared(tmp_path: Path) -
     assert member["from"] == "2026-07-01" and member["through"] == "2026-08-01"
     only = periods_member(tmp_path, "through", period_with(through="2026-09-29"))
     assert only["through"] == "2026-09-29" and "from" not in only
+
+
+def test_dates_are_read_and_written_back_only_when_declared(tmp_path: Path) -> None:
+    single = period_with(dates=["stamp_day"], kinds=None)
+    assert periods_member(tmp_path, "dates", single)["dates"] == ["stamp_day"]
+    assert "dates" not in periods_member(tmp_path, "nodates", period_with(kinds=None))
+
+
+def test_an_entry_without_dates_has_the_member_it_had_before() -> None:
+    from flux_engine.seam.projections import PeriodsEntry
+
+    entry = PeriodsEntry(emit="e", of="h", column="month", grain="month")
+    assert entry.as_member() == {"of": "h", "column": "month", "grain": "month", "match": "overlap"}
+    held = PeriodsEntry(emit="e", of="h", column="month", grain="month", dates=("a", "b"))
+    assert held.as_member()["dates"] == ["a", "b"]
+
+
+@pytest.mark.parametrize(
+    ("name", "dates", "needle"),
+    [
+        ("notlist", "stamp_day", "dates is not a non-empty list"),
+        ("empty", [], "dates is not a non-empty list"),
+        ("notname", [3], "dates is not a non-empty list"),
+        ("twice", ["stamp_day", "stamp_day"], "twice"),
+        ("unknown", ["ghost"], "ghost"),
+        ("notdate", ["quota"], "not a DATE"),
+        ("period", ["month"], "period column"),
+        ("history", ["valid_from"], "valid_from"),
+        ("overridden", ["stamp_day"], "overrides"),
+    ],
+)
+def test_a_bad_dates_is_flx_3403_naming_the_entry_and_the_key(
+    tmp_path: Path, name: str, dates: Any, needle: str
+) -> None:
+    kinds = PERIOD["kinds"] if name == "overridden" else None
+    text = refused(
+        bundle(tmp_path, name, periods=[period_with(dates=dates, kinds=kinds)]), "FLX-3403"
+    )
+    assert needle in text
+    assert ".dates" in text and PERIOD["emit"] in text
+
+
+def test_dates_naming_a_column_with_a_declared_range_is_flx_3403(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    month = _month()
+    for column in month["contract"]["schema"]:
+        if column["name"] == "stamp_day":
+            column["validationRules"] = [
+                {"type": "range", "constraint": "between 2026-01-01 and 2026-12-31"}
+            ]
+    monkeypatch.setattr(sys.modules[__name__], "_month", lambda: month)
+    text = refused(
+        bundle(tmp_path, "ranged", periods=[period_with(dates=["stamp_day"], kinds=None)]),
+        "FLX-3403",
+    )
+    assert "declares a range" in text and ".dates" in text
 
 
 def test_a_kind_when_that_does_not_parse_is_refused_as_any_rule_is(tmp_path: Path) -> None:

@@ -150,6 +150,8 @@ class ProjectionSource:
     window: Optional[Tuple[str, str]] = None
     #: The span of each DATE column that has one, by column name.
     spans: Mapping[str, DateSpan] = field(default_factory=dict)
+    #: Its columns that a key, a derive, a dependency, a copy or a clique already sets.
+    blocked: FrozenSet[str] = frozenset()
 
 
 @dataclass
@@ -619,6 +621,9 @@ def _as_periods(
                 source.spans.get(column),
             )
         )
+    dates = _own_dates(source, columns, kinds, column, target)
+    if dates:
+        entry["dates"] = dates
     entry["kinds"] = held
     projected.periods.append(entry)
     split = _level_split(source, columns, target, column)
@@ -627,6 +632,29 @@ def _as_periods(
     elif split is not None:
         projected.notes.append((f"{source.expose_id}: periods kinds", split))
     return "periods", []
+
+
+def _own_dates(
+    source: ProjectionSource,
+    columns: Mapping[str, CompiledColumn],
+    kinds: Mapping[str, LogicalKind],
+    period: str,
+    target: HistoryTarget,
+) -> List[str]:
+    """The DATE columns only the periodic table declares and nothing else sets, in schema order.
+
+    Each is held inside its row's period and its version's validity, which the entry's ``dates``
+    says (ADR 0027, the amendment of 2026-12-02).
+    """
+    return [
+        name
+        for name, found in columns.items()
+        if kinds.get(name, found.logical_type.kind) is LogicalKind.DATE
+        and name != period
+        and name not in target.columns
+        and name not in source.blocked
+        and found.declared_range is None
+    ]
 
 
 #: The column kinds whose levels read as a literal: the ones a categorical level is drawn as.

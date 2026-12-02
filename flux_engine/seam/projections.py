@@ -62,7 +62,7 @@ from flux_engine.seam.history import (
     _unknown,
     _whole,
 )
-from flux_engine.seam.keys import window_ends
+from flux_engine.seam.keys import _key_columns, window_ends
 
 __all__ = [
     "EVENTS_KEY",
@@ -120,7 +120,7 @@ _EVENTS_KEYS = (
     "after",
     "when",
 )
-_PERIODS_KEYS = ("emit", "of", "column", "grain", "match", "from", "through", "kinds")
+_PERIODS_KEYS = ("emit", "of", "column", "grain", "match", "from", "through", "dates", "kinds")
 _KIND_KEYS = ("count", "when", "overrides")
 _TYPE_KEYS = ("column", "values")
 _LEVEL_KEYS = ("levels", "levelWeights")
@@ -220,12 +220,13 @@ class PeriodsEntry:
     kinds: Tuple[PeriodKind, ...] = ()
     from_day: Optional[str] = None
     through_day: Optional[str] = None
+    dates: Tuple[str, ...] = ()
 
     def as_member(self) -> Dict[str, Any]:
         """The entry as the emit's ``periods`` member holds it: no ``emit``, the default match written.
 
-        ``from`` and ``through`` are written only when declared, so an entry without them hashes
-        as it did before they existed.
+        ``from``, ``through`` and ``dates`` are written only when declared, so an entry without
+        them hashes as it did before they existed.
         """
         member: Dict[str, Any] = {"of": self.of, "column": self.column}
         if self.grain is not None:
@@ -235,6 +236,8 @@ class PeriodsEntry:
             member["from"] = self.from_day
         if self.through_day is not None:
             member["through"] = self.through_day
+        if self.dates:
+            member["dates"] = list(self.dates)
         if self.kinds:
             member["kinds"] = [kind.as_member() for kind in self.kinds]
         return member
@@ -377,6 +380,13 @@ def _day_text(raw: Mapping[str, Any], key: str, at: str, refusal: ErrorCode) -> 
     return value
 
 
+def _dates(raw: Mapping[str, Any], at: str, refusal: ErrorCode) -> Tuple[str, ...]:
+    """The ``dates`` list, read as a key's columns are; ``()`` when absent."""
+    if "dates" not in raw:
+        return ()
+    return _key_columns(raw["dates"], f"{at}.dates", refusal)
+
+
 def _read_periods(
     raw: Mapping[str, Any], at: str, code: ErrorCode, refusal: ErrorCode
 ) -> PeriodsEntry:
@@ -402,6 +412,7 @@ def _read_periods(
         kinds=_kinds(raw["kinds"], at, code, refusal) if "kinds" in raw else (),
         from_day=from_day,
         through_day=through_day,
+        dates=_dates(raw, at, refusal),
     )
 
 
@@ -1018,6 +1029,33 @@ def _check_kind(
         _check_when(kind.when, target, (entry.column,), at, refusal)
 
 
+def _check_dates(
+    entry: PeriodsEntry, target: ProjectionTarget, at: str, refusal: ErrorCode
+) -> None:
+    """Refuse a ``dates`` name that is no own DATE column the row's pair could hold."""
+    for name in entry.dates:
+        column = _column(name, target, at, "dates", refusal)
+        if column.logical_type.kind is not LogicalKind.DATE:
+            raise FluxError(
+                refusal, f"{at}.dates names {name!r}, a {column.logical_type}, not a DATE"
+            )
+        if name == entry.column:
+            raise FluxError(refusal, f"{at}.dates names the period column {name!r}")
+        if name in target.of_columns:
+            raise FluxError(
+                refusal,
+                f"{at}.dates names {name!r}, a column of {entry.of!r}: a row carries it from "
+                "its version",
+            )
+        if any(name == key for kind in entry.kinds for key, _text in kind.overrides):
+            raise FluxError(refusal, f"{at}.dates names {name!r}, which a kind overrides")
+        if column.declared_range is not None:
+            raise FluxError(
+                refusal,
+                f"{at}.dates names {name!r}, which declares a range: its own draw keeps to it",
+            )
+
+
 def _check_range(
     entry: PeriodsEntry, target: ProjectionTarget, at: str, refusal: ErrorCode
 ) -> None:
@@ -1074,7 +1112,9 @@ def check_periods(
     entry nor the column's ``timeGranularity`` gives, or that is not ``day``, ``week``, ``month``,
     ``quarter`` or ``year``; an ``overrides`` that names no column of the emit or is no value of
     its column's type; and a kind's ``when`` that reads anything but the version's tracked
-    columns, validity and activation, and the period column; a ``from`` before ``timeBounds.start``'s
+    columns, validity and activation, and the period column; a ``dates`` that is not a non-empty
+    list of distinct names of DATE columns of the emit, or that names the period column, a column
+    of the history's emit or a column a kind overrides; a ``from`` before ``timeBounds.start``'s
     day, and a ``from`` or a ``through`` not before ``timeBounds.end``. The entry returned has its grain
     written, so the contract's default and an explicit grain bind alike.
     """
@@ -1090,6 +1130,7 @@ def check_periods(
             f"{at}.column {entry.column!r} is also a column of {entry.of!r}: a period's first "
             "day cannot be a version's column",
         )
+    _check_dates(entry, target, at, refusal)
     grain = _grain_of(entry, target, at, refusal)
     _check_range(entry, target, at, refusal)
     for index, kind in enumerate(entry.kinds):

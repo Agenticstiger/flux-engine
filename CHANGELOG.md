@@ -135,6 +135,10 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   too. A key a merge key (`<<`) copies still gives way to the mapping's own, and a mapping that writes the merge key
   twice is refused: one merge key names several mappings as a sequence. The skills check names a repeated key in
   the reader's words, with both places.
+- `init` now keeps a DATE column that only a periodic table declares, such as a billing date, inside its row's period
+  and inside the validity of the row's version. It used to fall anywhere in the window, so most rows held a date
+  outside their own period. The bundle lists such columns in a new `dates` member of the `periods` entry, and
+  `verify` reports `period:dates_within` for it. A bundle without `dates` is read, hashed and generated as before.
 
 ### Security
 

@@ -100,7 +100,7 @@ from flux_engine.author.columns import (
     weighted_span,
     widen_key_span,
 )
-from flux_engine.author.copula import CopulaPlan, declare_copula
+from flux_engine.author.copula import CopulaPlan, _given_parents, declare_copula
 from flux_engine.author.date_spread import DateSpread, declared_spread
 from flux_engine.author.date_spread import bin_edge_ms as _milliseconds
 from flux_engine.author.dates import (
@@ -3009,6 +3009,14 @@ def _projections(
             table=tables.get(expose.expose_id),
             window=window,
             spans=_date_spans(expose, contract),
+            blocked=frozenset(expose.derives)
+            | frozenset(expose.dependents)
+            | frozenset(expose.copies)
+            | frozenset(plan.name for plan in expose.columns if plan.fixed)
+            | frozenset(expose.drawn_by_cliques)
+            | frozenset(expose.aggregated)
+            | frozenset(expose.guarded)
+            | _given_parents(expose.columns),
         )
         for expose in exposes
         if not expose.reference
@@ -4914,6 +4922,9 @@ def _author_bundle(
         _follows_the_entity(planned.authored, histories),
     )
     dated = _dated_columns(planned, window, fallbacks, histories, projections)
+    if inputs.history is None:
+        # A history file's own periods entries are read as written; plan refuses a bad one.
+        _keep_dated_out_of_periods(projections, dated)
     _release_dated_columns(planned.authored, dated)
     _trade_fitted_ends(planned.authored, histories, dated)
     _declare_copulas(planned.authored, planned.reading, dated, histories)
@@ -6917,6 +6928,30 @@ def _trade_one_histogram(expose: AuthoredExpose, plan: ColumnPlan, distance: Fra
             if fallback is not None:
                 expose.properties = [fallback]
                 break
+
+
+def _keep_dated_out_of_periods(projections: Projected, dated: Any) -> None:
+    """Drop from each periods entry's ``dates`` a column a lifetime, ``within`` or ``rates`` entry sets.
+
+    Such a column keeps the entry the profile or the contract gives it (an order between two dates,
+    a date inside a parent's lifetime, a calendar), as it did before ``dates`` existed; only a date
+    nothing else places is held inside its row's pair (ADR 0027, the amendment of 2026-12-02).
+    """
+    placed: Dict[str, Set[str]] = {}
+    for entry in (*dated.lifetimes, *dated.within, *dated.rates):
+        for key in ("start", "end", "date", "column"):
+            if isinstance(entry.get(key), str):
+                placed.setdefault(str(entry["emit"]), set()).add(nfc(str(entry[key])))
+    for entry in projections.periods:
+        held = [
+            name
+            for name in entry.get("dates") or ()
+            if nfc(name) not in placed.get(str(entry["emit"]), set())
+        ]
+        if held:
+            entry["dates"] = held
+        else:
+            entry.pop("dates", None)
 
 
 def _release_dated_columns(exposes: Sequence[AuthoredExpose], dated: Any) -> None:
