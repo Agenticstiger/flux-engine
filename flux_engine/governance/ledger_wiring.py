@@ -289,7 +289,10 @@ def run_ledgers(
             problem = _seed_errors(profile, account)
             if problem is not None:
                 raise FluxError(FLX_4006, problem)
-        key = account.records if account.records is not None else pinned_key
+        # Kept apart only when both name records and the names differ (ADR 0041 section 9): a
+        # pinned profile that names none takes every generator into its own ledger.
+        apart = account.records is not None and (profile is None or pinned_key is not None)
+        key = account.records if apart else pinned_key
         groups.setdefault(key, []).append(account.entry)
         units.setdefault(key, account.entry.unit)
         charged.setdefault(key, set()).update(account.charged)
