@@ -244,7 +244,7 @@ def generator_account(declared: Any) -> Optional[GeneratorAccount]:
         declared.model_digest,
         L.parse_event(privacy.event),
         "full",
-        L.Unit(privacy.unit_expose, privacy.unit_follows),
+        L.Unit(privacy.unit_expose, tuple(sorted(privacy.unit_follows))),
         group_size=privacy.group_size,
         stated=stated,
     )

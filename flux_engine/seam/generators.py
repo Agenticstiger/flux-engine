@@ -268,7 +268,9 @@ def _read_privacy(block: Any, where: str, code: ErrorCode) -> PrivacyAccount:
     )
     if unknown:
         raise FluxError(
-            code, f"{where} declares {unknown}; the account carries {list(_PRIVACY_KEYS)}"
+            code,
+            f"{where} declares {unknown}; the account carries {list(_PRIVACY_KEYS)}, and "
+            f"{list(_LEDGER_KEYS)} to enter the ledger",
         )
     unit = _text(block.get("unit"), f"{where}.unit", code)
     accounting = _text(block.get("accounting"), f"{where}.accounting", code)
@@ -337,7 +339,7 @@ def _read_ledger(block: Mapping[str, Any], where: str, code: ErrorCode) -> Dict[
     found: Dict[str, Any] = {
         "event": _copy(block["event"]),
         "unit_expose": expose,
-        "unit_follows": tuple(sorted(follows)),
+        "unit_follows": tuple(follows),
     }
     if "groupSize" in block:
         size = block["groupSize"]
@@ -366,7 +368,7 @@ def _read_ledger(block: Mapping[str, Any], where: str, code: ErrorCode) -> Dict[
                 f"{where}.ledger is a list of distinct release digests, each 'sha256:' and 64 "
                 "lowercase hex digits",
             )
-        found["ledger"] = tuple(sorted(ledger))
+        found["ledger"] = tuple(ledger)
     return found
 
 
