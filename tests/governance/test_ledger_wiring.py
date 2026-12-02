@@ -600,3 +600,15 @@ def test_a_profile_ledger_unit_meets_the_statement_rule() -> None:
     assert list(account.entry.unit.relationships) == [
         item["child"]["table"] for item in stated["follows"]
     ]
+
+
+def test_a_profile_ledger_unit_is_a_statement_ledger_unit() -> None:
+    from jsonschema import Draft202012Validator
+
+    spec = FIXTURE.parents[2].parent / "docs" / "spec" / "privacy-statement-1-0.schema.json"
+    schema: Dict[str, Any] = json.loads(spec.read_text(encoding="utf-8"))
+    account = profile_account(_garden(), release=PINNED)
+    assert account is not None
+    unit = account.entry.unit
+    written = {"expose": unit.expose, "relationships": list(unit.relationships)}
+    Draft202012Validator({"$ref": "#/$defs/LedgerUnit", "$defs": schema["$defs"]}).validate(written)
