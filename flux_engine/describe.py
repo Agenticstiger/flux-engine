@@ -101,7 +101,14 @@ def _detect_capabilities() -> Dict[str, bool]:
     detected: Dict[str, bool] = {name: True for name in _ENGINE_CAPABILITIES}
     for name, module in _CAPABILITY_MODULES.items():
         try:
-            detected[name] = importlib.util.find_spec(module) is not None
+            if name == "agentic":
+                # A module of that name is not the mode: the installed, checked distribution
+                # has to declare it (flux_engine.api.agentic.agentic_mode_available).
+                from flux_engine.api.agentic import agentic_mode_available
+
+                detected[name] = agentic_mode_available()
+            else:
+                detected[name] = importlib.util.find_spec(module) is not None
         except (ImportError, ValueError, ModuleNotFoundError):
             detected[name] = False
     return detected
@@ -181,7 +188,9 @@ def self_describe() -> Dict[str, Any]:
         provides them ships in this package. The optional backends
         (:data:`_CAPABILITY_MODULES`) are derived by import probing, so
         ``capabilities["agentic"]`` is False unless the separate
-        ``flux-engine-agentic`` distribution is installed.
+        ``flux-engine-agentic`` distribution is installed, checked and declares the
+        model-assisted mode (:func:`flux_engine.api.agentic.agentic_mode_available`); a module
+        of that name alone is not the mode.
       - result_format: dict -- ``version``, the ``formatVersion`` every
         ``--json`` result carries (:data:`flux_engine.result_format.FORMAT_VERSION`),
         and ``schemas``, the ``$id`` of the JSON Schema of each facade stage's

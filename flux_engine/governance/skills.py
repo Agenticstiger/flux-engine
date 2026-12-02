@@ -59,7 +59,9 @@ FLX_4101 = register(
     "Simulation.spec.fidelity: agentic (schema-declared) requires the "
     "flux_engine_agentic extension package -- the only thing in this "
     "engine that reaches a real language model. It is not installed in "
-    "this environment. deterministic and stochastic fidelity need nothing "
+    "this environment, or the installed distribution does not provide the "
+    "mode yet (a module of that name alone is not enough). deterministic "
+    "and stochastic fidelity need nothing "
     "beyond the core engine and are unaffected.",
 )
 
@@ -78,6 +80,17 @@ FLX_4102 = register(
 AGENTIC_EXTENSION_MODULE = "flux_engine_agentic"
 
 
+def _extension_state() -> str:
+    """How the message says the extension is missing: absent, or present without the mode."""
+    from importlib import metadata
+
+    try:
+        metadata.distribution("flux-engine-agentic")
+    except metadata.PackageNotFoundError:
+        return "is not installed"
+    return "is installed but does not provide the mode yet"
+
+
 class UnsupportedFidelity(FluxError):
     """Raised for ``fidelity: agentic`` when the agentic extension is absent."""
 
@@ -85,7 +98,7 @@ class UnsupportedFidelity(FluxError):
         super().__init__(
             FLX_4101,
             f"fidelity {fidelity!r} requires the {AGENTIC_EXTENSION_MODULE!r} "
-            "extension, which is not installed",
+            f"extension, which {_extension_state()}",
         )
         self.fidelity = fidelity
 
@@ -100,13 +113,19 @@ class SkillBindingViolation(FluxError):
 
 
 def agentic_extension_available(*, module_name: str = AGENTIC_EXTENSION_MODULE) -> bool:
-    """Whether *module_name* can be imported, without importing it.
+    """Whether the model-assisted mode can run, or for another *module_name*, whether it imports.
 
-    ``importlib.util.find_spec`` answers "is this importable" by searching
-    the same finders ``import`` would use, but does not execute the
-    module -- checking availability never has the side effects of loading
-    the agentic extension.
+    For the extension's own name this is :func:`flux_engine.api.agentic.agentic_mode_available`:
+    the installed ``flux-engine-agentic`` distribution, checked for where it comes from, that
+    declares the mode. A module of that name found on ``PYTHONPATH`` or the current directory
+    is not the mode, and neither is the distribution while it declares none. Nothing is
+    imported. For any other *module_name* it is ``importlib.util.find_spec``, which answers
+    "is this importable" without executing the module.
     """
+    if module_name == AGENTIC_EXTENSION_MODULE:
+        from flux_engine.api.agentic import agentic_mode_available
+
+        return agentic_mode_available()
     return importlib.util.find_spec(module_name) is not None
 
 

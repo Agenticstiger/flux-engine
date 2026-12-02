@@ -1,0 +1,70 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# flux-engine-agentic: what the FLUX engine does with a language model that a person
+# runs on their own machine, as a distribution of its own, so that the core engine
+# imports none of it unless a command that needs it runs. It is not a member of the
+# uv workspace the repository root declares, it is not in the root's test paths, and
+# it is not released yet: no workflow builds or publishes it, and nothing requires it.
+
+[build-system]
+requires = ["setuptools>=77.0.3", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flux-engine-agentic"
+# The engine's own version for now. It is not released yet; when it is, the release
+# guard and the release workflow take it in with the other two distributions.
+version = "0.14.0"
+description = "FLUX engine, model-assisted mode: finds the model servers on this machine and, later, uses a locked model. Off by default, loopback only, downloads nothing, reports nothing."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Agentics Transformation Ltd" }]
+keywords = ["FLUX", "synthetic data", "local models", "data contracts"]
+
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+]
+
+# The engine and nothing else: this package imports the standard library and
+# flux_engine, and tests/test_no_network_but_loopback.py reads every module of it
+# and fails on any other import. The range is the engine line it is tested with.
+dependencies = ["flux-sim-engine>=0.14,<0.15"]
+
+[project.urls]
+Documentation = "https://agenticstiger.github.io/flux/engine/"
+Repository = "https://github.com/Agenticstiger/flux-engine"
+Issues = "https://github.com/Agenticstiger/flux-engine/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["flux_engine_agentic*"]
+
+[tool.setuptools.package-data]
+flux_engine_agentic = ["py.typed"]
+
+# What this package's own tests need. Never part of the distribution (PEP 735).
+[dependency-groups]
+test = [
+  "pytest>=8.2",
+]
+
+# Read when the tests run from this directory, or from the repository root as
+# `pytest packages/flux-engine-agentic/tests`. `make test-agentic` runs them against
+# the built wheels, in an environment of their own.
+[tool.pytest.ini_options]
+minversion = "8.2"
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+markers = [
+  "unit: Unit tests (fast, no I/O beyond loopback)",
+]

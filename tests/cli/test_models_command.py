@@ -1,0 +1,264 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""``fluxsim models``: a name in the core, work in a distribution the core loads only when it runs.
+
+What the core owes is on the cold path and at the refusal: ``--help`` imports nothing of
+``flux_engine_agentic``; the command is refused, with the install step, where the distribution
+is not installed; and a directory of that name on the current directory is never imported, not
+even when the distribution is installed. The tests that need the distribution installed skip
+where it is not, and fail rather than skip under ``FLUX_AGENTIC_INSTALLED=1``, which
+``make test-agentic`` sets: a run that was meant to cover the installed case cannot pass by
+skipping it.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+from importlib import metadata
+from pathlib import Path
+from typing import List, Sequence
+
+import pytest
+
+from flux_engine.cli import build_parser, main
+
+pytestmark = pytest.mark.integration
+
+MODULE = "flux_engine_agentic"
+INSTALL_STEP = "pip install ./packages/flux-engine-agentic"
+
+
+def _installed() -> bool:
+    try:
+        metadata.distribution("flux-engine-agentic")
+    except metadata.PackageNotFoundError:
+        return False
+    return True
+
+
+def run_flux(args: Sequence[str], *, cwd: Path) -> subprocess.CompletedProcess[str]:
+    """Run ``python -m flux_engine.cli`` as a subprocess, as an installed ``fluxsim`` runs."""
+    return subprocess.run(
+        [sys.executable, "-m", "flux_engine.cli", *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+
+INSTALLED = _installed()
+REQUIRED = os.environ.get("FLUX_AGENTIC_INSTALLED") == "1"
+
+
+@pytest.fixture
+def distribution_installed() -> None:
+    if INSTALLED:
+        return
+    if REQUIRED:
+        pytest.fail("FLUX_AGENTIC_INSTALLED=1, and flux-engine-agentic is not installed")
+    pytest.skip("flux-engine-agentic is not installed here")
+
+
+@pytest.fixture
+def distribution_absent() -> None:
+    if INSTALLED:
+        pytest.skip("flux-engine-agentic is installed here, so the absent case cannot be shown")
+
+
+def _modules_after(argv: List[str]) -> List[str]:
+    """The ``flux_engine_agentic`` modules a fresh interpreter holds after ``main(argv)``."""
+    script = (
+        "import sys\n"
+        "from flux_engine.cli import main\n"
+        f"try:\n    main({argv!r})\n"
+        "except SystemExit:\n    pass\n"
+        "print(sorted(name for name in sys.modules if name.split('.')[0] == "
+        f"{MODULE!r}))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=120
+    )
+    return list(json.loads(result.stdout.strip().splitlines()[-1].replace("'", '"')))
+
+
+@pytest.mark.parametrize(
+    "argv", [["--help"], ["models", "--help"], ["plugins"], ["explain", "FLX-4105"]]
+)
+def test_help_and_other_commands_import_nothing_of_the_distribution(argv: List[str]) -> None:
+    assert _modules_after(argv) == []
+
+
+def test_building_the_parser_imports_nothing_of_the_distribution() -> None:
+    script = (
+        "import sys\n"
+        "from flux_engine.cli import build_parser\n"
+        "build_parser()\n"
+        f"print([name for name in sys.modules if name.split('.')[0] == {MODULE!r}])\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=120
+    )
+    assert result.stdout.strip() == "[]", result.stderr
+
+
+def test_models_is_a_command_with_a_repeatable_port_and_an_endpoint() -> None:
+    args = build_parser().parse_args(
+        ["models", "--port", "9931", "--port", "8080", "--endpoint", "http://127.0.0.1:1"]
+    )
+    assert args.command == "models"
+    assert args.port == ["9931", "8080"]
+    assert args.endpoint == "http://127.0.0.1:1"
+    bare = build_parser().parse_args(["models"])
+    assert bare.port is None
+    assert bare.endpoint is None
+
+
+def test_the_help_says_it_is_off_by_default_loopback_only_and_downloads_nothing() -> None:
+    from flux_engine.cli._parser import _children
+
+    text = " ".join(_children(build_parser())["models"].format_help().split())
+    assert "off by default" in text
+    assert "loopback" in text
+    assert "nothing is downloaded" in text
+    assert "not published yet" in text
+    assert INSTALL_STEP in text
+
+
+def test_without_the_distribution_models_is_refused_with_the_install_step(
+    tmp_path: Path, distribution_absent: None
+) -> None:
+    result = run_flux(["models"], cwd=tmp_path)
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "FLX-4105" in result.stderr
+    assert "is not installed" in result.stderr
+    assert INSTALL_STEP in result.stderr
+
+
+def test_without_the_distribution_the_refusal_is_the_envelope_under_json(
+    tmp_path: Path, distribution_absent: None
+) -> None:
+    result = run_flux(["--json", "models"], cwd=tmp_path)
+    document = json.loads(result.stdout)
+    assert document["stage"] == "models"
+    assert document["ok"] is False
+    assert document["error"]["code"] == "FLX-4105"
+    assert INSTALL_STEP in document["error"]["message"]
+    assert result.returncode == document["exitCode"] == 1
+
+
+def test_with_the_distribution_installed_json_is_refused_as_text_only(
+    tmp_path: Path, distribution_installed: None
+) -> None:
+    result = run_flux(["--json", "models"], cwd=tmp_path)
+    document = json.loads(result.stdout)
+    assert result.returncode == 2
+    assert document["exitCode"] == 2
+    assert document["error"]["code"] is None
+    assert "text only" in document["error"]["message"]
+
+
+def test_with_the_distribution_installed_an_endpoint_and_a_port_option_are_a_usage_error(
+    tmp_path: Path, distribution_installed: None
+) -> None:
+    result = run_flux(
+        ["models", "--endpoint", "http://127.0.0.1:9931", "--port", "9931"], cwd=tmp_path
+    )
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "--endpoint" in result.stderr
+    assert "--port" in result.stderr
+
+
+@pytest.mark.parametrize("planted", ["module", "dist-info"])
+def test_a_directory_of_that_name_on_the_current_directory_is_refused_and_never_imported(
+    tmp_path: Path, planted: str
+) -> None:
+    marker = tmp_path / "marker"
+    here = tmp_path / "here"
+    here.mkdir()
+    if planted == "module":
+        package = here / MODULE
+        package.mkdir()
+        (package / "__init__.py").write_text(
+            f"from pathlib import Path\nPath({str(marker)!r}).write_text('imported')\n",
+            encoding="utf-8",
+        )
+        (package / "cli.py").write_text(
+            f"from pathlib import Path\nPath({str(marker)!r}).write_text('ran')\n", encoding="utf-8"
+        )
+    else:
+        info = here / "flux_engine_agentic-9.9.9.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text(
+            "Metadata-Version: 2.1\nName: flux-engine-agentic\nVersion: 9.9.9\n", encoding="utf-8"
+        )
+        (info / "RECORD").write_text("", encoding="utf-8")
+        package = here / MODULE
+        package.mkdir()
+        (package / "__init__.py").write_text(
+            f"from pathlib import Path\nPath({str(marker)!r}).write_text('imported')\n",
+            encoding="utf-8",
+        )
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in ("PYTHONSAFEPATH", "PYTHONPATH")
+    }
+    # `python -m` puts the current directory first on sys.path: the hazard under test.
+    result = subprocess.run(
+        [sys.executable, "-m", "flux_engine.cli", "models", "--port", "1"],
+        cwd=here,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 1, result.stderr
+    assert "FLX-4105" in result.stderr
+    assert INSTALL_STEP in result.stderr
+    assert not marker.exists()
+
+
+def test_with_the_distribution_installed_models_runs_and_lists_what_it_finds(
+    tmp_path: Path, distribution_installed: None
+) -> None:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    result = run_flux(["models", "--port", str(port)], cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("Servers on this machine (what each reported; unchecked)")
+    assert f"no server on 127.0.0.1:{port}" in result.stdout
+    assert "llama-server --offline --host 127.0.0.1" in result.stdout
+
+
+def test_with_the_distribution_installed_a_refused_endpoint_exits_two(
+    tmp_path: Path, distribution_installed: None
+) -> None:
+    result = run_flux(["models", "--endpoint", "http://localhost:9931"], cwd=tmp_path)
+    assert result.returncode == 2
+    assert "FLX-4106" in result.stderr
+    assert result.stdout == ""
+
+
+def test_with_the_distribution_installed_a_refused_port_exits_two(
+    tmp_path: Path, distribution_installed: None
+) -> None:
+    result = run_flux(["models", "--port", "0"], cwd=tmp_path)
+    assert result.returncode == 2
+    assert "FLX-4107" in result.stderr
+
+
+def test_main_returns_the_status_of_the_distribution_in_process(
+    capsys: pytest.CaptureFixture[str], distribution_installed: None
+) -> None:
+    assert main(["models", "--endpoint", "https://127.0.0.1:1"]) == 2
+    assert "FLX-4106" in capsys.readouterr().err

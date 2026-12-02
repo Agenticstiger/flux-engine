@@ -85,6 +85,7 @@ from flux_engine.cli.commands.expr import _cmd_expr_eval, _cmd_expr_model
 from flux_engine.cli.commands.forecast import _cmd_forecast_make, _cmd_forecast_score
 from flux_engine.cli.commands.gate import _cmd_gate_conform, _cmd_gate_decide
 from flux_engine.cli.commands.init import _cmd_init
+from flux_engine.cli.commands.models import _cmd_models
 from flux_engine.cli.commands.plan import _cmd_plan
 from flux_engine.cli.commands.plugins import _cmd_plugins
 from flux_engine.cli.commands.replay import _cmd_replay
@@ -322,6 +323,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "ship": _cmd_ship,
         "replay": _cmd_replay,
         "sample": _cmd_sample,
+        "models": _cmd_models,
         "story": _cmd_story,
         "calibrate": _cmd_calibrate,
         "describe": _cmd_describe,

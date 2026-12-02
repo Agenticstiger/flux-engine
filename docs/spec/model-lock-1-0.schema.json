@@ -3,6 +3,7 @@
   "$id": "https://agenticstiger.github.io/flux/engine/spec/model-lock/1-0-0/FluxModelLock.json",
   "title": "FLUX model lock, format 1-0-0",
   "description": "The local language models, and optionally the model servers, that a model-assisted clone may use: each model's files with the sha256 of their bytes, the model's digest over them, where the files came from, the licence, who published the weights and what they disclose about the training data. The lock pins what the files are; nothing in it is fetched. MODEL-LOCK-SPEC.md holds the rules a schema cannot state, among them how the digest is computed and checked.",
+  "$comment": "Every pattern ends with (?![\\s\\S]) rather than $, here and in offline-kit-1-0.schema.json: Python's re, which a Python validator uses, lets $ match before a final newline, so a value with a trailing newline would pass.",
   "type": "object",
   "additionalProperties": false,
   "required": [

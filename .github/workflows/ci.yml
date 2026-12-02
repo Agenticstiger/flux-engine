@@ -861,6 +861,39 @@ jobs:
       - name: flux-stats tests, without the engine
         run: make test-stats-alone
 
+  # ---------------------------------------------------- flux-engine-agentic
+  # The model-assisted distribution is off by default and the core loads it only from where it
+  # was installed (ADR 0032 section 3's origin checks), so its tests have to run against
+  # installed wheels, not an editable tree. This builds the engine, flux-stats and
+  # flux-engine-agentic wheels, installs all three non-editable into a clean interpreter, runs
+  # packages/flux-engine-agentic/tests there, then the core tests that need the distribution
+  # installed. On 3.11, the floor the package declares. The check is the `make test-agentic`
+  # target, which `make ci-local` runs too.
+  flux-engine-agentic:
+    name: flux-engine-agentic
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: flux-engine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: flux-engine
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            flux-engine/pyproject.toml
+            flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/packages/flux-engine-agentic/pyproject.toml
+
+      - name: flux-engine-agentic tests, against installed wheels
+        run: make test-agentic
+
   # --------------------------------------------------------------- proof-guard
   # The engine ships the ProofSystem port and the no-op NoProofSystem, nothing that
   # proves anything: proof-system backends are out of scope for this repository
@@ -1125,6 +1158,7 @@ jobs:
       - slow
       - packaging
       - stats-alone
+      - flux-engine-agentic
       - proof-guard
       - lineage-extra
       - memo-check

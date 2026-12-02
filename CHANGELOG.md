@@ -279,6 +279,22 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   manifest, checked with the standard library before anything is installed. No model or model server is ever
   downloaded, the probe sends no key, and the kit builder fetches only the wheels a person lists, pinned by hashes
   they supply. Schemas and examples of both formats are beside the page.
+- `fluxsim models` lists the models the servers on this machine report, and `flux-engine-agentic`, a distribution of
+  its own that is not released yet, holds the work. The core loads it only when the command runs, from the
+  environment's `purelib` or `platlib` and a file its `RECORD` lists, and refuses an editable install and a directory
+  of that name on the current directory or on `PYTHONPATH` without importing it (`FLX-4105`; the distribution is not
+  published, so the step installs it from a checkout); `fluxsim --help` imports nothing of it. `fidelity: agentic` and
+  the `agentic` capability of `fluxsim describe` now need the installed, checked distribution to declare the mode (an
+  entry point `skill-runner` in the group `flux_engine.agentic`), which it does not yet, so a module of that name on
+  the path, or the distribution alone, no longer lets `FLX-4101` pass. The command sends one `GET /v1/models` to each
+  port of a probe list (`11434`, `1234`, `9931`, `8080`, `8000`, or `--port`, or `FLUX_MODEL_PROBE_PORTS`) on
+  `127.0.0.1`, with a `Host` and an `Accept` header and no key, no body, no proxy and no redirect, reads at most 1 MiB
+  under one deadline of 2 seconds per port, and prints what each server reported as its own claim, unchecked.
+  `--endpoint` probes one endpoint instead, and cannot be combined with `--port`: `http://127.0.0.1:PORT` or
+  `http://[::1]:PORT`, never a host name, user information, a zone id, an IPv4-mapped address, another address or
+  `https` (`FLX-4106`); a bad port list is `FLX-4107`. When no server answers it prints the steps that would start one
+  and exits 0. It downloads nothing, imports the standard library and the engine only, and its tests record every
+  connection it opens.
 
 ## 0.14.0 - 2026-11-29
 
