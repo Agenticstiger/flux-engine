@@ -66,6 +66,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   mean. A withheld count keeps one row a pair, a level histogram not published whole keeps one kind, and the notes say
   why. A bundle moves only where its contract has a table init projects as periods and the profile counts its rows per
   entity or publishes the levels of such a column; no plan of an existing bundle and no recorded plan changes.
+- The privacy and profiling skill shows the owner's `fluid profile` call as a private release (`--privacy-unit`,
+  `--rho 0.25`, `--release-record`) and says that an output-checked profile needs `--allow-non-dp-release`, since
+  forge-cli makes a profile a release under differential privacy by default and refuses a rho above 1.
 
 ### Fixed
 
@@ -262,6 +265,16 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   checked against the shape of its dp-accounting class, a formal statement must state its cover, and the measure and
   the ledger fix the conversion method: pure DP is stated as approximate DP with delta 0, and a ledger's delta is at most
   0.000001. No command writes or reads one yet.
+- `docs/spec/MODEL-LOCK-SPEC.md` fixes, before any of it is built, what the model-assisted mode needs to know
+  about a local model and how a person carries one to a machine with no network: model servers on a literal
+  loopback address only, with a probe whose ports are configuration (no server's default port is fixed); a model
+  lock, format 1-0-0, that pins each model's files by their sha256 with a digest over them, its source and
+  revision, its licence (permissive terms or labelled custom terms) and its training data disclosure, and refuses
+  a model declared as trained on the records; the CycloneDX 1.7 entry a model-assisted clone records for each
+  model it may use and each server; and an offline kit, format 1-0-0, of the engine's wheels, a model server and the model files under one
+  manifest, checked with the standard library before anything is installed. No model or model server is ever
+  downloaded, the probe sends no key, and the kit builder fetches only the wheels a person lists, pinned by hashes
+  they supply. Schemas and examples of both formats are beside the page.
 - ADR 0045 records how a person or a connected program reaches a living clone: one Python API (governed clone
   records and clone callables on `flux_engine.engine`) under every surface, the clone verbs and a built-in demo world,
   a control file for pausing, resuming, changing the pace and stopping a running clone outside every digest, a
