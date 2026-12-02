@@ -279,6 +279,20 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   manifest, checked with the standard library before anything is installed. No model or model server is ever
   downloaded, the probe sends no key, and the kit builder fetches only the wheels a person lists, pinned by hashes
   they supply. Schemas and examples of both formats are beside the page.
+- `fluxsim clone verify CLONE [--through N] [--bundle B] [--state-dir S] [--json]` reads a clone back without writing to
+  it and says whether it holds. It digests the stored ticks again and regenerates them from the bundle and the recorded
+  run, so a tick that agrees with the directory but not with the bundle, or whose leaf is not the one the bundle gives,
+  fails the record line, naming the tick and the stream (so the head it prints is the bundle's). The report names the
+  bundle and state directory it used and whether each came from a flag or the clone, and a relative path in the clone's
+  `source.json` is refused. A failing entity is named by its ordinal, never its key. It checks the stored rows of each
+  tick are in record order, and, for each window of seven days from `G`, runs the history lines and the change-event
+  lines on the versions table as the continuation made it. One violating entity fails the window. The directory's own
+  check also covers every committed tick's stored file, its manifest and the head, even with `--through`, and a
+  directory that does not hold is refused (`FLX-3408`); the rest runs through `--through`. When a tick is not what the
+  bundle gives, later ticks are not checked and the report names them. Exit 0 when the clone holds, 1 when it does not
+  (and for `FLX-3408`, `FLX-3407` and `FLX-2110`), 2 for a bad `--through` or a clone with no committed tick. The
+  privacy receipt (none recorded, never a pass) and the entries (no entries) are reported and do not yet decide the exit
+  code. The same check is `verify_clone` in `flux_engine.clone`.
 
 ## 0.14.0 - 2026-11-29
 
