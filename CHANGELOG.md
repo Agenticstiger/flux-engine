@@ -177,6 +177,16 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `tests/vectors/privacy-ledger-vectors.json` pins the figures, and `tests/vectors/privacy-ledger-oracle.json` holds
   dp-accounting 0.7.0's, run apart by `scripts/ledger_oracle.py`. No plan, run or golden moves.
 
+- Profile format 1-6-0 (`PROFILE-SPEC.md`, `profile-1-6.schema.json` and `profile-1-6-history-example.json`). The
+  `privacy` block gains `records` (an identifier the owner chooses for the set of records the release is made from),
+  `covers` (`full` or `partial`, required in a 1-6-0 document that holds a `privacy` block) and `leavesOut` (the parts
+  of a `partial` release its noise does not bound). A tracked column of a table's `history` gains `structural`: the
+  moves the source rules out by a declared rule, whose cells of `transitions` are zero and take no weight. A
+  `references` entry no longer keeps a profile from P3 when it is a reference table the unit does not reach and that
+  relates into no reached table, since the guarantee treats it as fixed public data, and a release that states
+  `covers: partial` is never P3 (ADR 0020, amendment of 2026-12-01). A document of an earlier format reads and is
+  graded as before.
+
 ## 0.14.0 - 2026-11-29
 
 Version counts fitted to each entity's room, changes that move no tracked column, and fixes to the bundles
