@@ -441,8 +441,8 @@ noise, which `init` then reads as withheld (the amendment of 2026-11-25 on a noi
    total (point 4 of the Decision above), and reads no weight. A profile made from a weighted request is read as any other.
 5. **`init` asks at least half of the budget for a history.** A first request `fluxsim init` writes that asks a
    `history`, and one beside a bundle whose profile has a `privacy` block, weighs `history` against the other classes
-   it asks as their number against 1 each, which is half when every asked class is released with noise and more when
-   one is not. Any other request it writes holds no weights and keeps its format and bytes. A request that holds no
+   it asks as their number against 1 each (and 1 when `history` is the only class asked), which is half when every
+   asked class is released with noise and more when one is not. Any other request it writes holds no weights and keeps its format and bytes. A request that holds no
    weights, whoever wrote it, keeps the format it names.
 
 ### Consequences
