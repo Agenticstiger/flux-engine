@@ -682,17 +682,18 @@ def _released_whole(profile: Mapping[str, Any], accounting: Optional[Accounting]
     return bool(profile.get("invariants")) or whole
 
 
-def _cover_reasons(privacy: Any, reasons: List[str]) -> None:
+def _cover_reasons(privacy: Any, reasons: List[str], *, exact: bool) -> None:
     """Add to *reasons* what a 1-6-0 ``privacy`` block's ``covers`` says (ADR 0041 section 6).
 
     ``partial`` comes first, in the words the evidence states beside the grade; ``full`` beside
-    anything the grade counts as exact states the contradiction.
+    anything the grade counts as released without noise (*exact*) states the contradiction. A
+    missing declaration or a profile the reader refuses is no such contradiction.
     """
     if not isinstance(privacy, Mapping):
         return
     if privacy.get("covers") == "partial":
         reasons.insert(0, "the account covers the noisy parts only")
-    elif privacy.get("covers") == "full" and reasons:
+    elif privacy.get("covers") == "full" and exact:
         reasons.append(
             "the profile states that its account covers everything it published, and it "
             "holds what the grade counts as released without noise: the two contradict"
@@ -843,6 +844,7 @@ def grade_profile(profile: Optional[Mapping[str, Any]], *, pinned: bool) -> Prof
             for key in relationship
             if key not in GRADED_RELATIONSHIP_MEMBERS | _structural_relationship_members(accounting)
         ]
+    held = len(reasons)
     if exact["row count"]:
         reasons.append("the profile holds a row count released without noise")
     if exact["metric"]:
@@ -865,6 +867,7 @@ def grade_profile(profile: Optional[Mapping[str, Any]], *, pinned: bool) -> Prof
             f"the profile holds {path}, which the grade does not know, so it counts as released "
             "without noise"
         )
+    published_exact = len(reasons) > held
     if accounting is not None and not readable:
         reasons.append(
             "the profile reader refuses the profile, so the parts of its account cannot be counted"
@@ -872,5 +875,5 @@ def grade_profile(profile: Optional[Mapping[str, Any]], *, pinned: bool) -> Prof
     elif accounting is not None and accounting.parts == 0:
         reasons.append("the profile's account is spent by no noisy statistic or clique")
     if from_1_6:
-        _cover_reasons(privacy, reasons)
+        _cover_reasons(privacy, reasons, exact=published_exact)
     return ProfileGrade(Pattern.P3 if not reasons else Pattern.P1, tuple(reasons), accounting, True)
