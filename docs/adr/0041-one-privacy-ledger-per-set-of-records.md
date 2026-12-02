@@ -8,7 +8,8 @@ title: "ADR 0041: one privacy ledger per set of records"
 
 Accepted 2026-11-29. The computation of sections 2 to 5 and 8 is built (`flux_engine.governance.ledger`). Since
 2026-12-02 so are the profile fields, the run's ledger, the ceiling and the evidence of sections 1, 6, 7, 9 and 10
-(`flux_engine.governance.ledger_wiring`): `plan` and `ship` hold a run that meets a floor of `P3` or `P4` to the
+(`flux_engine.governance.ledger_wiring`, with the ceiling's reader in `flux_engine.governance.ledger_ceiling`, which
+the seam imports): `plan` and `ship` hold a run that meets a floor of `P3` or `P4` to the
 ceiling, and `apply --run-id` and `replay` read the grade their run recorded without recomputing the ledger. A profile
 graded `P3` releases no exact row count, so its run's ceiling is at delta `1e-9`. The engine hands a generator plugin no
 profile, so the one path by which a profile seeds a generator is the account's `ledger`, where a profile with a partial
