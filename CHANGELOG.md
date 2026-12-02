@@ -69,6 +69,10 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - The privacy and profiling skill shows the owner's `fluid profile` call as a private release (`--privacy-unit`,
   `--rho 0.25`, `--release-record`) and says that an output-checked profile needs `--allow-non-dp-release`, since
   forge-cli makes a profile a release under differential privacy by default and refuses a rho above 1.
+- The engine accepts flux-spec 0.6.x alongside 0.5.5 and later (`flux-spec>=0.5.5,<0.7`). The 0.6.0 specification
+  adds the clock and clone schemas and an enforcement window; the engine reads none of it yet and answers the same
+  under both. An audited decision is checked against the newest enforcement schema the installed release carries,
+  so a decision with a `windowRemaining` is accepted under 0.6.x.
 
 ### Fixed
 

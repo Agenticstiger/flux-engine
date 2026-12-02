@@ -77,7 +77,7 @@ dependencies = [
   # whatever the locale, as the engine's own pre-reads of them do, and 0.5.3
   # the first whose preview accepts every enum level this engine reads.
   # docs/reference/schemas.md documents the floor.
-  "flux-spec>=0.5.5,<0.6",
+  "flux-spec>=0.5.5,<0.7",
   # flux-stats: the statistic registry, the fixed-point grid and the FLX code
   # catalog, released from this repository (packages/flux-stats, ADR 0009) so
   # that a profiler can form the fidelity statistics where the data lives
