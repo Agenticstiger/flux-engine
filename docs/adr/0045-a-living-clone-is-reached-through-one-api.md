@@ -10,7 +10,7 @@ Accepted 2026-12-02; not built yet. It builds on [ADR 0043](./0043-a-living-clon
 whose clock, leaves, checkpoints, sinks and threat model it leaves as they are, and on the engine facade of
 [the Python API page](../reference/python-api.md). It changes the stop flag of ADR 0043 section 9's commands (an
 amendment there records it). [ADR 0044](./0044-a-model-proposes-to-a-clone-the-engine-decides.md)'s model-assisted mode
-reaches a clone through the same surfaces and adds none of its own.
+would reach a clone through the same surfaces and add none of its own.
 
 ## Context
 
@@ -189,25 +189,25 @@ uses it.
 The four steps of OWASP's Threat Modeling Cheat Sheet (CC BY-SA 4.0), with Microsoft's STRIDE categories as prompts,
 for what this record adds; ADR 0043's table still holds for the clone itself.
 
-**1. Decompose.** Principals: the clone's owner; other local users; an agent driving the MCP server; the host that
-started the agent. Assets: the clone directory, the control and live files, the sink credentials in the environment,
+**1. Decompose.** Principals: the clone's owner; other local users; a client connected to the MCP server; the host that
+started that client. Assets: the clone directory, the control and live files, the sink credentials in the environment,
 the files under the project root. Flows: requests into `control.json`; readings out of the directory; MCP requests
-over standard input and responses back; a broker started on request. Trust boundaries: the agent against the MCP
+over standard input and responses back; a broker started on request. Trust boundaries: the connected client against the MCP
 server, other users against the clone directory, the person's machine against a container image.
 
 **2 and 3. Threats and mitigations.**
 
-| # | STRIDE | Threat | Mitigation | Test that checks it |
-|---|---|---|---|---|
-| U1 | Tampering | Another user, a link or a FIFO steers a clone through `control.json` | owner-only file of the clone's owner, no-follow open, regular file inside the directory, size cap, strict parse | a file of another owner, a group-readable file, an oversized file and a FIFO in place of the file are each refused by a running writer, which runs on; a link or a FIFO in the directory is refused by name when the clone is next opened |
-| U2 | Tampering | A control request changes a byte | both files outside every leaf, manifest, checkpoint and receipt | heads equal with and without pauses, resumes and speed changes on a fake clock; `replay` and `verify` never open the files |
-| U3 | Elevation of privilege | An agent writes, starts or deletes without the person's choice | read-only by default; writes only with `--allow-writes`, which the person sets; prepare then complete with a single-use, in-memory token bound to the arguments, so the host can show the plan first; annotations | the tool list without the flag holds no write tool; a token used twice, late, or with another argument is refused |
-| U4 | Information disclosure | An agent reads outside the project, or rows beyond what a peek allows | one root, no link crossed; peeks bounded in rows and bytes; errors carry no path outside the root | a `..` path, an absolute path outside, a link out of the root, and a peek past its bound are each refused |
-| U5 | Spoofing | A surface shows a badge the evidence does not support | one badge function over recorded evidence; "verified" only when verify passes; surfaces render, never compute | a clone with a tampered receipt reads "unverified" with its reason on every surface |
-| U6 | Denial of service | A flood of control requests or peeks stalls the writer | the writer reads the file between ticks, and at most every 200 ms while it waits or is paused; requests go one at a time under `control.lock`; peeks read committed segments lock-free | a thousand requests between two ticks leave the tick rate within its bound |
-| U7 | Elevation of privilege | `--local` runs an unexpected image or command | Docker's command line with a list of arguments, an image pinned by digest, the command printed and confirmed unless `--yes`; container tests run in CI only | the argument list is pinned by a test; a tag without a digest is refused |
-| U8 | Repudiation | Nobody can tell who paused or slowed a clone | the sequence number and the requester's surface are recorded in `live.json` and printed by `clone status` | each verb's request appears in `live.json` with its sequence number and surface |
-| U9 | Spoofing | A clone whose process died shows as running, or a liveness probe disturbs a live writer | alive is told by a non-blocking try of the writer lock, dropped at once with no repair or write, never by `live.json` | after `kill -9` of a running clone, `status` reads stopped; a probe while a writer runs leaves its next tick and head unchanged |
+| STRIDE | Threat | Mitigation | Test that checks it |
+|---|---|---|---|
+| Tampering | Another user, a link or a FIFO steers a clone through `control.json` | owner-only file of the clone's owner, no-follow open, regular file inside the directory, size cap, strict parse | a file of another owner, a group-readable file, an oversized file and a FIFO in place of the file are each refused by a running writer, which runs on; a link or a FIFO in the directory is refused by name when the clone is next opened |
+| Tampering | A control request changes a byte | both files outside every leaf, manifest, checkpoint and receipt | heads equal with and without pauses, resumes and speed changes on a fake clock; `replay` and `verify` never open the files |
+| Elevation of privilege | A connected client writes, starts or deletes without the person's choice | read-only by default; writes only with `--allow-writes`, which the person sets; prepare then complete with a single-use, in-memory token bound to the arguments, so the host can show the plan first; annotations | the tool list without the flag holds no write tool; a token used twice, late, or with another argument is refused |
+| Information disclosure | A connected client reads outside the project, or rows beyond what a peek allows | one root, no link crossed; peeks bounded in rows and bytes; errors carry no path outside the root | a `..` path, an absolute path outside, a link out of the root, and a peek past its bound are each refused |
+| Spoofing | A surface shows a badge the evidence does not support | one badge function over recorded evidence; "verified" only when verify passes; surfaces render, never compute | a clone with a tampered receipt reads "unverified" with its reason on every surface |
+| Denial of service | A flood of control requests or peeks stalls the writer | the writer reads the file between ticks, and at most every 200 ms while it waits or is paused; requests go one at a time under `control.lock`; peeks read committed segments lock-free | a thousand requests between two ticks leave the tick rate within its bound |
+| Elevation of privilege | `--local` runs an unexpected image or command | Docker's command line with a list of arguments, an image pinned by digest, the command printed and confirmed unless `--yes`; container tests run in CI only | the argument list is pinned by a test; a tag without a digest is refused |
+| Repudiation | Nobody can tell who paused or slowed a clone | the sequence number and the requester's surface are recorded in `live.json` and printed by `clone status` | each verb's request appears in `live.json` with its sequence number and surface |
+| Spoofing | A clone whose process died shows as running, or a liveness probe disturbs a live writer | alive is told by a non-blocking try of the writer lock, dropped at once with no repair or write, never by `live.json` | after `kill -9` of a running clone, `status` reads stopped; a probe while a writer runs leaves its next tick and head unchanged |
 
 What stays outside: a person who can write the clone directory as its owner controls the clone; the head, taken
 from a channel the reader trusts, is what binds a clone to its bytes (ADR 0043).

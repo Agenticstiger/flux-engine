@@ -332,7 +332,7 @@ its description and is reviewed against this table before it merges.
 
 ## Amendment of 2026-12-02: the surfaces, and the stop flag
 
-[ADR 0045](./0045-a-living-clone-is-reached-through-one-api.md) adds the ways a person, a program or an agent reaches a
+[ADR 0045](./0045-a-living-clone-is-reached-through-one-api.md) adds the ways a person or a connected program reaches a
 clone: `clone try`, `up`, `pause`, `speed`, `stop` and `status --watch`, a built-in demo world, a control file read at
 each tick boundary, a terminal view and MCP tools, all over the engine facade. Two things here change with it:
 

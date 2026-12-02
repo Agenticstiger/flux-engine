@@ -262,6 +262,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   checked against the shape of its dp-accounting class, a formal statement must state its cover, and the measure and
   the ledger fix the conversion method: pure DP is stated as approximate DP with delta 0, and a ledger's delta is at most
   0.000001. No command writes or reads one yet.
+- ADR 0045 records how a person or a connected program reaches a living clone: one Python API (governed clone
+  records and clone callables on `flux_engine.engine`) under every surface, the clone verbs and a built-in demo world,
+  a control file for pausing, resuming, changing the pace and stopping a running clone outside every digest, a
+  terminal view and MCP tools in extras, and one privacy badge. ADR 0043 gains an amendment: `--until` becomes the
+  stop flag of the clone commands. Nothing of it is built yet. The README's roadmap says what of the clone is built.
 
 ## 0.14.0 - 2026-11-29
 

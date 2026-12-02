@@ -162,34 +162,35 @@ def test_a_plain_run_loads_no_stage_it_does_not_call_and_stays_within_its_module
     )
 
 
-#: The libraries behind a living clone's surfaces: the terminal view (`[tui]`), the MCP server
-#: (`[mcp]`) and the model-assisted package. Each is imported only by the command that needs it.
-#: ``flux_engine_agentic`` is the import name of the ``flux-engine-agentic`` distribution ADR 0044
-#: names; it is held here before it exists, so it never lands on the cold path.
-_SURFACE_LIBRARIES = ("textual", "mcp", "flux_engine_agentic")
+#: Optional libraries that only one command each may import: a terminal user interface (`[tui]`),
+#: an MCP server (`[mcp]`) and the separately installed ``flux-engine-agentic`` distribution, whose
+#: import name is ``flux_engine_agentic``. None of them may load when the help is printed.
+_COMMAND_ONLY_LIBRARIES = ("textual", "mcp", "flux_engine_agentic")
 
 _HELP_PROBE = (
     "import contextlib, io, sys\n"
     "from flux_engine.cli import main\n"
-    "with contextlib.redirect_stdout(io.StringIO()):\n"
+    "code = None\n"
+    "with contextlib.redirect_stdout(io.StringIO()) as printed:\n"
     "    try:\n"
     "        main(['--help'])\n"
-    "    except SystemExit:\n"
-    "        pass\n"
-    f"print([name for name in {_SURFACE_LIBRARIES!r} if name in sys.modules])"
-)
+    "    except SystemExit as stop:\n"
+    "        code = stop.code\n"
+    "loaded = [name for name in {names!r} if name in sys.modules]\n"
+    "print(code, 'usage:' in printed.getvalue(), loaded)"
+).format(names=_COMMAND_ONLY_LIBRARIES)
 
 
 @pytest.mark.unit
-def test_help_loads_no_terminal_view_mcp_or_model_package() -> None:
+def test_printing_the_help_exits_0_and_loads_no_command_only_library() -> None:
     result = subprocess.run(
         [sys.executable, "-c", _HELP_PROBE],
         capture_output=True,
         text=True,
         check=True,
     )
-    assert result.stdout.strip() == "[]", (
-        "`fluxsim --help` must not load the terminal view, the MCP SDK or the model-assisted "
-        "package: import them inside the command that uses them.\n"
+    assert result.stdout.strip() == "0 True []", (
+        "`fluxsim --help` must print its usage, exit 0 and load none of "
+        f"{_COMMAND_ONLY_LIBRARIES}: import them inside the command that uses them.\n"
         f"stdout={result.stdout!r} stderr={result.stderr!r}"
     )
