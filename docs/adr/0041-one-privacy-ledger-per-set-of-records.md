@@ -336,10 +336,12 @@ only at a delta below about `1.2e-10`. A `maximumLoss` above that ceiling at its
 A ledger whose full-cover total is past its ceiling, the built-in one or the bundle's, is refused (`FLX-4010`)
 whatever floor the run must meet, named by its total rho when every release in it is a zCDP one and by its epsilon
 otherwise. A run that must meet a floor of `P3` or `P4` is still refused a partial ledger by the floor gate
-(`FLX-4005`). A release whose stated loss alone is past the budget is refused when `init` authors a bundle from it and
-when `plan` or `ship` reads it: a rho above 1, a pure-DP epsilon above `sqrt 2` (an epsilon-DP release is
+(`FLX-4005`). A release whose stated loss alone is past the budget is refused when `plan` or
+`ship` reads it, before any row is made: a rho above 1, a pure-DP epsilon above `sqrt 2` (an epsilon-DP release is
 `epsilon^2 / 2`-zCDP), or an approximate-DP epsilon above the ceiling at its own delta, or a delta above `1e-6`. The
 fixed bound, set once and never raised, follows OpenDP's privacy filter and diffprivlib's `BudgetAccountant`.
+`init` still authors a bundle from such a profile, since reading a release spends nothing; the bundle cannot be
+planned.
 
 **The receipt.** A plan whose run rests on a release with an account writes `privacy-receipt.json` beside `plan.json`:
 the budget, the mechanisms the entries name, and per set of records the ledger as a privacy statement carries it

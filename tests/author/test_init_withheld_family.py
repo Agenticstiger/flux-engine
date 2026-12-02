@@ -55,7 +55,7 @@ from tests.author import rank_profile as rp
 from tests.author.test_init_children_given import _metric
 from tests.author.test_init_unwritten_child import _NOISE
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("beyond_the_lifetime_budget")]
 
 #: The message of init's own check of the bundle it wrote: the refusal this family exists to rule out.
 SELF_REFUSAL = "the bundle written from these inputs"

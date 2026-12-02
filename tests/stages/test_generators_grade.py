@@ -35,7 +35,7 @@ from flux_engine.stages.validate import validate
 
 from .test_minimum_grade import NAMESPACE, _bundle, _edit, _planned
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("beyond_the_lifetime_budget")]
 
 DIGEST = "sha256:" + "ab" * 32
 

@@ -155,9 +155,12 @@ def test_an_older_profile_that_is_not_p3_is_read_as_partial_with_its_grade_reaso
     [(None, "1e-9"), (100, "0.000001"), (1000, "0.000001"), (10_000, "1e-8")],
 )
 def test_the_built_in_ceiling(units: Any, delta: str) -> None:
+    from flux_engine.governance.ledger_ceiling import lifetime_epsilon
+
     ceiling = built_in_ceiling(units)
-    assert ceiling.epsilon == BUILT_IN_EPSILON == Decimal(10)
     assert ceiling.delta == Decimal(delta)
+    # Rho 1, the records' lifetime budget, is below epsilon 10 at every one of these deltas.
+    assert ceiling.epsilon == lifetime_epsilon(Decimal(delta)) < BUILT_IN_EPSILON == Decimal(10)
 
 
 @pytest.mark.parametrize(
@@ -197,7 +200,7 @@ def test_a_total_above_the_ceiling_is_refused_by_the_floor_gate() -> None:
         check_ceiling(above, ceiling, column="members.email", floor="P3")
     assert code_of(caught.value) == "FLX-4005"
     message = str(caught.value)
-    for needed in ("members.email", "P3", "epsilon 10", "1e-9", "14.15"):
+    for needed in ("members.email", "P3", "epsilon 9.521767", "1e-9", "14.15"):
         assert needed in message, needed
 
 

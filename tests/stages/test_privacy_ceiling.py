@@ -78,20 +78,12 @@ def test_a_profile_within_the_built_in_ceiling_meets_a_pii_floor(tmp_path: Path)
 
 
 @pytest.mark.parametrize("label", ["pii", "none"])
-def test_a_profile_past_the_budget_is_never_made_a_bundle(tmp_path: Path, label: str) -> None:
-    profile: Dict[str, Any] = json.loads((FIXTURE / "telco.profile.json").read_text("utf-8"))
-    _loud(profile)
-    (tmp_path / "telco.fluid.yaml").write_text(_contract(label), encoding="utf-8")
-    (tmp_path / "telco.profile.json").write_text(json.dumps(profile), encoding="utf-8")
-    result = run_init(
-        str(tmp_path / "bundle"),
-        contract=str(tmp_path / "telco.fluid.yaml"),
-        profile=str(tmp_path / "telco.profile.json"),
-    )
-    assert result.exit_code != 0
-    assert "FLX-4010" in result.stderr, result.stderr
-    assert "rho 5" in result.stderr
-    assert not (tmp_path / "bundle").exists()
+def test_a_profile_past_the_budget_is_never_planned(tmp_path: Path, label: str) -> None:
+    outcome = _planned(_bundle(tmp_path, label, change=_loud), tmp_path)
+    assert outcome.exit_code != 0
+    assert outcome.error_code == "FLX-4010", outcome.stderr
+    assert "the pinned profile states rho 5" in outcome.stderr
+    assert not list((tmp_path / "state").glob("runs/*"))
 
 
 @pytest.mark.parametrize("label", ["pii", "none"])

@@ -30,7 +30,7 @@ import yaml
 from flux_engine.cli._init import run_init
 from flux_engine.stages.plan import plan
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("beyond_the_lifetime_budget")]
 
 NAMESPACE = "com.agentics.flux/1"
 SCHEMA = "https://agenticstiger.github.io/flux/engine/spec/profile/1-4-0/FluxProfile.json"

@@ -32,7 +32,7 @@ from flux_engine.stages.verify import verify as run_verify
 from flux_stats.profile import SCHEMA_URL_1_4_0
 from tests.seam.test_copula_block import bundle_with
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("beyond_the_lifetime_budget")]
 
 SPEC = Path(__file__).resolve().parents[2] / "docs" / "spec"
 ROWS = 1200

@@ -37,7 +37,7 @@ from tests.author.test_history_init import _profile as history_profile
 from tests.author.test_init_cliques_binned import _document as clique_document
 from tests.bundles import init_from_texts
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("beyond_the_lifetime_budget")]
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "init-verifies"
 BESIDE_EMITS = (

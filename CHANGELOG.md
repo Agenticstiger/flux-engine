@@ -102,9 +102,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - Every release of one set of records shares one lifetime budget of rho 1, and no option raises it. A run's
   ledger past its ceiling is refused (`FLX-4010`) whatever floor the run must meet; the built-in ceiling is the
   smaller of epsilon 10 and the ledger's own conversion of rho 1 at its delta (about 9.52 at `1e-9`), and a
-  `maximumLoss` above it is refused (`FLX-3105`). A profile whose stated loss alone is past the budget is refused when
-  `init` authors a bundle from it and when `plan` or `ship` reads it. A run that must meet a floor of P3 or P4 is still
-  refused a partial ledger (`FLX-4005`). No recorded plan or golden moves (ADR 0041, the amendment of 2026-12-02).
+  `maximumLoss` above it is refused (`FLX-3105`). A profile whose stated loss alone is past the budget is refused
+  when `plan` or `ship` reads it, before any row is made. A run that must meet a floor of P3 or P4 is still refused
+  a partial ledger (`FLX-4005`). No recorded plan or golden moves (ADR 0041, the amendment of 2026-12-02).
 
 ### Fixed
 

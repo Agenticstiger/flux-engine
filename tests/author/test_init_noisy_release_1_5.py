@@ -34,7 +34,7 @@ from flux_engine.stages.plan import plan
 from flux_stats.noise import noise_floor
 from flux_stats.profile import SCHEMA_URL_1_5_0
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("beyond_the_lifetime_budget")]
 
 NAMESPACE = "com.agentics.flux/1"
 SCALE = "10"
