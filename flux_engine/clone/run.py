@@ -67,6 +67,7 @@ from flux_engine.clone.continuation import (
     Continuation,
     EntityAtHorizon,
     EntityCursor,
+    Step,
     check_step_rate,
     horizon_states,
     start_cursor,
@@ -387,6 +388,8 @@ class _Stream:
         self.projection = projection
         self.history_plan: GeneratorPlan = projection.history
         self.chain = chain_of(self.history_plan, self.root)
+        #: The history emit's own outcome: its contract and extension, which a verifier reads.
+        self.history_outcome = held.history.outcome
         self.names = [column.column.name for column in plan.columns]
         self.kinds = {
             column.column.name: column.column.logical_type.kind for column in plan.columns
@@ -410,6 +413,10 @@ class _Stream:
         self.waiting_from: Dict[int, EventCursor] = {}
         self.carried: Dict[int, List[Any]] = {}
         self.placed = 0
+        #: Called for each step an entity takes (see :func:`advance_events`); a verifier sets it.
+        self.observe: Optional[
+            Callable[[Step, Tuple[str, ...], Optional[ContinuedEvent]], None]
+        ] = None
 
     # -- stepping --
 
@@ -452,7 +459,9 @@ class _Stream:
             while True:
                 if held is None:
                     prior = cursor
-                    held, cursor = advance_events(self.stream, cursor, through=through)
+                    held, cursor = advance_events(
+                        self.stream, cursor, through=through, observe=self.observe
+                    )
                     if steps_between(first, cursor.steps) > MAX_STEPS_PER_TICK:
                         raise refuse_steps(emit, entity, through, MAX_STEPS_PER_TICK)
                     if held is None:
@@ -673,6 +682,7 @@ class _World:
         self.kernel = ""
         self.block_digest = ""
         self.history_emit = ""
+        self.simulation_id = ""
 
     def last_tick(self) -> Optional[int]:
         """The last tick whose whole lookahead is by the reach; ``None`` for no reach."""
@@ -796,6 +806,7 @@ def _build(world: _World, result: Any, tick_ms: int) -> None:
             "extensions['com.agentics.flux/1'].continuation.histories",
         )
     world.block_digest = checked.block.digest()
+    world.simulation_id = str(result.cast.simulation_id)
     world.g_ms = checked.g_ms
     world.history_emit = sorted(nfc(held.rule.emit) for held in checked.histories)[0]
     world.reach = checked.reach

@@ -853,6 +853,36 @@ class CloneDirectory:
             raise CloneDirectoryError(f"tick {tick} is not committed")
         return self._segment(tick)
 
+    @_guarded_io
+    def read_stream_tick(self, expose_id: str, tick: int, *, limit: int) -> Optional[bytes]:
+        """The bytes of stream *expose_id* for committed tick *tick*, as stored; ``None`` above *limit*.
+
+        Read with no link followed and never more than *limit* + 1 bytes: a file whose size is
+        above *limit* (looked at before the read, and by the bytes read after it) is ``None``
+        and is not read. Nothing is checked against the tick's manifest here; :meth:`check` does
+        that, and a verifier compares the bytes with what the bundle gives.
+        """
+        if not 1 <= tick <= self.committed_tick():
+            raise CloneDirectoryError(f"tick {tick} is not committed")
+        if expose_id not in self._manifest["streams"]:
+            raise CloneDirectoryError("the clone has no such stream")
+        what = f"{expose_id} tick {tick}"
+        descriptor = _open_plain(self._stream_path(expose_id, tick), what)
+        try:
+            if os.fstat(descriptor).st_size > limit:
+                return None
+            parts: List[bytes] = []
+            held = 0
+            while held <= limit:
+                chunk = os.read(descriptor, min(_CHUNK, limit + 1 - held))
+                if not chunk:
+                    break
+                parts.append(chunk)
+                held += len(chunk)
+        finally:
+            os.close(descriptor)
+        return None if held > limit else b"".join(parts)
+
     # -- writing --------------------------------------------------------------------------
 
     def _require_writer(self) -> _Lock:
