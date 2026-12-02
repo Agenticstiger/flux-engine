@@ -288,4 +288,6 @@ output is checked and written by the engine.
 - An account that states no `event` keeps its form check and its grade, and enters no total: a run that rests on it
   meets no floor of `P3` or `P4`.
 - An account that names the pinned profile's records and does not list the pinned profile's release, or lists a
-  pinned profile whose account is partial, is refused (`FLX-4006`).
+  pinned profile whose account is partial, is refused (`FLX-4006`) when the run must meet a floor of `P3` or `P4`;
+  otherwise `EVIDENCE.md` says the run's ledger could not be composed. An account that names records beside a pinned
+  profile that names none is composed with it.
