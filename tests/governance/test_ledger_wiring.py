@@ -227,7 +227,7 @@ def test_a_1_6_0_profile_enters_the_cover_and_the_records_it_states() -> None:
     assert account is not None
     assert account.records == "allotments/2026"
     assert account.entry.covers == "full" and account.entry.leaves_out == ()
-    assert account.entry.unit == L.Unit("gardener", ("gardener/lease",))
+    assert account.entry.unit == L.Unit("gardener", ("lease",))
 
 
 def test_a_1_6_0_partial_profile_enters_what_it_states_it_leaves_out() -> None:
@@ -513,3 +513,90 @@ def test_the_ledger_section_states_the_total_then_entries_then_partial_then_what
     assert all(position >= 0 for position in positions), dict(zip(order, positions, strict=True))
     assert positions == sorted(positions), dict(zip(order, positions, strict=True))
     assert "training" in text
+
+
+# -- a unit names its relationships by their child tables, in the order it follows them ----------
+
+
+def _chain(*pairs: Tuple[str, str]) -> Any:
+    from types import SimpleNamespace
+
+    follows = tuple(SimpleNamespace(parent_table=p, child_table=c) for p, c in pairs)
+    return SimpleNamespace(unit="person", follows=follows)
+
+
+def test_a_unit_names_the_child_tables_in_the_order_it_follows_them() -> None:
+    from flux_engine.governance.ledger_wiring import _unit_of
+
+    unit = _unit_of(_chain(("person", "account"), ("account", "txn")))
+    assert unit == L.Unit("person", ("account", "txn"))
+    # Never sorted: the chain's order is the unit's meaning.
+    unit = _unit_of(_chain(("person", "zone"), ("zone", "account")))
+    assert unit.relationships == ("zone", "account")
+
+
+def test_the_one_hop_prefix_of_a_two_hop_unit_is_finer_and_converts() -> None:
+    ledger_unit = L.Unit("person", ("account", "txn"))
+    finer = L.Entry(
+        "sha256:" + "a" * 64,
+        L.ZCDpEvent(Decimal("0.01")),
+        "full",
+        L.Unit("person", ("account",)),
+        group_size=3,
+    )
+    total = L.compose([finer], "1e-9", ledger_unit)
+    (applied,) = total.applied
+    assert applied.converted == L.ZCDpEvent(Decimal("0.09"))
+
+
+@pytest.mark.parametrize(
+    "relationships",
+    [("txn",), ("txn", "account"), ("account", "txn", "branch")],
+    ids=["mid-chain", "reordered", "coarser"],
+)
+def test_a_unit_off_the_chain_is_refused(relationships: Tuple[str, ...]) -> None:
+    ledger_unit = L.Unit("person", ("account", "txn"))
+    off = L.Entry(
+        "sha256:" + "b" * 64,
+        L.ZCDpEvent(Decimal("0.01")),
+        "full",
+        L.Unit("person", relationships),
+        group_size=3,
+    )
+    with pytest.raises(FluxError) as caught:
+        L.compose([off], "1e-9", ledger_unit)
+    assert caught.value.code.code == "FLX-4007"
+
+
+def test_a_generator_names_its_unit_by_child_tables_in_follows_order() -> None:
+    from types import SimpleNamespace
+
+    from flux_engine.governance.ledger_wiring import generator_account
+
+    privacy = SimpleNamespace(
+        event={"class_name": "ZCDpEvent", "rho": "0.1"},
+        epsilon=None,
+        delta=None,
+        unit_expose="person",
+        unit_follows=("person/zone", "zone/account"),
+        group_size=None,
+        records=None,
+        ledger=(),
+    )
+    declared = SimpleNamespace(privacy=privacy, model_digest="sha256:" + "c" * 64)
+    account = generator_account(declared)
+    assert account is not None
+    assert account.entry.unit == L.Unit("person", ("zone", "account"))
+
+
+def test_a_profile_ledger_unit_meets_the_statement_rule() -> None:
+    """The privacy statement's check 8: the relationships are the child tables of
+    ``privacyUnit.follows``, in the order ``follows`` lists them."""
+    document = _garden()
+    account = profile_account(document, release=PINNED)
+    assert account is not None
+    stated = document["privacy"]["privacyUnit"]
+    assert account.entry.unit.expose == stated["expose"]
+    assert list(account.entry.unit.relationships) == [
+        item["child"]["table"] for item in stated["follows"]
+    ]

@@ -164,10 +164,18 @@ class RunLedger:
 
 
 def _unit_of(accounting: Any) -> L.Unit:
-    relationships = tuple(
-        sorted(f"{item.parent_table}/{item.child_table}" for item in accounting.follows)
-    )
-    return L.Unit(accounting.unit, relationships)
+    """The profile's unit: its expose, and the child table of each relationship it follows.
+
+    In the order ``follows`` lists them and never sorted, so a finer unit is a prefix of the chain
+    (:meth:`ledger.Unit.finer_than`), as a privacy statement names it (PRIVACY-STATEMENT-SPEC.md
+    section 3.4).
+    """
+    return L.Unit(accounting.unit, tuple(item.child_table for item in accounting.follows))
+
+
+def _child_tables(follows: Sequence[str]) -> Tuple[str, ...]:
+    """The child table of each ``<parent table>/<child table>`` name, in the order given."""
+    return tuple(name.split("/", 1)[1] for name in follows)
 
 
 def profile_account(document: Mapping[str, Any], *, release: str) -> Optional[ProfileAccount]:
@@ -249,7 +257,7 @@ def generator_account(declared: Any) -> Optional[GeneratorAccount]:
         declared.model_digest,
         L.parse_event(privacy.event),
         "full",
-        L.Unit(privacy.unit_expose, tuple(sorted(privacy.unit_follows))),
+        L.Unit(privacy.unit_expose, _child_tables(privacy.unit_follows)),
         group_size=privacy.group_size,
         stated=stated,
     )

@@ -178,6 +178,11 @@ Proposition 1.9) and is printed as converted, with k. Any other entry at another
 property holds only at reduced orders and with a factor that grows as `3^c` (Mironov 2017, Proposition 2), and this
 ledger pins none. An entry whose unit is neither the ledger's nor a finer one of it is refused.
 
+A unit is named by its expose and the child table of each relationship it follows, in the order its `follows` lists
+them, never sorted, as a privacy statement names it (PRIVACY-STATEMENT-SPEC.md section 3.4). A finer unit is one that
+stops earlier on the same chain, so its relationships are a prefix of the ledger's: a unit that skips a step, or lists
+the steps in another order, is not finer.
+
 ### 6. What an entry covers
 
 - `full`: the event bounds everything the release published from the records.
