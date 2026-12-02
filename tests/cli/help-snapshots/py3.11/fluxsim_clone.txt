@@ -18,6 +18,7 @@ options:
 commands:
   start       start a clone of a recorded run
   step        step a clone on
+  resume      resume a clone from its latest checkpoint, or from genesis
   status      show where a clone stands
   replay      recompute a clone's head from the bundle and the run alone
 

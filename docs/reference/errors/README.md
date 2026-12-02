@@ -107,6 +107,7 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 | [FLX-3406](./FLX-3406.md) | a continued history takes more steps in one tick than the cap allows |
 | [FLX-3407](./FLX-3407.md) | a clone's record and its recomputation disagree |
 | [FLX-3408](./FLX-3408.md) | a clone directory cannot be used |
+| [FLX-3409](./FLX-3409.md) | a clone's checkpoint does not hold |
 | [FLX-3410](./FLX-3410.md) | the text is not a FLUID contract fluxsim sample can read |
 | [FLX-3411](./FLX-3411.md) | the contract has no port by that name |
 | [FLX-3412](./FLX-3412.md) | a column's type is one fluxsim sample does not make values for |

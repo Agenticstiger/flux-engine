@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""``fluxsim clone start | step | status | replay`` end to end, through the CLI's own ``main``.
+"""``fluxsim clone start | step | resume | status | replay`` end to end, through the CLI's own ``main``.
 
 Every test starts from a recorded run of the small continuable fleet
 (``tests/clone/_recorded.py``), planned and applied once for the module.
@@ -175,12 +175,45 @@ def test_a_bad_argument_is_a_usage_error_with_exit_code_2(
     assert "--through" in capsys.readouterr().err
 
 
-def test_the_help_lists_the_four_subcommands(capsys: pytest.CaptureFixture[str]) -> None:
+def test_the_help_lists_the_five_subcommands(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exited:
         main(["clone", "--help"])
     assert exited.value.code == 0
     words = capsys.readouterr().out.split()
-    assert all(name in words for name in ("start", "step", "status", "replay"))
+    assert all(name in words for name in ("start", "step", "resume", "status", "replay"))
+
+
+def test_resume_from_a_checkpoint_and_from_genesis_and_status_lists_the_checkpoints(
+    recorded: Recorded, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    begun, clone = _started(recorded, tmp_path / "clone", capsys, 4)
+    state = ["--state-dir", str(recorded.state)]
+    assert main(["clone", "resume", str(clone), *state, "--ticks", "2", "-j"]) == 0
+    resumed = _artifacts(capsys)
+    assert resumed["tick"] == 6 and resumed["resumedFrom"] == 4 and resumed["regenerated"] == 0
+    assert main(["clone", "resume", str(clone), *state, "--from", "genesis", "--ticks", "0"]) == 0
+    text = capsys.readouterr().out
+    assert "resumed from genesis, 6 ticks regenerated" in text
+    assert main(["clone", "status", str(clone)]) == 0
+    assert "checkpoints: 0, 6" in capsys.readouterr().out
+    assert main(["clone", "status", str(clone), "-j"]) == 0
+    assert _artifacts(capsys)["checkpoints"] == [0, 6]
+
+
+def test_a_refused_checkpoint_names_its_code_and_the_way_past_it(
+    recorded: Recorded, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, clone = _started(recorded, tmp_path / "clone", capsys, 3)
+    receipt = json.loads((clone / "checkpoints.json").read_bytes())
+    receipt["checkpoints"][-1]["head"] = "sha256:" + "00" * 32
+    (clone / "checkpoints.json").write_bytes(
+        json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode() + b"\n"
+    )
+    assert main(["clone", "resume", str(clone), "--state-dir", str(recorded.state)]) == 1
+    err = capsys.readouterr().err
+    assert "FLX-3409" in err and "tick 3" in err
+    assert main(["explain", "FLX-3409"]) == 0
+    assert "--from genesis" in capsys.readouterr().out
 
 
 def test_plan_and_the_driver_report_one_reach(

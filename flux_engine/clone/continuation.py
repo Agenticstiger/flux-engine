@@ -517,8 +517,9 @@ def check_step_rate(
 ) -> None:
     """Refuse (``FLX-3406``) a continuation that takes more than :data:`MAX_STEPS_PER_TICK` steps per entity in a window, before any draw.
 
-    *window_units* is the span one call reaches past the tick before it, in the chain's unit: the tick, or the tick
-    widened to whole days because records are dates (see ``lookahead_units``). A step takes a unit
+    *window_units* is the span one call reaches past the tick before it, in the chain's unit: the tick, the tick
+    widened to whole days when a TIMESTAMP chain's records are dates, or one day more on a ``dayBefore`` DATE
+    chain's first call (see ``lookahead_units``). A step takes a unit
     at least, and the expected steps of an entity in a window are ``window_units / mean`` for the
     mean of the dwell (an exponential's ``mean``, a histogram's weighted mean with its ``open``
     weight at the last bin's lower edge) or of the history's own ``length`` that its versions draw
@@ -540,29 +541,42 @@ def check_step_rate(
     for place, mean in _means(continuation):
         mean = max(mean, Fraction(1))
         if window_units > MAX_STEPS_PER_TICK * mean:
-            cap = int(MAX_STEPS_PER_TICK * mean)
-            if widened:
-                held = (
-                    f"a window of {window_units} units (the tick of {tick_units} units widened "
-                    "to whole days, because records are dates)"
-                )
-                tick = cap - widening
-            else:
-                held = f"a tick of {window_units} units"
-                tick = cap
-            if tick >= 1:
-                advice = f"raise the mean or take a tick of at most {tick} units"
-            else:
-                advice = (
-                    f"raise the mean to at least {-(-window_units // MAX_STEPS_PER_TICK)} units: "
-                    "no shorter tick helps, as a window is whole days"
-                )
+            held, advice = _rate_words(
+                continuation,
+                window_units,
+                tick_units if widened else None,
+                int(MAX_STEPS_PER_TICK * mean) - (widening if widened else 0),
+            )
             raise refuse_rate(
                 emit,
                 place,
                 f"a mean of {float(mean):.6g} units gives more than {MAX_STEPS_PER_TICK} expected "
                 f"steps for one entity in {held}; {advice}",
             )
+
+
+def _rate_words(
+    continuation: Continuation, window_units: int, tick_units: Optional[int], tick: int
+) -> Tuple[str, str]:
+    """The window a step-rate refusal names, and its advice: a tick of at most *tick* units, or a longer mean.
+
+    *tick_units* is the tick when the window is wider than it, else ``None``.
+    """
+    if tick_units is not None:
+        if continuation.kind is LogicalKind.DATE:
+            # A DATE chain counts whole days already; only dayBefore's first call widens.
+            why = "and one day more, as a dayBefore chain's first call reaches a day on"
+        else:
+            why = "widened to whole days, because records are dates"
+        held = f"a window of {window_units} units (the tick of {tick_units} units {why})"
+    else:
+        held = f"a tick of {window_units} units"
+    if tick >= 1:
+        return held, f"raise the mean or take a tick of at most {tick} units"
+    return held, (
+        f"raise the mean to at least {-(-window_units // MAX_STEPS_PER_TICK)} units: "
+        "no shorter tick helps, as a window is whole days"
+    )
 
 
 def continuation_for(

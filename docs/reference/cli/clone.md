@@ -1,6 +1,6 @@
 ---
 title: "fluxsim clone"
-description: "run a recorded world forward on a clock: start, step, status, replay"
+description: "run a recorded world forward on a clock: start, step, resume, status, replay"
 editLink: false
 ---
 
@@ -16,6 +16,7 @@ A living clone runs the world of a recorded run on past the end of its history, 
 |---|---|
 | [`fluxsim clone start`](#fluxsim-clone-start) | start a clone of a recorded run |
 | [`fluxsim clone step`](#fluxsim-clone-step) | step a clone on |
+| [`fluxsim clone resume`](#fluxsim-clone-resume) | resume a clone from its latest checkpoint, or from genesis |
 | [`fluxsim clone status`](#fluxsim-clone-status) | show where a clone stands |
 | [`fluxsim clone replay`](#fluxsim-clone-replay) | recompute a clone's head from the bundle and the run alone |
 
@@ -59,7 +60,7 @@ fluxsim clone start ./bundle --run-id de72fa4b22711c52 --clone-dir ./clone --tic
 
 ## `fluxsim clone step`
 
-Step a clone on. Its committed ticks are regenerated from the bundle and the run first, and the first leaf that differs from the recorded one is refused.
+Step a clone on from its latest checkpoint. The committed ticks after the checkpoint are regenerated from the bundle and the run first, and the first leaf that differs from the recorded one is refused.
 
 ### Synopsis
 
@@ -92,9 +93,48 @@ fluxsim clone step ./clone --ticks 7 --pace x3600
 | `--state-dir` | `STATE_DIR` | run-state directory (default: ./.flux) |
 | `-j, --json` |  | emit machine-readable JSON |
 
+## `fluxsim clone resume`
+
+Resume a clone after a stop or a crash. The latest checkpoint the clone keeps is checked against the recorded leaves, the kernel and the clone, the ticks after it are regenerated and checked, and the clone steps on. A checkpoint is a cache, trusted only as far as the clone directory is: with --from genesis no checkpoint is read and every tick is regenerated from the bundle.
+
+### Synopsis
+
+```text
+fluxsim clone resume [options] <clone>
+```
+
+### Examples
+
+```bash
+# resume from the latest checkpoint and step seven more ticks
+fluxsim clone resume ./clone --ticks 7
+
+# read no checkpoint: regenerate every tick from the bundle and check each leaf
+fluxsim clone resume ./clone --from genesis --ticks 0
+```
+
+### Arguments
+
+| Argument | Description |
+|---|---|
+| `clone` | the clone directory |
+
+### Options
+
+| Option | Value | Description |
+|---|---|---|
+| `--from` | `FROM_` | genesis: read no checkpoint, regenerate every committed tick from the bundle |
+| `--bundle` | `BUNDLE` | the bundle (default: the one it started from) |
+| `--pace` | `PACE` | how world time maps to wall time, outside every digest: max (no wait), realtime, xN (N world seconds per wall second) or live (catch up, then follow the wall clock) |
+| `--behind` | `BEHIND` | when a paced run falls a whole tick behind: wait (catch up, the default) or fail (stop with a refusal); a tick is never skipped or reordered |
+| `--ticks` | `N` | stop after N more ticks |
+| `--to` | `T` | stop at the last tick that ends by T, an ISO 8601 date or UTC instant |
+| `--state-dir` | `STATE_DIR` | run-state directory (default: ./.flux) |
+| `-j, --json` |  | emit machine-readable JSON |
+
 ## `fluxsim clone status`
 
-Show a clone's committed tick, head, G, tick, reach and rows per stream.
+Show a clone's committed tick, head, G, tick, reach, rows per stream and the ticks of the checkpoints it keeps.
 
 ### Synopsis
 

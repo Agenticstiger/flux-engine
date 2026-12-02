@@ -292,3 +292,40 @@ its description and is reviewed against this table before it merges.
   the tick comes from `--tick` (it is not read from a clone block), and the `clone` member of the clone id is the
   digest of the continuation block. No row depends on the tick size, the pace or a pause, but the head does depend on
   the tick size, through where the leaves cut, so `replay` is given the tick the clone was made with.
+
+## Amendment of 2026-12-01, later: checkpoints and resume
+
+- **Status.** Checkpoints are built: a genesis checkpoint at `start`, one after a committed tick every 100 ticks or 5
+  wall minutes, one at every stop, genesis and the last three kept, the rest pruned; `fluxsim clone resume [--from
+  genesis]`; and `step` reads them too. `verify` of a clone and the exports come later. This replaces the status line
+  of the amendment above, and the next point replaces section 4's list of what a body holds.
+- **The receipt** is `checkpoints.json` in the clone directory, written after both blobs through a temporary name and
+  `os.replace`: each kept checkpoint's tick, the head at that tick and the header's descriptor. A crash before it is
+  replaced leaves blobs no receipt cites, which the next prune removes.
+- **The body holds no row.** It holds each entity's events cursor, and for an event that waits past the tick on its
+  lag, the cursor it was taken from: a resume takes it again, as section 2's draws read only the entity and the
+  ordinal. The current version's final row, which section 4 lists, is not held: it is the genesis row of the
+  entity's last version, which the bundle gives, so holding it would only widen what a forged body could change.
+- **What binds a checkpoint.** Every cursor of the body names the continuation block's digest and is refused under
+  another; the header names the clone id and the plan digest; its tree edge must give the head the receipt records,
+  which must be the head of the recorded leaves through its tick, leaf 0 the genesis run digest included. A checkpoint
+  copied from another clone of the same world has the same head and is refused by its clone id.
+- **The prune fails closed.** It removes every entry of `blobs/sha256/` the kept checkpoints do not cite, a staged
+  temporary name or a link included, never followed, and never a directory, which refuses the whole prune before
+  anything is removed. It reads back the receipt it has just written and every header that receipt keeps; when one
+  does not read, it deletes nothing and the run and `status` say so. It stays under the store's root.
+- **A refused checkpoint stops the resume.** Only a header of another format is passed over for an older one; any
+  other checkpoint that does not hold is `FLX-3409`, so a damaged or forged checkpoint is said rather than silently
+  skipped, and `resume --from genesis` is the way past it. That resume trusts nothing the directory holds: once every
+  committed tick is regenerated and checked, it removes the receipt, then the store's blobs, and writes a new genesis
+  checkpoint from the bundle, so a regeneration that is cut off or refused leaves the old checkpoints as they were. A
+  clone with no receipt starts its checkpoints again the same way. A store the prune would refuse is refused before
+  either is removed. A link or a pipe under `checkpoints/` is threat row
+  C9's, not a checkpoint's: the clone directory cannot be used (`FLX-3408`) until it is removed.
+- **What a checkpoint does not stop.** A body that would pass the 1 GiB ceiling turns checkpoints off for the run,
+  which says so when it stops, and a store the prune refuses keeps its blobs while the run goes on. A blob or a
+  receipt that cannot be written ends the run, as a tick that cannot be written does; the checkpoint before it stands.
+  A signal while the stop's checkpoint is written asks again to stop and does not cut the write.
+- **The header** is RFC-11's record. Its body's media type is ADR 0040's gzip NDJSON type, not `application/gzip`,
+  since a store holds only the types of its closed table. `arrivalCursor`, `entries` and `outcomes` are 0 until the
+  sinks, the entries log and the outcome store are built, and a header with another value is refused.

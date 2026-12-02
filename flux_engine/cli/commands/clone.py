@@ -41,6 +41,16 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
             "step seven more ticks, one world hour per wall second",
         ),
     ),
+    "clone resume": (
+        Example(
+            "fluxsim clone resume ./clone --ticks 7",
+            "resume from the latest checkpoint and step seven more ticks",
+        ),
+        Example(
+            "fluxsim clone resume ./clone --from genesis --ticks 0",
+            "read no checkpoint: regenerate every tick from the bundle and check each leaf",
+        ),
+    ),
     "clone status": (Example("fluxsim clone status ./clone --json", "the same, as JSON"),),
     "clone replay": (
         Example(
@@ -83,7 +93,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Add ``fluxsim clone`` to *sub*, the commands of the ``fluxsim`` parser."""
     clone_p = sub.add_parser(
         "clone",
-        help="run a recorded world forward on a clock: start, step, status, replay",
+        help="run a recorded world forward on a clock: start, step, resume, status, replay",
         description=(
             "A living clone runs the world of a recorded run on past the end of its history, "
             "one tick at a time, and keeps a record any tool can verify: one leaf per tick and a "
@@ -120,8 +130,9 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         "step",
         help="step a clone on",
         description=(
-            "Step a clone on. Its committed ticks are regenerated from the bundle and the run "
-            "first, and the first leaf that differs from the recorded one is refused."
+            "Step a clone on from its latest checkpoint. The committed ticks after the checkpoint "
+            "are regenerated from the bundle and the run first, and the first leaf that differs "
+            "from the recorded one is refused."
         ),
     )
     step_p.add_argument("clone", help="the clone directory")
@@ -133,10 +144,40 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     _add_state_dir(step_p)
     _add_json_flag(step_p)
 
+    resume_p = clone_sub.add_parser(
+        "resume",
+        help="resume a clone from its latest checkpoint, or from genesis",
+        description=(
+            "Resume a clone after a stop or a crash. The latest checkpoint the clone keeps is "
+            "checked against the recorded leaves, the kernel and the clone, the ticks after it are "
+            "regenerated and checked, and the clone steps on. A checkpoint is a cache, trusted only "
+            "as far as the clone directory is: with --from genesis no checkpoint is read and every "
+            "tick is regenerated from the bundle."
+        ),
+    )
+    resume_p.add_argument("clone", help="the clone directory")
+    resume_p.add_argument(
+        "--from",
+        dest="from_",
+        choices=("genesis",),
+        default=None,
+        help="genesis: read no checkpoint, regenerate every committed tick from the bundle",
+    )
+    resume_p.add_argument(
+        "--bundle", default=None, help="the bundle (default: the one it started from)"
+    )
+    _add_pace(resume_p)
+    _add_stop(resume_p)
+    _add_state_dir(resume_p)
+    _add_json_flag(resume_p)
+
     status_p = clone_sub.add_parser(
         "status",
         help="show where a clone stands",
-        description="Show a clone's committed tick, head, G, tick, reach and rows per stream.",
+        description=(
+            "Show a clone's committed tick, head, G, tick, reach, rows per stream and the ticks of "
+            "the checkpoints it keeps."
+        ),
     )
     status_p.add_argument("clone", help="the clone directory")
     _add_json_flag(status_p)
@@ -168,6 +209,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
 
     start_p.set_defaults(stage_name="clone-start")
     step_p.set_defaults(stage_name="clone-step")
+    resume_p.set_defaults(stage_name="clone-resume")
     status_p.set_defaults(stage_name="clone-status")
     replay_p.set_defaults(stage_name="clone-replay")
 
@@ -191,11 +233,20 @@ def _rows_text(rows: Any) -> str:
 
 def _report_text(report: Any) -> str:
     rows = _rows_text(report.rows)
-    return (
+    text = (
         f"clone {report.clone_id}\n"
         f"tick {report.tick}, head {report.head}\n"
         f"stopped at {report.stopped} after {report.stepped} ticks; rows: {rows}"
     )
+    start = getattr(report, "resumed_from", None)
+    regenerated = getattr(report, "regenerated", 0)
+    if start is not None:
+        text += f"\nresumed from the checkpoint of tick {start}, {regenerated} ticks regenerated"
+    elif regenerated:
+        text += f"\nresumed from genesis, {regenerated} ticks regenerated"
+    for note in getattr(report, "notes", ()):
+        text += f"\n{note}"
+    return text
 
 
 def _in_clone_dir(error: OSError, where: Any) -> bool:
@@ -288,6 +339,33 @@ def _cmd_clone_step(args: argparse.Namespace) -> int:
     return _guarded(args, "clone-step", work, args.clone)
 
 
+def _checkpoints_text(held: Any) -> str:
+    from flux_engine.seam.coverage import printable
+
+    if held.checkpoint_problem is not None:
+        return f"the receipt does not hold ({printable(held.checkpoint_problem)})"
+    return ", ".join(str(tick) for tick in held.checkpoints) or "none"
+
+
+def _cmd_clone_resume(args: argparse.Namespace) -> int:
+    def work() -> Tuple[Dict[str, Any], str]:
+        from flux_engine.clone.run import parse_instant, resume_clone
+
+        report = resume_clone(
+            args.clone,
+            from_genesis=args.from_ == "genesis",
+            ticks=args.ticks,
+            to=None if args.to is None else parse_instant(args.to),
+            pace=args.pace,
+            behind=args.behind,
+            bundle_dir=args.bundle,
+            state_dir=args.state_dir,
+        )
+        return report.as_document(), _report_text(report)
+
+    return _guarded(args, "clone-resume", work, args.clone)
+
+
 def _cmd_clone_status(args: argparse.Namespace) -> int:
     def work() -> Tuple[Dict[str, Any], str]:
         from flux_engine.clone.run import clone_status
@@ -306,7 +384,8 @@ def _cmd_clone_status(args: argparse.Namespace) -> int:
             f"clone {held.clone_id}\n"
             f"tick {held.tick}, head {held.head}\n"
             f"G {held.g_ms} ms, tick {held.tick_ms} ms, reach {reach_text}\n"
-            f"rows: {rows}"
+            f"rows: {rows}\n"
+            f"checkpoints: {_checkpoints_text(held)}"
         )
         return held.as_document(), text
 

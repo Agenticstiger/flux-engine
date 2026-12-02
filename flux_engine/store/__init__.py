@@ -19,6 +19,7 @@ from typing import Any
 # use of ``store.descriptor``, does not load the reader and writer, which open files and name
 # temporary files.
 _HOMES = {
+    "prune_blobs": "blobs",
     "read_blob": "blobs",
     "read_document": "blobs",
     "store_files": "blobs",
@@ -57,6 +58,7 @@ __all__ = [
     "encode_clique_table",
     "inflate_ndjson",
     "parse_descriptor",
+    "prune_blobs",
     "read_blob",
     "read_document",
     "read_markdown",
