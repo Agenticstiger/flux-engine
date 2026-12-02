@@ -375,6 +375,36 @@ def _unit_reach(
     return follows, reach, fixed
 
 
+def _relationship_edges(profile: Mapping[str, Any]) -> List[Tuple[str, str]]:
+    """Each ``relationships`` entry of *profile* as ``(parent table, child table)``."""
+    edges: List[Tuple[str, str]] = []
+    relationships = profile.get("relationships")
+    for relationship in relationships if isinstance(relationships, list) else ():
+        ends = [
+            relationship.get(end) if isinstance(relationship, Mapping) else None
+            for end in ("parent", "child")
+        ]
+        tables = [end.get("table") if isinstance(end, Mapping) else None for end in ends]
+        parent_table, child_table = tables
+        if isinstance(parent_table, str) and isinstance(child_table, str):
+            edges.append((parent_table, child_table))
+    return edges
+
+
+def _relating_into(reached: Set[str], edges: List[Tuple[str, str]]) -> Set[str]:
+    """*reached* with every table that relates into it: a child of one of its tables, transitively
+    (PrivateSQL's secondary private relations, Kotsogiannis et al. 2019)."""
+    tainted = set(reached)
+    grew = True
+    while grew:
+        grew = False
+        for parent, child in edges:
+            if parent in tainted and child not in tainted:
+                tainted.add(child)
+                grew = True
+    return tainted
+
+
 def _fixed_references(
     profile: Mapping[str, Any], reach: Tuple[Tuple[str, int], ...]
 ) -> Tuple[str, ...]:
@@ -390,24 +420,7 @@ def _fixed_references(
         return ()
     if not isinstance(references, Mapping):
         return ()
-    edges: List[Tuple[str, str]] = []
-    relationships = profile.get("relationships")
-    for relationship in relationships if isinstance(relationships, list) else ():
-        if not isinstance(relationship, Mapping):
-            continue
-        parent, child = (relationship.get(end) for end in ("parent", "child"))
-        if isinstance(parent, Mapping) and isinstance(child, Mapping):
-            parent_table, child_table = parent.get("table"), child.get("table")
-            if isinstance(parent_table, str) and isinstance(child_table, str):
-                edges.append((parent_table, child_table))
-    tainted = {table for table, _ in reach}
-    grew = True
-    while grew:
-        grew = False
-        for parent, child in edges:
-            if parent in tainted and child not in tainted:
-                tainted.add(child)
-                grew = True
+    tainted = _relating_into({table for table, _ in reach}, _relationship_edges(profile))
     return tuple(sorted(name for name in references if name not in tainted))
 
 
@@ -657,6 +670,35 @@ _EXACT_OTHER_1_5 = (
 )
 
 
+def _released_whole(profile: Mapping[str, Any], accounting: Optional[Accounting]) -> bool:
+    """Whether *profile* holds ``invariants``, or a ``references`` entry the grade does not treat
+    as fixed public data (PROFILE-SPEC.md 3a): sections no format releases with noise."""
+    fixed = accounting.fixed_references if accounting is not None else ()
+    references = profile.get("references")
+    if isinstance(references, Mapping):
+        whole = any(name not in fixed for name in references)
+    else:
+        whole = bool(references)
+    return bool(profile.get("invariants")) or whole
+
+
+def _cover_reasons(privacy: Any, reasons: List[str]) -> None:
+    """Add to *reasons* what a 1-6-0 ``privacy`` block's ``covers`` says (ADR 0041 section 6).
+
+    ``partial`` comes first, in the words the evidence states beside the grade; ``full`` beside
+    anything the grade counts as exact states the contradiction.
+    """
+    if not isinstance(privacy, Mapping):
+        return
+    if privacy.get("covers") == "partial":
+        reasons.insert(0, "the account covers the noisy parts only")
+    elif privacy.get("covers") == "full" and reasons:
+        reasons.append(
+            "the profile states that its account covers everything it published, and it "
+            "holds what the grade counts as released without noise: the two contradict"
+        )
+
+
 def grade_profile(profile: Optional[Mapping[str, Any]], *, pinned: bool) -> ProfileGrade:
     """Grade a run from the document of the profile it pins (``None`` when it pins none).
 
@@ -760,15 +802,7 @@ def grade_profile(profile: Optional[Mapping[str, Any]], *, pinned: bool) -> Prof
             exact["statistic"] |= any(
                 isinstance(s, Mapping) and "noise" not in s for s in column.get("statistics") or ()
             )
-    exact["other"] |= bool(profile.get("invariants"))
-    # A 1-6-0 reference table the unit does not reach is fixed public data (PROFILE-SPEC.md 3a).
-    fixed_references = accounting.fixed_references if accounting is not None else ()
-    references = profile.get("references")
-    exact["other"] |= (
-        any(name not in fixed_references for name in references)
-        if isinstance(references, Mapping)
-        else bool(references)
-    )
+    exact["other"] |= _released_whole(profile, accounting)
     exact["other"] |= _queries_released_exact(profile.get("queries"))
     _query_structure_reasons(
         profile.get("queries"),
@@ -837,13 +871,6 @@ def grade_profile(profile: Optional[Mapping[str, Any]], *, pinned: bool) -> Prof
         )
     elif accounting is not None and accounting.parts == 0:
         reasons.append("the profile's account is spent by no noisy statistic or clique")
-    if from_1_6 and isinstance(privacy, Mapping):
-        if privacy.get("covers") == "partial":
-            # ADR 0041 section 6: graded P1, with the account stated beside the grade in these words.
-            reasons.insert(0, "the account covers the noisy parts only")
-        elif privacy.get("covers") == "full" and reasons:
-            reasons.append(
-                "the profile states that its account covers everything it published, and it "
-                "holds what the grade counts as released without noise: the two contradict"
-            )
+    if from_1_6:
+        _cover_reasons(privacy, reasons)
     return ProfileGrade(Pattern.P3 if not reasons else Pattern.P1, tuple(reasons), accounting, True)

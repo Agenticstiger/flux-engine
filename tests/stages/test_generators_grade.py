@@ -100,11 +100,12 @@ def _plugin(grade: str, **extra: Any) -> Dict[str, Any]:
     return entry
 
 
-def _declare(bundle: Path, expose_id: str, grade: str, *, event: bool = True, **extra: Any) -> None:
+def _declare(bundle: Path, expose_id: str, grade: str, **extra: Any) -> None:
     """Declare a plugin on *expose_id*. A ``P4`` account states its loss as an event the engine
-    recomputes, stated at the expose, unless *event* is false (ADR 0041 section 9)."""
+    recomputes, stated at the expose, unless *extra* gives its own ``privacy`` (ADR 0041 section 9).
+    """
     entry = _plugin(grade, **extra)
-    if grade == "P4" and event and "privacy" not in extra:
+    if grade == "P4" and "privacy" not in extra:
         entry["privacy"].update(
             event={"class_name": "ZCDpEvent", "rho": "0.1"}, privacyUnit={"expose": expose_id}
         )
@@ -214,7 +215,8 @@ def test_a_p4_plugin_meets_the_floor_of_pii_and_the_profiles_grade_still_counts(
 
 def test_a_p4_plugin_whose_account_states_no_event_meets_no_pii_floor(tmp_path: Path) -> None:
     bundle = _starter(tmp_path)
-    _declare(bundle, "payment_recovery_moment", "P4", event=False)
+    without_event = _plugin("P4")["privacy"]
+    _declare(bundle, "payment_recovery_moment", "P4", privacy=without_event)
     outcome = plan(bundle, state_dir=tmp_path / "state")
     assert outcome.error_code == "FLX-4005", outcome.stderr
     assert "no event the engine can recompute" in outcome.stderr

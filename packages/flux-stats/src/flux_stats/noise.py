@@ -411,27 +411,32 @@ def _read_cover(value: Mapping[str, Any], where: str) -> Tuple[Optional[str], st
     return (records if isinstance(records, str) else None), covers, leaves
 
 
+def _split_cover(
+    value: Any, where: str, *, from_1_6: bool
+) -> Tuple[Any, Tuple[Optional[str], Optional[str], Tuple[str, ...]]]:
+    """The ``privacy`` block without its 1-6-0 cover members, and the cover read from them.
+
+    An earlier format that holds a cover member is refused by its name.
+    """
+    if not isinstance(value, Mapping):
+        return value, (None, None, ())
+    cover = {key: value[key] for key in COVER_KEYS if key in value}
+    if cover and not from_1_6:
+        raise refuse(
+            f"{where}.{sorted(cover)[0]}",
+            "is a member of format 1-6-0, and the document names an earlier format",
+        )
+    rest = {key: item for key, item in value.items() if key not in COVER_KEYS}
+    return rest, (_read_cover(cover, where) if from_1_6 else (None, None, ()))
+
+
 def read_accounting(value: Any, where: str, *, from_1_6: bool = False) -> Accounting:
     """Read the ``privacy`` block: ``measure``, ``privacyLoss`` and ``privacyUnit``.
 
     In a document of format 1-6-0 (*from_1_6*) also ``records``, ``covers`` and ``leavesOut``;
     ``covers`` is then required. An earlier format that holds any of the three is refused.
     """
-    cover = (
-        {key: value[key] for key in COVER_KEYS if key in value}
-        if isinstance(value, Mapping)
-        else {}
-    )
-    if cover and not from_1_6:
-        raise refuse(
-            f"{where}.{sorted(cover)[0]}",
-            "is a member of format 1-6-0, and the document names an earlier format",
-        )
-    if isinstance(value, Mapping):
-        value = {key: item for key, item in value.items() if key not in COVER_KEYS}
-    records, covers, leaves = (
-        _read_cover(cover, where) if from_1_6 and isinstance(value, Mapping) else (None, None, ())
-    )
+    value, (records, covers, leaves) = _split_cover(value, where, from_1_6=from_1_6)
     allowed = {"measure", "privacyLoss", "privacyUnit", "publicStructure"}
     unknown = (
         sorted(str(key) for key in value if key not in allowed)
