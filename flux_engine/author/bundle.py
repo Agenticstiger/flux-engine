@@ -4167,11 +4167,13 @@ class _Reading:
         return self.scoped.profile
 
     @classmethod
-    def of(cls, pinned: Any, scoped: _Scoped) -> "_Reading":
+    def of(
+        cls, pinned: Any, scoped: _Scoped, whole: FrozenSet[Tuple[str, str]] = frozenset()
+    ) -> "_Reading":
         # A noisy statistic is read as its point estimate, at its own place in the scored
         # document, so the rules below read it as they read an exact one
         # (docs/spec/PROFILE-SPEC.md section 3a).
-        profile, noisy = point_estimates(scoped.document)
+        profile, noisy = point_estimates(scoped.document, whole)
         found = profile.get("tables")
         published_rows = profile.get("references")
         encoding = profile.get("encoding")
@@ -5055,6 +5057,26 @@ def _laid_out(
         unwritten = unwritten | gone
 
 
+def _whole_number_columns(contract: Mapping[str, Any]) -> FrozenSet[Tuple[str, str]]:
+    """The (expose, column) pairs the contract types as integers; an expose that does not compile
+    names none, and is refused where the plan reads it."""
+    found: Set[Tuple[str, str]] = set()
+    exposes = contract.get("exposes")
+    for expose in exposes if isinstance(exposes, list) else ():
+        if not isinstance(expose, Mapping):
+            continue
+        try:
+            columns = compile_expose(expose).columns
+        except FluxError:
+            continue
+        found.update(
+            (str(expose.get("exposeId")), column.name)
+            for column in columns
+            if column.logical_type.kind is LogicalKind.INT
+        )
+    return frozenset(found)
+
+
 def _plan_bundle(inputs: AuthorInputs, unwritten: FrozenSet[str] = frozenset()) -> _Planned:
     """Read the contract and the profile of *inputs*, plan each expose and draw what links them.
 
@@ -5066,7 +5088,7 @@ def _plan_bundle(inputs: AuthorInputs, unwritten: FrozenSet[str] = frozenset()) 
     contract, contract_bytes = _read_contract(contract_path)
     pinned = load_profile(Path(inputs.profile_path))
     scoped = _scoped(pinned, inputs.overlay)
-    reading = _Reading.of(pinned, scoped)
+    reading = _Reading.of(pinned, scoped, _whole_number_columns(contract))
     try:
         keys = compile_keys(contract)
     except FluxError as error:
