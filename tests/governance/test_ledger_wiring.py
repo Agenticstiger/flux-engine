@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -242,6 +243,14 @@ def test_a_1_6_0_full_cover_the_grade_contradicts_is_entered_as_partial() -> Non
     assert account.entry.leaves_out == tuple(sorted(set(reasons)))
 
 
+def test_a_total_converted_at_a_delta_above_the_ceilings_is_refused() -> None:
+    total = L.compose([entry(zc("0.01"), unit=UNIT)], "1e-6", UNIT)
+    with pytest.raises(FluxError) as caught:
+        check_ceiling(total, built_in_ceiling(None), column="members.email", floor="P3")
+    assert code_of(caught.value) == "FLX-4005"
+    assert "above the ceiling's" in str(caught.value)
+
+
 # ------------------------------------------------------------------------------------------------
 # One ledger per set of records (section 9)
 # ------------------------------------------------------------------------------------------------
@@ -306,6 +315,27 @@ def test_a_partial_profile_cannot_seed_a_generator_ledger() -> None:
         run_ledgers(profile, [model], delta="1e-9")
     assert code_of(caught.value) == "FLX-4006"
     assert "partial" in str(caught.value)
+
+
+def test_a_generator_that_claims_the_pinned_release_with_another_account_is_refused() -> None:
+    model = GeneratorAccount(
+        L.Entry(PINNED, L.ZCDpEvent(Decimal("0.0001")), "full", UNIT),
+        records=None,
+        charged=(),
+    )
+    with pytest.raises(FluxError) as caught:
+        run_ledgers(_profile(), [model], delta="1e-9")
+    assert code_of(caught.value) == "FLX-4006"
+
+
+def test_the_ledger_names_the_records_as_stated_and_holds_no_digest_of_their_content() -> None:
+    from flux_engine.evidence.report import render_ledger_section
+
+    (ledger,) = run_ledgers(profile_account(_garden(), release=PINNED), [], delta="1e-9")
+    assert ledger.records == "allotments/2026"
+    text = render_ledger_section((ledger,))
+    shown = re.findall(r"sha256:[0-9a-f]*", text)
+    assert shown and all(PINNED.startswith(digest) for digest in shown)
 
 
 # ------------------------------------------------------------------------------------------------
