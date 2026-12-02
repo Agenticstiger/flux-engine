@@ -328,6 +328,27 @@ def test_a_generator_that_claims_the_pinned_release_with_another_account_is_refu
     assert code_of(caught.value) == "FLX-4006"
 
 
+def test_a_share_with_no_mechanism_is_stated_as_checked_and_not_recomputed() -> None:
+    from flux_engine.evidence.report import render_ledger_section
+
+    spec = FIXTURE.parents[2].parent / "docs" / "spec" / "profile-1-4-cliques-example.json"
+    document = json.loads(spec.read_text(encoding="utf-8"))
+    account = profile_account(document, release=PINNED)
+    assert account is not None
+    assert account.shares == (
+        "profile.tables.subscriber.cliqueSelection.selection",
+        "profile.tables.subscriber.cliqueSelection.domain",
+    )
+    (ledger,) = run_ledgers(account, [], delta="1e-9")
+    assert ledger.checked == account.shares
+    text = render_ledger_section((ledger,))
+    assert "checked, not recomputed" in text
+    assert "profile.tables.subscriber.cliqueSelection.selection" in text
+    assert "checked, not recomputed" not in render_ledger_section(
+        run_ledgers(_profile(), [], delta="1e-9")
+    )
+
+
 def test_the_ledger_names_the_records_as_stated_and_holds_no_digest_of_their_content() -> None:
     from flux_engine.evidence.report import render_ledger_section
 
