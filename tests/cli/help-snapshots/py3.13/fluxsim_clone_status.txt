@@ -1,6 +1,7 @@
 usage: fluxsim clone status [-h] [-j] clone
 
-Show a clone's committed tick, head, G, tick, reach and rows per stream.
+Show a clone's committed tick, head, G, tick, reach, rows per stream and the
+ticks of the checkpoints it keeps.
 
 examples:
   # the same, as JSON

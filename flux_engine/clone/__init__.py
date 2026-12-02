@@ -94,6 +94,7 @@ from flux_engine.clone.run import (
     parse_instant,
     parse_pace,
     replay_clone,
+    resume_clone,
     start_clone,
     step_clone,
 )
@@ -169,6 +170,7 @@ __all__ = [
     "parse_instant",
     "parse_pace",
     "replay_clone",
+    "resume_clone",
     "start_clone",
     "clone_status",
     "step_clone",

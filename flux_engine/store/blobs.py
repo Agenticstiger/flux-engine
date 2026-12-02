@@ -39,7 +39,7 @@ from flux_engine.store.descriptor import Descriptor, parse_descriptor
 from flux_engine.store.errors import FLX_3801, FLX_3802, FLX_3803
 from flux_engine.store.media import MEDIA_TYPES
 
-__all__ = ["CHUNK_BYTES", "read_blob", "read_document", "write_blob"]
+__all__ = ["CHUNK_BYTES", "prune_blobs", "read_blob", "read_document", "write_blob"]
 
 #: Bytes read or hashed at a time.
 CHUNK_BYTES = 1024 * 1024
@@ -165,6 +165,31 @@ class _Directory:
             else:
                 os.unlink(self.path / name)
         except OSError:
+            pass
+
+    def listing(self) -> List[str]:
+        if self.descriptor is not None:
+            return os.listdir(self.descriptor)
+        return os.listdir(self.path)
+
+    def is_directory(self, name: str) -> bool:
+        try:
+            if self.descriptor is not None:
+                mode = os.stat(name, dir_fd=self.descriptor, follow_symlinks=False).st_mode
+            else:
+                mode = os.lstat(self.path / name).st_mode
+        except FileNotFoundError:
+            return False
+        return stat.S_ISDIR(mode)
+
+    def remove(self, name: str) -> None:
+        """Unlink *name*; one already gone is not an error, any other failure is."""
+        try:
+            if self.descriptor is not None:
+                os.unlink(name, dir_fd=self.descriptor)
+            else:
+                os.unlink(self.path / name)
+        except FileNotFoundError:
             pass
 
     def sync(self) -> None:
@@ -345,15 +370,20 @@ def _known_manifests(top: _Directory) -> Dict[str, Descriptor]:
     return known
 
 
-def _write_index(top: _Directory, added: Descriptor) -> None:
-    known = _known_manifests(top)
-    known[added.digest] = added
+def _index_bytes(descriptors: Iterable[Descriptor]) -> bytes:
+    listed = {item.digest: item for item in descriptors}
     document = {
         "schemaVersion": 2,
         "mediaType": _INDEX_MEDIA_TYPE,
-        "manifests": [known[digest].as_document() for digest in sorted(known)],
+        "manifests": [listed[digest].as_document() for digest in sorted(listed)],
     }
-    _stage(top, "index.json", _canonical(document))
+    return _canonical(document)
+
+
+def _write_index(top: _Directory, added: Descriptor) -> None:
+    known = _known_manifests(top)
+    known[added.digest] = added
+    _stage(top, "index.json", _index_bytes(known.values()))
 
 
 def _write_layout_marker(top: _Directory) -> None:
@@ -471,3 +501,67 @@ def store_files(
                 path = Path(here) / name
                 files[path.relative_to(target).as_posix()] = path.read_bytes()
     return dict(sorted(files.items()))
+
+
+def prune_blobs(
+    root: PathLike, keep: Iterable[Union[Descriptor, Mapping[str, Any]]], *, dry_run: bool = False
+) -> List[str]:
+    """Delete every entry of the store at *root*'s ``blobs/sha256/`` that no descriptor in *keep* cites.
+
+    The one deletion the engine makes in a store (ADR 0040's amendment of 2026-11-29): a living
+    clone prunes its checkpoints, and *keep* is the root set its receipt still cites, as a mark and
+    sweep from a set of references does (umoci's ``gc``). The layout is opened as :func:`read_blob`
+    opens it, so a link at the root, ``blobs`` or ``sha256`` is refused and nothing outside the
+    store is reached. A blob's name is unlinked without following it: a staged temporary name a
+    crash left, a link, a pipe or a file whose name is not a digest are all removed with the blobs
+    nobody cites. A directory in ``sha256/`` is refused as a damaged store (``FLX-3802``), and so is
+    a failure to remove an entry. ``index.json`` is then rewritten to list the kept blobs alone.
+    Returns the removed names, sorted. The kept blobs are not read here: their reader checks them.
+    With *dry_run*, every check runs and nothing is removed or rewritten: the names come back as
+    the ones a prune would remove, so a caller learns that a store would be refused before it
+    changes anything else.
+    """
+    parsed = {item if isinstance(item, Descriptor) else parse_descriptor(item) for item in keep}
+    kept = sorted(parsed, key=lambda item: item.digest)
+    names = {item.hex for item in kept}
+    store = Path(root)
+    opened: List[_Directory] = []
+    removed: List[str] = []
+    try:
+        try:
+            top = _Directory.root(store)
+            opened.append(top)
+            # A layout a writer had not finished (a crash between its directories) holds no blob:
+            # there is nothing to prune. A link in its place is refused by the open below.
+            if not top.exists("blobs"):
+                return removed
+            blobs = top.child("blobs")
+            opened.append(blobs)
+            if not blobs.exists("sha256"):
+                return removed
+            algorithm = blobs.child("sha256")
+            opened.append(algorithm)
+        except _Refusal as refusal:
+            raise FluxError(FLX_3802, f"store {store}: {refusal}") from None
+        try:
+            doomed = [name for name in sorted(algorithm.listing()) if name not in names]
+            # Every entry is looked at before one is removed: a store the prune refuses keeps
+            # all it holds.
+            for name in doomed:
+                if algorithm.is_directory(name):
+                    raise FluxError(FLX_3802, f"store {store}: a directory stands in blobs/sha256")
+            if dry_run:
+                return doomed
+            for name in doomed:
+                algorithm.remove(name)
+                removed.append(name)
+            algorithm.sync()
+            _stage(top, "index.json", _index_bytes(kept))
+        except OSError as error:
+            raise FluxError(
+                FLX_3802, f"store {store}: the store cannot be pruned ({_describe(error)})"
+            ) from None
+        return removed
+    finally:
+        for directory in reversed(opened):
+            directory.close()

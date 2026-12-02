@@ -18,7 +18,7 @@ import pytest
 from flux_engine import safeio
 from flux_engine.clone import leaf, tree
 from flux_engine.clone.directory import CloneDirectory, CloneDirectoryError, new_manifest
-from flux_engine.core.errors import FluxError
+from flux_engine.core.errors import FluxError, get
 
 DIGEST = "sha256:" + "cd" * 32
 
@@ -709,3 +709,72 @@ def test_a_reader_check_tolerates_the_next_ticks_stream_files_a_writer_check_doe
         (root / "segments" / "streams" / "events" / f"{3:012d}.ndjson").write_bytes(b"")
         with pytest.raises(CloneDirectoryError, match="not part of the committed record"):
             reader.check()
+
+
+def test_a_reader_check_tolerates_a_tick_a_writer_committed_after_the_reader_loaded(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "c"
+    with make(root) as writer:
+        commit(writer, 1)
+        reader = CloneDirectory.open(root)
+        commit(writer, 2)
+        for name in ("events", "members"):
+            (root / "segments" / "streams" / name / f"{3:012d}.ndjson").write_bytes(b"")
+        assert reader.committed_tick() == 1
+        assert reader.check() == reader.head()
+        (root / "segments" / "streams" / "events" / f"{4:012d}.ndjson").write_bytes(b"")
+        with pytest.raises(CloneDirectoryError, match="not part of the committed record"):
+            reader.check()
+
+
+def test_a_stream_file_that_does_not_end_in_a_line_feed_is_named_as_such(tmp_path: Path) -> None:
+    root = tmp_path / "c"
+    with make(root) as directory:
+        commit(directory, 1)
+    path = root / "segments" / "streams" / "events" / f"{1:012d}.ndjson"
+    os.chmod(path, 0o600)
+    path.write_bytes(path.read_bytes() + b"x")
+    with pytest.raises(CloneDirectoryError) as refused:
+        CloneDirectory.open(root).check()
+    assert "do not end in a line feed" in refused.value.detail
+
+
+def test_a_handle_whose_write_failed_takes_no_further_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "c"
+    with make(root) as directory:
+        real = safeio.write_bytes_atomic
+
+        def fail_on_manifest(path: object, data: bytes) -> Path:
+            if str(path).endswith(".manifest.json"):
+                raise OSError(errno.EIO, "boom")
+            return real(path, data)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(safeio, "write_bytes_atomic", fail_on_manifest)
+        with pytest.raises(CloneDirectoryError, match="EIO"):
+            commit(directory, 1)
+        monkeypatch.undo()
+        with pytest.raises(CloneDirectoryError, match="open the clone again"):
+            commit(directory, 1)
+    with CloneDirectory.open(root, writer=True) as again:
+        commit(again, 1)
+        assert again.check() == again.head()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="links are checked on POSIX")
+def test_a_create_refused_after_making_its_directories_leaves_none_of_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "a" / "b" / "c"
+    real = safeio.require_real_directory
+
+    def made_then_refused(path: object, *, create: bool = False) -> Path:
+        real(path, create=create)  # type: ignore[arg-type]
+        raise FluxError(get("FLX-2118"), "a link was planted at the path")
+
+    monkeypatch.setattr(safeio, "require_real_directory", made_then_refused)
+    with pytest.raises(CloneDirectoryError):
+        make(root)
+    assert _listing(tmp_path) == []

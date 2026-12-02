@@ -31,6 +31,7 @@ from flux_engine.clone import (
     WallClock,
     clone_status,
     replay_clone,
+    resume_clone,
     start_clone,
     step_clone,
 )
@@ -276,8 +277,9 @@ def test_regeneration_names_the_first_tick_that_differs(
         return made + b"[0]\n" if end_ms == self.cont.horizon * DAY_MS + 3 * DAY_MS else made
 
     monkeypatch.setattr(run_module._Stream, "tick_bytes", changed)
+    # From genesis every tick is regenerated; a step from the tick-3 checkpoint regenerates none.
     with pytest.raises(FluxError, match="tick 3") as moved:
-        step_clone(tmp_path / "regen", ticks=1)
+        resume_clone(tmp_path / "regen", ticks=1, from_genesis=True)
     assert moved.value.code.code == "FLX-3407"
     assert str(moved.value).count("sha256:") == 2  # the regenerated leaf and the recorded one
 
