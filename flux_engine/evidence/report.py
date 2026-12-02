@@ -716,9 +716,11 @@ def _unit_text(unit: Any) -> str:
 
 def _rounded(value: Any, places: int = 6) -> str:
     """A loss rounded up for the reader, so the printed figure is never below the bound."""
-    from decimal import ROUND_CEILING, Decimal
+    from decimal import ROUND_CEILING, Context, Decimal
 
-    text = format(value.quantize(Decimal(1).scaleb(-places), rounding=ROUND_CEILING), "f")
+    wide = Context(prec=max(28, value.adjusted() + places + 4))
+    step = Decimal(1).scaleb(-places)
+    text = format(value.quantize(step, rounding=ROUND_CEILING, context=wide), "f")
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 

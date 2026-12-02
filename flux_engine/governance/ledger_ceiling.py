@@ -96,7 +96,9 @@ def read_maximum_loss(block: Any, *, units: Optional[int], where: str) -> Ceilin
 
 
 def shown(value: Decimal) -> str:
-    text = format(value.quantize(_SHOWN, rounding=ROUND_CEILING), "f")
+    # Wide enough for any total the ledger returns: a quantize past the context's digits fails.
+    wide = Context(prec=max(28, value.adjusted() + 10))
+    text = format(value.quantize(_SHOWN, rounding=ROUND_CEILING, context=wide), "f")
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
