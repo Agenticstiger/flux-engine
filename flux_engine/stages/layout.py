@@ -220,6 +220,11 @@ class RunLayout:
         return self.run_dir / "plan.json"
 
     @property
+    def privacy_receipt_path(self) -> Path:
+        """``privacy-receipt.json``: the run's privacy ledgers, whose digest ``plan.json`` names."""
+        return self.run_dir / "privacy-receipt.json"
+
+    @property
     def seed_paths_path(self) -> Path:
         """``seed-paths.ndjson`` -- every seed-tree path the plan anticipated.
 

@@ -18,7 +18,7 @@ stage reads the plugins' grades from the bundle and never from a plan.
 
 from __future__ import annotations
 
-from typing import Any, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.core.errors import FluxError
 from flux_engine.core.grades import Pattern, weakest
@@ -49,6 +49,7 @@ __all__ = [
     "GRADE_KEY",
     "column_floors",
     "generator_grades",
+    "privacy_receipt",
     "recorded_grade",
     "require_declared_grade",
     "require_minimum_grade",
@@ -278,6 +279,27 @@ def _evidence_ledgers(
         return run_ledgers(pinned, generators, delta=ceiling.delta), None
     except FluxError as error:
         return (), f"the engine refused it ({error.code.code})"
+
+
+def privacy_receipt(
+    simulation: Mapping[str, Any],
+    profile: Optional[Mapping[str, Any]],
+    release: Optional[str],
+    accounting: Optional[Accounting],
+    *,
+    where: str,
+) -> Optional[Dict[str, Any]]:
+    """The run's privacy receipt (:mod:`flux_engine.governance.ledger_receipt`), or ``None``.
+
+    ``None`` when the run rests on no release with an account, or its ledger cannot be composed (the
+    evidence says why). Read after :func:`require_within_ceiling`, so a ceiling it names is valid.
+    """
+    ledgers, _ = _evidence_ledgers(simulation, profile, release, accounting, where=where)
+    if not ledgers:
+        return None
+    from flux_engine.governance.ledger_receipt import receipt_document
+
+    return receipt_document(ledgers, _ceiling(simulation, profile, accounting, where=where))
 
 
 def require_within_ceiling(

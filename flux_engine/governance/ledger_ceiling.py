@@ -133,16 +133,24 @@ def _zcdp_rho(event: L.Event) -> Optional[Decimal]:
         inner = _zcdp_rho(event.event)
         return None if inner is None else inner * event.count
     if isinstance(event, L.ComposedDpEvent):
-        parts = [_zcdp_rho(member) for member in event.events]
-        return None if any(part is None for part in parts) else sum(parts, Decimal(0))
+        return _sum_rho(event.events)
     return None
 
 
+def _sum_rho(events: Any) -> Optional[Decimal]:
+    total = Decimal(0)
+    for member in events:
+        part = _zcdp_rho(member)
+        if part is None:
+            return None
+        total += part
+    return total
+
+
 def _total_rho(total: L.Total) -> Optional[Decimal]:
-    rhos = [_zcdp_rho(item.converted or item.event) for item in total.applied]
-    if not rhos or any(rho is None for rho in rhos):
+    if not total.applied:
         return None
-    return sum(rhos, Decimal(0))
+    return _sum_rho([item.converted or item.event for item in total.applied])
 
 
 def check_budget(total: L.Total, ceiling: Ceiling) -> None:

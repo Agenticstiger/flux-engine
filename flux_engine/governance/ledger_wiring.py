@@ -161,6 +161,10 @@ class RunLedger:
     listed: Tuple[str, ...] = ()
     #: Parts of the pinned profile entered as stated, checked and not recomputed (no mechanism).
     checked: Tuple[str, ...] = ()
+    #: The entries the total was composed from, in the order they were entered, for the receipt.
+    entries: Tuple[L.Entry, ...] = ()
+    #: The ledger's unit of privacy, the one the total was composed at.
+    unit: Optional[L.Unit] = None
 
 
 def _unit_of(accounting: Any) -> L.Unit:
@@ -327,7 +331,8 @@ def run_ledgers(
         held = {item.release for item in entries}
         listed = tuple(sorted(charged.get(key, set()) - held))
         checked = profile.shares if profile is not None and key == pinned_key else ()
-        ledgers.append(RunLedger(key, L.compose(entries, delta, units[key]), listed, checked))
+        total = L.compose(entries, delta, units[key])
+        ledgers.append(RunLedger(key, total, listed, checked, tuple(entries), units[key]))
     return tuple(ledgers)
 
 

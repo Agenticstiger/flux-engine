@@ -78,6 +78,7 @@ from flux_engine.generator.periods import DEFAULT_PERIODIC_ROWS
 from flux_engine.generator.relations import ForeignKey, history_pick_of
 from flux_engine.generator.statistics import FLX_3402
 from flux_engine.generators import environment as _environment
+from flux_engine.governance.ledger_receipt import RECEIPT_KEY, receipt_digest
 from flux_engine.lineage.emitter import dataset_for_expose
 from flux_engine.outcomes.responses import REPLICATE_PLAN_KEY, RESPONSES_PLAN_KEY, Replicate
 from flux_engine.safeio import (
@@ -843,6 +844,23 @@ def check_simulation_against_profile(
         )
 
 
+def _privacy_receipt(
+    result: "_pipeline.PipelineResult", pinned: Optional[Any]
+) -> Optional[Dict[str, Any]]:
+    """The run's privacy receipt, or ``None`` when it rests on no release with an account."""
+    from flux_engine.evidence.grades import grade_profile
+    from flux_engine.stages._grades import privacy_receipt
+
+    document = pinned.document if pinned is not None else None
+    return privacy_receipt(
+        result.cast.simulation,
+        document,
+        pinned.digest.value if pinned is not None else None,
+        grade_profile(document, pinned=pinned is not None).accounting,
+        where=result.cast.simulation_id,
+    )
+
+
 def _profile_grade(result: "_pipeline.PipelineResult", pinned: Optional[Any]) -> Pattern:
     """The grade of the run (ADR 0020): the weakest of the pinned profile's and every declared
     generator plugin's (ADR 0032).
@@ -946,6 +964,7 @@ def plan_with_result(
     """
     directory = Path(bundle_directory)
     state = Path(state_dir) if state_dir is not None else Path(".flux")
+    receipts: Dict[str, Dict[str, Any]] = {}
 
     def planned_record(
         result: "_pipeline.PipelineResult",
@@ -968,6 +987,12 @@ def plan_with_result(
             result.cast.simulation, where=result.cast.simulation_id
         ):
             document[GRADE_KEY] = grade.value
+        # The receipt's digest is a key only of a plan whose run has a ledger, so every other plan,
+        # and every recorded one, keeps its bytes.
+        receipt = _privacy_receipt(result, pinned)
+        if receipt is not None:
+            document[RECEIPT_KEY] = receipt_digest(receipt)
+            receipts[document[RECEIPT_KEY]] = receipt
         digested = build_plan_digest(document)
         document["planDigest"] = digested.ref.value
         return pinned, document, digested
@@ -1046,6 +1071,12 @@ def plan_with_result(
 
     run_id = run_id_for(digested.ref.value)
     layout = RunLayout.for_state_dir(state, run_id).ensure()
+    if RECEIPT_KEY in document:
+        # Beside the plan, never inside it: the plan names its digest, so the receipt is bound
+        # to the plan digest and the run digest, and travels in the evidence pack with the run.
+        write_text_atomic(
+            layout.privacy_receipt_path, render_document(receipts[document[RECEIPT_KEY]])
+        )
     write_text_atomic(layout.plan_path, render_document(document))
     # Written whole, never appended to: the bytes are a pure function of the
     # path set, so a run killed mid-write is repaired by the next plan rather

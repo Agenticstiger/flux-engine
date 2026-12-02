@@ -177,6 +177,29 @@ def _ledger(trace: Any, components: Sequence[str]) -> List[Mapping[str, Any]]:
     return [record for record in trace.records if component_of(record["op"]) in wanted]
 
 
+def _plan_receipt(layout: RunLayout, document: Mapping[str, Any]) -> None:
+    """Refuse (``FLX-2102``) a run whose ``privacy-receipt.json`` is not the one its plan names.
+
+    A plan whose run has a ledger names the receipt's digest (``privacyReceipt``), so the receipt
+    beside it is bound to the plan digest: one that is missing, unreadable or swapped is refused
+    before anything reads the run. A plan that names none is not checked.
+    """
+    from flux_engine.governance.ledger_receipt import RECEIPT_KEY, receipt_digest
+
+    named = document.get(RECEIPT_KEY)
+    if named is None:
+        return
+    remedy = "the privacy receipt was removed or edited; run `fluxsim plan` again"
+    if not is_regular_file(layout.privacy_receipt_path):
+        raise FluxError(FLX_2102, f"{layout.privacy_receipt_path} is missing; {remedy}")
+    receipt = read_json_object(layout.privacy_receipt_path, code=FLX_2102, remedy=remedy)
+    if receipt_digest(receipt) != named:
+        raise FluxError(
+            FLX_2102,
+            f"{layout.privacy_receipt_path} does not hash to the plan's {RECEIPT_KEY}; {remedy}",
+        )
+
+
 def load_recorded_plan(layout: RunLayout) -> Dict[str, Any]:
     """Read ``plan.json`` back and confirm it belongs here and still hashes to itself.
 
@@ -211,6 +234,7 @@ def load_recorded_plan(layout: RunLayout) -> Dict[str, Any]:
             f"{layout.run_dir} holds the plan of run {derived} "
             f"(planDigest {recorded}); the directory is named {layout.run_id!r}",
         )
+    _plan_receipt(layout, document)
     plan_kernel(document)
     plan_end_share(document)
     plan_date_ranges(document)
@@ -1212,6 +1236,7 @@ def write_run(
         input_digest=result.input_digest.ref,
         plan_digest=plan_digest_ref,
         components=result.components,
+        privacy_receipt=plan_document.get("privacyReceipt"),
     )
     atomic_write_text(
         layout.run_digest_path, json.dumps(run_digest_doc.document, indent=2, sort_keys=True) + "\n"
