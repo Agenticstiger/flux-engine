@@ -113,6 +113,7 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 | [FLX-3412](./FLX-3412.md) | a column's type is one fluxsim sample does not make values for |
 | [FLX-3413](./FLX-3413.md) | a column declares a constraint fluxsim sample cannot honour |
 | [FLX-3414](./FLX-3414.md) | a sample request is past a published bound |
+| [FLX-3415](./FLX-3415.md) | the protected view cannot be computed |
 | [FLX-3416](./FLX-3416.md) | the contract holds a $ref, which fluxsim sample does not follow |
 | [FLX-3417](./FLX-3417.md) | the sample's deadline passed |
 | [FLX-3418](./FLX-3418.md) | the contract has no port to sample |

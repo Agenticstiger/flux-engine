@@ -395,14 +395,19 @@ async def sample(
     seed: str = "0",
     as_of: Union[date, str, None] = None,
     input_streams: bool = True,
+    view: str = "as-produced",
+    principal: Optional[str] = None,
     deadline: Union[int, float, Decimal, None] = None,
     timeout: Optional[float] = None,
 ) -> StageResult:
     """``fluxsim sample``, off the event loop: rows with the shape of *contract*'s ports.
 
-    *contract* is FLUID contract text, YAML or JSON; nothing else is read. *deadline* is
-    seconds the sample may take, checked between chunks of rows (``FLX-3417``); *timeout* is
-    this facade's soft wait, as for every stage. See :func:`flux_engine.sample.sample_contract`.
+    *contract* is FLUID contract text, YAML or JSON; nothing else is read. *view* is
+    ``"as-produced"`` or ``"protected"`` (the rows as each output port's policy lets a reader
+    see them, ``FLX-3415`` when it cannot be applied), and *principal* names that reader and is
+    accepted with the protected view only. *deadline* is seconds the sample may take, checked
+    between chunks of rows (``FLX-3417``); *timeout* is this facade's soft wait, as for every
+    stage. See :func:`flux_engine.sample.sample_contract`.
     """
     return await _call(
         _sample_stage,
@@ -414,5 +419,7 @@ async def sample(
         seed=seed,
         as_of=as_of,
         input_streams=input_streams,
+        view=view,
+        principal=principal,
         deadline=deadline,
     )

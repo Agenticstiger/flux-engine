@@ -24,6 +24,10 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
             "1,000 rows of one port, as the versioned result document",
         ),
         Example(
+            "fluxsim sample contract.fluid.yaml --view protected --principal group:analysts",
+            "the rows as the contract's policy lets one reader see them",
+        ),
+        Example(
             "fluxsim sample contract.fluid.yaml --as-of 2026-01-31",
             "dates and timestamps counted back from a fixed day, so the bytes reproduce",
         ),
@@ -76,6 +80,22 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         action="store_false",
         dest="input_streams",
         help="leave out the input streams the builds read",
+    )
+    sample_p.add_argument(
+        "--view",
+        default="as-produced",
+        metavar="VIEW",
+        help=(
+            "as-produced (default), or protected: the rows as the ports' policy and the "
+            "columns' sensitivity let a reader see them, refused when a policy cannot be applied; "
+            "the text output names the view and the columns it withheld"
+        ),
+    )
+    sample_p.add_argument(
+        "--principal",
+        default=None,
+        metavar="TEXT",
+        help="the reader of the protected view, as the contract's policy names it (with --view protected only)",
     )
     sample_p.add_argument(
         "--deadline",
@@ -134,6 +154,8 @@ def _cmd_sample(args: argparse.Namespace) -> int:
         seed=args.seed,
         as_of=args.as_of,
         input_streams=args.input_streams,
+        view=args.view,
+        principal=args.principal,
         deadline=args.deadline,
     )
     return _finish(args, result)

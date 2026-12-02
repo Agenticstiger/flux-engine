@@ -2316,6 +2316,10 @@
         "note": "1,000 rows of one port, as the versioned result document"
       },
       {
+        "command": "fluxsim sample contract.fluid.yaml --view protected --principal group:analysts",
+        "note": "the rows as the contract's policy lets one reader see them"
+      },
+      {
         "command": "fluxsim sample contract.fluid.yaml --as-of 2026-01-31",
         "note": "dates and timestamps counted back from a fixed day, so the bytes reproduce"
       }
@@ -2425,6 +2429,36 @@
         "required": false,
         "help": "leave out the input streams the builds read",
         "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--view"
+        ],
+        "dest": "view",
+        "nargs": null,
+        "const": "None",
+        "default": "'as-produced'",
+        "type": null,
+        "required": false,
+        "help": "as-produced (default), or protected: the rows as the ports' policy and the columns' sensitivity let a reader see them, refused when a policy cannot be applied; the text output names the view and the columns it withheld",
+        "metavar": "VIEW",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--principal"
+        ],
+        "dest": "principal",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the reader of the protected view, as the contract's policy names it (with --view protected only)",
+        "metavar": "TEXT",
         "choices": null
       },
       {

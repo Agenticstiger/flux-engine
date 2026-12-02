@@ -386,6 +386,30 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `https` (`FLX-4106`); a bad port list is `FLX-4107`. When no server answers it prints the steps that would start one
   and exits 0. It downloads nothing, imports the standard library and the engine only, and its tests record every
   connection it opens.
+- `fluxsim sample --view protected` (`view="protected"` in `engine.sample`) shows a sample's rows as each output
+  port's policy and its columns' `sensitivity` let a reader see them, and `--principal TEXT` (`principal=`) names
+  the reader. The rows are made exactly as before, so a seed gives the same base rows in both views, and the view
+  draws nothing from the seed tree's streams; then `privacy.rowLevelPolicy` and `authz.rowFilters` choose the rows
+  (with no principal a row stays only when every filter selects it), and `privacy.masking` (`mask`, `hash`,
+  `tokenize`, `encrypt`), `authz.columnRestrictions` (`allow`, `deny`, and `mask` as `last_four`, `first_four` or
+  `nullify`) and a `confidential`, `restricted`, `pii`, `phi` or `cleartext` column withhold or treat the columns. A
+  withheld column stays in `columns` and is absent from every row. A hash, token or encrypt value is made with a salt
+  and keys derived from the seed, never from the contract's `saltEnv` or `keyEnv`, has the shape the strategy makes,
+  and is labelled illustrative; `encrypt` is a keyed transformation, not encryption. The view checks the whole policy
+  of every port it samples before any row is made, and refuses a policy it cannot apply (`FLX-3415`: a `k_anonymity`
+  or unknown strategy, a column the port lacks, a text treatment on a column that is not text, two filters for one
+  principal, a predicate that is not FLUID SQL/1 over the port's scalar columns, an unknown `sensitivity`), naming
+  the port and the rule and never a value. Who may read the port at all, `classification`, `maskAtIngest` and identifier formats are
+  not modelled. The result is format 1.2: `view`, `principal` and `protection` at the top, a `change` on a changed
+  column, a `protection` on a port, `rowCount` that may be 0, and the options in `reproducibility`. Four bounds are
+  published under `sample.bounds`: `maxKeepCharacters` (64), `maxPolicyEntries` (1,000), `maxPredicateText`
+  (200,000) and `maxPredicateWork` (10,000,000). A predicate is parsed once per port however many rules carry it; a predicate
+  that holds a negation or a boolean used as a value is refused when it also holds a CASE, a NULL literal, a division
+  or a function (the view cannot match SQL's handling of NULL for it), and otherwise drops a row in which a column it
+  reads is null, so it never keeps a row SQL's three-valued rule drops; every row filter
+  is checked whichever principal is asked for; a column has one masking rule; a principal that has white space around it or holds a character no name shows (a format, filler, unassigned or private-use character, or a variation selector) is refused, as is one
+  that equals a declared principal only after compatibility normalisation and case folding; and the text output names the view and the withheld
+  columns.
 
 ## 0.14.0 - 2026-11-29
 

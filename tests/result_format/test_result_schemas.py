@@ -44,7 +44,7 @@ def _printed(capsys: pytest.CaptureFixture[str]) -> Dict[str, Any]:
 
 def test_the_format_version_is_major_dot_minor() -> None:
     major, minor = FORMAT_VERSION.split(".")
-    assert (major, minor) == ("1", "1")
+    assert (major, minor) == ("1", "2")
 
 
 @pytest.mark.parametrize(

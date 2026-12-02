@@ -25,6 +25,9 @@ fluxsim sample contract.fluid.yaml
 # 1,000 rows of one port, as the versioned result document
 fluxsim sample contract.fluid.yaml --port orders --rows 1000 --seed demo --json
 
+# the rows as the contract's policy lets one reader see them
+fluxsim sample contract.fluid.yaml --view protected --principal group:analysts
+
 # dates and timestamps counted back from a fixed day, so the bytes reproduce
 fluxsim sample contract.fluid.yaml --as-of 2026-01-31
 ```
@@ -44,6 +47,8 @@ fluxsim sample contract.fluid.yaml --as-of 2026-01-31
 | `--seed` | `SEED` | the seed, 1 to 64 printable ASCII characters (default 0) |
 | `--as-of` | `DATE` | the ISO date dates and timestamps count back from (default: today, UTC; recorded) |
 | `--no-input-streams` |  | leave out the input streams the builds read |
+| `--view` | `VIEW` | as-produced (default), or protected: the rows as the ports' policy and the columns' sensitivity let a reader see them, refused when a policy cannot be applied; the text output names the view and the columns it withheld |
+| `--principal` | `TEXT` | the reader of the protected view, as the contract's policy names it (with --view protected only) |
 | `--deadline` | `SECONDS` | stop with FLX-3417 once this many seconds have passed (checked between chunks) |
 | `-j, --json` |  | emit machine-readable JSON |
 

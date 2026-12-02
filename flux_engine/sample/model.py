@@ -205,6 +205,10 @@ class Field:
     unique: bool = False
     #: Declarations a sample does not evaluate, by key, such as ``quality``.
     unchecked: Tuple[str, ...] = ()
+    #: The column's ``sensitivity`` as the contract spells it, or ``None`` when it declares
+    #: none. A value that is not text is held as ``""``, which is no level: the protected view
+    #: refuses it, and the as-produced view never reads it.
+    sensitivity: Optional[str] = None
 
     @property
     def where(self) -> str:
@@ -226,6 +230,9 @@ class Port:
     key_format: str = "json"
     #: Keys of more than one column, by column name: a sample makes one member of each unique.
     composite_keys: Tuple[Tuple[str, ...], ...] = ()
+    #: An output port's ``policy`` exactly as the contract holds it (``None`` when it holds
+    #: none), unchecked: only the protected view reads it, and it checks every part it applies.
+    policy: Any = None
 
 
 @dataclass(frozen=True)
@@ -345,6 +352,15 @@ def _mapping(value: Any, where: str) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
         raise FluxError(FLX_3410, f"{where} is not a mapping")
     return value
+
+
+def _sensitivity(column: Mapping[str, Any]) -> Optional[str]:
+    """A column's declared ``sensitivity``: its text, ``None`` when absent, and ``""`` for a
+    value that is not text (no level is empty, so the protected view refuses it)."""
+    value = column.get("sensitivity")
+    if value is None:
+        return None
+    return value if isinstance(value, str) else ""
 
 
 # ---------------------------------------------------------------------------
@@ -839,6 +855,7 @@ def _scalar_field(
         semantic=semantic.lower() if semantic else None,
         unique=unique,
         unchecked=unchecked,
+        sensitivity=_sensitivity(column),
     )
 
 
@@ -890,6 +907,7 @@ def _column(
     nullable = not required if isinstance(required, bool) else nullable_default
     head, _ = _type_name(declared)
     unchecked = ("quality",) if column.get("quality") else ()
+    sensitivity = _sensitivity(column)
     has_children = any(column.get(k) is not None for k in ("fields", "element", "key", "value"))
     nested = (
         has_children
@@ -906,10 +924,26 @@ def _column(
         if not members:
             raise FluxError(FLX_3410, f"{where}.fields lists no column")
         _require_distinct(members, where)
-        return Field(name, path, declared, Struct(tuple(members)), nullable, unchecked=unchecked)
+        return Field(
+            name,
+            path,
+            declared,
+            Struct(tuple(members)),
+            nullable,
+            unchecked=unchecked,
+            sensitivity=sensitivity,
+        )
     if head in _ARRAY_HEADS and column.get("element") is not None:
         element = _column(column["element"], path + ("[]",), depth + 1, budget, name="[]")
-        return Field(name, path, declared, Array(element), nullable, unchecked=unchecked)
+        return Field(
+            name,
+            path,
+            declared,
+            Array(element),
+            nullable,
+            unchecked=unchecked,
+            sensitivity=sensitivity,
+        )
     if head == "map" and column.get("value") is not None:
         key = (
             _column(
@@ -924,11 +958,27 @@ def _column(
             else Field("{key}", path + ("{key}",), "string", Scalar("string", "string"), False)
         )
         key = Field(
-            key.name, key.path, key.declared, key.node, False, key.rules, key.semantic, key.unique
+            key.name,
+            key.path,
+            key.declared,
+            key.node,
+            False,
+            key.rules,
+            key.semantic,
+            key.unique,
+            sensitivity=key.sensitivity,
         )
         _require_scalar_key(key)
         value = _column(column["value"], path + ("{value}",), depth + 1, budget, name="{value}")
-        return Field(name, path, declared, MapOf(key, value), nullable, unchecked=unchecked)
+        return Field(
+            name,
+            path,
+            declared,
+            MapOf(key, value),
+            nullable,
+            unchecked=unchecked,
+            sensitivity=sensitivity,
+        )
     if has_children:
         raise FluxError(
             FLX_3410,
@@ -937,7 +987,13 @@ def _column(
     if "<" in declared or head in _STRUCT_HEADS | _ARRAY_HEADS | _OBJECT_HEADS | {"map"}:
         parsed = _type_string(declared, path, depth, declared, nullable, name, budget, counted=True)
         return Field(
-            parsed.name, parsed.path, parsed.declared, parsed.node, nullable, unchecked=unchecked
+            parsed.name,
+            parsed.path,
+            parsed.declared,
+            parsed.node,
+            nullable,
+            unchecked=unchecked,
+            sensitivity=sensitivity,
         )
     return _scalar_field(declared, path, nullable, name, column, unique=unique)
 
@@ -1003,6 +1059,7 @@ def _output_ports(contract: Mapping[str, Any], budget: _Budget) -> List[Port]:
                 composite_keys=tuple(
                     key for key in keys if len(key) > 1 and not single.intersection(key)
                 ),
+                policy=expose.get("policy"),
             )
         )
     return ports

@@ -80,7 +80,7 @@ def _sample_mode() -> Dict[str, Any]:
     return {
         "version": SAMPLE_MODE_VERSION,
         "fluidVersions": list(FLUID_VERSIONS),
-        "views": ["as-produced"],
+        "views": ["as-produced", "protected"],
         "bounds": published_bounds(),
     }
 
