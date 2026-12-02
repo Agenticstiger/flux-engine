@@ -95,12 +95,12 @@ def test_a_discrete_gaussian_part_keeps_its_scale_and_states_its_sensitivity() -
     assert event == L.DiscreteGaussianDpEvent(Decimal("5"), Decimal("3"))
 
 
-
 def test_a_discrete_gaussian_sensitivity_that_is_not_a_square_rounds_up() -> None:
     event = part_event(_noise("discreteGaussian", "3", l1=2, l2_squared=2))
     assert isinstance(event, L.DiscreteGaussianDpEvent)
     assert event.sigma == Decimal("3")
     assert Fraction(event.sensitivity) ** 2 >= 2
+
 
 # ------------------------------------------------------------------------------------------------
 # The pinned profile's entry
@@ -367,6 +367,47 @@ def test_a_share_with_no_mechanism_is_stated_as_checked_and_not_recomputed() -> 
     assert "checked, not recomputed" not in render_ledger_section(
         run_ledgers(_profile(), [], delta="1e-9")
     )
+
+
+def _approximate_cliques() -> Dict[str, Any]:
+    """The 1-4-0 cliques example restated under approximate DP: every part and share at epsilon 20."""
+    spec = FIXTURE.parents[2].parent / "docs" / "spec" / "profile-1-4-cliques-example.json"
+
+    def restate(node: Any) -> Any:
+        if isinstance(node, dict):
+            if set(node) == {"rho"}:
+                return {"epsilon": "20", "delta": "0.000000001"}
+            return {key: restate(value) for key, value in node.items()}
+        if isinstance(node, list):
+            return [restate(item) for item in node]
+        return node
+
+    document: Dict[str, Any] = restate(json.loads(spec.read_text(encoding="utf-8")))
+    document["privacy"]["measure"] = "approximateDP"
+    document["privacy"]["privacyLoss"] = {"epsilon": "100", "delta": "0.000001"}
+    return document
+
+
+def test_an_approximate_dp_share_with_no_mechanism_is_refused_by_name() -> None:
+    document = _approximate_cliques()
+    assert grade_profile(document, pinned=True).pattern.value == "P3"
+    with pytest.raises(FluxError) as caught:
+        profile_account(document, release=PINNED)
+    assert code_of(caught.value) == "FLX-4006"
+    assert "profile.tables.subscriber.cliqueSelection.selection" in str(caught.value)
+    assert "approximate" in str(caught.value)
+
+
+def test_a_total_too_large_to_print_in_fixed_digits_is_still_refused_and_stated() -> None:
+    from flux_engine.evidence.report import render_ledger_section
+
+    total = L.compose([entry(zc("1" + "0" * 30), unit=UNIT)], "1e-9", UNIT)
+    with pytest.raises(FluxError) as caught:
+        check_ceiling(total, built_in_ceiling(None), column="members.email", floor="P3")
+    assert code_of(caught.value) == "FLX-4005"
+    model = GeneratorAccount(entry(zc("1" + "0" * 30), "a model", unit=UNIT))
+    text = render_ledger_section(run_ledgers(None, [model], delta="1e-9"))
+    assert "full-cover total: epsilon" in text
 
 
 def test_the_ledger_names_the_records_as_stated_and_holds_no_digest_of_their_content() -> None:

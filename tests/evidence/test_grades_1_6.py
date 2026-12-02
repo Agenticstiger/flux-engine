@@ -194,3 +194,12 @@ def test_a_full_cover_that_the_grade_bears_out_states_no_contradiction() -> None
     graded = _graded()
     assert graded.pattern is Pattern.P3
     assert graded.reasons == ()
+
+
+def test_a_full_cover_beside_a_missing_declaration_states_no_contradiction() -> None:
+    def undeclared(document: Dict[str, Any]) -> None:
+        document["privacy"]["publicStructure"] = False
+
+    graded = _graded(undeclared)
+    assert graded.pattern is Pattern.P1
+    assert not any(_CONTRADICTION in reason for reason in graded.reasons)

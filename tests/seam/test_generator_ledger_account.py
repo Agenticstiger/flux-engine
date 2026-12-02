@@ -106,3 +106,18 @@ def test_a_malformed_ledger_member_is_refused(privacy: Dict[str, Any]) -> None:
     with pytest.raises(FluxError) as caught:
         _read(_entry(**privacy))
     assert caught.value.code.code == "FLX-3105"
+
+
+def test_the_ledger_members_keep_the_order_the_bundle_writes() -> None:
+    later = "sha256:" + "01" * 32
+    follows = ["members/visits", "members/bookings"]
+    declared = _read(
+        _entry(
+            event=EVENT,
+            privacyUnit={"expose": "members", "follows": follows},
+            ledger=[PROFILE, later],
+        )
+    )
+    document = declared.privacy.to_document()
+    assert document["ledger"] == [PROFILE, later]
+    assert document["privacyUnit"]["follows"] == follows
