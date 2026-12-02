@@ -127,9 +127,9 @@ against, not extension points to ship against, and the tables below mark them.
 | Name | What it is |
 |---|---|
 | `StageResult` | What one stage returned: its exit code, its captured output, and a read-only view of its structured artefacts. |
-| `StageName` | The seven stages, in order: validate, plan, apply, run, verify, ship, replay. |
+| `StageName` | The seven stages of the loop, in order: validate, plan, apply, run, verify, ship, replay. `sample` is outside the loop and not one of them. |
 | `EngineError` | Base failure. Catch it to handle any stage. |
-| `ValidateFailed`, `PlanFailed`, `ApplyFailed`, `RunFailed`, `VerifyFailed`, `ShipFailed`, `ReplayFailed` | One per stage, so a caller that cares about exactly one (a withheld bundle, say) does not have to match on text. |
+| `ValidateFailed`, `PlanFailed`, `ApplyFailed`, `RunFailed`, `VerifyFailed`, `ShipFailed`, `ReplayFailed` | One per stage, so a caller that cares about exactly one (a withheld bundle, say) does not have to match on text. A failed `sample` raises `EngineError` itself; branch on its `FLX-341x` code. |
 
 `StageResult.success` answers one question about one stage. It is not a
 verdict about a run; that is `VerifyVerdict`, and it deliberately does not
@@ -166,7 +166,9 @@ result.raise_for_status()  # does nothing here; on a failed stage it raises RunF
 ```
 
 Seven callables, one per stage, each returning the `StageResult` named
-below: `validate`, `plan`, `apply`, `run`, `verify`, `ship`, `replay`.
+below: `validate`, `plan`, `apply`, `run`, `verify`, `ship`, `replay`. An eighth,
+`sample`, makes rows with the shape of a FLUID contract's ports from the contract's text
+alone ([The sample mode](./sample.md)); its result's `stage` is `"sample"`.
 
 `envelope(result)` turns any of those results into the document `fluxsim <stage> --json`
 prints for it: `formatVersion`, `stage`, `exitCode`, `ok`, `artifacts` and `error`, in plain
@@ -180,7 +182,7 @@ from flux_engine.engine import envelope
 from flux_engine.result_format import FORMAT_VERSION, result_schema
 
 document = envelope(result)
-assert document["formatVersion"] == FORMAT_VERSION == "1.0"
+assert document["formatVersion"] == FORMAT_VERSION == "1.1"
 Draft202012Validator(result_schema("run")).validate(document)
 ```
 
@@ -198,7 +200,7 @@ Two contracts hold on them:
 **Frozen kwarg names**, from that module's first release forward. Adding
 an optional keyword argument is not a breaking change; renaming or
 removing one is. Every callable takes its bundle directory positionally
-and everything else by keyword.
+(`sample`, its contract text) and everything else by keyword.
 
 **A soft timeout.** Every callable accepts `timeout: float | None`. When
 it fires the awaiter gets `TimeoutError`, but the stage thread keeps

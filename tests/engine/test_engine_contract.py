@@ -37,6 +37,7 @@ from flux_engine.stages.apply import apply as apply_stage
 from flux_engine.stages.plan import plan as plan_stage
 from flux_engine.stages.replay import replay as replay_stage
 from flux_engine.stages.run import run as run_stage
+from flux_engine.stages.sample import sample as sample_stage
 from flux_engine.stages.ship import ship as ship_stage
 from flux_engine.stages.validate import validate as validate_stage
 from flux_engine.stages.verify import verify as verify_stage
@@ -50,6 +51,7 @@ _PAIRS: Dict[str, Any] = {
     "verify": verify_stage,
     "ship": ship_stage,
     "replay": replay_stage,
+    "sample": sample_stage,
 }
 
 
@@ -64,9 +66,13 @@ def _keywords(fn: Any) -> Set[str]:
 
 @pytest.mark.unit
 def test_every_stage_has_a_facade_callable() -> None:
-    """One coroutine per stage, and the one function that renders their results."""
-    assert sorted(engine.__all__) == sorted([*StageName, "envelope"])
-    for name in StageName:
+    """One coroutine per stage, and the one function that renders their results.
+
+    ``sample`` is a stage outside the loop that :data:`StageName` names: it reads a contract's
+    text, not a bundle, so the loop's closed tuple does not carry it.
+    """
+    assert sorted(engine.__all__) == sorted([*StageName, "sample", "envelope"])
+    for name in (*StageName, "sample"):
         assert asyncio.iscoroutinefunction(getattr(engine, name)), name
 
 

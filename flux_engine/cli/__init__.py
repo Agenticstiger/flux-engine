@@ -88,6 +88,7 @@ from flux_engine.cli.commands.plan import _cmd_plan
 from flux_engine.cli.commands.plugins import _cmd_plugins
 from flux_engine.cli.commands.replay import _cmd_replay
 from flux_engine.cli.commands.run import _cmd_run
+from flux_engine.cli.commands.sample import _cmd_sample
 from flux_engine.cli.commands.ship import _cmd_ship
 from flux_engine.cli.commands.story import _cmd_story
 from flux_engine.cli.commands.validate import _cmd_validate
@@ -319,6 +320,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "verify": _cmd_verify,
         "ship": _cmd_ship,
         "replay": _cmd_replay,
+        "sample": _cmd_sample,
         "story": _cmd_story,
         "calibrate": _cmd_calibrate,
         "describe": _cmd_describe,

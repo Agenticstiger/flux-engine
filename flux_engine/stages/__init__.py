@@ -29,11 +29,12 @@ if TYPE_CHECKING:
     from flux_engine.stages.plan import plan
     from flux_engine.stages.replay import replay
     from flux_engine.stages.run import run
+    from flux_engine.stages.sample import sample
     from flux_engine.stages.ship import ship
     from flux_engine.stages.validate import validate
     from flux_engine.stages.verify import verify
 
-__all__ = ["apply", "plan", "replay", "run", "ship", "validate", "verify"]
+__all__ = ["apply", "plan", "replay", "run", "sample", "ship", "validate", "verify"]
 
 # Each public name is the stage function, and each is also the name of the module that
 # defines it. Importing the package used to import all seven modules (the whole engine, some
