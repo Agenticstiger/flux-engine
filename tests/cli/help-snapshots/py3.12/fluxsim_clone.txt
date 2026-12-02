@@ -19,6 +19,8 @@ commands:
   start       start a clone of a recorded run
   step        step a clone on
   resume      resume a clone from its latest checkpoint, or from genesis
+  try         the first ticks of a clone, printed: a built-in demo world, or a
+              bundle
   status      show where a clone stands
   replay      recompute a clone's head from the bundle and the run alone
   verify      read a clone back and check its record, its row order and its

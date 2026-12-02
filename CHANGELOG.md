@@ -386,6 +386,24 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `https` (`FLX-4106`); a bad port list is `FLX-4107`. When no server answers it prints the steps that would start one
   and exits 0. It downloads nothing, imports the standard library and the engine only, and its tests record every
   connection it opens.
+  profile (subjects: the profile and the owner's record of the release) or a bundle (subjects: the bundle and its
+  plan). It carries the profile's `privacy` block as written, the loss as an epsilon at a delta with the conversion
+  named, the mechanisms, the ledger of the records with its total (ADR 0041), the policy the release was checked
+  against, and each empirical check with its threshold; an output-checked release states that no formal guarantee
+  stands behind it, and the owner's opt-in. The page says what a reader checks: the signature offline, the subject
+  digests, the copied block, the conversion and the ledger's total recomputed (rounded up to the places the statement
+  writes), the ledger's entry for the release, its unit and its `complete`, and each check's result. A ledger event is
+  checked against the shape of its dp-accounting class, a formal statement must state its cover, and the measure and
+  the ledger fix the conversion method: pure DP is stated as approximate DP with delta 0, and a ledger's delta is at most
+  0.000001. No command writes or reads one yet.
+- `fluxsim clone try` runs a bundle's genesis and the first ticks of a clone of it, prints each tick with its
+  rows per stream and a few of its rows, and removes the run and the clone: nothing is sent anywhere and nothing is
+  left behind. With no bundle it runs a built-in demo world, a lending library whose memberships change plan and
+  end, which needs no data, no model, no network and no container; `--save DIR` writes that bundle out, and
+  `--watch` tries a bundle again each time one of its documents or its `flux.lock` changes. `--ticks` runs 1 to 1000
+  ticks (default 10), `--rows` prints 0 to 100 rows of each stream per tick (default 3), `--tick` sets a tick's
+  length (default `P1D`), and `--json` names the world, each stream's columns in order and every tick's row counts.
+  The demo world's genesis run digest and its head after ten ticks are pinned by a test.
 
 ## 0.14.0 - 2026-11-29
 

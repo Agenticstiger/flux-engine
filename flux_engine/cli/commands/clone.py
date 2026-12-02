@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
-from typing import Any, Callable, Dict, List, Tuple
+import shlex
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from flux_engine.cli._args import (
     _BUNDLE_HELP,
@@ -60,6 +62,14 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
         Example(
             "fluxsim clone verify ./clone --through 14 --json",
             "the same through tick 14, as JSON",
+        ),
+    ),
+    "clone try": (
+        Example("fluxsim clone try", "ten days of the built-in demo world, in seconds"),
+        Example("fluxsim clone try --save ./library", "write the demo world out as a bundle"),
+        Example(
+            "fluxsim clone try ./library --watch",
+            "try a bundle again each time one of its files changes",
         ),
     ),
     "clone replay": (
@@ -181,6 +191,54 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     _add_state_dir(resume_p)
     _add_json_flag(resume_p)
 
+    try_p = clone_sub.add_parser(
+        "try",
+        help="the first ticks of a clone, printed: a built-in demo world, or a bundle",
+        description=(
+            "Run a bundle's genesis and the first ticks of a clone of it, print each tick, and "
+            "remove everything: the run, the clone and the directory they lived in. With no "
+            "bundle it runs the built-in demo world, a lending library, which needs no data, no "
+            "model, no network and no container. Nothing is sent anywhere."
+        ),
+    )
+    try_p.add_argument(
+        "bundle",
+        nargs="?",
+        default=None,
+        help="a bundle directory with a continuation block (default: the built-in demo world)",
+    )
+    try_p.add_argument(
+        "--ticks", type=int, default=10, metavar="N", help="how many ticks to run (default 10)"
+    )
+    try_p.add_argument(
+        "--rows",
+        type=int,
+        default=3,
+        metavar="N",
+        help="how many rows of each stream to print per tick (default 3)",
+    )
+    try_p.add_argument(
+        "--tick",
+        default="P1D",
+        metavar="DURATION",
+        help="the length of a tick: whole days, hours, minutes or seconds (default P1D)",
+    )
+    try_p.add_argument(
+        "--watch",
+        action="store_true",
+        help=(
+            "try the bundle again each time one of its .flux.yml or .fluid.yml documents (or "
+            ".yaml) or its flux.lock changes, until interrupted"
+        ),
+    )
+    try_p.add_argument(
+        "--save",
+        default=None,
+        metavar="DIR",
+        help="write the demo world's bundle into DIR, a new or empty directory, and run nothing",
+    )
+    _add_json_flag(try_p)
+
     status_p = clone_sub.add_parser(
         "status",
         help="show where a clone stands",
@@ -268,6 +326,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     start_p.set_defaults(stage_name="clone-start")
     step_p.set_defaults(stage_name="clone-step")
     resume_p.set_defaults(stage_name="clone-resume")
+    try_p.set_defaults(stage_name="clone-try")
     status_p.set_defaults(stage_name="clone-status")
     replay_p.set_defaults(stage_name="clone-replay")
     verify_p.set_defaults(stage_name="clone-verify")
@@ -318,7 +377,11 @@ def _in_clone_dir(error: OSError, where: Any) -> bool:
 
 
 def _guarded(
-    args: argparse.Namespace, stage: str, work: Callable[[], Tuple[Any, ...]], where: Any = None
+    args: argparse.Namespace,
+    stage: str,
+    work: Callable[[], Tuple[Any, ...]],
+    where: Any = None,
+    next_steps: Sequence[str] = (),
 ) -> int:
     """Run *work*, which returns ``(artifacts, stdout)``, ``(artifacts, stdout, exit code)`` or ``(artifacts, stdout, exit code, stderr)``; a refusal becomes the stage's result.
 
@@ -360,7 +423,7 @@ def _guarded(
         result = StageResult(
             stage=stage, exit_code=code, _artifacts=artifacts, stdout=stdout, stderr=message
         )
-    return _print_result(result, as_json=args.json)
+    return _print_result(result, as_json=args.json, next_steps=next_steps)
 
 
 def _cmd_clone_start(args: argparse.Namespace) -> int:
@@ -586,3 +649,150 @@ def _cmd_clone_verify(args: argparse.Namespace) -> int:
         return report.as_document(), _verify_text(report), 1, "the clone does not hold"
 
     return _guarded(args, "clone-verify", work, args.clone)
+
+
+def _row_text(row: Any) -> str:
+    """One row as JSON with every character past ASCII escaped, so no cell reaches the terminal
+    as a control, bidi or other invisible character."""
+    return json.dumps(row, ensure_ascii=True, separators=(", ", ": "), default=str)
+
+
+def _try_text(report: Any) -> str:
+    from flux_engine.seam.coverage import printable
+
+    world = (
+        "the demo world, a lending library: declared numbers only"
+        if report.bundle is None
+        else f"bundle {printable(report.bundle)}"
+    )
+    lines = [f"{world}; genesis {report.genesis}, G {report.g}"]
+    for tick in report.ticks:
+        counts = "  ".join(f"{printable(name)} +{count}" for name, count in tick.counts.items())
+        midnight = "T00:00:00Z"
+        when = (
+            tick.end[:10]
+            if tick.start.endswith(midnight) and tick.end.endswith(midnight)
+            else f"{tick.start} to {tick.end}"
+        )
+        lines.append(f"tick {tick.tick:<4} {when}  {counts}")
+        named = len(tick.sample) > 1
+        for name, rows in tick.sample.items():
+            if named and rows:
+                lines.append(f"  {printable(name)}")
+            lines.extend(f"    {_row_text(row)}" for row in rows)
+    count = len(report.ticks)
+    lines.append(
+        f"{count} tick{'' if count == 1 else 's'}, head {report.head}; the run and the clone "
+        "were in a temporary directory, now removed"
+    )
+    return "\n".join(lines)
+
+
+def _try_usage(args: argparse.Namespace) -> Optional[str]:
+    """The refusal of an argument a try cannot run with, before anything is written or run."""
+    if args.bundle == "":
+        return "the bundle is an empty path; give a bundle directory, or none for the demo world"
+    if args.save == "":
+        return "--save is an empty path; give a new or empty directory"
+    if args.save is not None and args.bundle is not None:
+        return "--save writes the demo world; give it no bundle"
+    if args.save is not None and args.watch:
+        return "--save writes the demo world and runs nothing; watch the saved bundle afterwards"
+    if args.watch and args.bundle is None:
+        return "--watch needs a bundle to watch; write the demo out first with --save DIR"
+    if args.watch and args.json:
+        return "--watch and --json cannot be used together: a watch prints until interrupted"
+    return None
+
+
+def _cmd_clone_try(args: argparse.Namespace) -> int:
+    from flux_engine.api.stages import StageResult
+    from flux_engine.seam.coverage import printable
+
+    refusal = _try_usage(args)
+    if refusal is not None:
+        result = StageResult(stage="clone-try", exit_code=2, stderr=f"clone: {refusal}")
+        return _print_result(result, as_json=args.json)
+    if args.save is not None:
+        return _guarded(args, "clone-try", lambda: _save(args))
+    if args.watch:
+        return _watch(args)
+
+    def work() -> Tuple[Dict[str, Any], str]:
+        from flux_engine.clone.demo.sample import try_clone
+        from flux_engine.clone.ticks import parse_tick
+
+        report = try_clone(
+            args.bundle, ticks=args.ticks, rows=args.rows, tick_ms=parse_tick(args.tick)
+        )
+        return report.as_document(), _try_text(report)
+
+    hints = (
+        ["fluxsim clone try --save ./library   write the demo world out, to edit and watch"]
+        if args.bundle is None
+        else [
+            f"fluxsim clone try {printable(shlex.quote(str(args.bundle)))} --watch   "
+            "try it again each time a file changes"
+        ]
+    )
+    try:
+        return _guarded(args, "clone-try", work, next_steps=hints)
+    except KeyboardInterrupt:
+        import sys
+
+        # A signal while the clone steps: the try ran fewer ticks than asked, so it reports none.
+        print("clone: interrupted; the try's temporary directory is removed", file=sys.stderr)
+        return 130
+
+
+def _save(args: argparse.Namespace) -> Tuple[Dict[str, Any], str]:
+    from flux_engine.clone.demo import save_demo
+    from flux_engine.clone.run import CloneUsageError
+    from flux_engine.seam.coverage import printable
+    from flux_engine.starter import ScaffoldError
+
+    try:
+        names = save_demo(args.save)
+    except ScaffoldError as error:
+        raise CloneUsageError(printable(str(error))) from error
+    return {"kind": "save", "saved": str(args.save), "files": list(names)}, (
+        f"wrote the demo world to {printable(str(args.save))}: " + ", ".join(names)
+    )
+
+
+def _watch(args: argparse.Namespace) -> int:
+    import sys
+
+    from flux_engine.clone.demo.sample import watch_clone
+    from flux_engine.clone.run import CloneUsageError
+    from flux_engine.clone.ticks import TickError, parse_tick
+    from flux_engine.core.errors import FluxError
+    from flux_engine.seam.coverage import printable
+
+    def show(report: Any) -> None:
+        print(_try_text(report), flush=True)
+
+    def refused(error: Exception) -> None:
+        print(
+            f"{error}\nwatching {printable(str(args.bundle))} for the next change",
+            file=sys.stderr,
+            flush=True,
+        )
+
+    try:
+        tick_ms = parse_tick(args.tick)
+        watch_clone(
+            args.bundle,
+            ticks=args.ticks,
+            rows=args.rows,
+            tick_ms=tick_ms,
+            show=show,
+            refused=refused,
+        )
+    except (CloneUsageError, TickError) as error:
+        print(f"clone: {error}", file=sys.stderr)
+        return 2
+    except FluxError as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    return 0

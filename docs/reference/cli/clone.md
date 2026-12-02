@@ -17,6 +17,7 @@ A living clone runs the world of a recorded run on past the end of its history, 
 | [`fluxsim clone start`](#fluxsim-clone-start) | start a clone of a recorded run |
 | [`fluxsim clone step`](#fluxsim-clone-step) | step a clone on |
 | [`fluxsim clone resume`](#fluxsim-clone-resume) | resume a clone from its latest checkpoint, or from genesis |
+| [`fluxsim clone try`](#fluxsim-clone-try) | the first ticks of a clone, printed: a built-in demo world, or a bundle |
 | [`fluxsim clone status`](#fluxsim-clone-status) | show where a clone stands |
 | [`fluxsim clone replay`](#fluxsim-clone-replay) | recompute a clone's head from the bundle and the run alone |
 | [`fluxsim clone verify`](#fluxsim-clone-verify) | read a clone back and check its record, its row order and its windows |
@@ -131,6 +132,46 @@ fluxsim clone resume ./clone --from genesis --ticks 0
 | `--ticks` | `N` | stop after N more ticks |
 | `--to` | `T` | stop at the last tick that ends by T, an ISO 8601 date or UTC instant |
 | `--state-dir` | `STATE_DIR` | run-state directory (default: ./.flux) |
+| `-j, --json` |  | emit machine-readable JSON |
+
+## `fluxsim clone try`
+
+Run a bundle's genesis and the first ticks of a clone of it, print each tick, and remove everything: the run, the clone and the directory they lived in. With no bundle it runs the built-in demo world, a lending library, which needs no data, no model, no network and no container. Nothing is sent anywhere.
+
+### Synopsis
+
+```text
+fluxsim clone try [options] [<bundle>]
+```
+
+### Examples
+
+```bash
+# ten days of the built-in demo world, in seconds
+fluxsim clone try
+
+# write the demo world out as a bundle
+fluxsim clone try --save ./library
+
+# try a bundle again each time one of its files changes
+fluxsim clone try ./library --watch
+```
+
+### Arguments
+
+| Argument | Description |
+|---|---|
+| `bundle` (optional) | a bundle directory with a continuation block (default: the built-in demo world) |
+
+### Options
+
+| Option | Value | Description |
+|---|---|---|
+| `--ticks` | `N` | how many ticks to run (default 10) |
+| `--rows` | `N` | how many rows of each stream to print per tick (default 3) |
+| `--tick` | `DURATION` | the length of a tick: whole days, hours, minutes or seconds (default P1D) |
+| `--watch` |  | try the bundle again each time one of its .flux.yml or .fluid.yml documents (or .yaml) or its flux.lock changes, until interrupted |
+| `--save` | `DIR` | write the demo world's bundle into DIR, a new or empty directory, and run nothing |
 | `-j, --json` |  | emit machine-readable JSON |
 
 ## `fluxsim clone status`

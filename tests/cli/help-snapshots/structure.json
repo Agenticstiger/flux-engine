@@ -2512,6 +2512,7 @@
           "start",
           "step",
           "resume",
+          "try",
           "status",
           "replay",
           "verify"
@@ -2528,6 +2529,10 @@
           {
             "name": "resume",
             "help": "resume a clone from its latest checkpoint, or from genesis"
+          },
+          {
+            "name": "try",
+            "help": "the first ticks of a clone, printed: a built-in demo world, or a bundle"
           },
           {
             "name": "status",
@@ -3068,6 +3073,155 @@
         "required": false,
         "help": "run-state directory (default: ./.flux)",
         "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "-j",
+          "--json"
+        ],
+        "dest": "json",
+        "nargs": 0,
+        "const": "True",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
+  "fluxsim clone try": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim clone try",
+    "usage": null,
+    "description": "Run a bundle's genesis and the first ticks of a clone of it, print each tick, and remove everything: the run, the clone and the directory they lived in. With no bundle it runs the built-in demo world, a lending library, which needs no data, no model, no network and no container. Nothing is sent anywhere.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'clone-try'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim clone try",
+        "note": "ten days of the built-in demo world, in seconds"
+      },
+      {
+        "command": "fluxsim clone try --save ./library",
+        "note": "write the demo world out as a bundle"
+      },
+      {
+        "command": "fluxsim clone try ./library --watch",
+        "note": "try a bundle again each time one of its files changes"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [],
+        "dest": "bundle",
+        "nargs": "?",
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "a bundle directory with a continuation block (default: the built-in demo world)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--ticks"
+        ],
+        "dest": "ticks",
+        "nargs": null,
+        "const": "None",
+        "default": "10",
+        "type": "int",
+        "required": false,
+        "help": "how many ticks to run (default 10)",
+        "metavar": "N",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--rows"
+        ],
+        "dest": "rows",
+        "nargs": null,
+        "const": "None",
+        "default": "3",
+        "type": "int",
+        "required": false,
+        "help": "how many rows of each stream to print per tick (default 3)",
+        "metavar": "N",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--tick"
+        ],
+        "dest": "tick",
+        "nargs": null,
+        "const": "None",
+        "default": "'P1D'",
+        "type": null,
+        "required": false,
+        "help": "the length of a tick: whole days, hours, minutes or seconds (default P1D)",
+        "metavar": "DURATION",
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "--watch"
+        ],
+        "dest": "watch",
+        "nargs": 0,
+        "const": "True",
+        "default": "False",
+        "type": null,
+        "required": false,
+        "help": "try the bundle again each time one of its .flux.yml or .fluid.yml documents (or .yaml) or its flux.lock changes, until interrupted",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--save"
+        ],
+        "dest": "save",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "write the demo world's bundle into DIR, a new or empty directory, and run nothing",
+        "metavar": "DIR",
         "choices": null
       },
       {
