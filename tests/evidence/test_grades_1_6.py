@@ -16,14 +16,14 @@ from __future__ import annotations
 import copy
 import json
 from pathlib import Path
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, Tuple
 
 import pytest
 
 from flux_engine.core.grades import Pattern
 from flux_engine.evidence.grades import ProfileGrade, RunGrade, grade_profile
 from flux_engine.evidence.report import render_privacy_section
-from flux_stats.profile import SCHEMA_URL_1_5_0
+from flux_stats.profile import SCHEMA_URL_1_5_0, parse_profile
 
 pytestmark = pytest.mark.unit
 
@@ -57,19 +57,31 @@ def _reference(name: str) -> Callable[[Dict[str, Any]], None]:
     return change
 
 
-def _child_of(parent: str, child: str) -> Callable[[Dict[str, Any]], None]:
-    """Add a relationship from *parent*'s ``id`` to *child*'s ``plant_id``."""
+def _relates(
+    parent: Tuple[str, str], child: Tuple[str, str], *tables: Tuple[str, Tuple[str, ...]]
+) -> Callable[[Dict[str, Any]], None]:
+    """Add *tables* (name, category columns) and a relationship from *parent* to *child*."""
 
     def change(document: Dict[str, Any]) -> None:
+        for name, columns in tables:
+            document["tables"].setdefault(
+                name, {"columns": {column: {"domain": "category"} for column in columns}}
+            )
         document["relationships"].append(
             {
-                "parent": {"table": parent, "columns": ["id"]},
-                "child": {"table": child, "columns": ["plant_id"]},
+                "parent": {"table": parent[0], "columns": [parent[1]]},
+                "child": {"table": child[0], "columns": [child[1]]},
                 "statistics": [],
             }
         )
 
     return change
+
+
+def _read(document: Dict[str, Any]) -> Dict[str, Any]:
+    """The document, once its reader has read it: a refused document is graded P1 for that alone."""
+    parse_profile(document, allow_emptied_entries=True)
+    return document
 
 
 def test_a_reference_table_the_unit_does_not_reach_no_longer_keeps_the_profile_from_p3() -> None:
@@ -81,7 +93,7 @@ def test_a_reference_table_the_unit_does_not_reach_no_longer_keeps_the_profile_f
 
 def test_the_evidence_names_each_reference_table_it_treats_as_fixed() -> None:
     text = render_privacy_section(RunGrade(_graded()))
-    assert "Reference tables the unit does not reach: plant." in text
+    assert "Reference tables the unit does not reach: `plant`." in text
     assert "the owner's declaration" in text
 
 
@@ -98,29 +110,37 @@ def test_the_expose_published_as_a_reference_table_keeps_the_profile_from_p3() -
     assert any(_REFERENCE_ROWS in reason for reason in graded.reasons)
 
 
-@pytest.mark.parametrize("parent", ["gardener", "lease"])
+@pytest.mark.parametrize("parent", [("gardener", "id"), ("lease", "lease_no")])
 def test_a_reference_table_that_is_the_child_of_a_reached_table_keeps_the_profile_from_p3(
-    parent: str,
+    parent: Tuple[str, str],
 ) -> None:
-    graded = _graded(_child_of(parent, "plant"))
+    change = _relates(parent, ("plant", "owner"), ("plant", ("plant_id", "owner")))
+    graded = grade_profile(_read(_garden(change)), pinned=True)
     assert graded.pattern is Pattern.P1, graded.reasons
     assert any(_REFERENCE_ROWS in reason for reason in graded.reasons)
+    assert graded.accounting is not None and graded.accounting.fixed_references == ()
 
 
 def test_a_reference_table_that_relates_into_a_reached_table_through_another_keeps_p1() -> None:
     def change(document: Dict[str, Any]) -> None:
-        _child_of("lease", "bed")(document)
-        _child_of("bed", "plant")(document)
+        _relates(("lease", "lease_no"), ("bed", "lease_no"), ("bed", ("bed_id", "lease_no")))(
+            document
+        )
+        _relates(("bed", "bed_id"), ("plant", "bed_id"), ("plant", ("plant_id", "bed_id")))(
+            document
+        )
 
-    graded = _graded(change)
+    graded = grade_profile(_read(_garden(change)), pinned=True)
     assert graded.pattern is Pattern.P1, graded.reasons
     assert any(_REFERENCE_ROWS in reason for reason in graded.reasons)
 
 
 def test_a_reference_table_that_is_only_the_parent_of_a_reached_table_is_not_reached() -> None:
     # A row of the unit that holds a plant's key references the catalogue: that does not reach it.
-    graded = _graded(_child_of("plant", "lease"))
+    change = _relates(("plant", "plant_id"), ("lease", "plant_id"), ("plant", ("plant_id",)))
+    graded = grade_profile(_read(_garden(change)), pinned=True)
     assert graded.pattern is Pattern.P3, graded.reasons
+    assert graded.accounting is not None and graded.accounting.fixed_references == ("plant",)
 
 
 def test_a_document_of_an_earlier_format_keeps_every_reference_table_from_p3() -> None:

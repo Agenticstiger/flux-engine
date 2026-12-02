@@ -80,9 +80,6 @@ __all__ = [
     "weakest",
 ]
 
-#: The sections of a profile whose statistics cannot carry a ``noise`` block.
-_NOT_NOISY_SECTIONS = ("invariants", "references")
-
 #: What the declaration about structure covers (``publicStructure``), for the reason a profile that
 #: does not make it is not ``P3``. A profile that names format 1-4-0 declares more.
 _STRUCTURE = "its levels, bin edges and sampleSize bands"
@@ -169,6 +166,9 @@ class Accounting:
     reached: Tuple[Tuple[str, int], ...] = ()
     #: The profile's tables the unit does not reach, whose rows the guarantee treats as fixed.
     fixed: Tuple[str, ...] = ()
+    #: The ``references`` entries of a 1-6-0 profile that the unit does not reach and that relate
+    #: into no reached table: fixed public data, which no longer keeps the profile from ``P3``.
+    fixed_references: Tuple[str, ...] = ()
 
     def unreached(self, exposes: Iterable[str]) -> FrozenSet[str]:
         """The *exposes* the unit does not reach, for a profile of format 1-4-0; none otherwise.
@@ -313,6 +313,7 @@ def _account(profile: Optional[Mapping[str, Any]]) -> Tuple[Optional[Accounting]
         follows=follows,
         reached=reach,
         fixed=fixed,
+        fixed_references=_fixed_references(profile, reach),
     )
     return accounting, parts is not None
 
@@ -372,6 +373,42 @@ def _unit_reach(
         follows = tuple((f.parent_table, f.child_table, f.max_children) for f in stated.follows)
     fixed = tuple(sorted(name for name in read.tables if name not in dict(reach)))
     return follows, reach, fixed
+
+
+def _fixed_references(
+    profile: Mapping[str, Any], reach: Tuple[Tuple[str, int], ...]
+) -> Tuple[str, ...]:
+    """The ``references`` entries a 1-6-0 profile publishes as fixed public data (PROFILE-SPEC.md 3a).
+
+    An entry is fixed when its table is not reached and does not relate into a reached table: it is
+    the child of no ``relationships`` entry whose parent is reached or relates into one. Reach and
+    relating are read only from the profile's own ``relationships`` and ``follows``. A profile the
+    reader refuses reaches nothing it can show, so none of its entries is fixed.
+    """
+    references = profile.get("references")
+    if profile.get("_schemaURL") != SCHEMA_URL_1_6_0 or not reach:
+        return ()
+    if not isinstance(references, Mapping):
+        return ()
+    edges: List[Tuple[str, str]] = []
+    relationships = profile.get("relationships")
+    for relationship in relationships if isinstance(relationships, list) else ():
+        if not isinstance(relationship, Mapping):
+            continue
+        parent, child = (relationship.get(end) for end in ("parent", "child"))
+        if isinstance(parent, Mapping) and isinstance(child, Mapping):
+            parent_table, child_table = parent.get("table"), child.get("table")
+            if isinstance(parent_table, str) and isinstance(child_table, str):
+                edges.append((parent_table, child_table))
+    tainted = {table for table, _ in reach}
+    grew = True
+    while grew:
+        grew = False
+        for parent, child in edges:
+            if parent in tainted and child not in tainted:
+                tainted.add(child)
+                grew = True
+    return tuple(sorted(name for name in references if name not in tainted))
 
 
 def accounting_of(profile: Optional[Mapping[str, Any]]) -> Optional[Accounting]:
@@ -723,7 +760,15 @@ def grade_profile(profile: Optional[Mapping[str, Any]], *, pinned: bool) -> Prof
             exact["statistic"] |= any(
                 isinstance(s, Mapping) and "noise" not in s for s in column.get("statistics") or ()
             )
-    exact["other"] |= any(profile.get(section) for section in _NOT_NOISY_SECTIONS)
+    exact["other"] |= bool(profile.get("invariants"))
+    # A 1-6-0 reference table the unit does not reach is fixed public data (PROFILE-SPEC.md 3a).
+    fixed_references = accounting.fixed_references if accounting is not None else ()
+    references = profile.get("references")
+    exact["other"] |= (
+        any(name not in fixed_references for name in references)
+        if isinstance(references, Mapping)
+        else bool(references)
+    )
     exact["other"] |= _queries_released_exact(profile.get("queries"))
     _query_structure_reasons(
         profile.get("queries"),

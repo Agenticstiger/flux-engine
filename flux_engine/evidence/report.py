@@ -575,6 +575,15 @@ def _unit_lines(accounting: Any) -> List[str]:
             "the same in every neighbouring data set, so it says nothing about them; a column of "
             "such a table that carries a sensitivity label counts as P1 for its minimum grade."
         )
+    if accounting.fixed_references:
+        shown = ", ".join(_cell(name, "a table") for name in accounting.fixed_references)
+        lines.append(
+            f"- Reference tables the unit does not reach: {shown}. They relate into no table it "
+            "reaches, so the guarantee treats their rows as fixed public data, published whole "
+            "and spending none of the budget. That they hold nothing about the records, such as "
+            "a key of a unit's row, is the owner's declaration: the engine checks reach only "
+            "through the profile's relationships and what the unit follows."
+        )
     return lines
 
 
