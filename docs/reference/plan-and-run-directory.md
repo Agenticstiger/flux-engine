@@ -53,6 +53,7 @@ Top level:
 | `scorecard` | The thresholds the Simulation declares for its scorecard: a `thresholds` list of `target`, `operator` and `value`, and a `shape` member with `maxFlags` when it declares a shape limit. `thresholds` is written only when the Simulation declares thresholds, or declares no shape limit; a declaration of a shape limit alone has no `thresholds`. `verify` and `ship` read them through the plan's digest. |
 | `overlay` | The profile overlay the Simulation declares, as `name` and `patch`, so `verify` and `ship` score against the overlaid profile. |
 | `parameterRegisterDigest` | The digest of `parameter-register.json`, for a Simulation that declares a register. |
+| `privacyReceipt` | The digest of `privacy-receipt.json`, for a run that rests on a release with an account: the pinned profile's `privacy` block or a `P4` generator's event (ADR 0041). |
 | `generators` | For each expose a plugin generates: the plugin, its distribution and version, whether the install is editable, its grade, the reproducibility the run is recorded with (`none` for an editable install), the environment digest and, when declared, the privacy account and the model digest. |
 | `references` | The rows the pinned profile publishes for each reference expose, as `columns` and `rows`, so `apply --run-id`, `replay` and `verify` need no profile for them. |
 | `responseEstimates` | The estimates the response families took from the pinned profile, as `estimates` and `unestimated`. |
@@ -84,6 +85,7 @@ In an emit's entry:
 | File | Written by | Holds |
 |---|---|---|
 | `plan.json` | `plan` | The plan above. |
+| `privacy-receipt.json` | `plan` | The run's privacy ledgers, one per set of records, and its budget (ADR 0041, the amendment of 2026-12-02). Written only for a run that rests on a release with an account; `plan.json` names its digest under `privacyReceipt`, and `apply` refuses a run whose receipt does not hash to it (`FLX-2102`). |
 | `seed-paths.ndjson` | `plan` | Every seed path the run materialised, sorted, one canonical path on each line. |
 | `population.ndjson`, `events.ndjson` | `apply` | The generated population and its events. |
 | `.stage/` | `plan` | The rows and files `apply` would write, staged by the plan, so that `apply --run-id` commits them without generating again. `apply` removes it. `plan --no-stage` writes none. |
@@ -92,7 +94,7 @@ In an emit's entry:
 | `column-provenance.json` | `apply` | Where each column's draw came from. |
 | `parameter-register.json` | `apply` | What each number the run reads rests on, for a Simulation that declares a register. |
 | `decisions.ndjson`, `decisions.meta.ndjson`, `suppressions.ndjson`, `lineage.ndjson` | `apply` | The run's decision log, its metadata, the suppressed rows and the lineage records. |
-| `run-digest.json`, `receipt.json` | `apply` | The run digest, and the receipt that names the digests of the run. |
+| `run-digest.json`, `receipt.json` | `apply` | The run digest, and the receipt that names the digests of the run. The run digest carries `privacyReceipt` when the plan does. |
 
 The set of files can grow with the sinks and the plugins a run uses. `fluxsim verify` and `fluxsim ship` read the
 directory, so do not edit a file in it.

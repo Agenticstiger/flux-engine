@@ -327,6 +327,30 @@ privacy claim it prints is read against this record before it merges.
 - A public bound on group privacy for a subsampled curve: section 5 would convert such an entry instead of refusing it.
 - Records whose identity the engine can check without reading them: section 1 would stop resting on the owner's word.
 
+## Amendment of 2026-12-02: one lifetime budget, and a receipt
+
+**The budget.** Every release of one set of records shares one lifetime budget, rho 1 under zero-concentrated DP,
+and no option raises it. The built-in ceiling of section 7 becomes the smaller of epsilon 10 and the ledger's own
+conversion of rho 1 (section 3), at the same delta: about 9.52 at `1e-9` and 7.77 at `1e-6`; epsilon 10 still binds
+only at a delta below about `1.2e-10`. A `maximumLoss` above that ceiling at its own delta is refused (`FLX-3105`).
+A ledger whose full-cover total is past its ceiling, the built-in one or the bundle's, is refused (`FLX-4010`)
+whatever floor the run must meet, named by its total rho when every release in it is a zCDP one and by its epsilon
+otherwise. A run that must meet a floor of `P3` or `P4` is still refused a partial ledger by the floor gate
+(`FLX-4005`). A release whose stated loss alone is past the budget is refused when `init` authors a bundle from it and
+when `plan` or `ship` reads it: a rho above 1, a pure-DP epsilon above `sqrt 2` (an epsilon-DP release is
+`epsilon^2 / 2`-zCDP), or an approximate-DP epsilon above the ceiling at its own delta, or a delta above `1e-6`. The
+fixed bound, set once and never raised, follows OpenDP's privacy filter and diffprivlib's `BudgetAccountant`.
+
+**The receipt.** A plan whose run rests on a release with an account writes `privacy-receipt.json` beside `plan.json`:
+the budget, the mechanisms the entries name, and per set of records the ledger as a privacy statement carries it
+(PRIVACY-STATEMENT-SPEC.md section 3.4): unit, entries with their events in dp-accounting's names, and the full-cover
+total, its epsilon rounded up to six places and its deltas exact. `plan.json` names the receipt's `jcs-document` digest
+under `privacyReceipt`, and the run digest carries the same key, so the receipt is bound to the plan digest and the
+run digest and travels with the run in the evidence pack. Both keys are present only for such a run, so every other
+plan and every recorded one keeps its bytes. `apply` refuses a run whose receipt is missing or does not hash to the
+plan's key (`FLX-2102`). The accountant is named by the arithmetic's version, `flux-ledger/1`, not the engine's, so an
+engine release that keeps the arithmetic keeps the receipt's bytes.
+
 ## Amendment notes elsewhere
 
 ADR 0019, ADR 0020 and ADR 0032 each carry a dated note pointing here, since this record changes what each says about
