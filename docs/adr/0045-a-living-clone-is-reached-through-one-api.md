@@ -96,8 +96,8 @@ The engine ships one small neutral world under `flux_engine/clone/demo/`: a lend
 memberships that change plan and end, and whose changes stream as events. It declares a `continuation` block and no
 profile pin, so it runs with no data, no model, no network and no container, and its badge reads "declared numbers
 only" (section 7). `clone try` and `clone up` with no bundle use it; `clone try --save DIR` writes it out as an
-ordinary bundle. Its first ten ticks are a golden set under `tests/golden/` with its generator script, so a change
-that moves them gets a `GOLDEN-CHANGELOG.md` row, keyed by the set's run digest as every set's row is, naming why.
+ordinary bundle. As the starter bundle's run digest is, its genesis run digest and its head after ten ticks are
+pinned by a test, so a change that moves them names the new values there and in a `GOLDEN-CHANGELOG.md` row.
 
 ### 4. The control file
 
