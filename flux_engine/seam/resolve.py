@@ -1642,14 +1642,14 @@ def privacy_maximum_loss(simulation: Mapping[str, Any], *, where: str = "") -> A
 
     Returned as written, or ``None`` when it sets none: the ceiling depends on the number of units a
     release publishes, which only a stage holding the profile knows
-    (:func:`flux_engine.governance.ledger_wiring.read_maximum_loss`). Its shape, and an epsilon or a
+    (:func:`flux_engine.governance.ledger_ceiling.read_maximum_loss`). Its shape, and an epsilon or a
     delta above any the built-in ceiling allows, are refused here (``FLX-3105``), so ``validate``
     refuses a ceiling that loosens.
     """
     block = _namespace_value(simulation, _PRIVACY_KEY)
     value = block.get("maximumLoss") if isinstance(block, Mapping) else None
     if value is not None:
-        from flux_engine.governance.ledger_wiring import read_maximum_loss
+        from flux_engine.governance.ledger_ceiling import read_maximum_loss
 
         prefix = f"{where}: " if where else ""
         # One unit: the loosest delta the built-in ceiling ever allows.
