@@ -103,6 +103,15 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   whose write failed part way takes no further write until the clone is opened again, which repairs it. A stream
   file of a clone that does not end in a line feed is named as such, and the step-rate refusal of a `dayBefore`
   chain names its extra day instead of saying that records are dates.
+- The exact YAML read (`flux_stats.exact_yaml`, the read a bundle's digests are taken over, and its check before the
+  reference validator) kept the last of two equal keys in a mapping and dropped the first with no word, so a digest
+  could cover a document other than the one written. A mapping that writes one key twice is now refused
+  (`FLX-3105`), naming the key and the line and column of both, never a value. Keys are equal as either the exact
+  read or the reference validator builds them: `1`, `0x1` and `true` are one key, and so are `1` and
+  `1.0000000000000000001`, which the validator builds as one float. A key written again through an alias is a repeat
+  too. A key a merge key (`<<`) copies still gives way to the mapping's own, and a mapping that writes the merge key
+  twice is refused: one merge key names several mappings as a sequence. The skills check names a repeated key in
+  the reader's words, with both places.
 
 ### Security
 

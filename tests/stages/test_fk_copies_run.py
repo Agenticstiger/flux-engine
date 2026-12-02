@@ -415,7 +415,10 @@ def _given_bundle(tmp_path: Path, *, on: str) -> Path:
             contract=_INT_CONTRACT,
             extra_trip_columns="",
         )
-        old = "            t_tier: { levels: { x: '0.5', y: '0.5' } }\n"
+        old = (
+            "            vehicle_id: { nullFraction: '0.1' }\n"
+            "            t_tier: { levels: { x: '0.5', y: '0.5' } }\n"
+        )
         new = (
             "            vehicle_id: { levels: { '"
             + str(a)
