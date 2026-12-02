@@ -39,7 +39,7 @@ Keys come from the contract (FLUID 0.7.7's `semantics`): a column of a primary o
 - A `validationRules`, `identifierFormat` or `semanticType` on a struct, array or map column itself is refused (`FLX-3413`); declare it on the scalar fields inside, where it is kept.
 - An input stream's `key` is FLUID 0.7.7's: a `format` of `raw`, `json` or `avro-confluent`, a `schema` of columns (exactly one for `raw`) and an optional `prefix`; any other key is refused (`FLX-3410`), never dropped.
 - Allowed values that repeat a value (`'1'` and `'01'` for an integer) count it once.
-- `required` is `true` or `false`. A column name or a port id holds no control character, line separator, bidirectional control or noncharacter (`FLX-3412`), and a refusal's message writes any such character it quotes from the contract as its `\uXXXX` escape, and two ports never share an id (`FLX-3410`). Text holding a lone surrogate is refused (`FLX-3410`); an escaped surrogate pair, as JSON writes a character past the BMP, is that character.
+- `required` is `true` or `false`. A column name or a port id holds no control character, line separator, bidirectional control or noncharacter (`FLX-3412`), and a refusal's message writes any such character it quotes from the contract as its `\uXXXX` escape and is cut at 2,000 characters, and two ports never share an id (`FLX-3410`). Text holding a lone surrogate is refused (`FLX-3410`); an escaped surrogate pair, as JSON writes a character past the BMP, is that character.
 
 ## Refusals
 

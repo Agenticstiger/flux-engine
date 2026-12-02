@@ -67,6 +67,8 @@ SCOPE = (
 )
 
 _DOMAIN = f"flux-sample/{SAMPLE_MODE_VERSION}".encode("ascii")
+#: Characters of a refusal's detail, at most: the column, the bound and the start of what it quotes.
+_MOST_MESSAGE = 2_000
 #: Bytes of a stream record's envelope around its key, value and headers in the indented
 #: ``--json`` document, at most: six member lines 12 spaces in, the offsets and the timestamp.
 _ENVELOPE_BYTES = 256
@@ -439,7 +441,10 @@ def sample_contract(
     except FluxError as error:
         # A refusal may name a key or a name read from the contract: its message escapes any
         # control, line separator or bidirectional control, so it forges no log line.
+        # It is also cut to a bounded length: a 1 MiB type string is named, not echoed.
         safe = safe_text(error.detail)
+        if len(safe) > _MOST_MESSAGE:
+            safe = safe[:_MOST_MESSAGE] + f" ... (cut at {_MOST_MESSAGE} characters)"
         if safe == error.detail:
             raise
         raise FluxError(error.code, safe) from None

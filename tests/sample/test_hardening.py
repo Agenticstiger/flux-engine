@@ -1063,3 +1063,44 @@ def test_the_file_read_stops_past_its_limit(tmp_path: Any) -> None:
     path.write_bytes(b"x" * 100)
     assert read_bytes_nofollow(path, limit=11) == b"x" * 11
     assert read_bytes_nofollow(path) == b"x" * 100
+
+
+def test_a_regex_past_the_longest_match_or_text_is_refused(sample: Any) -> None:
+    from flux_engine.sample import BOUNDS
+
+    most = BOUNDS.max_pattern_length
+    for pattern in (f"a{{{most + 1}}}", "a?" * (most // 2 + 1)):
+        column = {
+            "name": "a",
+            "type": "string",
+            "validationRules": [{"type": "regex", "constraint": pattern}],
+        }
+        assert str(most) in _refused(sample, contract([column]), "FLX-3413")
+    at_most = {
+        "type": "string",
+        "required": True,
+        "validationRules": [{"type": "regex", "constraint": f"a{{{most}}}"}],
+    }
+    assert {len(v) for v in _column(sample, at_most, rows=2)} == {most}
+
+
+def test_aliases_past_the_document_values_bound_are_refused(
+    sample: Any, before_any_maker: None
+) -> None:
+    from flux_engine.sample import BOUNDS
+
+    assert BOUNDS.max_document_values == 250_000
+    lines = ["fluidVersion: '0.7.7'", "a: &a [x, x, x, x, x, x, x, x, x, x]"]
+    for level in range(1, 6):
+        lines.append(
+            f"l{level}: &l{level} ["
+            + ", ".join([f"*{'a' if level == 1 else f'l{level - 1}'}"] * 10)
+            + "]"
+        )
+    _refused(sample, "\n".join(lines) + "\n", "FLX-3410")
+
+
+def test_a_refusal_echoes_at_most_a_bounded_message(sample: Any) -> None:
+    declared = "x" * 900_000
+    message = _refused(sample, contract([{"name": "a", "type": declared}]), "FLX-3412")
+    assert len(message) <= 2_200 and "cut at 2000 characters" in message
