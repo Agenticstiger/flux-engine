@@ -34,7 +34,7 @@ See [ADR 0019](https://github.com/Agenticstiger/flux-engine/blob/v0.14.0/docs/ad
 
 ## The owner-side step
 
-The owner runs forge-cli's profile command where the records live, with the contract, the request, the source and an output path: `fluid profile contract.orders.fluid.yaml --request bundle.profile-request.yml --source orders.parquet --out orders.profile.json`. The other option you may name is `--table`. Check first that the installed command's help lists `--request`; if not, ask the user to upgrade forge-cli. A source that needs a password is the owner's to run, and no password goes in a command line. You never open the records.
+The owner runs forge-cli's profile command where the records live, with the contract, the profile request, the source and an output path: `fluid profile contract.orders.fluid.yaml --request bundle.profile-request.yml --source orders.parquet --privacy-unit orders --rho 0.25 --release-record orders.release-record.json --out orders.profile.json`, a release under differential privacy. The output-checked profile holds no formal privacy guarantee, so it needs the explicit `--allow-non-dp-release` flag and cannot sit beside `--privacy-unit`, `--rho` or `--release-record`. The other option you may name is `--table`. Check first that the installed command's help lists `--request` and `--privacy-unit`; if not, ask the user to upgrade forge-cli. A source that needs a password is the owner's to run, and no password goes in a command line. You never open the records.
 
 ## What comes back
 

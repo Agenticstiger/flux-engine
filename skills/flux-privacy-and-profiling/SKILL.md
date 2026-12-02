@@ -2,7 +2,7 @@
 name: flux-privacy-and-profiling
 description: "Chooses the privacy grade a FLUX run needs and gets the profile that grade asks for. Reads each column's FLUID sensitivity, which sets the lowest grade the governance gate accepts; writes the profile request with fluxsim init; hands the data owner the fluid profile step that forge-cli runs where the records live. Never lowers a grade below a column's floor. Use when the user mentions privacy, sensitive or personal columns, differential privacy, a privacy budget, a profile or a profile request, or an FLX-4005 refusal."
 license: Apache-2.0
-compatibility: "Needs the fluxsim command line (the flux-sim-engine package) on PATH. The profiling step needs forge-cli (the data-product-forge package) from the first release after data-product-forge 0.37.0, whose fluid profile reads profile requests, run where the records live."
+compatibility: "Needs the fluxsim command line (the flux-sim-engine package) on PATH. The profiling step needs forge-cli (the data-product-forge package) from a release whose fluid profile reads profile requests and releases a profile under differential privacy (its help lists --request and --privacy-unit), run where the records live."
 ---
 
 # FLUX privacy and profiling
@@ -49,17 +49,19 @@ This writes `bundle.profile-request.yml` beside the folder `bundle`, never insid
 
 This step runs where the records live, by the data owner or with the owner's agreement. It is not yours to run on records you can reach unless the owner has said so.
 
-First check that the installed `fluid profile` lists the `--request` option in its help. A forge-cli release that does not list it cannot read a profile request: ask the user to upgrade forge-cli, and stop. Do not install anything yourself.
+First check that the installed `fluid profile` lists the `--request` and `--privacy-unit` options in its help. A forge-cli release that does not list both cannot read a profile request or release a profile under differential privacy: ask the user to upgrade forge-cli, and stop. Do not install anything yourself.
 
-The owner runs:
+A profile leaves the data owner, so forge-cli makes it a release under differential privacy by default. The owner runs:
 
 ```bash
-fluid profile contract.orders.fluid.yaml --request bundle.profile-request.yml --source orders.parquet --out orders.profile.json
+fluid profile contract.orders.fluid.yaml --request bundle.profile-request.yml --source orders.parquet --privacy-unit orders --rho 0.25 --release-record orders.release-record.json --out orders.profile.json
 ```
+
+In that `fluid profile` call, `--privacy-unit` names the expose whose one row is one entity, `--rho` is the total privacy loss (forge-cli refuses a value above 1), and `--release-record` names a file that must not exist yet: forge-cli writes the owner's record of the release there, readable by the owner only, and it stays with the owner. A private release needs `--request`. The owner may instead ask for the output-checked profile, which holds no formal privacy guarantee and needs the explicit `fluid profile --allow-non-dp-release` flag, never beside the private release's flags.
 
 For a database source, `fluid profile --table` names the table. A database source that needs a password: the owner runs that step, and no password goes in a command line. Ask the user for the profile file only; you never receive records.
 
-For a stronger grade the owner asks the profiler to release the statistics under differential privacy, with one privacy budget for the whole release (see [the profile request](references/profile-request.md)). That choice is the owner's.
+The private release gives the stronger grade: the profiler releases the statistics under differential privacy, with one privacy budget for the whole release (see [the profile request](references/profile-request.md)). Whether to release privately or output-checked is the owner's choice.
 
 ## 5. Write the bundle from the profile
 

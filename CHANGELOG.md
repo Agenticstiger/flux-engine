@@ -66,6 +66,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   mean. A withheld count keeps one row a pair, a level histogram not published whole keeps one kind, and the notes say
   why. A bundle moves only where its contract has a table init projects as periods and the profile counts its rows per
   entity or publishes the levels of such a column; no plan of an existing bundle and no recorded plan changes.
+- The privacy and profiling skill shows the owner's `fluid profile` call as a private release (`--privacy-unit`,
+  `--rho 0.25`, `--release-record`) and says that an output-checked profile needs `--allow-non-dp-release`, since
+  forge-cli makes a profile a release under differential privacy by default and refuses a rho above 1.
 
 ### Fixed
 
