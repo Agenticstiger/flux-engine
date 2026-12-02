@@ -13,8 +13,8 @@ its total to a ceiling:
   dp-accounting's vocabulary, where a Gaussian's noise multiplier is its standard deviation over its
   L2 sensitivity. A value that is not a finite decimal is rounded toward the larger loss: a
   multiplier or a scale down, a sensitivity up. A share the profile states with no mechanism (a
-  table's ``cliqueSelection``) enters as the zCDP or approximate-DP event of its measure, checked
-  and not recomputed.
+  table's ``cliqueSelection``) enters as the zCDP event of its rho, checked and not recomputed; under
+  approximate DP such a share could only be an entry of its own, so that profile is refused.
 * **What an entry covers.** A profile of an earlier format than ``1-6-0`` covers everything only when
   it is graded ``P3``; otherwise it is ``partial`` and leaves out what its grade's reasons name.
 * **One ledger per set of records.** The pinned profile's entry, and each generator's account, go
@@ -113,13 +113,11 @@ def part_event(noise: Any, where: str = "a noisy part") -> L.Event:
     raise FluxError(FLX_4006, f"{where} names a mechanism the ledger does not know")
 
 
-def _share_event(share: Any, measure: str) -> L.Event:
-    """A share stated with no mechanism, in its measure: checked against the total, not recomputed."""
+def _share_event(share: Any) -> L.Event:
+    """A zCDP share stated with no mechanism: checked against the total, not recomputed."""
     loss = share.loss
-    if measure == "zeroConcentratedDP" and loss.rho is not None:
+    if loss.rho is not None:
         return L.ZCDpEvent(_UP_TO_DIGITS(loss.rho))
-    if loss.epsilon is not None and loss.delta is not None:
-        return L.EpsilonDeltaDpEvent(_UP_TO_DIGITS(loss.epsilon), _UP_TO_DIGITS(loss.delta))
     raise FluxError(FLX_4006, "a share of the profile's budget states no loss the ledger reads")
 
 
@@ -200,8 +198,18 @@ def profile_account(document: Mapping[str, Any], *, release: str) -> Optional[Pr
     for where, part in read.parts:
         if isinstance(part, Noise):
             leaves.append(part_event(part, where))
+        elif accounting.measure != "zeroConcentratedDP":
+            # An approximate-DP share composes only as an entry of its own (ADR 0041 section 4),
+            # and one release is one entry, so the ledger cannot enter this profile.
+            raise FluxError(
+                FLX_4006,
+                f"the pinned profile states its budget under approximate differential privacy, "
+                f"and {where} is a share of it that names no mechanism: the ledger adds such a "
+                "share only as an entry of its own, which a profile's one release cannot be; "
+                "state the profile under zero-concentrated differential privacy",
+            )
         else:
-            leaves.append(_share_event(part, accounting.measure))
+            leaves.append(_share_event(part))
             shares.append(where)
     event: L.Event = L.ComposedDpEvent(tuple(leaves)) if leaves else L.ZCDpEvent(Decimal(0))
     grade = grade_profile(document, pinned=True)
