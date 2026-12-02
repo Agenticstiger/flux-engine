@@ -267,6 +267,17 @@ def _seed_errors(profile: ProfileAccount, account: GeneratorAccount) -> Optional
             "whose account is partial, so it cannot seed a generator's ledger"
         )
     if (
+        pinned in account.charged
+        and account.records is not None
+        and profile.records is not None
+        and account.records != profile.records
+    ):
+        return (
+            f"the generator {account.entry.release[:24]}... was charged with the pinned profile's "
+            "release and names other records: one set of records under two names, whose ledgers "
+            "the run would keep apart"
+        )
+    if (
         account.records is not None
         and account.records == profile.records
         and pinned not in account.charged
