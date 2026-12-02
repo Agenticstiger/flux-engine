@@ -218,18 +218,15 @@ def profile_account(document: Mapping[str, Any], *, release: str) -> Optional[Pr
     covers, leaves_out = ("full", ()) if not grade.reasons else ("partial", grade.reasons)
     if accounting.covers == "partial":
         covers, leaves_out = "partial", accounting.leaves_out
-    stated: Optional[L.Stated] = None
-    total = accounting.total
-    if accounting.measure != "zeroConcentratedDP" and total.epsilon is not None:
-        if total.delta is not None and 0 < total.delta < 1:
-            stated = L.Stated(_UP_TO_DIGITS(total.epsilon), _DOWN.plus(_down(total.delta)))
+    # No stated loss: the ledger holds the engine's own figure, and the reader has already checked
+    # each part's stated loss against its scale and the parts against the total. A stated total
+    # the ledger could bound only for one kind of mechanism would refuse a valid mixed release.
     entry = L.Entry(
         release,
         event,
         covers,
         _unit_of(accounting),
         leaves_out=tuple(sorted(set(leaves_out))),
-        stated=stated,
     )
     return ProfileAccount(entry, accounting.records, tuple(shares))
 
