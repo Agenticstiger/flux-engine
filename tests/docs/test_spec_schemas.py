@@ -344,3 +344,476 @@ def test_records_is_an_identifier_without_spaces_and_a_structural_pair_is_a_dist
     empty = copy.deepcopy(example)
     status(empty)["structural"] = []
     assert list(validator.iter_errors(empty))
+
+
+def _statement_schema() -> tuple[dict, dict]:
+    schema = json.loads((SPEC / "privacy-statement-1-0.schema.json").read_text(encoding="utf-8"))
+    example = json.loads((SPEC / "privacy-statement-1-0-example.json").read_text(encoding="utf-8"))
+    return schema, example
+
+
+def test_the_privacy_statement_schema_and_its_example_validate() -> None:
+    from jsonschema import Draft202012Validator
+
+    schema, example = _statement_schema()
+    Draft202012Validator.check_schema(schema)
+    assert schema["$id"].endswith("/privacy-statement/1-0-0/FluxPrivacyStatement.json")
+    assert schema["properties"]["predicateType"]["const"] == example["predicateType"]
+    assert example["predicateType"].endswith("/privacy-statement/1-0-0")
+    Draft202012Validator(schema).validate(example)
+
+
+def test_a_statement_copies_the_privacy_block_of_profile_format_1_6_0() -> None:
+    schema, _ = _statement_schema()
+    profile = json.loads((SPEC / "profile-1-6.schema.json").read_text(encoding="utf-8"))
+    mine = dict(schema["$defs"]["Privacy"], description="")
+    theirs = dict(profile["$defs"]["Privacy"], description="")
+    assert mine == theirs
+
+
+def test_a_statement_without_formal_dp_states_its_opt_in_and_no_guarantee() -> None:
+    import copy
+
+    from jsonschema import Draft202012Validator
+
+    schema, example = _statement_schema()
+    validator = Draft202012Validator(schema)
+    plain = copy.deepcopy(example)
+    predicate = plain["predicate"]
+    predicate["formalDp"] = False
+    for key in ("conversion", "mechanisms"):
+        del predicate[key]
+    del predicate["release"]["privacy"]
+    assert list(validator.iter_errors(plain))
+    predicate["nonDp"] = {"optIn": "--allow-non-dp-release", "checks": ["minimum cell size"]}
+    validator.validate(plain)
+    for key, value in (
+        ("conversion", example["predicate"]["conversion"]),
+        ("mechanisms", ["gaussian"]),
+    ):
+        broken = copy.deepcopy(plain)
+        broken["predicate"][key] = value
+        assert list(validator.iter_errors(broken)), key
+    broken = copy.deepcopy(plain)
+    broken["predicate"]["release"]["privacy"] = example["predicate"]["release"]["privacy"]
+    assert list(validator.iter_errors(broken))
+    missing = copy.deepcopy(example)
+    missing["predicate"]["nonDp"] = predicate["nonDp"]
+    assert list(validator.iter_errors(missing))
+
+
+def test_a_bundle_statement_names_its_bundle_and_plan_and_states_its_ledger() -> None:
+    import copy
+
+    from jsonschema import Draft202012Validator
+
+    schema, example = _statement_schema()
+    validator = Draft202012Validator(schema)
+    bundle = copy.deepcopy(example)
+    bundle["predicate"]["statementOf"] = "bundle"
+    assert list(validator.iter_errors(bundle))
+    bundle["subject"] = [
+        {"name": "bundle", "digest": {"sha256": "a" * 64}},
+        {"name": "plan", "digest": {"sha256": "b" * 64}},
+    ]
+    assert list(validator.iter_errors(bundle))
+    release = bundle["predicate"]["release"]["digest"]
+    bundle["predicate"]["ledger"] = {
+        "version": "flux-ledger/1",
+        "accountant": {"name": "flux_engine.governance.ledger", "version": "0.15.0"},
+        "unit": {"expose": "gardener", "relationships": ["lease"]},
+        "entries": [
+            {
+                "release": release,
+                "event": {"class_name": "ZCDpEvent", "rho": "0.25"},
+                "covers": "full",
+                "unit": {"expose": "gardener", "relationships": ["lease"]},
+            }
+        ],
+        "total": {"epsilon": "3.542362", "delta": "0.000001", "deltaConverted": "0.000001"},
+        "complete": True,
+    }
+    bundle["predicate"]["conversion"] = {
+        "epsilon": "3.542362",
+        "delta": "0.000001",
+        "method": "flux-ledger/1",
+    }
+    validator.validate(bundle)
+    mixed = copy.deepcopy(bundle)
+    mixed["subject"][1] = example["subject"][0]
+    assert list(validator.iter_errors(mixed))
+    partial = copy.deepcopy(bundle)
+    partial["predicate"]["ledger"]["entries"][0]["covers"] = "partial"
+    assert list(validator.iter_errors(partial))
+    partial["predicate"]["ledger"]["entries"][0]["leavesOut"] = ["exact one-way counts"]
+    assert list(validator.iter_errors(partial))
+    partial["predicate"]["ledger"]["complete"] = False
+    validator.validate(partial)
+
+
+def test_an_audit_states_its_threshold_and_which_side_passes() -> None:
+    import copy
+
+    from jsonschema import Draft202012Validator
+
+    schema, example = _statement_schema()
+    validator = Draft202012Validator(schema)
+    for key in ("threshold", "passesWhen", "result"):
+        broken = copy.deepcopy(example)
+        del broken["predicate"]["audits"][0][key]
+        assert list(validator.iter_errors(broken)), key
+
+
+def _bundle_statement(example: dict) -> dict:
+    import copy
+
+    bundle = copy.deepcopy(example)
+    predicate = bundle["predicate"]
+    predicate["statementOf"] = "bundle"
+    bundle["subject"] = [
+        {"name": "bundle", "digest": {"sha256": "a" * 64}},
+        {"name": "plan", "digest": {"sha256": "b" * 64}},
+    ]
+    unit = {"expose": "gardener", "relationships": ["lease"]}
+    predicate["ledger"] = {
+        "version": "flux-ledger/1",
+        "accountant": {"name": "flux_engine.governance.ledger", "version": "0.15.0"},
+        "unit": unit,
+        "entries": [
+            {
+                "release": predicate["release"]["digest"],
+                "event": {"class_name": "ZCDpEvent", "rho": "0.25"},
+                "covers": "full",
+                "unit": unit,
+            }
+        ],
+        "total": {"epsilon": "3.542362", "delta": "0.000001", "deltaConverted": "0.000001"},
+        "complete": True,
+    }
+    predicate["conversion"] = {
+        "epsilon": "3.542362",
+        "delta": "0.000001",
+        "method": "flux-ledger/1",
+    }
+    return bundle
+
+
+def test_complete_says_exactly_whether_an_entry_covers_only_part() -> None:
+    import copy
+
+    from jsonschema import Draft202012Validator
+
+    schema, example = _statement_schema()
+    validator = Draft202012Validator(schema)
+    bundle = _bundle_statement(example)
+    validator.validate(bundle)
+    partial_but_complete = copy.deepcopy(bundle)
+    entry = partial_but_complete["predicate"]["ledger"]["entries"][0]
+    entry["covers"] = "partial"
+    entry["leavesOut"] = ["exact one-way counts"]
+    assert list(validator.iter_errors(partial_but_complete))
+    partial_but_complete["predicate"]["ledger"]["complete"] = False
+    validator.validate(partial_but_complete)
+    full_but_incomplete = copy.deepcopy(bundle)
+    full_but_incomplete["predicate"]["ledger"]["complete"] = False
+    assert list(validator.iter_errors(full_but_incomplete))
+
+
+def test_a_ledger_needs_formal_dp_and_a_full_cover_has_nothing_left_out() -> None:
+    import copy
+
+    from jsonschema import Draft202012Validator
+
+    schema, example = _statement_schema()
+    validator = Draft202012Validator(schema)
+    bundle = _bundle_statement(example)
+    plain = copy.deepcopy(bundle)
+    predicate = plain["predicate"]
+    predicate["formalDp"] = False
+    for key in ("conversion", "mechanisms"):
+        del predicate[key]
+    del predicate["release"]["privacy"]
+    predicate["nonDp"] = {"optIn": "--allow-non-dp-release", "checks": ["minimum cell size"]}
+    assert list(validator.iter_errors(plain))
+    del predicate["ledger"]
+    validator.validate(plain)
+    full_with_leaves_out = copy.deepcopy(bundle)
+    full_with_leaves_out["predicate"]["ledger"]["entries"][0]["leavesOut"] = ["exact counts"]
+    assert list(validator.iter_errors(full_with_leaves_out))
+    covered = copy.deepcopy(example)
+    covered["predicate"]["release"]["privacy"]["leavesOut"] = ["exact counts"]
+    assert list(validator.iter_errors(covered))
+
+
+def test_a_release_statement_does_not_take_the_bundle_roles() -> None:
+    from jsonschema import Draft202012Validator
+
+    schema, example = _statement_schema()
+    validator = Draft202012Validator(schema)
+    wrong = dict(example)
+    wrong["subject"] = [
+        {"name": "bundle", "digest": {"sha256": "a" * 64}},
+        {"name": "plan", "digest": {"sha256": "b" * 64}},
+    ]
+    assert example["predicate"]["statementOf"] == "release"
+    assert list(validator.iter_errors(wrong))
+
+
+def test_a_ledger_event_has_the_fields_of_its_class_and_no_others() -> None:
+    import copy
+
+    from jsonschema import Draft202012Validator
+
+    schema, example = _statement_schema()
+    validator = Draft202012Validator(schema)
+
+    def with_event(event: dict) -> dict:
+        bundle = _bundle_statement(example)
+        bundle["predicate"]["ledger"]["entries"][0]["event"] = event
+        return bundle
+
+    zcdp = {"class_name": "ZCDpEvent", "rho": "0.25"}
+    validator.validate(with_event(zcdp))
+    assert list(validator.iter_errors(with_event({"class_name": "ZCDpEvent"})))
+    assert list(validator.iter_errors(with_event(dict(zcdp, sigma="1"))))
+    assert list(validator.iter_errors(with_event({"class_name": "SomethingElse", "rho": "1"})))
+    validator.validate(with_event(dict(zcdp, xi="0")))
+    composed = {"class_name": "ComposedDpEvent", "events": [zcdp, copy.deepcopy(zcdp)]}
+    validator.validate(with_event(composed))
+    assert list(validator.iter_errors(with_event({"class_name": "ComposedDpEvent", "events": []})))
+    repeated = {"class_name": "SelfComposedDpEvent", "event": composed, "count": "3"}
+    validator.validate(with_event(repeated))
+    assert list(validator.iter_errors(with_event(dict(repeated, count=3))))
+    assert list(validator.iter_errors(with_event(dict(repeated, count="0"))))
+    sampled = {
+        "class_name": "PoissonSampledDpEvent",
+        "sampling_probability": "0.01",
+        "event": {"class_name": "GaussianDpEvent", "noise_multiplier": "1.1"},
+    }
+    validator.validate(with_event(sampled))
+    assert list(validator.iter_errors(with_event(dict(sampled, event=zcdp))))
+    assert list(validator.iter_errors(with_event(dict(zcdp, rho=0.25))))
+
+
+def test_a_formal_statement_states_its_cover_and_its_measure_fixes_the_method() -> None:
+    import copy
+
+    from jsonschema import Draft202012Validator
+
+    schema, example = _statement_schema()
+    validator = Draft202012Validator(schema)
+    uncovered = copy.deepcopy(example)
+    del uncovered["predicate"]["release"]["privacy"]["covers"]
+    assert list(validator.iter_errors(uncovered))
+
+    approximate = copy.deepcopy(example)
+    approximate["predicate"]["release"]["privacy"]["measure"] = "approximateDP"
+    approximate["predicate"]["release"]["privacy"]["privacyLoss"] = {
+        "epsilon": "1",
+        "delta": "0",
+    }
+    approximate["predicate"]["conversion"] = {"epsilon": "1", "delta": "0", "method": "stated"}
+    approximate["predicate"]["mechanisms"] = ["laplace"]
+    validator.validate(approximate)
+    approximate["predicate"]["conversion"]["method"] = "zcdpClosedForm"
+    assert list(validator.iter_errors(approximate))
+
+    zero_delta = copy.deepcopy(example)
+    zero_delta["predicate"]["conversion"]["delta"] = "0"
+    assert list(validator.iter_errors(zero_delta))
+    stated_under_zcdp = copy.deepcopy(example)
+    stated_under_zcdp["predicate"]["conversion"]["method"] = "stated"
+    assert list(validator.iter_errors(stated_under_zcdp))
+
+
+def test_the_examples_epsilon_is_the_closed_form_rounded_up_to_its_places() -> None:
+    from decimal import ROUND_CEILING, Decimal, localcontext
+
+    _, example = _statement_schema()
+    conversion = example["predicate"]["conversion"]
+    rho = Decimal(example["predicate"]["release"]["privacy"]["privacyLoss"]["rho"])
+    delta = Decimal(conversion["delta"])
+    with localcontext() as context:
+        context.prec = 60
+        figure = rho + 2 * (rho * (1 / delta).ln()).sqrt()
+        places = len(conversion["epsilon"].split(".")[1])
+        rounded = figure.quantize(Decimal(1).scaleb(-places), rounding=ROUND_CEILING)
+    assert places == 3
+    assert format(rounded, "f") == conversion["epsilon"] == "3.967"
+
+
+def test_the_bundle_totals_epsilon_is_what_the_ledger_composes() -> None:
+    from decimal import ROUND_CEILING, Decimal
+
+    from flux_engine.governance.ledger import Entry, Unit, ZCDpEvent, compose
+
+    unit = Unit("gardener", ("lease",))
+    digest = "sha256:" + "c" * 64
+    entry = Entry(digest, ZCDpEvent(Decimal("0.25")), "full", unit)
+    total = compose([entry], "1e-6", unit)
+    assert total.complete is True
+    rounded = total.epsilon.quantize(Decimal("0.000001"), rounding=ROUND_CEILING)
+    assert format(rounded, "f") == "3.542362"
+
+
+def _approximate_bundle(example: dict) -> dict:
+    bundle = _bundle_statement(example)
+    privacy = bundle["predicate"]["release"]["privacy"]
+    privacy["measure"] = "approximateDP"
+    privacy["privacyLoss"] = {"epsilon": "1", "delta": "0"}
+    bundle["predicate"]["conversion"] = {"epsilon": "1", "delta": "0", "method": "stated"}
+    bundle["predicate"]["mechanisms"] = ["laplace"]
+    return bundle
+
+
+def test_the_method_follows_the_ledger_and_the_measure() -> None:
+    import copy
+
+    from jsonschema import Draft202012Validator
+
+    schema, example = _statement_schema()
+    validator = Draft202012Validator(schema)
+
+    def with_method(statement: dict, method: str) -> dict:
+        changed = copy.deepcopy(statement)
+        changed["predicate"]["conversion"]["method"] = method
+        return changed
+
+    bundle = _bundle_statement(example)
+    validator.validate(bundle)
+    assert list(validator.iter_errors(with_method(bundle, "zcdpClosedForm")))
+    assert list(validator.iter_errors(with_method(bundle, "stated")))
+    # A release statement that holds a ledger is read the same way.
+    release = copy.deepcopy(example)
+    release["predicate"]["ledger"] = copy.deepcopy(bundle["predicate"]["ledger"])
+    assert list(validator.iter_errors(release))
+    release["predicate"]["conversion"] = copy.deepcopy(bundle["predicate"]["conversion"])
+    validator.validate(release)
+    # Without a ledger the closed form is the only zeroConcentratedDP method.
+    validator.validate(example)
+    assert list(validator.iter_errors(with_method(example, "flux-ledger/1")))
+    # An approximateDP statement is stated, with or without a ledger kept apart.
+    approximate = _approximate_bundle(example)
+    validator.validate(approximate)
+    assert list(validator.iter_errors(with_method(approximate, "flux-ledger/1")))
+    assert list(validator.iter_errors(with_method(approximate, "zcdpClosedForm")))
+
+
+def test_a_ledger_total_delta_is_at_most_one_in_a_million() -> None:
+    import copy
+
+    from jsonschema import Draft202012Validator
+
+    schema, example = _statement_schema()
+    validator = Draft202012Validator(schema)
+    bundle = _bundle_statement(example)
+
+    def with_delta(delta: str) -> dict:
+        changed = copy.deepcopy(bundle)
+        changed["predicate"]["ledger"]["total"]["delta"] = delta
+        return changed
+
+    for allowed in ("0.000001", "0.0000010", "0.0000005", "0.00000000001"):
+        validator.validate(with_delta(allowed))
+    for refused in ("0.0000011", "0.00001", "0.9", "0.000002"):
+        assert list(validator.iter_errors(with_delta(refused))), refused
+    approximate = _approximate_bundle(example)
+    approximate["predicate"]["ledger"]["total"]["delta"] = "0.9"
+    assert list(validator.iter_errors(approximate))
+
+
+def test_a_loss_epsilon_is_above_zero_and_a_zero_delta_is_written_zero() -> None:
+    import copy
+
+    from jsonschema import Draft202012Validator
+
+    schema, example = _statement_schema()
+    validator = Draft202012Validator(schema)
+    for bad in ("-3", "0", "0.000", "-0.5"):
+        changed = copy.deepcopy(example)
+        changed["predicate"]["conversion"]["epsilon"] = bad
+        assert list(validator.iter_errors(changed)), bad
+        bundle = _bundle_statement(example)
+        bundle["predicate"]["ledger"]["total"]["epsilon"] = bad
+        assert list(validator.iter_errors(bundle)), bad
+    for good in ("0.001", "3.967", "10"):
+        changed = copy.deepcopy(example)
+        changed["predicate"]["conversion"]["epsilon"] = good
+        validator.validate(changed)
+    approximate = _approximate_bundle(example)
+    validator.validate(approximate)
+    for bad in ("0.0", "0.00", "00"):
+        approximate["predicate"]["conversion"]["delta"] = bad
+        assert list(validator.iter_errors(approximate)), bad
+
+
+def test_a_ledger_name_is_bounded_and_has_no_control_character() -> None:
+    import copy
+
+    from jsonschema import Draft202012Validator
+
+    schema, example = _statement_schema()
+    validator = Draft202012Validator(schema)
+    assert schema["$defs"]["LedgerName"]["maxLength"] == 512
+    bundle = _bundle_statement(example)
+
+    def with_name(where: str, field: str, name: str) -> dict:
+        changed = copy.deepcopy(bundle)
+        ledger = changed["predicate"]["ledger"]
+        unit = ledger["unit"] if where == "ledger" else ledger["entries"][0]["unit"]
+        if field == "expose":
+            unit["expose"] = name
+        else:
+            unit["relationships"] = [name]
+        return changed
+
+    for where in ("ledger", "entry"):
+        for field in ("expose", "relationships"):
+            validator.validate(with_name(where, field, "x" * 512))
+            for bad in ("x" * 513, "", "a\nb", "a\x7fb"):
+                assert list(validator.iter_errors(with_name(where, field, bad))), (
+                    where,
+                    field,
+                    bad,
+                )
+
+
+def test_the_statement_copies_the_shared_definitions_of_the_profile_schema() -> None:
+    schema, _ = _statement_schema()
+    profile = json.loads((SPEC / "profile-1-6.schema.json").read_text(encoding="utf-8"))
+    for name in ("Privacy", "PrivacyLoss", "Key", "Name", "Decimal"):
+        mine = dict(schema["$defs"][name], description="")
+        theirs = dict(profile["$defs"][name], description="")
+        assert mine == theirs, name
+
+
+def test_the_schemas_event_classes_are_the_ledgers() -> None:
+    from flux_engine.governance import ledger
+
+    schema, _ = _statement_schema()
+    classes = {}
+    for branch in schema["$defs"]["Event"]["oneOf"]:
+        name = branch["properties"]["class_name"]["const"]
+        required = frozenset(branch["required"]) - {"class_name"}
+        fields = frozenset(branch["properties"]) - {"class_name"}
+        classes[name] = (required, fields - required)
+    assert classes == dict(ledger._FIELDS)
+
+
+def test_the_events_of_the_tests_pass_the_ledgers_reader() -> None:
+    from flux_engine.governance.ledger import parse_event
+
+    zcdp = {"class_name": "ZCDpEvent", "rho": "0.25"}
+    composed = {"class_name": "ComposedDpEvent", "events": [zcdp, dict(zcdp, xi="0")]}
+    for event in (
+        zcdp,
+        composed,
+        {"class_name": "SelfComposedDpEvent", "event": composed, "count": "3"},
+        {
+            "class_name": "PoissonSampledDpEvent",
+            "sampling_probability": "0.01",
+            "event": {"class_name": "GaussianDpEvent", "noise_multiplier": "1.1"},
+        },
+        {"class_name": "EpsilonDeltaDpEvent", "epsilon": "1", "delta": "1e-6"},
+    ):
+        parse_event(event)

@@ -1,0 +1,100 @@
+{
+  "_type": "https://in-toto.io/Statement/v1",
+  "subject": [
+    {
+      "name": "profile",
+      "digest": {
+        "sha256": "894e26a37165bbe9926af7586338576d98020ede89ae75a8d975f1400e012137"
+      }
+    },
+    {
+      "name": "releaseRecord",
+      "digest": {
+        "sha256": "7381125c8adfe38031826005580abb41c31aa6b4ab1cf22ca2ba1ce1782d4326"
+      }
+    }
+  ],
+  "predicateType": "https://agenticstiger.github.io/flux/engine/spec/privacy-statement/1-0-0",
+  "predicate": {
+    "statementOf": "release",
+    "producer": {
+      "name": "fluid profile",
+      "version": "0.45.0"
+    },
+    "issuedAt": "2026-12-02T09:30:00Z",
+    "release": {
+      "digest": "sha256:f778dcb9d97a4c76886862e83c71a84f0e41d3e4f9c1999631f4320b0bfa0c74",
+      "profileFormat": "1-6-0",
+      "privacy": {
+        "measure": "zeroConcentratedDP",
+        "privacyLoss": {
+          "rho": "0.25"
+        },
+        "privacyUnit": {
+          "expose": "gardener",
+          "follows": [
+            {
+              "parent": {
+                "table": "gardener",
+                "columns": [
+                  "id"
+                ]
+              },
+              "child": {
+                "table": "lease",
+                "columns": [
+                  "gardener_id"
+                ]
+              },
+              "maxChildren": 2
+            }
+          ]
+        },
+        "publicStructure": true,
+        "records": "allotments/2026",
+        "covers": "full"
+      }
+    },
+    "formalDp": true,
+    "conversion": {
+      "epsilon": "3.967",
+      "delta": "0.000001",
+      "method": "zcdpClosedForm"
+    },
+    "mechanisms": [
+      "discreteGaussian",
+      "gaussian"
+    ],
+    "policy": {
+      "contract": "sha256:e83adcf2616d7d12d4dd0eb0a0c68bad4c2ac6902f6b1dbb9cf26a2e7b3f3da2",
+      "block": "sha256:988ea6b2d949a38640b0d35c79a37fa391e2271d1d454e294d8a5c40eed78bc6",
+      "result": "met"
+    },
+    "audits": [
+      {
+        "name": "exactMatch",
+        "tool": {
+          "name": "fluid profile audit",
+          "version": "0.45.0"
+        },
+        "metric": "share of generated rows equal to a record",
+        "value": "0",
+        "threshold": "0",
+        "passesWhen": "atMost",
+        "result": "passed"
+      },
+      {
+        "name": "nearestRecord",
+        "tool": {
+          "name": "fluid profile audit",
+          "version": "0.45.0"
+        },
+        "metric": "5th percentile of the distance from a generated row to its nearest record, over that of a holdout row",
+        "value": "1.08",
+        "threshold": "1",
+        "passesWhen": "atLeast",
+        "result": "passed"
+      }
+    ]
+  }
+}

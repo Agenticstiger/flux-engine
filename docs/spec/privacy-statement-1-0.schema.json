@@ -1,0 +1,1335 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agenticstiger.github.io/flux/engine/spec/privacy-statement/1-0-0/FluxPrivacyStatement.json",
+  "title": "FLUX privacy statement, format 1-0-0",
+  "description": "An in-toto Statement v1 whose predicate states the privacy guarantee behind a released profile or a bundle made from one. The shape is checked here; docs/spec/PRIVACY-STATEMENT-SPEC.md states the rules a schema cannot express (digests that match the artefacts, a privacy block equal to the profile's, conversions and totals recomputed, audits recomputed).",
+  "type": "object",
+  "required": [
+    "_type",
+    "subject",
+    "predicateType",
+    "predicate"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "_type": {
+      "const": "https://in-toto.io/Statement/v1"
+    },
+    "subject": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "digest"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "const": "profile"
+              },
+              "digest": {
+                "type": "object",
+                "required": [
+                  "sha256"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "sha256": {
+                    "$ref": "#/$defs/Hex"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "digest"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "const": "releaseRecord"
+              },
+              "digest": {
+                "type": "object",
+                "required": [
+                  "sha256"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "sha256": {
+                    "$ref": "#/$defs/Hex"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "digest"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "const": "bundle"
+              },
+              "digest": {
+                "type": "object",
+                "required": [
+                  "sha256"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "sha256": {
+                    "$ref": "#/$defs/Hex"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "digest"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "const": "plan"
+              },
+              "digest": {
+                "type": "object",
+                "required": [
+                  "sha256"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "sha256": {
+                    "$ref": "#/$defs/Hex"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "predicateType": {
+      "const": "https://agenticstiger.github.io/flux/engine/spec/privacy-statement/1-0-0"
+    },
+    "predicate": {
+      "$ref": "#/$defs/Predicate"
+    }
+  },
+  "$defs": {
+    "Predicate": {
+      "type": "object",
+      "required": [
+        "statementOf",
+        "producer",
+        "issuedAt",
+        "release",
+        "formalDp"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "statementOf": {
+          "enum": [
+            "release",
+            "bundle"
+          ]
+        },
+        "producer": {
+          "type": "object",
+          "required": [
+            "name",
+            "version"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/Text"
+            },
+            "version": {
+              "$ref": "#/$defs/Text"
+            }
+          }
+        },
+        "issuedAt": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+          "description": "RFC 3339 in UTC, to the second, ending in Z. A reader also refuses a date that does not exist.",
+          "format": "date-time"
+        },
+        "release": {
+          "type": "object",
+          "required": [
+            "digest",
+            "profileFormat"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "digest": {
+              "$ref": "#/$defs/Digest"
+            },
+            "profileFormat": {
+              "type": "string",
+              "pattern": "^[0-9]+-[0-9]+-[0-9]+$"
+            },
+            "privacy": {
+              "$ref": "#/$defs/Privacy"
+            }
+          }
+        },
+        "formalDp": {
+          "type": "boolean"
+        },
+        "conversion": {
+          "type": "object",
+          "required": [
+            "epsilon",
+            "delta",
+            "method"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "epsilon": {
+              "$ref": "#/$defs/PositiveDecimal"
+            },
+            "delta": {
+              "$ref": "#/$defs/ConversionDelta"
+            },
+            "method": {
+              "enum": [
+                "zcdpClosedForm",
+                "flux-ledger/1",
+                "stated"
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "method"
+                ],
+                "properties": {
+                  "method": {
+                    "enum": [
+                      "zcdpClosedForm",
+                      "flux-ledger/1"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "delta": {
+                    "$ref": "#/$defs/OpenUnit"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "mechanisms": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "discreteGaussian",
+              "gaussian",
+              "laplace"
+            ]
+          }
+        },
+        "nonDp": {
+          "type": "object",
+          "required": [
+            "optIn",
+            "checks"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "optIn": {
+              "$ref": "#/$defs/Text"
+            },
+            "checks": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 64,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/Text"
+              }
+            }
+          }
+        },
+        "ledger": {
+          "type": "object",
+          "required": [
+            "version",
+            "accountant",
+            "unit",
+            "entries",
+            "total",
+            "complete"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "version": {
+              "const": "flux-ledger/1"
+            },
+            "accountant": {
+              "type": "object",
+              "required": [
+                "name",
+                "version"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "$ref": "#/$defs/Text"
+                },
+                "version": {
+                  "$ref": "#/$defs/Text"
+                }
+              }
+            },
+            "unit": {
+              "$ref": "#/$defs/LedgerUnit"
+            },
+            "entries": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 1024,
+              "items": {
+                "$ref": "#/$defs/Entry"
+              }
+            },
+            "total": {
+              "type": "object",
+              "required": [
+                "epsilon",
+                "delta",
+                "deltaConverted"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "epsilon": {
+                  "$ref": "#/$defs/PositiveDecimal"
+                },
+                "delta": {
+                  "description": "The ledger's delta: above 0 and at most 0.000001.",
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/OpenUnit"
+                    },
+                    {
+                      "pattern": "^0\\.(0{6,}[0-9]*[1-9][0-9]*|0000010*)$"
+                    }
+                  ]
+                },
+                "deltaConverted": {
+                  "$ref": "#/$defs/OpenUnit"
+                }
+              }
+            },
+            "complete": {
+              "type": "boolean"
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "complete"
+                ],
+                "properties": {
+                  "complete": {
+                    "const": true
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "entries": {
+                    "items": {
+                      "properties": {
+                        "covers": {
+                          "const": "full"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "entries": {
+                    "contains": {
+                      "required": [
+                        "covers"
+                      ],
+                      "properties": {
+                        "covers": {
+                          "const": "partial"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "policy": {
+          "type": "object",
+          "required": [
+            "contract",
+            "block",
+            "result"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "contract": {
+              "$ref": "#/$defs/Digest"
+            },
+            "block": {
+              "$ref": "#/$defs/Digest"
+            },
+            "result": {
+              "const": "met"
+            }
+          }
+        },
+        "audits": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/Audit"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "formalDp": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "conversion",
+              "mechanisms"
+            ],
+            "properties": {
+              "release": {
+                "required": [
+                  "privacy"
+                ],
+                "properties": {
+                  "privacy": {
+                    "required": [
+                      "covers"
+                    ]
+                  }
+                }
+              }
+            },
+            "not": {
+              "required": [
+                "nonDp"
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "nonDp"
+            ],
+            "properties": {
+              "release": {
+                "not": {
+                  "required": [
+                    "privacy"
+                  ]
+                }
+              }
+            },
+            "allOf": [
+              {
+                "not": {
+                  "required": [
+                    "conversion"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "mechanisms"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "ledger"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "statementOf": {
+                "const": "bundle"
+              },
+              "formalDp": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "ledger"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "formalDp",
+              "release"
+            ],
+            "properties": {
+              "formalDp": {
+                "const": true
+              },
+              "release": {
+                "required": [
+                  "privacy"
+                ],
+                "properties": {
+                  "privacy": {
+                    "required": [
+                      "measure"
+                    ],
+                    "properties": {
+                      "measure": {
+                        "const": "approximateDP"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "conversion": {
+                "properties": {
+                  "method": {
+                    "const": "stated"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "formalDp",
+              "release"
+            ],
+            "properties": {
+              "formalDp": {
+                "const": true
+              },
+              "release": {
+                "required": [
+                  "privacy"
+                ],
+                "properties": {
+                  "privacy": {
+                    "required": [
+                      "measure"
+                    ],
+                    "properties": {
+                      "measure": {
+                        "const": "zeroConcentratedDP"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "if": {
+              "required": [
+                "ledger"
+              ]
+            },
+            "then": {
+              "properties": {
+                "conversion": {
+                  "properties": {
+                    "method": {
+                      "const": "flux-ledger/1"
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "conversion": {
+                  "properties": {
+                    "method": {
+                      "const": "zcdpClosedForm"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "conversion"
+            ],
+            "properties": {
+              "conversion": {
+                "required": [
+                  "method"
+                ],
+                "properties": {
+                  "method": {
+                    "const": "flux-ledger/1"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "ledger"
+            ]
+          }
+        }
+      ]
+    },
+    "Audit": {
+      "type": "object",
+      "required": [
+        "name",
+        "tool",
+        "metric",
+        "value",
+        "threshold",
+        "passesWhen",
+        "result"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "tool": {
+          "type": "object",
+          "required": [
+            "name",
+            "version"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/Text"
+            },
+            "version": {
+              "$ref": "#/$defs/Text"
+            }
+          }
+        },
+        "metric": {
+          "$ref": "#/$defs/Text"
+        },
+        "value": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "threshold": {
+          "$ref": "#/$defs/Decimal"
+        },
+        "passesWhen": {
+          "enum": [
+            "atMost",
+            "atLeast"
+          ]
+        },
+        "result": {
+          "enum": [
+            "passed",
+            "failed"
+          ]
+        }
+      }
+    },
+    "Entry": {
+      "type": "object",
+      "required": [
+        "release",
+        "event",
+        "covers",
+        "unit"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "release": {
+          "$ref": "#/$defs/Digest"
+        },
+        "event": {
+          "$ref": "#/$defs/Event"
+        },
+        "covers": {
+          "enum": [
+            "full",
+            "partial"
+          ]
+        },
+        "leavesOut": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]+$"
+          },
+          "description": "Present exactly when covers is partial."
+        },
+        "unit": {
+          "$ref": "#/$defs/LedgerUnit"
+        },
+        "groupSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "stated": {
+          "type": "object",
+          "required": [
+            "epsilon",
+            "delta"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "epsilon": {
+              "$ref": "#/$defs/LedgerDecimal"
+            },
+            "delta": {
+              "$ref": "#/$defs/LedgerDecimal"
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "covers": {
+                "const": "partial"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "leavesOut"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "leavesOut"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "Event": {
+      "description": "A DP event of ADR 0041 section 2, in dp-accounting's vocabulary: class_name and that class's fields, as the ledger's reader takes them (flux_engine.governance.ledger.parse_event). Numbers are decimal strings, and a count is a whole number of at least 1 written as a string. The shape is checked here; the ledger's own reader checks the values (a parameter above zero where it must be, a sampling probability in (0, 1], xi zero, nesting, size).",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "class_name",
+            "rho"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "class_name": {
+              "const": "ZCDpEvent"
+            },
+            "rho": {
+              "$ref": "#/$defs/LedgerDecimal"
+            },
+            "xi": {
+              "$ref": "#/$defs/LedgerDecimal"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "class_name",
+            "noise_multiplier"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "class_name": {
+              "const": "GaussianDpEvent"
+            },
+            "noise_multiplier": {
+              "$ref": "#/$defs/LedgerDecimal"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "class_name",
+            "sigma"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "class_name": {
+              "const": "DiscreteGaussianDpEvent"
+            },
+            "sigma": {
+              "$ref": "#/$defs/LedgerDecimal"
+            },
+            "sensitivity": {
+              "$ref": "#/$defs/LedgerDecimal"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "class_name",
+            "noise_multiplier"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "class_name": {
+              "const": "LaplaceDpEvent"
+            },
+            "noise_multiplier": {
+              "$ref": "#/$defs/LedgerDecimal"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "class_name",
+            "sampling_probability",
+            "event"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "class_name": {
+              "const": "PoissonSampledDpEvent"
+            },
+            "sampling_probability": {
+              "$ref": "#/$defs/LedgerDecimal"
+            },
+            "event": {
+              "$ref": "#/$defs/GaussianEvent"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "class_name",
+            "event",
+            "count"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "class_name": {
+              "const": "SelfComposedDpEvent"
+            },
+            "event": {
+              "$ref": "#/$defs/Event"
+            },
+            "count": {
+              "$ref": "#/$defs/EventCount"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "class_name",
+            "events"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "class_name": {
+              "const": "ComposedDpEvent"
+            },
+            "events": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/Event"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "class_name",
+            "epsilon",
+            "delta"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "class_name": {
+              "const": "EpsilonDeltaDpEvent"
+            },
+            "epsilon": {
+              "$ref": "#/$defs/LedgerDecimal"
+            },
+            "delta": {
+              "$ref": "#/$defs/LedgerDecimal"
+            }
+          }
+        }
+      ]
+    },
+    "LedgerUnit": {
+      "type": "object",
+      "required": [
+        "expose",
+        "relationships"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "expose": {
+          "$ref": "#/$defs/LedgerName"
+        },
+        "relationships": {
+          "type": "array",
+          "maxItems": 1024,
+          "items": {
+            "$ref": "#/$defs/LedgerName"
+          }
+        }
+      }
+    },
+    "LedgerDecimal": {
+      "description": "A decimal string as the ledger writes one (ADR 0041): digits with an optional fraction and an optional exponent, at most 64 characters. The one place a number of the statement may carry an exponent.",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]{1,9})?$"
+    },
+    "Privacy": {
+      "description": "The profile's privacy block, copied as the profile writes it (PROFILE-SPEC.md section 3a).",
+      "type": "object",
+      "required": [
+        "measure",
+        "privacyLoss",
+        "privacyUnit"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "measure": {
+          "enum": [
+            "zeroConcentratedDP",
+            "approximateDP"
+          ]
+        },
+        "privacyLoss": {
+          "$ref": "#/$defs/PrivacyLoss"
+        },
+        "privacyUnit": {
+          "type": "object",
+          "required": [
+            "expose"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "expose": {
+              "$ref": "#/$defs/Name",
+              "description": "One row of this expose is the unit: neighbouring data sets differ by adding or removing one row of it, together with the rows that follow it when the unit lists relationships in follows."
+            },
+            "follows": {
+              "description": "Format 1-4-0. The relationships whose child rows go with a row of the expose. Each names one entry of the profile's relationships and a fixed public cap on children per parent row. The entries form a tree rooted at the expose: a table is the child of one entry only, the parent of every entry is the expose or the child of another, and there is no cycle (PROFILE-SPEC.md section 3a).",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 1024,
+              "items": {
+                "type": "object",
+                "required": [
+                  "parent",
+                  "child",
+                  "maxChildren"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "parent": {
+                    "$ref": "#/$defs/Key"
+                  },
+                  "child": {
+                    "$ref": "#/$defs/Key"
+                  },
+                  "maxChildren": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  }
+                }
+              }
+            }
+          }
+        },
+        "publicStructure": {
+          "type": "boolean",
+          "description": "True when the levels and bin edges of the profile's histograms and cliques, the bins of every groupByBins, the group keys of its grouped noisy statistics, the sampleSize bands, every rowFloor and every maxChildren were chosen without the data, or are part of the release. The engine cannot check it, and a profile without it is not graded P3."
+        },
+        "records": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$",
+          "description": "Format 1-6-0. An identifier the owner chooses for the set of records the release is made from: 1 to 256 characters of ASCII letters, digits and . _ : / -, starting with a letter or a digit. It is never a digest of the records' content."
+        },
+        "covers": {
+          "enum": [
+            "full",
+            "partial"
+          ],
+          "description": "Format 1-6-0. full when the release's noise bounds everything it published from the records, partial when it published more than that. Required in a document that names 1-6-0 and holds a privacy block."
+        },
+        "leavesOut": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]+$"
+          },
+          "description": "Format 1-6-0. Distinct texts naming a part of the release its noise does not bound, such as an exact one-way count. Present exactly when covers is partial. Its order carries no meaning."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "covers"
+            ],
+            "properties": {
+              "covers": {
+                "const": "partial"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "leavesOut"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "covers"
+            ],
+            "properties": {
+              "covers": {
+                "const": "full"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "leavesOut"
+              ]
+            }
+          }
+        }
+      ],
+      "dependentRequired": {
+        "leavesOut": [
+          "covers"
+        ]
+      }
+    },
+    "PrivacyLoss": {
+      "description": "A privacy loss: rho under zero-concentrated DP, or epsilon and delta under approximate DP. The measure of the privacy block says which, and the reader checks that every part is in that measure.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "rho"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rho": {
+              "$ref": "#/$defs/Decimal"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "epsilon",
+            "delta"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "epsilon": {
+              "$ref": "#/$defs/Decimal"
+            },
+            "delta": {
+              "$ref": "#/$defs/Decimal"
+            }
+          }
+        }
+      ]
+    },
+    "Key": {
+      "type": "object",
+      "required": [
+        "table",
+        "columns"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "table": {
+          "$ref": "#/$defs/Name"
+        },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/Name"
+          }
+        }
+      }
+    },
+    "Name": {
+      "description": "A non-empty name, in Unicode Normalization Form C.",
+      "type": "string",
+      "minLength": 1
+    },
+    "Decimal": {
+      "description": "An exact decimal written as a string: no exponent, no plus sign, no leading zeros, and at most 1000 digits.",
+      "type": "string",
+      "maxLength": 1002,
+      "pattern": "^-?(?=(?:\\.?[0-9]){1,1000}$)(0|[1-9][0-9]*)(\\.[0-9]+)?$"
+    },
+    "OpenUnit": {
+      "description": "A decimal string above 0 and below 1.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/Decimal"
+        },
+        {
+          "pattern": "^0\\.[0-9]*[1-9][0-9]*$"
+        }
+      ]
+    },
+    "Digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "sha256: and 64 lowercase hexadecimal digits."
+    },
+    "Hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "Text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]+$"
+    },
+    "ConversionDelta": {
+      "description": "A decimal string below 1: above 0, or exactly \"0\" when the method is stated (pure DP, stated as approximate DP with delta 0).",
+      "anyOf": [
+        {
+          "const": "0"
+        },
+        {
+          "$ref": "#/$defs/OpenUnit"
+        }
+      ]
+    },
+    "GaussianEvent": {
+      "type": "object",
+      "required": [
+        "class_name",
+        "noise_multiplier"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "class_name": {
+          "const": "GaussianDpEvent"
+        },
+        "noise_multiplier": {
+          "$ref": "#/$defs/LedgerDecimal"
+        }
+      },
+      "description": "A GaussianDpEvent: the only event a Poisson-sampled event may hold."
+    },
+    "EventCount": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "PositiveDecimal": {
+      "description": "A decimal string above 0: the Decimal form with no minus sign and at least one digit that is not zero.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/Decimal"
+        },
+        {
+          "pattern": "^[0-9.]*[1-9][0-9.]*$"
+        }
+      ]
+    },
+    "LedgerName": {
+      "description": "A name in a ledger unit: 1 to 512 characters, no control character.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]+$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "predicate": {
+            "properties": {
+              "statementOf": {
+                "const": "release"
+              }
+            },
+            "required": [
+              "statementOf"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "allOf": [
+              {
+                "contains": {
+                  "properties": {
+                    "name": {
+                      "const": "profile"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ]
+                }
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "name": {
+                      "const": "releaseRecord"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "predicate": {
+            "properties": {
+              "statementOf": {
+                "const": "bundle"
+              }
+            },
+            "required": [
+              "statementOf"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "allOf": [
+              {
+                "contains": {
+                  "properties": {
+                    "name": {
+                      "const": "bundle"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ]
+                }
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "name": {
+                      "const": "plan"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

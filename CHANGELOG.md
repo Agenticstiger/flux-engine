@@ -249,13 +249,26 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   the receipt does not hold, and a step's report names the checkpoint it resumed from and the ticks it regenerated.
   A checkpoint is a cache: no head or row reads it. A body line is about 350 bytes per entity before gzip; for
   100,000 entities a body is 37 MB plain and under 1 MB stored, written in about 6 seconds and read back in about 7.
+
+- A privacy statement, format 1-0-0 (`PRIVACY-STATEMENT-SPEC.md`, `privacy-statement-1-0.schema.json` and
+  `privacy-statement-1-0-example.json`): an in-toto Statement v1 whose predicate states the guarantee behind a released
+  profile (subjects: the profile and the owner's record of the release) or a bundle (subjects: the bundle and its
+  plan). It carries the profile's `privacy` block as written, the loss as an epsilon at a delta with the conversion
+  named, the mechanisms, the ledger of the records with its total (ADR 0041), the policy the release was checked
+  against, and each empirical check with its threshold; an output-checked release states that no formal guarantee
+  stands behind it, and the owner's opt-in. The page says what a reader checks: the signature offline, the subject
+  digests, the copied block, the conversion and the ledger's total recomputed (rounded up to the places the statement
+  writes), the ledger's entry for the release, its unit and its `complete`, and each check's result. A ledger event is
+  checked against the shape of its dp-accounting class, a formal statement must state its cover, and the measure and
+  the ledger fix the conversion method: pure DP is stated as approximate DP with delta 0, and a ledger's delta is at most
+  0.000001. No command writes or reads one yet.
 - `docs/spec/MODEL-LOCK-SPEC.md` fixes, before any of it is built, what the model-assisted mode needs to know
   about a local model and how a person carries one to a machine with no network: model servers on a literal
   loopback address only, with a probe whose ports are configuration (no server's default port is fixed); a model
   lock, format 1-0-0, that pins each model's files by their sha256 with a digest over them, its source and
   revision, its licence (permissive terms or labelled custom terms) and its training data disclosure, and refuses
-  a model declared as trained on the records; the CycloneDX 1.7 entry a run records for each model and server it
-  used; and an offline kit, format 1-0-0, of the engine's wheels, a model server and the model files under one
+  a model declared as trained on the records; the CycloneDX 1.7 entry a model-assisted clone records for each
+  model it may use and each server; and an offline kit, format 1-0-0, of the engine's wheels, a model server and the model files under one
   manifest, checked with the standard library before anything is installed. No model or model server is ever
   downloaded, the probe sends no key, and the kit builder fetches only the wheels a person lists, pinned by hashes
   they supply. Schemas and examples of both formats are beside the page.
