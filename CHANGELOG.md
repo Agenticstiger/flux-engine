@@ -74,6 +74,18 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `status IS DISTINCT FROM 'ENDED'` (a version whose marker column holds no value keeps its rows), joined by `AND` to a `when` the kind already has; the value is written as a literal of the
   column's type, quoted by the expression writer. A marker column the periods cannot read leaves the table
   unprojected, with the reason. A contract without an end marker writes the bundle it wrote before.
+- `init` carried a tracked column whose release withholds one row of its moves, or whose every move is a withheld
+  cell, so every later version kept the column's first value. A withheld cell of a published row still shares what
+  the row's size leaves, and now shows that the column moves when that is more than nothing or the size is withheld
+  too. A withheld row is read as an even move to every level the column declares and can move to (not its own
+  level, not the end marker's value, not a level the contract drops), as a row with no data reads under a uniform
+  prior, when a published row of such a level shows a move and a chain can reach the row's level; where those rows
+  could not fit in a bundle file, the column is carried. The ledger note of the column's `transitions` and the notes
+  `init` prints name each row read that way, and the register marks each one assumed. Where several columns would
+  be tracked and the release publishes no `reasons` to share the changes between them, a column whose reading rests
+  on withheld counts (a withheld row, or moves no published count shows) is carried, so the history is still
+  written. A `transitions` withheld whole is still carried. A profile that withholds no cell of a tracked column
+  writes the bundle it wrote before (ADR 0017, amendment of 2026-12-01).
 - A clone directory whose creation was refused after it made the missing directories above it now removes them. A
   reader's check no longer refuses a tick a live writer committed after the reader loaded. A clone directory handle
   whose write failed part way takes no further write until the clone is opened again, which repairs it. A stream
@@ -181,6 +193,15 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   stated loss below its recomputation and a delta split with nothing left are refused (`FLX-4006` to `FLX-4009`).
   `tests/vectors/privacy-ledger-vectors.json` pins the figures, and `tests/vectors/privacy-ledger-oracle.json` holds
   dp-accounting 0.7.0's, run apart by `scripts/ledger_oracle.py`. No plan, run or golden moves.
+- Profile format 1-6-0 (`PROFILE-SPEC.md`, `profile-1-6.schema.json` and `profile-1-6-history-example.json`). The
+  `privacy` block gains `records` (an identifier the owner chooses for the set of records the release is made from),
+  `covers` (`full` or `partial`, required in a 1-6-0 document that holds a `privacy` block) and `leavesOut` (the parts
+  of a `partial` release its noise does not bound). A tracked column of a table's `history` gains `structural`: the
+  moves the source rules out by a declared rule, whose cells of `transitions` are zero and take no weight. A
+  `references` entry no longer keeps a profile from P3 when it is a reference table the unit does not reach and that
+  relates into no reached table, since the guarantee treats it as fixed public data, and a release that states
+  `covers: partial` is never P3 (ADR 0020, amendment of 2026-12-01). A document of an earlier format reads and is
+  graded as before.
 - A clone keeps checkpoints, and `fluxsim clone resume [--from genesis]` resumes one. A checkpoint is a header and a
   gzip NDJSON body in an artefact store at `checkpoints/` in the clone directory, committed by `checkpoints.json`
   after both blobs: the genesis checkpoint at `start`, one after a committed tick every 100 ticks or 5 wall

@@ -1,4 +1,4 @@
-# Profile document: normative specification (format 1-5-0)
+# Profile document: normative specification (format 1-6-0)
 
 A profile is a JSON document of aggregate statistics about the data a bundle
 imitates. A profiler computes it where the data lives and lets out only
@@ -9,10 +9,10 @@ of from a committed slice (§7).
 
 Normative files beside this page:
 
-- [`profile-1-5.schema.json`](profile-1-5.schema.json): the JSON Schema, whose
-  `$id` is `https://agenticstiger.github.io/flux/engine/spec/profile/1-5-0/FluxProfile.json`.
-  It validates format `1-0-0` to `1-4-0` documents too. The schemas of
-  [`1-4-0`](profile-1-4.schema.json), [`1-3-0`](profile-1-3.schema.json), [`1-2-0`](profile-1-2.schema.json),
+- [`profile-1-6.schema.json`](profile-1-6.schema.json): the JSON Schema, whose
+  `$id` is `https://agenticstiger.github.io/flux/engine/spec/profile/1-6-0/FluxProfile.json`.
+  It validates format `1-0-0` to `1-5-0` documents too. The schemas of
+  [`1-5-0`](profile-1-5.schema.json), [`1-4-0`](profile-1-4.schema.json), [`1-3-0`](profile-1-3.schema.json), [`1-2-0`](profile-1-2.schema.json),
   [`1-1-0`](profile-1.schema.json) and [`1-0-0`](profile-1-0.schema.json) are kept as published.
   The schema checks the shape. The rules it cannot express are stated here,
   and the reader (`flux_stats.profile`, in the flux-stats distribution the
@@ -33,7 +33,10 @@ Normative files beside this page:
   [`profile-1-4-follows-example.json`](profile-1-4-follows-example.json) is a profile whose unit of privacy follows
   a relationship (section 3a).
   [`profile-1-5-history-example.json`](profile-1-5-history-example.json) is a profile of format `1-5-0` with a noisy
-  history and two noisy null counts (section 3a). The tests read all eight and validate them against the schemas.
+  history and two noisy null counts (section 3a).
+  [`profile-1-6-history-example.json`](profile-1-6-history-example.json) is a profile of format `1-6-0` with a noisy
+  history whose tracked column has structural moves, a reference table the unit does not reach, and the cover of its
+  release (sections 3a, 5 and 5b). The tests read all nine and validate them against the schemas.
 
 Every statistic in a profile is an instance of a registered definition
 (`flux_stats`, one definition per statistic). The statistics that the
@@ -304,6 +307,9 @@ how the loss is accounted for.
 | `privacyLoss` | The total privacy loss of the release: `{ "rho": r }` under zero-concentrated DP, `{ "epsilon": e, "delta": d }` under approximate DP. Each is a decimal string; `rho` and `epsilon` are above zero and `delta` lies in `[0, 1)`. |
 | `privacyUnit` | `{ "expose": id }`: the unit of privacy is one row of that expose. In format `1-4-0` it may also hold `follows`, and the unit is then one row with the child rows it takes with it (below). Neighbouring data sets differ by adding or removing one unit (OpenDP's symmetric distance at distance one). |
 | `publicStructure` | Optional boolean. `true` declares that the structure of the release was chosen without the data, or is part of it. See below. |
+| `records` | Format `1-6-0`, optional. An identifier the owner chooses for the set of records the release is made from, 1 to 256 characters of ASCII letters, digits and `.`, `_`, `:`, `/` and `-`, starting with a letter or a digit. Two releases are kept in separate ledgers only when both carry `records` and the values differ; a release without it is counted with the profile a run pins (ADR 0041). It is never a digest of the records' content. |
+| `covers` | Format `1-6-0`: `full` when the release's noise bounds everything it published from the records, `partial` when it published more than that. Required in a document that names `1-6-0` and holds a `privacy` block. |
+| `leavesOut` | Format `1-6-0`: a list of 1 to 64 distinct texts, each 1 to 256 characters with no control character, naming a part of the release its noise does not bound, such as an exact one-way count. Present exactly when `covers` is `partial`. Its order carries no meaning. |
 
 **The `noise` block** of a statistic or a clique holds exactly `mechanism`, `scale` and
 `privacyLoss`:
@@ -390,6 +396,17 @@ spends any of: a stated loss is an upper bound, and overstating it is the conser
 total below what the parts spend is refused. The grade comes from the statistics and never from the
 block alone, so a block that nothing spends earns no grade (ADR 0020). The reader does not check that a mechanism of the stated kind
 and scale made the numbers: it reads numbers, not samplers.
+
+**The cover (format `1-6-0`).** `records`, `covers` and `leavesOut` are what a ledger of the records needs (ADR 0041):
+which records the release came from, and whether its noise bounds all it published. The reader checks their shapes
+and that `leavesOut` is present exactly when `covers` is `partial`, and refuses anything else (`FLX-5036`). It
+cannot check that `covers: full` is true, as it cannot check that noise was drawn: the evidence prints the three as
+stated. A profile of an earlier format that holds a `privacy` block reads as `full` only when it is graded P3, and as
+`partial` otherwise, with `leavesOut` taken from the reasons its grade gives. A document whose `covers` is `partial`
+is never graded P3, and its evidence states what it leaves out (ADR 0041, section 6). A `covers` of `full` on a
+document that holds a statistic the grade counts as exact does not make it P3, and the evidence states the
+contradiction. A reference table the grade treats as fixed public data is not published from the records, so it
+needs no `leavesOut` entry.
 
 ### A unit that follows its child rows (format `1-4-0`)
 
@@ -492,7 +509,8 @@ which the declaration allows. The group keys are the levels of a `groupBy` colum
 it names, and the names themselves come from the declaration, not from a count. A `sampleSize` band is a
 number of records stated beside noisy values, so it too is chosen without the data or is part of the release.
 A profile of an earlier format keeps the declaration it had, which covers the levels, the bin edges and the
-`sampleSize` bands.
+`sampleSize` bands. In format `1-6-0` it also covers the `structural` pairs of a tracked column (§5), which come from
+a rule the source declares and never from the counts of the records.
 
 When a later format reads estimated cliques (§5a), an estimate's `variance` must be a function of the
 measurement design and the noise scales only, and it joins this list: a variance computed from the data would be
@@ -501,14 +519,26 @@ a number released outside the account.
 **P3.** A run is graded P3 (ADR 0020) only when the profile has the account and the declaration, and every
 statistic and metric it holds that the engine can read is noisy under that account: no `rowCount`, no column
 metric, no statistic without a `noise` block, no query statistic without one (format `1-5-0`), and no `periods`,
-`invariants` or `references` section, none of which can be released with noise. A `columnPairs` entry is noisy when
+`invariants` or `references` section, none of which can be released with noise. In a document that names `1-6-0`, a
+`references` entry whose table the unit does not reach (`m_T = 0`, "A unit that follows its child rows" above) no
+longer keeps a profile from P3: the guarantee treats that table as fixed public data, the same in every neighbouring
+data set, so publishing it whole spends none of the budget. A table that a row of the unit only references, such as a
+catalogue a tracked column's key points into, is not reached. A table that relates into a reached table, directly
+or through other tables (it is the child of a `relationships` entry whose parent is a reached table, or of one whose
+parent relates into one), is not such a reference either: its rows can carry keys of the unit's rows. A `references`
+entry whose table the unit reaches (`m_T >= 1`), or whose table relates into a reached table, still keeps a profile
+from P3, and so does every `references` entry in a document of an earlier format. A `references` name that is also a
+name of `tables` is reached, and relates into a reached table, exactly as that table does. The reader checks reach
+and relating only through the profile's own `relationships` and `follows`: that a reference table holds nothing about
+the records, such as no key of a unit's row, is the owner's declaration, and `EVIDENCE.md` names each `references`
+entry the grade treats as fixed (ADR 0020, amendment of 2026-12-01). A `columnPairs` entry is noisy when
 every statistic in it
 carries a `noise` block, so a `correlation/1` keeps a profile from P3 and a rank correlation need not. A
 relationship is noisy when every statistic in it carries `noise` (so it holds no `mean/1` and no quantile) and
 it holds no `dates` and no `exposure`. A statistic with `groupByBins` or `groupByLink` is noisy when it carries
 `noise`, a clique of either definition is always noisy, `cliqueSelection` is accounting and never keeps a
 profile from P3, and the unit's `follows` is part of the account: `EVIDENCE.md` states the unit with what it
-follows and names the tables the unit does not reach, which the guarantee treats as fixed. A `history` keeps a profile from P3 unless every member it holds carries noise (format `1-5-0`, "A noisy history" below); a `per`
+follows and names the tables the unit does not reach and the `references` entries, which the guarantee treats as fixed. A `history` keeps a profile from P3 unless every member it holds carries noise (format `1-5-0`, "A noisy history" below); a `per`
 statistic and a `datePairs` or `calendar` histogram without noise keep a profile from P3, as before. A member
 the grade does not know counts as released without noise.
 
@@ -558,11 +588,29 @@ shares add with the rest of the budget (basic composition, above).
 2. The `maxChildren` bounding of `T` keeps or drops an entity's versions together, by a rule that reads only that
    parent's rows, so the history describes whole entities.
 3. `publicStructure: true` also covers the bins of `versionsPerEntity`, `firstStart` and `versionLength`, the
-   levels of `initial` and of `transitions`, and the candidate columns of `columns`. The levels of `chain` and of
+   levels of `initial` and of `transitions`, the candidate columns of `columns` and, in format `1-6-0`, the
+   `structural` pairs of a tracked column. The levels of `chain` and of
    `lastVersion` are fixed by the format, and the levels of `reasons` follow from the candidate columns.
 
+**Moves the source rules out (format `1-6-0`).** A tracked column's `structural` pairs (§5) are cells of its
+`transitions` that are zero because the source enforces a declared rule, not because of a count. In a noisy
+`transitions` the profiler draws no noise for such a cell and writes its `noisyCounts` value as the text `0`, and a
+structural cell holding any other text, `0.0` and `-0` included, is refused (`FLX-5036`). The reader reads the group
+by the rule above over the group's other cells, the structural cells left out, so a structural cell takes no weight
+however the noise falls; when those cells add up to zero or less, their shares are equal. The cell of a group's own
+value counts no change by the format, so it is never a structural pair. It takes part in the rule like any other
+cell and is read as a change that moves nothing: a group whose weight lies wholly on it, as a group of which every
+other cell is structural may, is a value the column does not leave, and the engine draws no change from it. A pair
+is structural only because the source declares the rule: a pair chosen because its cell was zero in the records is
+not structural, and the declaration about structure covers the pairs (the third point above). Removing a
+unit changes no structural cell, since the rule holds in every neighbouring data set, so the member's charge is
+unchanged. The profiler owes one more thing, stated and not checked: it checks the records against each rule it
+declares structural and refuses the release, naming the column and the rule and never a count, when a ruled-out move
+occurs, so it never publishes a structural zero over a real count.
+
 **P3.** A history whose every member carries noise under the account no longer keeps a profile from P3. A history
-with any member without noise does, as before.
+with any member without noise does, as before. A structural cell carries no noise and never keeps a profile from P3:
+like a relationship's `structural` class, it states a declared rule of the source and nothing about its records.
 
 ### A noisy null count (format `1-5-0`)
 
@@ -750,6 +798,16 @@ earlier format and holds it is refused with `FLX-5036`. Its members:
   group keyed by a value's text counts the column's next value, one level per next value, over the
   changes of an entity where the column moves, so no cell counts a change from a value to itself.
   The records whose current value is NULL are one more group, never written, as for a `groupBy`.
+  In format `1-6-0` an entry may also hold `structural`: a non-empty list of distinct `{ "from", "to" }` pairs, each
+  a move of the column from the current value `from` to the next value `to` that the source rules out by a declared
+  rule, such as a move its contract does not allow among the moves it lists for the column, or a move out of the value
+  that marks an entity's end. `from` and `to` are two different levels of `transitions`, and an entry holds at most
+  65 536 pairs. The cell of each pair is zero. In an exact `transitions`, a published group states the cell of each
+  structural pair as the count 0 with status `F`, whatever the disclosure rule; a group that is withheld states none
+  of its cells, as before. A noisy one is read as §3a says ("Moves the source rules out"). A published group whose
+  structural cell is withheld or is not 0, a pair whose levels are not levels of `transitions` or are equal, and a pair
+  named twice are refused (`FLX-5036`). A history the engine writes
+  from such a profile never draws a structural move.
 - `reasons` (optional, and only with `columns`): an ungrouped `levelHistogram/1` of the changes by
   the one tracked column they move. Its levels are names of the entries of `columns`, and
   `several` for a change that moves more than one.
@@ -1194,7 +1252,8 @@ table, dimension and overall, which `ship` packs as `run/scorecard.json`
 The format grows by minor versions, and a minor version only adds: an
 optional key, a section, a registered definition, a period, a value a list
 may hold. It never removes a key, never makes an optional key required, and
-never changes what a key of format `1-0-0` means. So every `1-0-0` document
+never changes what a key of format `1-0-0` means. A format may require a key it adds, in the documents that name it,
+when it says so; no document of an earlier format changes. So every `1-0-0` document
 stays valid, a later reader reads it exactly as this one does, and its
 digest does not move. A document that uses an addition names its minor
 version in `_schemaURL` (`.../profile/1-3-0/FluxProfile.json`), so a reader
@@ -1237,6 +1296,16 @@ document that holds any of them names `1-5-0`, and one that names an earlier
 format and holds one is refused (`FLX-5036`). A document that holds neither reads as it did and keeps its digest.
 The schema `profile-1-5.schema.json` validates documents of formats `1-0-0` to `1-5-0`, and the earlier schemas are
 kept as published.
+
+Format `1-6-0` adds `records` and `leavesOut` in the `privacy` block, both optional, and `covers`, which a document
+that names `1-6-0` and holds a `privacy` block must hold (ADR 0041, section 6): the one key a format requires in the
+documents that name it. It also adds `structural` on a tracked column of a table's `history` (§3a, §5), optional.
+Nothing that names an earlier format changes. In a
+document that names `1-6-0`, a `references` entry whose table the unit does not reach, and that relates into no
+reached table, no longer keeps a profile from P3 (§3a); a document of an earlier format is graded as before. A document that holds any of the additions names
+`1-6-0`, and one that names an earlier format and holds one is refused (`FLX-5036`). A document that holds none of
+them reads as it did and keeps its digest. The schema `profile-1-6.schema.json` validates documents of formats
+`1-0-0` to `1-6-0`, and the earlier schemas are kept as published.
 
 Every addition is an aggregate that a profiler computes where the data
 lives. The engine still reads no record, and `flux_stats` still imports

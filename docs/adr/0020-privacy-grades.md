@@ -16,6 +16,8 @@ the weakest of the profile's and every declared plugin's.
 
 **Amended 2026-11-29:** a floor of `P3` or `P4` is met only within a ceiling, and a release whose account covers part of it is graded `P1` with its account stated ([ADR 0041](./0041-one-privacy-ledger-per-set-of-records.md); see the last amendment).
 
+**Amended 2026-12-01:** in profile format `1-6-0`, a reference table the unit does not reach and that relates into no reached table, and a tracked column's structural moves, no longer keep a profile from `P3`; a release that states `covers: partial` is never `P3` (see the last amendment).
+
 ## Context
 
 Borrow-before-build search: "NIST SP 800-226 differential privacy guarantees" (2026-11-21); fetched
@@ -179,3 +181,26 @@ criteria say what a risk assessment tests. None says what stands behind a number
 ceiling: the bundle's `privacy.maximumLoss`, or epsilon at most 10 at delta at most `1/N^2`; a bundle may only
 tighten it. And a release whose account covers only part of what it published is graded `P1`, with the account
 stated beside the grade, never `P3`. `FLX-4005` refuses a run outside the ceiling as it refuses a floor today.
+
+## Amendment of 2026-12-01: what profile format 1-6-0 changes in the grade
+
+Profile format `1-6-0` (PROFILE-SPEC.md, sections 3a, 5 and 8) changes three things in a document that names it. A
+document of an earlier format is graded as before.
+
+1. **A reference table treated as fixed.** A `references` entry whose table the unit of privacy does not reach
+   (`m_T = 0`) and that relates into no reached table no longer keeps a profile from `P3`. Section 2 lists the
+   `references` section among what `P3` forbids because a table published whole holds exact data; a table the unit
+   never reaches is the same in every neighbouring data set, so the guarantee already treats it as fixed public data
+   and publishing it spends no budget. The rest of section 2 stands: a reached table, one that relates into one, and a
+   table that holds keys of a unit's rows still keep a profile from `P3`, and the last is the owner's declaration,
+   which the evidence names entry by entry.
+2. **Structural moves.** The cells of a tracked column's `structural` pairs are zero by a rule the source declares, not
+   by a count, as a relationship's `structural` class is. They carry no noise and never keep a profile from `P3`. The
+   pairs are part of the declaration about structure; a pair chosen because its count was zero is not structural.
+3. **The cover.** A release that states `covers: partial` is never `P3`, as the amendment of 2026-11-29 says for a
+   partial account. A release that states `covers: full` and holds a statistic the grade counts as exact is not `P3`
+   either; the evidence states the contradiction.
+
+The Consequences' "a profile that mixes noisy and exact statistics is `P1`" reads, for `1-6-0`, with the two
+exceptions above: the fixed reference tables and the structural cells are neither noisy nor exact statistics of the
+records.
