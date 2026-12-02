@@ -674,3 +674,37 @@ marked version held every period after the entity's end.
   entity, and an entity that begins on the marker holds none.
 - **What moves.** A bundle `init` writes from a contract with an end marker and a table it projects as periods. Every
   other bundle keeps its bytes, and no plan or recorded plan changes.
+
+## Amendment of 2026-12-01: `init` reads a periods entry's rows per pair and its kinds
+
+Section 9 wrote a periods entry with one kind of one row per pair, and the profile's count of the emit's rows per
+entity was unused: the relationship onto the natural entity counts rows per entity, not per pair, and the pairs follow
+from the versions the run draws.
+
+- **Rows per pair.** The emit's rows per entity are the relationship's published `mean/1` of children per parent, else
+  the table's `rowCount` over the parents its published histogram counts. `init` writes the bundle once with one row a
+  pair, plans it (at a scale that lays out at most 2,000 entities of the largest history, whatever the other tables
+  hold, under a ceiling of 2,000,000 pairs, since it draws no cell) and reads the emit's planned rows over the
+  history's `entities` at that scale: its pairs per entity. A pair takes the first over the second, so the plan holds
+  the published rows per entity up to each period's largest remainder. A plan that cannot be made, a history with no
+  `entities`, no published row, or a pair of 2^30 rows or more leaves one row a pair and the note says why. A pass
+  that widens a range or leaves a date undated counts the pairs again on the bundle it writes, and the counting pass
+  is not one of the passes those take.
+- **A level is a value.** A published level the plan does not read as a value of the column, as it reads a kind's
+  override (a whole number in plain digits, a decimal within the column's precision and scale, `true` or `false`, a
+  declared level), writes no kind by level, since the plan would refuse the override.
+- **No rate, one kind.** Kinds drawn one by one give a pair no row or several, so without a rate a pair keeps one
+  kind of one row, whatever the levels.
+- **Kinds by level.** A column of the emit's own is one the history does not hold, not the period column and no key or
+  foreign key: only such a column can tell a pair's rows apart. When exactly one has a level histogram published whole
+  and holds no NULL (it is required, or its published `nullCount` is 0, since a kind writes its level on every row it
+  takes), each level with rows is a kind with `overrides: {<column>: <level>}` and the entry's `when`, and its count's
+  mean is the rows per pair times the level's share. Two such columns, or a withheld cell, keep one kind.
+- **The count.** A mean `m` between whole counts `n` and `n + 1` is `{levels: [n, n + 1], levelWeights}` with the
+  weights that give `m`, the integer law of that mean with the least variance; a whole mean is that count, and a level
+  with no rows has no kind.
+- **What it reads.** The statistic the rows per entity come from (and the `rowCount` when it is one) is used, with
+  the reason, in place of the unused note `say_per_entity` wrote for it.
+- **What moves.** A bundle `init` writes from a contract with a table it projects as periods whose profile counts its
+  rows per entity or publishes the levels of a column of its own. Every other bundle keeps its bytes, and no plan of
+  an existing bundle or recorded plan changes.

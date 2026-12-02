@@ -18,24 +18,29 @@ exposes, the ones without a validity window:
 
 An expose that meets part of a rule is not projected: it is recorded as unused, with the part it
 misses (ADR 0014). A projected emit declares no ``rows``, since its rows follow from the history.
-A profile publishes nothing about a projection, so no lag, no rows per entity and one row per pair
-are written. A periods entry reads one thing of its emit's profile table: when the period column
-publishes its histogram, the months it covers bound the periods (``from`` and ``through``). Under
-the contract's end marker each kind's ``when`` leaves the marked version out (:func:`with_end_marker`). A
-profile's count of an events or periodic emit's rows per entity follows from the history, so it is
-unused, and :func:`say_per_entity` gives the reason.
+A profile publishes no lag of a projection, so none is written, and an events entry writes one row
+per change. A periods entry reads its emit's profile table: when the period column publishes its
+histogram, the months it covers bound the periods (``from`` and ``through``); the emit's published
+rows per entity, over the pairs per entity a plan of the bundle holds, give the rows a pair takes;
+and the levels of its one categorical column of its own are its kinds (:func:`count_periods`).
+Under the contract's end marker each kind's ``when`` leaves the marked version out
+(:func:`with_end_marker`). A profile's count of an events emit's rows per entity follows from the
+history, and so does a periodic emit's when its kinds cannot read it, so it is unused, and
+:func:`say_per_entity` gives the reason.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal, localcontext
-from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
+from fractions import Fraction
+from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple
 
 from flux_engine.author.basis import Label, assumed
 from flux_engine.author.children import children_histogram_pointer
-from flux_engine.author.columns import ColumnPlan
+from flux_engine.author.columns import ColumnPlan, share_texts
 from flux_engine.author.history import (
     Published,
     profile_relationship,
@@ -49,14 +54,18 @@ from flux_engine.expr2.parser import Side, parse
 from flux_engine.expr2.rules import _literal
 from flux_engine.seam.contract import CompiledColumn, LogicalKind, compile_expose
 from flux_engine.seam.keys import ExposeKeys
-from flux_engine.seam.projections import EVENTS_KEY, PERIODS_KEY, SNAPSHOTS_KEY
-from flux_stats.definitions import MARGINAL_HISTOGRAM
+from flux_engine.seam.projections import EVENTS_KEY, PERIODS_KEY, SNAPSHOTS_KEY, _reads_as
+from flux_stats.definitions import LEVEL_HISTOGRAM, MARGINAL_HISTOGRAM, MEAN
 
 __all__ = [
     "DateSpan",
     "HistoryTarget",
+    "LevelSplit",
+    "PeriodReading",
     "Projected",
     "ProjectionSource",
+    "count_periods",
+    "count_shape",
     "follow_history",
     "history_target",
     "project",
@@ -159,6 +168,14 @@ class Projected:
     carried: Dict[str, Tuple[str, Tuple[str, ...]]] = field(default_factory=dict)
     #: Each ``counts`` entry written over a relationship of an emit that is now projected, by emit.
     released: List[Tuple[str, Mapping[str, Any]]] = field(default_factory=list)
+    #: Each periodic emit's one categorical column of its own and its published levels, by emit.
+    levels: Dict[str, "LevelSplit"] = field(default_factory=dict)
+    #: The periodic emits whose rows per pair wait for a count of the pairs a plan holds.
+    wanting: List[str] = field(default_factory=list)
+    #: Each periodic emit whose published rowCount gives its rows per pair, with how it is read.
+    rows_read: Dict[str, str] = field(default_factory=dict)
+    #: The periodic emits whose kinds take the published rows per entity.
+    counted: Set[str] = field(default_factory=set)
 
     def declare_in(self, namespace: Dict[str, Any]) -> None:
         """Declare each entry list under its key, in emit order; none declares nothing."""
@@ -604,6 +621,11 @@ def _as_periods(
         )
     entry["kinds"] = held
     projected.periods.append(entry)
+    split = _level_split(source, columns, target, column)
+    if isinstance(split, LevelSplit):
+        projected.levels[source.expose_id] = split
+    elif split is not None:
+        projected.notes.append((f"{source.expose_id}: periods kinds", split))
     return "periods", []
 
 
@@ -676,6 +698,320 @@ def with_end_marker(
     return found, None
 
 
+@dataclass(frozen=True)
+class LevelSplit:
+    """The one categorical column of a periodic emit's own, with its published levels and their rows."""
+
+    column: str
+    levels: Tuple[str, ...]
+    counts: Tuple[int, ...]
+
+
+def _published_levels(statistic: Mapping[str, Any]) -> Optional[Tuple[List[str], List[int]]]:
+    """The levels and their counts of a level histogram whose one group and every cell are published."""
+    groups, levels = statistic.get("groups"), statistic.get("levels")
+    if not isinstance(groups, list) or len(groups) != 1 or not isinstance(levels, list):
+        return None
+    group = groups[0]
+    if not isinstance(group, Mapping) or group.get("status") != "F":
+        return None
+    cells, counts = group.get("cellStatus"), group.get("levelCounts")
+    if cells is not None and (not isinstance(cells, list) or any(cell != "F" for cell in cells)):
+        return None
+    if not isinstance(counts, list) or len(counts) != len(levels):
+        return None
+    if not all(isinstance(count, int) and not isinstance(count, bool) for count in counts):
+        return None
+    if any(count < 0 for count in counts) or sum(counts) <= 0:
+        return None
+    return [str(level) for level in levels], list(counts)
+
+
+def _names_a_value(level: str, column: CompiledColumn) -> bool:
+    """Whether *level* reads as a value of *column* as a kind's override must: the plan's own reading."""
+    return _reads_as(level, column)
+
+
+def _holds_no_null(table: Optional[Mapping[str, Any]], name: str, column: CompiledColumn) -> bool:
+    """Whether *column* holds no NULL: it is required, or the profile publishes its nullCount as 0.
+
+    A kind writes its level on every row it takes, so a column that holds NULLs would lose them,
+    and its levels' shares, read over the rows that hold a level, would be shares of fewer rows
+    than a pair takes.
+    """
+    if column.required:
+        return True
+    columns = table.get("columns") if isinstance(table, Mapping) else None
+    node = columns.get(name) if isinstance(columns, Mapping) else None
+    metrics = node.get("metrics") if isinstance(node, Mapping) else None
+    nulls = metrics.get("nullCount") if isinstance(metrics, Mapping) else None
+    return isinstance(nulls, Mapping) and nulls.get("status") == "F" and nulls.get("value") == 0
+
+
+def _level_split(
+    source: ProjectionSource,
+    columns: Mapping[str, CompiledColumn],
+    target: HistoryTarget,
+    period: str,
+) -> Optional[Any]:
+    """The one categorical column of the emit's own a periods entry's kinds take, or why none.
+
+    A column of the emit's own is one the history does not hold, not the period column and no key
+    or foreign key: the rows of a pair hold the version's value in a column the history holds, so
+    only a column of its own can tell the pair's rows apart. Its levels are a level histogram the
+    profile publishes whole, and it holds no NULL (:func:`_holds_no_null`). ``None`` when the emit
+    has no such column; a sentence when it has more than one, or one of those does not hold.
+    """
+    keyed = set(_primary_columns(source.keys))
+    for relationship in source.keys.relationships:
+        keyed.update(relationship.from_columns)
+    found: List[Tuple[str, Mapping[str, Any], CompiledColumn]] = []
+    for name, column in columns.items():
+        if name in target.columns or name == period or name in keyed:
+            continue
+        if column.logical_type.kind not in _LEVEL_KINDS:
+            continue
+        histogram = _histogram(source.table, name, LEVEL_HISTOGRAM.identifier)
+        if histogram is not None:
+            found.append((name, histogram, column))
+    if not found:
+        return None
+    if len(found) > 1:
+        names = ", ".join(name for name, _, _ in found)
+        return (
+            f"no kind writes a level: a kind sets one column of the emit's own, and the emit has "
+            f"{len(found)} with published levels ({names}), so each is drawn as any column is"
+        )
+    name, statistic, column = found[0]
+    if not _holds_no_null(source.table, name, column):
+        return (
+            f"no kind writes a level of {name}: it may hold NULL, which a kind's level would "
+            "overwrite, so it is drawn as any column is"
+        )
+    published = _published_levels(statistic)
+    if published is not None and not all(_names_a_value(level, column) for level in published[0]):
+        return (
+            f"no kind writes a level of {name}: a published level is no value the column holds, "
+            "so it is drawn as any column is"
+        )
+    if published is None:
+        return (
+            f"no kind writes a level of {name}: its level histogram is not published whole, so the "
+            "shares of its levels among a pair's rows are not known and it is drawn as any column is"
+        )
+    return LevelSplit(name, tuple(published[0]), tuple(published[1]))
+
+
+def count_shape(mean: Fraction) -> Optional[Any]:
+    """The rows a pair takes, as a periods kind's ``count``, with the mean *mean*; ``None`` for none.
+
+    A whole mean is that whole count. Any other lies between two whole counts, ``n`` and ``n + 1``,
+    and the shape takes the two with the weights that give the mean, the integer distribution of
+    that mean with the least spread. Weights are written as shares that add up to one.
+    """
+    if mean <= 0:
+        return None
+    low = math.floor(mean)
+    part = mean - low
+    if part == 0:
+        return int(low)
+    return {"levels": [str(low), str(low + 1)], "levelWeights": share_texts([1 - part, part])}
+
+
+#: Why a periodic emit's levels are not its kinds when its rows per pair are not read.
+_NO_RATE = (
+    "its rows per pair are not read, and kinds drawn one by one would give a pair no row or "
+    "several, so a pair keeps one row and the column is drawn as any column is"
+)
+
+#: Why the rows per entity of a periodic emit are read: they set the rows a pair takes.
+_PER_PAIR = (
+    "the rows per {entity} of the emit, over the (version, period) pairs per {entity} a plan of "
+    "the bundle holds, give the rows per pair its kinds take"
+)
+
+
+def _free_groups(
+    relationship: Mapping[str, Any], definition: str
+) -> List[Tuple[int, Mapping[str, Any]]]:
+    """Each ungrouped statistic *definition* of *relationship* whose one group is published, by position."""
+    statistics = relationship.get("statistics")
+    found: List[Tuple[int, Mapping[str, Any]]] = []
+    for index, statistic in enumerate(statistics if isinstance(statistics, list) else ()):
+        if not isinstance(statistic, Mapping) or statistic.get("definition") != definition:
+            continue
+        groups = statistic.get("groups")
+        group = groups[0] if isinstance(groups, list) and len(groups) == 1 else None
+        if "groupBy" not in statistic and isinstance(group, Mapping) and group.get("status") == "F":
+            found.append((index, group))
+    return found
+
+
+def _whole_number(value: Any) -> Optional[int]:
+    """*value* as a whole number, from an integer or its decimal text; ``None`` otherwise."""
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        return None
+
+
+def _rows_per_entity(
+    relationship: Optional[Mapping[str, Any]],
+    tokens: Tuple[str, ...],
+    table: Optional[Mapping[str, Any]],
+    bits: int,
+) -> Tuple[Optional[Fraction], List[Tuple[str, ...]], bool]:
+    """The emit's rows per entity, the statistics they are read from, and whether its rowCount is one.
+
+    The relationship's published ``mean/1`` of children per parent first (``Sx`` on the profile's
+    grid over ``k``); else the table's rowCount over the parents its published histogram counts.
+    ``None`` when neither is published.
+    """
+    if relationship is None:
+        return None, [], False
+    for index, group in _free_groups(relationship, MEAN.identifier):
+        parents, total = _whole_number(group.get("k")), _whole_number(group.get("Sx"))
+        if parents is not None and total is not None and parents > 0 and total >= 0:
+            pointer = tokens + ("statistics", str(index))
+            return Fraction(total, parents * 2**bits), [pointer], False
+    rows = _whole_number(table.get("rowCount")) if isinstance(table, Mapping) else None
+    for index, group in _free_groups(relationship, MARGINAL_HISTOGRAM.identifier):
+        parents = group.get("k")
+        if rows is not None and rows >= 0 and isinstance(parents, int) and parents > 0:
+            return Fraction(rows, parents), [tokens + ("statistics", str(index))], True
+    return None, [], False
+
+
+def _kinds_of(
+    held: Sequence[Mapping[str, Any]], per_pair: Fraction, split: Optional[LevelSplit]
+) -> Optional[List[Dict[str, Any]]]:
+    """The kinds of a periods entry whose pairs take *per_pair* rows, by the levels of *split*."""
+    when = {"when": held[0]["when"]} if held and "when" in held[0] else {}
+    if split is None:
+        shape = count_shape(per_pair)
+        return [{"count": 0 if shape is None else shape, **when}]
+    total = sum(split.counts)
+    kinds: List[Dict[str, Any]] = []
+    for level, count in zip(split.levels, split.counts, strict=True):
+        shape = count_shape(per_pair * Fraction(count, total))
+        if shape is not None:
+            kinds.append({"count": shape, **when, "overrides": {split.column: level}})
+    return kinds or None
+
+
+#: The most rows a pair may take: a periods kind's count is a whole number below 2^31.
+_MOST_PER_PAIR = 1 << 30
+
+
+def _unread_pairs(rows: Fraction, counted: Any) -> Optional[str]:
+    """Why *rows* per entity over the *counted* pairs per entity give no rows per pair, else ``None``."""
+    if isinstance(counted, str):
+        return counted
+    if not isinstance(counted, Fraction) or counted <= 0:
+        return "the plan holds no pair"
+    if rows <= 0:
+        return "the profile counts no row of the emit"
+    if rows / counted >= _MOST_PER_PAIR:
+        return f"a pair would take {rows / counted} rows, more than a kind's count holds"
+    return None
+
+
+@dataclass(frozen=True)
+class PeriodReading:
+    """What :func:`count_periods` reads beside the projections: the profile's tables and grid, and the pairs.
+
+    ``pairs`` holds the (version, period) pairs per entity a plan of the bundle holds, by periodic
+    emit, or why the plan could not count them; an emit it does not name is not counted yet.
+    """
+
+    tables: Mapping[str, Any]
+    pairs: Mapping[str, Any]
+    bits: int = 16
+
+
+def _per_pair(found: Projected, emit: str, rows: Fraction, counted: Any) -> Optional[Fraction]:
+    """The rows a pair of *emit* takes, or ``None``; an emit whose pairs are not counted waits for them."""
+    if counted is None:
+        found.wanting.append(emit)
+        return None
+    why = _unread_pairs(rows, counted)
+    if why is not None:
+        found.notes.append(
+            (f"{emit}: periods", f"no rows per pair are read from the profile: {why}")
+        )
+        return None
+    return Fraction(rows) / Fraction(counted)
+
+
+def _say_read(
+    found: Projected,
+    published: Published,
+    emit: str,
+    sentence: str,
+    read: Tuple[List[Tuple[str, ...]], bool],
+) -> None:
+    """Move the statistics *read* gives from *published*'s unused list to its used list, with *sentence*."""
+    _, used, unused, _, _ = published.lists()
+    pointers, by_count = read
+    held = set(pointers)
+    unused[:] = [item for item in unused if tuple(item[0]) not in held]
+    used += [(pointer, sentence) for pointer in pointers]
+    found.counted.add(emit)
+    if by_count:
+        found.rows_read[emit] = sentence
+
+
+def count_periods(
+    found: Projected,
+    histories: Sequence[HistoryTarget],
+    keys_of: Callable[[str], ExposeKeys],
+    published: Published,
+    reading: PeriodReading,
+) -> None:
+    """Write each periods entry's kinds from its emit's published rows per entity and levels.
+
+    A pair takes the emit's rows per entity (:func:`_rows_per_entity`) over the pairs per entity a
+    plan of the bundle holds (``reading.pairs``); an emit whose rows per entity are published and
+    whose pairs are not yet counted is listed in ``found.wanting`` and keeps its kinds, so a plan of
+    the bundle counts its pairs. Each level of the emit's one categorical column of its own
+    (``found.levels``) is a kind that writes its level and takes its share of the pair's rows;
+    without one, one kind takes them all. Without published rows per entity a pair keeps one row.
+    The statistics read move from *published*'s unused list to its used list, and a note says what
+    each entry reads.
+    """
+    sources = published.relationships if isinstance(published.relationships, list) else []
+    held = {target.expose_id: target for target in histories}
+    for entry in sorted(found.periods, key=lambda item: str(item["emit"])):
+        emit = str(entry["emit"])
+        followed = _followed_statistic(entry, held, keys_of, sources)
+        tokens = followed[2] if followed is not None else ()
+        relationship = sources[int(tokens[1])] if followed is not None else None
+        rows, pointers, by_count = _rows_per_entity(
+            relationship, tokens, reading.tables.get(emit), reading.bits
+        )
+        per_pair = None
+        if rows is not None:
+            per_pair = _per_pair(found, emit, rows, reading.pairs.get(emit))
+            if emit in found.wanting:
+                continue
+        split = found.levels.get(emit)
+        if per_pair is None:
+            if split is not None:
+                why = f"no kind writes a level of {split.column}: {_NO_RATE}"
+                found.notes.append((f"{emit}: periods kinds", why))
+            continue
+        kinds = _kinds_of(entry["kinds"], per_pair, split)
+        if kinds is not None:
+            entry["kinds"] = kinds
+        if followed is not None:
+            sentence = _PER_PAIR.format(entity=", ".join(followed[0].natural))
+            _say_read(found, published, emit, sentence, (pointers, by_count))
+            note = f"{sentence}: {float(per_pair):.4g} rows a pair"
+            found.notes.append((f"{emit}: periods", note))
+
+
 _DAY_MS = 86_400_000
 _EPOCH = date(1970, 1, 1)
 _GRAIN_MONTHS = {"month": 1, "quarter": 3, "year": 12}
@@ -703,8 +1039,12 @@ def _last_day_before(text: str) -> int:
     return -(-milliseconds // _DAY_MS) - 1
 
 
-def _histogram(table: Optional[Mapping[str, Any]], column: str) -> Optional[Mapping[str, Any]]:
-    """The first ungrouped ``marginalHistogram/1`` of *column* in the profile *table*, or ``None``."""
+def _histogram(
+    table: Optional[Mapping[str, Any]],
+    column: str,
+    definition: str = MARGINAL_HISTOGRAM.identifier,
+) -> Optional[Mapping[str, Any]]:
+    """The first ungrouped statistic *definition* of *column* in the profile *table*, or ``None``."""
     columns = table.get("columns") if isinstance(table, Mapping) else None
     node = columns.get(column) if isinstance(columns, Mapping) else None
     statistics = node.get("statistics") if isinstance(node, Mapping) else None
@@ -712,7 +1052,7 @@ def _histogram(table: Optional[Mapping[str, Any]], column: str) -> Optional[Mapp
         if (
             isinstance(statistic, Mapping)
             and "groupBy" not in statistic
-            and statistic.get("definition") == MARGINAL_HISTOGRAM.identifier
+            and statistic.get("definition") == definition
         ):
             return statistic
     return None
@@ -1100,7 +1440,7 @@ def say_per_entity(
     for key, entries in ((EVENTS_KEY, found.events), (PERIODS_KEY, found.periods)):
         for entry in sorted(entries, key=lambda item: str(item["emit"])):
             followed = _followed_statistic(entry, held, keys_of, sources)
-            if followed is None:
+            if followed is None or str(entry["emit"]) in found.counted:
                 continue
             target, name, tokens = followed
             sentence = _PER_ENTITY[key].format(
