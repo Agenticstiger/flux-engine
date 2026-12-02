@@ -95,6 +95,13 @@ def test_a_discrete_gaussian_part_keeps_its_scale_and_states_its_sensitivity() -
     assert event == L.DiscreteGaussianDpEvent(Decimal("5"), Decimal("3"))
 
 
+
+def test_a_discrete_gaussian_sensitivity_that_is_not_a_square_rounds_up() -> None:
+    event = part_event(_noise("discreteGaussian", "3", l1=2, l2_squared=2))
+    assert isinstance(event, L.DiscreteGaussianDpEvent)
+    assert event.sigma == Decimal("3")
+    assert Fraction(event.sensitivity) ** 2 >= 2
+
 # ------------------------------------------------------------------------------------------------
 # The pinned profile's entry
 # ------------------------------------------------------------------------------------------------
