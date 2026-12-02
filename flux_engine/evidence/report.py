@@ -722,6 +722,10 @@ def _rounded(value: Any, places: int = 6) -> str:
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
+#: The most shares the ledger section names one by one before it counts the rest.
+_MOST_LISTED = 10
+
+
 def render_ledger_section(ledgers: Sequence[Any]) -> str:
     """The run's privacy ledger as EVIDENCE.md states it (ADR 0041 section 10), one per set of records.
 
@@ -757,6 +761,16 @@ def render_ledger_section(ledgers: Sequence[Any]) -> str:
             lines.append(
                 f"- Release {applied.release}: {_event_text(applied.event)}; {how}; at "
                 f"{_unit_text(applied.unit)}{converted}."
+            )
+        checked = ledger.checked
+        if checked:
+            shown = ", ".join(_cell(where, "a part") for where in checked[:_MOST_LISTED])
+            more = f" and {len(checked) - _MOST_LISTED} more" if len(checked) > _MOST_LISTED else ""
+            lines.append(
+                f"- Shares of the pinned profile's budget that name no mechanism ({shown}{more}): "
+                "checked, not recomputed. Each is entered at the loss it states, and the reader "
+                "checks that the shares fit the profile's total; the engine has no mechanism and "
+                "scale to recompute them from."
             )
         for partial in total.partial:
             out = "; ".join(_cell(word, "a part") for word in partial.leaves_out)

@@ -134,6 +134,9 @@ class ProfileAccount:
 
     entry: L.Entry
     records: Optional[str] = None
+    #: Where each share of the budget that names no mechanism sits (a ``cliqueSelection``): its
+    #: loss is entered as stated, checked against the profile's total and not recomputed.
+    shares: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -157,6 +160,8 @@ class RunLedger:
     total: L.Total
     #: Releases a generator's account was charged with that no entry of the run carries.
     listed: Tuple[str, ...] = ()
+    #: Parts of the pinned profile entered as stated, checked and not recomputed (no mechanism).
+    checked: Tuple[str, ...] = ()
 
 
 def _unit_of(accounting: Any) -> L.Unit:
@@ -190,11 +195,13 @@ def profile_account(document: Mapping[str, Any], *, release: str) -> Optional[Pr
     if accounting is None:  # pragma: no cover - the reader reads a privacy block into an account
         return None
     leaves: List[L.Event] = []
+    shares: List[str] = []
     for where, part in read.parts:
         if isinstance(part, Noise):
             leaves.append(part_event(part, where))
         else:
             leaves.append(_share_event(part, accounting.measure))
+            shares.append(where)
     event: L.Event = L.ComposedDpEvent(tuple(leaves)) if leaves else L.ZCDpEvent(Decimal(0))
     grade = grade_profile(document, pinned=True)
     # A 1-6-0 profile states its cover; an earlier one is full only when graded P3 (ADR 0041
@@ -215,7 +222,7 @@ def profile_account(document: Mapping[str, Any], *, release: str) -> Optional[Pr
         leaves_out=tuple(sorted(set(leaves_out))),
         stated=stated,
     )
-    return ProfileAccount(entry, accounting.records)
+    return ProfileAccount(entry, accounting.records, tuple(shares))
 
 
 def generator_account(declared: Any) -> Optional[GeneratorAccount]:
@@ -291,7 +298,8 @@ def run_ledgers(
         entries = groups[key]
         held = {item.release for item in entries}
         listed = tuple(sorted(charged.get(key, set()) - held))
-        ledgers.append(RunLedger(key, L.compose(entries, delta, units[key]), listed))
+        checked = profile.shares if profile is not None and key == pinned_key else ()
+        ledgers.append(RunLedger(key, L.compose(entries, delta, units[key]), listed, checked))
     return tuple(ledgers)
 
 
