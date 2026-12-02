@@ -4687,7 +4687,17 @@ def _history_cited(
         ):
             if key in tracked:
                 found.append((("tracked", str(index), key), where + (key,), how))
-    return found
+    return found + _tracked_rows_assumed(derived)
+
+
+def _tracked_rows_assumed(derived: Optional[Mapping[Tuple[str, ...], str]]) -> List[_Cited]:
+    """Each row of a tracked column read from no count (a row the release withholds), assumed.
+
+    Its place is below the column's ``transitions``, so it decides its own numbers.
+    """
+    return [
+        (place, None, reason) for place, reason in (derived or {}).items() if place[0] == "tracked"
+    ]
 
 
 def _namespace_labels(

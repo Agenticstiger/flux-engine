@@ -1249,3 +1249,38 @@ Section 11 holds every date inside the window. For an emit that a living clone c
 `timeBounds.end`, so the clone can run past the history's `until`. The clone's reach is the earliest range end or key
 room, `plan` prints it, and a step past it is refused. Genesis, the run up to `until`, is unchanged, and so is every
 emit that is not cloned.
+
+## Amendment of 2026-12-01: a tracked column whose release withholds some of its moves
+
+Section 13 tracks a candidate column that moves in at least one published change. A release that withholds a cell
+or a row of the column's `transitions`, as a disclosure check does where a cell is small, left the column carried:
+a withheld row gave its level no way out, so the chain could not leave it, and a table whose moves were all in
+withheld cells read as one that never moves. Each later version then kept the column's first value, though the
+release says the column moves.
+
+- **A withheld cell.** It is censored, as ADR 0014 section 3 reads any count table: it shares what the published
+  cells of its row leave of the row's size `k`. It now also shows that the column moves when that remainder is above
+  zero, or when `k` is withheld too, since a withheld cell is unknown, not zero.
+- **A withheld row.** A group whose status is not `F` is read as an even move to every level the column can move to:
+  every level of the table the column declares but its own, the end marker's value and the levels the contract
+  drops. That is the row a product of Dirichlet priors, one for each row, gives a row with no data when every
+  hyperparameter is 1 (the default of R's markovchain, `priorDistribution`; Pasanisi, Fu and Bousquet,
+  Computational Statistics and Data Analysis 56(9), 2012). The rows keep the table's order. A withheld row is read
+  only where a published group of a level a chain can hold shows a move, by a published count or a withheld cell as
+  above, to another such level: a move into or out of the end marker's value or a dropped level shows nothing a
+  chain can use. A withheld row of a level no chain reaches from the first values is not read. Where the even rows
+  could not fit in one bundle file (at least 8 bytes an entry against the loader's 4 MiB, `FLX-3105`), the column is
+  carried, so a short profile cannot make `init` build a table quadratic in its levels.
+- **Several tracked columns.** Section 6 needs `reasons` when more than one column is tracked. Where the release
+  publishes none that gives a tracked column weight, a column that only withheld counts show moving (no published
+  count off the diagonal, or a withheld row) is carried, with that reason in the ledger, so the history keeps the
+  columns whose moves are published instead of being refused whole. Columns whose moves are published are kept as
+  before, and with a readable `reasons` every column is tracked.
+- **What it says.** The ledger note of the column's `transitions` names each row read that way, and `init` prints
+  the same as a `history tracked column` note. The register cites the `transitions` statistic and marks each row read
+  that way assumed, at its own place below the column (`tracked/<i>/transitions/<level>`), which the register's
+  longest-prefix match lets decide its numbers. No count is printed.
+- **What does not change.** A `transitions` whose every group is withheld still carries the column, since it says
+  nothing of any move. The `untracked` share is still not written where a group it sums is withheld. A profile that
+  withholds no cell of a tracked column writes the bundle it wrote before, and no recorded plan moves: the reading is
+  `init`'s alone.
