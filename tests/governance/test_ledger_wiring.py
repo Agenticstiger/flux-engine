@@ -206,6 +206,42 @@ def test_a_total_with_a_partial_entry_never_meets_the_ceiling() -> None:
     assert "no total bounds every release" in str(caught.value)
 
 
+def _garden() -> Dict[str, Any]:
+    """The 1-6-0 example without its structural pairs: P3, ``covers: full``, records named."""
+    spec = FIXTURE.parents[2].parent / "docs" / "spec" / "profile-1-6-history-example.json"
+    document: Dict[str, Any] = json.loads(spec.read_text(encoding="utf-8"))
+    del document["tables"]["lease"]["history"]["columns"]["status"]["structural"]
+    return document
+
+
+def test_a_1_6_0_profile_enters_the_cover_and_the_records_it_states() -> None:
+    account = profile_account(_garden(), release=PINNED)
+    assert account is not None
+    assert account.records == "allotments/2026"
+    assert account.entry.covers == "full" and account.entry.leaves_out == ()
+    assert account.entry.unit == L.Unit("gardener", ("gardener/lease",))
+
+
+def test_a_1_6_0_partial_profile_enters_what_it_states_it_leaves_out() -> None:
+    document = _garden()
+    document["privacy"]["covers"] = "partial"
+    document["privacy"]["leavesOut"] = ["tables.lease.periods", "invariants"]
+    account = profile_account(document, release=PINNED)
+    assert account is not None
+    assert account.entry.covers == "partial"
+    assert account.entry.leaves_out == ("invariants", "tables.lease.periods")
+
+
+def test_a_1_6_0_full_cover_the_grade_contradicts_is_entered_as_partial() -> None:
+    document = _garden()
+    document["tables"]["gardener"]["rowCount"] = 41
+    reasons = grade_profile(document, pinned=True).reasons
+    account = profile_account(document, release=PINNED)
+    assert account is not None
+    assert account.entry.covers == "partial"
+    assert account.entry.leaves_out == tuple(sorted(set(reasons)))
+
+
 # ------------------------------------------------------------------------------------------------
 # One ledger per set of records (section 9)
 # ------------------------------------------------------------------------------------------------
