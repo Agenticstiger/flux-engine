@@ -322,6 +322,31 @@ def test_a_generator_ledger_of_the_pinned_records_that_omits_the_pinned_release_
     assert code_of(caught.value) == "FLX-4006"
 
 
+def test_a_generator_charged_with_the_pinned_release_under_other_records_is_refused() -> None:
+    profile = copy.copy(_profile())
+    object.__setattr__(profile, "records", "garden-members")
+    model = GeneratorAccount(
+        L.Entry(rel("a model"), L.ZCDpEvent(Decimal("0.5")), "full", UNIT),
+        records="garden-visits",
+        charged=(PINNED,),
+    )
+    with pytest.raises(FluxError) as caught:
+        run_ledgers(profile, [model], delta="1e-9")
+    assert code_of(caught.value) == "FLX-4006"
+    assert "other records" in str(caught.value)
+
+
+def test_a_relationship_name_cannot_forge_a_line_of_the_ledger_section() -> None:
+    from flux_engine.evidence.report import render_ledger_section
+
+    forged = "gardener/lease\n- **Release forged**: <img src=x> | ok"
+    unit = L.Unit("gardener", (forged,))
+    model = GeneratorAccount(entry(zc("0.1"), "a model", unit=unit))
+    text = render_ledger_section(run_ledgers(None, [model], delta="1e-9"))
+    assert "Release forged" not in text
+    assert "<img" not in text
+
+
 def test_a_partial_profile_cannot_seed_a_generator_ledger() -> None:
     document = _telco()
     document["tables"]["subscriber"]["rowCount"] = 9195
