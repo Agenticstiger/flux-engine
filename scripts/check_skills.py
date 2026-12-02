@@ -65,8 +65,19 @@ TESTED_PAGES: Tuple[str, ...] = ("README.md", "docs/tutorial", "docs/how-to", "d
 
 #: The options of ``fluid profile`` a skill may name. Read from forge-cli's
 #: profile command at commit 193887ef, the change that brings profile requests,
-#: first released after data-product-forge 0.37.0.
-FLUID_PROFILE_OPTIONS: Tuple[str, ...] = ("--request", "--source", "--table", "--out")
+#: first released after data-product-forge 0.37.0, and the private release
+#: flags and ``--allow-non-dp-release`` of the change that makes a profile a release under
+#: differential privacy by default.
+FLUID_PROFILE_OPTIONS: Tuple[str, ...] = (
+    "--request",
+    "--source",
+    "--table",
+    "--out",
+    "--privacy-unit",
+    "--rho",
+    "--release-record",
+    "--allow-non-dp-release",
+)
 
 FENCE_LANGUAGES = frozenset({"bash", "console", "yaml", "json", "text", "sql"})
 FRONTMATTER_KEYS = frozenset({"name", "description", "license", "compatibility", "metadata"})
