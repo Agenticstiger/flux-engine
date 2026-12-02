@@ -2,11 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""A run meets a floor of P3 or P4 only when its privacy ledger is within the ceiling (``FLX-4005``).
+"""A run's privacy ledger is held to its records' budget (``FLX-4010``), and a run meets a floor of
+P3 or P4 only when that ledger is complete (``FLX-4005``).
 
-The ceiling is epsilon 10 at delta ``1e-9`` when no release publishes the number of units, or the
-bundle's own ``privacy.maximumLoss``, which may only tighten it (``FLX-3105``). The ledger is built
-from the pinned profile's noisy parts, never from the loss it states.
+The ceiling is the smaller of epsilon 10 and rho 1, at delta ``1e-9`` when no release publishes the
+number of units, or the bundle's own ``privacy.maximumLoss``, which may only tighten it
+(``FLX-3105``). The ledger is built from the pinned profile's noisy parts, never from the loss it
+states; a release that states more than the budget is refused from its stated loss alone.
 """
 
 from __future__ import annotations
@@ -75,30 +77,53 @@ def test_a_profile_within_the_built_in_ceiling_meets_a_pii_floor(tmp_path: Path)
     assert outcome.exit_code == 0, outcome.stderr
 
 
-def test_a_profile_above_the_built_in_ceiling_does_not_meet_a_pii_floor(tmp_path: Path) -> None:
-    outcome = _planned(_bundle(tmp_path, change=_loud), tmp_path)
-    assert outcome.exit_code != 0
-    assert outcome.error_code == "FLX-4005", outcome.stderr
-    for needed in ("subscriber.tier", "P3", "epsilon 10", "1e-9", "the built-in ceiling"):
-        assert needed in outcome.stderr, needed
-    assert not list((tmp_path / "state").glob("runs/*"))
+@pytest.mark.parametrize("label", ["pii", "none"])
+def test_a_profile_past_the_budget_is_never_made_a_bundle(tmp_path: Path, label: str) -> None:
+    profile: Dict[str, Any] = json.loads((FIXTURE / "telco.profile.json").read_text("utf-8"))
+    _loud(profile)
+    (tmp_path / "telco.fluid.yaml").write_text(_contract(label), encoding="utf-8")
+    (tmp_path / "telco.profile.json").write_text(json.dumps(profile), encoding="utf-8")
+    result = run_init(
+        str(tmp_path / "bundle"),
+        contract=str(tmp_path / "telco.fluid.yaml"),
+        profile=str(tmp_path / "telco.profile.json"),
+    )
+    assert result.exit_code != 0
+    assert "FLX-4010" in result.stderr, result.stderr
+    assert "rho 5" in result.stderr
+    assert not (tmp_path / "bundle").exists()
 
 
-def test_a_loud_profile_still_plans_a_column_with_no_floor(tmp_path: Path) -> None:
-    outcome = _planned(_bundle(tmp_path, "none", change=_loud), tmp_path)
-    assert outcome.exit_code == 0, outcome.stderr
+@pytest.mark.parametrize("label", ["pii", "none"])
+def test_a_pinned_profile_past_the_budget_is_refused_by_the_gate(
+    tmp_path: Path, label: str
+) -> None:
+    bundle = _bundle(tmp_path, label)
+    loud: Dict[str, Any] = json.loads((tmp_path / "telco.profile.json").read_text("utf-8"))
+    _loud(loud)
+    (tmp_path / "telco.profile.json").write_text(json.dumps(loud), encoding="utf-8")
+    with pytest.raises(FluxError) as caught:
+        _gate(bundle, tmp_path)
+    assert caught.value.code.code == "FLX-4010"
+    assert "the pinned profile states rho 5" in str(caught.value)
 
 
-def test_a_bundle_ceiling_tightens_the_built_in_one(tmp_path: Path) -> None:
+@pytest.mark.parametrize("label", ["pii", "none"])
+def test_a_bundle_ceiling_tightens_the_built_in_one(tmp_path: Path, label: str) -> None:
     privacy = {"maximumLoss": {"epsilon": "0.5", "delta": "1e-10"}}
-    outcome = _planned(_bundle(tmp_path, privacy=privacy), tmp_path)
-    assert outcome.error_code == "FLX-4005", outcome.stderr
+    outcome = _planned(_bundle(tmp_path, label, privacy=privacy), tmp_path)
+    assert outcome.error_code == "FLX-4010", outcome.stderr
     assert "the bundle's maximumLoss" in outcome.stderr
+    assert not list((tmp_path / "state").glob("runs/*"))
 
 
 @pytest.mark.parametrize(
     "maximum",
-    [{"epsilon": "11", "delta": "1e-10"}, {"epsilon": "1", "delta": "0.5"}],
+    [
+        {"epsilon": "11", "delta": "1e-10"},
+        {"epsilon": "1", "delta": "0.5"},
+        {"epsilon": "9.6", "delta": "1e-9"},
+    ],
 )
 def test_a_bundle_ceiling_that_loosens_is_refused(tmp_path: Path, maximum: Dict[str, str]) -> None:
     outcome = _planned(_bundle(tmp_path, privacy={"maximumLoss": maximum}), tmp_path)
@@ -172,8 +197,17 @@ def test_a_generator_event_joins_the_pinned_profile_and_the_total_is_held(tmp_pa
     second.mkdir()
     with pytest.raises(FluxError) as caught:
         _gate(_with_generator(_bundle(second), above), second)
-    assert caught.value.code.code == "FLX-4005"
-    assert "epsilon 10" in str(caught.value)
+    assert caught.value.code.code == "FLX-4010"
+    assert "totals rho" in str(caught.value) or "totals epsilon" in str(caught.value)
+    assert "the budget of these records is rho 1" in str(caught.value)
+
+
+def test_a_generator_past_the_budget_is_refused_with_no_floor(tmp_path: Path) -> None:
+    unit = {"expose": "subscriber"}
+    above = _generator(event={"class_name": "ZCDpEvent", "rho": "3"}, privacyUnit=unit, rho="3")
+    with pytest.raises(FluxError) as caught:
+        _gate(_with_generator(_bundle(tmp_path, "none"), above), tmp_path)
+    assert caught.value.code.code == "FLX-4010"
 
 
 def test_a_shipped_run_states_its_ledger_in_its_evidence(tmp_path: Path) -> None:

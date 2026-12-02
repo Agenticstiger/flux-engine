@@ -230,6 +230,7 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 | [FLX-4007](./FLX-4007.md) | a ledger entry is stated at a unit the ledger cannot convert |
 | [FLX-4008](./FLX-4008.md) | a stated epsilon is below what the engine recomputes |
 | [FLX-4009](./FLX-4009.md) | the ledger's delta cannot be split |
+| [FLX-4010](./FLX-4010.md) | a release or a run's ledger spends more than the records' budget |
 | [FLX-4101](./FLX-4101.md) | fidelity: agentic declared without the agentic extension installed |
 | [FLX-4102](./FLX-4102.md) | skill binding is not permitted by the document's agentPolicy |
 | [FLX-4103](./FLX-4103.md) | fidelity: stochastic declared with no sweep executor available |

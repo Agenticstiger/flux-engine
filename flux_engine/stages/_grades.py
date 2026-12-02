@@ -289,11 +289,13 @@ def require_within_ceiling(
     where: str,
     accounting: Optional[Accounting] = None,
 ) -> Tuple[Any, ...]:
-    """Refuse (``FLX-4005``) a run that meets a floor of ``P3`` or ``P4`` outside its ledger's ceiling.
+    """Refuse a run past its records' budget (``FLX-4010``), or one that meets a floor of ``P3`` or
+    ``P4`` outside its ledger's ceiling (``FLX-4005``).
 
-    Read after :func:`require_minimum_grade` has passed (ADR 0041 section 7). A run whose labelled
-    columns set no floor of ``P3`` or stronger is not checked, and states its ledger without being
-    refused by it. Otherwise the ledger of every set of records the run rests on (the pinned
+    Read after :func:`require_minimum_grade` has passed (ADR 0041 section 7). The pinned profile's
+    stated loss, and every ledger the run's releases compose, are held to the budget whatever floor
+    the run must meet. A run whose labelled columns set no floor of ``P3`` or stronger is not checked
+    further, and states what its ledger could not compose. Otherwise the ledger of every set of records the run rests on (the pinned
     profile, *release*, and each ``P4`` generator's account) must be within the ceiling: the
     bundle's ``privacy.maximumLoss`` or the built-in one. A ``P4`` generator whose account states no
     event enters no total, so the run meets no such floor. Returns the ledgers, empty when there is
@@ -313,7 +315,18 @@ def require_within_ceiling(
         and expose_id not in fixed
         and (expose_id, name) in emitted
     )
+    from flux_engine.governance.ledger_ceiling import check_budget, check_stated_loss
+
+    privacy = profile.get("privacy") if isinstance(profile, Mapping) else None
+    if isinstance(privacy, Mapping):
+        check_stated_loss(privacy.get("privacyLoss"), where="the pinned profile")
     if not strict:
+        # No floor needs the ledger complete, yet the budget is the records' own: what the ledger
+        # can compose is held to it, and what it cannot is stated in the evidence as before.
+        ceiling = _ceiling(simulation, profile, accounting, where=where)
+        composed, _ = _evidence_ledgers(simulation, profile, release, accounting, where=where)
+        for ledger in composed:
+            check_budget(ledger.total, ceiling)
         return ()
     from flux_engine.governance.ledger_wiring import (
         check_ceiling,
@@ -349,6 +362,7 @@ def require_within_ceiling(
     ceiling = _ceiling(simulation, profile, accounting, where=where)
     ledgers = run_ledgers(pinned, generators, delta=ceiling.delta)
     for ledger in ledgers:
+        check_budget(ledger.total, ceiling)
         check_ceiling(ledger.total, ceiling, column=column, floor=floor)
     return ledgers
 

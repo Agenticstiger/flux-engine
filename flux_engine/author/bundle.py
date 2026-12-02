@@ -5188,6 +5188,13 @@ def _plan_bundle(inputs: AuthorInputs, unwritten: FrozenSet[str] = frozenset()) 
     contract_path = Path(inputs.contract_path)
     contract, contract_bytes = _read_contract(contract_path)
     pinned = load_profile(Path(inputs.profile_path))
+    privacy = pinned.document.get("privacy")
+    if isinstance(privacy, Mapping):
+        # The records' budget binds every bundle made from a release, so one past it is never
+        # written (FLX-4010), whatever the contract's labels ask.
+        from flux_engine.governance.ledger_ceiling import check_stated_loss
+
+        check_stated_loss(privacy.get("privacyLoss"), where="the profile")
     scoped = _scoped(pinned, inputs.overlay)
     reading = _Reading.of(pinned, scoped, _whole_number_columns(contract))
     try:

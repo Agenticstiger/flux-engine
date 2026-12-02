@@ -5,7 +5,7 @@
 """Error codes raised by the privacy ledger's computation (ADR 0041).
 
 Governance owns the 4000 band (KERNEL-SPEC section 13); ``FLX-4001`` to ``FLX-4005`` are taken, so the
-ledger's refusals take the next four numbers.
+ledger's refusals take the next five numbers.
 
 This module imports nothing beyond the error catalog, so ``fluxsim explain`` and the documentation
 generator can load every code without the arithmetic behind them.
@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from flux_engine.core.errors import ErrorCode, register
 
-__all__ = ["FLX_4006", "FLX_4007", "FLX_4008", "FLX_4009"]
+__all__ = ["FLX_4006", "FLX_4007", "FLX_4008", "FLX_4009", "FLX_4010"]
 
 FLX_4006: ErrorCode = register(
     "FLX-4006",
@@ -92,4 +92,21 @@ FLX_4009: ErrorCode = register(
     "string strictly between 0 and 1 is refused the same way. Raise the ledger's delta, lower "
     "the deltas of the approximate-DP entries, or enter those parts under the mechanism they "
     "published. Nothing was written.",
+)
+
+FLX_4010: ErrorCode = register(
+    "FLX-4010",
+    "a release or a run's ledger spends more than the records' budget",
+    "Every release of one set of records shares one lifetime budget: rho 1 under zero-concentrated "
+    "differential privacy. A run's ledger is held to it as an epsilon at the ceiling's delta: the "
+    "smaller of epsilon 10 and the ledger's own conversion of rho 1, at delta min(1/N^2, 1e-6), or "
+    "1e-9 when no release publishes N (ADR 0041 section 7), or the Simulation's privacy.maximumLoss, "
+    "which may only tighten it. A ledger whose full-cover total is past that ceiling is refused, "
+    "whatever floor the run must meet, and named by its total rho when every release in it is a "
+    "zCDP one, by its epsilon otherwise. A release whose stated loss alone is past the budget is "
+    "refused too, when init, plan or ship reads it: a rho above 1, a pure-DP epsilon above the "
+    "square root of 2 (an epsilon-DP release is epsilon squared over 2 zCDP), or an approximate-DP "
+    "epsilon above the ceiling at its own delta, or a delta above 1e-6. No option raises the "
+    "budget. The message names the release or the ledger and the loss, never a count of the "
+    "records. Release with a smaller budget. Nothing was written.",
 )
