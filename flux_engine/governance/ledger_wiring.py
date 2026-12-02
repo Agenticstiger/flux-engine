@@ -68,6 +68,7 @@ __all__ = [
 _DIGITS = 30
 _DOWN = Context(prec=_DIGITS, rounding=ROUND_FLOOR)
 _UP = Context(prec=_DIGITS + 10, rounding=ROUND_CEILING)
+_CEILING = Context(prec=_DIGITS, rounding=ROUND_CEILING)
 
 
 def _down(value: Fraction) -> Decimal:
@@ -108,7 +109,7 @@ def part_event(noise: Any, where: str = "a noisy part") -> L.Event:
     if noise.mechanism == "gaussian":
         return L.GaussianDpEvent(_DOWN.divide(_down(scale), root))
     if noise.mechanism == "discreteGaussian":
-        return L.DiscreteGaussianDpEvent(_down(scale), _DOWN.plus(root))
+        return L.DiscreteGaussianDpEvent(_down(scale), _CEILING.plus(root))
     raise FluxError(FLX_4006, f"{where} names a mechanism the ledger does not know")
 
 
