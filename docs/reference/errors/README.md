@@ -107,6 +107,16 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 | [FLX-3406](./FLX-3406.md) | a continued history takes more steps in one tick than the cap allows |
 | [FLX-3407](./FLX-3407.md) | a clone's record and its recomputation disagree |
 | [FLX-3408](./FLX-3408.md) | a clone directory cannot be used |
+| [FLX-3410](./FLX-3410.md) | the text is not a FLUID contract fluxsim sample can read |
+| [FLX-3411](./FLX-3411.md) | the contract has no port by that name |
+| [FLX-3412](./FLX-3412.md) | a column's type is one fluxsim sample does not make values for |
+| [FLX-3413](./FLX-3413.md) | a column declares a constraint fluxsim sample cannot honour |
+| [FLX-3414](./FLX-3414.md) | a sample request is past a published bound |
+| [FLX-3416](./FLX-3416.md) | the contract holds a $ref, which fluxsim sample does not follow |
+| [FLX-3417](./FLX-3417.md) | the sample's deadline passed |
+| [FLX-3418](./FLX-3418.md) | the contract has no port to sample |
+| [FLX-3419](./FLX-3419.md) | an option of the sample request is not usable |
+| [FLX-3420](./FLX-3420.md) | a regex rule costs more steps per value than fluxsim sample spends |
 | [FLX-3501](./FLX-3501.md) | a sink needs an optional extra that is not installed |
 | [FLX-3502](./FLX-3502.md) | a value has no exact representation in the sink's format |
 | [FLX-3503](./FLX-3503.md) | the data read back is not the stream it is read as |

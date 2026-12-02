@@ -57,6 +57,15 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   each replacing the one `init` would write for its emit (the entries that read an emit's lifetime are written
   against the one in force), so a history whose parent holds `lifetime: true` can be
   declared in the file.
+- `init` reads a periodic table's rows per period and its kinds from the profile. A periods entry used to write one
+  row for each (version, period) pair, whatever the table's published size. Its rows per entity (the relationship's
+  mean children per entity, else the table's row count over the entities it counts) are now read over the pairs per
+  entity a plan of the bundle holds, which gives the rows a pair takes. Each level of the table's one categorical
+  column of its own (one the history does not hold, not the period column, no key, and no NULL) is a kind that writes
+  its level (`overrides`) and takes its share of the pair's rows, as a count shape over two whole counts with that
+  mean. A withheld count keeps one row a pair, a level histogram not published whole keeps one kind, and the notes say
+  why. A bundle moves only where its contract has a table init projects as periods and the profile counts its rows per
+  entity or publishes the levels of such a column; no plan of an existing bundle and no recorded plan changes.
 
 ### Fixed
 
@@ -198,6 +207,18 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   relates into no reached table, since the guarantee treats it as fixed public data, and a release that states
   `covers: partial` is never P3 (ADR 0020, amendment of 2026-12-01). A document of an earlier format reads and is
   graded as before.
+- `fluxsim sample` and `flux_engine.engine.sample` make rows with the exact shape of a FLUID contract's ports from
+  the contract text and a seed alone: every output port and every stream a build reads, with nested structs, arrays
+  and maps in either notation, keys unique, allowed values, ranges, lengths and a regex subset honoured, and an
+  input stream's records in an illustrative envelope (key, headers, a CRC-32 partition, offsets in timestamp order).
+  Every value is made from integer draws on the seed tree, so the same text, seed, options and as-of day give the
+  same bytes everywhere; each port carries the SHA-256 of its rows' RFC 8785 form, and the result its own
+  `sampleModeVersion`. No arithmetic reads the caller's decimal context. Every bound (rows, cells, columns, the
+  bytes the rows can take, a regex's steps per value) is checked before a row is made and published by
+  `self_describe()` under `sample`, and a port's columns are made one at a time, so memory grows with the values and
+  not with the columns; the refusals are `FLX-3410` to `FLX-3414` and `FLX-3416` to `FLX-3420`. The result has its
+  schema, `result-sample-1.schema.json`, so the result format is 1.1. The rows show shape only, and the result says
+  so.
 
 - Profile request format 1-4-0 (PROFILE-REQUEST-SPEC.md section 9, ADR 0019 amended): an optional `weights`
   mapping asks a profiler that releases under differential privacy to divide its total among classes of statistics

@@ -1,0 +1,434 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agenticstiger.github.io/flux/engine/spec/result/1/FluxSampleResult.json",
+  "title": "FLUX sample result, format 1.x",
+  "description": "What `fluxsim sample --json` prints and `flux_engine.engine.envelope` returns for a sample result, format 1.x. docs/spec/RESULT-SPEC.md states the rules: a consumer rejects a document whose major version is not 1 and ignores keys it does not recognise, so every object here is open to keys a later minor version adds.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/succeeded"
+    },
+    {
+      "$ref": "#/$defs/failed"
+    }
+  ],
+  "$defs": {
+    "formatVersion": {
+      "type": "string",
+      "pattern": "^1\\.(0|[1-9][0-9]*)$",
+      "description": "The version of this document's shape, major.minor. This schema covers every 1.x document: a minor version only adds."
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "A content digest, sha256 over the canonical form."
+    },
+    "runId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$",
+      "description": "A run's identifier: the first 16 hex digits of its plan digest."
+    },
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "description": "Why the command failed.",
+      "properties": {
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^FLX-[0-9]{4}$",
+          "description": "The catalogued code of the failure (fluxsim explain <code>), or null for a failure with no catalogued code."
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The failure's message, as stderr printed it, or null when it printed none."
+        }
+      }
+    },
+    "column": {
+      "type": "object",
+      "description": "A column, a struct member, or an array's element or a map's key or value.",
+      "required": [
+        "name",
+        "type",
+        "nullable",
+        "changed"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The column's name; `[]`, `{key}` or `{value}` for a collection's parts."
+        },
+        "type": {
+          "type": "string",
+          "description": "The type as the contract declares it."
+        },
+        "nullable": {
+          "type": "boolean",
+          "description": "Whether a value may be null. A nullable column is null at the published fraction (parameters.nullFraction)."
+        },
+        "changed": {
+          "type": "boolean",
+          "description": "Whether masking or a restriction changed the column in this view. Always false in the as-produced view."
+        },
+        "unique": {
+          "type": "boolean",
+          "description": "Present and true when the contract makes the column a key: its values are unique within the sample."
+        },
+        "undeclared": {
+          "type": "boolean",
+          "description": "Present and true for a nested column that declares nothing inside: its values are empty containers."
+        },
+        "notEvaluated": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Declarations on the column a sample does not evaluate, by key, such as quality."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/column"
+          },
+          "description": "A struct's members, in declared order."
+        },
+        "element": {
+          "$ref": "#/$defs/column"
+        },
+        "key": {
+          "$ref": "#/$defs/column"
+        },
+        "value": {
+          "$ref": "#/$defs/column"
+        }
+      }
+    },
+    "port": {
+      "type": "object",
+      "description": "One sampled port.",
+      "required": [
+        "id",
+        "kind",
+        "columns",
+        "rowCount",
+        "digest"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "An output port's exposeId, or `<build id>/stream` for an input stream."
+        },
+        "kind": {
+          "enum": [
+            "output",
+            "input-stream"
+          ]
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/column"
+          },
+          "description": "The columns, in declared order; an input stream's are its value's."
+        },
+        "keyColumns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/column"
+          },
+          "description": "An input stream's key columns, with their prefix. Present for an input stream only."
+        },
+        "rowCount": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "An output port's rows: one object per row, every declared column in it. Present for an output port only."
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/record"
+          },
+          "description": "An input stream's records. Present for an input stream only."
+        },
+        "envelope": {
+          "type": "object",
+          "description": "Says that an input stream's partition, offset and timestamp are illustrative and not read from a broker. Present for an input stream only.",
+          "required": [
+            "illustrative",
+            "partitions"
+          ],
+          "properties": {
+            "illustrative": {
+              "const": true
+            },
+            "partitions": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "note": {
+              "type": "string"
+            }
+          }
+        },
+        "digest": {
+          "$ref": "#/$defs/digest",
+          "description": "sha256 over the RFC 8785 canonical JSON of the port's rows, or of its records."
+        }
+      }
+    },
+    "record": {
+      "type": "object",
+      "description": "One input-stream record and its illustrative envelope.",
+      "required": [
+        "key",
+        "value",
+        "partition",
+        "offset",
+        "timestamp",
+        "headers"
+      ],
+      "properties": {
+        "key": {
+          "description": "The record key: an object of the key's fields, the one value of a raw key, or null when the stream declares no key."
+        },
+        "value": {
+          "type": "object"
+        },
+        "partition": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "timestamp": {
+          "type": "string",
+          "description": "RFC 3339, UTC, to the millisecond."
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "sampleArtifacts": {
+      "type": "object",
+      "description": "The sample: every port's rows, with what reproduces them.",
+      "required": [
+        "sampleModeVersion",
+        "view",
+        "scope",
+        "reproducibility",
+        "parameters",
+        "ports"
+      ],
+      "properties": {
+        "sampleModeVersion": {
+          "type": "string",
+          "description": "The version of what a sample makes; every change that moves a sample's bytes bumps it."
+        },
+        "view": {
+          "type": "string",
+          "description": "The view sampled: as-produced."
+        },
+        "scope": {
+          "type": "string",
+          "description": "What a sample is and is not: shape only, not realistic data, not evidence about the real world, not a privacy tool."
+        },
+        "reproducibility": {
+          "type": "object",
+          "required": [
+            "seed",
+            "asOf",
+            "engineVersion",
+            "sampleModeVersion",
+            "fluidVersion",
+            "contractDigest",
+            "options"
+          ],
+          "properties": {
+            "seed": {
+              "type": "string"
+            },
+            "asOf": {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+              "description": "The day dates and timestamps count back from: the one asked for, or the start of the UTC day the sample was made."
+            },
+            "engineVersion": {
+              "type": "string"
+            },
+            "sampleModeVersion": {
+              "type": "string"
+            },
+            "fluidVersion": {
+              "type": "string"
+            },
+            "contractDigest": {
+              "$ref": "#/$defs/digest",
+              "description": "sha256 of the contract text's bytes, as given."
+            },
+            "options": {
+              "type": "object",
+              "required": [
+                "port",
+                "inputStreams",
+                "rows"
+              ],
+              "properties": {
+                "port": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "inputStreams": {
+                  "type": "boolean"
+                },
+                "rows": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "parameters": {
+          "type": "object",
+          "required": [
+            "rows",
+            "nullFraction",
+            "collection",
+            "streamPartitions",
+            "cells"
+          ],
+          "properties": {
+            "rows": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "nullFraction": {
+              "type": "string",
+              "description": "The share of a nullable column's values that are null, as a decimal."
+            },
+            "collection": {
+              "type": "object",
+              "required": [
+                "min",
+                "max"
+              ],
+              "properties": {
+                "min": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "max": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "streamPartitions": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "cells": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The cells this sample was counted at against the cells bound."
+            }
+          }
+        },
+        "ports": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/port"
+          }
+        }
+      }
+    },
+    "succeeded": {
+      "type": "object",
+      "description": "A sample that exited 0.",
+      "required": [
+        "formatVersion",
+        "stage",
+        "exitCode",
+        "ok",
+        "artifacts",
+        "error"
+      ],
+      "properties": {
+        "formatVersion": {
+          "$ref": "#/$defs/formatVersion"
+        },
+        "stage": {
+          "const": "sample"
+        },
+        "exitCode": {
+          "const": 0
+        },
+        "ok": {
+          "const": true
+        },
+        "artifacts": {
+          "$ref": "#/$defs/sampleArtifacts"
+        },
+        "error": {
+          "type": "null"
+        }
+      }
+    },
+    "failed": {
+      "type": "object",
+      "description": "A sample that exited non-zero, a refusal included. The envelope and its error are guaranteed; the artifacts are empty.",
+      "required": [
+        "formatVersion",
+        "stage",
+        "exitCode",
+        "ok",
+        "artifacts",
+        "error"
+      ],
+      "properties": {
+        "formatVersion": {
+          "$ref": "#/$defs/formatVersion"
+        },
+        "stage": {
+          "const": "sample"
+        },
+        "exitCode": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ok": {
+          "const": false
+        },
+        "artifacts": {
+          "type": "object"
+        },
+        "error": {
+          "$ref": "#/$defs/error"
+        }
+      }
+    }
+  }
+}
