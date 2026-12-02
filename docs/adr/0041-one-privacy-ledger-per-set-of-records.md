@@ -6,9 +6,12 @@ title: "ADR 0041: one privacy ledger per set of records"
 
 ## Status
 
-Accepted 2026-11-29. The computation of sections 2 to 5 and 8 is built (`flux_engine.governance.ledger`); no command
-reads it yet, and the profile fields, the run's ledger, the ceiling and the evidence of sections 1, 6, 7, 9 and 10 are
-not built. It amends [ADR 0019](./0019-one-privacy-budget-per-profile-release.md) (one budget
+Accepted 2026-11-29. The computation of sections 2 to 5 and 8 is built (`flux_engine.governance.ledger`). Since
+2026-12-02 so are the profile fields, the run's ledger, the ceiling and the evidence of sections 1, 6, 7, 9 and 10
+(`flux_engine.governance.ledger_wiring`): `plan` and `ship` hold a run that meets a floor of `P3` or `P4` to the
+ceiling, and `apply --run-id` reads the grade its run recorded. The engine hands a generator plugin no profile, so the
+one path by which a profile seeds a generator is the account's `ledger`, where a profile with a partial account is
+refused (`FLX-4006`). It amends [ADR 0019](./0019-one-privacy-budget-per-profile-release.md) (one budget
 per profile release) with a total across the releases of the same records, [ADR 0020](./0020-privacy-grades.md)
 (privacy grades) with a ceiling and the grade of a partial account, and
 [ADR 0032](./0032-a-generator-plugin-is-declared-graded-and-stored.md) (a plugin's account) with a recomputation. The

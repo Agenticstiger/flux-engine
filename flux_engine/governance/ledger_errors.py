@@ -35,6 +35,11 @@ FLX_4006: ErrorCode = register(
     "multiplier) pairs, or more than 256 distinct Laplace scales is refused before any "
     "arithmetic. Two entries that carry one release digest with different accounts (event, unit, "
     "group size or cover) are refused here too, since neither can be taken as the release's loss. "
+    "A run's ledger refuses three more cases with this code: a pinned profile its reader "
+    "refuses, whose parts cannot be entered; a generator plugin charged with a pinned profile "
+    "whose account is partial, which cannot seed a generator's ledger; and a generator plugin "
+    "that names the pinned profile's records without listing the pinned profile's release among "
+    "those it was charged with, two ledgers of one set of records that disagree. "
     "The message names the field, never its value. Correct the event, or enter the release with "
     "the mechanism and scale it published. Nothing was written.",
 )
