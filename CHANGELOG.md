@@ -249,6 +249,16 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   the receipt does not hold, and a step's report names the checkpoint it resumed from and the ticks it regenerated.
   A checkpoint is a cache: no head or row reads it. A body line is about 350 bytes per entity before gzip; for
   100,000 entities a body is 37 MB plain and under 1 MB stored, written in about 6 seconds and read back in about 7.
+- `docs/spec/MODEL-LOCK-SPEC.md` fixes, before any of it is built, what the model-assisted mode needs to know
+  about a local model and how a person carries one to a machine with no network: model servers on a literal
+  loopback address only, with a probe whose ports are configuration (no server's default port is fixed); a model
+  lock, format 1-0-0, that pins each model's files by their sha256 with a digest over them, its source and
+  revision, its licence (permissive terms or labelled custom terms) and its training data disclosure, and refuses
+  a model declared as trained on the records; the CycloneDX 1.7 entry a run records for each model and server it
+  used; and an offline kit, format 1-0-0, of the engine's wheels, a model server and the model files under one
+  manifest, checked with the standard library before anything is installed. No model or model server is ever
+  downloaded, the probe sends no key, and the kit builder fetches only the wheels a person lists, pinned by hashes
+  they supply. Schemas and examples of both formats are beside the page.
 
 ## 0.14.0 - 2026-11-29
 
