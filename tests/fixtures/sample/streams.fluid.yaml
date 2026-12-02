@@ -1,0 +1,65 @@
+fluidVersion: "0.7.7"
+kind: DataProduct
+id: garden.soil-readings
+name: Garden soil readings
+metadata:
+  owner:
+    team: garden-ops
+builds:
+  - id: ingest-readings
+    engine: flink
+    pattern: embedded-logic
+    outputs: [readings]
+    execution:
+      trigger:
+        type: continuous
+    properties:
+      language: flink_sql
+      stream:
+        kind: kafka
+        topic: soil-readings
+        format: json
+        key:
+          format: json
+          prefix: key_
+          schema:
+            - name: bed_id
+              type: string
+              required: true
+        metadata:
+          - name: received_headers
+            from: headers
+        schema:
+          - name: bed_id
+            type: string
+            required: true
+          - name: moisture
+            type: decimal(5,2)
+            required: true
+            validationRules:
+              - type: range
+                constraint: "between 0 and 100"
+          - name: tags
+            type: "ARRAY<STRUCT<name STRING, weight INT>>"
+          - name: extras
+            type: "MAP<STRING, INT>"
+          - name: read_at
+            type: timestamp_ltz(3)
+            required: true
+      parameters:
+        flink:
+          source:
+            eventTime:
+              column: read_at
+exposes:
+  - exposeId: readings
+    kind: table
+    contract:
+      schema:
+        - name: bed_id
+          type: string
+          required: true
+        - name: moisture
+          type: decimal(5,2)
+        - name: read_at
+          type: timestamp_ltz(3)

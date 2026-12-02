@@ -1,0 +1,37 @@
+usage: fluxsim sample [-h] [--port ID] [--rows N] [--seed SEED] [--as-of DATE]
+                      [--no-input-streams] [--deadline SECONDS] [-j]
+                      contract
+
+Make rows with the exact shape of a FLUID contract's ports (columns, types,
+nesting, input streams and declared constraints) from the contract text and a
+seed. The rows show shape only: they are not realistic data and not a privacy
+tool. Reads the one contract file; writes nothing.
+
+examples:
+  # 100 rows of every port, one JSON row per line
+  fluxsim sample contract.fluid.yaml
+
+  # 1,000 rows of one port, as the versioned result document
+  fluxsim sample contract.fluid.yaml --port orders --rows 1000 --seed demo --json
+
+  # dates and timestamps counted back from a fixed day, so the bytes reproduce
+  fluxsim sample contract.fluid.yaml --as-of 2026-01-31
+
+arguments:
+  contract            the FLUID contract, YAML or JSON (`-` reads it from
+                      standard input)
+
+options:
+  -h, --help          show this help message and exit
+  --port ID           sample one port: an exposeId, or `<build id>/stream` for
+                      an input stream
+  --rows N            rows per port, 1 to 10000 (default 100)
+  --seed SEED         the seed, 1 to 64 printable ASCII characters (default 0)
+  --as-of DATE        the ISO date dates and timestamps count back from
+                      (default: today, UTC; recorded)
+  --no-input-streams  leave out the input streams the builds read
+  --deadline SECONDS  stop with FLX-3417 once this many seconds have passed
+                      (checked between chunks)
+  -j, --json          emit machine-readable JSON
+
+docs: https://agenticstiger.github.io/flux/engine/reference/cli/sample.html

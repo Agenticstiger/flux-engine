@@ -39,6 +39,8 @@ an orchestration layer over :mod:`flux_engine.stages`.
 from __future__ import annotations
 
 import asyncio
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Mapping, Optional, Sequence, Union
 
@@ -48,6 +50,7 @@ from flux_engine.stages.apply import apply as _apply_stage
 from flux_engine.stages.plan import plan as _plan_stage
 from flux_engine.stages.replay import replay as _replay_stage
 from flux_engine.stages.run import run as _run_stage
+from flux_engine.stages.sample import sample as _sample_stage
 from flux_engine.stages.ship import ship as _ship_stage
 from flux_engine.stages.validate import validate as _validate_stage
 from flux_engine.stages.verify import verify as _verify_stage
@@ -55,7 +58,7 @@ from flux_engine.stages.verify import verify as _verify_stage
 if TYPE_CHECKING:
     from flux_engine.concordance.sampling import SampleRequest
 
-__all__ = ["apply", "envelope", "plan", "replay", "run", "ship", "validate", "verify"]
+__all__ = ["apply", "envelope", "plan", "replay", "run", "sample", "ship", "validate", "verify"]
 
 
 async def _call(fn: Any, timeout: Optional[float], stage: str, /, **kwargs: Any) -> StageResult:
@@ -381,4 +384,35 @@ async def replay(
         jobs=jobs,
         allow_generators=allow_generators,
         generator_path=generator_path,
+    )
+
+
+async def sample(
+    contract: Union[str, bytes],
+    *,
+    port: Optional[str] = None,
+    rows: int = 100,
+    seed: str = "0",
+    as_of: Union[date, str, None] = None,
+    input_streams: bool = True,
+    deadline: Union[int, float, Decimal, None] = None,
+    timeout: Optional[float] = None,
+) -> StageResult:
+    """``fluxsim sample``, off the event loop: rows with the shape of *contract*'s ports.
+
+    *contract* is FLUID contract text, YAML or JSON; nothing else is read. *deadline* is
+    seconds the sample may take, checked between chunks of rows (``FLX-3417``); *timeout* is
+    this facade's soft wait, as for every stage. See :func:`flux_engine.sample.sample_contract`.
+    """
+    return await _call(
+        _sample_stage,
+        timeout,
+        "sample",
+        contract=contract,
+        port=port,
+        rows=rows,
+        seed=seed,
+        as_of=as_of,
+        input_streams=input_streams,
+        deadline=deadline,
     )
