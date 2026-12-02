@@ -2833,6 +2833,8 @@ class _Histories(NamedTuple):
     derived: Dict[str, Dict[Tuple[str, ...], str]]
     #: Each end column whose length the entry derives: (emit, end, how far the ends it gives lie from the published ones).
     fitted: List[Tuple[str, str, Fraction]]
+    #: The withheld statistics an entry draws something in place of, with what it draws.
+    in_place: List[_Note]
 
     def declare_in(self, namespace: Dict[str, Any]) -> None:
         """Declare the entries under the namespace's ``history`` key, in emit order."""
@@ -3167,7 +3169,7 @@ def _histories(
     the reason plan refuses the bundle that holds them, no entry is written and each statistic is
     unused for that reason.
     """
-    result = _Histories([], [], [], [], {}, [])
+    result = _Histories([], [], [], [], {}, [], [])
     reads = HistoryReads(exposes, published)
     for expose in exposes:
         table = tables.get(expose.expose_id)
@@ -3208,6 +3210,7 @@ def _histories(
                 result.fitted.append((expose.expose_id, *written.fitted_end))
         result.used.extend(written.used)
         result.unused.extend(written.unused)
+        result.in_place.extend(written.in_place)
         result.notes.extend(
             [(f"{expose.expose_id}: {subject}", text) for subject, text in written.notes]
         )
@@ -3604,6 +3607,7 @@ def _declared_histories(
             for entry in entries
         ],
         {},
+        [],
         [],
     )
     for expose in exposes:
@@ -5692,6 +5696,8 @@ def _draft_documents(
     ledger = _ledger(
         reading.profile, planned.exposes, contract_ids, children, reading.noisy, dated.kept
     )
+    for tokens, how in histories.in_place:
+        ledger.derive(tokens, how)
     labels = _register_labels(
         f"world-{product_ref}",
         f"persona-{product_ref}",

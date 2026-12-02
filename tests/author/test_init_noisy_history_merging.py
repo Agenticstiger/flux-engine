@@ -121,6 +121,11 @@ def test_withheld_lengths_with_no_end_histogram_are_drawn_over_the_entities_span
     assert history["length"] == {"bins": ["1", "136"], "binWeights": ["1"], "closed": "lower"}
     assert "history length: The days of a version, which the release withholds" in result.stdout
     assert "fill the days from the mean published first start to the window's end" in result.stdout
+    # The ledger keeps the lengths withheld and says what init drew in their place.
+    entry = _ledger(result)["/tables/tier_version/history/versionLength"]
+    assert entry["state"] == "withheld"
+    assert entry["note"].startswith("the profile withheld it (status C); init derived the length:")
+    assert "from 1 to 136 days" in entry["note"]
     released._plans(tmp_path)
 
 

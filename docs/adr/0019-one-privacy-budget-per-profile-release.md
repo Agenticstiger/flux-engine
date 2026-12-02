@@ -515,8 +515,9 @@ the same total, each with its own noise.
    `2 S / v - 1` days (at least 2, so a span shorter than a day and a half per version draws a mean of 1.5 days),
    held within the window, where `v` is the table's rows over its entities and `S` the days from the
    mean published first start (the window's middle when that is withheld) to the window's end. An entity's versions
-   follow one another over that span, so a version lasts `S / v` days on average. The ledger and the notes `init`
-   prints say how the length was derived, and the run says it made the assumption.
+   follow one another over that span, so a version lasts `S / v` days on average. The ledger keeps `versionLength`
+   withheld and its note says how the lengths were drawn, the notes `init` prints say the same, and the run says it
+   made the assumption.
    Lengths rebuilt from bins read together are not a published histogram, so where the release withholds how the
    versions meet, the chain takes the entry's default (`nextStart`), as it does when the lengths are withheld.
 4. **The ledger says what was done.** A noisy member's `noise` entry in the ledger gains `read`, a sentence naming

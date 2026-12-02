@@ -169,6 +169,9 @@ class HistoryWritten:
     #: The members of the entry that no statistic of the profile gives, by their position below the
     #: entry, with the sentence that says what they rest on: each is assumed.
     derived: Dict[Tuple[str, ...], str] = field(default_factory=dict)
+    #: The withheld statistics the entry draws something in place of, with what it draws: the
+    #: ledger keeps each withheld and says so.
+    in_place: List[_Note] = field(default_factory=list)
     #: The end column, and how far the ends the entry's length gives lie from its published
     #: histogram (total variation), when the length is derived from the published histograms.
     fitted_end: Optional[Tuple[str, Fraction]] = None
@@ -2200,6 +2203,7 @@ def _length_of(
     derived = _derive_length(source, kind, start, end, until)
     if derived is None:
         derived = _length_from_versions(source, history, kind, until, entities, end)
+        written.in_place.append((base + ("versionLength",), "the length: " + derived.how))
     written.unused.append(
         (
             base + ("versionLength",),
