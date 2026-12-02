@@ -653,3 +653,24 @@ no tracked column. Section 4 says a `u` takes its change reason's text, and such
 - **The check.** `event:transition_matches` excuses a `u` that moves no mapped column once for each change of its
   entity that moves no tracked column, when the history declares `untracked`. An ending change is not counted, so no
   change is excused twice.
+
+## Amendment of 2026-12-01: `init` ends a periods entry where an end marker ends the entity
+
+Under a contract's end marker (`lifecycle.endMarker`) the history's `end` is `finalVersion`: an entity ends with a
+version that holds the marker's value, and that version stays open to the window's end (ADR 0017). Section 9 wrote
+a periods entry with one kind and no `when`, and `match: overlap` gives a period to every version valid in it, so the
+marked version held every period after the entity's end.
+
+- **What is written.** Each kind of the entry gets `when: <column> IS DISTINCT FROM <value>`, the end column and the
+  marker's value, joined by `AND` to a `when` the kind already holds. `IS DISTINCT FROM` treats NULL as a value, so a
+  version whose marker column holds none is not left out, where `<>` would be false on it. The amendment of 2026-11-24 already lets a kind's `when` read
+  the end column, and this one is known at plan time: false on the marked version, true on every other.
+- **The literal.** The value is read as the column's own value (a `STRING` as text, a `BOOL` from `true` or `false`,
+  an `INT` or `DECIMAL` as a number) and written by the expression writer, so a quote in it is doubled and no
+  contract text is pasted into the predicate. A marker column that is not a column of the history, or whose value
+  reads as no literal of its type, leaves the table unprojected, with the reason.
+- **What it keeps.** A period that holds both the version before the marked one and the marked one keeps the earlier
+  version's rows, as `overlap` says; no period that starts on or after the marked version's start holds a row of the
+  entity, and an entity that begins on the marker holds none.
+- **What moves.** A bundle `init` writes from a contract with an end marker and a table it projects as periods. Every
+  other bundle keeps its bytes, and no plan or recorded plan changes.

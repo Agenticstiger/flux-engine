@@ -222,3 +222,125 @@ def test_a_null_count_is_noisy_ungrouped_and_has_two_cells() -> None:
     three_cells = copy.deepcopy(example)
     stat(three_cells)["groups"][0]["noisyCounts"].append("1")
     assert list(validator.iter_errors(three_cells))
+
+
+PROFILE_1_6_0_EARLIER_EXAMPLES = (
+    "profile-example.json",
+    "profile-1-2-example.json",
+    "profile-1-2-private-example.json",
+    "profile-1-3-example.json",
+    "profile-1-4-example.json",
+    "profile-1-4-cliques-example.json",
+    "profile-1-4-follows-example.json",
+    "profile-1-5-history-example.json",
+)
+
+
+def test_the_profile_1_6_0_schema_and_example_validate_and_earlier_documents_still_do() -> None:
+    from jsonschema import Draft202012Validator
+
+    schema = json.loads((SPEC / "profile-1-6.schema.json").read_text(encoding="utf-8"))
+    Draft202012Validator.check_schema(schema)
+    assert schema["$id"].endswith("/profile/1-6-0/FluxProfile.json")
+    assert schema["properties"]["_schemaURL"]["enum"][-1] == schema["$id"]
+    example = json.loads((SPEC / "profile-1-6-history-example.json").read_text(encoding="utf-8"))
+    Draft202012Validator(schema).validate(example)
+    assert example["_schemaURL"] == schema["$id"]
+    for name in PROFILE_1_6_0_EARLIER_EXAMPLES:
+        old = json.loads((SPEC / name).read_text(encoding="utf-8"))
+        Draft202012Validator(schema).validate(old)
+    previous = json.loads((SPEC / "profile-1-5.schema.json").read_text(encoding="utf-8"))
+    assert list(Draft202012Validator(previous).iter_errors(example))
+
+
+def test_the_cover_of_a_release_is_full_or_partial_and_partial_names_what_it_leaves_out() -> None:
+    import copy
+
+    from jsonschema import Draft202012Validator
+
+    schema = json.loads((SPEC / "profile-1-6.schema.json").read_text(encoding="utf-8"))
+    example = json.loads((SPEC / "profile-1-6-history-example.json").read_text(encoding="utf-8"))
+    validator = Draft202012Validator(schema)
+    assert example["privacy"]["covers"] == "full"
+
+    partial = copy.deepcopy(example)
+    partial["privacy"]["covers"] = "partial"
+    assert list(validator.iter_errors(partial)), "partial holds leavesOut"
+    partial["privacy"]["leavesOut"] = ["an exact one-way count of leases"]
+    validator.validate(partial)
+
+    full_with_list = copy.deepcopy(example)
+    full_with_list["privacy"]["leavesOut"] = ["an exact count"]
+    assert list(validator.iter_errors(full_with_list))
+
+    without_covers = copy.deepcopy(example)
+    del without_covers["privacy"]["covers"]
+    without_covers["privacy"]["leavesOut"] = ["an exact count"]
+    assert list(validator.iter_errors(without_covers))
+
+    empty = copy.deepcopy(partial)
+    empty["privacy"]["leavesOut"] = []
+    assert list(validator.iter_errors(empty))
+    repeated = copy.deepcopy(partial)
+    repeated["privacy"]["leavesOut"] = ["an exact count", "an exact count"]
+    assert list(validator.iter_errors(repeated))
+    control = copy.deepcopy(partial)
+    control["privacy"]["leavesOut"] = ["an exact\ncount"]
+    assert list(validator.iter_errors(control))
+
+
+def test_a_1_6_0_document_with_a_privacy_block_holds_covers_and_an_earlier_one_need_not() -> None:
+    import copy
+
+    from jsonschema import Draft202012Validator
+
+    schema = json.loads((SPEC / "profile-1-6.schema.json").read_text(encoding="utf-8"))
+    example = json.loads((SPEC / "profile-1-6-history-example.json").read_text(encoding="utf-8"))
+    validator = Draft202012Validator(schema)
+
+    without_covers = copy.deepcopy(example)
+    del without_covers["privacy"]["covers"]
+    assert list(validator.iter_errors(without_covers))
+
+    relabelled = copy.deepcopy(without_covers)
+    del relabelled["privacy"]["records"]
+    relabelled["_schemaURL"] = schema["properties"]["_schemaURL"]["enum"][-2]
+    for column in relabelled["tables"]["lease"]["history"]["columns"].values():
+        column.pop("structural", None)
+    assert relabelled["_schemaURL"].endswith("/profile/1-5-0/FluxProfile.json")
+    validator.validate(relabelled)
+
+
+def test_records_is_an_identifier_without_spaces_and_a_structural_pair_is_a_distinct_from_to() -> (
+    None
+):
+    import copy
+
+    from jsonschema import Draft202012Validator
+
+    schema = json.loads((SPEC / "profile-1-6.schema.json").read_text(encoding="utf-8"))
+    example = json.loads((SPEC / "profile-1-6-history-example.json").read_text(encoding="utf-8"))
+    validator = Draft202012Validator(schema)
+
+    def status(doc: dict) -> dict:
+        return doc["tables"]["lease"]["history"]["columns"]["status"]
+
+    spaced = copy.deepcopy(example)
+    spaced["privacy"]["records"] = "allotments 2026"
+    assert list(validator.iter_errors(spaced))
+    leading = copy.deepcopy(example)
+    leading["privacy"]["records"] = "/allotments"
+    assert list(validator.iter_errors(leading))
+
+    extra_key = copy.deepcopy(example)
+    status(extra_key)["structural"][0]["why"] = "closed for good"
+    assert list(validator.iter_errors(extra_key))
+    missing_key = copy.deepcopy(example)
+    del status(missing_key)["structural"][0]["to"]
+    assert list(validator.iter_errors(missing_key))
+    repeated = copy.deepcopy(example)
+    status(repeated)["structural"].append(dict(status(repeated)["structural"][0]))
+    assert list(validator.iter_errors(repeated))
+    empty = copy.deepcopy(example)
+    status(empty)["structural"] = []
+    assert list(validator.iter_errors(empty))

@@ -1,0 +1,491 @@
+{
+  "_producer": "https://github.com/Agenticstiger/flux-engine",
+  "_schemaURL": "https://agenticstiger.github.io/flux/engine/spec/profile/1-6-0/FluxProfile.json",
+  "encoding": {
+    "fractionalBits": 16,
+    "rounding": "floor"
+  },
+  "disclosureRules": {
+    "noisy": {},
+    "none": {}
+  },
+  "privacy": {
+    "measure": "zeroConcentratedDP",
+    "privacyLoss": {
+      "rho": "1.5"
+    },
+    "privacyUnit": {
+      "expose": "gardener",
+      "follows": [
+        {
+          "parent": {
+            "table": "gardener",
+            "columns": [
+              "id"
+            ]
+          },
+          "child": {
+            "table": "lease",
+            "columns": [
+              "gardener_id"
+            ]
+          },
+          "maxChildren": 2
+        }
+      ]
+    },
+    "publicStructure": true,
+    "records": "allotments/2026",
+    "covers": "full"
+  },
+  "tables": {
+    "gardener": {
+      "columns": {
+        "id": {
+          "domain": "category"
+        },
+        "tier": {
+          "domain": "category",
+          "statistics": [
+            {
+              "definition": "levelHistogram/1",
+              "levels": [
+                "community",
+                "standard"
+              ],
+              "sampleSize": {
+                "min": 1000,
+                "max": 9999
+              },
+              "disclosure": "noisy",
+              "noise": {
+                "mechanism": "gaussian",
+                "scale": "2",
+                "privacyLoss": {
+                  "rho": "0.125"
+                }
+              },
+              "groups": [
+                {
+                  "group": "",
+                  "status": "F",
+                  "noisyCounts": [
+                    "3120.4",
+                    "1873.9"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "lease": {
+      "columns": {
+        "lease_no": {
+          "domain": "category"
+        },
+        "gardener_id": {
+          "domain": "category"
+        },
+        "status": {
+          "domain": "category"
+        },
+        "plant_id": {
+          "domain": "category"
+        },
+        "valid_from": {
+          "domain": "timestamp"
+        },
+        "valid_to": {
+          "domain": "timestamp"
+        }
+      },
+      "history": {
+        "entity": [
+          "lease_no"
+        ],
+        "start": "valid_from",
+        "end": "valid_to",
+        "versionsPerEntity": {
+          "definition": "marginalHistogram/1",
+          "bins": [
+            "1",
+            "2",
+            "3"
+          ],
+          "sampleSize": {
+            "min": 1000,
+            "max": 9999
+          },
+          "disclosure": "noisy",
+          "noise": {
+            "mechanism": "gaussian",
+            "scale": "4",
+            "privacyLoss": {
+              "rho": "0.125"
+            }
+          },
+          "groups": [
+            {
+              "group": "",
+              "status": "F",
+              "noisyCounts": [
+                "2192.6",
+                "2807.4"
+              ]
+            }
+          ]
+        },
+        "firstStart": {
+          "definition": "marginalHistogram/1",
+          "bins": [
+            "1735689600000",
+            "1743465600000",
+            "1751328000000",
+            "1759276800000"
+          ],
+          "sampleSize": {
+            "min": 1000,
+            "max": 9999
+          },
+          "disclosure": "noisy",
+          "noise": {
+            "mechanism": "gaussian",
+            "scale": "4",
+            "privacyLoss": {
+              "rho": "0.125"
+            }
+          },
+          "groups": [
+            {
+              "group": "",
+              "status": "F",
+              "noisyCounts": [
+                "2410.6",
+                "1688.2",
+                "901.2"
+              ]
+            }
+          ]
+        },
+        "versionLength": {
+          "definition": "marginalHistogram/1",
+          "bins": [
+            "0",
+            "30",
+            "90",
+            "365"
+          ],
+          "sampleSize": {
+            "min": 1000,
+            "max": 9999
+          },
+          "disclosure": "noisy",
+          "noise": {
+            "mechanism": "gaussian",
+            "scale": "4",
+            "privacyLoss": {
+              "rho": "0.125"
+            }
+          },
+          "groups": [
+            {
+              "group": "",
+              "status": "F",
+              "noisyCounts": [
+                "812.3",
+                "1204.6",
+                "790.1"
+              ]
+            }
+          ]
+        },
+        "chain": {
+          "definition": "levelHistogram/1",
+          "levels": [
+            "dayBefore",
+            "gap",
+            "nextStart",
+            "overlap"
+          ],
+          "sampleSize": {
+            "min": 1000,
+            "max": 9999
+          },
+          "disclosure": "noisy",
+          "noise": {
+            "mechanism": "gaussian",
+            "scale": "4",
+            "privacyLoss": {
+              "rho": "0.125"
+            }
+          },
+          "groups": [
+            {
+              "group": "",
+              "status": "F",
+              "noisyCounts": [
+                "1620.3",
+                "190.9",
+                "832.7",
+                "163.4"
+              ]
+            }
+          ]
+        },
+        "lastVersion": {
+          "definition": "levelHistogram/1",
+          "levels": [
+            "closed",
+            "open"
+          ],
+          "sampleSize": {
+            "min": 1000,
+            "max": 9999
+          },
+          "disclosure": "noisy",
+          "noise": {
+            "mechanism": "gaussian",
+            "scale": "4",
+            "privacyLoss": {
+              "rho": "0.125"
+            }
+          },
+          "groups": [
+            {
+              "group": "",
+              "status": "F",
+              "noisyCounts": [
+                "1190.8",
+                "3809.2"
+              ]
+            }
+          ]
+        },
+        "columns": {
+          "plant_id": {
+            "initial": {
+              "definition": "levelHistogram/1",
+              "levels": [
+                "P01",
+                "P02",
+                "P03"
+              ],
+              "sampleSize": {
+                "min": 1000,
+                "max": 9999
+              },
+              "disclosure": "noisy",
+              "noise": {
+                "mechanism": "gaussian",
+                "scale": "4",
+                "privacyLoss": {
+                  "rho": "0.125"
+                }
+              },
+              "groups": [
+                {
+                  "group": "",
+                  "status": "F",
+                  "noisyCounts": [
+                    "1820.3",
+                    "1700.4",
+                    "1479.3"
+                  ]
+                }
+              ]
+            },
+            "transitions": {
+              "definition": "levelHistogram/1",
+              "levels": [
+                "P01",
+                "P02",
+                "P03"
+              ],
+              "sampleSize": {
+                "min": 1000,
+                "max": 9999
+              },
+              "disclosure": "noisy",
+              "groupBy": "plant_id",
+              "noise": {
+                "mechanism": "gaussian",
+                "scale": "4",
+                "privacyLoss": {
+                  "rho": "0.125"
+                }
+              },
+              "groups": [
+                {
+                  "group": "P01",
+                  "status": "F",
+                  "noisyCounts": [
+                    "0.6",
+                    "602.4",
+                    "308.9"
+                  ]
+                },
+                {
+                  "group": "P02",
+                  "status": "F",
+                  "noisyCounts": [
+                    "411.7",
+                    "-0.8",
+                    "383.1"
+                  ]
+                },
+                {
+                  "group": "P03",
+                  "status": "F",
+                  "noisyCounts": [
+                    "247.5",
+                    "504.2",
+                    "1.1"
+                  ]
+                }
+              ]
+            }
+          },
+          "status": {
+            "initial": {
+              "definition": "levelHistogram/1",
+              "levels": [
+                "ACTIVE",
+                "CLOSED",
+                "PAUSED"
+              ],
+              "sampleSize": {
+                "min": 1000,
+                "max": 9999
+              },
+              "disclosure": "noisy",
+              "noise": {
+                "mechanism": "gaussian",
+                "scale": "4",
+                "privacyLoss": {
+                  "rho": "0.125"
+                }
+              },
+              "groups": [
+                {
+                  "group": "",
+                  "status": "F",
+                  "noisyCounts": [
+                    "4620.7",
+                    "3.2",
+                    "376.1"
+                  ]
+                }
+              ]
+            },
+            "structural": [
+              {
+                "from": "CLOSED",
+                "to": "ACTIVE"
+              },
+              {
+                "from": "CLOSED",
+                "to": "PAUSED"
+              }
+            ],
+            "transitions": {
+              "definition": "levelHistogram/1",
+              "levels": [
+                "ACTIVE",
+                "CLOSED",
+                "PAUSED"
+              ],
+              "sampleSize": {
+                "min": 1000,
+                "max": 9999
+              },
+              "disclosure": "noisy",
+              "groupBy": "status",
+              "noise": {
+                "mechanism": "gaussian",
+                "scale": "4",
+                "privacyLoss": {
+                  "rho": "0.125"
+                }
+              },
+              "groups": [
+                {
+                  "group": "ACTIVE",
+                  "status": "F",
+                  "noisyCounts": [
+                    "-0.4",
+                    "1190.8",
+                    "611.9"
+                  ]
+                },
+                {
+                  "group": "CLOSED",
+                  "status": "F",
+                  "noisyCounts": [
+                    "0",
+                    "0.7",
+                    "0"
+                  ]
+                },
+                {
+                  "group": "PAUSED",
+                  "status": "F",
+                  "noisyCounts": [
+                    "588.3",
+                    "99.6",
+                    "1.3"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "relationships": [
+    {
+      "parent": {
+        "table": "gardener",
+        "columns": [
+          "id"
+        ]
+      },
+      "child": {
+        "table": "lease",
+        "columns": [
+          "gardener_id"
+        ]
+      },
+      "statistics": []
+    }
+  ],
+  "references": {
+    "plant": {
+      "disclosure": "none",
+      "columns": [
+        "plant_id",
+        "common_name",
+        "family"
+      ],
+      "rows": [
+        [
+          "P01",
+          "Runner bean",
+          "Fabaceae"
+        ],
+        [
+          "P02",
+          "Beetroot",
+          "Amaranthaceae"
+        ],
+        [
+          "P03",
+          "Courgette",
+          "Cucurbitaceae"
+        ]
+      ]
+    }
+  }
+}
