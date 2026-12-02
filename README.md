@@ -66,7 +66,7 @@ Open `.flux/runs/<runId>/EVIDENCE.md` first: its last section, "What Was Not Pro
 ## Roadmap
 
 - **Faster on many cores.** The 0.11.0 changelog names the causes, and they are still open after 0.14.0: no work on them shipped in 0.12, 0.13 or 0.14. The target, with no date, is about 8 times faster at 16 jobs, with every run still byte for byte the same.
-- **A living clone (proposed).** The contract's world kept running on a clock and replayable to the byte, on rules alone or with your own small language model as an opt-in.
+- **A living clone (in progress).** The contract's world kept running on a clock and replayable to the byte. Built: `fluxsim clone start`, `step`, `resume`, `status` and `replay`, with checkpoints. Next: `clone try` on a built-in demo world, `clone up` with pause, speed and stop while it runs, a terminal view, MCP tools and a Python API ([ADR 0045](docs/adr/0045-a-living-clone-is-reached-through-one-api.md)), then Kafka. A small language model of your own stays an opt-in ([ADR 0044](docs/adr/0044-a-model-proposes-to-a-clone-the-engine-decides.md)).
 - **Learned generators (designed, build deferred).** `flux-learned`, a separate plugin that trains inside the data owner's own environment under differential privacy.
 
 [Where FLUX fits](docs/explanation/compared.md) says what FLUX is good at, where it is not, how it compares with other synthetic data tools, and gives the details of this roadmap.
