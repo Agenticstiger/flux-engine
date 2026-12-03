@@ -63,6 +63,8 @@ _DEMO_NAME = "demo-world"
 #: runs the genesis before it says anything.
 _DETACH_WAIT_SECONDS = MAX_WAIT_SECONDS
 _NAME = re.compile(r"[^A-Za-z0-9._-]+")
+#: The longest default clone directory name, well inside every file system's limit for one part.
+_NAME_LENGTH = 64
 _NO_PROFILE_FOR_DEMO = "the profile is the one a bundle pins; the demo world pins none"
 
 
@@ -246,13 +248,16 @@ def glance_at(clone_dir: Union[str, Path], known: int, head: str) -> Glance:
     state = liveness(clone_dir)
     live = None if state == "stopped" else read_live(clone_dir)
     tick = committed_tick_from(clone_dir, known)
+    if tick != known:
+        moved = committed_head_through(clone_dir, tick)
+        tick, head = (known, head) if moved is None else (tick, moved)
     return Glance(
         tick=tick,
         state=state,
         pace=None if live is None else live.pace,
         ticks_per_second=None if live is None else live.ticks_per_second,
         lag_ms=None if live is None else live.lag_ms,
-        head=head if tick == known else committed_head_through(clone_dir, tick),
+        head=head,
     )
 
 
@@ -425,7 +430,8 @@ def _open_resume_target(
 
 
 def _safe_name(text: str) -> str:
-    return _NAME.sub("-", text).strip("-.")
+    """*text* as one short path part: other characters become ``-``, at most 64 of them."""
+    return _NAME.sub("-", text).strip("-.")[:_NAME_LENGTH].strip("-.")
 
 
 def _simulation_names(documents: Iterable[Any]) -> List[str]:

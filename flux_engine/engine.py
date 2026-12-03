@@ -512,7 +512,7 @@ async def clone_up(
     shell) and the call returns once that process has acknowledged its first request slot; from
     then on the clone is steered with :func:`clone_pause`, :func:`clone_resume`,
     :func:`clone_speed` and :func:`clone_stop`. *clone_dir* defaults to a directory named from the
-    bundle under *state_dir* (``.flux`` by default), where the genesis run is kept too.
+    bundle's Simulation under *state_dir* (``.flux`` by default), where the genesis run is kept too.
     """
     return await _clone_call(
         "up_stage",

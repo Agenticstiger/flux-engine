@@ -966,6 +966,14 @@ def test_a_simulation_name_that_is_not_a_path_part_is_made_one(tmp_path: Path) -
 
 
 @pytest.mark.unit
+def test_a_long_simulation_name_gives_a_short_directory_name(tmp_path: Path) -> None:
+    (tmp_path / "simulation.flux.yml").write_text(
+        "kind: Simulation\nid: s\nname: '" + "x" * 300 + "'\n", "utf-8"
+    )
+    assert stages_module._name_of(tmp_path) == "x" * 64
+
+
+@pytest.mark.unit
 def test_a_bundle_with_no_simulation_name_is_named_after_its_directory(tmp_path: Path) -> None:
     where = tmp_path / "my bundle"
     where.mkdir()

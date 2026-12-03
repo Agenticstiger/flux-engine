@@ -849,6 +849,21 @@ def test_the_watchers_head_through_a_tick_is_the_head_the_directory_had_then(
         assert committed_head_through(tmp_path / "c", tick) == head
 
 
+def test_the_watchers_head_is_none_while_a_ticks_leaf_is_not_yet_written(tmp_path: Path) -> None:
+    from flux_engine.clone.directory import committed_head_through
+
+    with make(tmp_path / "c") as directory:
+        for k in (1, 2, 3):
+            commit(directory, k)
+    leaves = tmp_path / "c" / "leaves.ndjson"
+    lines = leaves.read_bytes().splitlines(keepends=True)
+    leaves.write_bytes(b"".join(lines[:-1]))
+    # The manifest of tick 3 is committed before its leaf line: until that line is there, the
+    # watcher has no head through tick 3, rather than the head through tick 2.
+    assert committed_head_through(tmp_path / "c", 3) is None
+    assert committed_head_through(tmp_path / "c", 2) is not None
+
+
 def test_the_watchers_reader_refuses_a_segments_directory_that_is_a_link(tmp_path: Path) -> None:
     import shutil
 

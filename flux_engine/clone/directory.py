@@ -733,15 +733,19 @@ def committed_tick_from(path: "os.PathLike[str] | str", known: int = 0) -> int:
 
 
 @_guarded_io
-def committed_head_through(path: "os.PathLike[str] | str", tick: int) -> str:
+def committed_head_through(path: "os.PathLike[str] | str", tick: int) -> Optional[str]:
     """The tree head over the leaves of the genesis and ticks ``1`` to *tick*, read from ``leaves.ndjson`` alone.
 
     The companion of :func:`committed_tick_from` for a watcher: it takes no lock and follows no
-    link, reads one file and checks nothing else. A watcher asks only when the tick moved.
+    link, reads one file and checks nothing else. A watcher asks only when the tick moved. A
+    tick's manifest is committed before its leaf line is appended, so ``None`` while the file
+    holds no leaf for *tick* yet: the watcher keeps the tick and head it has.
     """
     with _no_links():
         root = safeio.require_real_directory(path)
     lines = _scan_leaves(root / "leaves.ndjson")[0]
+    if len(lines) < tick + 1:
+        return None
     return leaf_mod.head(lines[: tick + 1])
 
 
