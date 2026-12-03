@@ -2,12 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""``fluxsim models``: list the models the servers on this machine offer.
+"""``fluxsim models``: a planned command that lists the models the servers on this machine offer.
 
-The command is a name only. Its work lives in the ``flux-engine-agentic`` distribution,
-which :func:`flux_engine.api.agentic.load_agentic_distribution` imports when the command runs
-and never on ``--help``, so a core install with no such distribution refuses it with the step
-that installs it and every other command is unaffected.
+The command is a name only, and it is in no release: ``fluxsim --help`` does not list it. Its
+work is planned for the ``flux-engine-agentic`` distribution, which is not published and which
+:func:`flux_engine.api.agentic.load_agentic_distribution` imports when the command runs and
+never on ``--help``, so a core install with no such distribution refuses it with the step that
+installs it from a checkout and every other command is unaffected.
 """
 
 from __future__ import annotations
@@ -35,19 +36,22 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
 
 def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Add ``fluxsim models`` to *sub*, the commands of the ``fluxsim`` parser."""
+    # No help line: the parent's help lists only what a release carries, and this command and
+    # the model-assisted mode it belongs to are planned. Without ``help`` argparse adds no row
+    # for it on any supported Python, while ``fluxsim models --help`` still prints the page.
     models_p = sub.add_parser(
         "models",
-        help="list the models the servers on this machine offer",
         description=(
-            "List the models that servers on this machine report. Model-assisted mode is off by "
-            "default and this command only looks: it needs the flux-engine-agentic distribution, "
-            "which is not published yet and is installed from a checkout of the repository with "
-            "pip install ./packages/flux-engine-agentic, and it sends one GET /v1/models to each port of "
-            "the probe list on 127.0.0.1, with no key and no body, and nothing else. Only a "
-            "loopback address is ever contacted, nothing is downloaded and nothing is reported "
-            "anywhere. What a server says about a model is its own claim and is listed as "
-            "unchecked. When no server answers it prints the steps that would start one and "
-            "exits 0."
+            "Planned, and in no release: list the models that servers on this machine report. "
+            "The model-assisted mode this command belongs to is planned and ships in no release. "
+            "The command needs the flux-engine-agentic distribution, which is not published; "
+            "from a checkout of the repository it is installed with "
+            "pip install ./packages/flux-engine-agentic. It only looks: it sends one "
+            "GET /v1/models to each port of the probe list on 127.0.0.1, with no key and no body, "
+            "and nothing else. Only a loopback address is ever contacted, nothing is downloaded "
+            "and nothing is reported anywhere. What a server says about a model is its own claim "
+            "and is listed as unchecked. When no server answers it prints the steps that would "
+            "start one and exits 0."
         ),
     )
     models_p.add_argument(

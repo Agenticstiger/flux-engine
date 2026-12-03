@@ -120,15 +120,23 @@ def test_models_is_a_command_with_a_repeatable_port_and_an_endpoint() -> None:
     assert bare.endpoint is None
 
 
-def test_the_help_says_it_is_off_by_default_loopback_only_and_downloads_nothing() -> None:
+def test_the_help_says_it_is_planned_in_no_release_loopback_only_and_downloads_nothing() -> None:
     from flux_engine.cli._parser import _children
 
     text = " ".join(_children(build_parser())["models"].format_help().split())
-    assert "off by default" in text
+    assert "Planned, and in no release" in text
+    assert "ships in no release" in text
+    assert "is not published" in text
     assert "loopback" in text
     assert "nothing is downloaded" in text
-    assert "not published yet" in text
     assert INSTALL_STEP in text
+    assert "off by default" not in text
+
+
+def test_the_top_level_help_does_not_list_the_planned_command() -> None:
+    text = build_parser().format_help()
+    assert not any(line.split()[:1] == ["models"] for line in text.splitlines())
+    assert "list the models" not in text
 
 
 def test_without_the_distribution_models_is_refused_with_the_install_step(

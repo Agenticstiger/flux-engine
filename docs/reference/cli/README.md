@@ -34,7 +34,6 @@ fluxsim explain FLX-3105
 | [`fluxsim replay`](./replay.md) | re-execute a recorded plan; assert its digest |
 | [`fluxsim sample`](./sample.md) | sample a FLUID contract's ports from its text alone |
 | [`fluxsim clone`](./clone.md) | run a recorded world forward on a clock: start, step, resume, status, replay, verify |
-| [`fluxsim models`](./models.md) | list the models the servers on this machine offer |
 | [`fluxsim story`](./story.md) | one entity's history, read from a committed run |
 | [`fluxsim calibrate`](./calibrate.md) | declared-scorecard calibration for a Playback |
 | [`fluxsim accuracy`](./accuracy.md) | outcome-accuracy gate: register, score, record |

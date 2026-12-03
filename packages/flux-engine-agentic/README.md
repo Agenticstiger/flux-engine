@@ -1,12 +1,12 @@
 # flux-engine-agentic
 
-The model-assisted part of the FLUX Simulation Engine (`flux-sim-engine`), as a distribution of its own. It holds what the engine needs in order to work with a language model that a person runs on their own machine.
+Groundwork for a planned model-assisted part of the FLUX Simulation Engine (`flux-sim-engine`), as a distribution of its own. It holds what the engine would need in order to work with a language model that a person runs on their own machine.
 
-It is off by default. A deterministic run, a clone in the deterministic mode and every other `fluxsim` command read none of this package, need no model and import nothing from it. The core loads it only when a command that needs it runs, and only after checking that it is installed in the environment: a directory of the same name on the current directory or on `PYTHONPATH` is refused and never imported. Without the distribution such a command is refused with the step that installs it, and `fluxsim --help` imports nothing from it.
+The model-assisted mode is planned and ships in no release, and this distribution is not published. A deterministic run, a clone in the deterministic mode and every other `fluxsim` command read none of this package, need no model and import nothing from it. The core loads it only when a command that needs it runs, and only after checking that it is installed in the environment: a directory of the same name on the current directory or on `PYTHONPATH` is refused and never imported. Without the distribution such a command is refused with the step that installs it, and `fluxsim --help` imports nothing from it.
 
 ## What it holds so far
 
-- `fluxsim models`: asks each port of a probe list on `127.0.0.1` for `GET /v1/models` and prints what each server reported, labelled as the server's own claim and unchecked. With `--endpoint URL` it asks one endpoint instead. When no server answers, it prints the steps that would start one and exits 0.
+- `fluxsim models`, a planned command that `fluxsim --help` does not list: asks each port of a probe list on `127.0.0.1` for `GET /v1/models` and prints what each server reported, labelled as the server's own claim and unchecked. With `--endpoint URL` it asks one endpoint instead. When no server answers, it prints the steps that would start one and exits 0.
 - `flux_engine_agentic.endpoint`: the loopback rule. An endpoint is `http://`, a literal `127.0.0.1` or `[::1]`, and a port. A host name (`localhost` included), user information, a zone id, an IPv4-mapped address, any other address and `https://` are refused.
 - `flux_engine_agentic.probe`: the probe, and the probe list (`11434`, `1234`, `9931`, `8080`, `8000`, or `--port`, or the environment variable `FLUX_MODEL_PROBE_PORTS`).
 

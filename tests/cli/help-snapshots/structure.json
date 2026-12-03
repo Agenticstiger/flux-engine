@@ -144,10 +144,6 @@
             "help": "run a recorded world forward on a clock: start, step, resume, status, replay, verify"
           },
           {
-            "name": "models",
-            "help": "list the models the servers on this machine offer"
-          },
-          {
             "name": "story",
             "help": "one entity's history, read from a committed run"
           },
@@ -3433,7 +3429,7 @@
     "class": "_FluxArgumentParser",
     "prog": "fluxsim models",
     "usage": null,
-    "description": "List the models that servers on this machine report. Model-assisted mode is off by default and this command only looks: it needs the flux-engine-agentic distribution, which is not published yet and is installed from a checkout of the repository with pip install ./packages/flux-engine-agentic, and it sends one GET /v1/models to each port of the probe list on 127.0.0.1, with no key and no body, and nothing else. Only a loopback address is ever contacted, nothing is downloaded and nothing is reported anywhere. What a server says about a model is its own claim and is listed as unchecked. When no server answers it prints the steps that would start one and exits 0.",
+    "description": "Planned, and in no release: list the models that servers on this machine report. The model-assisted mode this command belongs to is planned and ships in no release. The command needs the flux-engine-agentic distribution, which is not published; from a checkout of the repository it is installed with pip install ./packages/flux-engine-agentic. It only looks: it sends one GET /v1/models to each port of the probe list on 127.0.0.1, with no key and no body, and nothing else. Only a loopback address is ever contacted, nothing is downloaded and nothing is reported anywhere. What a server says about a model is its own claim and is listed as unchecked. When no server answers it prints the steps that would start one and exits 0.",
     "epilog": null,
     "formatter_class": "_HelpFormatter",
     "defaults": {

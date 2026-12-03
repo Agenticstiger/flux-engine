@@ -2,9 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The FLUX engine's model-assisted mode: what it needs to know about a model on this machine.
+"""Groundwork for the FLUX engine's planned model-assisted mode: what it needs to know about a model.
 
-This distribution is off by default. A deterministic run, a clone in the deterministic mode
+The mode is planned and ships in no release, and this distribution is not published. A
+deterministic run, a clone in the deterministic mode
 and every other ``fluxsim`` command read none of it, need no model and import nothing from
 here: the core loads this package only when a command that needs it runs
 (:func:`flux_engine.api.agentic.load_agentic_distribution`), after checking that it is

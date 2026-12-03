@@ -33,11 +33,13 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import sys
 import sysconfig
 from dataclasses import dataclass
+from importlib.machinery import ModuleSpec
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING, Optional, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Optional, Protocol, Tuple, runtime_checkable
 
 from flux_engine.core.errors import ErrorCode, FluxError, register
 
@@ -52,13 +54,14 @@ __all__ = ["ModelPort", "SkillInvocation", "SkillProposal", "SkillRunner"]
 FLX_4105: ErrorCode = register(
     "FLX-4105",
     "a command needs the flux-engine-agentic distribution, which is not installed or was refused",
-    "Commands that reach a language model or its files, such as `fluxsim models`, live in the "
-    "flux-engine-agentic distribution, which the core loads only when one of them runs. The "
+    "Commands that reach a language model or its files, such as `fluxsim models`, are planned "
+    "and in no release. Their work is planned for the flux-engine-agentic distribution, which "
+    "is not published and which the core loads only when one of them runs. The "
     "distribution must be installed in this environment, not as an editable install, and the "
     "module's file must lie under the environment's purelib or platlib directory and be listed "
     "in the distribution's RECORD, so a directory of the same name on the current directory or "
-    "on PYTHONPATH is never imported. The message says which of these failed. The "
-    "distribution is not published yet: install it from a checkout of the repository, into the "
+    "on PYTHONPATH is never imported. The message says which of these failed. To try it, "
+    "install it from a checkout of the repository, into the "
     "environment that runs fluxsim, with `pip install ./packages/flux-engine-agentic`. Nothing "
     "was imported from the refused copy. Every other command works without the distribution.",
 )
@@ -216,10 +219,17 @@ def _install_directories() -> list[Path]:
 
 
 def _agentic_problem() -> Optional[str]:
-    """Why ``flux_engine_agentic`` may not be imported, or ``None`` when it may.
+    """Why ``flux_engine_agentic`` may not be imported, or ``None`` when it may."""
+    return _checked_agentic_spec()[0]
+
+
+def _checked_agentic_spec() -> Tuple[Optional[str], Optional[ModuleSpec]]:
+    """Why ``flux_engine_agentic`` may not be imported and ``None``, or ``None`` and its spec.
 
     Nothing is imported: the distribution is read from its metadata and the module is located
-    with :func:`importlib.util.find_spec`, which for a top-level name executes nothing.
+    with :func:`importlib.util.find_spec`, which for a top-level name executes nothing. The
+    spec returned is the one every check was made on, so the caller runs it and never looks
+    the name up again.
     """
     from importlib import metadata
 
@@ -236,38 +246,38 @@ def _agentic_problem() -> Optional[str]:
     try:
         dist = metadata.distribution(AGENTIC_DISTRIBUTION)
     except metadata.PackageNotFoundError:
-        return f"the distribution {AGENTIC_DISTRIBUTION} is not installed"
+        return f"the distribution {AGENTIC_DISTRIBUTION} is not installed", None
     if _is_editable(dist):
-        return f"the distribution {AGENTIC_DISTRIBUTION} is an editable install"
+        return f"the distribution {AGENTIC_DISTRIBUTION} is an editable install", None
     directories = _install_directories()
     metadata_directory = _metadata_directory(dist)
     if metadata_directory is None or metadata_directory.parent not in directories:
         return (
             f"the metadata of {AGENTIC_DISTRIBUTION} was found outside this environment's "
             "installation directories"
-        )
+        ), None
     try:
         spec = importlib.util.find_spec(AGENTIC_EXTENSION_MODULE)
     except (ImportError, ValueError):
         spec = None
     origin = _resolved(spec.origin) if spec is not None and spec.origin else None
-    if origin is None or not spec or not spec.has_location:
-        return f"the module {AGENTIC_EXTENSION_MODULE} has no file to check"
+    if origin is None or not spec or not spec.has_location or spec.loader is None:
+        return f"the module {AGENTIC_EXTENSION_MODULE} has no file to check", None
     if not any(_under(origin, directory) for directory in directories):
         return (
             f"the module {AGENTIC_EXTENSION_MODULE} was found outside this environment's "
             "installation directories, not in the installed distribution"
-        )
+        ), None
     try:
         listed = _record_of(dist, metadata_directory.parent)
     except _Unreadable:
-        return f"the RECORD of {AGENTIC_DISTRIBUTION} cannot be read"
+        return f"the RECORD of {AGENTIC_DISTRIBUTION} cannot be read", None
     if origin not in listed:
         return (
             f"the file of the module {AGENTIC_EXTENSION_MODULE} is not listed in the RECORD "
             f"of {AGENTIC_DISTRIBUTION}"
-        )
-    return None
+        ), None
+    return None, spec
 
 
 def load_agentic_distribution() -> ModuleType:
@@ -283,15 +293,25 @@ def load_agentic_distribution() -> ModuleType:
 
     Called only when a command that needs the distribution runs, never on ``--help``.
     """
-    problem = _agentic_problem()
-    if problem is not None:
+    problem, spec = _checked_agentic_spec()
+    if problem is not None or spec is None or spec.loader is None:
         raise FluxError(
             FLX_4105,
             f"{problem}; {INSTALL_ADVICE}{INSTALL_STEP}",
         )
-    from flux_engine.governance.skills import AGENTIC_EXTENSION_MODULE
-
-    return importlib.import_module(AGENTIC_EXTENSION_MODULE)
+    # Run the spec the checks were made on. Importing the name again would search the path a
+    # second time, and a copy that appeared in between would be the one imported.
+    loaded = sys.modules.get(spec.name)
+    if loaded is not None and getattr(loaded.__spec__, "origin", None) == spec.origin:
+        return loaded
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(spec.name, None)
+        raise
+    return module
 
 
 def agentic_mode_available() -> bool:

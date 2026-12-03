@@ -228,8 +228,36 @@ def test_the_refusal_is_catalogued_and_explains_itself() -> None:
     assert "flux-engine-agentic" in FLX_4105.title
     assert "RECORD" in FLX_4105.explanation
     assert INSTALL_STEP == "pip install ./packages/flux-engine-agentic"
-    assert "not published yet" in FLX_4105.explanation
+    assert "is not published" in FLX_4105.explanation
+    assert "planned and in no release" in FLX_4105.explanation
     assert "pip install flux-engine-agentic" not in FLX_4105.explanation
+
+
+def test_the_module_that_is_run_is_the_one_checked_even_if_a_copy_appears_after_the_check(
+    environment: Callable[..., Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = environment()
+    file = write_module(site)
+    write_dist_info(site)
+    planted = tmp_path / "appears-later"
+    planted.mkdir()
+    write_module(planted)
+    real_find_spec = importlib.util.find_spec
+
+    def find_then_plant(name: str, package: Optional[str] = None):  # type: ignore[no-untyped-def]
+        # The check sees the installed copy; right after it, a copy of the same name comes
+        # first on the path, where a second lookup of the name would find it.
+        spec = real_find_spec(name, package)
+        if name == MODULE and str(planted) not in sys.path:
+            monkeypatch.setattr(sys, "path", [str(planted), *sys.path])
+            importlib.invalidate_caches()
+        return spec
+
+    monkeypatch.setattr(importlib.util, "find_spec", find_then_plant)
+    module = load_agentic_distribution()
+    assert Path(module.WHERE).resolve() == file.resolve()
+    assert sys.modules[MODULE] is module
+    assert load_agentic_distribution() is module
 
 
 def test_a_record_that_cannot_be_read_is_a_refusal_and_not_a_traceback(

@@ -17,7 +17,7 @@ name = "flux-engine-agentic"
 # The engine's own version for now. It is not released yet; when it is, the release
 # guard and the release workflow take it in with the other two distributions.
 version = "0.14.0"
-description = "FLUX engine, model-assisted mode: finds the model servers on this machine and, later, uses a locked model. Off by default, loopback only, downloads nothing, reports nothing."
+description = "FLUX engine, groundwork for a planned model-assisted mode in no release: finds the model servers on this machine. Loopback only, downloads nothing, reports nothing."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"

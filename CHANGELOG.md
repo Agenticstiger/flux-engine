@@ -369,8 +369,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   (and for `FLX-3408`, `FLX-3407` and `FLX-2110`), 2 for a bad `--through` or a clone with no committed tick. The
   privacy receipt (none recorded, never a pass) and the entries (no entries) are reported and do not yet decide the exit
   code. The same check is `verify_clone` in `flux_engine.clone`.
-- `fluxsim models` lists the models the servers on this machine report, and `flux-engine-agentic`, a distribution of
-  its own that is not released yet, holds the work. The core loads it only when the command runs, from the
+- Planned, and in no release: groundwork for the model-assisted mode, in `flux-engine-agentic`, a distribution of its
+  own that is not published, and a command `fluxsim models` that `fluxsim --help` does not list and that would list
+  the models the servers on this machine report. The core loads it only when the command runs, from the
   environment's `purelib` or `platlib` and a file its `RECORD` lists, and refuses an editable install and a directory
   of that name on the current directory or on `PYTHONPATH` without importing it (`FLX-4105`; the distribution is not
   published, so the step installs it from a checkout); `fluxsim --help` imports nothing of it. `fidelity: agentic` and
