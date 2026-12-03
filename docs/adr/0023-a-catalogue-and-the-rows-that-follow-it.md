@@ -153,4 +153,5 @@ bundle does not count. Any other expose the profile publishes whole is generated
 bundle's notes say why. `plan` refuses a `reference: true` emit whose contract expose is not declared public
 (`FLX-3105`). In the same spirit, `ship` refuses (`FLX-8003`), before it commits or packs anything, a pack that would
 carry the committed slice's real records: a slice file inside the bundle or the run directory, or a file there with a
-slice's bytes; the check is of whole files as the owner committed them.
+slice's bytes; the check is of whole files as the owner committed them. Ship leaves the state directory out of the
+pack, and any directory inside the bundle laid out as one; a state directory that is the bundle itself is refused.

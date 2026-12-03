@@ -6,13 +6,15 @@
 
 The evidence pack is made to be shared, and the committed slice is the owner's records. A slice kept
 inside the bundle, or a copy of it there under another name, would travel with the pack, so ship
-refuses (``FLX-8003``) before it commits or packs anything.
+refuses (``FLX-8003``) before it commits or packs anything. Ship leaves the state directory out of
+the pack.
 """
 
 from __future__ import annotations
 
 import json
 import shutil
+import tarfile
 from pathlib import Path
 from typing import Any, Tuple
 
@@ -101,3 +103,95 @@ def test_a_slice_inside_a_bundle_that_is_also_the_state_directory_is_refused(
     inside.write_text(_rows(applied), encoding="utf-8")
     refused = _ship(bundle, applied, tmp_path / "out", inside)
     assert refused.error_code == "FLX-8003", refused.stderr
+
+
+def _members(out: Path) -> list:
+    (archive,) = list(out.glob("*.flux.tgz"))
+    with tarfile.open(archive) as packed:
+        return packed.getnames()
+
+
+def test_a_state_directory_inside_the_bundle_is_left_out_of_the_pack(tmp_path: Path) -> None:
+    bundle = tmp_path / "bundle"
+    shutil.copytree(FIXTURE_BUNDLE, bundle)
+    state = bundle / ".flux"
+    result = apply(bundle, state_dir=state)
+    assert result.success, result.stderr
+    applied = RunLayout.for_state_dir(state, str(result.artifacts["run_id"]))
+    outside = tmp_path / "slice.ndjson"
+    outside.write_text(_rows(applied), encoding="utf-8")
+    shipped = _ship(bundle, applied, tmp_path / "out", outside)
+    assert shipped.exit_code == 0, shipped.stderr
+    members = _members(tmp_path / "out")
+    assert any(name.endswith("/run/receipt.json") for name in members)
+    assert not [name for name in members if "/.flux" in f"/{name}"]
+
+
+def test_a_state_directory_an_earlier_run_left_in_the_bundle_is_left_out(tmp_path: Path) -> None:
+    bundle = tmp_path / "bundle"
+    shutil.copytree(FIXTURE_BUNDLE, bundle)
+    earlier = apply(bundle, state_dir=bundle / ".flux")
+    assert earlier.success, earlier.stderr
+    applied = _applied_into(bundle, tmp_path / "state")
+    outside = tmp_path / "slice.ndjson"
+    outside.write_text(_rows(applied), encoding="utf-8")
+    shipped = _ship(bundle, applied, tmp_path / "out", outside)
+    assert shipped.exit_code == 0, shipped.stderr
+    assert not [name for name in _members(tmp_path / "out") if "/.flux" in f"/{name}"]
+
+
+def _applied_into(bundle: Path, state: Path) -> RunLayout:
+    result = apply(bundle, state_dir=state)
+    assert result.success, result.stderr
+    return RunLayout.for_state_dir(state, str(result.artifacts["run_id"]))
+
+
+def test_a_state_directory_that_is_the_bundle_is_refused(tmp_path: Path) -> None:
+    bundle = tmp_path / "bundle"
+    shutil.copytree(FIXTURE_BUNDLE, bundle)
+    applied = _applied_into(bundle, bundle)
+    outside = tmp_path / "slice.ndjson"
+    outside.write_text(_rows(applied), encoding="utf-8")
+    refused = _ship(bundle, applied, tmp_path / "out", outside)
+    assert refused.error_code == "FLX-8003", refused.stderr
+    assert "is the bundle directory" in refused.stderr
+
+
+def test_a_slice_in_a_bundle_inside_the_state_directory_is_refused(tmp_path: Path) -> None:
+    state = tmp_path / "state"
+    bundle = state / "bundle"
+    shutil.copytree(FIXTURE_BUNDLE, bundle)
+    applied = _applied_into(bundle, state)
+    (bundle / "data").mkdir()
+    inside = bundle / "data" / "slice.ndjson"
+    inside.write_text(_rows(applied), encoding="utf-8")
+    refused = _ship(bundle, applied, tmp_path / "out", inside)
+    assert refused.error_code == "FLX-8003", refused.stderr
+
+
+def test_a_bundle_an_earlier_run_used_as_its_state_directory_is_refused(tmp_path: Path) -> None:
+    bundle = tmp_path / "bundle"
+    shutil.copytree(FIXTURE_BUNDLE, bundle)
+    _applied_into(bundle, bundle)
+    applied = _applied_into(bundle, tmp_path / "state")
+    outside = tmp_path / "slice.ndjson"
+    outside.write_text(_rows(applied), encoding="utf-8")
+    refused = _ship(bundle, applied, tmp_path / "out", outside)
+    assert refused.error_code == "FLX-8003", refused.stderr
+    assert "earlier run's state" in refused.stderr
+
+
+def test_a_state_directory_spelled_with_other_case_is_still_left_out(tmp_path: Path) -> None:
+    probe = tmp_path / "Case"
+    probe.mkdir()
+    if not (tmp_path / "case").exists():
+        pytest.skip("the file system tells case apart")
+    bundle = tmp_path / "bundle"
+    shutil.copytree(FIXTURE_BUNDLE, bundle)
+    applied = _applied_into(bundle, bundle / ".flux")
+    spelled = RunLayout.for_state_dir(bundle / ".FLUX", applied.run_id)
+    outside = tmp_path / "slice.ndjson"
+    outside.write_text(_rows(applied), encoding="utf-8")
+    shipped = _ship(bundle, spelled, tmp_path / "out", outside)
+    assert shipped.exit_code == 0, shipped.stderr
+    assert not [name for name in _members(tmp_path / "out") if "/.flux" in f"/{name}".lower()]

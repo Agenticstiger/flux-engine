@@ -117,6 +117,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `reference: true` on an expose the contract does not declare public (`FLX-3105`). `ship` refuses (`FLX-8003`),
   before it commits or packs anything, a pack that would carry the committed slice: a slice inside the bundle or the
   run directory, or a file there with a slice's bytes (ADR 0023, the amendment of 2026-12-03).
+- Ship leaves the state directory out of the evidence pack, and any state directory an earlier run kept inside the
+  bundle, and refuses (`FLX-8003`) a state directory that is the bundle directory itself, or a bundle directory an
+  earlier run used as its state directory.
 
 ### Fixed
 

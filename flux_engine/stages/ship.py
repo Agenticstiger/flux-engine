@@ -131,7 +131,7 @@ from flux_engine.evidence.forecast_accuracy import (
     forecast_accuracy_bytes,
 )
 from flux_engine.evidence.grades import RunGrade
-from flux_engine.evidence.pack import pack_evidence
+from flux_engine.evidence.pack import laid_out_as_state, left_out_directory, pack_evidence
 from flux_engine.evidence.population import (
     PopulationCell,
     PopulationGroup,
@@ -1926,17 +1926,40 @@ def _refuse_packed_records(slices: Mapping[str, str], bundle_dir: Path, layout: 
     """Refuse (``FLX-8003``) a pack that would carry a committed slice's records.
 
     The slice is the owner's real records; the pack is made to be shared. A slice inside the bundle
-    or the run directory, or a file there with a slice's bytes, would travel with it. Names the
-    expose and the place, never a record or a count. A copy of part of a slice is not recognised: the check is
-    of whole files, as the owner committed them.
+    or the run directory, or a file there with a slice's bytes, would travel with it; so would a
+    state directory that is the bundle itself, or one an earlier run kept at the bundle's root,
+    which the pack cannot leave out. Names the
+    expose and the place, never a record or a count. A copy of part of a slice is not recognised:
+    the check is of whole files, as the owner committed them.
     """
-    if not slices:
-        return
     bundle = bundle_dir.resolve()
     run = layout.run_dir.resolve()
+    state = layout.state_dir
+    if _inside(bundle, state.resolve()) and _inside(state.resolve(), bundle):
+        raise FluxError(
+            FLX_8003,
+            f"the state directory {state} is the bundle directory, so ship would pack it; keep "
+            "the state directory apart from the bundle",
+        )
+    if laid_out_as_state(bundle):
+        raise FluxError(
+            FLX_8003,
+            f"the bundle directory {bundle} holds an earlier run's state (runs/ or boundary/), "
+            "so ship would pack it; move it out of the bundle",
+        )
+    if not slices:
+        return
 
     def packed(path: Path) -> bool:
-        return _inside(path, run) or _inside(path, bundle)
+        if _inside(path, run):
+            return True
+        if not _inside(path, bundle):
+            return False
+        return not any(
+            left_out_directory(above, state)
+            for above in path.parents
+            if above != bundle and _inside(above, bundle)
+        )
 
     sizes: Dict[int, List[Tuple[str, str]]] = {}
     for expose_id, uri in sorted(slices.items()):
@@ -1959,7 +1982,11 @@ def _refuse_packed_records(slices: Mapping[str, str], bundle_dir: Path, layout: 
     for root in (bundle, run):
         for folder, directories, names in os.walk(root, followlinks=False):
             here = Path(folder)
-            directories[:] = [name for name in directories if packed(here / name)]
+            directories[:] = [
+                name
+                for name in directories
+                if _inside(here / name, run) or not left_out_directory(here / name, state)
+            ]
             for name in names:
                 candidate = here / name
                 if candidate.is_symlink() or not candidate.is_file():
@@ -2403,6 +2430,7 @@ def ship(
             kernel_version=kernel.version,
             generated_at=generated_at,
             verified_run_files=verified_files,
+            state_dir=layout.state_dir,
         )
     if not result.ok:
         # `result.problems` on this path is deliberately generic ("see the

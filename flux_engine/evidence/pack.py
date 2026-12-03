@@ -179,7 +179,9 @@ def _symlink_entries(directory: Path) -> Tuple[str, ...]:
     return tuple(problems)
 
 
-def _skip_output_directory(out_dir: Path) -> Callable[[str, List[str]], List[str]]:
+def _skip_output_directory(
+    out_dir: Path, state_dir: Optional[Path] = None
+) -> Callable[[str, List[str]], List[str]]:
     """A ``shutil.copytree`` ignore callback that leaves the pack's own output out.
 
     ``-o`` may name a directory inside the bundle, and ``fluxsim run . --ship -o
@@ -188,14 +190,55 @@ def _skip_output_directory(out_dir: Path) -> Callable[[str, List[str]], List[str
     archive inside the new one, so every re-run grew the archive by one more
     pack and moved the Merkle root for a reason that has nothing to do with the
     bundle. The output directory is a product of packing, never an input to it.
+
+    A state directory is left out the same way (:func:`left_out_directory`): ``fluxsim ship`` run
+    from the bundle directory keeps ``.flux`` there, and the run being shipped is staged under
+    ``run/`` on its own.
     """
     resolved = out_dir.resolve()
 
     def ignore(directory: str, names: List[str]) -> List[str]:
         here = Path(directory)
-        return [name for name in names if (here / name).resolve() == resolved]
+        return [
+            name
+            for name in names
+            if (here / name).resolve() == resolved or left_out_directory(here / name, state_dir)
+        ]
 
     return ignore
+
+
+def _same(path: Path, other: Path) -> bool:
+    try:
+        return path == other or os.path.samefile(path, other)
+    except OSError:
+        return False
+
+
+def left_out_directory(path: Path, state_dir: Optional[Path]) -> bool:
+    """Whether the pack leaves *path*, a directory inside the bundle, out: the state directory
+    (by the file system's identity, so a spelling it folds is the same directory), or any
+    directory laid out as one, with a ``boundary/states.json`` or a ``runs/<id>/plan.json``, as a
+    state directory an earlier run kept inside the bundle is."""
+    if path.is_symlink() or not path.is_dir():
+        return False
+    if state_dir is not None and _same(path, state_dir):
+        return True
+    return laid_out_as_state(path)
+
+
+def laid_out_as_state(path: Path) -> bool:
+    """Whether *path* holds what a state directory holds: ``boundary/states.json`` or a
+    ``runs/<id>/plan.json``."""
+    if (path / "boundary" / "states.json").is_file():
+        return True
+    runs = path / "runs"
+    if runs.is_dir() and not runs.is_symlink():
+        try:
+            return any((run / "plan.json").is_file() for run in runs.iterdir())
+        except OSError:
+            return False
+    return False
 
 
 #: The directory ``plan`` stages a run's execution in (:mod:`flux_engine.stages.staging`): the
@@ -338,6 +381,7 @@ def pack_evidence(
     validator: Optional[Draft202012Validator] = None,
     force: bool = False,
     verified_run_files: Optional[Mapping[str, bytes]] = None,
+    state_dir: Union[str, Path, None] = None,
 ) -> EvidencePackResult:
     """Pack *bundle_dir* plus *run_dir* into one evidence archive under *out_dir*.
 
@@ -346,7 +390,7 @@ def pack_evidence(
     lands in a temporary staging copy that is discarded once this function
     returns. When *out_dir* lies inside *bundle_dir* it is left out of that
     copy: it holds the packs earlier runs wrote, which are products of packing
-    and no part of the bundle. *run_dir*'s contents are staged alongside the bundle under a
+    and no part of the bundle. *state_dir*, when it lies inside *bundle_dir*, is left out too. *run_dir*'s contents are staged alongside the bundle under a
     ``run/`` subdirectory, so the packed archive's manifest covers both the
     bundle documents and the run's own artifacts (lineage, fidelity
     records, the accuracy record) under one Merkle root.
@@ -411,7 +455,14 @@ def pack_evidence(
         # archive as an ordinary file. Closing the window the first scan
         # leaves open therefore takes a scan of the tree that is actually
         # about to be packed, here, before ``_spec_pack`` ever sees it.
-        shutil.copytree(bundle_dir, staged, symlinks=True, ignore=_skip_output_directory(out_dir))
+        shutil.copytree(
+            bundle_dir,
+            staged,
+            symlinks=True,
+            ignore=_skip_output_directory(
+                out_dir, Path(state_dir) if state_dir is not None else None
+            ),
+        )
         _copy_run_directory(run_dir, staged, verified)
 
         # The checked bytes go in only once the scan has found no link in the staged tree.
