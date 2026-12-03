@@ -273,14 +273,20 @@ def _ms_of(record: int, kind: LogicalKind) -> int:
 
 
 def _tick_text(tick_ms: int) -> str:
-    """A tick length as the ISO 8601 duration ``--tick`` takes: ``P1D``, ``PT6H``, ``P1DT12H``."""
+    """A tick length as an ISO 8601 duration: ``P1D``, ``PT6H``, ``P1DT12H``, as ``--tick`` takes it.
+
+    A part of a second, which the library takes and ``--tick`` does not, is a decimal fraction of
+    the seconds (``PT0.5S``, ``P1DT0.001S``), so the text always gives the tick the head was made with.
+    """
     days, rest = divmod(tick_ms, DAY_MS)
     hours, rest = divmod(rest, 3_600_000)
     minutes, rest = divmod(rest, 60_000)
+    seconds, millis = divmod(rest, 1000)
+    second_text = f"{seconds}.{millis:03d}".rstrip("0") if millis else str(seconds)
     clock = "".join(
         f"{count}{unit}"
-        for count, unit in ((hours, "H"), (minutes, "M"), (rest // 1000, "S"))
-        if count
+        for count, unit in ((hours, "H"), (minutes, "M"), (second_text, "S"))
+        if count not in (0, "0")
     )
     return "P" + (f"{days}D" if days else "") + (f"T{clock}" if clock else "")
 

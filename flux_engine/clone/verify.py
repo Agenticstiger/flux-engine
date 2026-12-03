@@ -293,6 +293,8 @@ class VerifyReport:
 
     clone_id: str
     through: int
+    #: The head the clone's stored leaves give through :attr:`through`. It is the bundle's only when
+    #: the record holds (:attr:`bundle_head`): a stored tick the bundle does not give moves it.
     head: str
     record: RecordReport
     order: OrderReport
@@ -306,6 +308,9 @@ class VerifyReport:
     input_digest: str
     #: The recorded run's digest the clone's genesis leaf was checked against.
     genesis: str
+    #: The clone's tick length in milliseconds, from its ``clone.json``: the head depends on it. The
+    #: document gives it as a decimal string, as ``clone status`` and ``clone.json`` do.
+    tick_ms: int
     #: Set when the record fails: the ticks from the failing one to *through*, and their windows.
     not_checked: Optional[NotChecked] = None
     #: A ``flux-clone-leaf/1`` genesis leaf carries no receipt digest, so this is never a pass.
@@ -316,6 +321,15 @@ class VerifyReport:
     entries: Mapping[str, str] = field(
         default_factory=lambda: {"status": "none", "detail": "no entries"}
     )
+
+    @property
+    def bundle_head(self) -> Optional[str]:
+        """The head the bundle gives through :attr:`through`: :attr:`head` when the record holds, else ``None``.
+
+        A failing record stops the regeneration at the failing tick, so the bundle's head from
+        there on is not known, and the stored one is not it.
+        """
+        return self.head if self.record.status == PASS else None
 
     @property
     def checked_through(self) -> int:
@@ -339,7 +353,9 @@ class VerifyReport:
         return {
             "cloneId": self.clone_id,
             "through": self.through,
-            "head": self.head,
+            "head": self.bundle_head,
+            "storedHead": self.head,
+            "tickMs": str(self.tick_ms),
             "ok": self.ok,
             "checkedThrough": self.checked_through,
             "record": self.record.as_document(),
@@ -831,7 +847,9 @@ def verify_clone(
     A directory that does not hold is ``FLX-3408`` and a recorded run that does not generate again
     ``FLX-3407``. A stored tick that is not the one the bundle gives, a row out of order and a line
     a window does not hold are in the report, not raised: :attr:`VerifyReport.ok` says whether the
-    clone holds. When the record line holds, the report's head is the one the bundle gives. *through* must be from 1 to the committed tick (a usage error otherwise).
+    clone holds. When the record line holds, the report's head is the one the bundle gives; when it
+    fails, only the stored head is known (:attr:`VerifyReport.bundle_head` is ``None``). *through* must be
+    from 1 to the committed tick, and the bundle a directory (a usage error otherwise).
     """
     directory = CloneDirectory.open(clone_dir)
     with directory:
@@ -846,7 +864,9 @@ def verify_clone(
                 f"the clone directory does not hold: {printable(error.detail)}"
             ) from error
         if not Path(where.bundle).is_dir():
-            raise CloneDirectoryError(
+            # Nothing was checked against it, so this is a usage error (exit 2), not a clone
+            # that does not hold.
+            raise CloneUsageError(
                 f"the bundle {printable(where.bundle)} is not a directory; give --bundle"
             )
         world = _genesis(
@@ -887,6 +907,7 @@ def verify_clone(
             run_id=str(source["runId"]),
             input_digest=world.input_digest,
             genesis=world.run_digest,
+            tick_ms=world.tick_ms,
             not_checked=skipped,
         )
 

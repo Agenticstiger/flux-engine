@@ -359,6 +359,7 @@ def test_verify_exits_0_for_a_clean_clone_and_reports_its_windows(
     assert f"state dir {recorded.state} (from the flag)" in text
     assert "(from the clone's source.json)" in text and f"run {recorded.run_id}" in text
     assert "record: pass" in text and "order: pass" in text
+    assert "through tick 3 of P1D, head sha256:" in text
     assert "window 1 (ticks 1-3, partial): pass" in text
     assert "privacy receipt: none recorded" in text and "entries: no entries" in text
     assert "the clone holds" in text
@@ -381,6 +382,8 @@ def test_verify_exits_1_for_a_tick_the_bundle_does_not_give(
     assert main(_verify_argv(recorded, tmp_path / "clone")) == 1
     text = capsys.readouterr().out
     assert "record: FAIL, tick 2" in text and "the clone does not hold" in text
+    assert "stored head sha256:" in text and "not the bundle's" in text
+    assert ", head sha256:" not in text
     assert "order: pass through tick 1" in text
     assert "window 1 (ticks 2-4): not checked, the record does not hold from tick 2" in text
 
@@ -441,6 +444,15 @@ def test_verify_refuses_a_tick_outside_the_clone_and_a_directory_that_does_not_h
     assert error["code"] == "FLX-3408" and "does not hold" in error["message"]
 
 
+def test_verify_exits_2_for_a_bundle_that_is_not_a_directory(
+    recorded: Recorded, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _started(recorded, tmp_path / "clone", capsys, 1)
+    typo = tmp_path / "typo"
+    assert main(_verify_argv(recorded, tmp_path / "clone", "--bundle", str(typo))) == 2
+    assert f"clone: the bundle {typo} is not a directory; give --bundle" in capsys.readouterr().err
+
+
 def test_verify_refuses_a_clone_with_no_committed_tick(
     recorded: Recorded, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -471,8 +483,10 @@ def test_verify_text_names_a_failing_entity_by_ordinal_and_a_leaf_failure() -> N
         run_id="0" * 16,
         input_digest="sha256:" + "2" * 64,
         genesis="sha256:" + "3" * 64,
+        tick_ms=6 * 3_600_000,
     )
     text = _verify_text(report)
+    assert "through tick 3 of PT6H, stored head sha256:" in text
     assert "first failing: entity 7 of stream events, its first row in the window: 12" in text
     assert "record: FAIL, tick 3, the leaf, is not what the bundle gives" in text
     assert "\x1b" not in text and "(from the flag)" in text and "(the default)" in text
