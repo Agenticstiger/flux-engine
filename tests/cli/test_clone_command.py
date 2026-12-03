@@ -19,6 +19,7 @@ import pytest
 from flux_engine.cli import main
 from flux_engine.clone.plan_lines import _instant
 from tests.clone._recorded import Recorded, build
+from tests.clone._stamp import restamp, stream_file
 from tests.stages._fleet import plan_outcome
 
 pytestmark = pytest.mark.integration
@@ -330,3 +331,152 @@ def test_an_os_error_elsewhere_reaches_the_generic_handler(
     assert main(["clone", "status", str(tmp_path / "clone"), "-j"]) == 1
     error = json.loads(capsys.readouterr().out)["error"]
     assert error.get("code") != "FLX-3408" and "PermissionError" in json.dumps(error)
+
+
+# -- clone verify -----------------------------------------------------------------------------
+
+
+def _verify_argv(held: Recorded, clone: Path, *more: str) -> List[str]:
+    return ["clone", "verify", str(clone), "--state-dir", str(held.state), *more]
+
+
+def test_verify_exits_0_for_a_clean_clone_and_reports_its_windows(
+    recorded: Recorded, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _started(recorded, tmp_path / "clone", capsys, 9)
+    assert main(_verify_argv(recorded, tmp_path / "clone", "-j")) == 0
+    envelope = json.loads(capsys.readouterr().out)
+    assert envelope["stage"] == "clone-verify" and envelope["ok"] is True
+    report = envelope["artifacts"]
+    assert report["ok"] is True and report["through"] == 9
+    assert [w["ticks"] for w in report["windows"]] == [[1, 7], [8, 9]]
+    assert report["privacyReceipt"]["status"] == "not-recorded"
+    assert report["bundle"]["from"] == "clone" and report["stateDir"]["from"] == "flag"
+    assert report["runId"] == recorded.run_id
+
+    assert main(_verify_argv(recorded, tmp_path / "clone", "--through", "3")) == 0
+    text = capsys.readouterr().out
+    assert f"state dir {recorded.state} (from the flag)" in text
+    assert "(from the clone's source.json)" in text and f"run {recorded.run_id}" in text
+    assert "record: pass" in text and "order: pass" in text
+    assert "window 1 (ticks 1-3, partial): pass" in text
+    assert "privacy receipt: none recorded" in text and "entries: no entries" in text
+    assert "the clone holds" in text
+
+
+def test_verify_exits_1_for_a_tick_the_bundle_does_not_give(
+    recorded: Recorded, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _started(recorded, tmp_path / "clone", capsys, 4)
+    original = stream_file(tmp_path / "clone", 2).read_bytes()
+    assert original
+    restamp(tmp_path / "clone", 2, original.replace(b'"u"', b'"d"', 1))
+    assert main(_verify_argv(recorded, tmp_path / "clone", "-j")) == 1
+    envelope = json.loads(capsys.readouterr().out)
+    assert envelope["ok"] is False and envelope["artifacts"]["record"]["failing"]["tick"] == 2
+    assert envelope["error"]["message"] == "the clone does not hold"
+    assert envelope["artifacts"]["checkedThrough"] == 1
+    assert envelope["artifacts"]["notChecked"] == {"ticks": [2, 4], "windows": [1, 1]}
+
+    assert main(_verify_argv(recorded, tmp_path / "clone")) == 1
+    text = capsys.readouterr().out
+    assert "record: FAIL, tick 2" in text and "the clone does not hold" in text
+    assert "order: pass through tick 1" in text
+    assert "window 1 (ticks 2-4): not checked, the record does not hold from tick 2" in text
+
+
+def test_verify_exits_1_when_the_recorded_run_does_not_generate_again(
+    recorded: Recorded,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import dataclasses
+    import importlib
+
+    apply_module = importlib.import_module("flux_engine.stages.apply")
+
+    _started(recorded, tmp_path / "clone", capsys, 2)
+    real = apply_module.apply
+
+    def other_digest(*args: Any, **kwargs: Any) -> Any:
+        result = real(*args, **kwargs)
+        artifacts = dict(result.artifacts)
+        artifacts["run_digest"] = "sha256:" + "0" * 64
+        return dataclasses.replace(result, _artifacts=artifacts)
+
+    monkeypatch.setattr(apply_module, "apply", other_digest)
+    assert main(_verify_argv(recorded, tmp_path / "clone", "-j")) == 1
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert error["code"] == "FLX-3407"
+
+
+def test_verify_says_no_tick_checked_for_the_order_when_the_record_fails_at_tick_1(
+    recorded: Recorded, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _started(recorded, tmp_path / "clone", capsys, 3)
+    original = stream_file(tmp_path / "clone", 1).read_bytes()
+    assert original
+    restamp(tmp_path / "clone", 1, original.replace(b'"u"', b'"d"', 1))
+    assert main(_verify_argv(recorded, tmp_path / "clone", "-j")) == 1
+    artifacts = json.loads(capsys.readouterr().out)["artifacts"]
+    assert artifacts["checkedThrough"] == 0 and artifacts["ok"] is False
+    assert artifacts["order"]["status"] == "not-checked"
+    assert main(_verify_argv(recorded, tmp_path / "clone")) == 1
+    assert "order: no tick checked" in capsys.readouterr().out
+
+
+def test_verify_refuses_a_tick_outside_the_clone_and_a_directory_that_does_not_hold(
+    recorded: Recorded, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _started(recorded, tmp_path / "clone", capsys, 2)
+    assert main(_verify_argv(recorded, tmp_path / "clone", "--through", "3")) == 2
+    assert "committed tick" in capsys.readouterr().err
+    assert main(_verify_argv(recorded, tmp_path / "clone", "--through", "0")) == 2
+    capsys.readouterr()
+
+    (tmp_path / "clone" / "stray").write_text("x", "utf-8")
+    assert main(_verify_argv(recorded, tmp_path / "clone", "-j")) == 1
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert error["code"] == "FLX-3408" and "does not hold" in error["message"]
+
+
+def test_verify_refuses_a_clone_with_no_committed_tick(
+    recorded: Recorded, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _started(recorded, tmp_path / "clone", capsys, 0)
+    assert main(_verify_argv(recorded, tmp_path / "clone")) == 2
+    assert "nothing to verify: the clone has committed no tick" in capsys.readouterr().err
+    assert main(_verify_argv(recorded, tmp_path / "clone", "--through", "1")) == 2
+    assert "nothing to verify" in capsys.readouterr().err
+
+
+def test_verify_text_names_a_failing_entity_by_ordinal_and_a_leaf_failure() -> None:
+    from flux_engine.cli.commands.clone import _verify_text
+    from flux_engine.clone import verify as v
+
+    failing = v.FailingRow("events", 12, "event:matches_transition", 7)
+    window = v.WindowReport(
+        1, 1, 3, False, {"event:matches_transition": v.LineResult("fail", 4, failing)}
+    )
+    report = v.VerifyReport(
+        clone_id="sha256:" + "0" * 64,
+        through=3,
+        head="sha256:" + "1" * 64,
+        record=v.RecordReport(2, (3, None)),
+        order=v.OrderReport(checked_through=2),
+        windows=(window,),
+        bundle=("/b\x1b[31m", "flag"),
+        state_dir=(".flux", "default"),
+        run_id="0" * 16,
+        input_digest="sha256:" + "2" * 64,
+        genesis="sha256:" + "3" * 64,
+    )
+    text = _verify_text(report)
+    assert "first failing: entity 7 of stream events, its first row in the window: 12" in text
+    assert "record: FAIL, tick 3, the leaf, is not what the bundle gives" in text
+    assert "\x1b" not in text and "(from the flag)" in text and "(the default)" in text
+    assert (
+        report.as_document()["windows"][0]["lines"]["event:matches_transition"]["failing"]["entity"]
+        == 7
+    )

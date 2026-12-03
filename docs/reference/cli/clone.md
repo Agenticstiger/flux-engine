@@ -1,6 +1,6 @@
 ---
 title: "fluxsim clone"
-description: "run a recorded world forward on a clock: start, step, resume, status, replay"
+description: "run a recorded world forward on a clock: start, step, resume, status, replay, verify"
 editLink: false
 ---
 
@@ -19,6 +19,7 @@ A living clone runs the world of a recorded run on past the end of its history, 
 | [`fluxsim clone resume`](#fluxsim-clone-resume) | resume a clone from its latest checkpoint, or from genesis |
 | [`fluxsim clone status`](#fluxsim-clone-status) | show where a clone stands |
 | [`fluxsim clone replay`](#fluxsim-clone-replay) | recompute a clone's head from the bundle and the run alone |
+| [`fluxsim clone verify`](#fluxsim-clone-verify) | read a clone back and check its record, its row order and its windows |
 
 ## `fluxsim clone start`
 
@@ -195,6 +196,41 @@ fluxsim clone replay ./bundle --run-id de72fa4b22711c52 --through 30 \
 | `--tick` | `DURATION` | the length of a tick (default P1D) |
 | `--simulation-id` | `SIMULATION_ID` | the Simulation to clone |
 | `--state-dir` | `STATE_DIR` | run-state directory (default: ./.flux) |
+| `-j, --json` |  | emit machine-readable JSON |
+
+## `fluxsim clone verify`
+
+Read a clone directory without writing to it and check it. The record: every stored stream file is digested again, the head is rebuilt, and the world is regenerated from the bundle and the recorded run, so each tick's stored bytes and leaf must equal what the bundle gives, and the head the report prints is the bundle's. The order: the stored rows of a tick are in record order and record times do not go back. Each window of seven days from G: the history's lines (ADR 0017 section 14) and the events' lines (ADR 0027 section 10) on the versions table as the continuation made it, one violating entity failing the line. The directory's own check also covers every committed tick's stored file, its manifest and the head, whatever --through says, and a directory that does not hold is refused (FLX-3408); the regeneration, the order and the windows run through --through. When a tick is not what the bundle gives, later ticks are not checked, and the report names them. The report names the bundle and the state directory it used, each with where it came from, and the run id, the input digest and the run digest it checked; a failing entity is named by its ordinal, never by its key. The privacy receipt (none recorded: never a pass), the entries and the statistical lines are not yet checked. Exit 0 when the record, the order and every window hold; exit 1 when one does not, and for a directory that does not hold (FLX-3408), a recorded run that does not generate again (FLX-3407) or whose files do not give its run digest (FLX-2110); exit 2 for a --through outside the committed ticks and for a clone with no committed tick.
+
+### Synopsis
+
+```text
+fluxsim clone verify [options] <clone>
+```
+
+### Examples
+
+```bash
+# read a clone back: its record, the order of its rows and each week's enforced lines
+fluxsim clone verify ./clone
+
+# the same through tick 14, as JSON
+fluxsim clone verify ./clone --through 14 --json
+```
+
+### Arguments
+
+| Argument | Description |
+|---|---|
+| `clone` | the clone directory |
+
+### Options
+
+| Option | Value | Description |
+|---|---|---|
+| `--through` | `N` | the last tick to check, from 1 to the committed tick (default: the committed tick) |
+| `--bundle` | `BUNDLE` | the bundle (default: the one it started from, an absolute path in its source.json) |
+| `--state-dir` | `STATE_DIR` | the run-state directory of the recorded run (default: the one the clone started from, an absolute path in its source.json) |
 | `-j, --json` |  | emit machine-readable JSON |
 
 [All commands](./README.md)

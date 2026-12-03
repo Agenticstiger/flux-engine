@@ -13,7 +13,8 @@ what a continued history refuses (:mod:`~flux_engine.clone.refusals`).
 
 Nothing in the modules above reads a clock, a tick, a window or ``spec.timeBounds.end``. The
 driver (:mod:`~flux_engine.clone.run`) is the one that does: it runs a recorded world forward on
-a clock, one tick at a time, and ``fluxsim clone`` is its command. ``plan`` reads the block's
+a clock, one tick at a time, and ``fluxsim clone`` is its command. :mod:`~flux_engine.clone.verify`
+reads a clone back and checks it. ``plan`` reads the block's
 reach and rates (:mod:`~flux_engine.clone.plan_lines`) and loads this package only for a bundle
 that declares one; ``fluxsim --help`` never does.
 """
@@ -98,6 +99,7 @@ from flux_engine.clone.run import (
     start_clone,
     step_clone,
 )
+from flux_engine.clone.verify import VerifyReport, verify_clone
 
 __all__ = [
     "CHANGE",
@@ -174,4 +176,6 @@ __all__ = [
     "start_clone",
     "clone_status",
     "step_clone",
+    "VerifyReport",
+    "verify_clone",
 ]

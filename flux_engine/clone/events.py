@@ -286,6 +286,7 @@ def advance_events(
     through: int,
     keep: Optional[Callable[[ContinuedEvent], bool]] = None,
     max_steps: int = MAX_STEPS_PER_TICK,
+    observe: Optional[Callable[[Step, Tuple[str, ...], Optional[ContinuedEvent]], None]] = None,
 ) -> Tuple[Optional[ContinuedEvent], EventCursor]:
     """The next event *stream* keeps for the entity at *cursor*, up to *through*, and the cursor after it.
 
@@ -301,6 +302,10 @@ def advance_events(
 
     A call is a tick: more than *max_steps* steps taken in it, kept or dropped, is ``FLX-3406``,
     naming the history's emit, the entity and *through*.
+
+    *observe*, when given, is called once for each step taken, with the step, the levels before it
+    and the event it makes (``None`` when ``on`` leaves its op out), before *keep* is asked. It reads
+    and draws nothing: a verifier uses it to learn the versions a step opens and closes.
     """
     steps, held = cursor.steps, cursor.record
     taken = 0
@@ -316,6 +321,8 @@ def advance_events(
         taken += 1
         steps = after
         event = _event_of(stream, step, before, held)
+        if observe is not None:
+            observe(step, before, event)
         if event is None or (keep is not None and not keep(event)):
             continue
         return event, EventCursor(steps, event.record)
