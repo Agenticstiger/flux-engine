@@ -339,6 +339,22 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   not reach, and that relates into no reached table, is graded as fixed public data and named in `EVIDENCE.md`.
   `EVIDENCE.md` states the ledger beside the grade, in the order of ADR 0041 section 10. A run with no such floor is
   not held to the ceiling, and no recorded plan or golden moves.
+- `flux_stats.privacy_statement` reads and writes the privacy statement, on the standard library alone.
+  `build_release_statement` makes a release statement from a profile's bytes and the owner's record of the release (the
+  profile's digest, its `privacy` block copied as written, the mechanisms its noise blocks name, and the conversion:
+  `rho + 2 sqrt(rho ln(1/delta))` at delta 0.000001 rounded up to three places under zero-concentrated DP, the stated
+  loss under approximate DP) and refuses by a named event what the specification does not allow: a formal statement
+  from a profile with no `covers`, one without a release record, an output-checked release without its opt-in or with
+  a release record. `check` returns one named finding for each rule of section 5 that needs only the statement and
+  the files the caller holds: the whole shape of the schema, read by hand and anchored at both ends, the subjects and
+  the digests, the copied block, the conversion, the order and the bounds, and each audit's result. A statement that
+  names a policy is refused as unchecked, since the contract's policy reader is not part of the format's checks yet;
+  the ledger's own reader and composition come in through two hooks, and a statement with a ledger that is given none
+  is refused, never passed. A formal statement needs a profile of format 1-6-0 or later, the first to state a cover:
+  an earlier format is refused by the builder and found by `check`, whatever the profile carries. An argument of the
+  wrong kind is refused by name in the builder and raises `TypeError` in `check`. `notes` lists what a reader reports
+  beside a passing statement (no formal guarantee, a partial cover, a structure not shown to be public, and each
+  audit that failed). `jcs_bytes` is a small RFC 8785 serialiser, tested byte for byte against `rfc8785`.
 
 ## 0.14.0 - 2026-11-29
 
