@@ -766,6 +766,7 @@ def _genesis(
     """The recorded run's world: its bindings checked, its execution regenerated, its streams built."""
     from flux_engine.stages.apply import apply as run_apply
     from flux_engine.stages.apply import (
+        copy_privacy_receipt,
         load_recorded_plan,
         plan_kernel,
         require_run_digest_binds_plan,
@@ -792,6 +793,7 @@ def _genesis(
     with scratch_directory() as scratch:
         copy = RunLayout.for_state_dir(scratch, run_id).ensure()
         write_bytes_atomic(copy.plan_path, read_bytes_nofollow(layout.plan_path))
+        copy_privacy_receipt(layout, copy)
         applied = run_apply(
             bundle_dir,
             run_id=run_id,

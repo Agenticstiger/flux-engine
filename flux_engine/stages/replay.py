@@ -30,16 +30,11 @@ from flux_engine.generators import environment as _environment
 from flux_engine.generators.errors import FLX_3123
 from flux_engine.generators.loading import forbidden_roots
 from flux_engine.generators.registry import resolve
-from flux_engine.safeio import (
-    is_regular_file,
-    read_bytes_nofollow,
-    require_real_directory,
-    write_bytes_atomic,
-)
+from flux_engine.safeio import read_bytes_nofollow, require_real_directory, write_bytes_atomic
 from flux_engine.seam.coverage import printable
 from flux_engine.seam.generators import GeneratorDeclaration
 from flux_engine.stages.apply import apply as run_apply
-from flux_engine.stages.apply import load_recorded_plan, plan_kernel
+from flux_engine.stages.apply import copy_privacy_receipt, load_recorded_plan, plan_kernel
 from flux_engine.stages.errors import ReplayDigestMismatch
 from flux_engine.stages.layout import RunLayout
 from flux_engine.stages.plan import GENERATORS_PLAN_KEY
@@ -84,7 +79,8 @@ def replay(
     A run whose plugin bytes are stored is the run of record, and a replay of it never writes into
     its directory: the plugin's rows are generated into a scratch directory under the state
     directory, which holds a copy of ``plan.json`` and of the privacy receipt it names, and nothing
-    else of the run, and which is removed afterwards, so a plugin that gives other rows the second time is reported as a digest mismatch
+    else of the run, and which is removed afterwards, so a plugin that gives other rows the second
+    time is reported as a digest mismatch
     and the stored stream, receipt, plan and stage are as they were. A bundle that declares no
     plugin generates the engine's own rows, a pure function of the plan, and is replayed over its
     own run directory as before.
@@ -196,13 +192,7 @@ def _verify(
             assert state_dir is not None
             scratch = RunLayout.for_state_dir(state_dir, run_id).ensure()
             write_bytes_atomic(scratch.plan_path, plan_bytes)
-            # The privacy receipt the plan names goes with it, so `apply` checks the same bytes;
-            # a missing one stays missing and is refused there (FLX-2102).
-            if is_regular_file(recorded.privacy_receipt_path):
-                write_bytes_atomic(
-                    scratch.privacy_receipt_path,
-                    read_bytes_nofollow(recorded.privacy_receipt_path),
-                )
+            copy_privacy_receipt(recorded, scratch)
         except FluxError as refusal:
             return _refused(refusal)
     applied = run_apply(

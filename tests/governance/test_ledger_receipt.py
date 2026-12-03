@@ -13,6 +13,7 @@ from typing import Any, Dict
 
 import pytest
 
+from flux_engine.core.errors import FluxError
 from flux_engine.governance import ledger as L
 from flux_engine.governance.ledger_ceiling import built_in_ceiling
 from flux_engine.governance.ledger_receipt import (
@@ -220,3 +221,23 @@ def test_a_plan_on_no_release_names_no_receipt(tmp_path: Path) -> None:
     run_dir = Path(planned.artifacts["run_dir"])
     assert "privacyReceipt" not in json.loads((run_dir / "plan.json").read_text("utf-8"))
     assert not (run_dir / "privacy-receipt.json").exists()
+
+
+@pytest.mark.integration
+def test_a_clone_starts_from_a_run_that_has_a_receipt(tmp_path: Path) -> None:
+    from flux_engine.clone.run import _genesis
+    from flux_engine.stages.apply import apply
+    from flux_engine.stages.plan import plan
+
+    bundle = _bundle(tmp_path)
+    state = tmp_path / "state"
+    planned = plan(bundle, state_dir=state, profile=tmp_path / "telco.profile.json")
+    run_id = planned.artifacts["run_id"]
+    assert apply(bundle, run_id=run_id, state_dir=state).exit_code == 0
+    # The clone's scratch copy of the run carries the receipt, so the recorded plan is read past
+    # it (no FLX-2102); this bundle then has no continuation to clone, the next thing checked.
+    with pytest.raises(FluxError) as caught:
+        _genesis(
+            bundle, run_id=run_id, state_dir=state, simulation_id=None, zone=None, tick_ms=1000
+        )
+    assert caught.value.code.code == "FLX-3403", str(caught.value)

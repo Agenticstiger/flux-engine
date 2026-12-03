@@ -59,6 +59,7 @@ from flux_engine.lineage.emitter import (
 from flux_engine.outcomes.responses import REPLICATE_PLAN_KEY, RESPONSES_PLAN_KEY, Replicate
 from flux_engine.safeio import (
     is_regular_file,
+    read_bytes_nofollow,
     write_blocks_atomic,
     write_bytes_atomic,
     write_text_atomic,
@@ -193,10 +194,27 @@ def _plan_receipt(layout: RunLayout, document: Mapping[str, Any]) -> None:
     if not is_regular_file(layout.privacy_receipt_path):
         raise FluxError(FLX_2102, f"{layout.privacy_receipt_path} is missing; {remedy}")
     receipt = read_json_object(layout.privacy_receipt_path, code=FLX_2102, remedy=remedy)
-    if receipt_digest(receipt) != named:
+    try:
+        found = receipt_digest(receipt)
+    except (FluxError, RecursionError, ValueError):
+        found = None  # no canonical form (a float, nesting too deep): not the receipt it names
+    if found != named:
         raise FluxError(
             FLX_2102,
             f"{layout.privacy_receipt_path} does not hash to the plan's {RECEIPT_KEY}; {remedy}",
+        )
+
+
+def copy_privacy_receipt(recorded: RunLayout, scratch: RunLayout) -> None:
+    """Copy a recorded run's privacy receipt beside the plan copied into *scratch*.
+
+    A replay or a clone applies a copy of ``plan.json`` in a scratch directory, and `apply` checks
+    the receipt that plan names there, so the receipt goes with it, byte for byte. A missing one
+    stays missing and is refused there (``FLX-2102``).
+    """
+    if is_regular_file(recorded.privacy_receipt_path):
+        write_bytes_atomic(
+            scratch.privacy_receipt_path, read_bytes_nofollow(recorded.privacy_receipt_path)
         )
 
 
