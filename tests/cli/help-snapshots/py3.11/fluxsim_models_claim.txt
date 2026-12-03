@@ -1,0 +1,37 @@
+usage: fluxsim models claim [-h] [--lock PATH] --model local/NAME@DIGEST
+                            --owner TEXT --records TEXT [--stated-at RFC3339]
+                            --signing-key PATH --key-id ID --out PATH
+
+Planned, and in no release, like the model-assisted mode it belongs to. The
+command needs the flux-engine-agentic distribution, which is not published;
+from a checkout of the repository it is installed with pip install
+./packages/flux-engine-agentic. Check a model lock (the lock's own rules, each
+digest and each file) and that every --model resolves, then write the owner's
+training claim: an in-toto statement that the models it names were not trained
+or tuned on the records, in a DSSE envelope signed with your ed25519 key. It
+is your declaration. The engine cannot check it, and a signature shows who
+made the claim, not that it is true; it can be checked only against a
+published training data list. Nothing is fetched.
+
+examples:
+  # write the owner's signed claim that a locked model was not trained on the records
+  fluxsim models claim --model local/olmo-2-1b-instruct@sha256:<digest> --owner 'Example Garden Society' --records 'the garden lease register' --signing-key owner.key --key-id owner-2026 --out training-claim.json
+
+options:
+  -h, --help            show this help message and exit
+  --lock PATH           the lock the models are in (default ./flux-model-
+                        lock.json)
+  --model local/NAME@DIGEST
+                        a model the claim covers, by name and digest;
+                        repeatable
+  --owner TEXT          who makes the declaration (free text)
+  --records TEXT        what records the declaration is about (free text)
+  --stated-at RFC3339   when it was made, in UTC to the second, as
+                        2026-12-03T09:00:00Z (default: now)
+  --signing-key PATH    a file holding a 32-byte ed25519 seed, raw or as hex;
+                        it is read by the command, not by the parser
+  --key-id ID           the label the claim gives your key; it is not covered
+                        by the signature
+  --out PATH            where to write the signed claim
+
+docs: https://agenticstiger.github.io/flux/engine/reference/cli/models.html

@@ -4,8 +4,10 @@
 
 """``fluxsim models``: a planned command that lists the models the servers on this machine offer.
 
-``fluxsim models lock`` and ``fluxsim models check`` are planned with it: they write and read a
-model lock, the file that pins the model files a person lets a model-assisted run use.
+``fluxsim models lock``, ``fluxsim models claim`` and ``fluxsim models check`` are planned with
+it: they write and read a model lock, the file that pins the model files a person lets a
+model-assisted run use, and write and check the owner's signed claim that the models were not
+trained on the records.
 
 The command is a name only, and it is in no release: ``fluxsim --help`` does not list it. Its
 work is planned for the ``flux-engine-agentic`` distribution, which is not published and which
@@ -50,6 +52,22 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
             "fluxsim models check --lock kit/flux-model-lock.json "
             "--model local/olmo-2-1b-instruct@sha256:<digest>",
             "check a lock, and that it holds the model a clone names",
+        ),
+        Example(
+            "fluxsim models check --verify-signatures --signature-key signer.pub.pem",
+            "check each model's signature offline, with the public key that made it",
+        ),
+        Example(
+            "fluxsim models check --claim training-claim.json --claim-key owner.pub",
+            "check the owner's signed training claim against a trusted ed25519 public key",
+        ),
+    ),
+    "models claim": (
+        Example(
+            "fluxsim models claim --model local/olmo-2-1b-instruct@sha256:<digest> "
+            "--owner 'Example Garden Society' --records 'the garden lease register' "
+            "--signing-key owner.key --key-id owner-2026 --out training-claim.json",
+            "write the owner's signed claim that a locked model was not trained on the records",
         ),
     ),
 }
@@ -197,6 +215,65 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     )
     lock_p.set_defaults(stage_name="models-lock")
 
+    claim_p = models_sub.add_parser(
+        "claim",
+        help="planned, and in no release: sign the owner's claim that models were not trained on the records",
+        description=(
+            _PLANNED
+            + "Check a model lock (the lock's own rules, each digest and each file) and that "
+            "every --model resolves, then write the owner's training claim: an in-toto "
+            "statement that the models it names were not trained or tuned on the records, in a "
+            "DSSE envelope signed with your ed25519 key. It is your declaration. The engine "
+            "cannot check it, and a signature shows who made the claim, not that it is true; it "
+            "can be checked only against a published training data list. Nothing is fetched."
+        ),
+    )
+    claim_p.add_argument(
+        "--lock",
+        default=None,
+        metavar="PATH",
+        help="the lock the models are in (default ./flux-model-lock.json)",
+    )
+    claim_p.add_argument(
+        "--model",
+        action="append",
+        required=True,
+        metavar="local/NAME@DIGEST",
+        help="a model the claim covers, by name and digest; repeatable",
+    )
+    claim_p.add_argument(
+        "--owner", required=True, metavar="TEXT", help="who makes the declaration (free text)"
+    )
+    claim_p.add_argument(
+        "--records",
+        required=True,
+        metavar="TEXT",
+        help="what records the declaration is about (free text)",
+    )
+    claim_p.add_argument(
+        "--stated-at",
+        default=None,
+        metavar="RFC3339",
+        help="when it was made, in UTC to the second, as 2026-12-03T09:00:00Z (default: now)",
+    )
+    claim_p.add_argument(
+        "--signing-key",
+        required=True,
+        metavar="PATH",
+        help="a file holding a 32-byte ed25519 seed, raw or as hex; it is read by the command, "
+        "not by the parser",
+    )
+    claim_p.add_argument(
+        "--key-id",
+        required=True,
+        metavar="ID",
+        help="the label the claim gives your key; it is not covered by the signature",
+    )
+    claim_p.add_argument(
+        "--out", required=True, metavar="PATH", help="where to write the signed claim"
+    )
+    claim_p.set_defaults(stage_name="models-claim")
+
     check_p = models_sub.add_parser(
         "check",
         help="planned, and in no release: check a model lock and the files it names",
@@ -207,8 +284,15 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
             "a link), and, with --model, that the lock holds local/NAME@DIGEST. Models are "
             "printed in the order the engine would choose among them, with their terms (custom "
             "terms are labelled and never the default), their training data disclosure and "
-            "whether they name a signature, which is reported and not checked. Exit 0 when "
-            "every check passes and 1 on a refusal. Nothing is fetched."
+            "whether they name a signature, which is reported and not checked unless "
+            "--verify-signatures is given: then each signature is checked offline with the key "
+            "or certificate you give, and never with Sigstore's keyless method, a transparency "
+            "log or the network. That needs the model-signing library: pip install "
+            "'./packages/flux-engine-agentic[model-signing]'. With --claim and --claim-key the "
+            "owner's signed training claim is checked against the lock and printed beside the "
+            "models it covers; it is the owner's declaration, and a signature shows who made "
+            "it, not that it is true. Exit 0 when every check passes and 1 on a refusal. "
+            "Nothing is fetched."
         ),
     )
     check_p.add_argument(
@@ -222,6 +306,46 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         default=None,
         metavar="local/NAME@DIGEST",
         help="also check that the lock holds this model, by name and digest",
+    )
+    check_p.add_argument(
+        "--verify-signatures",
+        action="store_true",
+        help="check each model's signature offline; give --signature-key or --signature-certificate",
+    )
+    method = check_p.add_mutually_exclusive_group()
+    method.add_argument(
+        "--signature-key",
+        default=None,
+        metavar="PEM",
+        help="the PEM public key that signed the models the lock says are signed with a key",
+    )
+    method.add_argument(
+        "--signature-certificate",
+        default=None,
+        metavar="PEM",
+        help="the PEM signing certificate of the models the lock says are signed with a certificate",
+    )
+    check_p.add_argument(
+        "--certificate-chain",
+        action="append",
+        default=None,
+        metavar="PEM",
+        help="a PEM file of roots to trust for --signature-certificate, repeatable; with none the "
+        "certificate must be self-signed",
+    )
+    check_p.add_argument(
+        "--claim",
+        default=None,
+        metavar="PATH",
+        help="also check the owner's signed training claim at PATH against the lock",
+    )
+    check_p.add_argument(
+        "--claim-key",
+        action="append",
+        default=None,
+        metavar="PATH",
+        help="a file holding a trusted ed25519 public key, 32 raw bytes or hex, repeatable; the "
+        "claim's signature must verify under one of them",
     )
     _add_json_flag(check_p)
     check_p.set_defaults(stage_name="models-check")

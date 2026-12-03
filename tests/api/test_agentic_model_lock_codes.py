@@ -18,6 +18,9 @@ from flux_engine.api.agentic import (
     FLX_4109,
     FLX_4111,
     FLX_4112,
+    FLX_4113,
+    FLX_4114,
+    ed25519_verifies,
     schema_error_messages,
 )
 from flux_engine.core.canonical import canonical_bytes
@@ -36,6 +39,12 @@ SPEC = Path(__file__).resolve().parents[2] / "docs" / "spec"
         ("FLX-4109", FLX_4109, ["link", "sha256", "size", "digest"]),
         ("FLX-4111", FLX_4111, ["local/<name>@<digest>", "digest"]),
         ("FLX-4112", FLX_4112, ["--not-trained-on-records", "--format", "--replace"]),
+        (
+            "FLX-4113",
+            FLX_4113,
+            ["--verify-signatures", "model-signing", "transparency log", "does not name"],
+        ),
+        ("FLX-4114", FLX_4114, ["trainedOnRecords", "payloadType", "not that it is true"]),
     ],
 )
 def test_the_codes_are_registered_and_say_the_mode_is_planned_and_in_no_release(
@@ -88,3 +97,19 @@ def test_the_digest_rule_of_the_distribution_is_rfc_8785_for_the_paths_a_lock_ma
         assert plain.encode("ascii") == jcs_bytes(model["files"])
         assert hashlib.sha256(jcs_bytes(model["files"])).hexdigest() == model["digest"][7:]
         assert canonical_bytes(model["files"]) == plain.encode("ascii")
+
+
+def test_the_ed25519_helper_accepts_a_signature_of_a_trusted_key_and_nothing_else() -> None:
+    import base64
+
+    from flux_engine.concordance.record import Ed25519Signer
+
+    one = Ed25519Signer(private_key=bytes(range(32)), key_id="one")
+    two = Ed25519Signer(private_key=bytes(range(1, 33)), key_id="two")
+    signature = base64.b64decode(one.sign(b"garden"))
+    assert ed25519_verifies([two.public_key, one.public_key], signature, b"garden")
+    assert not ed25519_verifies([two.public_key], signature, b"garden")
+    assert not ed25519_verifies([one.public_key], signature, b"gardens")
+    assert not ed25519_verifies([one.public_key[:31]], signature, b"garden")
+    assert not ed25519_verifies([], signature, b"garden")
+    assert not ed25519_verifies([one.public_key], signature[:-1], b"garden")

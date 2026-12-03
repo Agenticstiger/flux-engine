@@ -26,6 +26,10 @@ Normative files beside this page:
 - [`offline-kit-1-0.schema.json`](offline-kit-1-0.schema.json): the JSON Schema of an offline kit's manifest,
   whose `$id` is `https://agenticstiger.github.io/flux/engine/spec/offline-kit/1-0-0/FluxOfflineKit.json`, and
   [an example](offline-kit-1-0-example.json).
+- [`model-training-claim-1-0.schema.json`](model-training-claim-1-0.schema.json): the JSON Schema of the owner's
+  training claim (section 7), whose `$id` is
+  `https://agenticstiger.github.io/flux/engine/spec/model-training-claim/1-0-0/FluxModelTrainingClaim.json`, and
+  [an example](model-training-claim-1-0-example.json).
 
 The examples' digests are computed by the rules below over placeholder bytes; they name no real file.
 
@@ -140,6 +144,15 @@ A reader of a lock, before any model it names is used:
    entry's.
 5. Checks a `signature` only when the person asks for it: offline, with the key or certificate the person gives,
    never a transparency log. A bundle that does not verify is refused; a lock without one is reported as unsigned.
+   The check is `fluxsim models check --verify-signatures`, with `--signature-key` (a PEM public key) for a `method`
+   of `key`, or `--signature-certificate` (the PEM signing certificate, and `--certificate-chain` for the roots to
+   trust) for `certificate`; the flag must be the method the lock names. It uses the `model-signing` library, an
+   optional extra of `flux-engine-agentic` (`pip install './packages/flux-engine-agentic[model-signing]'`), and never
+   its Sigstore keyless method, a transparency log or the network; without the library a request to check a
+   signature is refused with that step, never passed. The library is pointed at the model's single file or at the
+   deepest directory that holds all its files. A directory that holds a file the lock does not name, or the bundle
+   itself, is refused, so that a signature can never cover files the lock does not pin; and a signature whose signed
+   statement lists other files than the entry names is refused. The checks of step 3 run first.
 
 A failed check is refused, never reported as a pass, and never fetches anything to repair itself. Hashing the
 files is the trust root; a digest a server or a hub reports is a second signal only. The check proves which files
@@ -250,3 +263,65 @@ On the target machine, before anything is installed:
 
 Publishing a ready-made kit that carries a third-party server or model file is outside this specification; the
 builder makes one for the person who needs it, under the licences of what they pack.
+
+## 7. The owner's training claim
+
+An entry's `trainingData.trainedOnRecords` is `false` in every lock the engine reads. The owner's training claim is
+the same declaration made separately, and signed, so that it can be carried and shown beside a profile and its
+privacy statement without the lock. It is the owner's declaration, and the engine cannot check it: a signature shows
+who made the claim, not that it is true. The claim can be checked only against the published training data list of
+each model, which is what the entry's `trainingData` disclosure (section 4) says is available, and a model whose
+disclosure is `none` leaves it uncheckable.
+
+### 7.1 The statement
+
+An in-toto Statement v1 ([`model-training-claim-1-0.schema.json`](model-training-claim-1-0.schema.json), whose `$id` is
+`https://agenticstiger.github.io/flux/engine/spec/model-training-claim/1-0-0/FluxModelTrainingClaim.json`, and
+[an example](model-training-claim-1-0-example.json)):
+
+| Member | Holds |
+|---|---|
+| `_type` | `https://in-toto.io/Statement/v1`. |
+| `subject` | One entry for each model the claim covers: `name` is `local/` and the model's name in the lock, and `digest` is `{"sha256": <the hex of the model's digest in the lock>}`. Entries are in code point order of `name`, and a name is used once. |
+| `predicateType` | `https://agenticstiger.github.io/flux/engine/spec/model-training-claim/1-0-0`. |
+| `predicate.trainedOnRecords` | The declaration, which may only be `false`. A claim that says `true` is refused. |
+| `predicate.owner` | Who makes the declaration, as free text of at most 500 characters. |
+| `predicate.records` | What records it is about, as free text of at most 500 characters. |
+| `predicate.statedAt` | When it was made: RFC 3339, in UTC, to the second, as `2026-12-03T09:00:00Z`. |
+
+The statement holds no record, no value of the data and no count that depends on the records.
+
+### 7.2 The envelope
+
+The statement is carried in a DSSE envelope: `payloadType` is `application/vnd.in-toto+json`, `payload` is the base64
+of the statement's bytes (RFC 8785 canonical JSON), and `signatures` holds at least one `{ keyid, sig }`, `sig` the
+base64 of an ed25519 signature over the DSSE pre-authentication encoding of the payload type and the payload bytes:
+
+```text
+PAE(type, body) = "DSSEv1" SP LEN(type) SP type SP LEN(body) SP body
+```
+
+where `SP` is a space and `LEN` is the length in bytes written in ASCII decimal, with no sign and no leading zeros. For
+the type `http://example.com/HelloWorld` and the body `hello world` it is `DSSEv1 29 http://example.com/HelloWorld 11
+hello world`. The `keyid` is the label the signer gives its key; it is not covered by the signature and is never a
+reason to trust one.
+
+### 7.3 Checking a claim
+
+A reader checks a claim offline, against raw ed25519 public keys the person gives, and refuses it, naming what
+failed, when any of these holds:
+
+1. The envelope is over its size cap, cannot be read without following a link, repeats a key, holds `NaN`, `Infinity`
+   or a number written with a fraction or an exponent, or does not have exactly the members above.
+2. Its `payloadType` is not the one of section 7.2.
+3. No signature verifies, over the pre-authentication encoding, under any trusted key. A key the claim carries about
+   itself is never one.
+4. Its statement's `_type` or `predicateType` is not the one of section 7.1, it does not validate against the schema,
+   or its `trainedOnRecords` is not `false`.
+5. Its subjects are not in code point order of name or repeat a name.
+6. A subject is not a model of the lock the reader holds, with that digest.
+
+A claim that passes is reported with the owner, the records, the time and the key id the verifying signature gives,
+beside the models it covers, and with the statement that it is the owner's declaration. `fluxsim models claim` writes
+one for models of a lock that passed section 3.3 steps 1 to 4, and `fluxsim models check --claim PATH --claim-key
+PATH` checks one.

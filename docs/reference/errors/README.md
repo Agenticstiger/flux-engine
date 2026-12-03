@@ -242,6 +242,8 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 | [FLX-4110](./FLX-4110.md) | no jurisdiction is known for a market |
 | [FLX-4111](./FLX-4111.md) | a model named as local/&lt;name&gt;@&lt;digest&gt; is not in the model lock |
 | [FLX-4112](./FLX-4112.md) | the input of fluxsim models lock is refused |
+| [FLX-4113](./FLX-4113.md) | a model's signature cannot be checked, or does not verify |
+| [FLX-4114](./FLX-4114.md) | an owner's training claim is refused |
 
 ## 5000: numerics
 

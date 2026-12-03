@@ -2,15 +2,21 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""``fluxsim models lock`` and ``fluxsim models check``: the commands over the model lock.
+"""``fluxsim models lock``, ``claim`` and ``check``: the commands over the model lock.
 
-Both are planned and in no release. ``lock`` hashes the files it is given, below the lock's
+All are planned and in no release. ``lock`` hashes the files it is given, below the lock's
 directory and through no link, and adds an entry for them to the lock (a new one when there is
 none). ``check`` reads a lock and runs steps 1 to 4 of ``MODEL-LOCK-SPEC.md`` section 3.3: the
 lock's own rules, each model's digest, each file's size and sha256, and, when a model is
 named, ``local/<name>@<digest>``. It prints the models in the order of section 4 with their
 terms, which are labelled when they are ``custom``, their training data disclosure, their
-digest and whether they name a signature. A signature is reported and never verified here.
+digest and whether they name a signature. A signature is reported and not checked unless
+``--verify-signatures`` is given, which checks each one offline with the key or certificate the
+person gives (:mod:`flux_engine_agentic.signing`, which needs the optional ``model-signing``
+library). ``--claim`` with ``--claim-key`` checks the owner's signed training claim
+(:mod:`flux_engine_agentic.claim`) against the lock and prints it beside the models it covers.
+``claim`` runs steps 1 to 4 on the lock and writes that claim, signed with the person's
+ed25519 key.
 
 A refusal prints its ``FLX`` code and message, names the model and the path, and exits 1 (2
 for input of ``lock`` that is refused, ``FLX-4112``). Nothing is fetched and nothing is written
@@ -22,16 +28,20 @@ from __future__ import annotations
 import json
 import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-from flux_engine.api.agentic import FLX_4112
+from flux_engine.api.agentic import FLX_4112, FLX_4113, FLX_4114
+from flux_engine.concordance.record import Ed25519Signer
 from flux_engine.core.errors import FluxError
 from flux_engine.seam.coverage import printable
+from flux_engine_agentic import claim as training_claim
 from flux_engine_agentic import lock as model_lock
+from flux_engine_agentic import signing
 from flux_engine_agentic.lock import LockedModel, ModelLock
 
-__all__ = ["run_models_check", "run_models_lock"]
+__all__ = ["run_models_check", "run_models_claim", "run_models_lock"]
 
 
 def _relative(lock_directory: Path, name: str) -> str:
@@ -91,15 +101,20 @@ def _licence_text(model: LockedModel) -> str:
     )
 
 
-def _model_line(position: int, model: LockedModel) -> str:
+def _status_of(model: LockedModel, statuses: Optional[Mapping[str, str]]) -> str:
+    if statuses is not None and model.name in statuses:
+        return statuses[model.name]
+    return model_lock.signature_status(model)
+
+
+def _model_line(position: int, model: LockedModel, status: str) -> str:
     return (
         f"  {position}. {printable(model.name)}  terms {_licence_text(model)}  "
-        f"training data disclosure {model.disclosure}  digest {model.digest}  "
-        f"{model_lock.signature_status(model)}"
+        f"training data disclosure {model.disclosure}  digest {model.digest}  {status}"
     )
 
 
-def _model_document(model: LockedModel) -> Dict[str, Any]:
+def _model_document(model: LockedModel, status: str) -> Dict[str, Any]:
     document: Dict[str, Any] = {
         "name": model.name,
         "digest": model.digest,
@@ -112,12 +127,34 @@ def _model_document(model: LockedModel) -> Dict[str, Any]:
         "trainedOnRecords": False,
         "totalSize": model.total_size,
         "files": len(model.files),
-        "signature": model_lock.signature_status(model),
+        "signature": status,
     }
     return document
 
 
-def _text(lock: ModelLock, resolved: Optional[LockedModel]) -> str:
+def _claim_lines(claim: training_claim.VerifiedClaim) -> List[str]:
+    lines = [
+        f"training claim {claim.path}: its signature verified against a trusted key",
+        f"  owner {printable(claim.owner)}",
+        f"  records {printable(claim.records)}",
+        f"  stated at {claim.stated_at}, with the key id {printable(claim.key_id)}, as its signer states it",
+        "  covers:",
+    ]
+    lines.extend(f"    local/{name}@{digest}" for name, digest in claim.models)
+    lines.append(
+        "  this is the owner's declaration that none of these models was trained or tuned on the "
+        "records; a signature shows who declared it, not that it is true, and it can be checked "
+        "only against a published training data list"
+    )
+    return lines
+
+
+def _text(
+    lock: ModelLock,
+    resolved: Optional[LockedModel],
+    statuses: Optional[Mapping[str, str]] = None,
+    claim: Optional[training_claim.VerifiedClaim] = None,
+) -> str:
     lines: List[str] = [
         f"model lock {lock.path}",
         "  every check passed: the lock is valid, each digest is the digest of its files, and "
@@ -129,7 +166,10 @@ def _text(lock: ModelLock, resolved: Optional[LockedModel]) -> str:
         lines.append("model:")
     else:
         lines.append("models, in the order the engine would choose among them:")
-    lines.extend(_model_line(position, model) for position, model in enumerate(shown, start=1))
+    lines.extend(
+        _model_line(position, model, _status_of(model, statuses))
+        for position, model in enumerate(shown, start=1)
+    )
     if resolved is None:
         default = model_lock.default_model(lock)
         lines.append(
@@ -144,8 +184,79 @@ def _text(lock: ModelLock, resolved: Optional[LockedModel]) -> str:
                 f"  {printable(runtime.name)} {printable(runtime.version or '')}  "
                 f"terms {_licence_text(runtime)}"
             )
-    lines.append("signatures are reported, not checked; a signature is checked only on request")
+    if statuses is None:
+        lines.append("signatures are reported, not checked; a signature is checked only on request")
+    else:
+        lines.append(
+            "signatures were checked offline with the key or certificate given; no transparency "
+            "log was consulted and nothing was fetched"
+        )
+    if claim is not None:
+        lines.extend(_claim_lines(claim))
     return "\n".join(lines)
+
+
+def _signature_arguments(args: Any) -> Dict[str, Any]:
+    """The signature flags of ``models check``, or ``FLX-4113`` when they do not agree."""
+    verify = bool(getattr(args, "verify_signatures", False))
+    key = getattr(args, "signature_key", None)
+    certificate = getattr(args, "signature_certificate", None)
+    chain = list(getattr(args, "certificate_chain", None) or [])
+    if not verify:
+        given = [
+            flag
+            for flag, value in (
+                ("--signature-key", key),
+                ("--signature-certificate", certificate),
+                ("--certificate-chain", chain),
+            )
+            if value
+        ]
+        if given:
+            raise FluxError(FLX_4113, f"{', '.join(given)} is for --verify-signatures; give it too")
+        return {"verify": False}
+    if (key is None) == (certificate is None):
+        raise FluxError(
+            FLX_4113,
+            "--verify-signatures needs exactly one of --signature-key (a PEM public key) and "
+            "--signature-certificate (a PEM certificate)",
+        )
+    if chain and certificate is None:
+        raise FluxError(FLX_4113, "--certificate-chain is for --signature-certificate")
+    return {"verify": True, "key": key, "certificate": certificate, "chain": chain}
+
+
+def _key_bytes(path: str, kind: str) -> bytes:
+    """The key file at *path*, read as the engine's other commands read one, or ``FLX-4114``.
+
+    *kind* is ``seed`` for the owner's signing key and ``public`` for a trusted public key.
+    Both are 32 bytes, raw or as hex; the engine's own parsers of those flags do the reading, so
+    that key loading is written once.
+    """
+    import argparse
+
+    from flux_engine.cli._args import _signing_key_type, _trust_key_type
+
+    reader = _signing_key_type if kind == "seed" else _trust_key_type
+    try:
+        return bytes(reader(path))
+    except argparse.ArgumentTypeError as error:
+        raise FluxError(FLX_4114, str(error)) from None
+
+
+def _claim_arguments(args: Any) -> Optional[Tuple[str, List[bytes]]]:
+    claim = getattr(args, "claim", None)
+    paths = list(getattr(args, "claim_key", None) or [])
+    keys = [_key_bytes(path, "public") for path in paths]
+    if claim is None and paths:
+        raise FluxError(FLX_4114, "--claim-key is for --claim; give it too")
+    if claim is not None and not paths:
+        raise FluxError(
+            FLX_4114,
+            "--claim needs --claim-key, the ed25519 public key the claim's signature is checked "
+            "against",
+        )
+    return None if claim is None else (claim, keys)
 
 
 def run_models_check(args: Any) -> int:
@@ -153,9 +264,24 @@ def run_models_check(args: Any) -> int:
     as_json = bool(getattr(args, "json", False))
     lock_path = args.lock or model_lock.DEFAULT_LOCK_NAME
     try:
+        signature_arguments = _signature_arguments(args)
+        claim_arguments = _claim_arguments(args)
         lock = model_lock.read_lock(lock_path)
         model_lock.check_files(lock)
         resolved = model_lock.resolve(lock, args.model) if args.model else None
+        statuses: Optional[Dict[str, str]] = None
+        if signature_arguments["verify"]:
+            statuses = signing.verify_signatures(
+                lock,
+                key=signature_arguments["key"],
+                certificate=signature_arguments["certificate"],
+                chain=signature_arguments["chain"],
+            )
+        claim = (
+            None
+            if claim_arguments is None
+            else training_claim.read_claim(claim_arguments[0], lock, claim_arguments[1])
+        )
     except FluxError as refused:
         if as_json:
             document = {"ok": False, "error": {"code": refused.code.code, "message": str(refused)}}
@@ -173,13 +299,64 @@ def run_models_check(args: Any) -> int:
                     "lock": str(lock.path),
                     "resolved": None if resolved is None else resolved.name,
                     "default": None if default is None else default.name,
-                    "models": [_model_document(model) for model in shown],
+                    "models": [
+                        _model_document(model, _status_of(model, statuses)) for model in shown
+                    ],
                     "runtimes": [runtime.name for runtime in lock.runtimes],
-                    "signatures": "not checked",
+                    "signatures": "not checked" if statuses is None else "checked offline",
+                    "claim": (
+                        None
+                        if claim is None
+                        else {
+                            "owner": claim.owner,
+                            "records": claim.records,
+                            "statedAt": claim.stated_at,
+                            "keyId": claim.key_id,
+                            "models": [f"local/{name}@{digest}" for name, digest in claim.models],
+                            "trainedOnRecords": False,
+                            "declaredBy": "the owner; not checkable by the engine",
+                        }
+                    ),
                 },
                 indent=2,
             )
         )
         return 0
-    print(_text(lock, resolved))
+    print(_text(lock, resolved, statuses, claim))
+    return 0
+
+
+def run_models_claim(args: Any) -> int:
+    """Run ``fluxsim models claim`` for the parsed arguments; return the exit status."""
+    lock_path = args.lock or model_lock.DEFAULT_LOCK_NAME
+    try:
+        lock = model_lock.read_lock(lock_path)
+        model_lock.check_files(lock)
+        chosen: Dict[str, LockedModel] = {}
+        for reference in args.model:
+            model = model_lock.resolve(lock, reference)
+            chosen[model.name] = model
+        stated_at = args.stated_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        statement = training_claim.build_statement(
+            list(chosen.values()), owner=args.owner, records=args.records, stated_at=stated_at
+        )
+        if not args.key_id.strip():
+            raise FluxError(FLX_4114, "a signature names the key it was taken with: give a key id")
+        envelope = training_claim.sign_statement(
+            statement,
+            Ed25519Signer(private_key=_key_bytes(args.signing_key, "seed"), key_id=args.key_id),
+        )
+        written = training_claim.write_claim(Path(os.path.abspath(args.out)), envelope)
+    except FluxError as refused:
+        print(str(refused), file=sys.stderr)
+        return 1
+    count = len(chosen)
+    print(f"claim for {count} {'model' if count == 1 else 'models'}, stated at {stated_at}:")
+    for model in sorted(chosen.values(), key=lambda item: item.name):
+        print(f"  local/{model.name}@{model.digest}")
+    print(f"written to {written}")
+    print(
+        "this is your declaration that these models were not trained or tuned on the records; "
+        "the engine cannot check it, and a signature shows who made it, not that it is true"
+    )
     return 0

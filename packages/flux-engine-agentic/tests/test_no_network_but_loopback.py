@@ -176,23 +176,68 @@ def test_the_package_has_the_modules_this_test_reads() -> None:
     names = {path.name for path in _package_sources()}
     assert {
         "__init__.py",
+        "claim.py",
         "cli.py",
         "endpoint.py",
         "lock.py",
         "lock_cli.py",
         "probe.py",
+        "signing.py",
     } <= names
+
+
+#: The one module that imports the optional signature library, and only inside a function.
+SIGNATURE_LIBRARY = "model_signing"
+SIGNATURE_MODULE = "signing.py"
+
+
+def _imports_inside_functions(tree: ast.AST) -> List[Tuple[str, bool]]:
+    """Every imported module name of *tree*, with whether the import sits in a function body."""
+    found: List[Tuple[str, bool]] = []
+
+    def visit(node: ast.AST, inside: bool) -> None:
+        for child in ast.iter_child_nodes(node):
+            deeper = inside or isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+            if isinstance(child, ast.Import):
+                found.extend((alias.name, deeper) for alias in child.names)
+            elif isinstance(child, ast.ImportFrom) and child.level == 0 and child.module:
+                found.append((child.module, deeper))
+            visit(child, deeper)
+
+    visit(tree, False)
+    return found
 
 
 @pytest.mark.parametrize("path", _package_sources(), ids=lambda path: path.name)
 def test_a_module_imports_only_the_standard_library_and_the_engine(path: Path) -> None:
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    for name in _imported(tree):
+    for name, inside_function in _imports_inside_functions(tree):
         top = name.split(".")[0]
+        if top == SIGNATURE_LIBRARY:
+            assert (
+                path.name == SIGNATURE_MODULE and inside_function
+            ), f"{path.name} imports {name}, which only {SIGNATURE_MODULE} may, inside a function"
+            continue
         assert top in sys.stdlib_module_names or top in (
             "flux_engine",
             "flux_engine_agentic",
         ), f"{path.name} imports {name}"
+
+
+def test_the_signature_library_is_imported_in_one_module_and_not_at_module_level() -> None:
+    importers = {
+        path.name
+        for path in _package_sources()
+        for name, _ in _imports_inside_functions(ast.parse(path.read_text(encoding="utf-8")))
+        if name.split(".")[0] == SIGNATURE_LIBRARY
+    }
+    assert importers == {SIGNATURE_MODULE}
+    tree = ast.parse((_package_sources()[0].parent / SIGNATURE_MODULE).read_text(encoding="utf-8"))
+    assert all(
+        inside
+        for name, inside in _imports_inside_functions(tree)
+        if name.startswith("model_signing")
+    )
 
 
 @pytest.mark.parametrize("path", _package_sources(), ids=lambda path: path.name)

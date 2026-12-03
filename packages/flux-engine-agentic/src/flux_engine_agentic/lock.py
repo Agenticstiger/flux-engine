@@ -58,7 +58,10 @@ __all__ = [
     "default_model",
     "files_digest",
     "hash_file_below",
+    "fraction_problems",
     "order",
+    "parse_strict",
+    "read_below",
     "read_lock",
     "resolve",
     "signature_status",
@@ -169,6 +172,21 @@ def _parse(text: str) -> Any:
         parse_constant=_no_constant,
         parse_float=_NotAnInteger,
     )
+
+
+def parse_strict(text: str) -> Any:
+    """Parse JSON as a lock is parsed: no repeated key, no ``NaN``, a fraction marked.
+
+    A number written with a fraction or an exponent parses to a marker that
+    :func:`fraction_problems` finds. Raises ``ValueError`` for text that is not JSON, a repeated
+    key or a constant such as ``NaN``, and ``RecursionError`` for nesting that is too deep.
+    """
+    return _parse(text)
+
+
+def fraction_problems(document: Any) -> List[str]:
+    """One message for each number of *document* written with a fraction or an exponent."""
+    return _fractions(document, [], document)
 
 
 def _pointer_of(parts: Sequence[Any]) -> str:
@@ -503,6 +521,31 @@ def hash_file_below(
     if total < size:
         raise ValueError(f"gave {total} bytes, and the lock says {size}")
     return digest.hexdigest(), total
+
+
+def read_below(directory: "os.PathLike[str] | str", path: str, limit: int) -> bytes:
+    """At most *limit* bytes of the regular file at *path* below *directory*, never through a link.
+
+    The walk is the one :func:`hash_file_below` makes. Raises ``ValueError`` with the reason.
+    """
+    try:
+        parts = split_relative(path)
+    except ValueError as why:
+        raise ValueError(f"the path {why}") from None
+    try:
+        descriptor = _open_below(Path(directory), parts)
+    except _Unsafe as why:
+        raise ValueError(str(why)) from None
+    except OSError as error:
+        raise ValueError(f"cannot be opened: {error.strerror or error}") from error
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise ValueError("is not a regular file")
+    except BaseException:
+        os.close(descriptor)
+        raise
+    with os.fdopen(descriptor, "rb", buffering=0) as stream:
+        return stream.read(limit)
 
 
 def check_files(lock: ModelLock) -> None:

@@ -447,6 +447,20 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   the specification with custom terms labelled and never the default, and reports a signature as not checked. A lock
   that is not valid is `FLX-4108`, a file or digest that does not match or cannot be read safely `FLX-4109`, a model
   the lock does not hold `FLX-4111`, and input of `models lock` that is refused `FLX-4112`.
+- Planned, and in no release: `fluxsim models check --verify-signatures` and `fluxsim models claim`, in
+  `flux-engine-agentic`, which is not published. With `--signature-key` (a PEM public key) or
+  `--signature-certificate` (with `--certificate-chain` for the roots to trust), `models check` verifies each model's
+  model-signing bundle under `signatures/` offline, as the lock's `method` says, with the optional `model-signing`
+  extra (`pip install './packages/flux-engine-agentic[model-signing]'`; without it the request is refused, never
+  passed). It never uses the keyless method, a transparency log or the network, refuses a model directory that holds a
+  file the lock does not name or the bundle itself, and prints `signature verified (key)` or `(certificate)` per
+  model; a failed or impossible check is `FLX-4113`. `models claim` writes the owner's training claim, an in-toto
+  statement in a DSSE envelope signed with the owner's ed25519 key that the named models were not trained or tuned on
+  the records, and `models check --claim PATH --claim-key PATH` verifies it offline against trusted public keys,
+  refusing a signature no trusted key verifies, a wrong type, a `trainedOnRecords` that is not `false`, a repeated key
+  or a fraction in the payload, and a subject the lock does not hold (`FLX-4114`). The claim is the owner's
+  declaration, and a signature shows who made it, not that it is true; `MODEL-LOCK-SPEC.md` section 7 and a schema and
+  an example under `docs/spec` define it.
 
 ## 0.14.0 - 2026-11-29
 

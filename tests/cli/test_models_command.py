@@ -176,6 +176,68 @@ def test_models_check_parses_a_lock_a_model_and_json() -> None:
     assert bare.lock is None and bare.model is None
 
 
+def test_models_check_parses_the_signature_and_claim_flags() -> None:
+    args = build_parser().parse_args(
+        [
+            "models", "check", "--verify-signatures", "--signature-certificate", "leaf.pem",
+            "--certificate-chain", "a.pem", "--certificate-chain", "b.pem",
+            "--claim", "claim.json", "--claim-key", "owner.pub",
+        ]
+    )  # fmt: skip
+    assert args.verify_signatures is True
+    assert args.signature_certificate == "leaf.pem" and args.signature_key is None
+    assert args.certificate_chain == ["a.pem", "b.pem"]
+    assert args.claim == "claim.json" and args.claim_key == ["owner.pub"]
+    bare = build_parser().parse_args(["models", "check"])
+    assert bare.verify_signatures is False
+    assert bare.signature_key is None and bare.signature_certificate is None
+    assert bare.certificate_chain is None and bare.claim is None and bare.claim_key is None
+
+
+def test_a_signature_key_and_a_signature_certificate_cannot_be_given_together() -> None:
+    with pytest.raises(SystemExit) as raised:
+        build_parser().parse_args(
+            ["models", "check", "--signature-key", "k.pem", "--signature-certificate", "c.pem"]
+        )
+    assert raised.value.code == 2
+
+
+def test_models_claim_parses_the_models_the_text_and_the_key(tmp_path: Path) -> None:
+    key = tmp_path / "owner.key"
+    key.write_bytes(bytes(range(32)))
+    args = build_parser().parse_args(
+        [
+            "models", "claim", "--lock", "k/lock.json", "--model", "local/a@sha256:00",
+            "--model", "local/b@sha256:01", "--owner", "Example Society",
+            "--records", "the registers", "--stated-at", "2026-12-03T09:00:00Z",
+            "--signing-key", str(key), "--key-id", "owner-2026", "--out", "claim.json",
+        ]
+    )  # fmt: skip
+    assert args.models_command == "claim" and args.stage_name == "models-claim"
+    assert args.model == ["local/a@sha256:00", "local/b@sha256:01"]
+    assert args.owner == "Example Society" and args.records == "the registers"
+    assert args.stated_at == "2026-12-03T09:00:00Z"
+    assert args.signing_key == str(key)
+    assert args.key_id == "owner-2026" and args.out == "claim.json"
+
+
+def test_models_claim_needs_a_model_the_text_a_key_and_a_place_to_write() -> None:
+    for missing in ("--model", "--owner", "--records", "--signing-key", "--key-id", "--out"):
+        given = {
+            "--model": "local/a@sha256:00",
+            "--owner": "o",
+            "--records": "r",
+            "--signing-key": __file__,
+            "--key-id": "k",
+            "--out": "c.json",
+        }
+        del given[missing]
+        argv = ["models", "claim", *[x for pair in given.items() for x in pair]]
+        with pytest.raises(SystemExit) as raised:
+            build_parser().parse_args(argv)
+        assert raised.value.code == 2, missing
+
+
 def test_models_alone_is_still_the_probe() -> None:
     args = build_parser().parse_args(["models", "--port", "9931"])
     assert args.models_command is None
@@ -186,7 +248,7 @@ def test_the_help_of_the_lock_commands_says_they_are_planned_and_in_no_release()
     from flux_engine.cli._parser import _children
 
     models = _children(build_parser())["models"]
-    for name in ("lock", "check"):
+    for name in ("lock", "claim", "check"):
         text = " ".join(_children(models)[name].format_help().split())
         assert "Planned, and in no release" in text
         assert "is not published" in text
@@ -200,7 +262,7 @@ def test_the_help_of_the_lock_commands_says_they_are_planned_and_in_no_release()
 def test_the_models_help_lists_its_commands_and_the_top_level_help_still_omits_models() -> None:
     from flux_engine.cli._parser import _children
 
-    assert sorted(_children(_children(build_parser())["models"])) == ["check", "lock"]
+    assert sorted(_children(_children(build_parser())["models"])) == ["check", "claim", "lock"]
     top = build_parser().format_help()
     assert not any(line.split()[:1] == ["models"] for line in top.splitlines())
 

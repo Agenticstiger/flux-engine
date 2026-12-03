@@ -867,8 +867,11 @@ jobs:
   # installed wheels, not an editable tree. This builds the engine, flux-stats and
   # flux-engine-agentic wheels, installs all three non-editable into a clean interpreter, runs
   # packages/flux-engine-agentic/tests there, then the core tests that need the distribution
-  # installed. On 3.11, the floor the package declares. The check is the `make test-agentic`
-  # target, which `make ci-local` runs too.
+  # installed. The package goes in with its `model-signing` extra and its tests run with
+  # FLUX_MODEL_SIGNING_REQUIRED=1, so a signature test fails where the library is missing and
+  # never skips; installing wheels is the job's only use of the network. On 3.11, the floor
+  # the package declares. The check is the `make test-agentic` target, which `make ci-local`
+  # runs too.
   flux-engine-agentic:
     name: flux-engine-agentic
     runs-on: ubuntu-latest

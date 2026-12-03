@@ -3605,12 +3605,17 @@
         "metavar": "<command>",
         "choices": [
           "lock",
+          "claim",
           "check"
         ],
         "commands": [
           {
             "name": "lock",
             "help": "planned, and in no release: hash model files and add them to a model lock"
+          },
+          {
+            "name": "claim",
+            "help": "planned, and in no release: sign the owner's claim that models were not trained on the records"
           },
           {
             "name": "check",
@@ -3920,11 +3925,168 @@
       }
     ]
   },
+  "fluxsim models claim": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim models claim",
+    "usage": null,
+    "description": "Planned, and in no release, like the model-assisted mode it belongs to. The command needs the flux-engine-agentic distribution, which is not published; from a checkout of the repository it is installed with pip install ./packages/flux-engine-agentic. Check a model lock (the lock's own rules, each digest and each file) and that every --model resolves, then write the owner's training claim: an in-toto statement that the models it names were not trained or tuned on the records, in a DSSE envelope signed with your ed25519 key. It is your declaration. The engine cannot check it, and a signature shows who made the claim, not that it is true; it can be checked only against a published training data list. Nothing is fetched.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'models-claim'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim models claim --model local/olmo-2-1b-instruct@sha256:<digest> --owner 'Example Garden Society' --records 'the garden lease register' --signing-key owner.key --key-id owner-2026 --out training-claim.json",
+        "note": "write the owner's signed claim that a locked model was not trained on the records"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/models.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--lock"
+        ],
+        "dest": "lock",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the lock the models are in (default ./flux-model-lock.json)",
+        "metavar": "PATH",
+        "choices": null
+      },
+      {
+        "class": "_AppendAction",
+        "option_strings": [
+          "--model"
+        ],
+        "dest": "model",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "a model the claim covers, by name and digest; repeatable",
+        "metavar": "local/NAME@DIGEST",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--owner"
+        ],
+        "dest": "owner",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "who makes the declaration (free text)",
+        "metavar": "TEXT",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--records"
+        ],
+        "dest": "records",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "what records the declaration is about (free text)",
+        "metavar": "TEXT",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--stated-at"
+        ],
+        "dest": "stated_at",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "when it was made, in UTC to the second, as 2026-12-03T09:00:00Z (default: now)",
+        "metavar": "RFC3339",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--signing-key"
+        ],
+        "dest": "signing_key",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "a file holding a 32-byte ed25519 seed, raw or as hex; it is read by the command, not by the parser",
+        "metavar": "PATH",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--key-id"
+        ],
+        "dest": "key_id",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "the label the claim gives your key; it is not covered by the signature",
+        "metavar": "ID",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--out"
+        ],
+        "dest": "out",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "where to write the signed claim",
+        "metavar": "PATH",
+        "choices": null
+      }
+    ]
+  },
   "fluxsim models check": {
     "class": "_FluxArgumentParser",
     "prog": "fluxsim models check",
     "usage": null,
-    "description": "Planned, and in no release, like the model-assisted mode it belongs to. The command needs the flux-engine-agentic distribution, which is not published; from a checkout of the repository it is installed with pip install ./packages/flux-engine-agentic. Read a model lock and check it: the lock's own rules, each model's digest, the size and sha256 of every file below the lock's directory (opened without following a link), and, with --model, that the lock holds local/NAME@DIGEST. Models are printed in the order the engine would choose among them, with their terms (custom terms are labelled and never the default), their training data disclosure and whether they name a signature, which is reported and not checked. Exit 0 when every check passes and 1 on a refusal. Nothing is fetched.",
+    "description": "Planned, and in no release, like the model-assisted mode it belongs to. The command needs the flux-engine-agentic distribution, which is not published; from a checkout of the repository it is installed with pip install ./packages/flux-engine-agentic. Read a model lock and check it: the lock's own rules, each model's digest, the size and sha256 of every file below the lock's directory (opened without following a link), and, with --model, that the lock holds local/NAME@DIGEST. Models are printed in the order the engine would choose among them, with their terms (custom terms are labelled and never the default), their training data disclosure and whether they name a signature, which is reported and not checked unless --verify-signatures is given: then each signature is checked offline with the key or certificate you give, and never with Sigstore's keyless method, a transparency log or the network. That needs the model-signing library: pip install './packages/flux-engine-agentic[model-signing]'. With --claim and --claim-key the owner's signed training claim is checked against the lock and printed beside the models it covers; it is the owner's declaration, and a signature shows who made it, not that it is true. Exit 0 when every check passes and 1 on a refusal. Nothing is fetched.",
     "epilog": null,
     "formatter_class": "_HelpFormatter",
     "defaults": {
@@ -3938,6 +4100,14 @@
       {
         "command": "fluxsim models check --lock kit/flux-model-lock.json --model local/olmo-2-1b-instruct@sha256:<digest>",
         "note": "check a lock, and that it holds the model a clone names"
+      },
+      {
+        "command": "fluxsim models check --verify-signatures --signature-key signer.pub.pem",
+        "note": "check each model's signature offline, with the public key that made it"
+      },
+      {
+        "command": "fluxsim models check --claim training-claim.json --claim-key owner.pub",
+        "note": "check the owner's signed training claim against a trusted ed25519 public key"
       }
     ],
     "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/models.html",
@@ -3987,6 +4157,96 @@
         "required": false,
         "help": "also check that the lock holds this model, by name and digest",
         "metavar": "local/NAME@DIGEST",
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "--verify-signatures"
+        ],
+        "dest": "verify_signatures",
+        "nargs": 0,
+        "const": "True",
+        "default": "False",
+        "type": null,
+        "required": false,
+        "help": "check each model's signature offline; give --signature-key or --signature-certificate",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--signature-key"
+        ],
+        "dest": "signature_key",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the PEM public key that signed the models the lock says are signed with a key",
+        "metavar": "PEM",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--signature-certificate"
+        ],
+        "dest": "signature_certificate",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the PEM signing certificate of the models the lock says are signed with a certificate",
+        "metavar": "PEM",
+        "choices": null
+      },
+      {
+        "class": "_AppendAction",
+        "option_strings": [
+          "--certificate-chain"
+        ],
+        "dest": "certificate_chain",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "a PEM file of roots to trust for --signature-certificate, repeatable; with none the certificate must be self-signed",
+        "metavar": "PEM",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--claim"
+        ],
+        "dest": "claim",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "also check the owner's signed training claim at PATH against the lock",
+        "metavar": "PATH",
+        "choices": null
+      },
+      {
+        "class": "_AppendAction",
+        "option_strings": [
+          "--claim-key"
+        ],
+        "dest": "claim_key",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "a file holding a trusted ed25519 public key, 32 raw bytes or hex, repeatable; the claim's signature must verify under one of them",
+        "metavar": "PATH",
         "choices": null
       },
       {

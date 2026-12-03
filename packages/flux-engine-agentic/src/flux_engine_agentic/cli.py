@@ -28,7 +28,7 @@ from typing import Any, List, Mapping, Optional
 from flux_engine.core.errors import FluxError
 from flux_engine.seam.coverage import printable
 from flux_engine_agentic.endpoint import parse_endpoint
-from flux_engine_agentic.lock_cli import run_models_check, run_models_lock
+from flux_engine_agentic.lock_cli import run_models_check, run_models_claim, run_models_lock
 from flux_engine_agentic.probe import (
     DEFAULT_TIMEOUT,
     PORTS_ENVIRONMENT_VARIABLE,
@@ -39,7 +39,13 @@ from flux_engine_agentic.probe import (
     probe_endpoint,
 )
 
-__all__ = ["INSTALL_STEPS", "run_models", "run_models_check", "run_models_lock"]
+__all__ = [
+    "INSTALL_STEPS",
+    "run_models",
+    "run_models_check",
+    "run_models_claim",
+    "run_models_lock",
+]
 
 #: The steps for the documented default model, printed when no server answers and never run.
 INSTALL_STEPS = (
@@ -114,14 +120,17 @@ def run_models(
     ``--endpoint``, or ``None``). With an endpoint, only it is probed; naming it and a port
     list as well, by ``--port`` or ``FLUX_MODEL_PROBE_PORTS``, is a usage error (exit 2) that
     names both, since which one was meant is not for the command to guess. *environment* is
-    the process environment unless given. ``models lock`` and ``models check`` (``args`` has a
-    ``models_command``) are the commands over a model lock and send nothing to any port.
+    the process environment unless given. ``models lock``, ``models claim`` and ``models check``
+    (``args`` has a ``models_command``) are the commands over a model lock and send nothing to
+    any port.
     """
     command = getattr(args, "models_command", None)
     if command == "lock":
         return run_models_lock(args)
     if command == "check":
         return run_models_check(args)
+    if command == "claim":
+        return run_models_claim(args)
     env = os.environ if environment is None else environment
     if args.endpoint is not None and (args.port or env.get(PORTS_ENVIRONMENT_VARIABLE)):
         given = "--port" if args.port else PORTS_ENVIRONMENT_VARIABLE

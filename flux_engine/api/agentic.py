@@ -23,8 +23,9 @@ the agentic tier ships separately and can be uninstalled without touching
 anything else.
 
 The same module owns what the core needs to know about that distribution: the
-refusals its commands share (``FLX-4105`` to ``FLX-4109``, ``FLX-4111`` and ``FLX-4112``),
-:func:`schema_error_messages`, which validates a document for it, and
+refusals its commands share (``FLX-4105`` to ``FLX-4109`` and ``FLX-4111`` to ``FLX-4114``),
+:func:`schema_error_messages`, which validates a document for it, :func:`ed25519_verifies`, which
+checks a signature for it, and
 :func:`load_agentic_distribution`, the one place the core imports it. The
 package imports the core, never the other way round, so the codes live here
 and the package raises them.
@@ -40,7 +41,17 @@ from dataclasses import dataclass
 from importlib.machinery import ModuleSpec
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, List, Mapping, Optional, Protocol, Tuple, runtime_checkable
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    List,
+    Mapping,
+    Optional,
+    Protocol,
+    Sequence,
+    Tuple,
+    runtime_checkable,
+)
 
 from flux_engine.core.errors import ErrorCode, FluxError, register
 
@@ -143,6 +154,42 @@ FLX_4112: ErrorCode = register(
     "MIT, BSD-2-Clause, BSD-3-Clause or ISC, `custom` needs the address of the terms), when "
     "the name is already in the lock and `--replace` is not given, or when the lock that would "
     "result is not valid. The command is planned and in no release. Nothing was written.",
+)
+
+FLX_4113: ErrorCode = register(
+    "FLX-4113",
+    "a model's signature cannot be checked, or does not verify",
+    "A model lock entry may name a model-signing bundle, and `fluxsim models check "
+    "--verify-signatures` checks it offline, with the public key (`--signature-key`) or the "
+    "certificate (`--signature-certificate`, with `--certificate-chain` for its chain) the person "
+    "gives and never with Sigstore's keyless method, a transparency log or the network. It is "
+    "refused, never passed, when the check cannot run or fails: the optional `model-signing` "
+    "library is not installed (the message gives the step that installs it), no key or "
+    "certificate was given, or both were, or the one given is not the lock's `method` for that "
+    "model; the bundle is missing, is a link or is not a regular file; the files the lock names "
+    "do not verify under the signature; the model's directory holds a file the lock does not "
+    "name, or the bundle itself, so that a signature could cover files the lock does not pin; or "
+    "the signature covers files other than the ones the entry names. The message names the "
+    "model. A signature shows who signed the bytes the lock pins, not that the model is sound. "
+    "This is planned groundwork for the model-assisted mode, which is in no release, as is the "
+    "command `fluxsim models check`. Nothing was fetched.",
+)
+
+FLX_4114: ErrorCode = register(
+    "FLX-4114",
+    "an owner's training claim is refused",
+    "The owner's training claim is a signed statement that the models it names were not trained "
+    "or tuned on the records a profile was made from. `fluxsim models claim` writes one and "
+    "`fluxsim models check --claim` checks one, offline, against the ed25519 public keys the "
+    "person gives. It is refused when it cannot be read safely or is over its size cap; when its "
+    "envelope is not valid or its `payloadType`, `_type` or `predicateType` is not the one "
+    "defined; when no signature verifies under a trusted key; when its payload repeats a key, "
+    "holds `NaN` or a number with a fraction, or does not follow the schema; when "
+    "`trainedOnRecords` is not `false`; when a subject is not a model of the lock with that "
+    "digest; or, when writing, when a model is not in the lock, the time is not RFC 3339 UTC to "
+    "the second, or the owner or the records text is empty. A signature shows who made the "
+    "claim, not that it is true: it can be checked only against a published training data list. "
+    "The command is planned and in no release. Nothing was written when it was refused.",
 )
 
 #: The step the refusal of :func:`load_agentic_distribution` ends with. The distribution is not
@@ -415,3 +462,25 @@ def agentic_mode_available() -> bool:
         )
     except (metadata.PackageNotFoundError, *_ENTRY_POINTS_UNREADABLE):
         return False
+
+
+def ed25519_verifies(public_keys: "Sequence[bytes]", signature: bytes, payload: bytes) -> bool:
+    """Whether *signature* is an ed25519 signature of *payload* under one of *public_keys*.
+
+    Each key is 32 raw bytes; a key of another length never verifies. ``cryptography`` is
+    imported here and nowhere in the module's scope, for the same reason as
+    :func:`schema_error_messages`: the distribution this module serves imports the standard
+    library and the engine only, so the engine checks the signature for it.
+    """
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    for key in public_keys:
+        if len(key) != 32:
+            continue
+        try:
+            Ed25519PublicKey.from_public_bytes(bytes(key)).verify(signature, payload)
+        except InvalidSignature:
+            continue
+        return True
+    return False

@@ -41,6 +41,7 @@ fluxsim models --endpoint http://127.0.0.1:9931
 | Command | What it does |
 |---|---|
 | [`fluxsim models lock`](#fluxsim-models-lock) | planned, and in no release: hash model files and add them to a model lock |
+| [`fluxsim models claim`](#fluxsim-models-claim) | planned, and in no release: sign the owner's claim that models were not trained on the records |
 | [`fluxsim models check`](#fluxsim-models-check) | planned, and in no release: check a model lock and the files it names |
 
 ## `fluxsim models lock`
@@ -87,9 +88,39 @@ fluxsim models lock models/olmo-2-0425-1b-instruct-q4_k_m.gguf --name olmo-2-1b-
 | `--quantization` | `TEXT` | the quantization, such as Q4_K_M |
 | `--replace` |  | replace a model of the same name already in the lock |
 
+## `fluxsim models claim`
+
+Planned, and in no release, like the model-assisted mode it belongs to. The command needs the flux-engine-agentic distribution, which is not published; from a checkout of the repository it is installed with pip install ./packages/flux-engine-agentic. Check a model lock (the lock's own rules, each digest and each file) and that every --model resolves, then write the owner's training claim: an in-toto statement that the models it names were not trained or tuned on the records, in a DSSE envelope signed with your ed25519 key. It is your declaration. The engine cannot check it, and a signature shows who made the claim, not that it is true; it can be checked only against a published training data list. Nothing is fetched.
+
+### Synopsis
+
+```text
+fluxsim models claim [options]
+```
+
+### Examples
+
+```bash
+# write the owner's signed claim that a locked model was not trained on the records
+fluxsim models claim --model local/olmo-2-1b-instruct@sha256:<digest> --owner 'Example Garden Society' --records 'the garden lease register' --signing-key owner.key --key-id owner-2026 --out training-claim.json
+```
+
+### Options
+
+| Option | Value | Description |
+|---|---|---|
+| `--lock` | `PATH` | the lock the models are in (default ./flux-model-lock.json) |
+| `--model` | `local/NAME@DIGEST` | a model the claim covers, by name and digest; repeatable **(required)** |
+| `--owner` | `TEXT` | who makes the declaration (free text) **(required)** |
+| `--records` | `TEXT` | what records the declaration is about (free text) **(required)** |
+| `--stated-at` | `RFC3339` | when it was made, in UTC to the second, as 2026-12-03T09:00:00Z (default: now) |
+| `--signing-key` | `PATH` | a file holding a 32-byte ed25519 seed, raw or as hex; it is read by the command, not by the parser **(required)** |
+| `--key-id` | `ID` | the label the claim gives your key; it is not covered by the signature **(required)** |
+| `--out` | `PATH` | where to write the signed claim **(required)** |
+
 ## `fluxsim models check`
 
-Planned, and in no release, like the model-assisted mode it belongs to. The command needs the flux-engine-agentic distribution, which is not published; from a checkout of the repository it is installed with pip install ./packages/flux-engine-agentic. Read a model lock and check it: the lock's own rules, each model's digest, the size and sha256 of every file below the lock's directory (opened without following a link), and, with --model, that the lock holds local/NAME@DIGEST. Models are printed in the order the engine would choose among them, with their terms (custom terms are labelled and never the default), their training data disclosure and whether they name a signature, which is reported and not checked. Exit 0 when every check passes and 1 on a refusal. Nothing is fetched.
+Planned, and in no release, like the model-assisted mode it belongs to. The command needs the flux-engine-agentic distribution, which is not published; from a checkout of the repository it is installed with pip install ./packages/flux-engine-agentic. Read a model lock and check it: the lock's own rules, each model's digest, the size and sha256 of every file below the lock's directory (opened without following a link), and, with --model, that the lock holds local/NAME@DIGEST. Models are printed in the order the engine would choose among them, with their terms (custom terms are labelled and never the default), their training data disclosure and whether they name a signature, which is reported and not checked unless --verify-signatures is given: then each signature is checked offline with the key or certificate you give, and never with Sigstore's keyless method, a transparency log or the network. That needs the model-signing library: pip install './packages/flux-engine-agentic[model-signing]'. With --claim and --claim-key the owner's signed training claim is checked against the lock and printed beside the models it covers; it is the owner's declaration, and a signature shows who made it, not that it is true. Exit 0 when every check passes and 1 on a refusal. Nothing is fetched.
 
 ### Synopsis
 
@@ -105,6 +136,12 @@ fluxsim models check
 
 # check a lock, and that it holds the model a clone names
 fluxsim models check --lock kit/flux-model-lock.json --model local/olmo-2-1b-instruct@sha256:<digest>
+
+# check each model's signature offline, with the public key that made it
+fluxsim models check --verify-signatures --signature-key signer.pub.pem
+
+# check the owner's signed training claim against a trusted ed25519 public key
+fluxsim models check --claim training-claim.json --claim-key owner.pub
 ```
 
 ### Options
@@ -113,6 +150,12 @@ fluxsim models check --lock kit/flux-model-lock.json --model local/olmo-2-1b-ins
 |---|---|---|
 | `--lock` | `PATH` | the lock to check (default ./flux-model-lock.json) |
 | `--model` | `local/NAME@DIGEST` | also check that the lock holds this model, by name and digest |
+| `--verify-signatures` |  | check each model's signature offline; give --signature-key or --signature-certificate |
+| `--signature-key` | `PEM` | the PEM public key that signed the models the lock says are signed with a key |
+| `--signature-certificate` | `PEM` | the PEM signing certificate of the models the lock says are signed with a certificate |
+| `--certificate-chain` | `PEM` | a PEM file of roots to trust for --signature-certificate, repeatable; with none the certificate must be self-signed |
+| `--claim` | `PATH` | also check the owner's signed training claim at PATH against the lock |
+| `--claim-key` | `PATH` | a file holding a trusted ed25519 public key, 32 raw bytes or hex, repeatable; the claim's signature must verify under one of them |
 | `-j, --json` |  | emit machine-readable JSON |
 
 [All commands](./README.md)

@@ -35,6 +35,8 @@ options:
 commands:
   lock            planned, and in no release: hash model files and add them to
                   a model lock
+  claim           planned, and in no release: sign the owner's claim that
+                  models were not trained on the records
   check           planned, and in no release: check a model lock and the files
                   it names
 

@@ -40,6 +40,14 @@ classifiers = [
 # and fails on any other import. The range is the engine line it is tested with.
 dependencies = ["flux-sim-engine>=0.14,<0.15"]
 
+# Checking a model-signing bundle (`fluxsim models check --verify-signatures`) needs the
+# model-signing library, which is not a dependency of the package and is imported only by
+# flux_engine_agentic/signing.py, inside a function. certifi and pyopenssl are what that
+# library imports for its certificate verifier without declaring them. Never the Sigstore
+# keyless method: a check is made offline, with a key or certificate the person gives.
+[project.optional-dependencies]
+model-signing = ["model-signing>=1.1.1,<2", "certifi", "pyopenssl"]
+
 [project.urls]
 Documentation = "https://agenticstiger.github.io/flux/engine/"
 Repository = "https://github.com/Agenticstiger/flux-engine"
@@ -50,7 +58,7 @@ where = ["src"]
 include = ["flux_engine_agentic*"]
 
 [tool.setuptools.package-data]
-flux_engine_agentic = ["py.typed", "model-lock-1-0.schema.json"]
+flux_engine_agentic = ["py.typed", "model-lock-1-0.schema.json", "model-training-claim-1-0.schema.json"]
 
 # What this package's own tests need. Never part of the distribution (PEP 735).
 [dependency-groups]

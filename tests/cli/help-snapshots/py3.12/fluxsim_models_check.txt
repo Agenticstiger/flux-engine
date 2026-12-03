@@ -1,5 +1,8 @@
 usage: fluxsim models check [-h] [--lock PATH] [--model local/NAME@DIGEST]
-                            [-j]
+                            [--verify-signatures]
+                            [--signature-key PEM | --signature-certificate PEM]
+                            [--certificate-chain PEM] [--claim PATH]
+                            [--claim-key PATH] [-j]
 
 Planned, and in no release, like the model-assisted mode it belongs to. The
 command needs the flux-engine-agentic distribution, which is not published;
@@ -10,8 +13,15 @@ directory (opened without following a link), and, with --model, that the lock
 holds local/NAME@DIGEST. Models are printed in the order the engine would
 choose among them, with their terms (custom terms are labelled and never the
 default), their training data disclosure and whether they name a signature,
-which is reported and not checked. Exit 0 when every check passes and 1 on a
-refusal. Nothing is fetched.
+which is reported and not checked unless --verify-signatures is given: then
+each signature is checked offline with the key or certificate you give, and
+never with Sigstore's keyless method, a transparency log or the network. That
+needs the model-signing library: pip install './packages/flux-engine-
+agentic[model-signing]'. With --claim and --claim-key the owner's signed
+training claim is checked against the lock and printed beside the models it
+covers; it is the owner's declaration, and a signature shows who made it, not
+that it is true. Exit 0 when every check passes and 1 on a refusal. Nothing is
+fetched.
 
 examples:
   # check ./flux-model-lock.json and the files it names
@@ -20,12 +30,34 @@ examples:
   # check a lock, and that it holds the model a clone names
   fluxsim models check --lock kit/flux-model-lock.json --model local/olmo-2-1b-instruct@sha256:<digest>
 
+  # check each model's signature offline, with the public key that made it
+  fluxsim models check --verify-signatures --signature-key signer.pub.pem
+
+  # check the owner's signed training claim against a trusted ed25519 public key
+  fluxsim models check --claim training-claim.json --claim-key owner.pub
+
 options:
   -h, --help            show this help message and exit
   --lock PATH           the lock to check (default ./flux-model-lock.json)
   --model local/NAME@DIGEST
                         also check that the lock holds this model, by name and
                         digest
+  --verify-signatures   check each model's signature offline; give
+                        --signature-key or --signature-certificate
+  --signature-key PEM   the PEM public key that signed the models the lock
+                        says are signed with a key
+  --signature-certificate PEM
+                        the PEM signing certificate of the models the lock
+                        says are signed with a certificate
+  --certificate-chain PEM
+                        a PEM file of roots to trust for --signature-
+                        certificate, repeatable; with none the certificate
+                        must be self-signed
+  --claim PATH          also check the owner's signed training claim at PATH
+                        against the lock
+  --claim-key PATH      a file holding a trusted ed25519 public key, 32 raw
+                        bytes or hex, repeatable; the claim's signature must
+                        verify under one of them
   -j, --json            emit machine-readable JSON
 
 docs: https://agenticstiger.github.io/flux/engine/reference/cli/models.html
