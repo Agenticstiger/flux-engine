@@ -1557,6 +1557,7 @@ def _privacy_grade(
         simulation,
         paired.document if paired is not None else None,
         pinned=paired is not None,
+        release=paired.digest.value if paired is not None else None,
         recorded=recorded_grade(
             plan_document,
             pinned=profile_reference(simulation, where=simulation_id) is not None,
@@ -1583,8 +1584,12 @@ def _hold_to_minimum(
     privacy: RunGrade,
     accuracy: Optional[ForecastAccuracy],
     held_out_grade: Optional[Pattern],
+    paired: Optional[Any] = None,
 ) -> None:
     """Refuse (``FLX-4005``) a ship whose weakest profile grade is below a labelled column's minimum.
+
+    Then, as ``plan`` does, a run that meets a floor of ``P3`` or ``P4`` is held to its privacy
+    ledger's ceiling (ADR 0041 section 7), from the pinned profile handed over as *paired*.
 
     The weakest is taken over the run's grade, the held-out profile's grade when ``--held-out`` was
     read and every grade the forecasts hold, since the pack carries what each of them states. When
@@ -1593,7 +1598,7 @@ def _hold_to_minimum(
     from flux_engine.core.grades import weakest
     from flux_engine.runtime import resolve_cast
     from flux_engine.seam.resolve import load_bundle, resolve_all_emits
-    from flux_engine.stages._grades import require_minimum_grade
+    from flux_engine.stages._grades import require_minimum_grade, require_within_ceiling
 
     others = list(accuracy.all_grades) if accuracy is not None else []
     if held_out_grade is not None:
@@ -1615,6 +1620,14 @@ def _hold_to_minimum(
         simulation,
         where=simulation_id,
         grade_of=grade_of,
+        accounting=privacy.profile.accounting,
+    )
+    require_within_ceiling(
+        emits,
+        simulation,
+        paired.document if paired is not None else None,
+        paired.digest.value if paired is not None else None,
+        where=simulation_id,
         accounting=privacy.profile.accounting,
     )
 
@@ -2223,7 +2236,7 @@ def ship(
             directory, simulation_id, state, plan_document, paired, privacy
         )
         held_out_grade = _held_out_grade(queries_plan)
-        _hold_to_minimum(directory, simulation_id, privacy, accuracy, held_out_grade)
+        _hold_to_minimum(directory, simulation_id, privacy, accuracy, held_out_grade, paired)
     except FluxError as error:
         return StageResult(
             stage="ship",

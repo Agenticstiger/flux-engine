@@ -144,7 +144,7 @@ def test_a_floor_equal_to_the_built_in_one_is_accepted() -> None:
     ("block", "message"),
     [
         ("P3", "is a mapping"),
-        ({"floors": {}}, "carries only minimumGrade"),
+        ({"floors": {}}, "carries only minimumGrade and maximumLoss"),
         ({"minimumGrade": ["pii"]}, "maps a sensitivity to a pattern"),
         ({"minimumGrade": {"secret": "P3"}}, "not one of"),
         ({"minimumGrade": {"pii": "P2"}}, "P2 is not assigned"),

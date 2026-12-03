@@ -71,7 +71,19 @@ FLX_4005 = register(
     "holds only noisy statistics, and P1 otherwise. A generator plugin the bundle declares "
     "(extensions['com.agentics.flux/1'].generators, ADR 0032) states P4 or P5, and the run's grade is "
     "the weakest of the profile's and every plugin's: P5, a learned model with no privacy account, is "
-    "below every floor. The message names the labelled columns below "
+    "below every floor. `plan` and `ship` also hold a run that meets a floor of P3 or P4 to a "
+    "ceiling on its privacy ledger (ADR 0041): epsilon 10 at delta min(1/N^2, 1e-6), where N is "
+    "the row count the profile states for the unit's table, and delta 1e-9 when it states none, "
+    "as no profile graded P3 does (`apply --run-id` reads the grade its run recorded). A "
+    "Simulation may tighten the ceiling under "
+    "extensions['com.agentics.flux/1'].privacy.maximumLoss ({epsilon, delta}, decimal strings) and "
+    "never loosen it (FLX-3105). The ledger recomputes the pinned profile's loss from the "
+    "mechanism, scale and sensitivity of each noisy part, and a P4 plugin's from the event its "
+    "account states; a ledger that holds a partial account (a release whose noise does not bound "
+    "all it published, or a P4 plugin that states no event) meets no P3 or P4 floor. Those "
+    "messages name the column and the floor, and a total outside the ceiling is named with the "
+    "ceiling. "
+    "For a grade below a floor, the message names the labelled columns below "
     'their minimum, up to ten and then "and N more", each with the run\'s grade and the minimum. '
     "Nothing was written. A labelled column of a reference expose is refused at any grade: "
     "a reference expose is released whole, with the rows its profile publishes and no noise, so "
@@ -115,6 +127,9 @@ BUILT_IN_FLOORS: Mapping[str, Pattern] = {
 }
 
 _KEY = "minimumGrade"
+#: The ceiling a bundle may set on its run's privacy ledger (ADR 0041 section 7), read by
+#: :func:`flux_engine.governance.ledger_wiring.read_maximum_loss`.
+MAXIMUM_LOSS_KEY = "maximumLoss"
 
 
 def read_floors(block: Any, *, where: str, code: ErrorCode) -> Mapping[str, Pattern]:
@@ -129,9 +144,11 @@ def read_floors(block: Any, *, where: str, code: ErrorCode) -> Mapping[str, Patt
         return {}
     if not isinstance(block, Mapping):
         raise FluxError(code, f"{where} is a mapping holding {_KEY}")
-    unknown = sorted(str(key) for key in block if key != _KEY)
+    unknown = sorted(str(key) for key in block if key not in (_KEY, MAXIMUM_LOSS_KEY))
     if unknown:
-        raise FluxError(code, f"{where} declares {unknown}; it carries only {_KEY}")
+        raise FluxError(
+            code, f"{where} declares {unknown}; it carries only {_KEY} and {MAXIMUM_LOSS_KEY}"
+        )
     floors = block.get(_KEY)
     if floors is None:
         return {}
