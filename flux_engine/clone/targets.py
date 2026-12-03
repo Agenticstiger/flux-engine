@@ -6,7 +6,10 @@
 
 The clone directory stays the record of reference. A target receives a tick only after the tick's
 manifest is committed (the driver calls :meth:`RowTarget.tick` after the commit), one NDJSON line
-per row, as the directory stores them, streams in the clone's stream order.
+per row, streams in the clone's stream order. A line names its stream, its tick and its columns, in
+the stream's column order, written as ``clone try`` writes a row (ASCII-escaped, keys not sorted)::
+
+    {"stream": "membership_change", "tick": 7, "row": {"event_id": 7001, "member_id": 140}}
 
 ``-`` is standard output. A file is opened owner-only and appended to, and after each tick it ends
 with a progress line naming the tick and the head through it::
@@ -27,13 +30,14 @@ import os
 import stat
 import sys
 from pathlib import Path
-from typing import IO, Any, Callable, Mapping, Optional, Sequence, Tuple, Union
+from typing import IO, Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
+from flux_engine import safeio
 from flux_engine.clone import leaf as leaf_mod
 from flux_engine.clone import tree
 from flux_engine.clone.run import CloneUsageError
 
-__all__ = ["STDOUT", "RowTarget", "TargetRefused", "open_target"]
+__all__ = ["STDOUT", "RowTarget", "TargetRefused", "open_target", "row_text", "stream_columns"]
 
 #: The target that is standard output.
 STDOUT = "-"
@@ -48,12 +52,34 @@ class TargetRefused(CloneUsageError):
     """A target that cannot be used, or a file that does not match the clone it is given."""
 
 
+def row_text(row: Any) -> str:
+    """One row as JSON with every character past ASCII escaped, so no cell reaches a terminal
+    as a control, bidi or other invisible character. ``clone try`` prints its rows the same way."""
+    return json.dumps(row, ensure_ascii=True, separators=(", ", ": "), default=str)
+
+
+def stream_columns(state_dir: Union[str, Path], run_id: str, stream: str) -> List[str]:
+    """The columns of *stream* in the recorded run *run_id*, in order (its seam attestation)."""
+    from flux_engine.stages.layout import RunLayout
+
+    path = RunLayout.for_state_dir(Path(state_dir), run_id).seam_attestation_path(stream)
+    return list(json.loads(safeio.read_text_nofollow(path))["columns"])
+
+
 class RowTarget:
     """One place rows are relayed to: write each committed tick, then say so at the end."""
 
-    def __init__(self, write: Callable[[bytes], None], close: Callable[[], None]) -> None:
+    def __init__(
+        self,
+        write: Callable[[bytes], None],
+        close: Callable[[], None],
+        columns_of: Optional[Callable[[str], Sequence[str]]] = None,
+    ) -> None:
         self._write = write
         self._close = close
+        #: The columns of a stream, in order; set before the first tick is relayed.
+        self.columns_of = columns_of
+        self._columns: Dict[str, Sequence[str]] = {}
         #: Whether the target ends each tick with a progress line (a file does).
         self.progress = False
         self._edge: Tuple[bytes, ...] = ()
@@ -66,13 +92,24 @@ class RowTarget:
 
     def tick(self, tick: int, streams: Mapping[str, bytes], leaf: bytes) -> None:
         """Write tick *tick*'s rows (every stream, in order) and, for a file, its progress line."""
-        for content in streams.values():
+        for name, content in streams.items():
             if content:
-                self._write(content if content.endswith(b"\n") else content + b"\n")
+                self._write_rows(name, tick, content)
         if self.progress:
             self._edge, self._size = tree.edge_append(self._edge, self._size, leaf)
             head = "sha256:" + tree.edge_root(self._edge, self._size).hex()
             self._write(_progress_line(tick, head))
+
+    def _write_rows(self, stream: str, tick: int, content: bytes) -> None:
+        if self.columns_of is None:
+            raise TargetRefused("the target was given no columns to name a row's values with")
+        if stream not in self._columns:
+            self._columns[stream] = self.columns_of(stream)
+        names = self._columns[stream]
+        for line in safeio.json_lines(content.decode("utf-8")):
+            row = dict(zip(names, json.loads(line), strict=True))
+            held = {"stream": stream, "tick": tick, "row": row}
+            self._write(row_text(held).encode("ascii") + b"\n")
 
     def close(self) -> None:
         self._close()
@@ -89,14 +126,14 @@ def _progress_line(tick: int, head: str) -> bytes:
     return json.dumps(document, sort_keys=True, separators=(",", ":")).encode("ascii") + b"\n"
 
 
-def _stdout_target() -> RowTarget:
+def _stdout_target(columns_of: Optional[Callable[[str], Sequence[str]]]) -> RowTarget:
     stream: IO[bytes] = sys.stdout.buffer
 
     def write(data: bytes) -> None:
         stream.write(data)
         stream.flush()
 
-    return RowTarget(write, lambda: None)
+    return RowTarget(write, lambda: None, columns_of)
 
 
 def _last_line(descriptor: int, size: int) -> bytes:
@@ -146,8 +183,16 @@ def _open_file(path: Path) -> Tuple[int, int]:
     return descriptor, info.st_size
 
 
-def open_target(spec: str, *, clone_dir: Union[str, Path, None] = None) -> RowTarget:
+def open_target(
+    spec: str,
+    *,
+    clone_dir: Union[str, Path, None] = None,
+    columns_of: Optional[Callable[[str], Sequence[str]]] = None,
+) -> RowTarget:
     """The target named by *spec*, ready to relay.
+
+    *columns_of* gives a stream's columns in order; a caller whose run is not recorded yet (``up``)
+    sets :attr:`RowTarget.columns_of` once it is, before the first tick.
 
     *clone_dir* is given for a clone that already has ticks (a resume): a file that holds rows is
     then checked against the clone's leaves, and caught up to the clone's committed tick. Without
@@ -156,7 +201,7 @@ def open_target(spec: str, *, clone_dir: Union[str, Path, None] = None) -> RowTa
     if spec == "":
         raise TargetRefused("--to is empty: give - for standard output or a file path")
     if spec == STDOUT:
-        return _stdout_target()
+        return _stdout_target(columns_of)
     if ":" in spec and not spec.startswith((".", "/", "~")) and not Path(spec).exists():
         scheme = spec.split(":", 1)[0]
         if scheme.isidentifier() and len(scheme) > 1:
@@ -184,7 +229,7 @@ def open_target(spec: str, *, clone_dir: Union[str, Path, None] = None) -> RowTa
         stream.write(data)
         stream.flush()
 
-    target = RowTarget(write, stream.close)
+    target = RowTarget(write, stream.close, columns_of)
     target.progress = True
     if clone_dir is not None:
         try:

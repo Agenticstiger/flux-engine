@@ -44,8 +44,9 @@ options:
                         or UTC instant
   --to TARGET           where rows go besides the clone directory: - for
                         standard output or a file path; each tick is relayed
-                        once it is committed, one JSON line per row (a Kafka
-                        target is not built yet)
+                        once it is committed, one JSON line per row naming its
+                        stream, tick and columns (a Kafka target is not built
+                        yet)
   --wait SECONDS        how long to wait for the running clone to acknowledge
                         the request (default 5)
   --state-dir STATE_DIR

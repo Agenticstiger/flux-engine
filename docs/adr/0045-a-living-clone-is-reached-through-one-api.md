@@ -6,11 +6,19 @@ title: "ADR 0045: a living clone is reached through one API"
 
 ## Status
 
-Accepted 2026-12-02; not built yet. It builds on [ADR 0043](./0043-a-living-clone-runs-a-world-forward-on-a-clock.md),
+Accepted 2026-12-02; partly built. It builds on [ADR 0043](./0043-a-living-clone-runs-a-world-forward-on-a-clock.md),
 whose clock, leaves, checkpoints, sinks and threat model it leaves as they are, and on the engine facade of
 [the Python API page](../reference/python-api.md). It changes the stop flag of ADR 0043 section 9's commands (an
 amendment there records it). [ADR 0044](./0044-a-model-proposes-to-a-clone-the-engine-decides.md)'s model-assisted mode
 would reach a clone through the same surfaces and add none of its own.
+
+**Built:** the verbs `clone try`, `clone up` (targets `-` and a file, with `--ticks` or `--until`), `clone status`
+(with `--watch`), `clone pause`, `clone resume`, `clone speed` and `clone stop`; the control file with its
+liveness probe; the clone records of `flux_engine.api` and the facade callables `clone_try`, `clone_up` (with
+`detach`), `clone_status`, `clone_pause`, `clone_resume`, `clone_speed` and `clone_stop`; the built-in demo world; and
+the badge's "declared numbers only" and "unverified" readings.
+**Not built:** `clone fork`, `clone export` and `clone gc`; the Kafka target and `--local`; the terminal view; the
+MCP tools; and the badge's "verified", which waits for a run that records a privacy receipt.
 
 ## Context
 

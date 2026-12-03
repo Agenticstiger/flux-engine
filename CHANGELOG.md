@@ -428,8 +428,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - `fluxsim clone up BUNDLE` runs the bundle's genesis itself, records the run in the clone, starts the clone and
   keeps it running until `clone stop`, a signal, `--ticks N` or `--until T`. `--to` names where rows go besides the
   clone directory: `-` for standard output or a file path (a `kafka:` target is refused with a usage error until it
-  is built). A target receives a tick only after the tick's manifest is committed, one JSON line per row as the
-  directory stores it; a file is owner-only and ends with a progress line naming its last tick and the head
+  is built). A target receives a tick only after the tick's manifest is committed, one JSON line per row,
+  `{"stream": NAME, "tick": K, "row": {COLUMN: VALUE, ...}}`, with the columns in the stream's order and the line
+  written as `clone try` writes a row; a file is owner-only and ends with a progress line naming its last tick and the head
   through it, and `clone resume --to FILE` refuses a file whose progress line the clone's leaves do not match, and
   catches a file up that is behind its clone. `--to -` with `--json` is a usage error. `clone_up(detach=True)` now
   starts a real `fluxsim clone up` as a child process and returns once it has written its first acknowledgement.

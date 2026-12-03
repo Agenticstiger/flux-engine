@@ -138,7 +138,7 @@ fluxsim clone resume ./clone --from genesis --ticks 0
 | `--behind` | `BEHIND` | when a paced run falls a whole tick behind: wait (catch up, the default) or fail (stop with a refusal); a tick is never skipped or reordered |
 | `--ticks` | `N` | stop after N more ticks |
 | `--until` | `T` | stop at the last tick that ends by T, an ISO 8601 date or UTC instant |
-| `--to` | `TARGET` | where rows go besides the clone directory: - for standard output or a file path; each tick is relayed once it is committed, one JSON line per row (a Kafka target is not built yet) |
+| `--to` | `TARGET` | where rows go besides the clone directory: - for standard output or a file path; each tick is relayed once it is committed, one JSON line per row naming its stream, tick and columns (a Kafka target is not built yet) |
 | `--wait` | `SECONDS` | how long to wait for the running clone to acknowledge the request (default 5) |
 | `--state-dir` | `STATE_DIR` | run-state directory (default: ./.flux) |
 | `-j, --json` |  | emit machine-readable JSON |
@@ -218,7 +218,7 @@ fluxsim clone status ./clone --watch
 
 ## `fluxsim clone up`
 
-Run the bundle's genesis itself, record its run in the clone, start the clone and keep it running until `fluxsim clone stop`, a signal, --ticks or --until. A target (--to) receives each tick only after the tick is committed in the clone directory, one JSON line per row; a file ends with a progress line naming its last tick and the head through it, and `clone resume --to FILE` refuses a file the clone's leaves do not match.
+Run the bundle's genesis itself, record its run in the clone, start the clone and keep it running until `fluxsim clone stop`, a signal, --ticks or --until. A target (--to) receives each tick only after the tick is committed in the clone directory, one JSON line per row, naming its stream, tick and columns; a file ends with a progress line naming its last tick and the head through it, and `clone resume --to FILE` refuses a file the clone's leaves do not match.
 
 ### Synopsis
 
@@ -249,7 +249,7 @@ fluxsim clone up ./library --clone-dir ./clone --ticks 30 --to ./rows.ndjson
 
 | Option | Value | Description |
 |---|---|---|
-| `--to` | `TARGET` | where rows go besides the clone directory: - for standard output or a file path; each tick is relayed once it is committed, one JSON line per row (a Kafka target is not built yet) |
+| `--to` | `TARGET` | where rows go besides the clone directory: - for standard output or a file path; each tick is relayed once it is committed, one JSON line per row naming its stream, tick and columns (a Kafka target is not built yet) |
 | `--clone-dir` | `CLONE_DIR` | the new directory the clone lives in (default: clones/&lt;bundle name&gt; in the state directory) |
 | `--tick` | `DURATION` | the length of a tick: whole days, hours, minutes or seconds (default P1D) |
 | `--pace` | `PACE` | how world time maps to wall time, outside every digest: max (no wait), realtime, xN (N world seconds per wall second) or live (catch up, then follow the wall clock) |

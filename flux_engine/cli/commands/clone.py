@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
-import json
 import os
 import shlex
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -120,7 +119,8 @@ _PACE_HELP = (
 )
 _TO_HELP = (
     "where rows go besides the clone directory: - for standard output or a file path; each "
-    "tick is relayed once it is committed, one JSON line per row (a Kafka target is not built yet)"
+    "tick is relayed once it is committed, one JSON line per row naming its stream, tick and "
+    "columns (a Kafka target is not built yet)"
 )
 _BEHIND_HELP = (
     "when a paced run falls a whole tick behind: wait (catch up, the default) or fail "
@@ -324,7 +324,8 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
             "Run the bundle's genesis itself, record its run in the clone, start the clone and "
             "keep it running until `fluxsim clone stop`, a signal, --ticks or --until. A target "
             "(--to) receives each tick only after the tick is committed in the clone directory, "
-            "one JSON line per row; a file ends with a progress line naming its last tick and the "
+            "one JSON line per row, naming its stream, tick and columns; a file ends with a progress "
+            "line naming its last tick and the "
             "head through it, and `clone resume --to FILE` refuses a file the clone's leaves do "
             "not match."
         ),
@@ -621,32 +622,68 @@ def _checkpoints_text(held: Any) -> str:
 def _cmd_clone_resume(args: argparse.Namespace) -> int:
     if args.to == "-" and args.json:
         return _usage("clone-resume", _TO_JSON_REFUSAL)
+    from flux_engine.clone.control import liveness
+    from flux_engine.clone.stages import resume_stage
+
+    before = "stopped"
     if _alive(args.clone):
-        return _resume_running(args)
+        before = liveness(args.clone)
+    result = _stage_call(
+        "clone-resume",
+        args.clone,
+        lambda: resume_stage(
+            args.clone,
+            from_genesis=args.from_ == "genesis",
+            ticks=args.ticks,
+            until=args.until,
+            pace=args.pace,
+            behind=args.behind,
+            surface="cli",
+            wait=args.wait,
+            bundle=args.bundle,
+            state_dir=args.state_dir,
+            to=args.to,
+            foreground=True,
+        ),
+    )
+    hints: List[str] = []
+    if result.success and "control" in result.artifacts:
+        control = result.artifacts["control"]
+        said = (
+            "the clone is running"
+            if before == "running"
+            else f"the clone runs on: {_acknowledged(control)}"
+        )
+        result = dataclasses.replace(result, stdout=said)
+        hints = [f"fluxsim clone status {_arg(args.clone)}   where it stands"]
+    elif result.success:
+        result = dataclasses.replace(result, stdout=_document_text(dict(result.artifacts)))
+    return _print_result(result, as_json=args.json, next_steps=hints)
 
-    def work() -> Tuple[Dict[str, Any], str]:
-        from flux_engine.clone.run import parse_instant, resume_clone
-        from flux_engine.clone.targets import open_target
 
-        sink = None if args.to is None else open_target(args.to, clone_dir=args.clone)
+def _stage_call(stage: str, where: Any, call: Callable[[], Any]) -> Any:
+    """The result of *call*, a stage; an ``OSError`` inside the clone directory is ``FLX-3408``."""
+    from flux_engine.api.stages import StageResult
+    from flux_engine.clone.directory import CloneDirectoryError
+    from flux_engine.core.errors import FluxError
+
+    try:
         try:
-            report = resume_clone(
-                args.clone,
-                from_genesis=args.from_ == "genesis",
-                ticks=args.ticks,
-                to=None if args.until is None else parse_instant(args.until),
-                pace=args.pace or "max",
-                behind=args.behind or "wait",
-                bundle_dir=args.bundle,
-                state_dir=args.state_dir,
-                relay=sink,
-            )
-        finally:
-            if sink is not None:
-                sink.close()
-        return report.as_document(), _report_text(report)
-
-    return _guarded(args, "clone-resume", work, args.clone)
+            return call()
+        except OSError as error:
+            if isinstance(error, FluxError) or not _in_clone_dir(error, where):
+                raise
+            raise CloneDirectoryError(
+                f"the clone directory cannot be used: {error.strerror or error}: {error.filename}"
+            ) from error
+    except FluxError as error:
+        return StageResult(
+            stage=stage,
+            exit_code=1,
+            _artifacts={"code": error.code.code},
+            stderr=str(error),
+            error_code=error.code.code,
+        )
 
 
 def _alive(clone: str) -> bool:
@@ -658,50 +695,6 @@ def _alive(clone: str) -> bool:
         return liveness(clone) != "stopped"
     except (FluxError, OSError):
         return False
-
-
-def _resume_running(args: argparse.Namespace) -> int:
-    """A clone a process runs is asked to run on; the flags that step a clone are refused."""
-    from flux_engine.clone.control import liveness
-    from flux_engine.clone.stages import resume_stage
-
-    stepping = [
-        flag
-        for flag, given in (
-            ("--to", args.to is not None),
-            ("--bundle", args.bundle is not None),
-            ("--behind", args.behind is not None),
-            ("--state-dir", args.state_dir is not None),
-        )
-        if given
-    ]
-    if stepping:
-        return _usage(
-            "clone-resume",
-            f"the clone is running, so resume only asks it to run on; {', '.join(stepping)} "
-            "is for a clone no process runs",
-            as_json=args.json,
-        )
-    before = liveness(args.clone)
-    result = resume_stage(
-        args.clone,
-        from_genesis=args.from_ == "genesis",
-        ticks=args.ticks,
-        until=args.until,
-        pace=args.pace,
-        surface="cli",
-        wait=args.wait,
-    )
-    if result.success:
-        control = result.artifacts["control"]
-        said = (
-            "the clone is running"
-            if before == "running"
-            else f"the clone runs on: {_acknowledged(control)}"
-        )
-        result = dataclasses.replace(result, stdout=said)
-    hints = [f"fluxsim clone status {_arg(args.clone)}   where it stands"]
-    return _print_result(result, as_json=args.json, next_steps=hints)
 
 
 def _arg(path: str) -> str:
@@ -779,29 +772,9 @@ _TO_JSON_REFUSAL = "--to - and --json cannot be used together: both write standa
 
 
 def _cmd_clone_up(args: argparse.Namespace) -> int:
-    from flux_engine.api.stages import StageResult
-    from flux_engine.clone.directory import CloneDirectoryError
-    from flux_engine.core.errors import FluxError
-
     if args.to == "-" and args.json:
         return _usage("clone-up", _TO_JSON_REFUSAL)
-    try:
-        try:
-            result = _up(args)
-        except OSError as error:
-            if isinstance(error, FluxError) or not _in_clone_dir(error, args.clone_dir):
-                raise
-            raise CloneDirectoryError(
-                f"the clone directory cannot be used: {error.strerror or error}: {error.filename}"
-            ) from error
-    except FluxError as error:
-        result = StageResult(
-            stage="clone-up",
-            exit_code=1,
-            _artifacts={"code": error.code.code},
-            stderr=str(error),
-            error_code=error.code.code,
-        )
+    result = _stage_call("clone-up", args.clone_dir, lambda: _up(args))
     return _print_result(result, as_json=args.json, next_steps=_up_hints(args, result))
 
 
@@ -1087,9 +1060,9 @@ def _cmd_clone_verify(args: argparse.Namespace) -> int:
 
 
 def _row_text(row: Any) -> str:
-    """One row as JSON with every character past ASCII escaped, so no cell reaches the terminal
-    as a control, bidi or other invisible character."""
-    return json.dumps(row, ensure_ascii=True, separators=(", ", ": "), default=str)
+    from flux_engine.clone.targets import row_text
+
+    return row_text(row)
 
 
 def _try_text(report: Any) -> str:

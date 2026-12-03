@@ -190,7 +190,8 @@ Seven more callables reach a living clone: `clone_try`, `clone_up`, `clone_statu
 `StageResult` whose `stage` is `"clone-try"`, `"clone-up"`, and so on. `clone_status` carries a
 `CloneView` as `artifacts["view"]`. A clone that runs on outlives a call, so `clone_up` runs to a
 stop condition (`ticks` or `until`) or, with `detach=True`, starts `fluxsim clone up` as a child
-process (`fluxsim clone up`, which a build without that command refuses with a usage error) and returns once that process has written its first acknowledgement. From then on the
+process (a list of arguments, never a shell) and returns once that process has written its first
+acknowledgement. From then on the
 clone is steered with `clone_pause`, `clone_resume`, `clone_speed` and `clone_stop`, which write one
 owner-only control file in the clone directory and wait a bounded time for the writer to
 acknowledge. These need a POSIX system; on Windows they are refused.

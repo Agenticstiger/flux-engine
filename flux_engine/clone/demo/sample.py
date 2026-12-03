@@ -146,10 +146,9 @@ def _genesis(bundle: Path, state: Path) -> str:
 
 
 def _columns(state: Path, run_id: str, stream: str) -> List[str]:
-    from flux_engine.stages.layout import RunLayout
+    from flux_engine.clone.targets import stream_columns
 
-    path = RunLayout.for_state_dir(state, run_id).seam_attestation_path(stream)
-    return list(json.loads(safeio.read_text_nofollow(path))["columns"])
+    return stream_columns(state, run_id, stream)
 
 
 def _read_tick(

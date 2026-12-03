@@ -144,13 +144,21 @@ def test_up_to_standard_output_prints_the_committed_rows_and_nothing_else(
 ) -> None:
     assert main(_up(library, tmp_path, "--ticks", "3", "--to", "-")) == 0
     captured = capsys.readouterr()
+    lines = [json.loads(line) for line in captured.out.splitlines()]
+    assert lines and all(list(held) == ["stream", "tick", "row"] for held in lines)
+    assert {held["stream"] for held in lines} == {"membership_change"}
+    assert [held["tick"] for held in lines] == sorted(held["tick"] for held in lines)
+    assert list(lines[0]["row"])[:2] == ["event_id", "member_id"]
     with CloneDirectory.open(tmp_path / "clone") as directory:
-        (name,) = directory.manifest["streams"]
-        stored = b"".join(
-            directory.read_stream_tick(name, tick, limit=1 << 30) or b"" for tick in (1, 2, 3)
+        stored = sum(
+            len(
+                (
+                    directory.read_stream_tick("membership_change", k, limit=1 << 30) or b""
+                ).splitlines()
+            )
+            for k in (1, 2, 3)
         )
-    assert captured.out == stored.decode("utf-8") and stored
-    assert all(json.loads(line) is not None for line in captured.out.splitlines())
+    assert len(lines) == stored
     assert "genesis run " in captured.err and "tick 3" in captured.err
 
 
@@ -372,7 +380,7 @@ def test_resume_of_a_running_clone_refuses_the_flags_that_step_a_clone(
     assert main(["clone", "resume", clone, "--ticks", "3"]) == 2
     assert "the clone is running" in capsys.readouterr().err
     assert main(["clone", "resume", clone, "--to", "-"]) == 2
-    assert "--to" in capsys.readouterr().err
+    assert "to is for a clone no process runs" in capsys.readouterr().err
     assert main(["clone", "stop", clone]) == 0
 
 

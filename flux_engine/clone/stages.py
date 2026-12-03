@@ -235,6 +235,10 @@ def resume_stage(
     behind: Optional[str] = None,
     surface: str = "api",
     wait: float = 5.0,
+    bundle: Union[str, Path, None] = None,
+    state_dir: Union[str, Path, None] = None,
+    to: Optional[str] = None,
+    foreground: bool = False,
 ) -> StageResult:
     """``clone resume``, told apart by the directory's writer lock.
 
@@ -242,6 +246,11 @@ def resume_stage(
     running one is left as it is. A clone no process runs is resumed from its latest checkpoint (or
     from genesis) and stepped to *ticks* or *until*, one of which it needs: a clone that runs on
     is started with ``up``, detached.
+
+    *bundle*, *state_dir* and *to* (where rows go besides the clone directory: ``-`` or a file) are
+    for a clone no process runs, and *foreground* lets that run go on with no stop condition. It is
+    for ``fluxsim clone resume`` itself, a process that takes the signals and the control file, and
+    is not a facade keyword.
     """
     from flux_engine.clone.control import liveness
 
@@ -249,28 +258,70 @@ def resume_stage(
         from flux_engine.clone.run import parse_instant, resume_clone
 
         if liveness(clone_dir) != "stopped":
-            if from_genesis or ticks is not None or until is not None:
+            stepping = [
+                name
+                for name, given in (
+                    ("to", to is not None),
+                    ("bundle", bundle is not None),
+                    ("behind", behind is not None),
+                    ("state_dir", state_dir is not None),
+                    ("ticks", ticks is not None),
+                    ("until", until is not None),
+                    ("from_genesis", from_genesis),
+                )
+                if given
+            ]
+            if stepping:
                 raise CloneUsageError(
-                    "the clone is running, so resume only asks it to run on; ticks, until and "
-                    "from_genesis are for a clone no process runs"
+                    "the clone is running, so resume only asks it to run on; "
+                    f"{', '.join(stepping)} is for a clone no process runs"
                 )
             return control_stage("resume", clone_dir, pace=pace, surface=surface, wait=wait)
-        if ticks is None and until is None:
+        if ticks is None and until is None and not foreground:
             raise CloneUsageError(
                 "the clone is not running: give ticks or until to step it, or start it with "
                 "clone_up(detach=True), because a clone that runs on is never run inside a call"
             )
-        report = resume_clone(
-            clone_dir,
-            from_genesis=from_genesis,
-            ticks=ticks,
-            to=None if until is None else parse_instant(until),
-            pace=pace or "max",
-            behind=behind or "wait",
-        )
+        stop_at = None if until is None else parse_instant(until)
+        sink = None if to is None else _open_resume_target(to, clone_dir, state_dir)
+        try:
+            report = resume_clone(
+                clone_dir,
+                from_genesis=from_genesis,
+                ticks=ticks,
+                to=stop_at,
+                pace=pace or "max",
+                behind=behind or "wait",
+                bundle_dir=bundle,
+                state_dir=state_dir,
+                relay=sink,
+            )
+        finally:
+            if sink is not None:
+                sink.close()
         return StageResult(stage="clone-resume", exit_code=0, _artifacts=report.as_document())
 
     return _guarded("clone-resume", work)
+
+
+def _open_resume_target(
+    to: str, clone_dir: Union[str, Path], state_dir: Union[str, Path, None]
+) -> Any:
+    """The target *to* for a resumed clone, naming columns from the clone's recorded run."""
+    from flux_engine.clone.directory import CloneDirectory
+    from flux_engine.clone.targets import open_target, stream_columns
+
+    with CloneDirectory.open(clone_dir) as directory:
+        source = directory.read_source()
+    state = state_dir if state_dir is not None else source.get("stateDir")
+    run_id = source.get("runId")
+    if state is None or run_id is None:
+        raise CloneUsageError("the clone does not say which run it is of, so rows cannot be named")
+    return open_target(
+        to,
+        clone_dir=clone_dir,
+        columns_of=lambda stream: stream_columns(state, str(run_id), stream),
+    )
 
 
 # -- up -------------------------------------------------------------------------------------------
@@ -408,6 +459,10 @@ def up_stage(
         sink = None if to is None else open_target(to)
         try:
             run_id = _genesis_run(Path(bundle), state)
+            if sink is not None:
+                from flux_engine.clone.targets import stream_columns
+
+                sink.columns_of = lambda stream: stream_columns(state, run_id, stream)
             report = start_clone(
                 bundle,
                 run_id=run_id,

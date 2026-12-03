@@ -16,7 +16,7 @@ from flux_engine.clone import resume_clone, start_clone
 from flux_engine.clone.directory import CloneDirectory
 from flux_engine.clone.leaf import head
 from flux_engine.clone.run import CloneUsageError
-from flux_engine.clone.targets import TargetRefused, open_target
+from flux_engine.clone.targets import TargetRefused, open_target, stream_columns
 from tests.clone._recorded import Recorded, build
 
 pytestmark = pytest.mark.integration
@@ -25,6 +25,15 @@ pytestmark = pytest.mark.integration
 @pytest.fixture(scope="module")
 def recorded(tmp_path_factory: pytest.TempPathFactory) -> Recorded:
     return build(tmp_path_factory.mktemp("recorded"))
+
+
+def _open(held: Recorded, where: Path, **options: Any) -> Any:
+    """A target on *where* that names columns from the recorded run's attestation."""
+    return open_target(
+        str(where),
+        columns_of=lambda stream: stream_columns(held.state, held.run_id, stream),
+        **options,
+    )
 
 
 def _start(held: Recorded, clone: Path, **options: Any) -> Any:
@@ -80,7 +89,7 @@ def test_a_file_target_ends_in_a_progress_line_that_names_the_head(
     recorded: Recorded, tmp_path: Path
 ) -> None:
     clone, out = tmp_path / "clone", tmp_path / "rows.ndjson"
-    with open_target(str(out)) as target:
+    with _open(recorded, out) as target:
         report = _start(recorded, clone, ticks=3, relay=target)
     lines = out.read_bytes().splitlines()
     last = json.loads(lines[-1])
@@ -94,26 +103,51 @@ def test_a_file_target_ends_in_a_progress_line_that_names_the_head(
     assert (out.stat().st_mode & 0o077) == 0
 
 
-def test_the_rows_of_a_file_are_the_clones_stored_rows(recorded: Recorded, tmp_path: Path) -> None:
+def test_a_relayed_row_names_its_stream_its_tick_and_its_columns_in_order(
+    recorded: Recorded, tmp_path: Path
+) -> None:
     clone, out = tmp_path / "clone", tmp_path / "rows.ndjson"
-    with open_target(str(out)) as target:
+    with _open(recorded, out) as target:
         _start(recorded, clone, ticks=3, relay=target)
-    rows = [line for line in out.read_bytes().splitlines() if not line.startswith(b'{"progress"')]
+    lines = [line for line in out.read_bytes().splitlines() if not line.startswith(b'{"progress"')]
     with CloneDirectory.open(clone) as directory:
         (name,) = directory.manifest["streams"]
-        stored = b"".join(
-            directory.read_stream_tick(name, k, limit=1 << 30) or b"" for k in (1, 2, 3)
-        )
-    assert rows == stored.splitlines()
+        columns = stream_columns(recorded.state, recorded.run_id, name)
+        stored = [
+            (k, json.loads(row))
+            for k in (1, 2, 3)
+            for row in (directory.read_stream_tick(name, k, limit=1 << 30) or b"").splitlines()
+        ]
+    assert len(lines) == len(stored) and stored
+    for line, (tick, values) in zip(lines, stored, strict=True):
+        held = json.loads(line)
+        assert list(held) == ["stream", "tick", "row"]
+        assert held["stream"] == name and held["tick"] == tick
+        assert list(held["row"]) == columns and list(held["row"].values()) == values
+
+
+def test_two_streams_of_one_tick_are_told_apart(tmp_path: Path) -> None:
+    out = tmp_path / "rows.ndjson"
+    columns = {"a": ["id", "name"], "b": ["id", "note"]}
+    with open_target(str(out), columns_of=lambda stream: columns[stream]) as target:
+        target.begin([b"genesis"])
+        target.tick(1, {"a": b'[1,"x"]\n[2,"y"]\n', "b": b'[7,"\xc3\xa9"]\n'}, b"leaf")
+    lines = [json.loads(line) for line in out.read_text("ascii").splitlines()]
+    assert lines[:3] == [
+        {"stream": "a", "tick": 1, "row": {"id": 1, "name": "x"}},
+        {"stream": "a", "tick": 1, "row": {"id": 2, "name": "y"}},
+        {"stream": "b", "tick": 1, "row": {"id": 7, "note": "\u00e9"}},
+    ]
+    assert "\\u00e9" in out.read_text("ascii") and "progress" in lines[3]
 
 
 def test_a_resume_with_the_same_file_goes_on_from_its_progress_line(
     recorded: Recorded, tmp_path: Path
 ) -> None:
     clone, out = tmp_path / "clone", tmp_path / "rows.ndjson"
-    with open_target(str(out)) as target:
+    with _open(recorded, out) as target:
         _start(recorded, clone, ticks=2, relay=target)
-    with open_target(str(out), clone_dir=clone) as target:
+    with _open(recorded, out, clone_dir=clone) as target:
         report = resume_clone(
             clone, ticks=2, bundle_dir=recorded.bundle, state_dir=recorded.state, relay=target
         )
@@ -131,10 +165,10 @@ def test_a_clone_ahead_of_its_file_is_caught_up_from_its_committed_ticks(
 ) -> None:
     clone, out = tmp_path / "clone", tmp_path / "rows.ndjson"
     full = tmp_path / "full.ndjson"
-    with open_target(str(full)) as target:
+    with _open(recorded, full) as target:
         _start(recorded, tmp_path / "other", ticks=3, relay=target)
     _start(recorded, clone, ticks=3)
-    with open_target(str(out), clone_dir=clone):
+    with _open(recorded, out, clone_dir=clone):
         pass
     assert out.read_bytes() == full.read_bytes()
 
@@ -143,7 +177,7 @@ def test_a_file_whose_progress_line_the_leaves_do_not_match_is_refused(
     recorded: Recorded, tmp_path: Path
 ) -> None:
     clone, out = tmp_path / "clone", tmp_path / "rows.ndjson"
-    with open_target(str(out)) as target:
+    with _open(recorded, out) as target:
         _start(recorded, clone, ticks=2, relay=target)
     text = out.read_text("ascii")
     wrong = (
@@ -154,17 +188,17 @@ def test_a_file_whose_progress_line_the_leaves_do_not_match_is_refused(
     out.write_text(wrong, "ascii")
     before = out.read_bytes()
     with pytest.raises(TargetRefused, match="does not match the clone's leaves"):
-        open_target(str(out), clone_dir=clone)
+        _open(recorded, out, clone_dir=clone)
     assert out.read_bytes() == before
 
 
 def test_a_file_that_is_ahead_of_the_clone_is_refused(recorded: Recorded, tmp_path: Path) -> None:
     clone, longer, out = tmp_path / "clone", tmp_path / "longer", tmp_path / "rows.ndjson"
-    with open_target(str(out)) as target:
+    with _open(recorded, out) as target:
         _start(recorded, longer, ticks=3, relay=target)
     _start(recorded, clone, ticks=1)
     with pytest.raises(TargetRefused, match="does not match"):
-        open_target(str(out), clone_dir=clone)
+        _open(recorded, out, clone_dir=clone)
 
 
 def test_a_file_of_rows_with_no_progress_line_is_refused(tmp_path: Path) -> None:
@@ -178,7 +212,7 @@ def test_a_new_run_refuses_a_file_that_already_holds_rows(
     recorded: Recorded, tmp_path: Path
 ) -> None:
     out = tmp_path / "rows.ndjson"
-    with open_target(str(out)) as target:
+    with _open(recorded, out) as target:
         _start(recorded, tmp_path / "clone", ticks=1, relay=target)
     with pytest.raises(TargetRefused, match="already holds rows"):
         open_target(str(out))
