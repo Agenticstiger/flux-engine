@@ -69,6 +69,10 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - The privacy and profiling skill shows the owner's `fluid profile` call as a private release (`--privacy-unit`,
   `--rho 0.25`, `--release-record`) and says that an output-checked profile needs `--allow-non-dp-release`, since
   forge-cli makes a profile a release under differential privacy by default and refuses a rho above 1.
+- The engine accepts flux-spec 0.6.x alongside 0.5.5 and later (`flux-spec>=0.5.5,<0.7`). The 0.6.0 specification
+  adds the clock and clone schemas and an enforcement window; the engine reads none of it yet and answers the same
+  under both. An audited decision is checked against the newest enforcement schema the installed release carries,
+  so a decision with a `windowRemaining` is accepted under 0.6.x.
 
 ### Fixed
 
@@ -103,6 +107,17 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   whose write failed part way takes no further write until the clone is opened again, which repairs it. A stream
   file of a clone that does not end in a line feed is named as such, and the step-rate refusal of a `dayBefore`
   chain names its extra day instead of saying that records are dates.
+- `init` read a noisy history member as withheld when every one of its cells stood inside the noise, and wrote no
+  history when the member was `versionLength` and the end column had no histogram to derive the lengths from. Adjacent
+  bins of a marginal histogram member that are inside the noise alone are now read together where their sum clears
+  the floor of a sum of that many cells (the union bound over every run of bins), and spread over the bins by their
+  widths. The members that count the entities (`versionsPerEntity`, `firstStart`, `lastVersion`) and those that count
+  the pairs of versions (`versionLength`, `chain`) share one total, the inverse-variance mean of what each states held to
+  what the table and its entity key can hold, and each noisy one is projected onto it. Where the lengths stay withheld
+  and nothing derives them, they are drawn evenly over the days an entity's versions share, from the mean first start
+  to the window's end, and the ledger and the notes say so. The ledger's `noise` entry of a member gains `read`,
+  which says what was merged and projected. A release whose members clear the floor and agree on their totals writes
+  the bundle it wrote before (ADR 0019, amendment of 2026-12-02 on a noisy history).
 
 ### Security
 
@@ -265,6 +280,26 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   checked against the shape of its dp-accounting class, a formal statement must state its cover, and the measure and
   the ledger fix the conversion method: pure DP is stated as approximate DP with delta 0, and a ledger's delta is at most
   0.000001. No command writes or reads one yet.
+- `docs/spec/MODEL-LOCK-SPEC.md` fixes, before any of it is built, what the model-assisted mode needs to know
+  about a local model and how a person carries one to a machine with no network: model servers on a literal
+  loopback address only, with a probe whose ports are configuration (no server's default port is fixed); a model
+  lock, format 1-0-0, that pins each model's files by their sha256 with a digest over them, its source and
+  revision, its licence (permissive terms or labelled custom terms) and its training data disclosure, and refuses
+  a model declared as trained on the records; the CycloneDX 1.7 entry a model-assisted clone records for each
+  model it may use and each server; and an offline kit, format 1-0-0, of the engine's wheels, a model server and the model files under one
+  manifest, checked with the standard library before anything is installed. No model or model server is ever
+  downloaded, the probe sends no key, and the kit builder fetches only the wheels a person lists, pinned by hashes
+  they supply. Schemas and examples of both formats are beside the page.
+- flux-stats: `noise_merging`, post-processing of a noisy histogram before its noise floor: `run_floor` and
+  `merged_runs` read adjacent cells inside the noise together where their sum clears the floor of a run,
+  `spread_runs` spreads a run's sum over its cells by width, `pooled_total` is the inverse-variance mean of totals
+  that count the same records, and `project_onto_total` moves a member's cells onto a given total (ADR 0019,
+  amendment of 2026-12-02 on a noisy history).
+- ADR 0045 records how a person or a connected program reaches a living clone: one Python API (governed clone
+  records and clone callables on `flux_engine.engine`) under every surface, the clone verbs and a built-in demo world,
+  a control file for pausing, resuming, changing the pace and stopping a running clone outside every digest, a
+  terminal view and MCP tools in extras, and one privacy badge. ADR 0043 gains an amendment: `--until` becomes the
+  stop flag of the clone commands. Nothing of it is built yet. The README's roadmap says what of the clone is built.
 - A run's privacy ledger (ADR 0041 sections 1, 6, 7, 9 and 10). The profile reader reads format 1-6-0: `records`,
   `covers` and `leavesOut` are checked and read, and a tracked column's `structural` member is refused by name
   (`FLX-5036`) until the reader holds those cells at zero. A run enters its pinned profile in the ledger from the

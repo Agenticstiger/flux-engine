@@ -2833,6 +2833,8 @@ class _Histories(NamedTuple):
     derived: Dict[str, Dict[Tuple[str, ...], str]]
     #: Each end column whose length the entry derives: (emit, end, how far the ends it gives lie from the published ones).
     fitted: List[Tuple[str, str, Fraction]]
+    #: The withheld statistics an entry draws something in place of, with what it draws.
+    in_place: List[_Note]
 
     def declare_in(self, namespace: Dict[str, Any]) -> None:
         """Declare the entries under the namespace's ``history`` key, in emit order."""
@@ -3167,7 +3169,7 @@ def _histories(
     the reason plan refuses the bundle that holds them, no entry is written and each statistic is
     unused for that reason.
     """
-    result = _Histories([], [], [], [], {}, [])
+    result = _Histories([], [], [], [], {}, [], [])
     reads = HistoryReads(exposes, published)
     for expose in exposes:
         table = tables.get(expose.expose_id)
@@ -3208,6 +3210,7 @@ def _histories(
                 result.fitted.append((expose.expose_id, *written.fitted_end))
         result.used.extend(written.used)
         result.unused.extend(written.unused)
+        result.in_place.extend(written.in_place)
         result.notes.extend(
             [(f"{expose.expose_id}: {subject}", text) for subject, text in written.notes]
         )
@@ -3604,6 +3607,7 @@ def _declared_histories(
             for entry in entries
         ],
         {},
+        [],
         [],
     )
     for expose in exposes:
@@ -4167,11 +4171,13 @@ class _Reading:
         return self.scoped.profile
 
     @classmethod
-    def of(cls, pinned: Any, scoped: _Scoped) -> "_Reading":
+    def of(
+        cls, pinned: Any, scoped: _Scoped, whole: FrozenSet[Tuple[str, str]] = frozenset()
+    ) -> "_Reading":
         # A noisy statistic is read as its point estimate, at its own place in the scored
         # document, so the rules below read it as they read an exact one
         # (docs/spec/PROFILE-SPEC.md section 3a).
-        profile, noisy = point_estimates(scoped.document)
+        profile, noisy = point_estimates(scoped.document, whole)
         found = profile.get("tables")
         published_rows = profile.get("references")
         encoding = profile.get("encoding")
@@ -5055,6 +5061,26 @@ def _laid_out(
         unwritten = unwritten | gone
 
 
+def _whole_number_columns(contract: Mapping[str, Any]) -> FrozenSet[Tuple[str, str]]:
+    """The (expose, column) pairs the contract types as integers; an expose that does not compile
+    names none, and is refused where the plan reads it."""
+    found: Set[Tuple[str, str]] = set()
+    exposes = contract.get("exposes")
+    for expose in exposes if isinstance(exposes, list) else ():
+        if not isinstance(expose, Mapping):
+            continue
+        try:
+            columns = compile_expose(expose).columns
+        except FluxError:
+            continue
+        found.update(
+            (str(expose.get("exposeId")), column.name)
+            for column in columns
+            if column.logical_type.kind is LogicalKind.INT
+        )
+    return frozenset(found)
+
+
 def _plan_bundle(inputs: AuthorInputs, unwritten: FrozenSet[str] = frozenset()) -> _Planned:
     """Read the contract and the profile of *inputs*, plan each expose and draw what links them.
 
@@ -5066,7 +5092,7 @@ def _plan_bundle(inputs: AuthorInputs, unwritten: FrozenSet[str] = frozenset()) 
     contract, contract_bytes = _read_contract(contract_path)
     pinned = load_profile(Path(inputs.profile_path))
     scoped = _scoped(pinned, inputs.overlay)
-    reading = _Reading.of(pinned, scoped)
+    reading = _Reading.of(pinned, scoped, _whole_number_columns(contract))
     try:
         keys = compile_keys(contract)
     except FluxError as error:
@@ -5670,6 +5696,8 @@ def _draft_documents(
     ledger = _ledger(
         reading.profile, planned.exposes, contract_ids, children, reading.noisy, dated.kept
     )
+    for tokens, how in histories.in_place:
+        ledger.derive(tokens, how)
     labels = _register_labels(
         f"world-{product_ref}",
         f"persona-{product_ref}",
