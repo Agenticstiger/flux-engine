@@ -58,7 +58,13 @@ from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Set,
 from flux_engine.core.grades import ORDER, Pattern, at_least, weakest
 from flux_engine.evidence.provenance import quoted_name
 from flux_stats.errors import FluxError
-from flux_stats.profile import SCHEMA_URL_1_4_0, SCHEMA_URL_1_5_0, Profile, parse_profile
+from flux_stats.profile import (
+    FROM_1_5_0,
+    SCHEMA_URL_1_4_0,
+    SCHEMA_URL_1_6_0,
+    Profile,
+    parse_profile,
+)
 
 __all__ = [
     "Accounting",
@@ -73,9 +79,6 @@ __all__ = [
     "grade_profile",
     "weakest",
 ]
-
-#: The sections of a profile whose statistics cannot carry a ``noise`` block.
-_NOT_NOISY_SECTIONS = ("invariants", "references")
 
 #: What the declaration about structure covers (``publicStructure``), for the reason a profile that
 #: does not make it is not ``P3``. A profile that names format 1-4-0 declares more.
@@ -93,6 +96,9 @@ GRADED_TOP_LEVEL_MEMBERS = frozenset(
 STRUCTURAL_TOP_LEVEL_MEMBERS = frozenset({"_producer", "_schemaURL", "encoding", "disclosureRules"})
 #: The members of the ``privacy`` block, none of which carries a statistic.
 STRUCTURAL_PRIVACY_MEMBERS = frozenset({"measure", "privacyLoss", "privacyUnit", "publicStructure"})
+#: The members format 1-6-0 adds to the ``privacy`` block: the release's cover (ADR 0041). They carry
+#: no statistic; ``covers: partial`` keeps a profile from P3 by its own rule.
+_COVER_MEMBERS = frozenset({"records", "covers", "leavesOut"})
 
 #: The calendar histograms of a table's ``calendar`` entry (format 1-3-0).
 _CALENDAR_KEYS = ("month", "dayOfWeek", "hourOfWeek")
@@ -160,6 +166,9 @@ class Accounting:
     reached: Tuple[Tuple[str, int], ...] = ()
     #: The profile's tables the unit does not reach, whose rows the guarantee treats as fixed.
     fixed: Tuple[str, ...] = ()
+    #: The ``references`` entries of a 1-6-0 profile that the unit does not reach and that relate
+    #: into no reached table: fixed public data, which no longer keeps the profile from ``P3``.
+    fixed_references: Tuple[str, ...] = ()
 
     def unreached(self, exposes: Iterable[str]) -> FrozenSet[str]:
         """The *exposes* the unit does not reach, for a profile of format 1-4-0; none otherwise.
@@ -245,6 +254,11 @@ class RunGrade:
     profile: ProfileGrade
     columns: Tuple[ColumnFloor, ...] = ()
     generators: Tuple[GeneratorGrade, ...] = ()
+    #: The run's privacy ledgers (ADR 0041), one per set of records, when a release it rests on
+    #: states an account (:class:`flux_engine.governance.ledger_wiring.RunLedger`); empty otherwise.
+    ledgers: Tuple[Any, ...] = ()
+    #: Why the ledgers could not be composed, naming the refusal's code, or ``None``.
+    ledger_problem: Optional[str] = None
 
     @property
     def pattern(self) -> Pattern:
@@ -292,13 +306,14 @@ def _account(profile: Optional[Mapping[str, Any]]) -> Tuple[Optional[Accounting]
         parts=len(parts or ()),
         spent={key: _decimal(value) for key, value in spent.items()},
         public_structure=block.get("publicStructure") is True,
-        from_1_4=profile.get("_schemaURL") in (SCHEMA_URL_1_4_0, SCHEMA_URL_1_5_0),
-        from_1_5=profile.get("_schemaURL") == SCHEMA_URL_1_5_0,
+        from_1_4=profile.get("_schemaURL") in (SCHEMA_URL_1_4_0, *FROM_1_5_0),
+        from_1_5=profile.get("_schemaURL") in FROM_1_5_0,
         noisy_history=_holds_noisy_history(read),
         noisy_query=_holds_noisy_query(read),
         follows=follows,
         reached=reach,
         fixed=fixed,
+        fixed_references=_fixed_references(profile, reach),
     )
     return accounting, parts is not None
 
@@ -358,6 +373,55 @@ def _unit_reach(
         follows = tuple((f.parent_table, f.child_table, f.max_children) for f in stated.follows)
     fixed = tuple(sorted(name for name in read.tables if name not in dict(reach)))
     return follows, reach, fixed
+
+
+def _relationship_edges(profile: Mapping[str, Any]) -> List[Tuple[str, str]]:
+    """Each ``relationships`` entry of *profile* as ``(parent table, child table)``."""
+    edges: List[Tuple[str, str]] = []
+    relationships = profile.get("relationships")
+    for relationship in relationships if isinstance(relationships, list) else ():
+        ends = [
+            relationship.get(end) if isinstance(relationship, Mapping) else None
+            for end in ("parent", "child")
+        ]
+        tables = [end.get("table") if isinstance(end, Mapping) else None for end in ends]
+        parent_table, child_table = tables
+        if isinstance(parent_table, str) and isinstance(child_table, str):
+            edges.append((parent_table, child_table))
+    return edges
+
+
+def _relating_into(reached: Set[str], edges: List[Tuple[str, str]]) -> Set[str]:
+    """*reached* with every table that relates into it: a child of one of its tables, transitively
+    (PrivateSQL's secondary private relations, Kotsogiannis et al. 2019)."""
+    tainted = set(reached)
+    grew = True
+    while grew:
+        grew = False
+        for parent, child in edges:
+            if parent in tainted and child not in tainted:
+                tainted.add(child)
+                grew = True
+    return tainted
+
+
+def _fixed_references(
+    profile: Mapping[str, Any], reach: Tuple[Tuple[str, int], ...]
+) -> Tuple[str, ...]:
+    """The ``references`` entries a 1-6-0 profile publishes as fixed public data (PROFILE-SPEC.md 3a).
+
+    An entry is fixed when its table is not reached and does not relate into a reached table: it is
+    the child of no ``relationships`` entry whose parent is reached or relates into one. Reach and
+    relating are read only from the profile's own ``relationships`` and ``follows``. A profile the
+    reader refuses reaches nothing it can show, so none of its entries is fixed.
+    """
+    references = profile.get("references")
+    if profile.get("_schemaURL") != SCHEMA_URL_1_6_0 or not reach:
+        return ()
+    if not isinstance(references, Mapping):
+        return ()
+    tainted = _relating_into({table for table, _ in reach}, _relationship_edges(profile))
+    return tuple(sorted(name for name in references if name not in tainted))
 
 
 def accounting_of(profile: Optional[Mapping[str, Any]]) -> Optional[Accounting]:
@@ -606,6 +670,36 @@ _EXACT_OTHER_1_5 = (
 )
 
 
+def _released_whole(profile: Mapping[str, Any], accounting: Optional[Accounting]) -> bool:
+    """Whether *profile* holds ``invariants``, or a ``references`` entry the grade does not treat
+    as fixed public data (PROFILE-SPEC.md 3a): sections no format releases with noise."""
+    fixed = accounting.fixed_references if accounting is not None else ()
+    references = profile.get("references")
+    if isinstance(references, Mapping):
+        whole = any(name not in fixed for name in references)
+    else:
+        whole = bool(references)
+    return bool(profile.get("invariants")) or whole
+
+
+def _cover_reasons(privacy: Any, reasons: List[str], *, exact: bool) -> None:
+    """Add to *reasons* what a 1-6-0 ``privacy`` block's ``covers`` says (ADR 0041 section 6).
+
+    ``partial`` comes first, in the words the evidence states beside the grade; ``full`` beside
+    anything the grade counts as released without noise (*exact*) states the contradiction. A
+    missing declaration or a profile the reader refuses is no such contradiction.
+    """
+    if not isinstance(privacy, Mapping):
+        return
+    if privacy.get("covers") == "partial":
+        reasons.insert(0, "the account covers the noisy parts only")
+    elif privacy.get("covers") == "full" and exact:
+        reasons.append(
+            "the profile states that its account covers everything it published, and it "
+            "holds what the grade counts as released without noise: the two contradict"
+        )
+
+
 def grade_profile(profile: Optional[Mapping[str, Any]], *, pinned: bool) -> ProfileGrade:
     """Grade a run from the document of the profile it pins (``None`` when it pins none).
 
@@ -645,16 +739,17 @@ def grade_profile(profile: Optional[Mapping[str, Any]], *, pinned: bool) -> Prof
         if key not in GRADED_TOP_LEVEL_MEMBERS | STRUCTURAL_TOP_LEVEL_MEMBERS
     ]
     privacy = profile.get("privacy")
+    from_1_6 = profile.get("_schemaURL") == SCHEMA_URL_1_6_0
     unknown += [
         f"privacy.{_named(key)}"
         for key in (privacy if isinstance(privacy, Mapping) else ())
-        if key not in STRUCTURAL_PRIVACY_MEMBERS
+        if key not in STRUCTURAL_PRIVACY_MEMBERS and not (from_1_6 and key in _COVER_MEMBERS)
     ]
     data_stated: Set[str] = set()
     tables = profile.get("tables")
     # Format 1-5-0 may release a history and a query's rate with noise, so their statistics are
     # checked for what they state as the columns' are; an earlier document keeps its reasons.
-    noisy_parts = profile.get("_schemaURL") == SCHEMA_URL_1_5_0
+    noisy_parts = profile.get("_schemaURL") in FROM_1_5_0
     for table_id, table in tables.items() if isinstance(tables, Mapping) else ():
         if not isinstance(table, Mapping):
             continue
@@ -708,7 +803,7 @@ def grade_profile(profile: Optional[Mapping[str, Any]], *, pinned: bool) -> Prof
             exact["statistic"] |= any(
                 isinstance(s, Mapping) and "noise" not in s for s in column.get("statistics") or ()
             )
-    exact["other"] |= any(profile.get(section) for section in _NOT_NOISY_SECTIONS)
+    exact["other"] |= _released_whole(profile, accounting)
     exact["other"] |= _queries_released_exact(profile.get("queries"))
     _query_structure_reasons(
         profile.get("queries"),
@@ -749,6 +844,7 @@ def grade_profile(profile: Optional[Mapping[str, Any]], *, pinned: bool) -> Prof
             for key in relationship
             if key not in GRADED_RELATIONSHIP_MEMBERS | _structural_relationship_members(accounting)
         ]
+    held = len(reasons)
     if exact["row count"]:
         reasons.append("the profile holds a row count released without noise")
     if exact["metric"]:
@@ -771,10 +867,13 @@ def grade_profile(profile: Optional[Mapping[str, Any]], *, pinned: bool) -> Prof
             f"the profile holds {path}, which the grade does not know, so it counts as released "
             "without noise"
         )
+    published_exact = len(reasons) > held
     if accounting is not None and not readable:
         reasons.append(
             "the profile reader refuses the profile, so the parts of its account cannot be counted"
         )
     elif accounting is not None and accounting.parts == 0:
         reasons.append("the profile's account is spent by no noisy statistic or clique")
+    if from_1_6:
+        _cover_reasons(privacy, reasons, exact=published_exact)
     return ProfileGrade(Pattern.P3 if not reasons else Pattern.P1, tuple(reasons), accounting, True)

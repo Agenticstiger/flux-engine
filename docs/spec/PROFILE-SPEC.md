@@ -52,7 +52,7 @@ A profile is one JSON object (RFC 8259) in UTF-8.
 | Key | Required | Holds |
 |---|---|---|
 | `_producer` | yes | A URI naming the tool that wrote the profile. |
-| `_schemaURL` | yes | The `$id` of the format the document is written in. This engine reads formats `1-0-0` to `1-5-0` (§8) and refuses any other URL. |
+| `_schemaURL` | yes | The `$id` of the format the document is written in. This engine reads formats `1-0-0` to `1-6-0` (§8) and refuses any other URL. It refuses a tracked column's `structural` pairs (§5) by name, `FLX-5036`, until it holds them at zero. |
 | `encoding` | yes | The grid that encoded quantities were formed on (§2). |
 | `disclosureRules` | yes | The disclosure rules, by name (§2). |
 | `tables` | yes | One entry per table, keyed by the FLUID `exposeId` it conforms to (§5). |

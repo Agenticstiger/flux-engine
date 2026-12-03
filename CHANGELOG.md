@@ -306,6 +306,22 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   its `optIn` stays required. The schema ties the subjects to `formalDp`, and
   `privacy-statement-1-0-output-checked-example.json` shows the shape. Format 1-0-0 has not been released, so it keeps
   its version.
+- A run's privacy ledger (ADR 0041 sections 1, 6, 7, 9 and 10). The profile reader reads format 1-6-0: `records`,
+  `covers` and `leavesOut` are checked and read, and a tracked column's `structural` member is refused by name
+  (`FLX-5036`) until the reader holds those cells at zero. A run enters its pinned profile in the ledger from the
+  mechanism, scale and sensitivity of each noisy part, never from the loss the profile states, and each generator
+  plugin whose `P4` account states an `event` from that event (ADR 0032, amendment of 2026-12-02); the entries of one
+  set of records compose into one total. `plan` and `ship` hold a run that meets a floor of P3 or P4 to a ceiling:
+  epsilon 10 at delta `min(1/N^2, 1e-6)`, or `1e-9` when the profile states no row count for the unit's table (no
+  profile graded P3 states one), which a Simulation may tighten under `privacy.maximumLoss` and never loosen
+  (`FLX-3105`); `apply --run-id` reads the grade its run recorded. A total above the ceiling, a ledger that holds a
+  partial account, or a `P4` account with no event is refused there (`FLX-4005`), and so is a profile under
+  approximate DP whose `cliqueSelection` share names no mechanism (`FLX-4006`). A 1-6-0
+  profile that states `covers: partial` is graded P1 and says first that its account covers the noisy parts only; a
+  stated full cover the grade contradicts says so and is entered as partial; a 1-6-0 reference table the unit does
+  not reach, and that relates into no reached table, is graded as fixed public data and named in `EVIDENCE.md`.
+  `EVIDENCE.md` states the ledger beside the grade, in the order of ADR 0041 section 10. A run with no such floor is
+  not held to the ceiling, and no recorded plan or golden moves.
 
 ## 0.14.0 - 2026-11-29
 

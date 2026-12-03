@@ -844,7 +844,11 @@ def _profile_grade(result: "_pipeline.PipelineResult", pinned: Optional[Any]) ->
     minimum.
     """
     from flux_engine.evidence.grades import grade_profile
-    from flux_engine.stages._grades import generator_grades, require_minimum_grade
+    from flux_engine.stages._grades import (
+        generator_grades,
+        require_minimum_grade,
+        require_within_ceiling,
+    )
 
     graded = grade_profile(
         pinned.document if pinned is not None else None, pinned=pinned is not None
@@ -855,10 +859,19 @@ def _profile_grade(result: "_pipeline.PipelineResult", pinned: Optional[Any]) ->
             *generator_grades(result.cast.simulation, where=result.cast.simulation_id),
         ]
     )
+    emits = [outcome.resolved for outcome in result.emits]
     require_minimum_grade(
         grade,
-        [outcome.resolved for outcome in result.emits],
+        emits,
         result.cast.simulation,
+        where=result.cast.simulation_id,
+        accounting=graded.accounting,
+    )
+    require_within_ceiling(
+        emits,
+        result.cast.simulation,
+        pinned.document if pinned is not None else None,
+        pinned.digest.value if pinned is not None else None,
         where=result.cast.simulation_id,
         accounting=graded.accounting,
     )

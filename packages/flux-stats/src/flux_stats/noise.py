@@ -25,6 +25,7 @@ released, and everything computed from it is post-processing of that release.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from decimal import (
     ROUND_CEILING,
@@ -136,6 +137,12 @@ class Accounting:
     #: the ``sampleSize`` bands, every ``rowFloor`` and every ``maxChildren``. The engine cannot
     #: check it.
     public_structure: bool = False
+    #: Format 1-6-0 (PROFILE-SPEC.md section 3a, ADR 0041): the owner's identifier of the set of
+    #: records the release was made from, whether the release's noise bounds all it published
+    #: (``full``) or not (``partial``), and what it leaves out, sorted. ``None`` before 1-6-0.
+    records: Optional[str] = None
+    covers: Optional[str] = None
+    leaves_out: Tuple[str, ...] = ()
 
     def reach(self, table: str) -> int:
         """``m_T``: how many rows of *table* one unit contributes. 1 for the expose, 0 for a table the
@@ -152,6 +159,12 @@ class Noise:
     mechanism: str
     scale: Fraction
     loss: PrivacyLoss
+    #: The L1 sensitivity and the squared L2 sensitivity the share was checked at, under adding or
+    #: removing one unit of privacy (:func:`read_noise`), so an accountant can recompute the loss
+    #: from the mechanism and the scale. ``None`` for a part built without them. Neither takes part in
+    #: equality or hashing: they follow from where the part sits, not from what it publishes.
+    l1: Optional[Fraction] = field(default=None, compare=False)
+    l2_squared: Optional[Fraction] = field(default=None, compare=False)
 
     @property
     def variance(self) -> Fraction:
@@ -349,8 +362,81 @@ def _path_into(
         current = found
 
 
-def read_accounting(value: Any, where: str) -> Accounting:
-    """Read the ``privacy`` block: ``measure``, ``privacyLoss`` and ``privacyUnit``."""
+#: The members format 1-6-0 adds to the ``privacy`` block (PROFILE-SPEC.md section 3a).
+COVER_KEYS: Tuple[str, ...] = ("records", "covers", "leavesOut")
+#: ``records``: ASCII only, so no normalisation can make two equal-looking values differ.
+_RECORDS = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}")
+_MOST_LEAVES_OUT = 64
+_LONGEST_LEAVE_OUT = 256
+
+
+def _read_cover(value: Mapping[str, Any], where: str) -> Tuple[Optional[str], str, Tuple[str, ...]]:
+    """``records``, ``covers`` and ``leavesOut`` of a 1-6-0 ``privacy`` block, or refuse them."""
+    records = value.get("records")
+    if "records" in value and (not isinstance(records, str) or not _RECORDS.fullmatch(records)):
+        raise refuse(
+            f"{where}.records",
+            "is 1 to 256 ASCII letters, digits, '.', '_', ':', '/' and '-', starting with a letter "
+            "or a digit",
+        )
+    if "covers" not in value:
+        raise refuse(
+            f"{where}.covers", "is required in a format 1-6-0 document with a privacy block"
+        )
+    covers = value["covers"]
+    if covers not in ("full", "partial"):
+        raise refuse(f"{where}.covers", "is 'full' or 'partial'")
+    if (covers == "partial") != ("leavesOut" in value):
+        raise refuse(f"{where}.leavesOut", "is present exactly when covers is 'partial'")
+    leaves: Tuple[str, ...] = ()
+    if "leavesOut" in value:
+        raw = value["leavesOut"]
+        if (
+            not isinstance(raw, list)
+            or not 1 <= len(raw) <= _MOST_LEAVES_OUT
+            or not all(
+                isinstance(item, str)
+                and 1 <= len(item) <= _LONGEST_LEAVE_OUT
+                and not any(ord(char) < 32 or 127 <= ord(char) < 160 for char in item)
+                for item in raw
+            )
+            or len(set(raw)) != len(raw)
+        ):
+            raise refuse(
+                f"{where}.leavesOut",
+                f"is 1 to {_MOST_LEAVES_OUT} distinct texts, each 1 to {_LONGEST_LEAVE_OUT} "
+                "characters with no control character",
+            )
+        leaves = tuple(sorted(raw))
+    return (records if isinstance(records, str) else None), covers, leaves
+
+
+def _split_cover(
+    value: Any, where: str, *, from_1_6: bool
+) -> Tuple[Any, Tuple[Optional[str], Optional[str], Tuple[str, ...]]]:
+    """The ``privacy`` block without its 1-6-0 cover members, and the cover read from them.
+
+    An earlier format that holds a cover member is refused by its name.
+    """
+    if not isinstance(value, Mapping):
+        return value, (None, None, ())
+    cover = {key: value[key] for key in COVER_KEYS if key in value}
+    if cover and not from_1_6:
+        raise refuse(
+            f"{where}.{sorted(cover)[0]}",
+            "is a member of format 1-6-0, and the document names an earlier format",
+        )
+    rest = {key: item for key, item in value.items() if key not in COVER_KEYS}
+    return rest, (_read_cover(cover, where) if from_1_6 else (None, None, ()))
+
+
+def read_accounting(value: Any, where: str, *, from_1_6: bool = False) -> Accounting:
+    """Read the ``privacy`` block: ``measure``, ``privacyLoss`` and ``privacyUnit``.
+
+    In a document of format 1-6-0 (*from_1_6*) also ``records``, ``covers`` and ``leavesOut``;
+    ``covers`` is then required. An earlier format that holds any of the three is refused.
+    """
+    value, (records, covers, leaves) = _split_cover(value, where, from_1_6=from_1_6)
     allowed = {"measure", "privacyLoss", "privacyUnit", "publicStructure"}
     unknown = (
         sorted(str(key) for key in value if key not in allowed)
@@ -397,6 +483,9 @@ def read_accounting(value: Any, where: str) -> Accounting:
         follows=follows,
         reached=MappingProxyType(dict(reached)),
         public_structure=declared is True,
+        records=records,
+        covers=covers,
+        leaves_out=leaves,
     )
 
 
@@ -425,7 +514,7 @@ def read_noise(
         raise refuse(f"{where}.scale", "a noise scale is above zero")
     loss = _loss(raw["privacyLoss"], f"{where}.privacyLoss", accounting.measure)
     _require_spent(mechanism, scale, loss, f"{where}.privacyLoss", l1=l1, l2_squared=l2_squared)
-    return Noise(mechanism=mechanism, scale=scale, loss=loss)
+    return Noise(mechanism=mechanism, scale=scale, loss=loss, l1=l1, l2_squared=l2_squared)
 
 
 def read_share(value: Any, where: str, accounting: Accounting) -> PrivacyShare:
