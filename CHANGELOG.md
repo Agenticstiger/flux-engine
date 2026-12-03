@@ -107,6 +107,17 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   whose write failed part way takes no further write until the clone is opened again, which repairs it. A stream
   file of a clone that does not end in a line feed is named as such, and the step-rate refusal of a `dayBefore`
   chain names its extra day instead of saying that records are dates.
+- `init` read a noisy history member as withheld when every one of its cells stood inside the noise, and wrote no
+  history when the member was `versionLength` and the end column had no histogram to derive the lengths from. Adjacent
+  bins of a marginal histogram member that are inside the noise alone are now read together where their sum clears
+  the floor of a sum of that many cells (the union bound over every run of bins), and spread over the bins by their
+  widths. The members that count the entities (`versionsPerEntity`, `firstStart`, `lastVersion`) and those that count
+  the pairs of versions (`versionLength`, `chain`) share one total, the inverse-variance mean of what each states held to
+  what the table and its entity key can hold, and each noisy one is projected onto it. Where the lengths stay withheld
+  and nothing derives them, they are drawn evenly over the days an entity's versions share, from the mean first start
+  to the window's end, and the ledger and the notes say so. The ledger's `noise` entry of a member gains `read`,
+  which says what was merged and projected. A release whose members clear the floor and agree on their totals writes
+  the bundle it wrote before (ADR 0019, amendment of 2026-12-02 on a noisy history).
 
 ### Security
 
@@ -279,6 +290,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   manifest, checked with the standard library before anything is installed. No model or model server is ever
   downloaded, the probe sends no key, and the kit builder fetches only the wheels a person lists, pinned by hashes
   they supply. Schemas and examples of both formats are beside the page.
+- flux-stats: `noise_merging`, post-processing of a noisy histogram before its noise floor: `run_floor` and
+  `merged_runs` read adjacent cells inside the noise together where their sum clears the floor of a run,
+  `spread_runs` spreads a run's sum over its cells by width, `pooled_total` is the inverse-variance mean of totals
+  that count the same records, and `project_onto_total` moves a member's cells onto a given total (ADR 0019,
+  amendment of 2026-12-02 on a noisy history).
 
 ## 0.14.0 - 2026-11-29
 
