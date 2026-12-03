@@ -81,6 +81,88 @@ more: fluxsim explain FLX-3411  https://agenticstiger.github.io/flux/engine/refe
 
 An input stream's records carry a key, the value, headers when the stream's metadata reads them, and an illustrative envelope: a partition (the CRC-32 of the key, or of the record's position when the stream has no key), an offset per partition in timestamp order, and a timestamp from the build's event-time column. The result says these are not read from a broker.
 
+## See a contract's policy at work
+
+A port's `policy` says who may read which columns and rows. `--view protected` makes the same rows and shows them the way that policy lets a reader see them, so you can check the policy against rows before anything ships. This contract masks a phone number for every reader, marks `email` as `pii`, lets only `group:finance` read `balance`, and lets that group read only the `plus` rows:
+
+```yaml
+# clients.fluid.yaml
+fluidVersion: "0.7.7"
+kind: DataProduct
+id: garden.clients
+name: Garden clients
+exposes:
+  - exposeId: clients
+    kind: table
+    contract:
+      schema:
+        - name: client_id
+          type: bigint
+          required: true
+        - name: email
+          type: string
+          required: true
+          sensitivity: pii
+        - name: phone
+          type: string
+          required: true
+        - name: plan
+          type: "enum('basic', 'plus')"
+          required: true
+        - name: balance
+          type: decimal(8,2)
+          required: true
+    policy:
+      privacy:
+        masking:
+          - column: phone
+            strategy: mask
+            params:
+              keepLast: 2
+      authz:
+        columnRestrictions:
+          - principal: "group:finance"
+            columns: [balance]
+            access: allow
+        rowFilters:
+          - principal: "group:finance"
+            where: "plan = 'plus'"
+```
+
+The text output starts with a line that names the view and says whether a principal was given, a line that says the hash, token and encrypt values are illustrative, and ends each port's header with the columns it withheld. Without a principal, the view shows the least any reader sees: `balance` is withheld because a restriction names it and no reader is given, `email` is withheld because it is `pii` and nothing treats it, the phone number is masked, and a row is kept only when every row filter selects it:
+
+```console
+$ fluxsim sample clients.fluid.yaml --rows 4 --seed demo --as-of 2026-01-31 --view protected
+# view protected, no principal
+# illustrative: hash, token and encrypt values use keys derived from the seed, not the contract's saltEnv or keyEnv
+# output "clients": 3 rows, sha256:08fe1f98a50cd16001aada31ad2851854008f3370a2a440db0bc3d2b2f32e133; withheld ["email", "balance"]
+{"client_id":476920,"phone":"**********8w","plan":"plus"}
+{"client_id":10007,"phone":"**********ey","plan":"plus"}
+{"client_id":388160,"phone":"**********hz","plan":"plus"}
+```
+
+Name a principal to see what that reader sees. `group:finance` is allowed `balance`, and its row filter is the only one applied:
+
+```console
+$ fluxsim sample clients.fluid.yaml --rows 4 --seed demo --as-of 2026-01-31 --view protected --principal group:finance
+# view protected, a principal was given
+# illustrative: hash, token and encrypt values use keys derived from the seed, not the contract's saltEnv or keyEnv
+# output "clients": 3 rows, sha256:a624de95e4f00622d58a7a73a3409de1c252d90afbeb1b9f9e9de84ac97cb28d; withheld ["email"]
+{"client_id":476920,"phone":"**********8w","plan":"plus","balance":"1367.68"}
+{"client_id":10007,"phone":"**********ey","plan":"plus","balance":"9135.18"}
+{"client_id":388160,"phone":"**********hz","plan":"plus","balance":"4928.72"}
+```
+
+The rows are the as-produced rows with the policy applied, not new ones: the same seed gives the same base rows in both views. `--json` adds what changed: each changed column has `"changed": true` and a `change` such as `{"by": "masking", "as": "mask"}` or `{"by": "sensitivity", "as": "withheld"}`, and each port says which row filters it applied. A hash, token or encrypt value is made with keys derived from the seed, never from the contract's `saltEnv` or `keyEnv`, and the result says so. A principal is accepted only with the protected view:
+
+```console
+$ fluxsim sample clients.fluid.yaml --principal group:finance  # exit 1
+FLX-3419: an option of the sample request is not usable -- principal is accepted only with the protected view
+more: fluxsim explain FLX-3419  https://agenticstiger.github.io/flux/engine/reference/errors/FLX-3419.html
+```
+
+A policy the view cannot apply is refused before any row is made, with `FLX-3415` naming the port and the rule, instead of showing a view that may be less protected than the contract says. The [sample reference](../reference/sample.md#the-protected-view) lists what is applied, what is refused and what is not modelled.
+
 ## Know what is refused
 
 A sample never breaks a declared constraint. What it cannot honour, it refuses before it makes a row, naming the column: a `custom` rule, a regex outside the supported subset, a unique column with fewer possible values than rows. Every bound is published and checked first too:

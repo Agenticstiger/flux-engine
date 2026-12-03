@@ -44,7 +44,7 @@ def _printed(capsys: pytest.CaptureFixture[str]) -> Dict[str, Any]:
 
 def test_the_format_version_is_major_dot_minor() -> None:
     major, minor = FORMAT_VERSION.split(".")
-    assert (major, minor) == ("1", "1")
+    assert (major, minor) == ("1", "2")
 
 
 @pytest.mark.parametrize(
@@ -151,13 +151,14 @@ def test_run_holds_each_stage_artifacts_as_that_stage_states_them() -> None:
         assert mine == theirs, stage
 
 
-def test_the_package_ships_exactly_one_schema_per_stage() -> None:
+def test_the_package_ships_exactly_one_schema_per_stage_and_the_progress_event() -> None:
     shipped = sorted(
         entry.name
         for entry in files("flux_engine.result_format").joinpath("schemas").iterdir()
         if entry.name.endswith(".json")
     )
-    assert shipped == sorted(schema_file_name(stage) for stage in SCHEMA_STAGES)
+    expected = [schema_file_name(stage) for stage in SCHEMA_STAGES]
+    assert shipped == sorted([*expected, "progress-event-1.schema.json"])
 
 
 def test_a_stage_without_a_schema_is_a_key_error() -> None:

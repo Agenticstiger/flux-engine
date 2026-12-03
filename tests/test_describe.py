@@ -47,6 +47,7 @@ def test_stable_top_level_keys() -> None:
         "spec_version",
         "capabilities",
         "result_format",
+        "progress_events",
         "sample",
         "commands",
     }

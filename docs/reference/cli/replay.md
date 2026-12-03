@@ -43,6 +43,7 @@ fluxsim replay ./bundle --run-id de72fa4b22711c52 \
 | `--generator-path` | `DIR` | the plugin directory that holds generator plugins, filled with 'pip install --only-binary :all: --target DIR &lt;plugin&gt;', with --no-deps and the plugin's own dependencies when one is an optional extra of this engine; a plugin is found only there, never in this environment; DIR is never on sys.path and never a site directory, so no .pth file in it runs; only the declared plugin and its declared dependencies can be imported from it, and a dependency that duplicates an installed module is imported from the environment; read from this flag alone, never from a bundle, a profile or an environment variable |
 | `--jobs` | `N` | the most processes that may generate the rows of an emit declared by statistics: a number (never more than one per CPU) or auto for one per CPU; the run summary says how many it used, and the rows and every digest are the same whatever the number (default: FLUX_JOBS, else 1) |
 | `--state-dir` | `STATE_DIR` | run-state directory (default: ./.flux) |
+| `--events` | `PATH` | write the stage's progress as events, one JSON object per line (CloudEvents 1.0, docs/reference/events.md), to a new file PATH, or to standard error when PATH is -; a name already taken, a link as the last path component and a directory are refused before any work (FLX-3421); outside every digest, so the run's files are the same with and without it |
 | `-j, --json` |  | emit machine-readable JSON |
 
 [All commands](./README.md)

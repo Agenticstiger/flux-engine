@@ -15,12 +15,14 @@ from flux_engine.cli._args import (
     _SIMULATION_ID_HELP,
     _ZONE_HELP,
     _add_allow_generator,
+    _add_events,
     _add_generator_path,
     _add_jobs,
     _add_json_flag,
     _add_state_dir,
     _allowed_generators,
     _digest_type,
+    _event_log,
 )
 from flux_engine.cli._output import _print_result
 from flux_engine.cli._parser import Example
@@ -65,6 +67,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     _add_generator_path(replay_p)
     _add_jobs(replay_p)
     _add_state_dir(replay_p)
+    _add_events(replay_p)
     _add_json_flag(replay_p)
 
     replay_p.set_defaults(stage_name="replay")
@@ -73,16 +76,18 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
 def _cmd_replay(args: argparse.Namespace) -> int:
     from flux_engine.stages.replay import replay
 
-    with stage_progress(f"replaying {args.bundle}", as_json=args.json):
-        result = replay(
-            args.bundle,
-            run_id=args.run_id,
-            assert_digest=args.assert_digest,
-            simulation_id=args.simulation_id,
-            state_dir=args.state_dir,
-            zone=args.zone,
-            jobs=args.jobs,
-            allow_generators=_allowed_generators(args),
-            generator_path=args.generator_path,
-        )
+    with _event_log(args) as on_event:
+        with stage_progress(f"replaying {args.bundle}", as_json=args.json or args.events == "-"):
+            result = replay(
+                args.bundle,
+                run_id=args.run_id,
+                assert_digest=args.assert_digest,
+                simulation_id=args.simulation_id,
+                state_dir=args.state_dir,
+                zone=args.zone,
+                jobs=args.jobs,
+                allow_generators=_allowed_generators(args),
+                generator_path=args.generator_path,
+                on_event=on_event,
+            )
     return _print_result(result, as_json=args.json)

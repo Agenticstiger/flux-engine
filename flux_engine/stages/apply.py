@@ -121,6 +121,7 @@ from flux_engine.stages.plan import (
     parameter_register_text,
 )
 from flux_engine.stages.plan import plan_with_result as run_plan_with_result
+from flux_engine.stages.progress import EventSink, set_subject, staged
 from flux_engine.stages.scaling import optional_scale, parse_shard
 from flux_engine.stages.staging import (
     commit_stage,
@@ -128,7 +129,7 @@ from flux_engine.stages.staging import (
     read_stage,
     scenario_scale_note,
 )
-from flux_engine.stages.timings import lap, timed
+from flux_engine.stages.timings import lap, measured
 
 __all__ = [
     "apply",
@@ -628,6 +629,7 @@ def apply(
     allow_generators: Sequence[str] = (),
     generator_path: Optional[Path] = None,
     max_rows: Optional[int] = None,
+    on_event: Optional[EventSink] = None,
 ) -> StageResult:
     """Apply the plan at ``<state_dir>/runs/<run_id>/plan.json``.
 
@@ -685,7 +687,62 @@ def apply(
     (ADR 0032 section 6): the run is committed from its stage, and a missing or mismatched stage,
     another *simulation_id* or *zone* than the stage was made with, *strict_coverage*, or a *shard*
     (the stage holds the whole run) is refused (``FLX-3123``).
+
+    *on_event* is called with each progress event of this stage, in order, from this thread
+    (:mod:`flux_engine.stages.progress`); it is outside every digest, and an exception it raises
+    stops the stage.
     """
+    return staged(
+        on_event,
+        "apply",
+        lambda: _checked_apply(
+            bundle_directory,
+            run_id=run_id,
+            simulation_id=simulation_id,
+            state_dir=state_dir,
+            zone=zone,
+            auto_plan=auto_plan,
+            precomputed=precomputed,
+            jobs=jobs,
+            strict_coverage=strict_coverage,
+            profile=profile,
+            use_stage=use_stage,
+            scale=scale,
+            shard=shard,
+            timings=timings,
+            sink=sink,
+            sink_options=sink_options,
+            allow_generators=allow_generators,
+            generator_path=generator_path,
+            max_rows=max_rows,
+        ),
+        subject=simulation_id,
+    )
+
+
+def _checked_apply(
+    bundle_directory: Union[str, Path],
+    *,
+    run_id: Optional[str],
+    simulation_id: Optional[str],
+    state_dir: Union[str, Path, None],
+    zone: Optional[str],
+    auto_plan: bool,
+    precomputed: Optional["_pipeline.PipelineResult"],
+    jobs: int,
+    strict_coverage: bool,
+    profile: Union[str, Path, None],
+    use_stage: bool,
+    scale: Any,
+    shard: Any,
+    timings: bool,
+    sink: Optional[str],
+    sink_options: Optional[Mapping[str, str]],
+    allow_generators: Sequence[str],
+    generator_path: Optional[Path],
+    max_rows: Optional[int],
+) -> StageResult:
+    """The body of :func:`apply`, every return and raise of it inside the stage's own events."""
     if sink is None and sink_options:
         return StageResult(stage="apply", exit_code=2, stderr="--sink-opt needs --sink")
     if sink is not None and shard is not None:
@@ -701,7 +758,7 @@ def apply(
         return refused
     # With a recorded plan the profile is for the sink alone, so `_apply` is not handed it.
     planned_with = None if run_id is not None and target is not None else profile
-    return timed(
+    return measured(
         timings,
         lambda: _delivered(
             target,
@@ -861,6 +918,8 @@ def _apply(
         layout.require_real_dirs()
         plan_document = load_recorded_plan(layout)
         kernel = plan_kernel(plan_document)
+        recorded_id = plan_document.get("simulationId")
+        set_subject(recorded_id if isinstance(recorded_id, str) else None)
     except FluxError as error:
         return StageResult(
             stage="apply",
