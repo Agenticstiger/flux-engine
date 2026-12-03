@@ -315,19 +315,130 @@ def test_only_the_ports_sampled_are_checked(sample: Any) -> None:
     assert [p["id"] for p in shown["ports"]] == ["good"]
 
 
-def test_keys_elsewhere_in_the_policy_are_neither_refused_nor_applied(sample: Any) -> None:
+def test_keys_fluid_defines_but_the_view_does_not_model_are_accepted_and_not_applied(
+    sample: Any,
+) -> None:
     policy = {
         "authn": "oidc",
         "classification": "Restricted",
-        "authz": {"readers": ["group:a"], "writers": ["group:b"], "tags": ["x"]},
-        "privacy": {"maskAtIngest": True, "labels": {"a": "b"}},
-        "somethingNew": {"nested": [1, 2]},
+        "agentPolicy": {"allowed": False},
+        "labels": {"a": "b"},
+        "tags": ["x"],
+        "authz": {"readers": ["group:a"], "writers": ["group:b"], "tags": ["x"], "labels": {}},
+        "privacy": {"labels": {"a": "b"}, "tags": ["y"]},
     }
     text = _policy_contract(_TEXT, policy)
     shown = sample(text, view="protected", rows=5)
     base = sample(text, rows=5)
     assert rows_of(shown) == rows_of(base)
     assert not any(c["changed"] for c in shown["ports"][0]["columns"])
+
+
+@pytest.mark.parametrize(
+    ("policy", "rule", "key"),
+    [
+        ({"authZ": {"readers": ["group:a"]}}, "policy", "authZ"),
+        (
+            {
+                "authz": {
+                    "columnRestriction": [{"principal": "p", "columns": ["t"], "access": "deny"}]
+                }
+            },
+            "policy.authz",
+            "columnRestriction",
+        ),
+        (
+            {"privacy": {"maskings": [{"column": "t", "strategy": "hash"}]}},
+            "policy.privacy",
+            "maskings",
+        ),
+        (
+            _masking({"column": "t", "strategy": "hash", "colum": "id"}),
+            "privacy.masking[0]",
+            "colum",
+        ),
+        (
+            _restrictions(
+                {"principal": "p", "columns": ["t"], "access": "deny", "maks": "nullify"}
+            ),
+            "authz.columnRestrictions[0]",
+            "maks",
+        ),
+        (
+            _filters({"principal": "p", "where": "id > 1", "were": "id > 2"}),
+            "authz.rowFilters[0]",
+            "were",
+        ),
+        (
+            {"privacy": {"rowLevelPolicy": {"expression": "id > 1", "expresion": "id > 2"}}},
+            "privacy.rowLevelPolicy",
+            "expresion",
+        ),
+    ],
+)
+def test_a_policy_key_fluid_does_not_define_is_refused_rather_than_ignored(
+    sample: Any, policy: Dict[str, Any], rule: str, key: str
+) -> None:
+    message = _refused(sample, _policy_contract(_TEXT, policy))
+    assert rule in message and repr(key) in message
+
+
+def test_a_refused_policy_key_is_named_safely_and_briefly(sample: Any) -> None:
+    key = "x‮" + "k" * 500
+    message = _refused(sample, _policy_contract(_TEXT, {"authz": {key: []}}))
+    assert "‮" not in message and "k" * 100 not in message
+
+
+def test_the_policy_keys_the_view_accepts_are_the_keys_fluid_defines() -> None:
+    import glob
+    import os
+
+    import flux_spec
+
+    from flux_engine.sample import protect
+
+    def resolve(node: Any, root: Dict[str, Any]) -> Any:
+        while isinstance(node, dict) and str(node.get("$ref", "")).startswith("#/"):
+            target: Any = root
+            for part in node["$ref"][2:].split("/"):
+                target = target[part]
+            node = target
+        return node
+
+    def keys(node: Any, root: Dict[str, Any]) -> set:
+        node = resolve(node, root)
+        if "items" in node:
+            node = resolve(node["items"], root)
+        return set(node.get("properties", {}))
+
+    def child(node: Any, root: Dict[str, Any], name: str) -> Any:
+        node = resolve(node, root)
+        if "items" in node:
+            node = resolve(node["items"], root)
+        return node["properties"].get(name, {})
+
+    found: Dict[str, set] = {name: set() for name in protect._POLICY_KEYS_BY_RULE}
+    pattern = os.path.join(
+        os.path.dirname(flux_spec.__file__), "data", "vendor", "fluid*", "*.json"
+    )
+    schemas = sorted(glob.glob(pattern))
+    assert schemas
+    for path in schemas:
+        with open(path, encoding="utf-8") as handle:
+            root = json.load(handle)
+        policy = root.get("$defs", {}).get("exposePolicy")
+        if policy is None:
+            continue
+        privacy = child(policy, root, "privacy")
+        authz = child(policy, root, "authz")
+        found["policy"] |= keys(policy, root)
+        found["policy.privacy"] |= keys(privacy, root)
+        found["policy.authz"] |= keys(authz, root)
+        found["privacy.masking"] |= keys(child(privacy, root, "masking"), root)
+        found["privacy.rowLevelPolicy"] |= keys(child(privacy, root, "rowLevelPolicy"), root)
+        found["authz.columnRestrictions"] |= keys(child(authz, root, "columnRestrictions"), root)
+        found["authz.rowFilters"] |= keys(child(authz, root, "rowFilters"), root)
+    assert {name: set(known) for name, known in protect._POLICY_KEYS_BY_RULE.items()} == found
 
 
 def test_flx_3414_a_policy_list_past_the_published_bound(sample: Any) -> None:
@@ -1339,7 +1450,7 @@ def _count_parses(monkeypatch: pytest.MonkeyPatch) -> List[str]:
     return seen
 
 
-def test_f1_a_predicate_text_is_parsed_and_checked_once_per_port(
+def test_a_predicate_text_is_parsed_and_checked_once_per_port(
     sample: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     rules = [{"principal": f"p{i}", "where": _BIG} for i in range(100)]
@@ -1350,7 +1461,7 @@ def test_f1_a_predicate_text_is_parsed_and_checked_once_per_port(
     assert document["ports"][0]["rowCount"] == 5
 
 
-def test_f1_the_predicate_text_of_a_policy_is_bounded_before_any_of_it_is_parsed(
+def test_the_predicate_text_of_a_policy_is_bounded_before_any_of_it_is_parsed(
     sample: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from flux_engine.sample.bounds import BOUNDS
@@ -1363,7 +1474,7 @@ def test_f1_the_predicate_text_of_a_policy_is_bounded_before_any_of_it_is_parsed
     assert seen == []
 
 
-def test_f1_the_predicate_work_of_a_request_is_bounded_before_any_row_is_made(
+def test_the_predicate_work_of_a_request_is_bounded_before_any_row_is_made(
     sample: Any,
 ) -> None:
     from flux_engine.sample.bounds import BOUNDS
@@ -1377,7 +1488,7 @@ def test_f1_the_predicate_work_of_a_request_is_bounded_before_any_row_is_made(
     assert sample(text, rows=2, view="protected")["ports"][0]["rowCount"] == 2
 
 
-def test_f1_the_deadline_is_checked_while_the_policy_is_planned(
+def test_the_deadline_is_checked_while_the_policy_is_planned(
     sample: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     rules = [{"principal": f"p{i}", "where": f"id >= {i}"} for i in range(6)]
@@ -1404,7 +1515,7 @@ def test_f1_the_deadline_is_checked_while_the_policy_is_planned(
     assert len(seen) < 28
 
 
-def test_f2_two_masking_rules_for_one_column_are_refused(sample: Any) -> None:
+def test_two_masking_rules_for_one_column_are_refused(sample: Any) -> None:
     rules = [
         {"column": "t", "strategy": "mask"},
         {"column": "t", "strategy": "hash"},
@@ -1414,7 +1525,7 @@ def test_f2_two_masking_rules_for_one_column_are_refused(sample: Any) -> None:
 
 
 @pytest.mark.parametrize("principal", [" group:a", "group:a ", "\tgroup:a", "group:a "])
-def test_f3_a_principal_with_leading_or_trailing_whitespace_is_refused(
+def test_a_principal_with_leading_or_trailing_whitespace_is_refused(
     sample: Any, principal: str
 ) -> None:
     text = _policy_contract(
@@ -1424,7 +1535,7 @@ def test_f3_a_principal_with_leading_or_trailing_whitespace_is_refused(
 
 
 @pytest.mark.parametrize("principal", ["GROUP:A", "Group:a", "group:A"])
-def test_f3_a_principal_that_differs_from_a_declared_one_only_in_case_is_refused(
+def test_a_principal_that_differs_from_a_declared_one_only_in_case_is_refused(
     sample: Any, principal: str
 ) -> None:
     for policy in (
@@ -1472,7 +1583,7 @@ def _kept_by_predicate(sample: Any, expression: str) -> List[Optional[int]]:
         ("n IS DISTINCT FROM 2", lambda n: n != 2),
     ],
 )
-def test_f4_a_predicate_with_a_negation_drops_a_row_in_which_a_column_it_reads_is_null(
+def test_a_predicate_with_a_negation_drops_a_row_in_which_a_column_it_reads_is_null(
     sample: Any, expression: str, holds: Any
 ) -> None:
     text = _policy_contract(_NULLS, {"privacy": {"rowLevelPolicy": {"expression": expression}}})
@@ -1483,7 +1594,7 @@ def test_f4_a_predicate_with_a_negation_drops_a_row_in_which_a_column_it_reads_i
     assert not any(r["n"] is None for r in shown)
 
 
-def test_f4_a_predicate_over_a_boolean_comparison_drops_a_row_with_a_null_column(
+def test_a_predicate_over_a_boolean_comparison_drops_a_row_with_a_null_column(
     sample: Any,
 ) -> None:
     text = _policy_contract(_NULLS, {"privacy": {"rowLevelPolicy": {"expression": "flag = FALSE"}}})
@@ -1492,7 +1603,7 @@ def test_f4_a_predicate_over_a_boolean_comparison_drops_a_row_with_a_null_column
     assert [r["id"] for r in shown] == [r["id"] for r in base if r["flag"] is False]
 
 
-def test_f4_is_null_keeps_the_null_row_and_a_predicate_without_negation_is_unchanged(
+def test_is_null_keeps_the_null_row_and_a_predicate_without_negation_is_unchanged(
     sample: Any,
 ) -> None:
     only_null = _kept_by_predicate(sample, "n IS NULL")
@@ -1503,7 +1614,7 @@ def test_f4_is_null_keeps_the_null_row_and_a_predicate_without_negation_is_uncha
     assert any(n is None for n in _kept_by_predicate(sample, "n IS NULL OR id >= 0"))
 
 
-def test_f5_every_row_filter_is_checked_whichever_principal_is_asked_for(sample: Any) -> None:
+def test_every_row_filter_is_checked_whichever_principal_is_asked_for(sample: Any) -> None:
     text = _policy_contract(
         _TEXT,
         _filters(
@@ -1517,12 +1628,12 @@ def test_f5_every_row_filter_is_checked_whichever_principal_is_asked_for(sample:
 
 
 @pytest.mark.parametrize("access", ["allow", "deny"])
-def test_f6_a_mask_together_with_allow_or_deny_is_refused(sample: Any, access: str) -> None:
+def test_a_mask_together_with_allow_or_deny_is_refused(sample: Any, access: str) -> None:
     rule = {"principal": "p", "columns": ["t"], "access": access, "mask": "last_four"}
     assert "mask" in _refused(sample, _policy_contract(_TEXT, _restrictions(rule)))
 
 
-def test_f7_a_filter_is_reported_by_position_and_by_name_only_when_the_name_is_a_fluid_name(
+def test_a_filter_is_reported_by_position_and_by_name_only_when_the_name_is_a_fluid_name(
     sample: Any,
 ) -> None:
     secret = "group:secret-principal"
@@ -1541,7 +1652,7 @@ def test_f7_a_filter_is_reported_by_position_and_by_name_only_when_the_name_is_a
     assert named["ports"][0]["protection"]["rowFilters"] == ["rowFilters[0]"]
 
 
-def test_f8_the_text_output_of_the_protected_view_names_the_view_and_what_it_withheld() -> None:
+def test_the_text_output_of_the_protected_view_names_the_view_and_what_it_withheld() -> None:
     from flux_engine.stages.sample import sample as stage
 
     text = _pinning_contract()
@@ -1600,7 +1711,7 @@ def _g1_rows(sample: Any, expression: str) -> Any:
         "(n > 1) = (CASE WHEN id > 0 THEN FALSE END)",
     ],
 )
-def test_g1_a_predicate_with_a_negation_and_a_source_of_null_besides_a_column_is_refused(
+def test_a_predicate_with_a_negation_and_a_source_of_null_besides_a_column_is_refused(
     sample: Any, expression: str
 ) -> None:
     text = _policy_contract(
@@ -1621,7 +1732,7 @@ def test_g1_a_predicate_with_a_negation_and_a_source_of_null_besides_a_column_is
         ("b = FALSE", lambda r: r["b"] is False),
     ],
 )
-def test_g1_an_accepted_predicate_with_a_negation_keeps_exactly_the_rows_sql_keeps(
+def test_an_accepted_predicate_with_a_negation_keeps_exactly_the_rows_sql_keeps(
     sample: Any, expression: str, holds: Any
 ) -> None:
     text, base = _g1_rows(sample, expression)
@@ -1629,7 +1740,7 @@ def test_g1_an_accepted_predicate_with_a_negation_keeps_exactly_the_rows_sql_kee
     assert shown == [r for r in base if holds(r)] and shown
 
 
-def test_g1_a_predicate_with_no_negation_keeps_its_value_expressions_and_its_result(
+def test_a_predicate_with_no_negation_keeps_its_value_expressions_and_its_result(
     sample: Any,
 ) -> None:
     expression = (
@@ -1649,7 +1760,7 @@ def test_g1_a_predicate_with_no_negation_keeps_its_value_expressions_and_its_res
 @pytest.mark.parametrize(
     "principal", ["ｇroup:Analysts", "group:Ａnalysts", "GROUP:ANALYSTS", "group:Analysts"]
 )
-def test_g2_a_principal_that_folds_to_a_declared_one_is_refused_or_is_that_principal(
+def test_a_principal_that_folds_to_a_declared_one_is_refused_or_is_that_principal(
     sample: Any, principal: str
 ) -> None:
     text = _policy_contract(
@@ -1664,7 +1775,7 @@ def test_g2_a_principal_that_folds_to_a_declared_one_is_refused_or_is_that_princ
 
 
 @pytest.mark.parametrize("mark", ["​", "️", "⁠", "﻿", "\U000e0100", "­"])
-def test_g2_a_principal_with_a_format_character_or_a_variation_selector_is_refused(
+def test_a_principal_with_a_format_character_or_a_variation_selector_is_refused(
     sample: Any, mark: str
 ) -> None:
     text = _policy_contract(
@@ -1698,7 +1809,7 @@ def test_a_principal_holding_a_character_no_name_shows_is_refused(sample: Any, m
     assert "principal" in message
 
 
-def test_g2_a_principal_that_differs_by_a_combining_accent_is_a_different_principal(
+def test_a_principal_that_differs_by_a_combining_accent_is_a_different_principal(
     sample: Any,
 ) -> None:
     text = _policy_contract(

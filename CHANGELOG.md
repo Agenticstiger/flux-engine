@@ -398,7 +398,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   and is labelled illustrative; `encrypt` is a keyed transformation, not encryption. The view checks the whole policy
   of every port it samples before any row is made, and refuses a policy it cannot apply (`FLX-3415`: a `k_anonymity`
   or unknown strategy, a column the port lacks, a text treatment on a column that is not text, two filters for one
-  principal, a predicate that is not FLUID SQL/1 over the port's scalar columns, an unknown `sensitivity`), naming
+  principal, a predicate that is not FLUID SQL/1 over the port's scalar columns, an unknown `sensitivity`, a policy
+  key FLUID does not define), naming
   the port and the rule and never a value. Who may read the port at all, `classification`, `maskAtIngest` and identifier formats are
   not modelled. The result is format 1.2: `view`, `principal` and `protection` at the top, a `change` on a changed
   column, a `protection` on a port, `rowCount` that may be 0, and the options in `reproducibility`. Four bounds are

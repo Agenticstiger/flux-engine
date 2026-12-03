@@ -61,7 +61,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.core.canonical import nfc, sha256_hex
 from flux_engine.core.errors import FluxError
@@ -100,6 +100,28 @@ _DOMAIN = b"flux-sample-protect/1"
 _STRATEGIES = ("mask", "hash", "tokenize", "encrypt")
 _PARAMS = frozenset({"saltEnv", "keyEnv", "keepFirst", "keepLast"})
 _ACCESS = ("allow", "deny", "mask")
+
+#: The keys FLUID's ``exposePolicy`` defines at each level the view reads, across the versions
+#: it reads (0.7.3 to 0.7.7, where every level is closed). A key outside them is refused: a
+#: misspelt ``columnRestriction`` would otherwise leave a column shown raw under a protected view.
+_POLICY_KEYS_BY_RULE: Dict[str, FrozenSet[str]] = {
+    "policy": frozenset(
+        {"agentPolicy", "authn", "authz", "classification", "labels", "privacy", "tags"}
+    ),
+    "policy.privacy": frozenset({"labels", "masking", "rowLevelPolicy", "tags"}),
+    "policy.authz": frozenset(
+        {"columnRestrictions", "labels", "readers", "rowFilters", "tags", "writers"}
+    ),
+    "privacy.masking": frozenset({"column", "labels", "params", "strategy", "tags"}),
+    "privacy.rowLevelPolicy": frozenset({"expression", "labels", "tags"}),
+    "authz.columnRestrictions": frozenset(
+        {"access", "columns", "labels", "mask", "principal", "tags"}
+    ),
+    "authz.rowFilters": frozenset({"description", "name", "principal", "where"}),
+}
+
+#: How much of a refused key a message shows.
+_KEY_SHOWN = 64
 _MASKS = ("last_four", "first_four", "nullify")
 #: FLUID's sensitivity levels, by whether the protected view withholds a column of that level.
 _WITHHELD_LEVELS = frozenset({"confidential", "restricted", "pii", "phi", "cleartext"})
@@ -420,11 +442,22 @@ def _entries(port: Port, rule: str, value: Any) -> List[Any]:
     return value
 
 
-def _section(port: Port, rule: str, value: Any) -> Mapping[str, Any]:
+def _section(
+    port: Port, rule: str, value: Any, *, keys: Optional[FrozenSet[str]] = None
+) -> Mapping[str, Any]:
+    """A policy mapping: absent is empty; anything but a mapping is refused, and with *keys* so is
+    a key outside them (the view never ignores what it cannot read)."""
     if value is None:
         return {}
     if not isinstance(value, Mapping):
         raise _refuse(port, rule, "is not a mapping")
+    if keys is not None:
+        for key in value:
+            if key not in keys:
+                shown = safe_text(str(key))[:_KEY_SHOWN]
+                raise _refuse(
+                    port, rule, f"has key {shown!r}, which FLUID's policy does not define"
+                )
     return value
 
 
@@ -509,7 +542,9 @@ def _masking(port: Port, columns: Mapping[str, Field], raw: Any) -> Dict[str, Li
     first: Dict[str, int] = {}
     for index, entry in enumerate(_entries(port, "privacy.masking", raw)):
         rule = f"privacy.masking[{index}]"
-        name, strategy, params = _masking_rule(port, rule, _section(port, rule, entry))
+        name, strategy, params = _masking_rule(
+            port, rule, _section(port, rule, entry, keys=_POLICY_KEYS_BY_RULE["privacy.masking"])
+        )
         _masked_column(port, rule, columns, name, strategy)
         if name in found:
             raise _refuse(
@@ -574,7 +609,8 @@ def _restrictions(
     found: Dict[str, List[_Restriction]] = {}
     for index, entry in enumerate(_entries(port, "authz.columnRestrictions", raw)):
         rule = f"authz.columnRestrictions[{index}]"
-        principal, named, access, mask = _restriction_head(port, rule, _section(port, rule, entry))
+        item = _section(port, rule, entry, keys=_POLICY_KEYS_BY_RULE["authz.columnRestrictions"])
+        principal, named, access, mask = _restriction_head(port, rule, item)
         for column in named:
             name = _restricted_column(port, rule, columns, column, mask)
             found.setdefault(name, []).append(_Restriction(principal, access, mask))
@@ -594,7 +630,7 @@ def _filters(port: Port, raw: Any) -> List[_Filter]:
     seen: Dict[str, int] = {}
     for index, entry in enumerate(_entries(port, "authz.rowFilters", raw)):
         rule = f"authz.rowFilters[{index}]"
-        item = _section(port, rule, entry)
+        item = _section(port, rule, entry, keys=_POLICY_KEYS_BY_RULE["authz.rowFilters"])
         principal = nfc(_text(port, rule, "a principal", item.get("principal")))
         where = _text(port, rule, "a where", item.get("where"))
         name = item.get("name")
@@ -1010,9 +1046,10 @@ class _Policy:
 
 def _read_policy(port: Port, principal: Optional[str]) -> _Policy:
     columns_by_name = {c.name: c for c in port.columns}
-    policy = _section(port, "policy", port.policy)
-    privacy = _section(port, "policy.privacy", policy.get("privacy"))
-    authz = _section(port, "policy.authz", policy.get("authz"))
+    known = _POLICY_KEYS_BY_RULE
+    policy = _section(port, "policy", port.policy, keys=known["policy"])
+    privacy = _section(port, "policy.privacy", policy.get("privacy"), keys=known["policy.privacy"])
+    authz = _section(port, "policy.authz", policy.get("authz"), keys=known["policy.authz"])
     masking = _masking(port, columns_by_name, privacy.get("masking"))
     restrictions = _restrictions(port, columns_by_name, authz.get("columnRestrictions"))
     filters = _filters(port, authz.get("rowFilters"))
@@ -1021,7 +1058,10 @@ def _read_policy(port: Port, principal: Optional[str]) -> _Policy:
     if row_level is not None:
         rule = "privacy.rowLevelPolicy"
         expression = _text(
-            port, rule, "an expression", _section(port, rule, row_level).get("expression")
+            port,
+            rule,
+            "an expression",
+            _section(port, rule, row_level, keys=known[rule]).get("expression"),
         )
     if principal is not None:
         declared = {r.principal for rules in restrictions.values() for r in rules}

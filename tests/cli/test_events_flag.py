@@ -161,3 +161,29 @@ def test_a_refusal_after_the_file_is_open_still_ends_the_log(tmp_path: Path) -> 
     events = _lines(log.read_text(encoding="utf-8"))
     assert [e["type"] for e in events] == ["flux.stage.started", "flux.stage.finished"]
     assert events[-1]["data"]["outcome"] == "failed"
+
+
+def test_a_log_inside_the_state_or_output_directory_is_never_read_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tarfile
+
+    from flux_engine.starter import scaffold
+
+    demo = tmp_path / "demo"
+    scaffold(demo)
+    monkeypatch.chdir(tmp_path)
+    state, out = tmp_path / "state", tmp_path / "out"
+    state.mkdir()
+    out.mkdir()
+    in_state, in_out = state / "events.jsonl", out / "events.jsonl"
+    common = [str(demo), "--state-dir", str(state)]
+    assert main(["run", *common, "--events", str(in_state)]) == 0
+    assert main(["run", *common, "-o", str(out), "--ship", "--events", str(in_out)]) == 0
+    assert _lines(in_state.read_text(encoding="utf-8"))
+    assert _lines(in_out.read_text(encoding="utf-8"))
+    (archive,) = out.glob("*.flux.tgz")
+    with tarfile.open(archive) as packed:
+        assert not [name for name in packed.getnames() if name.endswith("events.jsonl")]
+    runs = list((state / "runs").glob("*"))
+    assert runs and not list(runs[0].rglob("events.jsonl"))
