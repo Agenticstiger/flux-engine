@@ -135,6 +135,19 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   too. A key a merge key (`<<`) copies still gives way to the mapping's own, and a mapping that writes the merge key
   twice is refused: one merge key names several mappings as a sequence. The skills check names a repeated key in
   the reader's words, with both places.
+- A clone command killed while genesis regenerated the recorded run (`kill -9`, or a `SIGTERM` Python does not turn
+  into an exception) left its `flux-clone-*` scratch directory in the temporary directory, holding a whole run. The
+  scratch directory is now held by a `flock` on itself while its owner lives and marked as a scratch directory of
+  this host, and every clone command first removes each one whose lock it takes: only a name `mkdtemp` makes, a real
+  directory of mode `0700` the user owns, never a link, and never one a living process holds. One with no marker
+  (an older engine's), a marker cut short, or a marker naming another host is removed only once it is a day old. Nothing is swept from a temporary directory another user could rename
+  entries in, one sweep looks at no more than 256 names, and on a file system with no `flock`, or one that keeps no
+  mode or owner, the directory is used unlocked and nothing is swept. Windows keeps the old behaviour. A tick length that is not whole seconds is now
+  written with a fraction of a second in a clone's messages, never dropped.
+- `fluxsim clone verify` printed the stored head unlabelled when a stored tick was not the one the bundle gives; it
+  now says it is the stored head and not the bundle's, and `--json` gives `head` as null with the stored one in
+  `storedHead`. A bundle that is not a directory now exits 2, since nothing was checked, and the report gives the
+  clone's tick length (`tickMs`, a decimal string as in `clone status`), which the head depends on.
 
 ### Security
 
