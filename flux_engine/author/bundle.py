@@ -64,6 +64,10 @@ from flux_engine.author.catalogue import (
     reference_table,
 )
 from flux_engine.author.children import (
+    MINIMUM_HOW,
+    MINIMUM_REASON,
+    MINIMUM_SETS,
+    check_child_rows,
     count_children,
     declare_counted,
     draws_itself,
@@ -2242,6 +2246,8 @@ class _Spreads(NamedTuple):
     cited: Tuple[Tuple[Dict[str, Any], "_Cited"], ...] = ()
     #: What each laid-out relationship wrote, so one can be taken back (see :func:`_without_unwritten`).
     laid: Tuple["_Laid", ...] = ()
+    #: Each number of a ``counts`` entry that rests on the contract: the entry, the member and its basis.
+    contract_cited: Tuple[Tuple[Dict[str, Any], Tuple[str, ...], Basis], ...] = ()
 
 
 class _Laid(NamedTuple):
@@ -2278,6 +2284,8 @@ class _Placed(NamedTuple):
     #: What :func:`_settle_given` needs to choose the entry's given column, once the parent's
     #: columns that are drawn given a linked row are known.
     pending: Optional["_Pending"] = None
+    #: The members of the entry that rest on the contract, with their basis.
+    contract_cited: Tuple[Tuple[Tuple[str, ...], Basis], ...] = ()
 
 
 class _Slot(NamedTuple):
@@ -2303,6 +2311,8 @@ class _Pending(NamedTuple):
     parent_expose: AuthoredExpose
     #: The relationship, as ``<child table>.<name>``, that its assumptions are said under.
     name: str
+    #: The entry's ``minChildren`` is the contract's, so it rests on the contract.
+    contract_minimum: bool = False
 
 
 def _given_parent(parent: AuthoredExpose) -> GivenParent:
@@ -2390,6 +2400,10 @@ def _lay_out_children(
             minimum_cell=minimum_cell,
             fractional_bits=fractional_bits,
             one_to_one=declared.cardinality == "one_to_one",
+            # A relationship into a table with a history is laid out by no entry, so its minimum
+            # is not asked of the version rows: `_minimum_hold` says why it is not laid out.
+            contract_minimum=0 if into_a_history is not None else declared.min_children,
+            name=declared.name,
         )
         if held is None
         else None
@@ -2406,14 +2420,32 @@ def _lay_out_children(
         if counted.pointer:
             child_expose.counted_reads.append((counted.pointer, _COUNTED_DECIDES))
         counts = {"emit": child_table, "relationship": declared.name, **counted.members}
+        decides = declared.min_children >= 1 and counts.get("minChildren") == declared.min_children
         # Its given column is chosen by `_settle_given`, after the columns drawn given a linked
         # row are known: the generator refuses a given column that is one.
         pending = _Pending(
-            entry, counted, child_plan, parent_expose, f"{child_table}.{declared.name}"
+            entry, counted, child_plan, parent_expose, f"{child_table}.{declared.name}", decides
         )
-        cited = _counts_cited(counted, None)
+        cited = _counts_cited(counted, None, decides)
+        from_contract = (
+            ((("minChildren",), _minimum_basis(keys, child_expose, child_plan, declared)),)
+            if decides
+            else ()
+        )
         return _Placed(
-            list(counted.used), list(counted.unused), counts, notes, True, None, cited, pending
+            list(counted.used),
+            list(counted.unused),
+            counts,
+            notes,
+            True,
+            None,
+            cited,
+            pending,
+            from_contract,
+        )
+    if declared.min_children >= 1 and held is None and into_a_history is None:
+        return _place_minimum(
+            entry, tokens, keys, declared, (child_expose, parent_expose, child_plan), notes
         )
     spread = spread_children(
         entry,
@@ -2432,6 +2464,67 @@ def _lay_out_children(
     return _Placed(list(spread.used), list(spread.unused), None, notes, False, laid)
 
 
+#: Why a statistic of a relationship the contract's ``minChildren`` lays out adds no bound.
+_MINIMUM_LAYS_OUT = (
+    "the counts entry the contract's minChildren asks for spreads the children evenly over the "
+    "parents, so no histogram of children per parent is read and this statistic adds no bound"
+)
+
+#: What init says of a counts entry that holds only the contract's ``minChildren``.
+_MINIMUM_ONLY = (
+    "The counts entry holds only the contract's minChildren, {minimum}: every parent has at least "
+    "that many children, and the rest are spread evenly over the parents."
+)
+
+
+def _minimum_basis(
+    keys: Optional[ContractKeys], expose: AuthoredExpose, plan: ColumnPlan, declared: Any
+) -> Basis:
+    """The basis of a ``minChildren`` the contract declares on *declared*, a relationship of *expose*."""
+    declared_at = list(keys.expose(expose.expose_id).relationships).index(declared) if keys else 0
+    return contract_basis(
+        expose.contexts[plan.name].product_ref,
+        (
+            "exposes",
+            str(expose.index),
+            "semantics",
+            "relationships",
+            str(declared_at),
+            "minChildren",
+        ),
+    )
+
+
+def _place_minimum(
+    entry: Optional[Mapping[str, Any]],
+    tokens: Tuple[str, ...],
+    keys: Optional[ContractKeys],
+    declared: Any,
+    exposes: Tuple[AuthoredExpose, AuthoredExpose, ColumnPlan],
+    notes: List[Tuple[str, str]],
+) -> _Placed:
+    """Lay out a relationship the contract gives a ``minChildren`` by a ``counts`` entry of that alone.
+
+    The entry has no ``children``, so the spare children spread evenly (ADR 0016), and the foreign
+    key is set by the layout. Child rows too few for the minimum are refused (``FLX-3403``).
+    *entry* is the profile's relationship, whose statistics are then unused, or ``None``.
+    """
+    child_expose, parent_expose, child_plan = exposes
+    minimum = declared.min_children
+    check_child_rows(declared.name, child_expose.rows, parent_expose.rows, minimum)
+    declare_counted(child_plan, None, reason=MINIMUM_REASON, how=MINIMUM_HOW, sets=MINIMUM_SETS)
+    name = f"{child_expose.expose_id}.{declared.name}"
+    counts = {"emit": child_expose.expose_id, "relationship": declared.name, "minChildren": minimum}
+    unused = (
+        [(pointer, _MINIMUM_LAYS_OUT) for pointer in statistic_tokens(entry, tokens)]
+        if entry is not None
+        else []
+    )
+    notes = [*notes, (name, _MINIMUM_ONLY.format(minimum=minimum))]
+    basis = _minimum_basis(keys, child_expose, child_plan, declared)
+    return _Placed([], unused, counts, notes, True, None, (), None, ((("minChildren",), basis),))
+
+
 #: Why the grouping of an association side's children is not read (ADR 0039 section 5).
 _PAIRED_GIVEN = (
     "an association table pairs its two sides stub by stub, so its children per parent follow no "
@@ -2440,12 +2533,16 @@ _PAIRED_GIVEN = (
 
 
 def _association_tables(
-    planned: Mapping[str, AuthoredExpose], keys: Optional[ContractKeys], slots: Sequence[_Slot]
+    planned: Mapping[str, AuthoredExpose],
+    keys: Optional[ContractKeys],
+    slots: Sequence[_Slot],
+    minimum_only: Sequence[Tuple[str, str]] = (),
 ) -> FrozenSet[str]:
     """The drawn tables of two foreign keys and no other column whose two sides are laid out by counts.
 
     Only such a table is written as an association (ADR 0039): a table with one side counted keeps
-    what that side's entry holds, and a reference expose is written whole.
+    what that side's entry holds, and a reference expose is written whole. A side that holds only
+    the contract's ``minChildren`` (*minimum_only*, by child table and relationship) is counted too.
     """
     if keys is None:
         return frozenset()
@@ -2453,7 +2550,7 @@ def _association_tables(
         (slot.child_table, slot.declared.name)
         for slot in slots
         if slot.placed is not None and slot.placed.entry is not None
-    }
+    } | set(minimum_only)
     held = set()
     for expose_id, expose in planned.items():
         if expose.reference:
@@ -2496,11 +2593,13 @@ def _settle_given(
         used=[*placed.used, *given.used],
         unused=[*placed.unused, *given.unused],
         notes=notes,
-        cited=_counts_cited(pending.counted, given),
+        cited=_counts_cited(pending.counted, given, pending.contract_minimum),
     )
 
 
-def _counts_cited(counted: Any, given: Optional[Any]) -> Tuple[_Cited, ...]:
+def _counts_cited(
+    counted: Any, given: Optional[Any], contract_minimum: bool = False
+) -> Tuple[_Cited, ...]:
     """What each number of a ``counts`` entry rests on (ADR 0016 section 7).
 
     The classes and their weights rest on the profile's histogram of children per parent, an open
@@ -2532,7 +2631,7 @@ def _counts_cited(counted: Any, given: Optional[Any]) -> Tuple[_Cited, ...]:
                 "child rows, which the layout gives each a parent.",
             )
         )
-    if "minChildren" in counted.members:
+    if "minChildren" in counted.members and not contract_minimum:
         found.append(
             (
                 ("minChildren",),
@@ -2708,6 +2807,88 @@ def _slot_of(
     return _Slot(tokens, entry, declared, child_table, placed, [])
 
 
+_MINIMUM_NOT_LAID = "minChildren {minimum} is not laid out: {why}"
+
+
+def _minimum_hold(
+    declared: Any,
+    exposes: Tuple[AuthoredExpose, Optional[AuthoredExpose]],
+    keys: ContractKeys,
+    holds: Tuple[
+        Optional[Callable[[str, str], Optional[str]]], Optional[Callable[[str, str], Optional[str]]]
+    ],
+) -> Optional[str]:
+    """Why the counted layout may not place *declared*, a relationship with a ``minChildren``, or ``None``."""
+    child, parent = exposes
+    held_back, into_a_history = holds
+    if len(declared.from_columns) != 1 or len(declared.to_columns) != 1:
+        return "a key of several columns: its children per parent are not laid out"
+    if parent is None:
+        return f"the bundle writes no generator emit of its parent table {declared.target!r}"
+    if held_back is not None and held_back(child.expose_id, declared.name) is not None:
+        return held_back(child.expose_id, declared.name)
+    if into_a_history is not None and into_a_history(child.expose_id, declared.name) is not None:
+        return into_a_history(child.expose_id, declared.name)
+    plan = next((item for item in child.columns if item.name == declared.from_columns[0]), None)
+    if plan is None:
+        return "its foreign key column is not written"
+    return _counting_hold(keys, child, plan, declared)
+
+
+def _minimum_entries(
+    planned: Mapping[str, AuthoredExpose],
+    keys: Optional[ContractKeys],
+    slots: Sequence[_Slot],
+    holds: Tuple[
+        Optional[Callable[[str, str], Optional[str]]], Optional[Callable[[str, str], Optional[str]]]
+    ],
+) -> List[Tuple[str, str, _Placed]]:
+    """The ``counts`` entry, or the reason for none, of each relationship the contract gives a ``minChildren``.
+
+    A relationship a profile entry already laid out by a ``counts`` entry has the minimum in it
+    (:func:`flux_engine.author.children.count_children`). Any other is given an entry that holds
+    only the minimum, where the counted layout may place it, and otherwise says why it is not laid
+    out. Each result is the parent table, the child table and what was written for it.
+    """
+    if keys is None:
+        return []
+    placed_by = {
+        (slot.child_table, slot.declared.name): slot.placed
+        for slot in slots
+        if slot.placed is not None and slot.declared is not None
+    }
+    found: List[Tuple[str, str, _Placed]] = []
+    for child_table, child in planned.items():
+        for declared in keys.expose(child_table).relationships:
+            minimum = declared.min_children
+            if minimum < 1:
+                continue
+            held = placed_by.get((child_table, declared.name))
+            if held is not None and held.entry is not None:
+                continue
+            parent = planned.get(declared.target)
+            if held is None:
+                why = _minimum_hold(declared, (child, parent), keys, holds)
+            else:
+                # The histogram was not counted: a table with a history says why, else the layout does.
+                history = holds[1](child_table, declared.name) if holds[1] is not None else None
+                why = history or held.laid
+            name = f"{child_table}.{declared.name}"
+            if why is None and parent is not None:
+                plan = next(item for item in child.columns if item.name == declared.from_columns[0])
+                found.append(
+                    (
+                        declared.target,
+                        child_table,
+                        _place_minimum(None, (), keys, declared, (child, parent, plan), []),
+                    )
+                )
+                continue
+            note = (name, _MINIMUM_NOT_LAID.format(minimum=minimum, why=why))
+            found.append((declared.target, child_table, _Placed([], [], None, [note], False, why)))
+    return found
+
+
 def _spread_relationships(
     exposes: Sequence[AuthoredExpose],
     keys: Optional[ContractKeys],
@@ -2761,9 +2942,20 @@ def _spread_relationships(
                     (minimum_cell, fractional_bits),
                 )
             )
+    contract_cited: List[Tuple[Dict[str, Any], Tuple[str, ...], Basis]] = []
+    minimum_only: List[Tuple[str, str]] = []
+    for parent_table, child_table, minimum in _minimum_entries(
+        planned, keys, slots, (held_back, into_a_history)
+    ):
+        if minimum.entry is not None:
+            entries.append(minimum.entry)
+            minimum_only.append((child_table, str(minimum.entry["relationship"])))
+            contract_cited += [(minimum.entry, at, basis) for at, basis in minimum.contract_cited]
+        notes += minimum.notes
+        laid.append(_Laid(parent_table, child_table, minimum.entry, tuple(minimum.notes), ()))
     if declare_links is not None:
         declare_links()
-    paired = _association_tables(planned, keys, slots)
+    paired = _association_tables(planned, keys, slots, minimum_only)
     for slot in slots:
         unused += slot.passed
         if slot.placed is None:
@@ -2781,9 +2973,13 @@ def _spread_relationships(
         if settled.entry is not None:
             entries.append(settled.entry)
             cited += [(settled.entry, item) for item in settled.cited]
+            contract_cited += [(settled.entry, at, basis) for at, basis in settled.contract_cited]
         classes = _structural_classes(slot.entry)
         if classes:
-            recorded, sentence = _structural_note(classes, settled.counted, settled.laid)
+            written_minimum = int((settled.entry or {}).get("minChildren", 1))
+            recorded, sentence = _structural_note(
+                classes, settled.counted, settled.laid, written_minimum
+            )
             if recorded:
                 written_records.append((slot.tokens + ("structural",), sentence))
             else:
@@ -2799,7 +2995,9 @@ def _spread_relationships(
                 tuple(written_records),
             )
         )
-    return _Spreads(used, unused, entries, records, notes, tuple(cited), tuple(laid))
+    return _Spreads(
+        used, unused, entries, records, notes, tuple(cited), tuple(laid), tuple(contract_cited)
+    )
 
 
 def _without_unwritten(spread: _Spreads, written: Set[str]) -> _Spreads:
@@ -2827,6 +3025,7 @@ def _without_unwritten(spread: _Spreads, written: Set[str]) -> _Spreads:
         [note for note in spread.notes if id(note) not in notes],
         tuple(pair for pair in spread.cited if id(pair[0]) not in entries),
         tuple(item for item in spread.laid if id(item) not in gone_ids),
+        tuple(item for item in spread.contract_cited if id(item[0]) not in entries),
     )
 
 
@@ -3772,13 +3971,14 @@ def _follows_the_entity(exposes: Sequence[AuthoredExpose], histories: _Histories
 
 
 def _structural_note(
-    classes: Sequence[str], counted: bool, why_not: Optional[str]
+    classes: Sequence[str], counted: bool, why_not: Optional[str], minimum: int = 1
 ) -> Tuple[bool, str]:
     """How a relationship's ``structural`` classes were read: whether they were, and one sentence.
 
     ``orphan`` is checked wherever the relationship is read, since FLUX builds every foreign key
     so that it finds its parent (KERNEL-SPEC section 8.1). ``childless`` is written as
-    ``minChildren: 1`` by the counted layout and by nothing else.
+    ``minChildren: 1`` by the counted layout and by nothing else, or the larger ``minChildren``
+    (*minimum*) a contract declares for the relationship.
     """
     parts: List[str] = []
     if "orphan" in classes:
@@ -3787,7 +3987,7 @@ def _structural_note(
         )
     if "childless" in classes:
         parts.append(
-            "childless: written as minChildren 1 on the counts entry"
+            f"childless: written as minChildren {minimum} on the counts entry"
             if counted
             else f"childless: not written, because the relationship is not laid out by counts ({why_not})"
         )
@@ -4797,6 +4997,11 @@ def _namespace_labels(
 
     for entry, cite in spread.cited:
         place(COUNTS_KEY, entry, (cite,))
+    for entry, member, basis in spread.contract_cited:
+        listed = namespace.get(COUNTS_KEY) or ()
+        index = next((at for at, item in enumerate(listed) if item is entry), None)
+        if index is not None:
+            found.append(((COUNTS_KEY, str(index)) + member, basis))
     if declared:
         # The numbers under the keys the file declares are its own, not statistics of the
         # profile's history: every counted position under them is assumed, one entry for each.

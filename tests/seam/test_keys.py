@@ -183,6 +183,40 @@ def test_a_relationship_that_does_not_resolve_is_refused(
     assert fragment in str(caught.value)
 
 
+def test_a_relationship_without_minChildren_has_a_minimum_of_none() -> None:
+    keys = compile_keys(_orders_and_customers())
+    assert keys is not None
+    assert keys.expose("orders").relationships[0].min_children == 0
+
+
+@pytest.mark.parametrize("declared", [0, 1, 3])
+def test_minChildren_is_read_as_the_relationship_s_minimum(declared: int) -> None:
+    keys = compile_keys(_orders_and_customers({**COMPOSITE, "minChildren": declared}))
+    assert keys is not None
+    assert keys.expose("orders").relationships[0].min_children == declared
+
+
+@pytest.mark.parametrize("declared", [True, False, -1, 1.5, "2", None, [2]])
+def test_a_minChildren_that_is_not_a_whole_number_of_zero_or_more_is_refused(
+    declared: Any,
+) -> None:
+    with pytest.raises(FluxError) as caught:
+        compile_keys(_orders_and_customers({**COMPOSITE, "minChildren": declared}))
+    assert caught.value.code.code == "FLX-3005"
+    assert "expose 'orders' relationship 'order_to_customer'" in str(caught.value)
+    assert "minChildren" in str(caught.value)
+
+
+def test_a_one_to_one_relationship_takes_a_minChildren_of_one_and_no_more() -> None:
+    relationship = {**COMPOSITE, "cardinality": "one_to_one"}
+    keys = compile_keys(_orders_and_customers({**relationship, "minChildren": 1}))
+    assert keys is not None and keys.expose("orders").relationships[0].min_children == 1
+    with pytest.raises(FluxError, match="one_to_one") as caught:
+        compile_keys(_orders_and_customers({**relationship, "minChildren": 2}))
+    assert caught.value.code.code == "FLX-3005"
+    assert "minChildren 2" in str(caught.value)
+
+
 def test_a_relationship_name_is_unique_within_its_expose() -> None:
     contract = _orders_and_customers()
     contract["exposes"][0]["semantics"]["relationships"].append(dict(COMPOSITE))

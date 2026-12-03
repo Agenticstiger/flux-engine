@@ -334,6 +334,10 @@ $ cp ../simulation.keep simulation.flux.yml
 
 Under `--scale` the child rows and the parent rows are scaled alike but each is rounded on its own. When a run that is planned at scale 1 leaves too few child rows at another scale, the refusal says so and names `--scale`: raise the scale, lower `minChildren` or declare more child rows. See [Size a run, split it and time it](./size-and-split-a-run.md).
 
+## A minimum from the contract
+
+A relationship the contract declares on the child expose may carry `minChildren`, a whole number, default `0`: every parent row has at least that many child rows through it. `fluxsim init` writes it as the `counts` entry's `minChildren`, with or without a histogram of children per parent in the profile. With a histogram, the entry takes the larger of the contract's minimum and the 1 that a `childless` class means, and a class whose counts are all below it takes no weight. With none, the entry holds `minChildren` alone and the children beyond it spread evenly. `init` refuses child rows too few for the minimum, and a histogram whose top count is below it, with [FLX-3403](../reference/errors/FLX-3403.md), naming the relationship. Where the layout may not place the relationship, `init` writes no entry and notes why the minimum is not laid out. See [ADR 0016](../adr/0016-children-per-parent-are-counted.md), amendment of 2026-12-03.
+
 ## Association tables
 
 A table of two foreign keys and no other column pairs the rows of two parents: an enrolment of a student and a course, or a membership of a person and a club. Neither foreign key is part of a key. Its rows are the edges between the two parents. Each parent's number of rows follows a `counts` shape, and an `associations` entry says that the table pairs them ([ADR 0039](../adr/0039-an-association-table-pairs-two-counted-sides.md)). It needs kernel 0.2.0.

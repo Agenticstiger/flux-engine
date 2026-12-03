@@ -62,8 +62,12 @@ from flux_stats.definitions import MARGINAL_HISTOGRAM, MEAN
 __all__ = [
     "CHILDREN_REASON",
     "COUNTED_REASON",
+    "MINIMUM_HOW",
+    "MINIMUM_REASON",
+    "MINIMUM_SETS",
     "Counted",
     "Spread",
+    "check_child_rows",
     "count_children",
     "spread_children",
 ]
@@ -560,6 +564,18 @@ COUNTED_REASON = (
     "(ADR 0016)."
 )
 
+#: Why a foreign key whose relationship the contract gives a ``minChildren`` declares no draw of its own.
+MINIMUM_REASON = (
+    "The contract's minChildren gives every parent row at least that many child rows through "
+    "this relationship, and the counted layout places them, so the foreign key declares no draw "
+    "of its own (ADR 0016)."
+)
+MINIMUM_HOW = "a foreign key, set by the counted layout from the contract's minChildren"
+MINIMUM_SETS = (
+    "the counted layout sets the foreign key from the parent rows, as the contract's minChildren "
+    "asks, so this statistic of its own values adds no bound to it"
+)
+
 _COUNTED_SETS = (
     "the counted layout sets the foreign key from the parent rows, so this statistic of its own "
     "values adds no bound to it"
@@ -675,6 +691,8 @@ def count_children(
     minimum_cell: int,
     fractional_bits: int,
     one_to_one: bool = False,
+    contract_minimum: int = 0,
+    name: str = "",
 ) -> Optional[Counted]:
     """The ``counts`` entry's members for one relationship's histogram of children per parent.
 
@@ -686,6 +704,13 @@ def count_children(
     last class's upper edge is chosen so that its even spread has the mean :func:`_class_means`
     solves from the published total of children, or from the child rows when none is published
     (the layout gives every child a parent, so they are the total it holds).
+
+    A *contract_minimum* is the ``minChildren`` the contract declares for the relationship named
+    *name*. The entry's ``minChildren`` is the larger of it and the 1 that ``childless`` means, and
+    every class below the last whose counts are all under it takes no weight, as the class of none
+    does for ``childless``. A minimum that the shape's top count or the child rows cannot meet is
+    refused (``FLX-3403``) where the contract declares it, and leaves the relationship to the
+    layout it had before where only ``childless`` asks for it.
 
     Returns ``None`` when the relationship publishes no histogram the layout can read: edges that
     are not whole ascending counts, no parent in any class, or a minimum the child rows cannot
@@ -708,12 +733,19 @@ def count_children(
     edges, cells = read
     structural = relationship.get("structural")
     childless = isinstance(structural, list) and "childless" in structural
+    minimum = max(contract_minimum, 1 if childless else 0)
     # The first class is the parents with no child when it holds the one count 0.
     none_class = len(edges) > 2 and edges[0] == 0 and edges[1] == 1
     withheld = [position for position, cell in enumerate(cells) if cell.count is None]
-    if childless and none_class:
-        cells[0] = replace(cells[0], count=0)
-        withheld = [position for position in withheld if position != 0]
+    # A class below the last whose every count is under the minimum holds no parent: for
+    # ``childless`` that is the class of none, and a contract's larger minimum empties more.
+    emptied: List[int] = []
+    for position in range(len(cells) - 1):
+        if minimum and edges[position] >= 0 and edges[position + 1] - 1 < minimum:
+            emptied.append(position)
+            if not contract_minimum or cells[position].count is None:
+                cells[position] = replace(cells[position], count=0)
+            withheld = [item for item in withheld if item != position]
     parents, _ = cell_weights(
         minimum_cell,
         cells,
@@ -722,6 +754,14 @@ def count_children(
         _HISTOGRAM,
         total=_whole(group.get("k")),
     )
+    if contract_minimum:
+        # The parents of a published class the contract's minimum empties are still among the
+        # `k` the profile counted, so they are not left over for a withheld class to take: the
+        # class is emptied after the weights are filled, and the shares are over what remains.
+        parents = [
+            Fraction(0) if position in emptied else weight
+            for position, weight in enumerate(parents)
+        ]
     if sum(parents, Fraction(0)) <= 0:
         return None
     total: Optional[Fraction] = None
@@ -742,13 +782,56 @@ def count_children(
     ]
     if one_to_one:
         return _count_one_to_one(
-            parents, classes, withheld, none_class, childless, pointer, mean, others,
-            child_rows, parent_rows,
+            parents, classes, withheld, none_class, minimum, pointer, mean, others,
+            child_rows, parent_rows, (contract_minimum, name),
         )  # fmt: skip
     return _count_open_classes(
-        classes, edges, means, shares, withheld, childless, pointer, tokens, mean, others,
-        child_rows, parent_rows,
+        classes, edges, means, shares, withheld, minimum, pointer, tokens, mean, others,
+        child_rows, parent_rows, (contract_minimum, name),
     )  # fmt: skip
+
+
+def refuse_minimum(name: str, detail: str) -> FluxError:
+    """``FLX-3403`` for relationship *name*, whose ``minChildren`` the layout cannot meet."""
+    from flux_engine.generator.relations import FLX_3403
+
+    return FluxError(FLX_3403, f"relationship {name!r} declares minChildren: {detail}")
+
+
+def check_child_rows(name: str, child_rows: int, parent_rows: int, minimum: int) -> None:
+    """Refuse (``FLX-3403``) child rows that cannot give each parent row *minimum* children."""
+    try:
+        check_minimum(child_rows, parent_rows, minimum)
+    except FluxError as error:
+        raise refuse_minimum(name, str(error.detail)) from error
+
+
+def _holds_minimum(
+    top: int, child_rows: int, parent_rows: int, minimum: int, asked: Tuple[int, str]
+) -> bool:
+    """Whether an entry whose largest count is *top* can give each parent *minimum* children.
+
+    *asked* is the minimum the contract declares and the relationship's name. A minimum the
+    contract does not ask for (``childless`` alone) that cannot be held leaves the relationship to
+    the layout it had before; one the contract asks for is refused (``FLX-3403``), as the run would
+    refuse it, naming the relationship.
+    """
+    contract_minimum, name = asked
+    if top < minimum:
+        if contract_minimum < 1:
+            return False
+        raise refuse_minimum(
+            name,
+            f"{minimum}, above the most children the histogram allows ({top}); lower "
+            "minChildren or raise the histogram's top count",
+        )
+    try:
+        check_minimum(child_rows, parent_rows, minimum)
+    except FluxError as error:
+        if contract_minimum < 1:
+            return False
+        raise refuse_minimum(name, str(error.detail)) from error
+    return True
 
 
 def _whole_cells(
@@ -770,13 +853,14 @@ def _count_open_classes(
     means: Sequence[Fraction],
     shares: Sequence[str],
     withheld: Sequence[int],
-    childless: bool,
+    minimum: int,
     pointer: Tuple[str, ...],
     tokens: Tuple[str, ...],
     mean: Optional[Tuple[int, Mapping[str, Any]]],
     others: Sequence[Tuple[Tuple[str, ...], str]],
     child_rows: int,
     parent_rows: int,
+    asked: Tuple[int, str],
 ) -> Optional[Counted]:
     """The members of an entry whose last class is open, with the classes' weights."""
     held = class_counts(parent_rows, classes)
@@ -787,16 +871,14 @@ def _count_open_classes(
             "binWeights": shares,
         }
     }
-    if childless:
-        members["minChildren"] = 1
     try:
         shape = classes_of(members["children"])
-        if childless:
-            if shape[-1].high < 1:
-                return None
-            check_minimum(child_rows, parent_rows, 1)
     except FluxError:
         return None
+    if minimum:
+        members["minChildren"] = minimum
+        if not _holds_minimum(shape[-1].high, child_rows, parent_rows, minimum, asked):
+            return None
     used = [(pointer, "the classes of the counts entry's children, with their weights")]
     if mean is not None:
         used.append(
@@ -830,12 +912,13 @@ def _count_one_to_one(
     classes: Sequence[CountClass],
     withheld: Sequence[int],
     none_class: bool,
-    childless: bool,
+    minimum: int,
     pointer: Tuple[str, ...],
     mean: Optional[Tuple[int, Mapping[str, Any]]],
     others: Sequence[Tuple[Tuple[str, ...], str]],
     child_rows: int,
     parent_rows: int,
+    asked: Tuple[int, str],
 ) -> Optional[Counted]:
     """The members of a ``one_to_one`` relationship's entry: the weights of none and of one."""
     if not none_class or child_rows > parent_rows:
@@ -852,11 +935,9 @@ def _count_one_to_one(
     members: dict[str, Any] = {
         "children": {"levels": ["0", "1"], "levelWeights": share_texts([parents[0], parents[1]])}
     }
-    if childless:
-        members["minChildren"] = 1
-        try:
-            check_minimum(child_rows, parent_rows, 1)
-        except FluxError:
+    if minimum:
+        members["minChildren"] = minimum
+        if not _holds_minimum(1, child_rows, parent_rows, minimum, asked):
             return None
     used = [(pointer, "the weights of the counts entry's levels 0 and 1")]
     unused = list(others)

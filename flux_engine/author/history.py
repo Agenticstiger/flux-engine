@@ -51,7 +51,7 @@ from typing import Any, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Se
 
 from flux_engine.author.basis import Label, assumed
 from flux_engine.author.catalogue import published_levels
-from flux_engine.author.children import count_children, declare_counted
+from flux_engine.author.children import check_child_rows, count_children, declare_counted
 from flux_engine.author.columns import ColumnPlan, cell_weights, count_cells, share_texts
 from flux_engine.author.date_spread import DateSpread, declared_spread
 from flux_engine.author.gap_fit import GAP_FIT_ITERATIONS, GapFit, Interval, fit_gap
@@ -113,6 +113,8 @@ class ParentCandidate:
     parent_rows: int
     entry: Optional[Mapping[str, Any]] = None
     tokens: Optional[Tuple[str, ...]] = None
+    #: ``minChildren``: the least children the contract gives each parent through the relationship.
+    minimum: int = 0
 
 
 @dataclass(frozen=True)
@@ -1445,6 +1447,7 @@ def _parent(
                 "over the parent rows as alike as whole counts allow.",
             )
         )
+        _carry_minimum(parent, candidate, entities, written)
         return parent
     tokens, entry = candidate.tokens, candidate.entry
     _list_unused(
@@ -1458,6 +1461,7 @@ def _parent(
     counted = count_children(
         _as_entities(entry), tokens, entities, candidate.parent_rows,
         minimum_cell=source.minimum_cell, fractional_bits=source.fractional_bits,
+        contract_minimum=candidate.minimum, name=candidate.name,
     )  # fmt: skip
     if counted is None or counted.why_not is not None:
         why = (counted.why_not if counted is not None else None) or (
@@ -1466,6 +1470,7 @@ def _parent(
         text = f"no children for the history's parent: {why}"
         _list_unused(entry, tokens, written, means=False, text=text)
         written.notes.append((subject, f"No children per parent is written: {why}."))
+        _carry_minimum(parent, candidate, entities, written)
         return parent
     parent.update(counted.members)
     written.used += [
@@ -1482,6 +1487,27 @@ def _parent(
     if record:
         written.records.append((tokens + ("structural",), record))
     return parent
+
+
+def _carry_minimum(
+    parent: Dict[str, Any], candidate: ParentCandidate, entities: int, written: HistoryWritten
+) -> None:
+    """Write the contract's ``minChildren`` of the relationship on the history's *parent*, as the larger of it and what is there.
+
+    Each entity has a version, so *entities* are the children the parent's rows are given: they
+    must be at least the minimum for each parent row (``FLX-3403``).
+    """
+    if candidate.minimum < 1:
+        return
+    check_child_rows(candidate.name, entities, candidate.parent_rows, candidate.minimum)
+    parent["minChildren"] = max(candidate.minimum, int(parent.get("minChildren", 0)))
+    written.notes.append(
+        (
+            f"history parent {candidate.name}",
+            f"The contract's minChildren, {candidate.minimum}, is written on the history's parent: "
+            "every parent row has at least that many entities.",
+        )
+    )
 
 
 def _statistics_of(entry: Mapping[str, Any]) -> List[Tuple[int, bool]]:
@@ -1545,6 +1571,7 @@ def parent_candidates(
                 rows_of[relationship.target],
                 entry,
                 tokens,
+                relationship.min_children,
             )
         )
     return tuple(found)

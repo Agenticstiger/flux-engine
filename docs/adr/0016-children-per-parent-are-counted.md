@@ -348,3 +348,31 @@ additive.
   exposure would let the coupling mix ranks to that degree.
 - A hook that needs more than one parent's row, or a condition through a link, when a bundle needs one.
 - FLUID gaining a spelling for a minimum or a parent condition, which would move the declaration into the contract.
+
+## Amendment of 2026-12-03: `init` reads `minChildren` from the contract
+
+A relationship the contract declares on the child expose (`exposes[].semantics.relationships[]`, whose `to` names the
+parent) may carry `minChildren`: a whole number, default 0, so that every parent row has at least that many child rows
+through it. The last line of "What would change this decision" is met. The contract reader refuses a `minChildren`
+that is not a whole number of 0 or more, and one above 1 on a `one_to_one` relationship, with `FLX-3005`. The
+entry's own `minChildren` member and the layout are unchanged; `fluxsim init` writes the member, from the contract,
+with or without a statistic of the profile for the relationship:
+
+- With a published histogram of children per parent, the entry's `minChildren` is the larger of the contract's and the
+  1 that a `childless` class means. Each class below the last whose counts are all under it takes no weight, as the
+  class of none does for `childless`; a noisy count the profile published for such a class is not a refusal. A
+  histogram whose top count is below the minimum is refused (`FLX-3403`), naming the relationship, as the run would.
+- With no histogram of that relationship, or no entry for it in the profile, the entry holds `emit`, `relationship`
+  and `minChildren` alone, so the spare children spread evenly (section 1), and the foreign key declares no draw of
+  its own. A profile statistic of the relationship is then listed unused, with the reason.
+- Child rows fewer than the minimum times the parent rows are refused (`FLX-3403`) at `init`, naming the
+  relationship, where the run would refuse them.
+- Where the counted layout may not place the relationship (a key of several columns, a foreign key that declares a
+  `nullFraction` or is drawn given another column, a column a rule of the contract sets, a table the history file
+  holds back, or a parent with a history), no entry is written and a note says why the minimum is not laid out.
+- A history's `parent` over the relationship takes the contract's minimum as its `minChildren` (the larger of it and
+  what is there), counted over entities, and is refused (`FLX-3403`) when the entities are fewer than the minimum
+  times the parent rows (ADR 0017).
+
+The register cites the entry's `minChildren` as resting on the contract, at the relationship's `minChildren`, when the
+contract's value decides it. A contract with no `minChildren` gives the bundle it gave before.

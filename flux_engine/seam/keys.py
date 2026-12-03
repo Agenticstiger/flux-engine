@@ -175,6 +175,9 @@ class Relationship:
     to_columns: Key
     cardinality: str
     join_type: str
+    #: ``minChildren``: the least rows of *source* every row of *target* has through this
+    #: relationship; 0 when the contract declares none.
+    min_children: int = 0
 
 
 @dataclass(frozen=True)
@@ -536,6 +539,7 @@ def _relationship(
             f"{where}: cardinality {cardinality!r} and joinType {join_type!r} must be one of "
             f"{sorted(_CARDINALITIES)} and {sorted(_JOIN_TYPES)}",
         )
+    minimum = _min_children(entry, where, str(cardinality))
     return Relationship(
         name=name,
         source=expose_id,
@@ -544,7 +548,28 @@ def _relationship(
         to_columns=to_columns,
         cardinality=str(cardinality),
         join_type=str(join_type),
+        min_children=minimum,
     )
+
+
+def _min_children(entry: Mapping[str, Any], where: str, cardinality: str) -> int:
+    """``minChildren``: a whole number of 0 or more, 0 when absent; at most 1 for a ``one_to_one``."""
+    if "minChildren" not in entry:
+        return 0
+    value = entry["minChildren"]
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise FluxError(
+            FLX_3005,
+            f"{where}: minChildren {value!r} is not a whole number of 0 or more; "
+            "it is the least child rows every parent row has",
+        )
+    if cardinality == "one_to_one" and value > 1:
+        raise FluxError(
+            FLX_3005,
+            f"{where}: minChildren {value} is above 1 on a one_to_one relationship, "
+            "which gives no parent a second child",
+        )
+    return value
 
 
 def _key_columns(value: Any, where: str, code: ErrorCode = FLX_3005) -> Key:
