@@ -342,7 +342,7 @@ def test_a_bundle_with_no_block_is_refused_naming_what_is_missing(tmp_path: Path
 
 
 def test_a_clone_with_no_reach_needs_a_stop_at_pace_max(recorded: Recorded, tmp_path: Path) -> None:
-    with pytest.raises(CloneUsageError, match="--ticks or --to"):
+    with pytest.raises(CloneUsageError, match="--ticks or --until"):
         _start(recorded, tmp_path, "endless")
     # A bad pace, a stop given twice and a bad count are usage errors, never a record that fails.
     with pytest.raises(CloneUsageError):

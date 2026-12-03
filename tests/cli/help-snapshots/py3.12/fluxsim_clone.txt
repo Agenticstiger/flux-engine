@@ -6,6 +6,9 @@ per tick and a Merkle tree head over them. Nothing about the pace or where a
 run paused is in a digest. No row depends on the tick size, but the head does.
 
 examples:
+  # run a bundle's genesis and keep a clone going until `clone stop`
+  fluxsim clone up ./library --clone-dir ./clone --tick PT1H --pace x3600
+
   # start a clone of a recorded run and step it 30 ticks
   fluxsim clone start ./bundle --run-id de72fa4b22711c52 --clone-dir ./clone --ticks 30
 
@@ -18,10 +21,16 @@ options:
 commands:
   start       start a clone of a recorded run
   step        step a clone on
-  resume      resume a clone from its latest checkpoint, or from genesis
+  resume      run a paused clone on, or resume a stopped one from its latest
+              checkpoint
   try         the first ticks of a clone, printed: a built-in demo world, or a
               bundle
   status      show where a clone stands
+  up          run a bundle's genesis and keep a clone of it going until
+              stopped
+  pause       ask a running clone to pause
+  speed       give a running clone a new pace
+  stop        ask a running clone to stop
   replay      recompute a clone's head from the bundle and the run alone
   verify      read a clone back and check its record, its row order and its
               windows

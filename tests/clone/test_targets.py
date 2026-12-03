@@ -1,0 +1,200 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""The targets of a clone's rows: standard output and a file, relaying committed ticks only."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, List, Mapping, Sequence, Tuple
+
+import pytest
+
+from flux_engine.clone import resume_clone, start_clone
+from flux_engine.clone.directory import CloneDirectory
+from flux_engine.clone.leaf import head
+from flux_engine.clone.run import CloneUsageError
+from flux_engine.clone.targets import TargetRefused, open_target
+from tests.clone._recorded import Recorded, build
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(scope="module")
+def recorded(tmp_path_factory: pytest.TempPathFactory) -> Recorded:
+    return build(tmp_path_factory.mktemp("recorded"))
+
+
+def _start(held: Recorded, clone: Path, **options: Any) -> Any:
+    return start_clone(
+        held.bundle, run_id=held.run_id, state_dir=held.state, clone_dir=clone, **options
+    )
+
+
+class _Watcher:
+    """A relay that looks at the directory each time it is given a tick."""
+
+    def __init__(self, clone: Path) -> None:
+        self.clone = clone
+        self.seen: List[Tuple[int, int]] = []
+        self.began: Sequence[bytes] = ()
+
+    def begin(self, leaves: Sequence[bytes]) -> None:
+        self.began = leaves
+
+    def tick(self, tick: int, streams: Mapping[str, bytes], leaf: bytes) -> None:
+        with CloneDirectory.open(self.clone) as directory:
+            self.seen.append((tick, directory.committed_tick()))
+            assert directory.leaves()[tick] == leaf
+            for name, content in streams.items():
+                assert directory.read_stream_tick(name, tick, limit=1 << 30) == content
+
+
+def test_a_tick_is_relayed_only_after_its_manifest_is_committed(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    clone = tmp_path / "clone"
+    watcher = _Watcher(clone)
+    _start(recorded, clone, ticks=3, relay=watcher)
+    assert watcher.seen == [(1, 1), (2, 2), (3, 3)]
+    assert len(watcher.began) == 1
+
+
+def test_a_tick_that_fails_to_commit_is_not_relayed(
+    recorded: Recorded, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watcher = _Watcher(tmp_path / "clone")
+
+    def broken(self: CloneDirectory, k: int, streams: Any, leaf: bytes) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(CloneDirectory, "write_tick", broken)
+    with pytest.raises(OSError):
+        _start(recorded, tmp_path / "clone", ticks=2, relay=watcher)
+    assert watcher.seen == []
+
+
+def test_a_file_target_ends_in_a_progress_line_that_names_the_head(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    clone, out = tmp_path / "clone", tmp_path / "rows.ndjson"
+    with open_target(str(out)) as target:
+        report = _start(recorded, clone, ticks=3, relay=target)
+    lines = out.read_bytes().splitlines()
+    last = json.loads(lines[-1])
+    assert last == {"progress": {"head": report.head, "tick": 3}}
+    progress = [json.loads(line) for line in lines if line.startswith(b'{"progress"')]
+    assert [p["progress"]["tick"] for p in progress] == [1, 2, 3]
+    with CloneDirectory.open(clone) as directory:
+        leaves = directory.leaves()
+        for held in progress:
+            assert held["progress"]["head"] == head(leaves[: held["progress"]["tick"] + 1])
+    assert (out.stat().st_mode & 0o077) == 0
+
+
+def test_the_rows_of_a_file_are_the_clones_stored_rows(recorded: Recorded, tmp_path: Path) -> None:
+    clone, out = tmp_path / "clone", tmp_path / "rows.ndjson"
+    with open_target(str(out)) as target:
+        _start(recorded, clone, ticks=3, relay=target)
+    rows = [line for line in out.read_bytes().splitlines() if not line.startswith(b'{"progress"')]
+    with CloneDirectory.open(clone) as directory:
+        (name,) = directory.manifest["streams"]
+        stored = b"".join(
+            directory.read_stream_tick(name, k, limit=1 << 30) or b"" for k in (1, 2, 3)
+        )
+    assert rows == stored.splitlines()
+
+
+def test_a_resume_with_the_same_file_goes_on_from_its_progress_line(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    clone, out = tmp_path / "clone", tmp_path / "rows.ndjson"
+    with open_target(str(out)) as target:
+        _start(recorded, clone, ticks=2, relay=target)
+    with open_target(str(out), clone_dir=clone) as target:
+        report = resume_clone(
+            clone, ticks=2, bundle_dir=recorded.bundle, state_dir=recorded.state, relay=target
+        )
+    ticks = [
+        json.loads(line)["progress"]["tick"]
+        for line in out.read_bytes().splitlines()
+        if line.startswith(b'{"progress"')
+    ]
+    assert ticks == [1, 2, 3, 4]
+    assert json.loads(out.read_bytes().splitlines()[-1])["progress"]["head"] == report.head
+
+
+def test_a_clone_ahead_of_its_file_is_caught_up_from_its_committed_ticks(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    clone, out = tmp_path / "clone", tmp_path / "rows.ndjson"
+    full = tmp_path / "full.ndjson"
+    with open_target(str(full)) as target:
+        _start(recorded, tmp_path / "other", ticks=3, relay=target)
+    _start(recorded, clone, ticks=3)
+    with open_target(str(out), clone_dir=clone):
+        pass
+    assert out.read_bytes() == full.read_bytes()
+
+
+def test_a_file_whose_progress_line_the_leaves_do_not_match_is_refused(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    clone, out = tmp_path / "clone", tmp_path / "rows.ndjson"
+    with open_target(str(out)) as target:
+        _start(recorded, clone, ticks=2, relay=target)
+    text = out.read_text("ascii")
+    wrong = (
+        text[: text.rindex("sha256:") + 7]
+        + ("0" if "0" != text[-12] else "1")
+        + text[text.rindex("sha256:") + 8 :]
+    )
+    out.write_text(wrong, "ascii")
+    before = out.read_bytes()
+    with pytest.raises(TargetRefused, match="does not match the clone's leaves"):
+        open_target(str(out), clone_dir=clone)
+    assert out.read_bytes() == before
+
+
+def test_a_file_that_is_ahead_of_the_clone_is_refused(recorded: Recorded, tmp_path: Path) -> None:
+    clone, longer, out = tmp_path / "clone", tmp_path / "longer", tmp_path / "rows.ndjson"
+    with open_target(str(out)) as target:
+        _start(recorded, longer, ticks=3, relay=target)
+    _start(recorded, clone, ticks=1)
+    with pytest.raises(TargetRefused, match="does not match"):
+        open_target(str(out), clone_dir=clone)
+
+
+def test_a_file_of_rows_with_no_progress_line_is_refused(tmp_path: Path) -> None:
+    out = tmp_path / "rows.ndjson"
+    out.write_text('[1,2,3]\n{"other":1}\n', "ascii")
+    with pytest.raises(TargetRefused, match="does not end in a progress line"):
+        open_target(str(out))
+
+
+def test_a_new_run_refuses_a_file_that_already_holds_rows(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    out = tmp_path / "rows.ndjson"
+    with open_target(str(out)) as target:
+        _start(recorded, tmp_path / "clone", ticks=1, relay=target)
+    with pytest.raises(TargetRefused, match="already holds rows"):
+        open_target(str(out))
+
+
+def test_a_kafka_target_is_not_built_yet(tmp_path: Path) -> None:
+    with pytest.raises(CloneUsageError, match="kafka: is not built yet"):
+        open_target("kafka:localhost:9092")
+    with pytest.raises(CloneUsageError, match="empty"):
+        open_target("")
+
+
+def test_a_link_is_not_followed_for_a_file_target(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    real.write_text("", "ascii")
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    with pytest.raises(TargetRefused, match="cannot be opened"):
+        open_target(str(link))

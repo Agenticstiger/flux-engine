@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from flux_engine.clone import start_clone
-from flux_engine.clone.badge import PRIVACY_RECEIPT_KEY, badge_for
+from flux_engine.clone.badge import badge_for
 from flux_engine.clone.directory import CloneDirectory
 from flux_engine.stages.layout import RunLayout
 from flux_engine.stages.plan import PROFILE_PIN_KEY
@@ -67,24 +67,15 @@ def test_a_pinned_profile_with_no_privacy_receipt_reads_unverified(
     assert badge.receipt_digest is None
 
 
-def test_a_pinned_profile_with_a_receipt_reads_unverified_not_checked_and_names_the_digest(
+def test_a_privacy_receipt_member_in_the_plan_is_not_read(
     recorded: Recorded, tmp_path: Path
 ) -> None:
-    clone = _with_plan(
-        recorded, tmp_path, **{PROFILE_PIN_KEY: DIGEST, PRIVACY_RECEIPT_KEY: "sha256:" + "e" * 64}
-    )
+    digest = "sha256:" + "e" * 64
+    clone = _with_plan(recorded, tmp_path, **{PROFILE_PIN_KEY: DIGEST, "privacyReceipt": digest})
     with CloneDirectory.open(clone) as directory:
         badge = badge_for(directory)
-    assert badge.text == "unverified: not checked"
-    assert badge.receipt_digest == "sha256:" + "e" * 64
-
-
-def test_a_receipt_that_is_not_a_digest_is_no_receipt(recorded: Recorded, tmp_path: Path) -> None:
-    clone = _with_plan(
-        recorded, tmp_path, **{PROFILE_PIN_KEY: DIGEST, PRIVACY_RECEIPT_KEY: "not a digest"}
-    )
-    with CloneDirectory.open(clone) as directory:
-        assert badge_for(directory).text == "unverified: no privacy receipt"
+    assert badge.text == "unverified: no privacy receipt"
+    assert badge.receipt_digest is None
 
 
 def test_evidence_that_cannot_be_read_is_never_a_better_badge(

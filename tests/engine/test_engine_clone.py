@@ -16,6 +16,7 @@ import inspect
 import json
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable, Iterator, List
 
@@ -465,3 +466,45 @@ def test_the_soft_timeout_still_raises_for_a_clone_call(
             await engine.clone_status(tmp_path, timeout=0.01)
 
     asyncio.run(go())
+
+
+# -- detach, for real ---------------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the control file is POSIX only")
+def test_detach_starts_a_real_fluxsim_clone_up_on_the_demo_world_and_stop_ends_it(
+    tmp_path: Path,
+) -> None:
+    from flux_engine.clone.control import liveness
+    from flux_engine.clone.demo import save_demo
+
+    library = tmp_path / "library"
+    save_demo(library)
+    target = tmp_path / "clone"
+    started = _run(
+        engine.clone_up(
+            library,
+            detach=True,
+            clone_dir=target,
+            state_dir=tmp_path / "state",
+            tick="PT1H",
+            pace="x3600",
+        )
+    )
+    try:
+        assert started.success, started.stderr
+        assert started.artifacts["detached"] is True and read_live(target) is not None
+        assert liveness(target) in ("running", "paused")
+        stopped = _run(engine.clone_stop(target))
+        assert stopped.success and stopped.artifacts["control"].state_now == "stopped"
+    finally:
+        import os
+        import signal
+
+        pid = started.artifacts.get("pid")
+        if pid is not None and liveness(target) != "stopped":
+            os.kill(pid, signal.SIGKILL)
+    deadline = time.monotonic() + 30
+    while liveness(target) != "stopped" and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert liveness(target) == "stopped"

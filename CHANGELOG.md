@@ -423,7 +423,25 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `clone_speed` and `clone_stop`. `clone_up` without `detach` runs to `ticks` or `until`, and is refused without
   either, since a clone that runs on is never run inside a call. `clone_status` reads the badge from one function
   over the clone's recorded evidence: `declared numbers only` for a bundle that pins no profile,
-  `unverified: no privacy receipt` for a pinned profile with no receipt, and `unverified: not checked` otherwise.
+  `unverified: no privacy receipt` for a pinned profile, since a run records no privacy receipt yet, and
+  `unverified: not checked` when the run's plan cannot be read.
+- `fluxsim clone up BUNDLE` runs the bundle's genesis itself, records the run in the clone, starts the clone and
+  keeps it running until `clone stop`, a signal, `--ticks N` or `--until T`. `--to` names where rows go besides the
+  clone directory: `-` for standard output or a file path (a `kafka:` target is refused with a usage error until it
+  is built). A target receives a tick only after the tick's manifest is committed, one JSON line per row as the
+  directory stores it; a file is owner-only and ends with a progress line naming its last tick and the head
+  through it, and `clone resume --to FILE` refuses a file whose progress line the clone's leaves do not match, and
+  catches a file up that is behind its clone. `--to -` with `--json` is a usage error. `clone_up(detach=True)` now
+  starts a real `fluxsim clone up` as a child process and returns once it has written its first acknowledgement.
+- `fluxsim clone pause`, `speed` and `stop` write one request to a running clone through its control file as the
+  `cli` surface and report the state the clone acknowledged, or exit 1 when none came within `--wait SECONDS`;
+  `stop` also waits for the process to exit. `fluxsim clone resume` is told apart by the directory's writer lock: a
+  clone whose process holds it is asked to run on (a paused clone runs on, a running one says so), and a clone no
+  process runs is resumed from its latest checkpoint or from genesis as before. `fluxsim clone status` adds the
+  clone's state from the liveness probe, its pace, ticks per second and lag, the sequence number and surface of
+  the last request it acknowledged and its badge, and `--watch` reads again every second until interrupted.
+- The stop at a date is `--until T` on `clone start`, `step`, `resume` and `up`; `--to` names a target. The date
+  flag of the first three was `--to T` and never shipped in a release, so there is no alias.
 
 ## 0.14.0 - 2026-11-29
 

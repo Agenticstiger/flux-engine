@@ -6,21 +6,20 @@
 
 Every surface shows one badge per clone, and none makes it. :func:`badge_for` reads what the
 clone's genesis leaf cites: the run whose digest is leaf 0, and in that run's recorded plan whether
-the Simulation pinned a profile and whether the run recorded a privacy receipt.
+the Simulation pinned a profile.
 
 * A run that pins no profile reads ``declared numbers only``: its numbers come from no records.
-* A run that pins a profile and records no privacy receipt reads ``unverified: no privacy receipt``.
-* Otherwise it reads ``unverified: not checked``. Nothing here says ``verified`` yet: that needs
-  ``fluxsim verify`` over the receipt, and a badge is never better than what was checked.
+* A run that pins a profile reads ``unverified: no privacy receipt``: a run records no privacy
+  receipt yet, so there is nothing to check. When runs record one, this function reads it from
+  where they write it, and a badge is never better than what was checked.
 
-A surface shows :attr:`~flux_engine.api.clone.CloneBadge.text`, the reason and the receipt's digest
-when there is one, and never computes any of them.
+A surface shows :attr:`~flux_engine.api.clone.CloneBadge.text` and the reason, and never computes
+either.
 """
 
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -28,13 +27,7 @@ from flux_engine.api.clone import CloneBadge
 from flux_engine.clone.directory import CloneDirectory
 from flux_engine.core.errors import FluxError
 
-__all__ = ["PRIVACY_RECEIPT_KEY", "badge_for"]
-
-#: The member of a run's recorded plan that names the digest of the privacy receipt the run wrote.
-#: A run that writes none has no such member.
-PRIVACY_RECEIPT_KEY = "privacyReceipt"
-
-_DIGEST = re.compile(r"\Asha256:[0-9a-f]{64}\Z")
+__all__ = ["badge_for"]
 
 
 def _unreadable(why: str) -> CloneBadge:
@@ -70,14 +63,7 @@ def badge_for(directory: CloneDirectory) -> CloneBadge:
         return CloneBadge(
             "declared numbers only", "the bundle pins no profile: its numbers come from no records"
         )
-    receipt = plan.get(PRIVACY_RECEIPT_KEY)
-    if not isinstance(receipt, str) or _DIGEST.match(receipt) is None:
-        return CloneBadge(
-            "unverified: no privacy receipt",
-            "the run pins a profile and records no privacy receipt",
-        )
     return CloneBadge(
-        "unverified: not checked",
-        "the run records a privacy receipt, which has not been checked against its evidence",
-        receipt_digest=receipt,
+        "unverified: no privacy receipt",
+        "the run pins a profile and records no privacy receipt",
     )

@@ -122,12 +122,12 @@ def test_a_bundle_with_no_continuation_block_is_refused_with_the_explain_pointer
     assert "fluxsim explain FLX-3403" in capsys.readouterr().err
 
 
-def test_ticks_and_to_cannot_be_given_together(
+def test_ticks_and_until_cannot_be_given_together(
     recorded: Recorded, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     for argv in (
-        _start_argv(recorded, tmp_path / "a", "--ticks", "1", "--to", "2026-01-05"),
-        ["clone", "step", str(tmp_path / "a"), "--ticks", "1", "--to", "2026-01-05"],
+        _start_argv(recorded, tmp_path / "a", "--ticks", "1", "--until", "2026-01-05"),
+        ["clone", "step", str(tmp_path / "a"), "--ticks", "1", "--until", "2026-01-05"],
     ):
         with pytest.raises(SystemExit) as exited:
             main(argv)
@@ -282,9 +282,14 @@ def test_the_tick_size_claim_is_that_no_row_depends_on_it_but_the_head_does(
 
 
 def test_status_escapes_every_name_it_prints(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    recorded: Recorded,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     from flux_engine.clone import run
+
+    _, clone = _started(recorded, tmp_path / "clone", capsys, 1)
 
     held = run.CloneStatus(
         clone_id="sha256:" + "0" * 64,
@@ -297,7 +302,7 @@ def test_status_escapes_every_name_it_prints(
         streams=("s\x1b[31m",),
     )
     monkeypatch.setattr(run, "clone_status", lambda _path: held)
-    assert main(["clone", "status", "ignored"]) == 0
+    assert main(["clone", "status", str(clone)]) == 0
     out = capsys.readouterr().out
     assert "\x1b" not in out and "\x07" not in out and "\nFAKE" not in out
     assert "'e\\nFAKE'" in out

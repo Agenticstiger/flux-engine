@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
@@ -38,7 +39,9 @@ from flux_engine.clone.run import CloneError, CloneUsageError
 from flux_engine.core.errors import FluxError
 
 __all__ = [
+    "Reading",
     "control_stage",
+    "reading_of",
     "resume_stage",
     "status_stage",
     "try_stage",
@@ -105,7 +108,20 @@ def try_stage(
 # -- status ---------------------------------------------------------------------------------------
 
 
-def view_of(clone_dir: Union[str, Path]) -> CloneView:
+@dataclass(frozen=True)
+class Reading:
+    """One reading of a clone: the directory's status, the view built from it, the last request.
+
+    :attr:`request` is the writer's last acknowledgement, kept even when no process runs the clone
+    (it says who asked last); it is ``None`` when no request was ever acknowledged.
+    """
+
+    held: Any
+    view: CloneView
+    request: Optional[Any]
+
+
+def reading_of(clone_dir: Union[str, Path]) -> Reading:
     """One reading of the clone in *clone_dir*: its directory, its writer's lock and its badge.
 
     The state is told by the directory's writer lock alone. The pace, rate and lag are the
@@ -118,11 +134,12 @@ def view_of(clone_dir: Union[str, Path]) -> CloneView:
 
     held = clone_status(clone_dir)
     state = liveness(clone_dir)
-    live = None if state == "stopped" else read_live(clone_dir)
+    recorded = read_live(clone_dir)
+    live = None if state == "stopped" else recorded
     with CloneDirectory.open(clone_dir) as directory:
         badge = badge_for(directory)
     reach = held.reach
-    return CloneView(
+    view = CloneView(
         clone_id=held.clone_id,
         tick=held.tick,
         head=held.head,
@@ -143,6 +160,13 @@ def view_of(clone_dir: Union[str, Path]) -> CloneView:
         ticks_per_second=None if live is None else live.ticks_per_second,
         lag_ms=None if live is None else live.lag_ms,
     )
+    request = recorded if recorded is not None and recorded.sequence > 0 else None
+    return Reading(held=held, view=view, request=request)
+
+
+def view_of(clone_dir: Union[str, Path]) -> CloneView:
+    """One reading of the clone in *clone_dir* as a :class:`~flux_engine.api.clone.CloneView`."""
+    return reading_of(clone_dir).view
 
 
 def status_stage(clone_dir: Union[str, Path]) -> StageResult:
@@ -343,6 +367,8 @@ def up_stage(
     behind: Optional[str] = None,
     detach: bool = False,
     state_dir: Union[str, Path, None] = None,
+    to: Optional[str] = None,
+    foreground: bool = False,
 ) -> StageResult:
     """``clone up``: run *bundle*'s genesis, then start a clone of that run.
 
@@ -350,13 +376,17 @@ def up_stage(
     needed. With *detach* it is started as a child process (``fluxsim clone up``) and the call
     returns once the child has acknowledged its first request slot; from then on the clone is
     steered through its control file.
+
+    *to* names where rows go besides the clone directory (``-`` for standard output, or a file),
+    and *foreground* lets the clone run with no stop condition: it is for ``fluxsim clone up``
+    itself, a process that takes the signals and the control file, and is not a facade keyword.
     """
 
     def work() -> StageResult:
         from flux_engine.clone.run import parse_instant, parse_pace, start_clone
         from flux_engine.clone.ticks import parse_tick
 
-        if not detach and ticks is None and until is None:
+        if not detach and not foreground and ticks is None and until is None:
             raise CloneUsageError(
                 "a clone that runs on is never run inside a call: give ticks or until, or "
                 "detach=True to start it as a process of its own"
@@ -371,19 +401,28 @@ def up_stage(
         state = Path(state_dir) if state_dir is not None else Path(_DEFAULT_STATE)
         target = Path(clone_dir) if clone_dir is not None else state / "clones" / _name_of(bundle)
         if detach:
-            return _detached(bundle, target, state, tick, pace, behind, ticks, until)
-        run_id = _genesis_run(Path(bundle), state)
-        report = start_clone(
-            bundle,
-            run_id=run_id,
-            state_dir=state,
-            clone_dir=target,
-            tick_ms=tick_ms,
-            pace=pace or "max",
-            ticks=ticks,
-            to=stop_at,
-            behind=behind or "wait",
-        )
+            return _detached(bundle, target, state, tick, pace, behind, ticks, until, to)
+        from flux_engine.clone.targets import open_target
+
+        # Opened before the genesis run: a target that cannot be used refuses before any work.
+        sink = None if to is None else open_target(to)
+        try:
+            run_id = _genesis_run(Path(bundle), state)
+            report = start_clone(
+                bundle,
+                run_id=run_id,
+                state_dir=state,
+                clone_dir=target,
+                tick_ms=tick_ms,
+                pace=pace or "max",
+                ticks=ticks,
+                to=stop_at,
+                behind=behind or "wait",
+                relay=sink,
+            )
+        finally:
+            if sink is not None:
+                sink.close()
         document = report.as_document()
         document.update({"cloneDir": str(target), "runId": run_id})
         return StageResult(stage="clone-up", exit_code=0, _artifacts=document)
@@ -400,6 +439,7 @@ def _detached(
     behind: Optional[str],
     ticks: Optional[int],
     until: Optional[str],
+    to: Optional[str] = None,
 ) -> StageResult:
     if sys.platform == "win32":  # pragma: no cover - the CI matrix runs Linux and macOS
         raise CloneUsageError(
@@ -427,6 +467,10 @@ def _detached(
         argv += ["--ticks", str(ticks)]
     if until is not None:
         argv += ["--until", until]
+    if to is not None:
+        if to == "-":
+            raise CloneUsageError("a detached clone has no standard output to relay rows to")
+        argv += ["--to", to]
     process = _spawn_clone_up(argv)
     _await_first_ack(target, process, _DETACH_WAIT_SECONDS)
     return StageResult(

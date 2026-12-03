@@ -56,7 +56,19 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Mapping,
+    Optional,
+    Protocol,
+    Sequence,
+    Tuple,
+    Union,
+)
 
 from flux_engine.clone import checkpoint as checkpoint_mod
 from flux_engine.clone import leaf as leaf_mod
@@ -129,6 +141,16 @@ __all__ = [
 POLL_SECONDS = 0.2
 #: How long a writer leaves ``live.json`` as it is while nothing is asked of it.
 _PUBLISH_SECONDS = 1.0
+
+
+class Relay(Protocol):
+    """Where a run relays its rows besides the clone directory (:mod:`flux_engine.clone.targets`)."""
+
+    def begin(self, leaves: Sequence[bytes]) -> None:
+        """The clone's leaves, genesis first, as the run starts."""
+
+    def tick(self, tick: int, streams: Mapping[str, bytes], leaf: bytes) -> None:
+        """A tick whose manifest is committed: its stream bytes in the clone's order, and its leaf."""
 
 
 class CloneError(ValueError):
@@ -257,7 +279,7 @@ def parse_pace(text: str) -> _Pace:
 
 
 def parse_instant(text: str) -> int:
-    """An ISO 8601 date or UTC instant as milliseconds since the epoch, for ``--to``."""
+    """An ISO 8601 date or UTC instant as milliseconds since the epoch, for ``--until``."""
     try:
         if len(text) == 10:
             moment = datetime.fromisoformat(text).replace(tzinfo=timezone.utc)
@@ -266,7 +288,7 @@ def parse_instant(text: str) -> int:
             if moment.tzinfo is None:
                 moment = moment.replace(tzinfo=timezone.utc)
     except ValueError:
-        raise CloneUsageError(f"--to is an ISO 8601 date or UTC instant: {text!r}") from None
+        raise CloneUsageError(f"--until is an ISO 8601 date or UTC instant: {text!r}") from None
     return (
         int(moment.timestamp() * 1000)
         if moment.microsecond == 0
@@ -1275,8 +1297,11 @@ def _drive(
     clock: WallClock,
     stop: threading.Event,
     checkpoints: _Checkpoints,
+    relay: Optional[Relay] = None,
 ) -> Tuple[str, int]:
     """Commit ticks until *target*, the reach, a stop request or a signal; the reason and the ticks made.
+
+    *relay*, when given, is called with each tick once its manifest is committed.
 
     A checkpoint follows a tick when one is due, and the tick a run stops at always has one. A
     run that fails writes none at the failure: the checkpoint before it stands.
@@ -1298,6 +1323,8 @@ def _drive(
     try:
         with _signals(stop):
             steer.started()
+            if relay is not None:
+                relay.begin(directory.leaves())
             stopped, made = _drive_ticks(
                 world,
                 directory,
@@ -1307,6 +1334,7 @@ def _drive(
                 stop=stop,
                 checkpoints=checkpoints,
                 steer=steer,
+                relay=relay,
             )
             checkpoints.at_stop()
     finally:
@@ -1324,6 +1352,7 @@ def _drive_ticks(
     stop: threading.Event,
     checkpoints: _Checkpoints,
     steer: _Steer,
+    relay: Optional[Relay] = None,
 ) -> Tuple[str, int]:
     limit = world.last_tick()
     made = 0
@@ -1361,6 +1390,9 @@ def _drive_ticks(
         data, leaf = world.step(k)
         directory.write_tick(k, data, leaf)
         made += 1
+        if relay is not None:
+            # After the commit: a target never holds a tick the directory does not.
+            relay.tick(k, data, leaf)
         steer.ticked()
         if stop.is_set():
             return "signal", made
@@ -1372,7 +1404,7 @@ def _target(
     world: _World, committed: int, ticks: Optional[int], to: Optional[int]
 ) -> Optional[int]:
     if ticks is not None and to is not None:
-        raise CloneUsageError("--ticks and --to are two ways to stop; give one")
+        raise CloneUsageError("--ticks and --until are two ways to stop; give one")
     target: Optional[int] = None
     if ticks is not None:
         if isinstance(ticks, bool) or ticks < 0:
@@ -1382,7 +1414,7 @@ def _target(
         target = max(committed, tick_through(world.g_ms, world.tick_ms, to))
         if world.reach is not None and to > world.reach.until:
             check_reach(
-                world.reach, to, kind=LogicalKind.TIMESTAMP, emit=world.history_emit, what="--to"
+                world.reach, to, kind=LogicalKind.TIMESTAMP, emit=world.history_emit, what="--until"
             )
     if target is not None and world.reach is not None and target > committed:
         _, end = tick_bounds(world.g_ms, world.tick_ms, target)
@@ -1406,10 +1438,10 @@ def _target(
 
 
 def _require_a_stop(world: _World, target: Optional[int], pace: _Pace) -> None:
-    """Refuse (a usage error) a run that nothing would stop: no ticks, no ``--to``, no reach, pace max."""
+    """Refuse (a usage error) a run that nothing would stop: no ticks, no ``--until``, no reach, pace max."""
     if target is None and world.reach is None and pace.kind == "max":
         raise CloneUsageError(
-            "the clone has no reach, so --ticks or --to is needed to stop a run at pace max"
+            "the clone has no reach, so --ticks or --until is needed to stop a run at pace max"
         )
 
 
@@ -1454,6 +1486,7 @@ def start_clone(
     zone: Optional[str] = None,
     clock: Optional[WallClock] = None,
     stop: Optional[threading.Event] = None,
+    relay: Optional[Relay] = None,
 ) -> CloneReport:
     """Start a clone of a recorded run in *clone_dir* and step it to the stop condition."""
     parsed = parse_pace(pace)
@@ -1500,6 +1533,7 @@ def start_clone(
             clock=wall,
             stop=stop or threading.Event(),
             checkpoints=checkpoints,
+            relay=relay,
         )
         return _report(directory, world, stopped, made, notes=checkpoints.notes())
 
@@ -1515,6 +1549,7 @@ def step_clone(
     state_dir: Union[str, Path, None] = None,
     clock: Optional[WallClock] = None,
     stop: Optional[threading.Event] = None,
+    relay: Optional[Relay] = None,
 ) -> CloneReport:
     """Step a clone on from its latest checkpoint; the ticks after it are regenerated and checked first."""
     return resume_clone(
@@ -1527,6 +1562,7 @@ def step_clone(
         state_dir=state_dir,
         clock=clock,
         stop=stop,
+        relay=relay,
     )
 
 
@@ -1542,6 +1578,7 @@ def resume_clone(
     state_dir: Union[str, Path, None] = None,
     clock: Optional[WallClock] = None,
     stop: Optional[threading.Event] = None,
+    relay: Optional[Relay] = None,
 ) -> CloneReport:
     """Resume a clone: restore its latest checkpoint, regenerate and check the ticks after it, step on.
 
@@ -1623,6 +1660,7 @@ def resume_clone(
             clock=wall,
             stop=stop or threading.Event(),
             checkpoints=checkpoints,
+            relay=relay,
         )
         return _report(
             directory,
