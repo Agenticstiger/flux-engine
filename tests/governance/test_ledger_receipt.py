@@ -241,3 +241,39 @@ def test_a_clone_starts_from_a_run_that_has_a_receipt(tmp_path: Path) -> None:
             bundle, run_id=run_id, state_dir=state, simulation_id=None, zone=None, tick_ms=1000
         )
     assert caught.value.code.code == "FLX-3403", str(caught.value)
+
+
+@pytest.mark.integration
+def test_a_receipt_beside_a_plan_that_names_none_is_refused(tmp_path: Path) -> None:
+    from flux_engine.stages.apply import apply
+    from flux_engine.stages.plan import plan
+    from tests.stages.conftest import FIXTURE_BUNDLE
+
+    state = tmp_path / "state"
+    planned = plan(FIXTURE_BUNDLE, state_dir=state)
+    run_dir = Path(planned.artifacts["run_dir"])
+    (run_dir / "privacy-receipt.json").write_text('{"receiptFormat": "1-0-0"}', encoding="utf-8")
+    refused = apply(FIXTURE_BUNDLE, run_id=planned.artifacts["run_id"], state_dir=state)
+    assert refused.error_code == "FLX-2102", refused.stderr
+    assert "names no privacyReceipt" in refused.stderr
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("form", ["a key twice", "a float"])
+def test_a_receipt_two_readers_could_read_differently_is_refused(tmp_path: Path, form: str) -> None:
+    from flux_engine.stages.apply import apply
+    from flux_engine.stages.plan import plan
+
+    bundle = _bundle(tmp_path)
+    state = tmp_path / "state"
+    planned = plan(bundle, state_dir=state, profile=tmp_path / "telco.profile.json")
+    path = Path(planned.artifacts["run_dir"]) / "privacy-receipt.json"
+    text = path.read_text("utf-8").strip()
+    if form == "a key twice":
+        # The last key wins for this reader, so the digest is the plan's; a first-key reader
+        # would read another budget.
+        path.write_text('{"budget": {"rho": "9"}, ' + text[1:], encoding="utf-8")
+    else:
+        path.write_text(text[:-1] + ', "x": 1.5}', encoding="utf-8")
+    refused = apply(bundle, run_id=planned.artifacts["run_id"], state_dir=state)
+    assert refused.error_code == "FLX-2102", refused.stderr

@@ -27,6 +27,7 @@ zero.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, TypeGuard, Union
 
@@ -178,31 +179,48 @@ def _ledger(trace: Any, components: Sequence[str]) -> List[Mapping[str, Any]]:
     return [record for record in trace.records if component_of(record["op"]) in wanted]
 
 
+def _unique_keys(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        raise ValueError("a key is written twice")
+    return found
+
+
 def _plan_receipt(layout: RunLayout, document: Mapping[str, Any]) -> None:
     """Refuse (``FLX-2102``) a run whose ``privacy-receipt.json`` is not the one its plan names.
 
     A plan whose run has a ledger names the receipt's digest (``privacyReceipt``), so the receipt
-    beside it is bound to the plan digest: one that is missing, unreadable or swapped is refused
-    before anything reads the run. A plan that names none is not checked.
+    beside it is bound to the plan digest: one that is missing, unreadable, swapped, or that writes
+    a key twice (two readers could then read two receipts) is refused before anything reads the
+    run. A plan that names none has no receipt beside it, and one there is refused too: nothing
+    would bind it, yet it would travel with the run's evidence.
     """
     from flux_engine.governance.ledger_receipt import RECEIPT_KEY, receipt_digest
 
+    path = layout.privacy_receipt_path
     named = document.get(RECEIPT_KEY)
-    if named is None:
-        return
     remedy = "the privacy receipt was removed or edited; run `fluxsim plan` again"
-    if not is_regular_file(layout.privacy_receipt_path):
-        raise FluxError(FLX_2102, f"{layout.privacy_receipt_path} is missing; {remedy}")
-    receipt = read_json_object(layout.privacy_receipt_path, code=FLX_2102, remedy=remedy)
+    if named is None:
+        if os.path.lexists(path):
+            raise FluxError(
+                FLX_2102,
+                f"{path} is beside a plan that names no {RECEIPT_KEY}; remove it, or run "
+                "`fluxsim plan` again",
+            )
+        return
+    if not is_regular_file(path):
+        raise FluxError(FLX_2102, f"{path} is missing or not a regular file; {remedy}")
+    found: Optional[str] = None
     try:
-        found = receipt_digest(receipt)
-    except (FluxError, RecursionError, ValueError):
-        found = None  # no canonical form (a float, nesting too deep): not the receipt it names
-    if found != named:
-        raise FluxError(
-            FLX_2102,
-            f"{layout.privacy_receipt_path} does not hash to the plan's {RECEIPT_KEY}; {remedy}",
+        receipt = json.loads(
+            read_bytes_nofollow(path).decode("utf-8"), object_pairs_hook=_unique_keys
         )
+        if isinstance(receipt, dict):
+            found = receipt_digest(receipt)
+    except (FluxError, OSError, RecursionError, ValueError):
+        found = None  # unreadable, a key twice, or no canonical form: not the receipt it names
+    if found != named:
+        raise FluxError(FLX_2102, f"{path} does not hash to the plan's {RECEIPT_KEY}; {remedy}")
 
 
 def copy_privacy_receipt(recorded: RunLayout, scratch: RunLayout) -> None:
@@ -212,10 +230,13 @@ def copy_privacy_receipt(recorded: RunLayout, scratch: RunLayout) -> None:
     the receipt that plan names there, so the receipt goes with it, byte for byte. A missing one
     stays missing and is refused there (``FLX-2102``).
     """
-    if is_regular_file(recorded.privacy_receipt_path):
-        write_bytes_atomic(
-            scratch.privacy_receipt_path, read_bytes_nofollow(recorded.privacy_receipt_path)
-        )
+    if not is_regular_file(recorded.privacy_receipt_path):
+        return
+    try:
+        held = read_bytes_nofollow(recorded.privacy_receipt_path)
+    except OSError:
+        return  # gone since it was looked at: missing in the copy, refused there
+    write_bytes_atomic(scratch.privacy_receipt_path, held)
 
 
 def load_recorded_plan(layout: RunLayout) -> Dict[str, Any]:
