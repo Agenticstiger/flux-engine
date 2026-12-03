@@ -4,7 +4,8 @@ usage: fluxsim verify [-h] --run-id RUN_ID [--update-golden] [--reason REASON]
                       [--sample-seed N] [--vectors VECTORS]
                       [--allow-declared-baseline-drift]
                       [--signing-key SIGNING_KEY] [--trust-key PATH]
-                      [--jobs N] [--held-out FILE] [--max-query-seconds N]
+                      [--jobs N] [--statement FILE] [--statement-key PEM]
+                      [--held-out FILE] [--max-query-seconds N]
                       [--max-query-memory SIZE] [--state-dir STATE_DIR] [-j]
                       bundle
 
@@ -78,6 +79,12 @@ options:
                         per CPU; the verdicts and every byte of the scorecard
                         are the same whatever the number (default: FLUX_JOBS,
                         else 1)
+  --statement FILE      a privacy statement signed in a DSSE envelope or a
+                        Sigstore bundle, checked offline against this run
+                        (PRIVACY-STATEMENT-SPEC.md section 5); needs
+                        --statement-key
+  --statement-key PEM   the public key the statement was signed with: Ed25519,
+                        or ECDSA over P-256 or P-384
   --held-out FILE       the held-out profile: a profile document whose queries
                         section holds the targets of the bundle's held-out
                         consumer queries, which the pinned profile may not

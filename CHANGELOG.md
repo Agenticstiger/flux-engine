@@ -599,6 +599,12 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   none (`FLX-2102`); a replay and a clone carry it into their scratch run. Every plan of a run with no account, and
   every recorded plan, keeps its bytes; a new plan of a run on a private release gains the key, so its run id differs
   from one made before.
+- `fluxsim verify --statement FILE --statement-key PEM` checks a bundle's privacy statement (PRIVACY-STATEMENT-SPEC.md)
+  against its run, offline: the signature of its DSSE envelope, bare or in a Sigstore bundle of format v0.3, with the
+  public key given (Ed25519, or ECDSA over P-256 or P-384), then every rule of section 5 through flux-stats's checker,
+  against the bundle's `inputDigest`, the plan's digest and the pinned profile, and the statement's ledger against the
+  run's privacy receipt. Any rule broken, or any check that could not be made, is refused (`FLX-4011`) by its name; a
+  keyless bundle is refused as unverifiable here. A statement that passes is reported with its notes.
 
 ## 0.14.0 - 2026-11-29
 

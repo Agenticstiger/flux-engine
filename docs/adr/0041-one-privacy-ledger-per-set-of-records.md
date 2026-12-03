@@ -375,10 +375,25 @@ digest under `privacyReceipt`, and the run digest carries the same key, so the r
 the run digest and travels with the run in the evidence pack. Both keys are present only for such a run, so every
 plan of a run with no account, and every recorded plan, keeps its bytes; a new plan of a run that rests on a private
 release gains the key, so its digest and run id differ from a plan made before it. `apply` refuses a run whose
-receipt is missing, does not hash to the plan's key, writes a key twice or holds a value the canonical form cannot hold, and a receipt
+receipt is missing, does not hash to the plan's key, writes a key twice or holds a value the canonical form cannot
+hold, and a receipt
 beside a plan that names none (`FLX-2102`); a replay and a clone copy the receipt into their scratch run with the
 plan. The accountant is named by the arithmetic's version, `flux-ledger/1`, not the engine's, so an engine release
 that keeps the arithmetic keeps the receipt's bytes.
+
+## Amendment of 2026-12-03: a statement is checked against its run
+
+`fluxsim verify --statement` reads a privacy statement (PRIVACY-STATEMENT-SPEC.md) signed in a DSSE envelope, bare or
+in a Sigstore bundle of format v0.3, and verifies its one signature offline with the public key the reader gives
+(Ed25519, or ECDSA over P-256 or P-384, the key cosign makes), over DSSE's pre-authentication encoding, never reading
+the envelope again after it verified. A bundle that carries a certificate is a keyless signature, which needs a trust
+root and a transparency log an offline reader does not hold, so it is refused as unverifiable here. The statement is
+then held to every rule of section 5 by flux-stats's checker, the one implementation of them, with this record's
+reader and composition as its ledger hooks, against the run: the bundle's `inputDigest`, the plan's digest, the
+profile the plan pins. Its ledger must also be, after
+canonicalisation, the ledger the run's privacy receipt holds for the same release (`receipt-ledger`): section 5 lets a
+statement overstate its total, the receipt does not. Every rule broken, and every check that could not be made, is
+named and refused (`FLX-4011`).
 
 ## Amendment notes elsewhere
 

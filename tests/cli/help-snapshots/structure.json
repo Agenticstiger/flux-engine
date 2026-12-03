@@ -1857,6 +1857,36 @@
       {
         "class": "_StoreAction",
         "option_strings": [
+          "--statement"
+        ],
+        "dest": "statement",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "a privacy statement signed in a DSSE envelope or a Sigstore bundle, checked offline against this run (PRIVACY-STATEMENT-SPEC.md section 5); needs --statement-key",
+        "metavar": "FILE",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--statement-key"
+        ],
+        "dest": "statement_key",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the public key the statement was signed with: Ed25519, or ECDSA over P-256 or P-384",
+        "metavar": "PEM",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
           "--held-out"
         ],
         "dest": "held_out",

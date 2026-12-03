@@ -151,6 +151,21 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
             "scorecard are the same whatever the number (default: FLUX_JOBS, else 1)"
         ),
     )
+    verify_p.add_argument(
+        "--statement",
+        default=None,
+        metavar="FILE",
+        help=(
+            "a privacy statement signed in a DSSE envelope or a Sigstore bundle, checked offline "
+            "against this run (PRIVACY-STATEMENT-SPEC.md section 5); needs --statement-key"
+        ),
+    )
+    verify_p.add_argument(
+        "--statement-key",
+        default=None,
+        metavar="PEM",
+        help="the public key the statement was signed with: Ed25519, or ECDSA over P-256 or P-384",
+    )
     _add_query_flags(verify_p)
     _add_state_dir(verify_p)
     _add_json_flag(verify_p)
@@ -195,5 +210,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             held_out=args.held_out,
             max_query_seconds=args.max_query_seconds,
             max_query_memory=args.max_query_memory,
+            statement=args.statement,
+            statement_key=args.statement_key,
         )
     return _finish(args, result)

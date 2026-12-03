@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from flux_engine.core.errors import ErrorCode, register
 
-__all__ = ["FLX_4006", "FLX_4007", "FLX_4008", "FLX_4009", "FLX_4010"]
+__all__ = ["FLX_4006", "FLX_4007", "FLX_4008", "FLX_4009", "FLX_4010", "FLX_4011"]
 
 FLX_4006: ErrorCode = register(
     "FLX-4006",
@@ -113,4 +113,21 @@ FLX_4010: ErrorCode = register(
     "1e-6. The message names the release or the ledger and the loss, never a count of the "
     "records. Release with a smaller budget, under zero-concentrated or pure DP. Nothing was "
     "written.",
+)
+
+FLX_4011: ErrorCode = register(
+    "FLX-4011",
+    "a privacy statement does not verify",
+    "verify --statement reads a privacy statement (PRIVACY-STATEMENT-SPEC.md) signed in a DSSE "
+    "envelope, bare or in a Sigstore bundle of media type application/vnd.dev.sigstore.bundle.v0.3+json, "
+    "and checks it offline against the public key given with --statement-key (PEM: Ed25519, or "
+    "ECDSA over P-256 or P-384). It is refused when the signature does not verify with that key, "
+    "when the bundle carries a certificate (a keyless signature needs a trust root and a "
+    "transparency log this reader does not hold), when the payload is not an in-toto Statement, "
+    "and when the statement breaks any rule of section 5 as flux-stats's checker reads it, against "
+    "the run it is checked with: the bundle's inputDigest, the plan's digest, the profile the plan "
+    "pins (--profile), and the ledger the run's privacy receipt holds (receipt-ledger). A check that "
+    "could not be made is named too (a name ending in -unchecked): unverifiable is refused, never "
+    "passed. The message lists the names of the rules broken, never a value of the statement. "
+    "Nothing was written.",
 )
