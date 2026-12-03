@@ -1,0 +1,27 @@
+usage: fluxsim models bom [-h] [--lock PATH] --model local/NAME@DIGEST
+                          --out PATH [--replace]
+
+Planned, and in no release, like the model-assisted mode it belongs to. The
+command needs the flux-engine-agentic distribution, which is not published;
+from a checkout of the repository it is installed with pip install
+./packages/flux-engine-agentic. Check a model lock (the lock's own rules, each
+digest and each file) and that every --model resolves, then write the
+CycloneDX 1.7 BOM of those models and of the servers the lock names, as RFC
+8785 canonical JSON with no timestamp. It is built from the lock alone, so the
+same lock and models give the same bytes, in any order of --model. An existing
+file is refused unless --replace is given. Nothing is fetched.
+
+examples:
+  # write the CycloneDX ML-BOM of a locked model and the servers the lock names
+  fluxsim models bom --lock kit/flux-model-lock.json --model local/olmo-2-1b-instruct@sha256:<digest> --out ml-bom.cdx.json
+
+options:
+  -h, --help            show this help message and exit
+  --lock PATH           the lock the models are in (default ./flux-model-
+                        lock.json)
+  --model local/NAME@DIGEST
+                        a model the BOM covers, by name and digest; repeatable
+  --out PATH            where to write the BOM
+  --replace             replace the file at --out when there is one
+
+docs: https://agenticstiger.github.io/flux/engine/reference/cli/models.html

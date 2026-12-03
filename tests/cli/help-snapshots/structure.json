@@ -3606,6 +3606,7 @@
         "choices": [
           "lock",
           "claim",
+          "bom",
           "check"
         ],
         "commands": [
@@ -3616,6 +3617,10 @@
           {
             "name": "claim",
             "help": "planned, and in no release: sign the owner's claim that models were not trained on the records"
+          },
+          {
+            "name": "bom",
+            "help": "planned, and in no release: write the CycloneDX ML-BOM of locked models"
           },
           {
             "name": "check",
@@ -4078,6 +4083,103 @@
         "required": true,
         "help": "where to write the signed claim",
         "metavar": "PATH",
+        "choices": null
+      }
+    ]
+  },
+  "fluxsim models bom": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim models bom",
+    "usage": null,
+    "description": "Planned, and in no release, like the model-assisted mode it belongs to. The command needs the flux-engine-agentic distribution, which is not published; from a checkout of the repository it is installed with pip install ./packages/flux-engine-agentic. Check a model lock (the lock's own rules, each digest and each file) and that every --model resolves, then write the CycloneDX 1.7 BOM of those models and of the servers the lock names, as RFC 8785 canonical JSON with no timestamp. It is built from the lock alone, so the same lock and models give the same bytes, in any order of --model. An existing file is refused unless --replace is given. Nothing is fetched.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'models-bom'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim models bom --lock kit/flux-model-lock.json --model local/olmo-2-1b-instruct@sha256:<digest> --out ml-bom.cdx.json",
+        "note": "write the CycloneDX ML-BOM of a locked model and the servers the lock names"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/models.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--lock"
+        ],
+        "dest": "lock",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the lock the models are in (default ./flux-model-lock.json)",
+        "metavar": "PATH",
+        "choices": null
+      },
+      {
+        "class": "_AppendAction",
+        "option_strings": [
+          "--model"
+        ],
+        "dest": "model",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "a model the BOM covers, by name and digest; repeatable",
+        "metavar": "local/NAME@DIGEST",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--out"
+        ],
+        "dest": "out",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "where to write the BOM",
+        "metavar": "PATH",
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "--replace"
+        ],
+        "dest": "replace",
+        "nargs": 0,
+        "const": "True",
+        "default": "False",
+        "type": null,
+        "required": false,
+        "help": "replace the file at --out when there is one",
+        "metavar": null,
         "choices": null
       }
     ]

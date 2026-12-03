@@ -35,9 +35,9 @@ classifiers = [
   "Programming Language :: Python :: 3.14",
 ]
 
-# The engine and nothing else: this package imports the standard library and
-# flux_engine, and tests/test_no_network_but_loopback.py reads every module of it
-# and fails on any other import. The range is the engine line it is tested with.
+# The engine and nothing else: this package imports the standard library,
+# flux_engine and flux_stats (which the engine depends on), and
+# tests/test_no_network_but_loopback.py reads every module of it and fails on any other import. The range is the engine line it is tested with.
 dependencies = ["flux-sim-engine>=0.14,<0.15"]
 
 # Checking a model-signing bundle (`fluxsim models check --verify-signatures`) needs the

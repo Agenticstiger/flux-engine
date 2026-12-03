@@ -6,8 +6,8 @@
 
 Two checks. One runs the command with the socket calls recorded and asserts every connection
 went to ``127.0.0.1`` on a probed port and that no name was ever resolved. The other reads the
-source of every module and asserts it imports the standard library and the engine alone, and
-none of the modules that fetch, serve, mail or resolve for a program.
+source of every module and asserts it imports the standard library, the engine and flux-stats (a
+dependency of the engine) alone, and none of the modules that fetch, serve, mail or resolve for a program.
 """
 
 from __future__ import annotations
@@ -181,6 +181,7 @@ def test_the_package_has_the_modules_this_test_reads() -> None:
         "endpoint.py",
         "lock.py",
         "lock_cli.py",
+        "mlbom.py",
         "probe.py",
         "signing.py",
     } <= names
@@ -221,6 +222,7 @@ def test_a_module_imports_only_the_standard_library_and_the_engine(path: Path) -
         assert top in sys.stdlib_module_names or top in (
             "flux_engine",
             "flux_engine_agentic",
+            "flux_stats",
         ), f"{path.name} imports {name}"
 
 

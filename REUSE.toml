@@ -78,6 +78,15 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "Copyright 2026 Agentics Transformation Limited"
 SPDX-License-Identifier = "Apache-2.0"
 
+# The CycloneDX 1.7 JSON schemas, copied unchanged from the CycloneDX specification repository
+# (the README beside them names the tag and each file's sha256) and licensed under Apache-2.0.
+# The tests validate the ML-BOM against them.
+[[annotations]]
+path = "packages/flux-engine-agentic/tests/fixtures/cyclonedx/**"
+precedence = "override"
+SPDX-FileCopyrightText = "Copyright The CycloneDX specification authors"
+SPDX-License-Identifier = "Apache-2.0"
+
 # The product guardrail canon. Every file here except profile.py is vendored
 # and byte-identical in each repository that carries it: check.py hashes its own
 # source, so a header in any of them makes the gate report BLIND (see the

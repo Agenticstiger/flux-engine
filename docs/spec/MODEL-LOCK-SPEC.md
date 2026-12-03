@@ -190,6 +190,12 @@ built from the lock and the bundle alone, so it does not depend on which calls w
 given, or whether a server answered; a replay calls no model and reads the BOM the clone recorded, never writing
 another.
 
+A person writes the same BOM by hand with `fluxsim models bom --lock PATH --model local/<name>@<digest> --out PATH`
+(`--model` repeatable, `--replace` to overwrite a file). It checks the lock as `models check` does (section 3.3,
+steps 1 to 4), builds the BOM from the lock and the models named, and writes it atomically; the same lock and models
+give the same bytes in any order of `--model`. The clone's own write, when a model-assisted clone starts, is planned
+and in no release.
+
 | CycloneDX | From the lock |
 |---|---|
 | `type` | `machine-learning-model` for a model, `application` for a server |

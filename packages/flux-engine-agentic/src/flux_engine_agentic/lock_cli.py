@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""``fluxsim models lock``, ``claim`` and ``check``: the commands over the model lock.
+"""``fluxsim models lock``, ``claim``, ``check`` and ``bom``: the commands over the model lock.
 
 All are planned and in no release. ``lock`` hashes the files it is given, below the lock's
 directory and through no link, and adds an entry for them to the lock (a new one when there is
@@ -38,10 +38,10 @@ from flux_engine.core.errors import FluxError
 from flux_engine.seam.coverage import printable
 from flux_engine_agentic import claim as training_claim
 from flux_engine_agentic import lock as model_lock
-from flux_engine_agentic import signing
+from flux_engine_agentic import mlbom, signing
 from flux_engine_agentic.lock import LockedModel, ModelLock
 
-__all__ = ["run_models_check", "run_models_claim", "run_models_lock"]
+__all__ = ["run_models_bom", "run_models_check", "run_models_claim", "run_models_lock"]
 
 
 def _relative(lock_directory: Path, name: str) -> str:
@@ -359,4 +359,22 @@ def run_models_claim(args: Any) -> int:
         "this is your declaration that these models were not trained or tuned on the records; "
         "the engine cannot check it, and a signature shows who made it, not that it is true"
     )
+    return 0
+
+
+def run_models_bom(args: Any) -> int:
+    """Run ``fluxsim models bom`` for the parsed arguments; return the exit status."""
+    lock_path = args.lock or model_lock.DEFAULT_LOCK_NAME
+    try:
+        lock = model_lock.read_lock(lock_path)
+        model_lock.check_files(lock)
+        bom = mlbom.build_bom(lock, list(args.model))
+        written = mlbom.write_bom(args.out, bom, replace=args.replace)
+    except FluxError as refused:
+        print(str(refused), file=sys.stderr)
+        return 1
+    count = len(bom["components"])
+    print(f"written to {written}")
+    print(f"serial number {bom['serialNumber']}")
+    print(f"{count} {'component' if count == 1 else 'components'}")
     return 0

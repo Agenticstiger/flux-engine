@@ -37,6 +37,8 @@ commands:
                   a model lock
   claim           planned, and in no release: sign the owner's claim that
                   models were not trained on the records
+  bom             planned, and in no release: write the CycloneDX ML-BOM of
+                  locked models
   check           planned, and in no release: check a model lock and the files
                   it names
 

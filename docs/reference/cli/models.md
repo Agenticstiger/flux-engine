@@ -42,6 +42,7 @@ fluxsim models --endpoint http://127.0.0.1:9931
 |---|---|
 | [`fluxsim models lock`](#fluxsim-models-lock) | planned, and in no release: hash model files and add them to a model lock |
 | [`fluxsim models claim`](#fluxsim-models-claim) | planned, and in no release: sign the owner's claim that models were not trained on the records |
+| [`fluxsim models bom`](#fluxsim-models-bom) | planned, and in no release: write the CycloneDX ML-BOM of locked models |
 | [`fluxsim models check`](#fluxsim-models-check) | planned, and in no release: check a model lock and the files it names |
 
 ## `fluxsim models lock`
@@ -117,6 +118,32 @@ fluxsim models claim --model local/olmo-2-1b-instruct@sha256:<digest> --owner 'E
 | `--signing-key` | `PATH` | a file holding a 32-byte ed25519 seed, raw or as hex; it is read by the command, not by the parser **(required)** |
 | `--key-id` | `ID` | the label the claim gives your key; it is not covered by the signature **(required)** |
 | `--out` | `PATH` | where to write the signed claim **(required)** |
+
+## `fluxsim models bom`
+
+Planned, and in no release, like the model-assisted mode it belongs to. The command needs the flux-engine-agentic distribution, which is not published; from a checkout of the repository it is installed with pip install ./packages/flux-engine-agentic. Check a model lock (the lock's own rules, each digest and each file) and that every --model resolves, then write the CycloneDX 1.7 BOM of those models and of the servers the lock names, as RFC 8785 canonical JSON with no timestamp. It is built from the lock alone, so the same lock and models give the same bytes, in any order of --model. An existing file is refused unless --replace is given. Nothing is fetched.
+
+### Synopsis
+
+```text
+fluxsim models bom [options]
+```
+
+### Examples
+
+```bash
+# write the CycloneDX ML-BOM of a locked model and the servers the lock names
+fluxsim models bom --lock kit/flux-model-lock.json --model local/olmo-2-1b-instruct@sha256:<digest> --out ml-bom.cdx.json
+```
+
+### Options
+
+| Option | Value | Description |
+|---|---|---|
+| `--lock` | `PATH` | the lock the models are in (default ./flux-model-lock.json) |
+| `--model` | `local/NAME@DIGEST` | a model the BOM covers, by name and digest; repeatable **(required)** |
+| `--out` | `PATH` | where to write the BOM **(required)** |
+| `--replace` |  | replace the file at --out when there is one |
 
 ## `fluxsim models check`
 

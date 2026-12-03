@@ -461,6 +461,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   or a fraction in the payload, and a subject the lock does not hold (`FLX-4114`). The claim is the owner's
   declaration, and a signature shows who made it, not that it is true; `MODEL-LOCK-SPEC.md` section 7 and a schema and
   an example under `docs/spec` define it.
+- `fluxsim models bom`: planned, and in no release. Checks a model lock as `models check` does, then writes the
+  CycloneDX 1.7 ML-BOM of the models named with `--model local/<name>@<digest>` and of the servers the lock names,
+  as RFC 8785 canonical JSON with no timestamp, no prompt and nothing a server reported. The same lock and models
+  give the same bytes in any order of `--model`; the serial number is a version 8 UUID of the digest of the BOM.
+  An existing file is refused unless `--replace` is given. `MODEL-LOCK-SPEC.md` section 5 defines the fields.
 
 ## 0.14.0 - 2026-11-29
 

@@ -4,10 +4,11 @@
 
 """``fluxsim models``: a planned command that lists the models the servers on this machine offer.
 
-``fluxsim models lock``, ``fluxsim models claim`` and ``fluxsim models check`` are planned with
-it: they write and read a model lock, the file that pins the model files a person lets a
-model-assisted run use, and write and check the owner's signed claim that the models were not
-trained on the records.
+``fluxsim models lock``, ``fluxsim models claim``, ``fluxsim models check`` and
+``fluxsim models bom`` are planned with it: they write and read a model lock, the file that
+pins the model files a person lets a model-assisted run use, write and check the owner's signed
+claim that the models were not trained on the records, and write the CycloneDX BOM of the
+models.
 
 The command is a name only, and it is in no release: ``fluxsim --help`` does not list it. Its
 work is planned for the ``flux-engine-agentic`` distribution, which is not published and which
@@ -68,6 +69,13 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
             "--owner 'Example Garden Society' --records 'the garden lease register' "
             "--signing-key owner.key --key-id owner-2026 --out training-claim.json",
             "write the owner's signed claim that a locked model was not trained on the records",
+        ),
+    ),
+    "models bom": (
+        Example(
+            "fluxsim models bom --lock kit/flux-model-lock.json "
+            "--model local/olmo-2-1b-instruct@sha256:<digest> --out ml-bom.cdx.json",
+            "write the CycloneDX ML-BOM of a locked model and the servers the lock names",
         ),
     ),
 }
@@ -273,6 +281,38 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         "--out", required=True, metavar="PATH", help="where to write the signed claim"
     )
     claim_p.set_defaults(stage_name="models-claim")
+
+    bom_p = models_sub.add_parser(
+        "bom",
+        help="planned, and in no release: write the CycloneDX ML-BOM of locked models",
+        description=(
+            _PLANNED
+            + "Check a model lock (the lock's own rules, each digest and each file) and that "
+            "every --model resolves, then write the CycloneDX 1.7 BOM of those models and of "
+            "the servers the lock names, as RFC 8785 canonical JSON with no timestamp. It is "
+            "built from the lock alone, so the same lock and models give the same bytes, in any "
+            "order of --model. An existing file is refused unless --replace is given. Nothing "
+            "is fetched."
+        ),
+    )
+    bom_p.add_argument(
+        "--lock",
+        default=None,
+        metavar="PATH",
+        help="the lock the models are in (default ./flux-model-lock.json)",
+    )
+    bom_p.add_argument(
+        "--model",
+        action="append",
+        required=True,
+        metavar="local/NAME@DIGEST",
+        help="a model the BOM covers, by name and digest; repeatable",
+    )
+    bom_p.add_argument("--out", required=True, metavar="PATH", help="where to write the BOM")
+    bom_p.add_argument(
+        "--replace", action="store_true", help="replace the file at --out when there is one"
+    )
+    bom_p.set_defaults(stage_name="models-bom")
 
     check_p = models_sub.add_parser(
         "check",

@@ -221,6 +221,26 @@ def test_models_claim_parses_the_models_the_text_and_the_key(tmp_path: Path) -> 
     assert args.key_id == "owner-2026" and args.out == "claim.json"
 
 
+def test_models_bom_parses_the_lock_the_models_and_where_to_write() -> None:
+    args = build_parser().parse_args(
+        [
+            "models", "bom", "--lock", "k/lock.json", "--model", "local/a@sha256:00",
+            "--model", "local/b@sha256:11", "--out", "ml-bom.cdx.json", "--replace",
+        ]
+    )  # fmt: skip
+    assert args.models_command == "bom" and args.stage_name == "models-bom"
+    assert args.lock == "k/lock.json" and args.out == "ml-bom.cdx.json"
+    assert args.model == ["local/a@sha256:00", "local/b@sha256:11"] and args.replace is True
+    bare = build_parser().parse_args(["models", "bom", "--model", "x", "--out", "y"])
+    assert bare.lock is None and bare.replace is False
+
+
+def test_models_bom_needs_a_model_and_a_place_to_write() -> None:
+    for argv in (["models", "bom", "--out", "y"], ["models", "bom", "--model", "x"]):
+        with pytest.raises(SystemExit):
+            build_parser().parse_args(argv)
+
+
 def test_models_claim_needs_a_model_the_text_a_key_and_a_place_to_write() -> None:
     for missing in ("--model", "--owner", "--records", "--signing-key", "--key-id", "--out"):
         given = {
@@ -248,7 +268,7 @@ def test_the_help_of_the_lock_commands_says_they_are_planned_and_in_no_release()
     from flux_engine.cli._parser import _children
 
     models = _children(build_parser())["models"]
-    for name in ("lock", "claim", "check"):
+    for name in ("lock", "claim", "check", "bom"):
         text = " ".join(_children(models)[name].format_help().split())
         assert "Planned, and in no release" in text
         assert "is not published" in text
@@ -262,7 +282,12 @@ def test_the_help_of_the_lock_commands_says_they_are_planned_and_in_no_release()
 def test_the_models_help_lists_its_commands_and_the_top_level_help_still_omits_models() -> None:
     from flux_engine.cli._parser import _children
 
-    assert sorted(_children(_children(build_parser())["models"])) == ["check", "claim", "lock"]
+    assert sorted(_children(_children(build_parser())["models"])) == [
+        "bom",
+        "check",
+        "claim",
+        "lock",
+    ]
     top = build_parser().format_help()
     assert not any(line.split()[:1] == ["models"] for line in top.splitlines())
 
