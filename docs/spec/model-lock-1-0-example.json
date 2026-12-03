@@ -1,0 +1,98 @@
+{
+  "_schemaURL": "https://agenticstiger.github.io/flux/engine/spec/model-lock/1-0-0/FluxModelLock.json",
+  "formatVersion": "1-0-0",
+  "models": [
+    {
+      "name": "granite-4.0-micro",
+      "digest": "sha256:f12e8cbea53da6cfbc3a84508d0a7cfaeaf0ccacbf690310b8ecb2edd4ee4842",
+      "format": "safetensors",
+      "files": [
+        {
+          "path": "models/granite-4.0-micro/config.json",
+          "sha256": "e67d23e7820c49a8051dac2831f38290f5e72f66c8db5079eeb60d82f14894c0",
+          "size": 1530
+        },
+        {
+          "path": "models/granite-4.0-micro/model.safetensors",
+          "sha256": "9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c",
+          "size": 6380000000
+        },
+        {
+          "path": "models/granite-4.0-micro/tokenizer.json",
+          "sha256": "1a7674eb4ee78df7e1ac439a93c3fa8e3c945784d4dec9fd8e3011738b2f1d62",
+          "size": 7030000
+        }
+      ],
+      "parameters": "3B",
+      "source": {
+        "uri": "https://huggingface.co/ibm-granite/granite-4.0-micro",
+        "revision": "4f1c0a5e3b2d9c8f7a6e5d4c3b2a19087f6e5d4c"
+      },
+      "provider": "IBM",
+      "licence": {
+        "terms": "open",
+        "spdx": "Apache-2.0",
+        "name": "Apache License 2.0"
+      },
+      "trainingData": {
+        "disclosure": "partial",
+        "trainedOnRecords": false
+      }
+    },
+    {
+      "name": "olmo-2-1b-instruct",
+      "digest": "sha256:7cf43296e64f26afaac06e1a26188b3a6a75948b20a4fb75de06e8d11fdf9292",
+      "format": "gguf",
+      "files": [
+        {
+          "path": "models/olmo-2-0425-1b-instruct-q4_k_m.gguf",
+          "sha256": "5f33179f9a3611774534f2a7c8131f6ddf14316edc87748e043b74b2799d97ea",
+          "size": 935000000
+        }
+      ],
+      "parameters": "1B",
+      "quantization": "Q4_K_M",
+      "source": {
+        "uri": "https://huggingface.co/allenai/OLMo-2-0425-1B-Instruct-GGUF",
+        "revision": "9d2c4e6f8a0b1c3d5e7f9a1b3c5d7e9f0a2b4c6d"
+      },
+      "provider": "Allen Institute for AI",
+      "licence": {
+        "terms": "open",
+        "spdx": "Apache-2.0",
+        "name": "Apache License 2.0"
+      },
+      "trainingData": {
+        "disclosure": "full",
+        "uri": "https://huggingface.co/allenai/OLMo-2-0425-1B-Instruct",
+        "trainedOnRecords": false
+      },
+      "signature": {
+        "bundle": "signatures/olmo-2-1b-instruct.sig",
+        "method": "key"
+      }
+    }
+  ],
+  "runtimes": [
+    {
+      "name": "llama.cpp",
+      "version": "v1.1.0",
+      "files": [
+        {
+          "path": "runtime/llama-server",
+          "sha256": "fdd38d0efe3e7ab26991c351ffed86fa82feced8eb8f959eb22da6d3e3c90366",
+          "size": 5400000
+        }
+      ],
+      "source": {
+        "uri": "https://github.com/ggml-org/llama.cpp",
+        "revision": "v1.1.0"
+      },
+      "licence": {
+        "terms": "open",
+        "spdx": "MIT",
+        "name": "MIT License"
+      }
+    }
+  ]
+}

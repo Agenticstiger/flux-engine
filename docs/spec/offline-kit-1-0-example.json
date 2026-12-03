@@ -1,0 +1,92 @@
+{
+  "_schemaURL": "https://agenticstiger.github.io/flux/engine/spec/offline-kit/1-0-0/FluxOfflineKit.json",
+  "formatVersion": "1-0-0",
+  "distributions": [
+    {
+      "distribution": "flux-engine-agentic",
+      "version": "0.15.0"
+    },
+    {
+      "distribution": "flux-sim-engine",
+      "version": "0.15.0"
+    }
+  ],
+  "python": {
+    "version": "3.12",
+    "platform": "macosx_14_0_arm64"
+  },
+  "files": [
+    {
+      "path": "flux-model-lock.json",
+      "role": "lock",
+      "sha256": "ae2a26d2a785fbb9dbe0f61c49db12f9f0e5a474d867dc90acb24a64d9285607",
+      "size": 2931
+    },
+    {
+      "path": "models/granite-4.0-micro/config.json",
+      "role": "model",
+      "sha256": "e67d23e7820c49a8051dac2831f38290f5e72f66c8db5079eeb60d82f14894c0",
+      "size": 1530
+    },
+    {
+      "path": "models/granite-4.0-micro/model.safetensors",
+      "role": "model",
+      "sha256": "9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c",
+      "size": 6380000000
+    },
+    {
+      "path": "models/granite-4.0-micro/tokenizer.json",
+      "role": "model",
+      "sha256": "1a7674eb4ee78df7e1ac439a93c3fa8e3c945784d4dec9fd8e3011738b2f1d62",
+      "size": 7030000
+    },
+    {
+      "path": "models/olmo-2-0425-1b-instruct-q4_k_m.gguf",
+      "role": "model",
+      "sha256": "5f33179f9a3611774534f2a7c8131f6ddf14316edc87748e043b74b2799d97ea",
+      "size": 935000000
+    },
+    {
+      "path": "runtime/llama-server",
+      "role": "runtime",
+      "sha256": "fdd38d0efe3e7ab26991c351ffed86fa82feced8eb8f959eb22da6d3e3c90366",
+      "size": 5400000
+    },
+    {
+      "path": "signatures/olmo-2-1b-instruct.sig",
+      "role": "signature",
+      "sha256": "dd8022f6c81d4f581b52f1a349b3db30e3d6ab3510276901daceec05eb9cf650",
+      "size": 4210
+    },
+    {
+      "path": "verify_kit.py",
+      "role": "verifier",
+      "sha256": "88c9eae68eb300b2971a2bec9e5a26ff4179fd661d6b7d861e4c6557b9aaee14",
+      "size": 9800
+    },
+    {
+      "path": "wheelhouse/flux_engine_agentic-0.15.0-py3-none-any.whl",
+      "role": "wheel",
+      "sha256": "0854a8c4a715d999c50bc53514b296412b609a2c197038d32668cf707caca8fc",
+      "size": 180000
+    },
+    {
+      "path": "wheelhouse/flux_sim_engine-0.15.0-py3-none-any.whl",
+      "role": "wheel",
+      "sha256": "4c4d7d6ed7649d9ed8d858863fb371bccd4a233b515c404aea6bb7e73b8d1027",
+      "size": 2400000
+    },
+    {
+      "path": "wheelhouse/numpy-2.3.5-cp312-cp312-macosx_14_0_arm64.whl",
+      "role": "wheel",
+      "sha256": "f4d0bc24068caac3179fbee1513510a9046bd7d5400c3090a99978dadd0a4cc4",
+      "size": 5100000
+    },
+    {
+      "path": "wheelhouse/requirements.txt",
+      "role": "requirements",
+      "sha256": "aed7a1237429a84c0270f5e5b01b0ddb18b32655a6c952cf33cee9b4a72a2f03",
+      "size": 6200
+    }
+  ]
+}

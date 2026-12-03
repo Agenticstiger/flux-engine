@@ -69,6 +69,10 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - The privacy and profiling skill shows the owner's `fluid profile` call as a private release (`--privacy-unit`,
   `--rho 0.25`, `--release-record`) and says that an output-checked profile needs `--allow-non-dp-release`, since
   forge-cli makes a profile a release under differential privacy by default and refuses a rho above 1.
+- The engine accepts flux-spec 0.6.x alongside 0.5.5 and later (`flux-spec>=0.5.5,<0.7`). The 0.6.0 specification
+  adds the clock and clone schemas and an enforcement window; the engine reads none of it yet and answers the same
+  under both. An audited decision is checked against the newest enforcement schema the installed release carries,
+  so a decision with a `windowRemaining` is accepted under 0.6.x.
 
 ### Fixed
 
@@ -103,6 +107,17 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   whose write failed part way takes no further write until the clone is opened again, which repairs it. A stream
   file of a clone that does not end in a line feed is named as such, and the step-rate refusal of a `dayBefore`
   chain names its extra day instead of saying that records are dates.
+- `init` read a noisy history member as withheld when every one of its cells stood inside the noise, and wrote no
+  history when the member was `versionLength` and the end column had no histogram to derive the lengths from. Adjacent
+  bins of a marginal histogram member that are inside the noise alone are now read together where their sum clears
+  the floor of a sum of that many cells (the union bound over every run of bins), and spread over the bins by their
+  widths. The members that count the entities (`versionsPerEntity`, `firstStart`, `lastVersion`) and those that count
+  the pairs of versions (`versionLength`, `chain`) share one total, the inverse-variance mean of what each states held to
+  what the table and its entity key can hold, and each noisy one is projected onto it. Where the lengths stay withheld
+  and nothing derives them, they are drawn evenly over the days an entity's versions share, from the mean first start
+  to the window's end, and the ledger and the notes say so. The ledger's `noise` entry of a member gains `read`,
+  which says what was merged and projected. A release whose members clear the floor and agree on their totals writes
+  the bundle it wrote before (ADR 0019, amendment of 2026-12-02 on a noisy history).
 - `init` drew a whole-number foreign key into a table the profile publishes whole (a catalogue) by picking a
   catalogue row uniformly, even when the profile counted the key by level over the catalogue's keys. It read the key
   as a number, a placeholder over the span of the key it references, and never as the categorical its level
@@ -263,16 +278,42 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
 - A privacy statement, format 1-0-0 (`PRIVACY-STATEMENT-SPEC.md`, `privacy-statement-1-0.schema.json` and
   `privacy-statement-1-0-example.json`): an in-toto Statement v1 whose predicate states the guarantee behind a released
-  profile (subjects: the profile and the owner's record of the release) or a bundle (subjects: the bundle and its
-  plan). It carries the profile's `privacy` block as written, the loss as an epsilon at a delta with the conversion
-  named, the mechanisms, the ledger of the records with its total (ADR 0041), the policy the release was checked
-  against, and each empirical check with its threshold; an output-checked release states that no formal guarantee
-  stands behind it, and the owner's opt-in. The page says what a reader checks: the signature offline, the subject
-  digests, the copied block, the conversion and the ledger's total recomputed (rounded up to the places the statement
-  writes), the ledger's entry for the release, its unit and its `complete`, and each check's result. A ledger event is
-  checked against the shape of its dp-accounting class, a formal statement must state its cover, and the measure and
-  the ledger fix the conversion method: pure DP is stated as approximate DP with delta 0, and a ledger's delta is at most
-  0.000001. No command writes or reads one yet.
+  profile (subjects: the profile and, under a formal guarantee, the owner's record of the release) or a bundle
+  (subjects: the bundle and its plan). It carries the profile's `privacy` block as written, the loss as an epsilon at a
+  delta with the conversion named, the mechanisms, the ledger of the records with its total (ADR 0041), the policy the
+  release was checked against, and each empirical check with its threshold; an output-checked release states that no
+  formal guarantee stands behind it, and the owner's opt-in. The page says what a reader checks: the signature offline,
+  the subject digests, the copied block, the conversion and the ledger's total recomputed (rounded up to the places the
+  statement writes), the ledger's entry for the release, its unit and its `complete`, and each check's result. A ledger
+  event is checked against the shape of its dp-accounting class, a formal statement must state its cover, and the
+  measure and the ledger fix the conversion method: pure DP is stated as approximate DP with delta 0, and a ledger's
+  delta is at most 0.000001. No command writes or reads one yet.
+- `docs/spec/MODEL-LOCK-SPEC.md` fixes, before any of it is built, what the model-assisted mode needs to know
+  about a local model and how a person carries one to a machine with no network: model servers on a literal
+  loopback address only, with a probe whose ports are configuration (no server's default port is fixed); a model
+  lock, format 1-0-0, that pins each model's files by their sha256 with a digest over them, its source and
+  revision, its licence (permissive terms or labelled custom terms) and its training data disclosure, and refuses
+  a model declared as trained on the records; the CycloneDX 1.7 entry a model-assisted clone records for each
+  model it may use and each server; and an offline kit, format 1-0-0, of the engine's wheels, a model server and the model files under one
+  manifest, checked with the standard library before anything is installed. No model or model server is ever
+  downloaded, the probe sends no key, and the kit builder fetches only the wheels a person lists, pinned by hashes
+  they supply. Schemas and examples of both formats are beside the page.
+- flux-stats: `noise_merging`, post-processing of a noisy histogram before its noise floor: `run_floor` and
+  `merged_runs` read adjacent cells inside the noise together where their sum clears the floor of a run,
+  `spread_runs` spreads a run's sum over its cells by width, `pooled_total` is the inverse-variance mean of totals
+  that count the same records, and `project_onto_total` moves a member's cells onto a given total (ADR 0019,
+  amendment of 2026-12-02 on a noisy history).
+- ADR 0045 records how a person or a connected program reaches a living clone: one Python API (governed clone
+  records and clone callables on `flux_engine.engine`) under every surface, the clone verbs and a built-in demo world,
+  a control file for pausing, resuming, changing the pace and stopping a running clone outside every digest, a
+  terminal view and MCP tools in extras, and one privacy badge. ADR 0043 gains an amendment: `--until` becomes the
+  stop flag of the clone commands. Nothing of it is built yet. The README's roadmap says what of the clone is built.
+
+- A privacy statement of an output-checked release names the profile alone: such a release writes no record of the
+  release, so only a statement under a formal guarantee names the owner's record beside the profile, and `nonDp` with
+  its `optIn` stays required. The schema ties the subjects to `formalDp`, and
+  `privacy-statement-1-0-output-checked-example.json` shows the shape. Format 1-0-0 has not been released, so it keeps
+  its version.
 
 ## 0.14.0 - 2026-11-29
 

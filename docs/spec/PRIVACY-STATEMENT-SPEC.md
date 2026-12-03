@@ -9,22 +9,24 @@ the tools that read them.
 
 Two producers write one:
 
-- the profiler that makes a private release writes a **release statement**, about the profile and the owner's record
-  of the release;
+- the profiler that makes a release writes a **release statement**, about the profile and, under a formal guarantee,
+  the owner's record of the release;
 - `fluxsim` writes a **bundle statement**, about a bundle and its plan, which rest on a release.
 
 A reader checks a statement by the rules of section 5. It is data about digests and arithmetic: it carries no record,
 no value of the data and no secret.
 
 The schema is [`privacy-statement-1-0.schema.json`](./privacy-statement-1-0.schema.json), and
-[`privacy-statement-1-0-example.json`](./privacy-statement-1-0-example.json) is a release statement for a garden.
+[`privacy-statement-1-0-example.json`](./privacy-statement-1-0-example.json) is a release statement for a garden, and
+[`privacy-statement-1-0-output-checked-example.json`](./privacy-statement-1-0-output-checked-example.json) is the
+statement of an output-checked release of the same garden.
 
 ## 1. The Statement
 
 | Key | Holds |
 |---|---|
 | `_type` | `https://in-toto.io/Statement/v1`. |
-| `subject` | The two artefacts the statement is about (section 2). |
+| `subject` | The artefacts the statement is about: two, or the profile alone for an output-checked release (section 2). |
 | `predicateType` | `https://agenticstiger.github.io/flux/engine/spec/privacy-statement/1-0-0`. Any other string is not this format. |
 | `predicate` | The privacy predicate (section 3). Required. |
 
@@ -51,14 +53,16 @@ and each role appears at most once. The `digest` holds one key, `sha256`, with 6
 | Role | In a | The `sha256` is |
 |---|---|---|
 | `profile` | release statement (required) | of the bytes of the profile document as written |
-| `releaseRecord` | release statement (required) | of the bytes of the owner's record of the release as written |
+| `releaseRecord` | release statement with `formalDp: true` (required) | of the bytes of the owner's record of the release as written |
 | `bundle` | bundle statement (required) | the hexadecimal part of the bundle's `inputDigest` (ADR 0006) |
 | `plan` | bundle statement (required) | the hexadecimal part of the plan's digest |
 
 A subject object is closed: it holds `name` and `digest` and nothing else, so no `uri` and no `annotations`. That is
 stricter than in-toto allows, on purpose: a field this format does not define is a field a reader would ignore.
 
-A release statement holds exactly `profile` and `releaseRecord`; a bundle statement holds exactly `bundle` and `plan`.
+A release statement with `formalDp: true` holds exactly `profile` and `releaseRecord`. A release statement with
+`formalDp: false` holds `profile` alone: an output-checked release writes no record of the release, so there is no
+record to name. A bundle statement holds exactly `bundle` and `plan`.
 The owner's record of a release is the owner's: the statement names its digest so that the owner can show, later and
 to whom it chooses, that the record it holds is the one the release was made from. The digest of a record says
 nothing about the records it was made from.
@@ -67,7 +71,7 @@ nothing about the records it was made from.
 
 | Key | Required | Holds |
 |---|---|---|
-| `statementOf` | yes | `release` or `bundle`: which of the two subject sets of section 2 the statement holds. |
+| `statementOf` | yes | `release` or `bundle`: whether the statement holds a release's subjects or a bundle's (section 2). |
 | `producer` | yes | `{ name, version }`: the program that wrote the statement, each a string of at most 256 characters. |
 | `issuedAt` | yes | When it was written: RFC 3339 in UTC, ending in `Z`, to the second. A reader refuses a date that does not exist (the 30th of February, a 24th hour). |
 | `release` | yes | The release the subjects rest on (section 3.1). |
@@ -134,8 +138,9 @@ A statement with `formalDp: true` holds `release.privacy`, `conversion` and `mec
 a guarantee of the whole release. A reader that finds `release.privacy.publicStructure` absent or false reports
 "structure not shown to be public" beside the guarantee.
 
-A statement with `formalDp: false` holds `nonDp` and none of `release.privacy`, `conversion`, `mechanisms` or
-`ledger`. It says that no formal guarantee stands behind the release, and why one was published anyway:
+A statement with `formalDp: false` holds `nonDp`, with its `optIn`, and none of `release.privacy`, `conversion`,
+`mechanisms` or `ledger`; as a release statement it names the profile alone (section 2). It says that no formal
+guarantee stands behind the release, and why one was published anyway:
 
 | Key | Holds |
 |---|---|

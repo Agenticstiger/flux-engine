@@ -17,7 +17,7 @@
     },
     "subject": {
       "type": "array",
-      "minItems": 2,
+      "minItems": 1,
       "maxItems": 2,
       "items": {
         "oneOf": [
@@ -1242,10 +1242,14 @@
             "properties": {
               "statementOf": {
                 "const": "release"
+              },
+              "formalDp": {
+                "const": true
               }
             },
             "required": [
-              "statementOf"
+              "statementOf",
+              "formalDp"
             ]
           }
         }
@@ -1253,6 +1257,7 @@
       "then": {
         "properties": {
           "subject": {
+            "minItems": 2,
             "allOf": [
               {
                 "contains": {
@@ -1289,6 +1294,47 @@
           "predicate": {
             "properties": {
               "statementOf": {
+                "const": "release"
+              },
+              "formalDp": {
+                "const": false
+              }
+            },
+            "required": [
+              "statementOf",
+              "formalDp"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "subject": {
+            "maxItems": 1,
+            "allOf": [
+              {
+                "contains": {
+                  "properties": {
+                    "name": {
+                      "const": "profile"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "predicate": {
+            "properties": {
+              "statementOf": {
                 "const": "bundle"
               }
             },
@@ -1301,6 +1347,7 @@
       "then": {
         "properties": {
           "subject": {
+            "minItems": 2,
             "allOf": [
               {
                 "contains": {
