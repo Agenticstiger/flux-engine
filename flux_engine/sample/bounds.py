@@ -66,6 +66,19 @@ class SampleBounds:
     #: Steps every regex value of one request may take together: rows times each port's
     #: regex steps per row, a collection counted at its largest.
     max_pattern_work: int = 16_000_000
+    #: The most characters a masking rule's ``keepFirst`` or ``keepLast`` may keep: the bound
+    #: FLUID 0.7.6 declares for both.
+    max_keep_characters: int = 64
+    #: Entries of one policy list of one port (masking rules, column restrictions, row
+    #: filters), at most: each is applied to every row, so the list is bounded like the rows.
+    max_policy_entries: int = 1_000
+    #: Code points of predicate text (a row filter's ``where``, a row-level policy's expression),
+    #: each distinct text of a port counted once, summed over the ports sampled: parsed and
+    #: checked before any row is made.
+    max_predicate_text: int = 200_000
+    #: Rows times the code points of the distinct predicate texts one row is judged by, summed
+    #: over the ports sampled: what evaluating the row policy costs, bounded like regex work.
+    max_predicate_work: int = 10_000_000
     #: The share of a nullable column's values that are null (a fixed fraction).
     null_fraction: Decimal = Decimal("0.1")
     #: Partitions an input stream's illustrative envelope spreads its records over.

@@ -776,6 +776,21 @@
         "choices": null
       },
       {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--events"
+        ],
+        "dest": "events",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "write the stage's progress as events, one JSON object per line (CloudEvents 1.0, docs/reference/events.md), to a new file PATH, or to standard error when PATH is -; a name already taken, a link as the last path component and a directory are refused before any work (FLX-3421); outside every digest, so the run's files are the same with and without it",
+        "metavar": "PATH",
+        "choices": null
+      },
+      {
         "class": "_StoreTrueAction",
         "option_strings": [
           "-j",
@@ -1093,6 +1108,21 @@
         "required": false,
         "help": "run-state directory (default: ./.flux)",
         "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--events"
+        ],
+        "dest": "events",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "write the stage's progress as events, one JSON object per line (CloudEvents 1.0, docs/reference/events.md), to a new file PATH, or to standard error when PATH is -; a name already taken, a link as the last path component and a directory are refused before any work (FLX-3421); outside every digest, so the run's files are the same with and without it",
+        "metavar": "PATH",
         "choices": null
       },
       {
@@ -1527,6 +1557,21 @@
         "required": false,
         "help": "run-state directory (default: ./.flux)",
         "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--events"
+        ],
+        "dest": "events",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "write the stage's progress as events, one JSON object per line (CloudEvents 1.0, docs/reference/events.md), to a new file PATH, or to standard error when PATH is -; a name already taken, a link as the last path component and a directory are refused before any work (FLX-3421); outside every digest, so the run's files are the same with and without it",
+        "metavar": "PATH",
         "choices": null
       },
       {
@@ -2279,6 +2324,21 @@
         "choices": null
       },
       {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--events"
+        ],
+        "dest": "events",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "write the stage's progress as events, one JSON object per line (CloudEvents 1.0, docs/reference/events.md), to a new file PATH, or to standard error when PATH is -; a name already taken, a link as the last path component and a directory are refused before any work (FLX-3421); outside every digest, so the run's files are the same with and without it",
+        "metavar": "PATH",
+        "choices": null
+      },
+      {
         "class": "_StoreTrueAction",
         "option_strings": [
           "-j",
@@ -2314,6 +2374,10 @@
       {
         "command": "fluxsim sample contract.fluid.yaml --port orders --rows 1000 --seed demo --json",
         "note": "1,000 rows of one port, as the versioned result document"
+      },
+      {
+        "command": "fluxsim sample contract.fluid.yaml --view protected --principal group:analysts",
+        "note": "the rows as the contract's policy lets one reader see them"
       },
       {
         "command": "fluxsim sample contract.fluid.yaml --as-of 2026-01-31",
@@ -2425,6 +2489,36 @@
         "required": false,
         "help": "leave out the input streams the builds read",
         "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--view"
+        ],
+        "dest": "view",
+        "nargs": null,
+        "const": "None",
+        "default": "'as-produced'",
+        "type": null,
+        "required": false,
+        "help": "as-produced (default), or protected: the rows as the ports' policy and the columns' sensitivity let a reader see them, refused when a policy cannot be applied; the text output names the view and the columns it withheld",
+        "metavar": "VIEW",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--principal"
+        ],
+        "dest": "principal",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the reader of the protected view, as the contract's policy names it (with --view protected only)",
+        "metavar": "TEXT",
         "choices": null
       },
       {

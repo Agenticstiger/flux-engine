@@ -116,6 +116,7 @@ from flux_engine.stages.errors import (
     SeedPathsMoved,
 )
 from flux_engine.stages.layout import RunLayout, run_id_for
+from flux_engine.stages.progress import EventSink, set_subject
 from flux_engine.stages.scaling import optional_scale, scale_text
 from flux_engine.stages.staging import STAGE_DIRNAME, discard_stage, stage_execution
 from flux_engine.stages.timings import lap, timed
@@ -728,6 +729,7 @@ def plan(
     allow_generators: Sequence[str] = (),
     generator_path: Optional[Path] = None,
     max_rows: Optional[int] = None,
+    on_event: Optional[EventSink] = None,
 ) -> StageResult:
     """Execute the loop once and write ``<state_dir>/runs/<runId>/plan.json``.
 
@@ -768,6 +770,10 @@ def plan(
     --max-rows``), at most :data:`~flux_engine.core.sizing.MOST_ROWS`; ``None`` is
     :data:`~flux_engine.generator.periods.DEFAULT_PERIODIC_ROWS`. Another budget is recorded as
     ``maxRows``, which ``apply --run-id`` reads back.
+
+    *on_event* is called with each progress event of this stage, in order, from this thread
+    (:mod:`flux_engine.stages.progress`); it is outside every digest, and an exception it raises
+    stops the stage.
     """
     return timed(
         timings,
@@ -788,6 +794,9 @@ def plan(
             reuse_committed=True,
             max_rows=max_rows,
         )[0],
+        stage="plan",
+        on_event=on_event,
+        subject=simulation_id,
     )
 
 
@@ -989,6 +998,7 @@ def plan_with_result(
             most_rows=most_rows,
             era=_pipeline.PlanEra(periodic_rows=_periodic_budget(max_rows), hold_ranges=True),
         )
+        set_subject(result.cast.simulation_id)
         pinned, document, digested = planned_record(result)
         _check_continuation(result)
     except FluxError as error:

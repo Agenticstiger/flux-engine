@@ -59,7 +59,7 @@ With `--json` every command prints one document of the same shape, so a caller n
 
 ```json
 {
-  "formatVersion": "1.1",
+  "formatVersion": "1.2",
   "stage": "validate",
   "exitCode": 0,
   "ok": true,

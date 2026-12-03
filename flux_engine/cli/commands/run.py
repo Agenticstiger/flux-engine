@@ -17,6 +17,7 @@ from flux_engine.cli._args import (
     _TRUST_KEY_HELP,
     _ZONE_HELP,
     _add_allow_generator,
+    _add_events,
     _add_generator_path,
     _add_jobs,
     _add_json_flag,
@@ -28,6 +29,7 @@ from flux_engine.cli._args import (
     _add_strict_coverage,
     _add_timings,
     _allowed_generators,
+    _event_log,
     _kv_pair_type,
     _kv_pairs,
     _read_signing_key,
@@ -143,6 +145,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     _add_strict_coverage(run_p)
     _add_profile(run_p, run=True)
     _add_state_dir(run_p)
+    _add_events(run_p)
     _add_json_flag(run_p)
 
     run_p.set_defaults(stage_name="run")
@@ -156,30 +159,32 @@ def _cmd_run(args: argparse.Namespace) -> int:
     # instead printed a bare stderr line and NO --json envelope at all --
     # the one shape this CLI promises every command emits.
     signing_key = _read_signing_key(args)
-    with stage_progress(f"running {args.bundle}", as_json=args.json):
-        result = run(
-            args.bundle,
-            simulation_id=args.simulation_id,
-            state_dir=args.state_dir,
-            zone=args.zone,
-            verify=args.verify,
-            ship=args.ship,
-            out_dir=args.out_dir,
-            committed_slice=_kv_pairs(args.committed_slice),
-            update_golden=args.update_golden,
-            reason=args.reason,
-            allow_declared_baseline_drift=args.allow_declared_baseline_drift,
-            signing_key=signing_key,
-            trust_key=_read_trust_key(args),
-            sink=args.sink,
-            sink_options=_kv_pairs(args.sink_opt),
-            jobs=args.jobs,
-            scale=args.scale,
-            timings=args.timings,
-            strict_coverage=args.strict_coverage,
-            profile=args.profile,
-            allow_generators=_allowed_generators(args),
-            generator_path=args.generator_path,
-            max_rows=args.max_rows,
-        )
+    with _event_log(args) as on_event:
+        with stage_progress(f"running {args.bundle}", as_json=args.json or args.events == "-"):
+            result = run(
+                args.bundle,
+                simulation_id=args.simulation_id,
+                state_dir=args.state_dir,
+                zone=args.zone,
+                verify=args.verify,
+                ship=args.ship,
+                out_dir=args.out_dir,
+                committed_slice=_kv_pairs(args.committed_slice),
+                update_golden=args.update_golden,
+                reason=args.reason,
+                allow_declared_baseline_drift=args.allow_declared_baseline_drift,
+                signing_key=signing_key,
+                trust_key=_read_trust_key(args),
+                sink=args.sink,
+                sink_options=_kv_pairs(args.sink_opt),
+                jobs=args.jobs,
+                scale=args.scale,
+                timings=args.timings,
+                strict_coverage=args.strict_coverage,
+                profile=args.profile,
+                allow_generators=_allowed_generators(args),
+                generator_path=args.generator_path,
+                max_rows=args.max_rows,
+                on_event=on_event,
+            )
     return _finish(args, result)
