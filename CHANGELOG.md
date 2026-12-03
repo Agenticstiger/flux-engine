@@ -91,7 +91,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   gives the parent expose a `lifetimes` entry and the parent is not itself a history, so a version never starts
   before its parent row or outlives it. The key is written only where the declared numbers prove that no parent row
   can leave an entity no room for a version, at any scale: the parent's start range and lifetime (a duration
-  histogram or the end's range), the history's validity range, and the history's own window and `until`. A parent
+  histogram or the end's range), the contract's range rules on the history's validity columns, and the history's
+  own window and `until`. A parent
   that is itself a period (the child of a `within` lifetime) and a history a projection copies prove nothing. Where
   they do not, init writes no key and says so in its notes. The authoring check now reads the parent's lifetime as
   `plan` does.

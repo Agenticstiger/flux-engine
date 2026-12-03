@@ -186,35 +186,65 @@ def test_the_bound_holds_at_a_larger_scale(tmp_path: Path) -> None:
     assert planned.success, planned.stderr
 
 
-def test_a_range_on_the_validity_columns_that_ends_before_the_parents_start_is_not_a_bound(
-    tmp_path: Path,
-) -> None:
-    # valid_from ranges to 2025-09-01, so a version starts by 2025-09-02 at the latest, and a
-    # parent that may start on 2025-09-01 leaves an entity no room, whatever until says.
-    profile = _library_profile(lives=True)
-    columns = profile["tables"]["member"]["columns"]
-    columns["joined_on"]["statistics"] = [_histogram([300, 500, 200, 0, 0, 0, 0, 50])]
-    result = _written(tmp_path, profile, _library(lives=True))
-    assert _no_key_noted(result), result.artifacts["notes"]
-    (history,) = _block(tmp_path)["history"]
-    assert history["parent"] == {"relationship": "member"}
+_VALID_FROM = "        - { name: valid_from, type: DATE, required: true }\n"
 
 
-def test_a_range_on_the_validity_columns_that_starts_after_the_parents_do_is_not_a_bound(
-    tmp_path: Path,
-) -> None:
-    # Members join from 2024-07 and live 20 to 60 days; no version can start before the validity
-    # range's low end (2025-01-01), by when a short-lived member has gone.
+def _ruled(rule: str) -> str:
+    """The library contract with a ``range`` rule on the history's validity start."""
+    text = _library(lives=True)
+    assert _VALID_FROM in text
+    return text.replace(
+        _VALID_FROM,
+        "        - name: valid_from\n          type: DATE\n          required: true\n"
+        f'          validationRules:\n            - type: range\n              constraint: "{rule}"\n',
+    )
+
+
+def _early_members(shortest: str) -> Dict[str, Any]:
+    """Members join from 2024-07-01 and live from ``shortest`` days, so the plan has room for them."""
     profile = _library_profile(lives=True)
     columns = profile["tables"]["member"]["columns"]
-    early = _histogram([300, 500, 200], (2024, 7))
-    columns["joined_on"]["statistics"] = [early]
-    columns["left_on"]["statistics"] = [early]
-    profile["tables"]["member"]["datePairs"] = [_pair(("20", "40", "60"))]
-    result = _written(tmp_path, profile, _library(lives=True))
-    assert _no_key_noted(result), result.artifacts["notes"]
+    columns["joined_on"]["statistics"] = [_histogram([300, 500, 200], (2024, 7))]
+    columns["left_on"]["statistics"] = [_histogram([300, 500, 200, 0], (2024, 7))]
+    profile["tables"]["member"]["datePairs"] = [_pair((shortest, "40", "60"))]
+    return profile
+
+
+def _held(tmp_path: Path, profile: Dict[str, Any], rule: str) -> bool:
+    """Whether init writes ``parent.lifetime`` under *rule*; when it does not, the note says why."""
+    result = _written(tmp_path, profile, _ruled(rule))
     (history,) = _block(tmp_path)["history"]
+    if history["parent"].get("lifetime") is True:
+        return True
     assert history["parent"] == {"relationship": "member"}
+    assert _no_key_noted(result), result.artifacts["notes"]
+    return False
+
+
+def test_a_rule_that_holds_the_validity_start_clear_of_the_parents_is_a_bound_control(
+    tmp_path: Path,
+) -> None:
+    # The least a member lives is 3 days and the rule leaves its first day free: room for a version.
+    assert _held(tmp_path, _early_members("3"), ">= '2024-07-01'")
+
+
+def test_a_strict_low_end_one_day_off_is_not_a_bound(tmp_path: Path) -> None:
+    # `>` 2024-07-01 first lets a version start on 2024-07-02, so a member who joins on 2024-07-01
+    # and lives 3 days has no room for one version, as the plan would find.
+    assert not _held(tmp_path, _early_members("3"), "> '2024-07-01'")
+
+
+def test_a_low_end_after_the_parents_start_is_not_a_bound(tmp_path: Path) -> None:
+    assert not _held(tmp_path, _early_members("20"), ">= '2025-01-01'")
+
+
+def test_a_high_end_in_the_year_9999_leaves_the_low_end_to_matter(tmp_path: Path) -> None:
+    assert not _held(tmp_path, _early_members("20"), "between '2025-01-01' and '9999-12-31'")
+
+
+def test_a_high_end_alone_that_parents_may_start_after_is_not_a_bound(tmp_path: Path) -> None:
+    # Members may join up to 2025-06-01, after the last day a version may start.
+    assert not _held(tmp_path, _library_profile(lives=True), "<= '2025-03-01'")
 
 
 def test_a_parent_that_is_itself_a_period_is_not_a_bound(

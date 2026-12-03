@@ -6980,7 +6980,7 @@ def _keep_within_parent_lives(
     expose the bundle declares a ``lifetimes`` entry for, which says when the parent rows begin
     and end, and only when :func:`_parents_leave_room` shows that no parent row the declarations
     allow can leave an entity without the room for one version (``FLX-3403``), whatever the scale.
-    A parent whose lifetime proves nothing gets a note and no key.
+    A parent whose lifetime leaves that open gets a note and no key.
     """
     keys = planned.keys
     if keys is None:
@@ -7029,22 +7029,23 @@ def _validity_cut(
     contract: Mapping[str, Any],
     divisor: int,
 ) -> Tuple[int, int]:
-    """The first unit and the limit the ranges on *validity*'s columns allow, in the chain's units.
+    """The first unit and the limit the contract's range rules on *validity*'s columns allow, in the chain's units.
 
-    The intersection of every range the start and the end column declare, taken inward: the low end
-    rounded up, and the limit the last declared instant's unit, never the unit after it.
+    Read as the plan reads them: each validity column's ``declared_range`` of the compiled expose
+    (the contract's ``range`` rules; each end alone, a high end in the year 9999 no end, a strict
+    end moved one millisecond inward), and nothing of the bundle's own fidelity ranges, which the
+    plan never cuts by. The intersection is taken inward: the low end rounded up to a unit, and the
+    limit the unit of the last instant, one less than the layout's own (``validity_bound``).
     """
     low, limit = -(10**18), 10**18
-    for name in validity:
-        plan = next((item for item in expose.columns if item.name == name), None)
-        if plan is None:
-            continue
-        found = list(_declared_ranges_of(expose, plan, contract))
-        _, _, declared = _declared_range_of(expose, plan, name)
-        if declared is not None:
-            found.append((_milliseconds(declared["min"]), _milliseconds(declared["max"])))
-        for first, last in found:
-            low, limit = max(low, -(-first // divisor)), min(limit, last // divisor)
+    compiled = compile_expose(contract["exposes"][expose.index])
+    for column in compiled.columns:
+        if nfc(column.name) in {nfc(name) for name in validity} and column.declared_range:
+            first, last = column.declared_range
+            if first is not None:
+                low = max(low, -(-first // divisor))
+            if last is not None:
+                limit = min(limit, last // divisor)
     return low, limit
 
 
@@ -7062,12 +7063,12 @@ def _parents_leave_room(
     parent's start cell (absent for NULL) and ``pe`` its last day (absent for no end, a NULL end or
     an end before ``ps``), both in the chain's unit, and an absent bound cuts nothing. ``z`` is 1 when
     an ended entity's last version is closed (``closeLast``, or no ``end``), else 0, and ``first`` the
-    window's first unit. KERNEL-SPEC-2 section 8.4 (the range on the validity columns, "The fit")
-    also raises ``first`` to the range's low end and caps ``until`` at its limit, as the layout does
-    (``validity_bound``): ``first'`` and ``until'`` below. The range is the intersection of the
-    ranges declared on the history's validity start and end, taken inward (low rounded up, limit
-    not past the last instant); a history that a projection copies, whose copies' ranges join it,
-    proves nothing, and neither does a parent that is itself a period (a ``within`` entry with
+    window's first unit. KERNEL-SPEC-2 section 8.4 (the range the contract's rules declare on the
+    validity columns) also raises ``first`` to the range's low end and caps ``until`` at its limit,
+    as the layout does (``validity_bound``): ``first'`` and ``until'`` below. The range is the intersection of the
+    contract's ``range`` rules on the history's validity start and end (:func:`_validity_cut`),
+    taken inward; a history that a projection copies, whose copies' ranges join it,
+    settles nothing, and neither does a parent that is itself a period (a ``within`` entry with
     ``lifetime: true`` names its emit), whose end the grandparent's end cuts to its start. With
     ``need = z + 2``, the interval is never empty when
 
@@ -7078,7 +7079,7 @@ def _parents_leave_room(
       ``max(first', start maximum)``.
 
     A lifetime with no end has no ``pe``. Anything the declarations do not settle (a range, a
-    duration that is no histogram, a parent start and a chain of different kinds) proves nothing.
+    duration that is no histogram, a parent start and a chain of different kinds) settles nothing.
     """
     from flux_engine.generator.history import unit_of
 
