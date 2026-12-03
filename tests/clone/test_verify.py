@@ -314,6 +314,8 @@ def test_the_json_document_has_its_shape(recorded: Recorded, clone: Path) -> Non
         "cloneId",
         "through",
         "head",
+        "storedHead",
+        "tickMs",
         "ok",
         "checkedThrough",
         "notChecked",
@@ -634,6 +636,34 @@ def test_the_head_a_passing_report_prints_is_the_one_the_bundle_gives(
     )
 
 
+def test_a_failing_report_gives_no_head_as_the_bundles_and_names_the_stored_one(
+    recorded: Recorded, clone: Path, tmp_path: Path
+) -> None:
+    passing = verify_clone(clone, through=4, state_dir=recorded.state).as_document()
+    assert passing["head"] == passing["storedHead"] is not None
+    assert passing["tickMs"] == str(DAY_MS)
+
+    held = _copy(clone, tmp_path / "held")
+    original = _stream(held, 3).read_bytes()
+    _restamp(held, 3, original.replace(b'"van","van"', b'"van","truck"', 1))
+    report = verify_clone(held, through=4, state_dir=recorded.state)
+    assert not report.ok and report.bundle_head is None
+    document = report.as_document()
+    assert document["head"] is None
+    with CloneDirectory.open(held) as reader:
+        from flux_engine.clone import leaf as leaf_mod
+
+        assert document["storedHead"] == leaf_mod.head(reader.leaves()[:5])
+    assert document["storedHead"] != passing["storedHead"]
+
+
+def test_a_bundle_that_is_not_a_directory_is_a_usage_error(
+    recorded: Recorded, clone: Path, tmp_path: Path
+) -> None:
+    with pytest.raises(CloneUsageError, match="is not a directory; give --bundle"):
+        verify_clone(clone, bundle_dir=tmp_path / "typo", state_dir=recorded.state)
+
+
 def test_a_genesis_leaf_that_is_not_the_run_digests_is_refused(
     recorded: Recorded, clone: Path, tmp_path: Path
 ) -> None:
@@ -754,7 +784,7 @@ def test_a_bundle_path_from_the_clone_reaches_no_terminal_raw(
 ) -> None:
     held = _copy(clone, tmp_path / "held")
     _edit_source(held, bundle=str(tmp_path / "\x1b[31mgone\x07"))
-    with pytest.raises(FluxError) as caught:
+    with pytest.raises(CloneUsageError) as caught:
         verify_clone(held, state_dir=recorded.state)
     assert "gone" in str(caught.value)
     assert "\x1b" not in str(caught.value) and "\x07" not in str(caught.value)

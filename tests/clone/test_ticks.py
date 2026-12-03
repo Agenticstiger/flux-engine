@@ -93,3 +93,16 @@ def test_arithmetic_is_exact_beyond_float_range() -> None:
 def test_a_zero_tick_is_refused_by_the_arithmetic() -> None:
     with pytest.raises(ticks.TickError):
         ticks.tick_through(0, 0, 5)
+
+
+def test_a_tick_length_is_written_back_as_the_duration_it_is() -> None:
+    from flux_engine.clone.run import _tick_text
+
+    assert [_tick_text(ms) for ms in (86_400_000, 21_600_000, 129_600_000, 90_000)] == [
+        "P1D",
+        "PT6H",
+        "P1DT12H",
+        "PT1M30S",
+    ]
+    # A part of a second, which the library takes, is a fraction of the seconds, never dropped.
+    assert [_tick_text(ms) for ms in (500, 1_500, 86_400_001)] == ["PT0.5S", "PT1.5S", "P1DT0.001S"]

@@ -182,7 +182,10 @@ result.raise_for_status()  # does nothing here; on a failed stage it raises RunF
 Seven callables, one per stage, each returning the `StageResult` named
 below: `validate`, `plan`, `apply`, `run`, `verify`, `ship`, `replay`. An eighth,
 `sample`, makes rows with the shape of a FLUID contract's ports from the contract's text
-alone ([The sample mode](./sample.md)); its result's `stage` is `"sample"`.
+alone ([The sample mode](./sample.md)); its result's `stage` is `"sample"`. Its `view=` keyword is
+`"as-produced"` (the default) or `"protected"`, the same rows as each output port's policy and its
+columns' `sensitivity` let a reader see them, and `principal=` names that reader (with the protected
+view only). A policy the view cannot apply is refused with `FLX-3415`, before any row is made.
 
 Seven more callables reach a living clone: `clone_try`, `clone_up`, `clone_status`,
 `clone_pause`, `clone_resume`, `clone_speed` and `clone_stop`. Each takes a bundle (`clone_try`,
@@ -210,7 +213,7 @@ from flux_engine.engine import envelope
 from flux_engine.result_format import FORMAT_VERSION, result_schema
 
 document = envelope(result)
-assert document["formatVersion"] == FORMAT_VERSION == "1.1"
+assert document["formatVersion"] == FORMAT_VERSION == "1.2"
 Draft202012Validator(result_schema("run")).validate(document)
 ```
 

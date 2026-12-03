@@ -24,7 +24,12 @@ import sys
 from typing import Any, Dict, List, Tuple
 
 from flux_engine import __version__
-from flux_engine.result_format import FORMAT_VERSION, schema_ids
+from flux_engine.result_format import (
+    FORMAT_VERSION,
+    PROGRESS_EVENT_VERSION,
+    progress_event_schema_id,
+    schema_ids,
+)
 from flux_engine.spec import SOURCE, SOURCE_VERSION
 
 __all__ = ["installed_spec_version", "self_describe"]
@@ -80,7 +85,7 @@ def _sample_mode() -> Dict[str, Any]:
     return {
         "version": SAMPLE_MODE_VERSION,
         "fluidVersions": list(FLUID_VERSIONS),
-        "views": ["as-produced"],
+        "views": ["as-produced", "protected"],
         "bounds": published_bounds(),
     }
 
@@ -196,6 +201,9 @@ def self_describe() -> Dict[str, Any]:
         and ``schemas``, the ``$id`` of the JSON Schema of each facade stage's
         result, by stage. The schemas ship in the package:
         :func:`flux_engine.result_format.result_schema` reads one offline.
+      - progress_events: dict -- the events ``--events`` writes and ``on_event`` receives:
+        their ``version`` and the ``$id`` of the ``schema`` of one event
+        (:func:`flux_engine.result_format.progress_event_schema`).
       - sample: dict -- the sample mode (``fluxsim sample``, :func:`flux_engine.engine.sample`):
         its ``version`` (every change that moves a sample's bytes bumps it), the
         ``fluidVersions`` it reads, the ``views`` it makes, and ``bounds``, every limit a
@@ -225,6 +233,10 @@ def self_describe() -> Dict[str, Any]:
         "spec_version": installed_spec_version(),
         "capabilities": _detect_capabilities(),
         "result_format": {"version": FORMAT_VERSION, "schemas": schema_ids()},
+        "progress_events": {
+            "version": PROGRESS_EVENT_VERSION,
+            "schema": progress_event_schema_id(),
+        },
         "sample": _sample_mode(),
         "commands": commands,
     }

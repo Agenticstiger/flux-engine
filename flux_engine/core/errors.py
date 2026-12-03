@@ -116,6 +116,7 @@ _CORE_CODE_MODULES: Tuple[str, ...] = (
     "flux_engine.core.clonecodes",
     "flux_engine.sample.errors",
     "flux_engine.stages.errors",
+    "flux_engine.stages.progress",
     "flux_engine.store.errors",
     "flux_engine.stages.layout",
     "flux_engine.stages.staging",

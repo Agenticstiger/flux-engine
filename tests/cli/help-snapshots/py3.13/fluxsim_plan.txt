@@ -4,7 +4,7 @@ usage: fluxsim plan [-h] [--simulation-id SIMULATION_ID] [--zone ZONE]
                     [--generator-sandbox {auto,seatbelt,bubblewrap,landlock,none}]
                     [--generator-path DIR] [--scale F] [--timings] [--jobs N]
                     [--strict-coverage] [--profile PATH]
-                    [--state-dir STATE_DIR] [-j]
+                    [--state-dir STATE_DIR] [--events PATH] [-j]
                     bundle
 
 Execute the whole pipeline once, in memory, and write down what it saw:
@@ -129,6 +129,13 @@ options:
                         none
   --state-dir STATE_DIR
                         run-state directory (default: ./.flux)
+  --events PATH         write the stage's progress as events, one JSON object
+                        per line (CloudEvents 1.0, docs/reference/events.md),
+                        to a new file PATH, or to standard error when PATH is
+                        -; a name already taken, a link as the last path
+                        component and a directory are refused before any work
+                        (FLX-3421); outside every digest, so the run's files
+                        are the same with and without it
   -j, --json            emit machine-readable JSON
 
 docs: https://agenticstiger.github.io/flux/engine/reference/cli/plan.html

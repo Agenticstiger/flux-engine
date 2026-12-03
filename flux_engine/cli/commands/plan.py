@@ -14,6 +14,7 @@ from flux_engine.cli._args import (
     _SIMULATION_ID_HELP,
     _ZONE_HELP,
     _add_allow_generator,
+    _add_events,
     _add_generator_path,
     _add_jobs,
     _add_json_flag,
@@ -24,6 +25,7 @@ from flux_engine.cli._args import (
     _add_strict_coverage,
     _add_timings,
     _allowed_generators,
+    _event_log,
 )
 from flux_engine.cli._output import _finish
 from flux_engine.cli._parser import Example
@@ -101,6 +103,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     _add_strict_coverage(plan_p)
     _add_profile(plan_p)
     _add_state_dir(plan_p)
+    _add_events(plan_p)
     _add_json_flag(plan_p)
 
     plan_p.set_defaults(stage_name="plan")
@@ -109,21 +112,23 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
 def _cmd_plan(args: argparse.Namespace) -> int:
     from flux_engine.stages.plan import plan
 
-    with stage_progress(f"planning {args.bundle}", as_json=args.json):
-        result = plan(
-            args.bundle,
-            simulation_id=args.simulation_id,
-            state_dir=args.state_dir,
-            zone=args.zone,
-            jobs=args.jobs,
-            strict_coverage=args.strict_coverage,
-            profile=args.profile,
-            kernel=args.kernel,
-            stage=not args.no_stage,
-            scale=args.scale,
-            timings=args.timings,
-            allow_generators=_allowed_generators(args),
-            generator_path=args.generator_path,
-            max_rows=args.max_rows,
-        )
+    with _event_log(args) as on_event:
+        with stage_progress(f"planning {args.bundle}", as_json=args.json or args.events == "-"):
+            result = plan(
+                args.bundle,
+                simulation_id=args.simulation_id,
+                state_dir=args.state_dir,
+                zone=args.zone,
+                jobs=args.jobs,
+                strict_coverage=args.strict_coverage,
+                profile=args.profile,
+                kernel=args.kernel,
+                stage=not args.no_stage,
+                scale=args.scale,
+                timings=args.timings,
+                allow_generators=_allowed_generators(args),
+                generator_path=args.generator_path,
+                max_rows=args.max_rows,
+                on_event=on_event,
+            )
     return _finish(args, result)

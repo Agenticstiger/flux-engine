@@ -15,6 +15,7 @@ from flux_engine.cli._args import (
     _SIMULATION_ID_HELP,
     _ZONE_HELP,
     _add_allow_generator,
+    _add_events,
     _add_generator_path,
     _add_jobs,
     _add_json_flag,
@@ -26,6 +27,7 @@ from flux_engine.cli._args import (
     _add_strict_coverage,
     _add_timings,
     _allowed_generators,
+    _event_log,
     _kv_pairs,
     _shard_type,
 )
@@ -102,6 +104,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     _add_strict_coverage(apply_p)
     _add_profile(apply_p, fresh_plan_only=True)
     _add_state_dir(apply_p)
+    _add_events(apply_p)
     _add_json_flag(apply_p)
 
     apply_p.set_defaults(stage_name="apply")
@@ -110,23 +113,25 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
 def _cmd_apply(args: argparse.Namespace) -> int:
     from flux_engine.stages.apply import apply
 
-    with stage_progress(f"applying {args.bundle}", as_json=args.json):
-        result = apply(
-            args.bundle,
-            run_id=args.run_id,
-            simulation_id=args.simulation_id,
-            state_dir=args.state_dir,
-            zone=args.zone,
-            jobs=args.jobs,
-            strict_coverage=args.strict_coverage,
-            profile=args.profile,
-            scale=args.scale,
-            shard=args.shard,
-            timings=args.timings,
-            sink=args.sink,
-            sink_options=_kv_pairs(args.sink_opt),
-            allow_generators=_allowed_generators(args),
-            generator_path=args.generator_path,
-            max_rows=args.max_rows,
-        )
+    with _event_log(args) as on_event:
+        with stage_progress(f"applying {args.bundle}", as_json=args.json or args.events == "-"):
+            result = apply(
+                args.bundle,
+                run_id=args.run_id,
+                simulation_id=args.simulation_id,
+                state_dir=args.state_dir,
+                zone=args.zone,
+                jobs=args.jobs,
+                strict_coverage=args.strict_coverage,
+                profile=args.profile,
+                scale=args.scale,
+                shard=args.shard,
+                timings=args.timings,
+                sink=args.sink,
+                sink_options=_kv_pairs(args.sink_opt),
+                allow_generators=_allowed_generators(args),
+                generator_path=args.generator_path,
+                max_rows=args.max_rows,
+                on_event=on_event,
+            )
     return _finish(args, result)

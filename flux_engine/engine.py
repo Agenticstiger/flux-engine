@@ -17,6 +17,8 @@ renaming or removing one is. Every callable accepts an optional
 ``TimeoutError``, but (Python threads cannot be cancelled) the stage
 thread keeps running in the background; this is the same soft-timeout
 contract forge-cli's engine documents, not a hard kill.
+A stage given ``on_event`` keeps offering its events to that callback after a timeout, until it ends;
+raising from the callback is how a host stops it.
 
 Every keyword the stage functions in :mod:`flux_engine.stages` accept is
 accepted here too, and ``tests/engine`` asserts that pairing so the two
@@ -52,6 +54,7 @@ from flux_engine.api.stages import StageResult, failure_result
 from flux_engine.result_format import envelope
 from flux_engine.stages.apply import apply as _apply_stage
 from flux_engine.stages.plan import plan as _plan_stage
+from flux_engine.stages.progress import EventSink
 from flux_engine.stages.replay import replay as _replay_stage
 from flux_engine.stages.run import run as _run_stage
 from flux_engine.stages.sample import sample as _sample_stage
@@ -141,12 +144,16 @@ async def plan(
     allow_generators: Sequence[str] = (),
     generator_path: Optional[Path] = None,
     max_rows: Optional[int] = None,
+    on_event: Optional[EventSink] = None,
     timeout: Optional[float] = None,
 ) -> StageResult:
     """``fluxsim plan``, off the event loop.
 
     *allow_generators* names the generator plugins the person allows to be imported (``--allow-generator``).
     *max_rows* is the rows each periodic emit may be estimated to derive (``--max-rows``).
+
+    *on_event* is called with each progress event, in order, from the stage's own thread
+    (:mod:`flux_engine.stages.progress`); an exception it raises fails the stage.
     """
     return await _call(
         _plan_stage,
@@ -166,6 +173,7 @@ async def plan(
         allow_generators=allow_generators,
         generator_path=generator_path,
         max_rows=max_rows,
+        on_event=on_event,
     )
 
 
@@ -189,11 +197,15 @@ async def apply(
     allow_generators: Sequence[str] = (),
     generator_path: Optional[Path] = None,
     max_rows: Optional[int] = None,
+    on_event: Optional[EventSink] = None,
     timeout: Optional[float] = None,
 ) -> StageResult:
     """``fluxsim apply``, off the event loop.
 
     *allow_generators* names the generator plugins the person allows to be imported (``--allow-generator``).
+
+    *on_event* is called with each progress event, in order, from the stage's own thread
+    (:mod:`flux_engine.stages.progress`); an exception it raises fails the stage.
     """
     return await _call(
         _apply_stage,
@@ -217,6 +229,7 @@ async def apply(
         allow_generators=allow_generators,
         generator_path=generator_path,
         max_rows=max_rows,
+        on_event=on_event,
     )
 
 
@@ -247,6 +260,7 @@ async def run(
     generator_path: Optional[Path] = None,
     most_rows: Optional[int] = None,
     max_rows: Optional[int] = None,
+    on_event: Optional[EventSink] = None,
     timeout: Optional[float] = None,
 ) -> StageResult:
     """``fluxsim run`` (``plan`` + ``apply``, with ``--verify``/``--sink``/``--ship`` sugar), off the event loop.
@@ -254,6 +268,9 @@ async def run(
     *allow_generators* names the generator plugins the person allows to be imported (``--allow-generator``).
     *most_rows* bounds the rows the plans hold before any is drawn; a plan above it raises
     ``PlannedRowsAboveCeiling``, which is not a ``FluxError`` and so is not turned into a result.
+
+    *on_event* is called with each progress event, in order, from the stage's own thread
+    (:mod:`flux_engine.stages.progress`); an exception it raises fails the stage.
     """
     return await _call(
         _run_stage,
@@ -284,6 +301,7 @@ async def run(
         generator_path=generator_path,
         most_rows=most_rows,
         max_rows=max_rows,
+        on_event=on_event,
     )
 
 
@@ -386,11 +404,15 @@ async def replay(
     jobs: int = 1,
     allow_generators: Sequence[str] = (),
     generator_path: Optional[Path] = None,
+    on_event: Optional[EventSink] = None,
     timeout: Optional[float] = None,
 ) -> StageResult:
     """``fluxsim replay --assert-digest``, off the event loop.
 
     *allow_generators* names the generator plugins the person allows to be imported (``--allow-generator``).
+
+    *on_event* is called with each progress event, in order, from the stage's own thread
+    (:mod:`flux_engine.stages.progress`); an exception it raises fails the stage.
     """
     return await _call(
         _replay_stage,
@@ -405,6 +427,7 @@ async def replay(
         jobs=jobs,
         allow_generators=allow_generators,
         generator_path=generator_path,
+        on_event=on_event,
     )
 
 
@@ -416,14 +439,19 @@ async def sample(
     seed: str = "0",
     as_of: Union[date, str, None] = None,
     input_streams: bool = True,
+    view: str = "as-produced",
+    principal: Optional[str] = None,
     deadline: Union[int, float, Decimal, None] = None,
     timeout: Optional[float] = None,
 ) -> StageResult:
     """``fluxsim sample``, off the event loop: rows with the shape of *contract*'s ports.
 
-    *contract* is FLUID contract text, YAML or JSON; nothing else is read. *deadline* is
-    seconds the sample may take, checked between chunks of rows (``FLX-3417``); *timeout* is
-    this facade's soft wait, as for every stage. See :func:`flux_engine.sample.sample_contract`.
+    *contract* is FLUID contract text, YAML or JSON; nothing else is read. *view* is
+    ``"as-produced"`` or ``"protected"`` (the rows as each output port's policy lets a reader
+    see them, ``FLX-3415`` when it cannot be applied), and *principal* names that reader and is
+    accepted with the protected view only. *deadline* is seconds the sample may take, checked
+    between chunks of rows (``FLX-3417``); *timeout* is this facade's soft wait, as for every
+    stage. See :func:`flux_engine.sample.sample_contract`.
     """
     return await _call(
         _sample_stage,
@@ -435,6 +463,8 @@ async def sample(
         seed=seed,
         as_of=as_of,
         input_streams=input_streams,
+        view=view,
+        principal=principal,
         deadline=deadline,
     )
 

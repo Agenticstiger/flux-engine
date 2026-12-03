@@ -510,7 +510,9 @@ def _add_verify_parser(
             "Read a clone directory without writing to it and check it. The record: every stored "
             "stream file is digested again, the head is rebuilt, and the world is regenerated from "
             "the bundle and the recorded run, so each tick's stored bytes and leaf must equal what the "
-            "bundle gives, and the head the report prints is the bundle's. The order: the stored rows of a tick are in record order and record times do "
+            "bundle gives, and the head the report prints is the bundle's; when a tick is not, the "
+            "report prints the stored head and says it is not the bundle's. The report gives the "
+            "tick length, which the head depends on. The order: the stored rows of a tick are in record order and record times do "
             "not go back. Each window of seven days from G: the history's lines (ADR 0017 section "
             "14) and the events' lines (ADR 0027 section 10) on the versions table as the "
             "continuation made it, one violating entity failing the line. The directory's own "
@@ -524,8 +526,8 @@ def _add_verify_parser(
             "statistical lines are not yet checked. Exit 0 when the record, the order and every "
             "window hold; exit 1 when one does not, and for a directory that does not hold "
             "(FLX-3408), a recorded run that does not generate again (FLX-3407) or whose files do "
-            "not give its run digest (FLX-2110); exit 2 for a --through outside the committed ticks "
-            "and for a clone with no committed tick."
+            "not give its run digest (FLX-2110); exit 2 for a --through outside the committed ticks, "
+            "a bundle that is not a directory and a clone with no committed tick."
         ),
     )
     verify_p.add_argument("clone", help="the clone directory")
@@ -1106,11 +1108,16 @@ def _source_text(origin: str) -> str:
 
 def _sources_lines(report: Any) -> List[str]:
     """The lines that say what the clone was checked against: its id, head, bundle, state directory and run."""
+    from flux_engine.clone.run import _tick_text
     from flux_engine.seam.coverage import printable
 
+    if report.bundle_head is None:
+        head = f"stored head {report.head}, not the bundle's: the record does not hold"
+    else:
+        head = f"head {report.bundle_head}"
     return [
         f"clone {report.clone_id}",
-        f"through tick {report.through}, head {report.head}",
+        f"through tick {report.through} of {_tick_text(report.tick_ms)}, {head}",
         f"bundle {printable(report.bundle[0])} ({_source_text(report.bundle[1])})",
         f"state dir {printable(report.state_dir[0])} ({_source_text(report.state_dir[1])})",
         f"run {printable(report.run_id)}, input digest {printable(report.input_digest)}, "
