@@ -459,12 +459,15 @@ async def clone_try(
     rows: int = 3,
     tick: Optional[str] = None,
     timeout: Optional[float] = None,
+    profile: Union[str, Path, None] = None,
 ) -> StageResult:
     """``fluxsim clone try``, off the event loop: a clone's first ticks, then gone.
 
     With no *bundle*, the built-in demo world. *ticks* is how many ticks to run, *rows* how many
-    rows of each stream and tick the result holds, and *tick* a tick length such as ``PT6H``. The
-    result's ``artifacts["ticks"]`` holds one :class:`~flux_engine.api.clone.CloneTick` per tick.
+    rows of each stream and tick the result holds, and *tick* a tick length such as ``PT6H``.
+    *profile* is the profile document the bundle's Simulation pins, when it pins one, as ``run``
+    takes it. The result's ``artifacts["ticks"]`` holds one :class:`~flux_engine.api.clone.CloneTick`
+    per tick.
     """
     return await _call(
         _clone_stage("try_stage"),
@@ -474,6 +477,7 @@ async def clone_try(
         ticks=ticks,
         rows=rows,
         tick=tick,
+        profile=profile,
     )
 
 

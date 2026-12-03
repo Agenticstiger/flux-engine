@@ -189,12 +189,12 @@ def test_clone_up_with_ticks_runs_the_genesis_and_a_clone_of_it(
     json.dumps(envelope(result))
 
 
-def test_clone_up_names_its_directory_from_the_bundle_under_the_state_directory(
+def test_clone_up_names_its_directory_under_the_state_directory(
     recorded: Recorded, tmp_path: Path
 ) -> None:
     result = _run(engine.clone_up(recorded.bundle, ticks=1, state_dir=tmp_path / "state"))
     assert result.success
-    assert Path(result.artifacts["cloneDir"]) == tmp_path / "state" / "clones" / "bundle"
+    assert Path(result.artifacts["cloneDir"]).parent == tmp_path / "state" / "clones"
 
 
 def test_a_second_clone_up_into_the_same_directory_is_refused(
@@ -215,7 +215,7 @@ def test_detach_is_refused_by_name_while_the_command_it_runs_is_absent(
     monkeypatch.setattr(
         stages_module, "_spawn_clone_up", lambda argv, stderr=None: spawned.append(argv)
     )
-    result = _run(engine.clone_up(tmp_path, detach=True, clone_dir=tmp_path / "c"))
+    result = _run(engine.clone_up(tmp_path, detach=True, pace="x60", clone_dir=tmp_path / "c"))
     assert result.exit_code == 2 and "fluxsim clone up" in result.stderr
     assert spawned == []
 
@@ -278,7 +278,7 @@ def test_detach_says_so_when_the_child_ends_before_it_starts(
     monkeypatch.setattr(
         stages_module, "_spawn_clone_up", lambda argv, stderr=None: _Child(exit_code=2)
     )
-    result = _run(engine.clone_up(tmp_path, detach=True, clone_dir=tmp_path / "c"))
+    result = _run(engine.clone_up(tmp_path, detach=True, pace="x60", clone_dir=tmp_path / "c"))
     assert result.exit_code == 1 and "exit code 2" in result.stderr
 
 
@@ -556,7 +556,7 @@ def test_detach_refuses_a_clone_directory_that_holds_anything_before_it_spawns(
     target = tmp_path / "c"
     target.mkdir()
     (target / "live.json").write_text("left by an earlier writer", "utf-8")
-    result = _run(engine.clone_up(tmp_path, detach=True, clone_dir=target))
+    result = _run(engine.clone_up(tmp_path, detach=True, pace="x60", clone_dir=target))
     assert result.exit_code == 1 and result.error_code == "FLX-3408"
     assert "not empty" in result.stderr and spawned == []
 
@@ -571,15 +571,16 @@ def test_detach_takes_only_an_acknowledgement_from_the_child_it_started(
 
     def spawn(argv: Any, stderr: Any = None) -> Any:
         target.mkdir()
-        # A live file of another process: not this child's acknowledgement.
+        # A live file of another process, from before the spawn: not this child's acknowledgement.
         control_mod._write_owner_only(
             target / "live.json",
             LiveRecord(0, None, "running", "max", "0.000", 0, "cd" * 8, 1111).to_bytes(),
         )
+        os.utime(target / "live.json", (1_000_000, 1_000_000))
         return _Child(exit_code=3)
 
     monkeypatch.setattr(stages_module, "_spawn_clone_up", spawn)
-    result = _run(engine.clone_up(tmp_path, detach=True, clone_dir=target))
+    result = _run(engine.clone_up(tmp_path, detach=True, pace="x60", clone_dir=target))
     assert result.exit_code == 1 and "exit code 3" in result.stderr
 
 
@@ -596,7 +597,7 @@ def test_detach_quotes_the_end_of_a_child_that_ended_before_it_started(
         return _Child(exit_code=2)
 
     monkeypatch.setattr(stages_module, "_spawn_clone_up", spawn)
-    result = _run(engine.clone_up(tmp_path, detach=True, clone_dir=tmp_path / "c"))
+    result = _run(engine.clone_up(tmp_path, detach=True, pace="x60", clone_dir=tmp_path / "c"))
     assert result.exit_code == 1 and "exit code 2" in result.stderr
     assert "the bundle is not a bundle" in result.stderr
     assert len(result.stderr) < 1500 and "\x1b" not in result.stderr
@@ -727,7 +728,7 @@ def test_the_status_of_a_clone_that_was_steered_names_the_last_request(
 
 
 @pytest.mark.unit
-def test_detach_passes_the_profile_and_no_bundle_for_the_demo_world(
+def test_detach_passes_the_profile_and_names_the_bundle_after_the_dashes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(stages_module, "_up_command_available", lambda: True)
@@ -746,8 +747,297 @@ def test_detach_passes_the_profile_and_no_bundle_for_the_demo_world(
 
     monkeypatch.setattr(stages_module, "_spawn_clone_up", spawn)
     result = _run(
-        engine.clone_up(None, detach=True, clone_dir=target, profile="p.json", state_dir=tmp_path)
+        engine.clone_up(
+            tmp_path,
+            detach=True,
+            pace="x60",
+            clone_dir=target,
+            profile="p.json",
+            state_dir=tmp_path / "state",
+        )
     )
     assert result.success, result.stderr
     (argv,) = seen
-    assert argv[argv.index("--profile") + 1] == "p.json" and "--" not in argv
+    assert argv[argv.index("--profile") + 1] == "p.json" and argv[-2:] == ["--", str(tmp_path)]
+
+
+# -- refusals that come before the genesis run -----------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_a_detached_up_with_no_stop_and_pace_max_is_refused_before_it_spawns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(stages_module, "_up_command_available", lambda: True)
+    monkeypatch.setattr(stages_module, "_fluxsim", lambda: "/bin/fluxsim")
+    spawned: List[Any] = []
+    monkeypatch.setattr(
+        stages_module, "_spawn_clone_up", lambda argv, stderr=None: spawned.append(argv)
+    )
+    result = _run(engine.clone_up(None, detach=True, clone_dir=tmp_path / "c", state_dir=tmp_path))
+    assert result.exit_code == 2 and spawned == []
+    assert "--pace x3600" in result.stderr and "--ticks N" in result.stderr
+
+
+@pytest.mark.unit
+def test_an_up_that_would_run_on_at_pace_max_is_refused_before_the_genesis_run(
+    tmp_path: Path,
+) -> None:
+    result = stages_module.up_stage(
+        None, clone_dir=tmp_path / "c", state_dir=tmp_path / "state", foreground=True
+    )
+    assert result.exit_code == 2 and "--pace x3600" in result.stderr
+    assert not (tmp_path / "state").exists()
+
+
+@pytest.mark.unit
+def test_an_up_with_a_pace_and_no_stop_is_not_refused_for_its_stop(tmp_path: Path) -> None:
+    import threading
+
+    stop = threading.Event()
+    stop.set()
+    # Never gets as far as a run: a state directory that is a file refuses at the genesis.
+    (tmp_path / "state").write_text("a file", "utf-8")
+    result = stages_module.up_stage(
+        None, pace="x3600", clone_dir=tmp_path / "c", state_dir=tmp_path / "state", foreground=True
+    )
+    assert "--pace x3600" not in result.stderr
+
+
+@pytest.mark.unit
+def test_clone_try_passes_the_profile_to_the_try(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.clone.demo import sample
+
+    seen: List[Any] = []
+
+    def fake(bundle: Any, **options: Any) -> Any:
+        seen.append((bundle, options))
+        raise sample.CloneUsageError("stop here")  # type: ignore[attr-defined]
+
+    monkeypatch.setattr(sample, "try_clone", fake)
+    result = _run(engine.clone_try(tmp_path, ticks=1, profile="p.json"))
+    assert result.exit_code == 2
+    ((bundle, options),) = seen
+    assert options["profile"] == "p.json"
+
+
+@pytest.mark.unit
+def test_clone_try_refuses_a_profile_for_the_demo_world() -> None:
+    result = _run(engine.clone_try(None, ticks=1, profile="p.json"))
+    assert result.exit_code == 2 and "demo world" in result.stderr
+
+
+def test_an_up_into_a_directory_another_user_owns_refuses_before_the_genesis_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "theirs"
+    target.mkdir()
+    monkeypatch.setattr(os, "geteuid", lambda: target.stat().st_uid + 1)
+    result = _run(engine.clone_up(None, ticks=1, clone_dir=target, state_dir=tmp_path / "state"))
+    assert result.exit_code == 1 and result.error_code == "FLX-3408"
+    assert "not owned by you" in result.stderr
+    assert not (tmp_path / "state").exists()
+
+
+def test_an_up_takes_an_empty_directory_with_group_write_and_makes_it_owner_only(
+    tmp_path: Path,
+) -> None:
+    import stat
+
+    target = tmp_path / "shared"
+    target.mkdir()
+    target.chmod(0o775)
+    result = _run(engine.clone_up(None, ticks=1, clone_dir=target, state_dir=tmp_path / "state"))
+    assert result.success, result.stderr
+    assert stat.S_IMODE(target.stat().st_mode) == 0o700
+
+
+@pytest.mark.unit
+def test_an_until_at_or_before_the_demo_worlds_g_is_refused_before_the_genesis_run(
+    tmp_path: Path,
+) -> None:
+    result = _run(
+        engine.clone_up(
+            None, until="2025-06-01", clone_dir=tmp_path / "c", state_dir=tmp_path / "state"
+        )
+    )
+    assert result.exit_code == 2 and "at or before G" in result.stderr
+    assert not (tmp_path / "state").exists()
+
+
+@pytest.mark.unit
+def test_the_demo_worlds_g_is_the_one_a_run_of_it_has() -> None:
+    from flux_engine.clone.demo import DEMO_G_MS
+    from flux_engine.clone.demo.sample import try_clone
+    from flux_engine.clone.run import parse_instant
+
+    assert try_clone(None, ticks=1, rows=0).g == "2025-12-31T00:00:00Z"
+    assert DEMO_G_MS == parse_instant("2025-12-31")
+
+
+@pytest.mark.unit
+def test_a_profile_with_no_bundle_is_refused_before_the_genesis_run(tmp_path: Path) -> None:
+    result = _run(
+        engine.clone_up(
+            None, ticks=1, profile="p.json", clone_dir=tmp_path / "c", state_dir=tmp_path / "state"
+        )
+    )
+    assert result.exit_code == 2 and "demo world" in result.stderr
+    assert not (tmp_path / "state").exists()
+
+
+@pytest.mark.unit
+def test_a_demo_world_that_cannot_be_written_is_a_usage_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.clone import demo
+    from flux_engine.starter import ScaffoldError
+
+    def refuse(directory: Any) -> Any:
+        raise ScaffoldError(f"cannot use {directory}: Permission denied")
+
+    monkeypatch.setattr(demo, "save_demo", refuse)
+    result = _run(
+        engine.clone_up(None, ticks=1, clone_dir=tmp_path / "c", state_dir=tmp_path / "s")
+    )
+    assert result.exit_code == 2 and "Permission denied" in result.stderr
+
+
+@pytest.mark.unit
+def test_a_demo_world_another_process_wrote_first_is_used_not_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.clone import demo
+
+    original = demo.save_demo
+    state = tmp_path / "state"
+    raced: List[bool] = []
+
+    def racing(directory: Any) -> Any:
+        if not raced:
+            raced.append(True)
+            original(state / "demo-world")  # the other process finishes first
+        return original(directory)
+
+    monkeypatch.setattr(demo, "save_demo", racing)
+    assert stages_module._demo_bundle(state) == state / "demo-world"
+    assert sorted(os.listdir(state)) == ["demo-world"]
+
+
+@pytest.mark.unit
+def test_two_calls_that_write_the_demo_world_at_once_both_get_it(tmp_path: Path) -> None:
+    state = tmp_path / "state"
+    barrier = threading.Barrier(2)
+    found: List[Any] = []
+
+    def call() -> None:
+        barrier.wait()
+        try:
+            found.append(stages_module._demo_bundle(state))
+        except Exception as error:  # noqa: BLE001 - the test reports what went wrong
+            found.append(error)
+
+    threads = [threading.Thread(target=call) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert found == [state / "demo-world", state / "demo-world"]
+    assert sorted(os.listdir(state)) == ["demo-world"]
+
+
+def test_an_up_names_its_default_directory_from_the_simulation(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    result = _run(engine.clone_up(recorded.bundle, ticks=1, state_dir=tmp_path / "state"))
+    assert result.success
+    assert Path(result.artifacts["cloneDir"]) == tmp_path / "state" / "clones" / "Fleet"
+
+
+@pytest.mark.unit
+def test_a_simulation_name_that_is_not_a_path_part_is_made_one(tmp_path: Path) -> None:
+    (tmp_path / "simulation.flux.yml").write_text(
+        "kind: Simulation\nid: s\nname: 'A/B  c'\n", "utf-8"
+    )
+    (tmp_path / "other.flux.yml").write_text("kind: World\nid: w\nname: nope\n", "utf-8")
+    assert stages_module._name_of(tmp_path) == "A-B-c"
+
+
+@pytest.mark.unit
+def test_a_bundle_with_no_simulation_name_is_named_after_its_directory(tmp_path: Path) -> None:
+    where = tmp_path / "my bundle"
+    where.mkdir()
+    assert stages_module._name_of(where) == "my-bundle"
+
+
+@pytest.mark.unit
+def test_a_detach_quote_of_the_childs_end_is_plain_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(stages_module, "_up_command_available", lambda: True)
+    monkeypatch.setattr(stages_module, "_fluxsim", lambda: "/bin/fluxsim")
+
+    def spawn(argv: Any, stderr: Any = None) -> Any:
+        stderr.write(b"first line\nclone: the second line\n")
+        stderr.flush()
+        return _Child(exit_code=2)
+
+    monkeypatch.setattr(stages_module, "_spawn_clone_up", spawn)
+    result = _run(
+        engine.clone_up(None, detach=True, pace="x60", clone_dir=tmp_path / "c", state_dir=tmp_path)
+    )
+    assert "\n  first line\n  clone: the second line" in result.stderr
+    assert "\\n" not in result.stderr and "'" not in result.stderr
+
+
+@pytest.mark.unit
+def test_detach_takes_the_acknowledgement_of_a_descendant_of_the_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(stages_module, "_up_command_available", lambda: True)
+    monkeypatch.setattr(stages_module, "_fluxsim", lambda: "/bin/fluxsim")
+    target = tmp_path / "c"
+
+    def spawn(argv: Any, stderr: Any = None) -> Any:
+        target.mkdir()
+        # The console script ran Python as a process of its own: another pid, started after the spawn.
+        control_mod._write_owner_only(
+            target / "live.json",
+            LiveRecord(0, None, "running", "x60", "0.000", 0, "ab" * 8, 9999).to_bytes(),
+        )
+        return _Child()
+
+    monkeypatch.setattr(stages_module, "_spawn_clone_up", spawn)
+    result = _run(
+        engine.clone_up(None, detach=True, pace="x60", clone_dir=target, state_dir=tmp_path)
+    )
+    assert result.success, result.stderr
+
+
+@pytest.mark.unit
+def test_detach_waits_as_long_as_a_wait_may_be_and_no_longer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.clone.control import MAX_WAIT_SECONDS
+
+    assert stages_module._DETACH_WAIT_SECONDS == MAX_WAIT_SECONDS
+
+
+@pytest.mark.unit
+def test_a_ticks_sample_and_its_rows_are_read_only_views_and_its_counts_a_tuple() -> None:
+    from types import MappingProxyType
+
+    result = _run(engine.clone_try(ticks=2, rows=1))
+    first = result.artifacts["ticks"][0]
+    assert isinstance(first.counts, tuple) and isinstance(first.sample, MappingProxyType)
+    rows = next(iter(first.sample.values()))
+    assert isinstance(rows, tuple) and isinstance(rows[0], MappingProxyType)
+    with pytest.raises(TypeError):
+        first.sample["x"] = ()  # type: ignore[index]
+    with pytest.raises(TypeError):
+        rows[0]["x"] = 1  # type: ignore[index]
+    document = envelope(result)["artifacts"]["ticks"][0]
+    assert isinstance(document["sample"], dict)
+    assert all(isinstance(row, dict) for held in document["sample"].values() for row in held)

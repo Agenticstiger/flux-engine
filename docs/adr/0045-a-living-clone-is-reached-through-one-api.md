@@ -64,10 +64,11 @@ performed). The receipts, with versions and licences, are in the change that add
   `fluxsim clone up` as a child process (a list of arguments, never a shell), returns once that process has
   written its first acknowledgement to `live.json`, and from then on the clone is steered only through the control
   file. The terminal view and the MCP server start clones this way.
-- **Every surface goes through them.** The command line, the terminal view, the MCP server, a later local daemon and
-  a host application call the same callables and render the same records. No surface reads a clone directory,
-  computes a digest or a badge, or starts a clone by any other route, so one genesis call and one badge function serve
-  all of them.
+- **Every surface reaches the same stage functions.** The terminal view, the MCP server, a later local daemon and a
+  host application call the facade callables. The command line calls the stage functions
+  (`flux_engine.clone.stages`) that those callables wrap, so both render the same records. No surface reads a clone
+  directory, computes a digest or a badge, or starts a clone by any other route, so one genesis call and one badge
+  function serve all of them.
 
 ### 2. Verbs
 

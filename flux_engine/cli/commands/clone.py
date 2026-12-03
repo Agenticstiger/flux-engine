@@ -350,7 +350,8 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         description=(
             "Run the bundle's genesis itself (the built-in demo world when there is no bundle), "
             "record its run in the clone, start the clone and "
-            "keep it running until `fluxsim clone stop`, a signal, --ticks or --until. A target "
+            "keep it running until `fluxsim clone stop`, a signal, --ticks or --until; with "
+            "neither of the last two it needs a --pace other than max. A target "
             "(--to) receives each tick only after the tick is committed in the clone directory, "
             "one JSON line per row, naming its stream, tick and columns; a file ends with a progress "
             "line naming its last tick and the "
@@ -377,7 +378,10 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     up_p.add_argument(
         "--clone-dir",
         default=None,
-        help="the new directory the clone lives in (default: clones/<bundle name> in the state directory)",
+        help=(
+            "the new directory the clone lives in (default: clones/<simulation name> in the "
+            "state directory)"
+        ),
     )
     up_p.add_argument(
         "--tick",
@@ -525,6 +529,18 @@ def _head_type(value: str) -> str:
         ) from None
 
 
+def _instant(ms: int) -> str:
+    """*ms* since the epoch as a UTC instant, as ``clone try`` prints G; the number when it has none."""
+    from flux_engine.clone.run import _utc_text
+
+    return _utc_text(ms)
+
+
+def _ticks(count: int) -> str:
+    """A count of ticks as a phrase: ``1 tick``, ``2 ticks``."""
+    return f"{count} tick" if count == 1 else f"{count} ticks"
+
+
 def _rows_text(rows: Any) -> str:
     """The per-stream row counts, each name as the engine writes a name into a diagnostic."""
     from flux_engine.seam.coverage import printable
@@ -553,14 +569,14 @@ def _document_text(document: Dict[str, Any], *, until: bool = False) -> str:
     text = (
         f"clone {document['cloneId']}\n"
         f"tick {document['tick']}, head {document['head']}\n"
-        f"stopped after {document['stepped']} ticks: {why}; rows: {rows}"
+        f"stopped after {_ticks(document['stepped'])}: {why}; rows: {rows}"
     )
     start = document.get("resumedFrom")
     regenerated = document.get("regenerated", 0)
     if start is not None:
-        text += f"\nresumed from the checkpoint of tick {start}, {regenerated} ticks regenerated"
+        text += f"\nresumed from the checkpoint of tick {start}, {_ticks(regenerated)} regenerated"
     elif regenerated:
-        text += f"\nresumed from genesis, {regenerated} ticks regenerated"
+        text += f"\nresumed from genesis, {_ticks(regenerated)} regenerated"
     for note in document.get("notes", ()):
         text += f"\n{note}"
     return text
@@ -909,7 +925,7 @@ def _status_reading(clone: str) -> Tuple[Dict[str, Any], str]:
         f"state {view.state}: {live}\n"
         f"last request: {asked}\n"
         f"tick {held.tick}, head {held.head}\n"
-        f"G {held.g_ms} ms, tick {held.tick_ms} ms, reach {reach_text}\n"
+        f"G {_instant(held.g_ms)}, tick {held.tick_ms} ms, reach {reach_text}\n"
         f"rows: {rows}\n"
         f"checkpoints: {_checkpoints_text(held)}\n"
         f"badge: {badge.text} ({badge.reason})"
@@ -946,16 +962,24 @@ def _pause_between_readings() -> None:
 
 
 def _watch_line(glance: Any) -> str:
+    """One line of a watch: the tick, the head through it (its first 12 hex), the state, the writer's report."""
+    from flux_engine.seam.coverage import printable
+
+    head = printable(glance.head[: len("sha256:") + 12])
     if glance.pace is None:
-        return f"tick {glance.tick}  {glance.state}"
+        return f"tick {glance.tick}  head {head}  {glance.state}"
     return (
-        f"tick {glance.tick}  {glance.state}  pace {glance.pace}  "
+        f"tick {glance.tick}  head {head}  {glance.state}  pace {glance.pace}  "
         f"{glance.ticks_per_second} ticks per second  lag {glance.lag_ms} ms"
     )
 
 
 def _watch_status(args: argparse.Namespace) -> int:
-    """One full reading, then a cheap look every second (:func:`~flux_engine.clone.stages.glance_at`)."""
+    """One full reading, then a cheap look every second (:func:`~flux_engine.clone.stages.glance_at`).
+
+    A line is printed when the tick, the state or the pace is not what the last line said, so a
+    clone that is stopped, or that no one steers, is said once.
+    """
     import sys
 
     from flux_engine.clone.stages import Glance, glance_at, reading_of
@@ -964,11 +988,17 @@ def _watch_status(args: argparse.Namespace) -> int:
     try:
         view = reading_of(args.clone).view
         print(f"clone {view.clone_id}, head {view.head}", flush=True)
-        glance = Glance(view.tick, view.state, view.pace, view.ticks_per_second, view.lag_ms)
+        glance = Glance(
+            view.tick, view.state, view.pace, view.ticks_per_second, view.lag_ms, view.head
+        )
+        shown = None
         while True:
-            print(_watch_line(glance), flush=True)
+            now = (glance.tick, glance.state, glance.pace)
+            if now != shown:
+                print(_watch_line(glance), flush=True)
+                shown = now
             _pause_between_readings()
-            glance = glance_at(args.clone, glance.tick)
+            glance = glance_at(args.clone, glance.tick, glance.head)
     except KeyboardInterrupt:
         return 0
     except FluxError as error:
@@ -1029,7 +1059,7 @@ def _record_line(report: Any) -> str:
 
     record = report.record
     if record.failing is None:
-        return f"record: pass, {record.verified_through} ticks equal to the bundle's"
+        return f"record: pass, {_ticks(record.verified_through)} equal to the bundle's"
     tick, stream = record.failing
     what = "the leaf" if stream is None else f"stream {printable(stream)}"
     return f"record: FAIL, tick {tick}, {what}, is not what the bundle gives"

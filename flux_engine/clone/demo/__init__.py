@@ -22,9 +22,14 @@ from typing import Dict, Tuple, Union
 
 from flux_engine.starter import StarterFile, packaged_files, write_project
 
-__all__ = ["DEMO_PURPOSES", "demo_files", "save_demo"]
+__all__ = ["DEMO_G_MS", "DEMO_PURPOSES", "demo_files", "save_demo"]
 
 _PACKAGE = "flux_engine.clone.demo"
+
+#: G of the demo world, the day before the end of its recorded history (2025-12-31 UTC), in
+#: milliseconds since the epoch. It is known without a run, so a request that stops a clone at or
+#: before it is refused before one; a test holds it equal to the G a run of the demo has.
+DEMO_G_MS = 1_767_139_200_000
 
 #: One line per file of the demo bundle, in the order a reader meets them. A test holds this
 #: equal to the files shipped.

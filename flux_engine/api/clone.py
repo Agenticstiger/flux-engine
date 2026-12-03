@@ -20,6 +20,7 @@ computes either.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any, Mapping, Optional
 
 __all__ = [
@@ -99,14 +100,17 @@ class CloneTick:
     """One committed tick of a clone, as a sample shows it.
 
     *start* and *end* are the tick's window, UTC instants as text. *counts* holds the rows of each
-    stream in the tick, and *sample* the first rows of each stream, each row a mapping of column to value.
+    stream in the tick, and *sample* the first rows of each stream, each row a mapping of column to
+    value. *sample* and each row are read-only views (:class:`types.MappingProxyType`).
     """
 
     tick: int
     start: str
     end: str
     counts: tuple[StreamRows, ...]
-    sample: Mapping[str, tuple[Mapping[str, Any], ...]] = field(default_factory=dict)
+    sample: Mapping[str, tuple[Mapping[str, Any], ...]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
 
 @dataclass(frozen=True)

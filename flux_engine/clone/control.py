@@ -669,6 +669,12 @@ def _await_sequence(
         clock.sleep(_LOOK_SECONDS)
 
 
+_RESTARTED = (
+    "the clone restarted before it took the request: it was written for a process that is "
+    "gone; ask again"
+)
+
+
 def _await(
     directory: Path, request: ControlRequest, clock: WallClock, deadline: float
 ) -> Optional[LiveRecord]:
@@ -682,15 +688,25 @@ def _await(
         held = read_live(directory)
         if held is not None and held.sequence >= request.sequence:
             if held.writer != request.writer:
-                raise CloneError(
-                    "the clone restarted before it took the request: it was written for a "
-                    "process that is gone; ask again"
-                )
+                raise CloneError(_RESTARTED)
             if held.surface == request.surface:
                 return held
         if clock.monotonic() >= deadline:
+            _refuse_a_restart(directory, request)
             return None
         clock.sleep(_LOOK_SECONDS)
+
+
+def _refuse_a_restart(directory: Path, request: ControlRequest) -> None:
+    """At the end of the wait: a writer other than the one the request names is a restart.
+
+    A new writer publishes its own identity at the sequence it adopted, before it reads any
+    request, so a request written in that moment is never acknowledged and the sequence check
+    alone cannot tell.
+    """
+    held = read_live(directory)
+    if held is not None and held.writer != request.writer:
+        raise CloneError(_RESTARTED)
 
 
 def request_control(

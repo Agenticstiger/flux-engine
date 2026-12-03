@@ -386,16 +386,6 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `https` (`FLX-4106`); a bad port list is `FLX-4107`. When no server answers it prints the steps that would start one
   and exits 0. It downloads nothing, imports the standard library and the engine only, and its tests record every
   connection it opens.
-  profile (subjects: the profile and the owner's record of the release) or a bundle (subjects: the bundle and its
-  plan). It carries the profile's `privacy` block as written, the loss as an epsilon at a delta with the conversion
-  named, the mechanisms, the ledger of the records with its total (ADR 0041), the policy the release was checked
-  against, and each empirical check with its threshold; an output-checked release states that no formal guarantee
-  stands behind it, and the owner's opt-in. The page says what a reader checks: the signature offline, the subject
-  digests, the copied block, the conversion and the ledger's total recomputed (rounded up to the places the statement
-  writes), the ledger's entry for the release, its unit and its `complete`, and each check's result. A ledger event is
-  checked against the shape of its dp-accounting class, a formal statement must state its cover, and the measure and
-  the ledger fix the conversion method: pure DP is stated as approximate DP with delta 0, and a ledger's delta is at most
-  0.000001. No command writes or reads one yet.
 - `fluxsim clone try` runs a bundle's genesis and the first ticks of a clone of it, prints each tick with its
   rows per stream and a few of its rows, and removes the run and the clone: nothing is sent anywhere and nothing is
   left behind. With no bundle it runs a built-in demo world, a lending library whose memberships change plan and
@@ -418,13 +408,14 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   and in the log, when it is not a regular file, is above 4 KiB, has more than one name, is not owned by the user
   running the clone or grants a group or other permission, and the writer runs on. A requester, the writer's channel
   and a resume refuse a clone directory another user owns or one that grants a group or other write permission, and a
-  clone directory is made `0700`. Neither file is in a leaf, a manifest, a checkpoint or a receipt, so a
+  clone directory is made `0700`, an empty one a clone starts in included whatever its mode. A clone directory made
+  earlier with group write (umask 002) must be `chmod go-w` before pause, speed, stop or resume. Neither file is in a leaf, a manifest, a checkpoint or a receipt, so a
   clone paused, resumed and sped up has the head of one that was not, and `replay` and `verify` read neither.
   Whether a clone is running is told by the directory's writer lock alone, which a probe asks for without blocking
   and drops at once; a writer that starts retries the lock for a second, so a probe never makes it fail.
 - `flux_engine.api` gains the records of a living clone (`CloneView`, `CloneTick`, `CloneBadge`, `CloneReach`,
   `StreamRows` and `CloneControlResult`, with the closed `CloneState`) and `__api_version__` moves from `"0.1"` to
-  `"0.2"`. `flux_engine.engine` gains `clone_try`, `clone_up`, `clone_status`, `clone_pause`, `clone_resume`,
+  `"0.2"`. `flux_engine.engine` gains `clone_try` (with `profile`), `clone_up`, `clone_status`, `clone_pause`, `clone_resume`,
   `clone_speed` and `clone_stop`. `clone_up` without `detach` runs to `ticks` or `until`, and is refused without
   either, since a clone that runs on is never run inside a call. `clone_status` reads the badge from one function
   over the clone's recorded evidence: `declared numbers only` for a bundle that pins no profile,
@@ -434,7 +425,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   status d --json` prints.
 - `fluxsim clone up [BUNDLE]` runs the bundle's genesis itself (the built-in demo world when there is no bundle, and
   `--profile FILE` for a bundle that pins a profile), records the run in the clone, starts the clone and
-  keeps it running until `clone stop`, a signal, `--ticks N` or `--until T`. `--to` names where rows go besides the
+  keeps it running until `clone stop`, a signal, `--ticks N` or `--until T`; with neither of the last two it needs a pace other than `max`
+  (`--pace x3600`) and is refused before the genesis run without one. The default clone directory is named from the
+  Simulation, under `clones/` in the state directory. `--to` names where rows go besides the
   clone directory: `-` for standard output or a file path (a `kafka:` target is refused with a usage error until it
   is built). A target receives a tick only after the tick's manifest is committed, one JSON line per row,
   `{"stream": NAME, "tick": K, "row": {COLUMN: VALUE, ...}}`, with the columns in the stream's order and the line
@@ -442,7 +435,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   through it, and `clone resume --to FILE` refuses a file whose progress line the clone's leaves do not match, and
   catches a file up that is behind its clone. A file target must be new (made `0600`) or a regular file with one name,
   owned by the user running the clone, with no group or other permission. `--to -` with `--json` is a usage error. A
-  clone directory that holds anything is refused before the genesis run. `clone_up(detach=True)` now starts a real
+  clone directory that holds anything, or that another user owns, an `--until` at or before the demo world's G and a
+  `--profile` with no bundle are refused before the genesis run. Two processes that write the demo world at once both
+  get it. `clone_up(detach=True)` now starts a real
   `fluxsim clone up` from the install beside the running Python (a bundle named after `--`) and returns once the
   child has written its own first acknowledgement, naming its process id; a child that ends first is reported with
   its exit code and the end of its standard error.
@@ -453,7 +448,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   process runs is resumed from its latest checkpoint or from genesis as before. `fluxsim clone status` adds the
   clone's state from the liveness probe, its pace, ticks per second and lag, the sequence number and surface of
   the last request it acknowledged and its badge, and `--watch` reads again every second until interrupted, after one full reading, from the writer's report and the
-  newest committed tick alone. A run's summary says why it stopped in words (`stopped after 3 ticks: the --ticks
+  newest committed tick alone, and prints a line with the head through that tick when the tick, the state or the pace
+  changes (a stopped clone is said once). A run's summary says why it stopped in words (`stopped after 3 ticks: the --ticks
   count`), and an `--until` at or before the clone's start is a usage error naming it.
 - The stop at a date is `--until T` on `clone start`, `step`, `resume` and `up`; `--to` names a target. The date
   flag of the first three was `--to T` and never shipped in a release, so there is no alias.

@@ -1442,6 +1442,15 @@ def _utc_text(ms: int) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def check_until_after_g(to: int, g_ms: int) -> None:
+    """Refuse (a usage error) an ``--until`` at or before G, where a clone starts."""
+    if to <= g_ms:
+        raise CloneUsageError(
+            f"--until {_utc_text(to)} is at or before G, {_utc_text(g_ms)}, where the "
+            "clone starts; give an instant after it"
+        )
+
+
 def _target(
     world: _World, committed: int, ticks: Optional[int], to: Optional[int]
 ) -> Optional[int]:
@@ -1453,11 +1462,7 @@ def _target(
             raise CloneUsageError(f"--ticks is a whole number, 0 or more: {ticks!r}")
         target = committed + ticks
     elif to is not None:
-        if to <= world.g_ms:
-            raise CloneUsageError(
-                f"--until {_utc_text(to)} is at or before G, {_utc_text(world.g_ms)}, where the "
-                "clone starts; give an instant after it"
-            )
+        check_until_after_g(to, world.g_ms)
         target = max(committed, tick_through(world.g_ms, world.tick_ms, to))
         if world.reach is not None and to > world.reach.until:
             check_reach(

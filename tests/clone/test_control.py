@@ -1029,6 +1029,28 @@ def test_an_answer_of_another_writer_is_a_clone_that_restarted(
 
 
 @posix_only
+def test_a_writer_that_took_the_directory_but_has_not_acknowledged_is_a_restart_at_the_deadline(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    from flux_engine.clone.run import CloneError
+
+    _start(recorded, tmp_path, "c", tick_ms=TICK_MS, ticks=1)
+    clone = tmp_path / "c"
+    with CloneDirectory.open(clone, writer=True):
+        _announce(clone)
+        with pytest.raises(CloneError, match="restarted before it took the request"):
+            request_control(
+                clone,
+                surface="cli",
+                state="pause",
+                wait_seconds=0,
+                # A new writer publishes its own identity at the sequence it adopted, which is
+                # below the request's: it has not read the request.
+                after_write=lambda: _announce(clone, sequence=0, writer="bb" * 8),
+            )
+
+
+@posix_only
 def test_an_answer_for_another_surface_is_not_this_requests_acknowledgement(
     recorded: Recorded, tmp_path: Path
 ) -> None:

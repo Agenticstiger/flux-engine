@@ -123,6 +123,11 @@ def _hazard(entry: Any, rows: Any) -> Tuple[Optional[str], str]:
             "no end: the span an entity is watched for needs the rows the profile counts and its "
             "version lengths, and one is missing, so entities do not end"
         )
+    if mean <= 0 or entry.entities <= 0:
+        return None, (
+            "no end: the profile's version lengths have a mean of 0 days or it counts no "
+            "entities, which gives no span an entity is watched for, so entities do not end"
+        )
     year = Decimal(YEAR_DAYS.numerator) / Decimal(YEAR_DAYS.denominator)
     years = Decimal(rows) / Decimal(entry.entities) * mean / year
     hazard = (-(Decimal(1) - share).ln() / years).quantize(_HAZARD_PLACES)

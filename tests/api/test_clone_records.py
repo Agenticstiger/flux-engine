@@ -109,3 +109,11 @@ def test_the_clone_records_module_holds_no_function() -> None:
         if inspect.isfunction(value) and value.__module__ == clone_module.__name__
     ]
     assert functions == []
+
+
+def test_a_tick_with_no_sample_holds_a_read_only_one() -> None:
+    from flux_engine.api import CloneTick
+
+    bare = CloneTick(tick=1, start="a", end="b", counts=())
+    with pytest.raises(TypeError):
+        bare.sample["x"] = ()  # type: ignore[index]

@@ -26,7 +26,8 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Union
+from types import MappingProxyType
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Union
 
 from flux_engine.api.clone import (
     CloneReach,
@@ -35,6 +36,7 @@ from flux_engine.api.clone import (
     StreamRows,
 )
 from flux_engine.api.stages import StageResult, failure_result
+from flux_engine.clone.control import MAX_WAIT_SECONDS
 from flux_engine.clone.run import CloneError, CloneUsageError
 from flux_engine.core.errors import FluxError
 
@@ -56,9 +58,12 @@ __all__ = [
 _DEFAULT_STATE = ".flux"
 #: Where ``up`` writes the built-in demo world, under the state directory, and what it names a clone of it.
 _DEMO_NAME = "demo-world"
-#: How long a detached start waits for its clone's first acknowledgement.
-_DETACH_WAIT_SECONDS = 120.0
+#: How long a detached start waits for its clone's first acknowledgement: as long as a request to
+#: a running clone may wait (:data:`~flux_engine.clone.control.MAX_WAIT_SECONDS`), since the child
+#: runs the genesis before it says anything.
+_DETACH_WAIT_SECONDS = MAX_WAIT_SECONDS
 _NAME = re.compile(r"[^A-Za-z0-9._-]+")
+_NO_PROFILE_FOR_DEMO = "the profile is the one a bundle pins; the demo world pins none"
 
 
 def _guarded(stage: str, work: Callable[[], StageResult]) -> StageResult:
@@ -84,14 +89,23 @@ def try_stage(
     ticks: int = 10,
     rows: int = 3,
     tick: Optional[str] = None,
+    profile: Union[str, Path, None] = None,
 ) -> StageResult:
-    """``clone try``: *ticks* ticks of *bundle* (the built-in demo world when ``None``), then gone."""
+    """``clone try``: *ticks* ticks of *bundle* (the built-in demo world when ``None``), then gone.
+
+    *profile* is the profile document the bundle's Simulation pins, when it pins one, as ``run``
+    takes it; the demo world pins none.
+    """
 
     def work() -> StageResult:
         from flux_engine.clone.demo.sample import try_clone
         from flux_engine.clone.ticks import parse_tick
 
-        report = try_clone(bundle, ticks=ticks, rows=rows, tick_ms=parse_tick(tick))
+        if profile is not None and bundle is None:
+            raise CloneUsageError(_NO_PROFILE_FOR_DEMO)
+        report = try_clone(
+            bundle, ticks=ticks, rows=rows, tick_ms=parse_tick(tick), profile=profile
+        )
         document = report.as_document()
         document["ticks"] = tuple(
             CloneTick(
@@ -99,9 +113,12 @@ def try_stage(
                 start=item.start,
                 end=item.end,
                 counts=tuple(StreamRows(name, count) for name, count in item.counts.items()),
-                sample={
-                    name: tuple(dict(row) for row in held) for name, held in item.sample.items()
-                },
+                sample=MappingProxyType(
+                    {
+                        name: tuple(MappingProxyType(dict(row)) for row in held)
+                        for name, held in item.sample.items()
+                    }
+                ),
             )
             for item in report.ticks
         )
@@ -204,33 +221,38 @@ def status_artifacts(reading: Reading) -> Dict[str, Any]:
 
 @dataclass(frozen=True)
 class Glance:
-    """A watcher's cheap look at a clone: the committed tick, the state and the writer's report."""
+    """A watcher's cheap look at a clone: the committed tick and its head, the state and the writer's report."""
 
     tick: int
     state: str
     pace: Optional[str]
     ticks_per_second: Optional[str]
     lag_ms: Optional[int]
+    head: str
 
 
-def glance_at(clone_dir: Union[str, Path], known: int) -> Glance:
+def glance_at(clone_dir: Union[str, Path], known: int, head: str) -> Glance:
     """A look at the clone in *clone_dir* that opens and audits nothing.
 
     It reads ``live.json``, probes the writer lock and asks which ticks' manifests exist from tick
-    *known* on (:func:`~flux_engine.clone.directory.committed_tick_from`). A watcher takes one full
+    *known* on (:func:`~flux_engine.clone.directory.committed_tick_from`). The head is *head*, the
+    one the watcher holds for *known*, unless the tick moved: then it is read again from the
+    leaves (:func:`~flux_engine.clone.directory.committed_head_through`). A watcher takes one full
     reading (:func:`reading_of`) at the start and this one every second after it.
     """
     from flux_engine.clone.control import liveness, read_live
-    from flux_engine.clone.directory import committed_tick_from
+    from flux_engine.clone.directory import committed_head_through, committed_tick_from
 
     state = liveness(clone_dir)
     live = None if state == "stopped" else read_live(clone_dir)
+    tick = committed_tick_from(clone_dir, known)
     return Glance(
-        tick=committed_tick_from(clone_dir, known),
+        tick=tick,
         state=state,
         pace=None if live is None else live.pace,
         ticks_per_second=None if live is None else live.ticks_per_second,
         lag_ms=None if live is None else live.lag_ms,
+        head=head if tick == known else committed_head_through(clone_dir, tick),
     )
 
 
@@ -402,9 +424,64 @@ def _open_resume_target(
 # -- up -------------------------------------------------------------------------------------------
 
 
+def _safe_name(text: str) -> str:
+    return _NAME.sub("-", text).strip("-.")
+
+
+def _simulation_names(documents: Iterable[Any]) -> List[str]:
+    """The ``name`` of each Simulation among *documents*, text of YAML or JSON, in order."""
+    import yaml
+
+    found: List[str] = []
+    for data in documents:
+        try:
+            held = yaml.safe_load(data)
+        except yaml.YAMLError:
+            continue
+        if isinstance(held, dict) and held.get("kind") == "Simulation":
+            named = held.get("name")
+            if isinstance(named, str):
+                found.append(named)
+    return found
+
+
+def _bundle_documents(bundle: Path) -> List[bytes]:
+    """The bytes of each top-level YAML file of *bundle*, in name order; a file that cannot be read is skipped."""
+    from flux_engine import safeio
+    from flux_engine.seam.resolve import MAX_FILE_BYTES
+
+    held: List[bytes] = []
+    try:
+        names = sorted(os.listdir(bundle))
+    except OSError:
+        return held
+    for name in names:
+        if name.endswith((".yml", ".yaml")):
+            try:
+                held.append(safeio.read_bytes_nofollow(bundle / name, MAX_FILE_BYTES))
+            except (OSError, FluxError):
+                continue
+    return held
+
+
 def _name_of(bundle: Union[str, Path]) -> str:
-    name = _NAME.sub("-", Path(bundle).resolve().name).strip("-.") or "clone"
-    return name
+    """The name a clone of *bundle* is given: its Simulation's name, else the bundle directory's.
+
+    A name is made a single path part. A bundle with no Simulation, or more than one, is named
+    after its directory.
+    """
+    path = Path(bundle)
+    named = _simulation_names(_bundle_documents(path))
+    chosen = _safe_name(named[0]) if len(named) == 1 else ""
+    return chosen or _safe_name(path.resolve().name) or "clone"
+
+
+def _demo_clone_name() -> str:
+    """What a clone of the demo world is named: its Simulation's name, from the files it ships."""
+    from flux_engine.clone.demo import demo_files
+
+    named = _simulation_names(entry.data for entry in demo_files())
+    return (_safe_name(named[0]) if len(named) == 1 else "") or _DEMO_NAME
 
 
 def _genesis_run(bundle: Path, state: Path, profile: Union[str, Path, None] = None) -> str:
@@ -429,30 +506,60 @@ def _genesis_run(bundle: Path, state: Path, profile: Union[str, Path, None] = No
     return str(result.artifacts["apply"]["run_id"])
 
 
+def _is_the_demo(where: Path) -> bool:
+    """Whether *where* holds the demo world's files as shipped, byte for byte, and nothing else."""
+    from flux_engine import safeio
+    from flux_engine.clone.demo import demo_files
+
+    expected = {entry.name: entry.data for entry in demo_files()}
+    try:
+        held = sorted(os.listdir(where))
+        return held == sorted(expected) and all(
+            safeio.read_bytes_nofollow(where / name, len(data) + 1) == data
+            for name, data in expected.items()
+        )
+    except (OSError, FluxError):
+        return False
+
+
+def _write_the_demo(where: Path) -> None:
+    """Write the demo world so that *where* appears whole or not at all.
+
+    It is written beside *where* and renamed into place. A process that lost the race (the rename
+    finds a directory that holds the files) leaves the winner's, which the caller reads back.
+    """
+    import secrets
+
+    from flux_engine.clone import demo
+    from flux_engine.seam.coverage import printable
+    from flux_engine.starter import ScaffoldError
+
+    staging = where.with_name(f".{where.name}-{secrets.token_hex(4)}")
+    try:
+        demo.save_demo(staging)
+        try:
+            os.rename(staging, where)
+        except OSError:
+            if not os.path.lexists(where):
+                raise
+    except ScaffoldError as error:
+        raise CloneUsageError(printable(str(error))) from error
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
 def _demo_bundle(state: Path) -> Path:
     """The built-in demo world as a bundle under *state*, written once and reused.
 
     A clone records the bundle it was made from and ``resume`` reads it again, so the demo is
     written where it stays (``demo-world`` in the state directory) rather than in a temporary
-    directory. A directory of that name that is not the demo's bytes is refused, never overwritten.
+    directory. Two processes that write it at once both get it. A directory of that name that is
+    not the demo's bytes is refused, never overwritten.
     """
-    from flux_engine import safeio
-    from flux_engine.clone.demo import demo_files, save_demo
-
     where = state / _DEMO_NAME
     if not os.path.lexists(where):
-        save_demo(where)
-        return where
-    expected = {entry.name: entry.data for entry in demo_files()}
-    try:
-        held = sorted(os.listdir(where))
-        same = held == sorted(expected) and all(
-            safeio.read_bytes_nofollow(where / name, len(data) + 1) == data
-            for name, data in expected.items()
-        )
-    except (OSError, FluxError):
-        same = False
-    if not same:
+        _write_the_demo(where)
+    if not _is_the_demo(where):
         raise CloneUsageError(
             f"{where} is there and is not the demo world as shipped; remove it, or give a bundle"
         )
@@ -512,7 +619,11 @@ _STDERR_TAIL = 800
 
 
 def _stderr_tail(log: Any) -> str:
-    """The end of a child's standard error, bounded and made printable, or ``""``."""
+    """The end of a child's standard error, bounded: its last lines, each made printable and indented.
+
+    A line that is not plain text is quoted by :func:`~flux_engine.seam.coverage.printable`; the
+    lines are never joined into one quoted string. ``""`` when there is nothing to quote.
+    """
     from flux_engine.seam.coverage import printable
 
     if log is None:
@@ -524,37 +635,151 @@ def _stderr_tail(log: Any) -> str:
         text = log.read().decode("utf-8", errors="replace")
     except (OSError, ValueError):
         return ""
-    return printable(text.strip())[-_STDERR_TAIL:]
+    kept: List[str] = []
+    used = 0
+    for line in reversed([line.rstrip() for line in text.splitlines() if line.strip()]):
+        line = printable(line)[-_STDERR_TAIL:]
+        if used + len(line) > _STDERR_TAIL and kept:
+            break
+        kept.append(line)
+        used += len(line)
+    return "\n".join(f"  {line}" for line in reversed(kept))
 
 
-def _await_first_ack(clone_dir: Path, process: Any, seconds: float, log: Any = None) -> None:
-    """Return once *process* has written its own first ``live.json``; refuse if it ends first.
+def _ack_is_the_childs(clone_dir: Path, process: Any, spawned_ns: int) -> bool:
+    """Whether ``live.json`` is the acknowledgement of the child, or of a process it started.
 
-    Only an acknowledgement that names this child's process id counts, so a file left by an earlier
-    writer, or by another process, is never taken for the child's.
+    The child's own process id counts. So does a writer that started after the spawn: the
+    ``fluxsim`` that is run can hand over to a Python process of its own, which has another id.
+    A file older than the spawn (less a second, for the file system's clock) is an earlier
+    writer's and counts for nothing.
     """
-    from flux_engine.clone.control import read_live
+    from flux_engine.clone.control import LIVE_NAME, read_live
 
+    held = read_live(clone_dir)
+    if held is None:
+        return False
+    if held.pid == getattr(process, "pid", None):
+        return True
+    try:
+        written = os.lstat(clone_dir / LIVE_NAME).st_mtime_ns
+    except OSError:
+        return False
+    return written >= spawned_ns - 1_000_000_000
+
+
+def _await_first_ack(
+    clone_dir: Path, process: Any, seconds: float, log: Any = None, spawned_ns: int = 0
+) -> None:
+    """Return once the child (or a process it started) has written its first ``live.json``; refuse if it ends first.
+
+    *spawned_ns* is the time the child was started (``time.time_ns()``). A file left by an earlier
+    writer is never taken for the child's.
+    """
     deadline = time.monotonic() + seconds
     while True:
-        held = read_live(clone_dir)
-        if held is not None and held.pid == getattr(process, "pid", None):
+        if _ack_is_the_childs(clone_dir, process, spawned_ns):
             return
         code = process.poll()
         if code is not None:
-            held = read_live(clone_dir)
-            if held is not None and held.pid == getattr(process, "pid", None):
+            if _ack_is_the_childs(clone_dir, process, spawned_ns):
                 return
             said = _stderr_tail(log)
             raise CloneError(
                 f"the clone process ended with exit code {code} before it started"
-                + (f": {said}" if said else "; run `fluxsim clone up` yourself to see why")
+                + (f":\n{said}" if said else "; run `fluxsim clone up` yourself to see why")
             )
         if time.monotonic() >= deadline:
             raise CloneError(
                 f"the clone process has not started within {seconds:g} s; it was left running"
             )
         time.sleep(0.05)
+
+
+@dataclass(frozen=True)
+class _UpRequest:
+    """The arguments of one :func:`up_stage`, kept together while they are checked and used."""
+
+    bundle: Union[str, Path, None]
+    ticks: Optional[int]
+    until: Optional[str]
+    clone_dir: Union[str, Path, None]
+    tick: Optional[str]
+    pace: Optional[str]
+    behind: Optional[str]
+    detach: bool
+    state_dir: Union[str, Path, None]
+    to: Optional[str]
+    profile: Union[str, Path, None]
+    foreground: bool
+
+
+@dataclass(frozen=True)
+class _UpPlan:
+    """What a request resolved to, before any work: the tick length, the stop, the places."""
+
+    tick_ms: int
+    stop_at: Optional[int]
+    state: Path
+    target: Path
+
+
+def _require_a_stop(request: _UpRequest) -> None:
+    """Refuse a request that nothing would stop, before any work.
+
+    A clone that runs on is never run inside a call, and one that runs at pace max with no count
+    and no date runs until a signal at the speed of the machine, which a surface that wants a
+    clone that stays up does not mean: that takes a pace.
+    """
+    from flux_engine.clone.run import parse_pace
+
+    if request.ticks is not None or request.until is not None:
+        return
+    if not request.detach and not request.foreground:
+        raise CloneUsageError(
+            "a clone that runs on is never run inside a call: give ticks or until, or "
+            "detach=True to start it as a process of its own"
+        )
+    if parse_pace(request.pace or "max").kind == "max":
+        raise CloneUsageError(
+            "a clone with no --ticks or --until and no pace would run at the speed of the "
+            "machine and reach nothing to stop at: give --pace x3600 (one world hour per "
+            "wall second) or --ticks N"
+        )
+
+
+def _check_up(request: _UpRequest) -> _UpPlan:
+    """Everything about *request* that can be refused before the genesis run, refused.
+
+    The stop condition's form, the pace, the tick, the profile, an ``until`` at or before the demo
+    world's G, and the clone directory (new or empty, and its owner and mode).
+    """
+    from flux_engine.clone.demo import DEMO_G_MS
+    from flux_engine.clone.directory import check_start_directory
+    from flux_engine.clone.run import check_until_after_g, parse_instant, parse_pace
+    from flux_engine.clone.ticks import parse_tick
+
+    _require_a_stop(request)
+    if request.ticks is not None and request.until is not None:
+        raise CloneUsageError("ticks and until are two ways to stop; give one")
+    ticks = request.ticks
+    if ticks is not None and (isinstance(ticks, bool) or ticks < 0):
+        raise CloneUsageError(f"ticks is a whole number, 0 or more: {ticks!r}")
+    tick_ms = parse_tick(request.tick)
+    parse_pace(request.pace or "max")
+    if request.behind not in (None, "wait", "fail"):
+        raise CloneUsageError(f"behind is wait or fail, not {request.behind!r}")
+    if request.profile is not None and request.bundle is None:
+        raise CloneUsageError(_NO_PROFILE_FOR_DEMO)
+    stop_at = None if request.until is None else parse_instant(request.until)
+    if stop_at is not None and request.bundle is None:
+        check_until_after_g(stop_at, DEMO_G_MS)
+    state = Path(request.state_dir) if request.state_dir is not None else Path(_DEFAULT_STATE)
+    named = _demo_clone_name() if request.bundle is None else _name_of(request.bundle)
+    target = Path(request.clone_dir) if request.clone_dir is not None else state / "clones" / named
+    _require_new_directory(target)
+    check_start_directory(target)
+    return _UpPlan(tick_ms=tick_ms, stop_at=stop_at, state=state, target=target)
 
 
 def up_stage(
@@ -578,71 +803,67 @@ def up_stage(
     *detach* the clone runs to *ticks* or *until* inside the call, so one of them is needed. With
     *detach* it is started as a child process (``fluxsim clone up``) and the call returns once the
     child has acknowledged its first request slot; from then on the clone is steered through its
-    control file. *profile* is the profile document the bundle's Simulation pins, when it pins one.
+    control file. A clone with neither *ticks* nor *until* needs a pace other than ``max``.
+    *profile* is the profile document the bundle's Simulation pins, when it pins one.
 
     Everything that can be checked before the genesis run is: the stop condition's form, the pace,
-    the tick, the target and that the clone directory is new or empty.
+    the tick, the profile, an ``until`` at or before the demo world's G, the target, and that the
+    clone directory is new or empty and its user's.
 
     *to* names where rows go besides the clone directory (``-`` for standard output, or a file),
     and *foreground* lets the clone run with no stop condition: it is for ``fluxsim clone up``
     itself, a process that takes the signals and the control file, and is not a facade keyword.
     """
+    request = _UpRequest(
+        bundle,
+        ticks,
+        until,
+        clone_dir,
+        tick,
+        pace,
+        behind,
+        detach,
+        state_dir,
+        to,
+        profile,
+        foreground,
+    )
+    return _guarded("clone-up", lambda: _up(request))
 
-    def work() -> StageResult:
-        from flux_engine.clone.run import parse_instant, parse_pace, start_clone
-        from flux_engine.clone.ticks import parse_tick
 
-        if not detach and not foreground and ticks is None and until is None:
-            raise CloneUsageError(
-                "a clone that runs on is never run inside a call: give ticks or until, or "
-                "detach=True to start it as a process of its own"
-            )
-        if ticks is not None and until is not None:
-            raise CloneUsageError("ticks and until are two ways to stop; give one")
-        if ticks is not None and (isinstance(ticks, bool) or ticks < 0):
-            raise CloneUsageError(f"ticks is a whole number, 0 or more: {ticks!r}")
-        tick_ms = parse_tick(tick)
-        parse_pace(pace or "max")
-        if behind not in (None, "wait", "fail"):
-            raise CloneUsageError(f"behind is wait or fail, not {behind!r}")
-        stop_at = None if until is None else parse_instant(until)
-        state = Path(state_dir) if state_dir is not None else Path(_DEFAULT_STATE)
-        named = _DEMO_NAME if bundle is None else _name_of(bundle)
-        target = Path(clone_dir) if clone_dir is not None else state / "clones" / named
-        _require_new_directory(target)
-        if detach:
-            return _detached(bundle, target, state, tick, pace, behind, ticks, until, to, profile)
-        from flux_engine.clone.targets import open_target
+def _up(request: _UpRequest) -> StageResult:
+    """The work of :func:`up_stage`: check, then the genesis run and the clone, or the detached child."""
+    from flux_engine.clone.run import start_clone
+    from flux_engine.clone.targets import open_target, stream_columns
 
-        # Opened before the genesis run: a target that cannot be used refuses before any work.
-        sink = None if to is None else open_target(to)
-        try:
-            source = _demo_bundle(state) if bundle is None else Path(bundle)
-            run_id = _genesis_run(source, state, profile)
-            if sink is not None:
-                from flux_engine.clone.targets import stream_columns
-
-                sink.columns_of = lambda stream: stream_columns(state, run_id, stream)
-            report = start_clone(
-                source,
-                run_id=run_id,
-                state_dir=state,
-                clone_dir=target,
-                tick_ms=tick_ms,
-                pace=pace or "max",
-                ticks=ticks,
-                to=stop_at,
-                behind=behind or "wait",
-                relay=sink,
-            )
-        finally:
-            if sink is not None:
-                sink.close()
-        document = report.as_document()
-        document.update({"cloneDir": str(target), "runId": run_id})
-        return StageResult(stage="clone-up", exit_code=0, _artifacts=document)
-
-    return _guarded("clone-up", work)
+    plan = _check_up(request)
+    if request.detach:
+        return _detached(request, plan)
+    # Opened before the genesis run: a target that cannot be used refuses before any work.
+    sink = None if request.to is None else open_target(request.to)
+    try:
+        source = _demo_bundle(plan.state) if request.bundle is None else Path(request.bundle)
+        run_id = _genesis_run(source, plan.state, request.profile)
+        if sink is not None:
+            sink.columns_of = lambda stream: stream_columns(plan.state, run_id, stream)
+        report = start_clone(
+            source,
+            run_id=run_id,
+            state_dir=plan.state,
+            clone_dir=plan.target,
+            tick_ms=plan.tick_ms,
+            pace=request.pace or "max",
+            ticks=request.ticks,
+            to=plan.stop_at,
+            behind=request.behind or "wait",
+            relay=sink,
+        )
+    finally:
+        if sink is not None:
+            sink.close()
+    document = report.as_document()
+    document.update({"cloneDir": str(plan.target), "runId": run_id})
+    return StageResult(stage="clone-up", exit_code=0, _artifacts=document)
 
 
 def _require_new_directory(target: Path) -> None:
@@ -659,18 +880,40 @@ def _require_new_directory(target: Path) -> None:
         raise CloneDirectoryError(f"{target} is not empty; a clone starts in a new directory")
 
 
-def _detached(
-    bundle: Union[str, Path, None],
-    target: Path,
-    state: Path,
-    tick: Optional[str],
-    pace: Optional[str],
-    behind: Optional[str],
-    ticks: Optional[int],
-    until: Optional[str],
-    to: Optional[str] = None,
-    profile: Union[str, Path, None] = None,
-) -> StageResult:
+def _detached_argv(request: _UpRequest, plan: _UpPlan) -> List[str]:
+    """The arguments of the ``fluxsim clone up`` a detached start runs."""
+    argv: List[str] = [
+        _fluxsim(),
+        "clone",
+        "up",
+        "--clone-dir",
+        str(plan.target),
+        "--state-dir",
+        str(plan.state),
+    ]
+    for flag, value in (
+        ("--tick", request.tick),
+        ("--pace", request.pace),
+        ("--behind", request.behind),
+        ("--profile", None if request.profile is None else str(request.profile)),
+    ):
+        if value is not None:
+            argv += [flag, value]
+    if request.ticks is not None:
+        argv += ["--ticks", str(request.ticks)]
+    if request.until is not None:
+        argv += ["--until", request.until]
+    if request.to is not None:
+        if request.to == "-":
+            raise CloneUsageError("a detached clone has no standard output to relay rows to")
+        argv += ["--to", request.to]
+    if request.bundle is not None:
+        # After `--`, so a bundle named like a flag is a path, never a flag.
+        argv += ["--", str(request.bundle)]
+    return argv
+
+
+def _detached(request: _UpRequest, plan: _UpPlan) -> StageResult:
     import tempfile
 
     if sys.platform == "win32":  # pragma: no cover - the CI matrix runs Linux and macOS
@@ -682,42 +925,16 @@ def _detached(
             "detach starts `fluxsim clone up`, which this build does not have; run the clone "
             "to a stop condition with ticks or until instead"
         )
-    argv: List[str] = [
-        _fluxsim(),
-        "clone",
-        "up",
-        "--clone-dir",
-        str(target),
-        "--state-dir",
-        str(state),
-    ]
-    for flag, value in (
-        ("--tick", tick),
-        ("--pace", pace),
-        ("--behind", behind),
-        ("--profile", None if profile is None else str(profile)),
-    ):
-        if value is not None:
-            argv += [flag, value]
-    if ticks is not None:
-        argv += ["--ticks", str(ticks)]
-    if until is not None:
-        argv += ["--until", until]
-    if to is not None:
-        if to == "-":
-            raise CloneUsageError("a detached clone has no standard output to relay rows to")
-        argv += ["--to", to]
-    if bundle is not None:
-        # After `--`, so a bundle named like a flag is a path, never a flag.
-        argv += ["--", str(bundle)]
+    argv = _detached_argv(request, plan)
     with tempfile.TemporaryFile() as log:
+        spawned = time.time_ns()
         process = _spawn_clone_up(argv, log)
-        _await_first_ack(target, process, _DETACH_WAIT_SECONDS, log)
+        _await_first_ack(plan.target, process, _DETACH_WAIT_SECONDS, log, spawned)
     return StageResult(
         stage="clone-up",
         exit_code=0,
         _artifacts={
-            "cloneDir": str(target),
+            "cloneDir": str(plan.target),
             "pid": getattr(process, "pid", None),
             "detached": True,
         },

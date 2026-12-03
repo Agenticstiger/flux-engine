@@ -298,3 +298,26 @@ def test_a_block_that_does_not_read_back_as_the_original_plus_the_block_is_an_in
     assert code != 0
     assert "internal error" in capsys.readouterr().err
     assert not target.exists()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("edges", "closed", "entities"),
+    [(["0", "1"], "lower", 100), (["0", "10"], "upper", 0)],
+    ids=["a mean version length of 0 days", "no entities"],
+)
+def test_a_span_of_no_days_or_no_entities_gives_no_end_and_says_so(
+    edges: List[str], closed: str, entities: int
+) -> None:
+    from types import SimpleNamespace
+
+    from flux_engine.author.continuation import _hazard
+
+    entry = SimpleNamespace(
+        end=SimpleNamespace(share="0.15"),
+        length=SimpleNamespace(edges=edges, weights=["1"], closed=closed),
+        entities=entities,
+    )
+    hazard, said = _hazard(entry, 1000)
+    assert hazard is None
+    assert said.startswith("no end:") and "entities do not end" in said

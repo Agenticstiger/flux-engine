@@ -98,6 +98,7 @@ __all__ = [
     "CONTROL_FILES",
     "CloneDirectoryError",
     "clone_id_of",
+    "committed_head_through",
     "committed_tick_from",
     "new_manifest",
     "writer_lock_held",
@@ -440,13 +441,49 @@ def _real_dir(path: Path, *, create: bool) -> None:
         os.mkdir(path)
 
 
+def _refuse_untrusted(root: Path, info: os.stat_result, *, empty: bool) -> None:
+    """Refuse a directory a clone cannot start in: another user's, or a used one others can write to.
+
+    An empty directory the user owns is taken whatever its mode (:func:`_make_private` sets it to
+    ``0700``); one that holds anything is refused for its mode here and for its content when the
+    clone is created.
+    """
+    if info.st_uid != os.geteuid():
+        raise CloneDirectoryError(
+            f"{root} is not owned by you; a clone starts in a directory its user owns"
+        )
+    if not empty and info.st_mode & 0o022:
+        raise CloneDirectoryError(
+            f"{root} grants group or other write permission; remove it (chmod go-w) or "
+            "give a new directory"
+        )
+
+
+def check_start_directory(path: "os.PathLike[str] | str") -> None:
+    """Refuse, before anything is written, a directory :meth:`CloneDirectory.create` would refuse for its owner or mode.
+
+    A path that does not exist, or is not a directory, passes here: the first is made by ``create``
+    and the second is refused for what it is. Nothing is changed.
+    """
+    if not hasattr(os, "geteuid"):  # pragma: no cover - the CI matrix runs Linux and macOS
+        return
+    try:
+        info = os.lstat(path)
+        if not stat.S_ISDIR(info.st_mode):
+            return
+        empty = not os.listdir(path)
+    except OSError:
+        return
+    _refuse_untrusted(Path(path), info, empty=empty)
+
+
 def _make_private(root: Path, *, made: bool) -> None:
     """Make *root*, a directory a clone is about to start in, the running user's alone.
 
-    A directory that already exists must be owned by the user running the process and must grant
-    no group or other write permission, or it is refused. A directory this call made is set to
-    ``0700`` on its descriptor, whatever the umask. The files inside keep their own modes: the
-    directory keeps others out of them.
+    A directory that already exists must be owned by the user running the process, and an empty
+    one is taken: like one this call made, it is set to ``0700`` on its descriptor, whatever the
+    umask. One that holds anything and grants a group or other write permission is refused. The
+    files inside keep their own modes: the directory keeps others out of them.
     """
     if not hasattr(os, "geteuid"):  # pragma: no cover - the CI matrix runs Linux and macOS
         return
@@ -454,16 +491,9 @@ def _make_private(root: Path, *, made: bool) -> None:
     descriptor = os.open(root, flags)
     try:
         info = os.fstat(descriptor)
-        if info.st_uid != os.geteuid():
-            raise CloneDirectoryError(
-                f"{root} is not owned by you; a clone starts in a directory its user owns"
-            )
-        if not made and info.st_mode & 0o022:
-            raise CloneDirectoryError(
-                f"{root} grants group or other write permission; remove it (chmod go-w) or "
-                "give a new directory"
-            )
-        if made:
+        empty = made or not os.listdir(root)
+        _refuse_untrusted(root, info, empty=empty)
+        if empty:
             os.fchmod(descriptor, 0o700)
     finally:
         os.close(descriptor)
@@ -688,18 +718,31 @@ def committed_tick_from(path: "os.PathLike[str] | str", known: int = 0) -> int:
     """The last tick whose segment manifest is there, looked for from tick *known* on.
 
     A cheap reading for a watcher that has already read the clone in full (:meth:`CloneDirectory.open`
-    audits and checks everything): it takes no lock, follows no link and reads no file, only asks
+    audits and checks everything): it takes no lock, follows no link (the ``segments`` directory included) and reads no file, only asks
     whether the manifest of tick ``known + 1``, ``known + 2`` and so on exists, so what it costs is
     the ticks made since *known*. It checks nothing else: the count is a hint, not a verdict. When
     the manifest of *known* itself is gone (a clone that was replaced) it counts from the start.
     """
     with _no_links():
         root = safeio.require_real_directory(path)
-    segments = root / "segments"
+        segments = safeio.require_real_directory(root / "segments")
     tick = known if known > 0 and _has_manifest(segments, known) else 0
     while _has_manifest(segments, tick + 1):
         tick += 1
     return tick
+
+
+@_guarded_io
+def committed_head_through(path: "os.PathLike[str] | str", tick: int) -> str:
+    """The tree head over the leaves of the genesis and ticks ``1`` to *tick*, read from ``leaves.ndjson`` alone.
+
+    The companion of :func:`committed_tick_from` for a watcher: it takes no lock and follows no
+    link, reads one file and checks nothing else. A watcher asks only when the tick moved.
+    """
+    with _no_links():
+        root = safeio.require_real_directory(path)
+    lines = _scan_leaves(root / "leaves.ndjson")[0]
+    return leaf_mod.head(lines[: tick + 1])
 
 
 class CloneDirectory:
