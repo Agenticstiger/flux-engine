@@ -1,0 +1,45 @@
+{
+  "_type": "https://in-toto.io/Statement/v1",
+  "subject": [
+    {
+      "name": "profile",
+      "digest": {
+        "sha256": "098ef0429f902131fca123da42aaacdce02f85ac4870d04ccb8a910a28b50e3b"
+      }
+    }
+  ],
+  "predicateType": "https://agenticstiger.github.io/flux/engine/spec/privacy-statement/1-0-0",
+  "predicate": {
+    "statementOf": "release",
+    "producer": {
+      "name": "fluid profile",
+      "version": "0.45.0"
+    },
+    "issuedAt": "2026-12-02T10:00:00Z",
+    "release": {
+      "digest": "sha256:397810717312fdfc4ec8deddbcf1ab2b0a561de7662764fe4f76788cadbb45b7",
+      "profileFormat": "1-6-0"
+    },
+    "formalDp": false,
+    "nonDp": {
+      "optIn": "--allow-non-dp-release",
+      "checks": [
+        "minimum cell size"
+      ]
+    },
+    "audits": [
+      {
+        "name": "exactMatch",
+        "tool": {
+          "name": "fluid profile audit",
+          "version": "0.45.0"
+        },
+        "metric": "share of generated rows equal to a record",
+        "value": "0",
+        "threshold": "0",
+        "passesWhen": "atMost",
+        "result": "passed"
+      }
+    ]
+  }
+}

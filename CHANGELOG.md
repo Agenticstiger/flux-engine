@@ -270,16 +270,16 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
 - A privacy statement, format 1-0-0 (`PRIVACY-STATEMENT-SPEC.md`, `privacy-statement-1-0.schema.json` and
   `privacy-statement-1-0-example.json`): an in-toto Statement v1 whose predicate states the guarantee behind a released
-  profile (subjects: the profile and the owner's record of the release) or a bundle (subjects: the bundle and its
-  plan). It carries the profile's `privacy` block as written, the loss as an epsilon at a delta with the conversion
-  named, the mechanisms, the ledger of the records with its total (ADR 0041), the policy the release was checked
-  against, and each empirical check with its threshold; an output-checked release states that no formal guarantee
-  stands behind it, and the owner's opt-in. The page says what a reader checks: the signature offline, the subject
-  digests, the copied block, the conversion and the ledger's total recomputed (rounded up to the places the statement
-  writes), the ledger's entry for the release, its unit and its `complete`, and each check's result. A ledger event is
-  checked against the shape of its dp-accounting class, a formal statement must state its cover, and the measure and
-  the ledger fix the conversion method: pure DP is stated as approximate DP with delta 0, and a ledger's delta is at most
-  0.000001. No command writes or reads one yet.
+  profile (subjects: the profile and, under a formal guarantee, the owner's record of the release) or a bundle
+  (subjects: the bundle and its plan). It carries the profile's `privacy` block as written, the loss as an epsilon at a
+  delta with the conversion named, the mechanisms, the ledger of the records with its total (ADR 0041), the policy the
+  release was checked against, and each empirical check with its threshold; an output-checked release states that no
+  formal guarantee stands behind it, and the owner's opt-in. The page says what a reader checks: the signature offline,
+  the subject digests, the copied block, the conversion and the ledger's total recomputed (rounded up to the places the
+  statement writes), the ledger's entry for the release, its unit and its `complete`, and each check's result. A ledger
+  event is checked against the shape of its dp-accounting class, a formal statement must state its cover, and the
+  measure and the ledger fix the conversion method: pure DP is stated as approximate DP with delta 0, and a ledger's
+  delta is at most 0.000001. No command writes or reads one yet.
 - `docs/spec/MODEL-LOCK-SPEC.md` fixes, before any of it is built, what the model-assisted mode needs to know
   about a local model and how a person carries one to a machine with no network: model servers on a literal
   loopback address only, with a probe whose ports are configuration (no server's default port is fixed); a model
@@ -300,6 +300,12 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   a control file for pausing, resuming, changing the pace and stopping a running clone outside every digest, a
   terminal view and MCP tools in extras, and one privacy badge. ADR 0043 gains an amendment: `--until` becomes the
   stop flag of the clone commands. Nothing of it is built yet. The README's roadmap says what of the clone is built.
+
+- A privacy statement of an output-checked release names the profile alone: such a release writes no record of the
+  release, so only a statement under a formal guarantee names the owner's record beside the profile, and `nonDp` with
+  its `optIn` stays required. The schema ties the subjects to `formalDp`, and
+  `privacy-statement-1-0-output-checked-example.json` shows the shape. Format 1-0-0 has not been released, so it keeps
+  its version.
 
 ## 0.14.0 - 2026-11-29
 
