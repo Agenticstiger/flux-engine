@@ -297,33 +297,10 @@ def _read_privacy(block: Any, where: str, code: ErrorCode) -> PrivacyAccount:
     )
 
 
-def _read_ledger(block: Mapping[str, Any], where: str, code: ErrorCode) -> Dict[str, Any]:
-    """The ledger members of an account (ADR 0041 section 9), or refuse them with *code*.
-
-    ``event`` is one event of the ledger's vocabulary, which the engine recomputes; it needs
-    ``privacyUnit`` (``{expose, follows}``). ``groupSize``, ``records`` and ``ledger`` are read only
-    beside an event. ``records`` is the owner's identifier for the set of records; ``ledger`` is the
-    release digests of the owner's ledger the model was charged to, each once.
-    """
-    declared = [key for key in _LEDGER_KEYS if key in block]
-    if not declared:
-        return {}
-    if "event" not in block or "privacyUnit" not in block:
-        raise FluxError(
-            code,
-            f"{where} declares {declared}; an account enters the ledger with an event and the "
-            "privacyUnit it is stated at, and its records, ledger and groupSize only beside them",
-        )
-    from flux_engine.governance.ledger import parse_event
-
-    try:
-        parse_event(block["event"])
-    except FluxError as error:
-        raise FluxError(code, f"{where}.event: {error.detail}") from None
-    unit = block["privacyUnit"]
-    if not isinstance(unit, Mapping) or not set(map(str, unit)) <= {"expose", "follows"}:
-        raise FluxError(code, f"{where}.privacyUnit is a mapping holding expose and follows")
-    expose = _text(unit.get("expose"), f"{where}.privacyUnit.expose", code)
+def _read_follows(unit: Mapping[str, Any], expose: str, where: str, code: Any) -> List[str]:
+    """A generator unit's ``follows``: distinct ``<parent>/<child>`` names, each table the child of
+    one relationship only, never the expose, and every parent reached from it, as the profile
+    reader holds a profile's (``flux_stats.noise.reach_of``)."""
     follows = unit.get("follows", [])
     if (
         not isinstance(follows, list)
@@ -354,6 +331,37 @@ def _read_ledger(block: Mapping[str, Any], where: str, code: ErrorCode) -> Dict[
             "a second path into a table would understate what one unit changes, and a parent "
             "the unit does not reach moves rows the unit does not hold",
         )
+    return list(follows)
+
+
+def _read_ledger(block: Mapping[str, Any], where: str, code: ErrorCode) -> Dict[str, Any]:
+    """The ledger members of an account (ADR 0041 section 9), or refuse them with *code*.
+
+    ``event`` is one event of the ledger's vocabulary, which the engine recomputes; it needs
+    ``privacyUnit`` (``{expose, follows}``). ``groupSize``, ``records`` and ``ledger`` are read only
+    beside an event. ``records`` is the owner's identifier for the set of records; ``ledger`` is the
+    release digests of the owner's ledger the model was charged to, each once.
+    """
+    declared = [key for key in _LEDGER_KEYS if key in block]
+    if not declared:
+        return {}
+    if "event" not in block or "privacyUnit" not in block:
+        raise FluxError(
+            code,
+            f"{where} declares {declared}; an account enters the ledger with an event and the "
+            "privacyUnit it is stated at, and its records, ledger and groupSize only beside them",
+        )
+    from flux_engine.governance.ledger import parse_event
+
+    try:
+        parse_event(block["event"])
+    except FluxError as error:
+        raise FluxError(code, f"{where}.event: {error.detail}") from None
+    unit = block["privacyUnit"]
+    if not isinstance(unit, Mapping) or not set(map(str, unit)) <= {"expose", "follows"}:
+        raise FluxError(code, f"{where}.privacyUnit is a mapping holding expose and follows")
+    expose = _text(unit.get("expose"), f"{where}.privacyUnit.expose", code)
+    follows = _read_follows(unit, expose, where, code)
     found: Dict[str, Any] = {
         "event": _copy(block["event"]),
         "unit_expose": expose,

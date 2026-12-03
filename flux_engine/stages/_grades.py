@@ -392,6 +392,23 @@ def privacy_receipt(
     return receipt_document(ledgers, ceiling, _stated(profile, release))
 
 
+def _check_generator_stated_losses(simulation: Mapping[str, Any], *, where: str) -> None:
+    """Hold each ``P4`` generator's stated loss alone to the lifetime budget (``FLX-4010``)."""
+    from flux_engine.governance.ledger_ceiling import check_stated_loss
+
+    for item in declared_generators(simulation, where=where):
+        stated = getattr(item, "privacy", None)
+        if item.grade is not Pattern.P4 or stated is None:
+            continue
+        where_of = f"the generator of {item.expose_id}"
+        if stated.rho is not None:
+            check_stated_loss({"rho": str(stated.rho)}, where=where_of)
+        if stated.epsilon is not None:
+            check_stated_loss(
+                {"epsilon": str(stated.epsilon), "delta": str(stated.delta)}, where=where_of
+            )
+
+
 def require_within_ceiling(
     emits: Sequence[ResolvedEmit],
     simulation: Mapping[str, Any],
@@ -432,17 +449,7 @@ def require_within_ceiling(
     privacy = profile.get("privacy") if isinstance(profile, Mapping) else None
     if isinstance(privacy, Mapping):
         check_stated_loss(privacy.get("privacyLoss"), where="the pinned profile")
-    for item in declared_generators(simulation, where=where):
-        stated = getattr(item, "privacy", None)
-        if item.grade is not Pattern.P4 or stated is None:
-            continue
-        where_of = f"the generator of {item.expose_id}"
-        if stated.rho is not None:
-            check_stated_loss({"rho": str(stated.rho)}, where=where_of)
-        if stated.epsilon is not None:
-            check_stated_loss(
-                {"epsilon": str(stated.epsilon), "delta": str(stated.delta)}, where=where_of
-            )
+    _check_generator_stated_losses(simulation, where=where)
     if not strict:
         # No floor needs the ledger complete, yet the budget is the records' own: every set of
         # records the run rests on is held to it, and one the ledger cannot compose is refused.
