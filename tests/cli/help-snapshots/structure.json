@@ -3591,6 +3591,419 @@
         "help": "probe this one endpoint instead of the port list: http://127.0.0.1:PORT or http://[::1]:PORT, never a host name; it cannot be combined with --port or FLUX_MODEL_PROBE_PORTS",
         "metavar": "URL",
         "choices": null
+      },
+      {
+        "class": "_SubParsersAction",
+        "option_strings": [],
+        "dest": "models_command",
+        "nargs": "A...",
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": null,
+        "metavar": "<command>",
+        "choices": [
+          "lock",
+          "check"
+        ],
+        "commands": [
+          {
+            "name": "lock",
+            "help": "planned, and in no release: hash model files and add them to a model lock"
+          },
+          {
+            "name": "check",
+            "help": "planned, and in no release: check a model lock and the files it names"
+          }
+        ]
+      }
+    ]
+  },
+  "fluxsim models lock": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim models lock",
+    "usage": null,
+    "description": "Planned, and in no release, like the model-assisted mode it belongs to. The command needs the flux-engine-agentic distribution, which is not published; from a checkout of the repository it is installed with pip install ./packages/flux-engine-agentic. Hash model files and add them to a model lock, a JSON file that pins each file by its sha256 and size, with where it came from, its licence and what its publisher discloses about the training data. Every FILE must lie below the lock's directory and is opened without following a link. The command cannot know the source, the revision, the licence or the disclosure, so you give them, and --not-trained-on-records is your own declaration that the model was not trained or tuned on the records a profile was made from, which the engine cannot check. Nothing is fetched. It prints the entry's name and digest.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'models-lock'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim models lock models/olmo-2-0425-1b-instruct-q4_k_m.gguf --name olmo-2-1b-instruct --source-uri https://huggingface.co/allenai/OLMo-2-0425-1B-Instruct-GGUF --revision 9d2c4e6f8a0b1c3d5e7f9a1b3c5d7e9f0a2b4c6d --provider 'Allen Institute for AI' --licence open --spdx Apache-2.0 --disclosure full --not-trained-on-records",
+        "note": "hash one GGUF file below this directory and add it to ./flux-model-lock.json"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/models.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [],
+        "dest": "files",
+        "nargs": "+",
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "a model file below the lock's directory",
+        "metavar": "FILE",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--lock"
+        ],
+        "dest": "lock",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the lock to write, or to add to (default ./flux-model-lock.json)",
+        "metavar": "PATH",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--name"
+        ],
+        "dest": "name",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "the model's name in the lock",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--format"
+        ],
+        "dest": "format",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "how the weights are stored; one .gguf file infers gguf, anything else needs it",
+        "metavar": null,
+        "choices": [
+          "gguf",
+          "safetensors"
+        ]
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--source-uri"
+        ],
+        "dest": "source_uri",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "where the files were published (https)",
+        "metavar": "URI",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--revision"
+        ],
+        "dest": "revision",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the commit or tag the files were taken at",
+        "metavar": "REV",
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "--no-revision"
+        ],
+        "dest": "no_revision",
+        "nargs": 0,
+        "const": "True",
+        "default": "False",
+        "type": null,
+        "required": false,
+        "help": "the publisher gives no commit or tag",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--provider"
+        ],
+        "dest": "provider",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "who published the weights",
+        "metavar": "TEXT",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--licence"
+        ],
+        "dest": "licence",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "open: Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause or ISC, named by --spdx; custom: any other terms, named by --licence-uri, labelled so and never the default",
+        "metavar": null,
+        "choices": [
+          "open",
+          "custom"
+        ]
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--spdx"
+        ],
+        "dest": "spdx",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the licence's SPDX identifier",
+        "metavar": "ID",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--licence-uri"
+        ],
+        "dest": "licence_uri",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "where the licence text is published",
+        "metavar": "URI",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--disclosure"
+        ],
+        "dest": "disclosure",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "what the publisher discloses about the training data: full when every dataset is published, partial when some are, none otherwise",
+        "metavar": null,
+        "choices": [
+          "full",
+          "partial",
+          "none"
+        ]
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--training-data-uri"
+        ],
+        "dest": "training_data_uri",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "where the publisher describes the training data",
+        "metavar": "URI",
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "--not-trained-on-records"
+        ],
+        "dest": "not_trained_on_records",
+        "nargs": 0,
+        "const": "True",
+        "default": "False",
+        "type": null,
+        "required": false,
+        "help": "your declaration that the model was not trained or tuned on the records a profile was made from; required, and not checked by the engine",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--parameters"
+        ],
+        "dest": "parameters",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the parameter count as stated, such as 1B",
+        "metavar": "TEXT",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--quantization"
+        ],
+        "dest": "quantization",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the quantization, such as Q4_K_M",
+        "metavar": "TEXT",
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "--replace"
+        ],
+        "dest": "replace",
+        "nargs": 0,
+        "const": "True",
+        "default": "False",
+        "type": null,
+        "required": false,
+        "help": "replace a model of the same name already in the lock",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
+  "fluxsim models check": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim models check",
+    "usage": null,
+    "description": "Planned, and in no release, like the model-assisted mode it belongs to. The command needs the flux-engine-agentic distribution, which is not published; from a checkout of the repository it is installed with pip install ./packages/flux-engine-agentic. Read a model lock and check it: the lock's own rules, each model's digest, the size and sha256 of every file below the lock's directory (opened without following a link), and, with --model, that the lock holds local/NAME@DIGEST. Models are printed in the order the engine would choose among them, with their terms (custom terms are labelled and never the default), their training data disclosure and whether they name a signature, which is reported and not checked. Exit 0 when every check passes and 1 on a refusal. Nothing is fetched.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'models-check'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim models check",
+        "note": "check ./flux-model-lock.json and the files it names"
+      },
+      {
+        "command": "fluxsim models check --lock kit/flux-model-lock.json --model local/olmo-2-1b-instruct@sha256:<digest>",
+        "note": "check a lock, and that it holds the model a clone names"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/models.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--lock"
+        ],
+        "dest": "lock",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the lock to check (default ./flux-model-lock.json)",
+        "metavar": "PATH",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--model"
+        ],
+        "dest": "model",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "also check that the lock holds this model, by name and digest",
+        "metavar": "local/NAME@DIGEST",
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "-j",
+          "--json"
+        ],
+        "dest": "json",
+        "nargs": 0,
+        "const": "True",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
       }
     ]
   },

@@ -50,7 +50,7 @@ where = ["src"]
 include = ["flux_engine_agentic*"]
 
 [tool.setuptools.package-data]
-flux_engine_agentic = ["py.typed"]
+flux_engine_agentic = ["py.typed", "model-lock-1-0.schema.json"]
 
 # What this package's own tests need. Never part of the distribution (PEP 735).
 [dependency-groups]

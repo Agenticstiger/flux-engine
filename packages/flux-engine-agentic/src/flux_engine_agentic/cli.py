@@ -9,8 +9,9 @@ checked where the distribution comes from, and calls :func:`run_models` with the
 arguments. Nothing here starts a server, downloads a file or writes one.
 
 The output has two sections, which are never joined. The first is what each server reported,
-labelled as its own claim and unchecked. The second is the models a model lock pins; until the
-command that reads a lock exists it says so, and says that a model is used only through a lock:
+labelled as its own claim and unchecked. The second is the models a model lock pins; the probe
+does not read a lock, so it says that, and that a model is used only through a lock
+(``fluxsim models check`` reads one, in :mod:`flux_engine_agentic.lock_cli`):
 a model id a server reports proves nothing about the weights it runs, so no server's model is
 ever printed as locked.
 
@@ -27,6 +28,7 @@ from typing import Any, List, Mapping, Optional
 from flux_engine.core.errors import FluxError
 from flux_engine.seam.coverage import printable
 from flux_engine_agentic.endpoint import parse_endpoint
+from flux_engine_agentic.lock_cli import run_models_check, run_models_lock
 from flux_engine_agentic.probe import (
     DEFAULT_TIMEOUT,
     PORTS_ENVIRONMENT_VARIABLE,
@@ -37,7 +39,7 @@ from flux_engine_agentic.probe import (
     probe_endpoint,
 )
 
-__all__ = ["INSTALL_STEPS", "run_models"]
+__all__ = ["INSTALL_STEPS", "run_models", "run_models_check", "run_models_lock"]
 
 #: The steps for the documented default model, printed when no server answers and never run.
 INSTALL_STEPS = (
@@ -56,14 +58,14 @@ INSTALL_STEPS = (
     "    1. write a Modelfile whose FROM line names the GGUF file",
     "    2. ollama create <name> -f Modelfile",
     "",
-    "  Then lock the file: fluxsim models lock <file> (that command comes later)",
+    "  Then lock the file: fluxsim models lock <file> ... (planned, and in no release)",
 )
 
 _SERVERS_HEADING = "Servers on this machine (what each reported; unchecked)"
 _LOCKED_HEADING = "Models in a model lock (checked against the files)"
 _LOCKED_NOTE = (
-    "  none shown: a model is used only through a model lock, and `fluxsim models lock` "
-    "comes later."
+    "  none shown here: a model is used only through a model lock; `fluxsim models check` "
+    "reads one and checks its files."
 )
 
 
@@ -112,8 +114,14 @@ def run_models(
     ``--endpoint``, or ``None``). With an endpoint, only it is probed; naming it and a port
     list as well, by ``--port`` or ``FLUX_MODEL_PROBE_PORTS``, is a usage error (exit 2) that
     names both, since which one was meant is not for the command to guess. *environment* is
-    the process environment unless given.
+    the process environment unless given. ``models lock`` and ``models check`` (``args`` has a
+    ``models_command``) are the commands over a model lock and send nothing to any port.
     """
+    command = getattr(args, "models_command", None)
+    if command == "lock":
+        return run_models_lock(args)
+    if command == "check":
+        return run_models_check(args)
     env = os.environ if environment is None else environment
     if args.endpoint is not None and (args.port or env.get(PORTS_ENVIRONMENT_VARIABLE)):
         given = "--port" if args.port else PORTS_ENVIRONMENT_VARIABLE

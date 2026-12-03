@@ -165,7 +165,8 @@ The steps the engine prints for the default are these, which the person runs and
 - with Ollama, which lists no 1B tag of this model: write a Modelfile whose `FROM` names the GGUF file, then
   `ollama create <name> -f Modelfile`;
 - then lock the file: `fluxsim models lock <file>`, which hashes it and asks for the source, the revision and the
-  licence it cannot know.
+  licence it cannot know, and check the lock: `fluxsim models check`, which runs the checks of section 3.3 up to the
+  named model and prints the models in this order, with their terms labelled.
 
 ## 5. The ML-BOM entry
 

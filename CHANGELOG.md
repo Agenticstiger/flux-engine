@@ -435,6 +435,18 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   taken, a link or a directory is refused before any work with `FLX-3421`, as is a line that cannot be written. A callback that raises
   stops the stage. A run's files and digests are the same bytes with and without events, at any `--jobs`. See
   `docs/reference/events.md`; `fluxsim describe --self` names the schema under `progress_events`.
+- Planned, and in no release: `fluxsim models lock` and `fluxsim models check`, two commands of the hidden `models`
+  command in `flux-engine-agentic`, which is not published. `models lock FILE... --name NAME` hashes model files below
+  the lock's directory, opening each without following a link at any step, and adds an entry to a model lock
+  (`./flux-model-lock.json`, or `--lock`) with the source, revision, licence and training data disclosure it is
+  given; `--not-trained-on-records` is the owner's declaration and is required, a name already in the lock needs
+  `--replace`, and one `.gguf` file infers its format. `models check` reads a lock, validates it against its schema
+  and the rules a schema cannot state (order, repeats, a path named twice or twice under letter case, a size written
+  with a fraction or an exponent, a `trainedOnRecords` of `true`), recomputes each digest, checks the size and sha256
+  of every file, and, with `--model local/NAME@DIGEST`, that the lock holds it. It prints the models in the order of
+  the specification with custom terms labelled and never the default, and reports a signature as not checked. A lock
+  that is not valid is `FLX-4108`, a file or digest that does not match or cannot be read safely `FLX-4109`, a model
+  the lock does not hold `FLX-4111`, and input of `models lock` that is refused `FLX-4112`.
 
 ## 0.14.0 - 2026-11-29
 

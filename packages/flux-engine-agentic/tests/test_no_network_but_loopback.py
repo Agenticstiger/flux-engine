@@ -174,7 +174,14 @@ def _imported(tree: ast.AST) -> List[str]:
 
 def test_the_package_has_the_modules_this_test_reads() -> None:
     names = {path.name for path in _package_sources()}
-    assert {"__init__.py", "cli.py", "endpoint.py", "probe.py"} <= names
+    assert {
+        "__init__.py",
+        "cli.py",
+        "endpoint.py",
+        "lock.py",
+        "lock_cli.py",
+        "probe.py",
+    } <= names
 
 
 @pytest.mark.parametrize("path", _package_sources(), ids=lambda path: path.name)

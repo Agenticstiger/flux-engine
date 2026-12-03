@@ -133,6 +133,78 @@ def test_the_help_says_it_is_planned_in_no_release_loopback_only_and_downloads_n
     assert "off by default" not in text
 
 
+def test_models_lock_parses_its_files_and_declarations() -> None:
+    args = build_parser().parse_args(
+        [
+            "models", "lock", "a.gguf", "b.gguf", "--lock", "k/lock.json", "--name", "m",
+            "--format", "safetensors", "--source-uri", "https://example.org/m", "--no-revision",
+            "--provider", "P", "--licence", "custom", "--licence-uri", "https://example.org/t",
+            "--disclosure", "none", "--not-trained-on-records", "--replace",
+        ]
+    )  # fmt: skip
+    assert args.command == "models"
+    assert args.models_command == "lock"
+    assert args.files == ["a.gguf", "b.gguf"]
+    assert args.lock == "k/lock.json"
+    assert args.format == "safetensors"
+    assert args.no_revision is True and args.revision is None
+    assert args.not_trained_on_records is True and args.replace is True
+    assert args.stage_name == "models-lock"
+
+
+def test_models_lock_does_not_make_the_owners_declaration_a_usage_error() -> None:
+    args = build_parser().parse_args(
+        [
+            "models", "lock", "a.gguf", "--name", "m", "--source-uri", "https://example.org/m",
+            "--revision", "v1", "--provider", "P", "--licence", "open", "--spdx", "MIT",
+            "--disclosure", "full",
+        ]
+    )  # fmt: skip
+    assert args.not_trained_on_records is False  # the command refuses it with FLX-4112
+
+
+def test_models_check_parses_a_lock_a_model_and_json() -> None:
+    args = build_parser().parse_args(
+        ["models", "check", "--lock", "k/lock.json", "--model", "local/m@sha256:00", "--json"]
+    )
+    assert args.models_command == "check"
+    assert args.lock == "k/lock.json"
+    assert args.model == "local/m@sha256:00"
+    assert args.json is True
+    assert args.stage_name == "models-check"
+    bare = build_parser().parse_args(["models", "check"])
+    assert bare.lock is None and bare.model is None
+
+
+def test_models_alone_is_still_the_probe() -> None:
+    args = build_parser().parse_args(["models", "--port", "9931"])
+    assert args.models_command is None
+    assert args.port == ["9931"]
+
+
+def test_the_help_of_the_lock_commands_says_they_are_planned_and_in_no_release() -> None:
+    from flux_engine.cli._parser import _children
+
+    models = _children(build_parser())["models"]
+    for name in ("lock", "check"):
+        text = " ".join(_children(models)[name].format_help().split())
+        assert "Planned, and in no release" in text
+        assert "is not published" in text
+        assert INSTALL_STEP in text
+        assert "nothing is fetched" in text.lower()
+    lock = " ".join(_children(models)["lock"].format_help().split())
+    assert "--not-trained-on-records" in lock
+    assert "labelled so and never the default" in lock
+
+
+def test_the_models_help_lists_its_commands_and_the_top_level_help_still_omits_models() -> None:
+    from flux_engine.cli._parser import _children
+
+    assert sorted(_children(_children(build_parser())["models"])) == ["check", "lock"]
+    top = build_parser().format_help()
+    assert not any(line.split()[:1] == ["models"] for line in top.splitlines())
+
+
 def test_the_top_level_help_does_not_list_the_planned_command() -> None:
     text = build_parser().format_help()
     assert not any(line.split()[:1] == ["models"] for line in text.splitlines())
@@ -270,3 +342,31 @@ def test_main_returns_the_status_of_the_distribution_in_process(
 ) -> None:
     assert main(["models", "--endpoint", "https://127.0.0.1:1"]) == 2
     assert "FLX-4106" in capsys.readouterr().err
+
+
+def test_with_the_distribution_installed_models_check_refuses_a_missing_lock(
+    tmp_path: Path, distribution_installed: None
+) -> None:
+    result = run_flux(["models", "check"], cwd=tmp_path)
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "FLX-4108" in result.stderr
+
+
+def test_with_the_distribution_installed_models_check_answers_json_and_lock_does_not(
+    tmp_path: Path, distribution_installed: None
+) -> None:
+    checked = run_flux(["--json", "models", "check", "--lock", "absent.json"], cwd=tmp_path)
+    document = json.loads(checked.stdout)
+    assert checked.returncode == 1
+    assert document["ok"] is False
+    assert document["error"]["code"] == "FLX-4108"
+    refused = run_flux(
+        [
+            "--json", "models", "lock", "a.gguf", "--name", "m", "--source-uri",
+            "https://example.org/m", "--no-revision", "--provider", "P", "--licence", "open",
+            "--spdx", "MIT", "--disclosure", "none",
+        ],
+        cwd=tmp_path,
+    )  # fmt: skip
+    assert json.loads(refused.stdout)["error"]["message"].startswith("models prints text only")

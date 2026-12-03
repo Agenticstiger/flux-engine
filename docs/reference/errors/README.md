@@ -237,7 +237,11 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 | [FLX-4105](./FLX-4105.md) | a command needs the flux-engine-agentic distribution, which is not installed or was refused |
 | [FLX-4106](./FLX-4106.md) | a model server endpoint is not a literal loopback address |
 | [FLX-4107](./FLX-4107.md) | the model probe's port list is not valid |
+| [FLX-4108](./FLX-4108.md) | a model lock is not valid |
+| [FLX-4109](./FLX-4109.md) | a file a model lock names does not match the lock or cannot be read safely |
 | [FLX-4110](./FLX-4110.md) | no jurisdiction is known for a market |
+| [FLX-4111](./FLX-4111.md) | a model named as local/&lt;name&gt;@&lt;digest&gt; is not in the model lock |
+| [FLX-4112](./FLX-4112.md) | the input of fluxsim models lock is refused |
 
 ## 5000: numerics
 

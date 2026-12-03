@@ -13,7 +13,7 @@ Planned, and in no release: list the models that servers on this machine report.
 ## Synopsis
 
 ```text
-fluxsim models [options]
+fluxsim models <command> [options]
 ```
 
 ## Examples
@@ -35,5 +35,84 @@ fluxsim models --endpoint http://127.0.0.1:9931
 |---|---|---|
 | `--port` | `PORT` | probe this port on 127.0.0.1, repeatable; replaces the default list 11434, 1234, 9931, 8080, 8000 and the environment variable FLUX_MODEL_PROBE_PORTS, a comma-separated list of port numbers |
 | `--endpoint` | `URL` | probe this one endpoint instead of the port list: http://127.0.0.1:PORT or http://[::1]:PORT, never a host name; it cannot be combined with --port or FLUX_MODEL_PROBE_PORTS |
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| [`fluxsim models lock`](#fluxsim-models-lock) | planned, and in no release: hash model files and add them to a model lock |
+| [`fluxsim models check`](#fluxsim-models-check) | planned, and in no release: check a model lock and the files it names |
+
+## `fluxsim models lock`
+
+Planned, and in no release, like the model-assisted mode it belongs to. The command needs the flux-engine-agentic distribution, which is not published; from a checkout of the repository it is installed with pip install ./packages/flux-engine-agentic. Hash model files and add them to a model lock, a JSON file that pins each file by its sha256 and size, with where it came from, its licence and what its publisher discloses about the training data. Every FILE must lie below the lock's directory and is opened without following a link. The command cannot know the source, the revision, the licence or the disclosure, so you give them, and --not-trained-on-records is your own declaration that the model was not trained or tuned on the records a profile was made from, which the engine cannot check. Nothing is fetched. It prints the entry's name and digest.
+
+### Synopsis
+
+```text
+fluxsim models lock [options] <FILE>
+```
+
+### Examples
+
+```bash
+# hash one GGUF file below this directory and add it to ./flux-model-lock.json
+fluxsim models lock models/olmo-2-0425-1b-instruct-q4_k_m.gguf --name olmo-2-1b-instruct --source-uri https://huggingface.co/allenai/OLMo-2-0425-1B-Instruct-GGUF --revision 9d2c4e6f8a0b1c3d5e7f9a1b3c5d7e9f0a2b4c6d --provider 'Allen Institute for AI' --licence open --spdx Apache-2.0 --disclosure full --not-trained-on-records
+```
+
+### Arguments
+
+| Argument | Description |
+|---|---|
+| `FILE` | a model file below the lock's directory |
+
+### Options
+
+| Option | Value | Description |
+|---|---|---|
+| `--lock` | `PATH` | the lock to write, or to add to (default ./flux-model-lock.json) |
+| `--name` | `NAME` | the model's name in the lock **(required)** |
+| `--format` | `FORMAT` | how the weights are stored; one .gguf file infers gguf, anything else needs it |
+| `--source-uri` | `URI` | where the files were published (https) **(required)** |
+| `--revision` | `REV` | the commit or tag the files were taken at |
+| `--no-revision` |  | the publisher gives no commit or tag |
+| `--provider` | `TEXT` | who published the weights **(required)** |
+| `--licence` | `LICENCE` | open: Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause or ISC, named by --spdx; custom: any other terms, named by --licence-uri, labelled so and never the default **(required)** |
+| `--spdx` | `ID` | the licence's SPDX identifier |
+| `--licence-uri` | `URI` | where the licence text is published |
+| `--disclosure` | `DISCLOSURE` | what the publisher discloses about the training data: full when every dataset is published, partial when some are, none otherwise **(required)** |
+| `--training-data-uri` | `URI` | where the publisher describes the training data |
+| `--not-trained-on-records` |  | your declaration that the model was not trained or tuned on the records a profile was made from; required, and not checked by the engine |
+| `--parameters` | `TEXT` | the parameter count as stated, such as 1B |
+| `--quantization` | `TEXT` | the quantization, such as Q4_K_M |
+| `--replace` |  | replace a model of the same name already in the lock |
+
+## `fluxsim models check`
+
+Planned, and in no release, like the model-assisted mode it belongs to. The command needs the flux-engine-agentic distribution, which is not published; from a checkout of the repository it is installed with pip install ./packages/flux-engine-agentic. Read a model lock and check it: the lock's own rules, each model's digest, the size and sha256 of every file below the lock's directory (opened without following a link), and, with --model, that the lock holds local/NAME@DIGEST. Models are printed in the order the engine would choose among them, with their terms (custom terms are labelled and never the default), their training data disclosure and whether they name a signature, which is reported and not checked. Exit 0 when every check passes and 1 on a refusal. Nothing is fetched.
+
+### Synopsis
+
+```text
+fluxsim models check [options]
+```
+
+### Examples
+
+```bash
+# check ./flux-model-lock.json and the files it names
+fluxsim models check
+
+# check a lock, and that it holds the model a clone names
+fluxsim models check --lock kit/flux-model-lock.json --model local/olmo-2-1b-instruct@sha256:<digest>
+```
+
+### Options
+
+| Option | Value | Description |
+|---|---|---|
+| `--lock` | `PATH` | the lock to check (default ./flux-model-lock.json) |
+| `--model` | `local/NAME@DIGEST` | also check that the lock holds this model, by name and digest |
+| `-j, --json` |  | emit machine-readable JSON |
 
 [All commands](./README.md)

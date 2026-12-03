@@ -1,0 +1,31 @@
+usage: fluxsim models check [-h] [--lock PATH] [--model local/NAME@DIGEST]
+                            [-j]
+
+Planned, and in no release, like the model-assisted mode it belongs to. The
+command needs the flux-engine-agentic distribution, which is not published;
+from a checkout of the repository it is installed with pip install
+./packages/flux-engine-agentic. Read a model lock and check it: the lock's own
+rules, each model's digest, the size and sha256 of every file below the lock's
+directory (opened without following a link), and, with --model, that the lock
+holds local/NAME@DIGEST. Models are printed in the order the engine would
+choose among them, with their terms (custom terms are labelled and never the
+default), their training data disclosure and whether they name a signature,
+which is reported and not checked. Exit 0 when every check passes and 1 on a
+refusal. Nothing is fetched.
+
+examples:
+  # check ./flux-model-lock.json and the files it names
+  fluxsim models check
+
+  # check a lock, and that it holds the model a clone names
+  fluxsim models check --lock kit/flux-model-lock.json --model local/olmo-2-1b-instruct@sha256:<digest>
+
+options:
+  -h, --help            show this help message and exit
+  --lock PATH           the lock to check (default ./flux-model-lock.json)
+  --model local/NAME@DIGEST
+                        also check that the lock holds this model, by name and
+                        digest
+  -j, --json            emit machine-readable JSON
+
+docs: https://agenticstiger.github.io/flux/engine/reference/cli/models.html
