@@ -281,6 +281,16 @@ def _evidence_ledgers(
         return (), f"the engine refused it ({error.code.code})"
 
 
+def _stated(profile: Optional[Mapping[str, Any]], release: Optional[str]) -> Dict[str, Any]:
+    """The pinned release's stated-loss event by its digest, or nothing (spec section 3.4)."""
+    from flux_engine.governance.ledger_wiring import stated_event
+
+    if release is None:
+        return {}
+    event = stated_event(profile)
+    return {} if event is None else {release: event}
+
+
 def _unit_of_ledger(ledger: Any) -> Any:
     """The unit a ledger was composed at; :func:`run_ledgers` always names it."""
     assert ledger.unit is not None
@@ -328,15 +338,17 @@ def privacy_receipt(
 ) -> Optional[Dict[str, Any]]:
     """The run's privacy receipt (:mod:`flux_engine.governance.ledger_receipt`), or ``None``.
 
-    ``None`` when the run rests on no release with an account, or its ledger cannot be composed (the
-    evidence says why). Read after :func:`require_within_ceiling`, so a ceiling it names is valid.
+    ``None`` when the run rests on no release with an account. Read after
+    :func:`require_within_ceiling`, which refuses a ledger that cannot be composed, so every set of
+    records the run rests on is written.
     """
-    ledgers, _ = _evidence_ledgers(simulation, profile, release, accounting, where=where)
+    ceiling = _ceiling(simulation, profile, accounting, where=where)
+    ledgers = _budget_ledgers(simulation, profile, release, ceiling, where=where)
     if not ledgers:
         return None
     from flux_engine.governance.ledger_receipt import receipt_document
 
-    return receipt_document(ledgers, _ceiling(simulation, profile, accounting, where=where))
+    return receipt_document(ledgers, ceiling, _stated(profile, release))
 
 
 def require_within_ceiling(
@@ -391,7 +403,9 @@ def require_within_ceiling(
         # records the run rests on is held to it, and one the ledger cannot compose is refused.
         ceiling = _ceiling(simulation, profile, accounting, where=where)
         for ledger in _budget_ledgers(simulation, profile, release, ceiling, where=where):
-            check_budget(ledger.entries, _unit_of_ledger(ledger), ceiling)
+            check_budget(
+                ledger.entries, _unit_of_ledger(ledger), ceiling, _stated(profile, release)
+            )
         return ()
     from flux_engine.governance.ledger_wiring import (
         check_ceiling,
@@ -427,7 +441,7 @@ def require_within_ceiling(
     ceiling = _ceiling(simulation, profile, accounting, where=where)
     ledgers = run_ledgers(pinned, generators, delta=ceiling.delta)
     for ledger in ledgers:
-        check_budget(ledger.entries, _unit_of_ledger(ledger), ceiling)
+        check_budget(ledger.entries, _unit_of_ledger(ledger), ceiling, _stated(profile, release))
         check_ceiling(ledger.total, ceiling, column=column, floor=floor)
     return ledgers
 

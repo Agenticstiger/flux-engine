@@ -62,6 +62,7 @@ __all__ = [
     "profile_account",
     "read_maximum_loss",
     "run_ledgers",
+    "stated_event",
 ]
 
 #: Digits an event's number is rounded to. Each rounding goes toward the larger loss.
@@ -241,6 +242,29 @@ def profile_account(document: Mapping[str, Any], *, release: str) -> Optional[Pr
         leaves_out=tuple(sorted(set(leaves_out))),
     )
     return ProfileAccount(entry, accounting.records, tuple(shares))
+
+
+def stated_event(profile: Any) -> Optional[L.Event]:
+    """The event a profile's stated loss defines, as a privacy statement writes the release's entry.
+
+    ``ZCDpEvent`` with the stated rho under zero-concentrated DP, ``EpsilonDeltaDpEvent`` with the
+    stated epsilon and delta under approximate DP (PRIVACY-STATEMENT-SPEC.md section 3.4), or
+    ``None`` when the profile states neither. The profile's reader has checked that its parts add
+    up to no more than this, so it bounds the event the engine builds from the parts.
+    """
+    privacy = profile.get("privacy") if isinstance(profile, Mapping) else None
+    loss = privacy.get("privacyLoss") if isinstance(privacy, Mapping) else None
+    if not isinstance(privacy, Mapping) or not isinstance(loss, Mapping):
+        return None
+    measure = privacy.get("measure")
+    if measure == "zeroConcentratedDP" and sorted(loss) == ["rho"]:
+        return L.ZCDpEvent(L._number(loss["rho"], "privacyLoss.rho"))
+    if measure == "approximateDP" and sorted(loss) == ["delta", "epsilon"]:
+        return L.EpsilonDeltaDpEvent(
+            L._number(loss["epsilon"], "privacyLoss.epsilon"),
+            L._number(loss["delta"], "privacyLoss.delta"),
+        )
+    return None
 
 
 def generator_account(declared: Any) -> Optional[GeneratorAccount]:

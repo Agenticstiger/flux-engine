@@ -18,12 +18,13 @@ ledger is the block an in-toto Statement's privacy predicate carries unchanged.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from flux_engine.core.digest import digest_of_document
 from flux_engine.governance import ledger as L
-from flux_engine.governance.ledger_ceiling import LIFETIME_RHO, Ceiling, shown
+from flux_engine.governance.ledger_ceiling import LIFETIME_RHO, Ceiling, shown, spent_rho
 
 __all__ = [
     "RECEIPT_FORMAT",
@@ -143,18 +144,44 @@ def ledger_document(entries: Sequence[L.Entry], unit: L.Unit, total: L.Total) ->
     }
 
 
-def receipt_document(ledgers: Sequence[Any], ceiling: Ceiling) -> Optional[Dict[str, Any]]:
-    """The receipt of a run's ledgers (:class:`ledger_wiring.RunLedger`), or ``None`` for none."""
+def receipt_document(
+    ledgers: Sequence[Any],
+    ceiling: Ceiling,
+    stated: Optional[Mapping[str, L.Event]] = None,
+) -> Optional[Dict[str, Any]]:
+    """The receipt of a run's ledgers (:class:`ledger_wiring.RunLedger`), or ``None`` for none.
+
+    A release in *stated* (the pinned profile, by its digest) is entered with the event its stated
+    loss defines, as a privacy statement's ledger writes it (PRIVACY-STATEMENT-SPEC.md section 3.4),
+    so a statement can carry the ledger unchanged. Each set of records states what it spends of the
+    budget in rho (:func:`ledger_ceiling.spent_rho`). A set with no entry that covers in full has no
+    full-cover total, so it is written under ``uncovered``, with its entries and no total.
+    """
     if not ledgers:
         return None
+    claims = dict(stated or {})
     written: List[Dict[str, Any]] = []
     mechanisms: set = set()
     for ledger in ledgers:
+        entries = [
+            replace(entry, event=claims[entry.release]) if entry.release in claims else entry
+            for entry in ledger.entries
+        ]
         for entry in ledger.entries:
             mechanisms.update(mechanisms_of(entry.event))
-        item: Dict[str, Any] = {
-            "ledger": ledger_document(ledger.entries, ledger.unit, ledger.total),
-        }
+        item: Dict[str, Any] = {}
+        if any(entry.covers == "full" for entry in entries):
+            total = L.compose(entries, ceiling.delta, ledger.unit)
+            item["ledger"] = ledger_document(entries, ledger.unit, total)
+        else:
+            item["uncovered"] = {
+                "version": L.LEDGER_VERSION,
+                "accountant": dict(ACCOUNTANT),
+                "unit": _unit(ledger.unit),
+                "entries": [_entry(entry) for entry in entries],
+                "complete": False,
+            }
+        item["spent"] = {"rho": shown(spent_rho(ledger.entries, ledger.unit, ceiling, claims))}
         if ledger.records is not None:
             item["records"] = ledger.records
         if ledger.listed:

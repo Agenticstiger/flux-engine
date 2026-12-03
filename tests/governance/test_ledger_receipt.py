@@ -277,3 +277,63 @@ def test_a_receipt_two_readers_could_read_differently_is_refused(tmp_path: Path,
         path.write_text(text[:-1] + ', "x": 1.5}', encoding="utf-8")
     refused = apply(bundle, run_id=planned.artifacts["run_id"], state_dir=state)
     assert refused.error_code == "FLX-2102", refused.stderr
+
+
+@pytest.mark.integration
+def test_a_receipt_ledger_passes_a_privacy_statements_ledger_check(tmp_path: Path) -> None:
+    """A statement carries the receipt's ledger unchanged: its release entry is the stated loss's
+    event (PRIVACY-STATEMENT-SPEC.md section 3.4), and its total recomputes."""
+    from flux_engine.stages.plan import plan
+    from flux_stats import privacy_statement as ps
+
+    bundle = _bundle(tmp_path)
+    profile: Dict[str, Any] = json.loads((tmp_path / "telco.profile.json").read_text("utf-8"))
+    planned = plan(bundle, state_dir=tmp_path / "state", profile=tmp_path / "telco.profile.json")
+    receipt = json.loads(
+        (Path(planned.artifacts["run_dir"]) / "privacy-receipt.json").read_text("utf-8")
+    )
+    (item,) = receipt["ledgers"]
+    block = item["ledger"]
+    release = block["entries"][0]
+    assert release["event"] == {
+        "class_name": "ZCDpEvent",
+        "rho": profile["privacy"]["privacyLoss"]["rho"],
+    }
+    assert Decimal(item["spent"]["rho"]) <= Decimal(profile["privacy"]["privacyLoss"]["rho"])
+
+    def compose(entries: Any, delta: str, unit: Any) -> Any:
+        read = [
+            L.Entry(
+                entry["release"],
+                L.parse_event(entry["event"]),
+                entry["covers"],
+                L.Unit(entry["unit"]["expose"], tuple(entry["unit"]["relationships"])),
+                leaves_out=tuple(entry.get("leavesOut", ())),
+                group_size=entry.get("groupSize"),
+            )
+            for entry in entries
+        ]
+        total = L.compose(read, delta, L.Unit(unit["expose"], tuple(unit["relationships"])))
+        return total.epsilon, total.delta_c
+
+    predicate = {
+        "release": {
+            "digest": release["release"],
+            "privacy": {**profile["privacy"], "covers": "full"},
+        },
+        "ledger": block,
+    }
+    found: list = []
+    ps._rule_ledger(predicate, found, ps.LedgerHooks(L.parse_event, compose))
+    assert found == []
+
+
+def test_a_set_with_no_full_cover_entry_is_written_with_no_total() -> None:
+    partial = _entry("a", L.ZCDpEvent(Decimal("0.2")), covers="partial", leaves_out=("a count",))
+    written = receipt_document([_ledger(partial)], built_in_ceiling(None))
+    assert written is not None
+    (item,) = written["ledgers"]
+    assert "ledger" not in item
+    assert item["uncovered"]["complete"] is False
+    assert "total" not in item["uncovered"]
+    assert item["spent"] == {"rho": "0.2"}

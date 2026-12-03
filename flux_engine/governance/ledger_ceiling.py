@@ -35,6 +35,7 @@ __all__ = [
     "lifetime_epsilon",
     "read_maximum_loss",
     "rho_bound",
+    "spent_rho",
     "shown",
     "shown_delta",
 ]
@@ -184,48 +185,75 @@ def _group(entry: L.Entry, unit: L.Unit) -> int:
     return 1 if entry.unit == unit else int(entry.group_size or 1)
 
 
-def check_budget(entries: Sequence[L.Entry], unit: L.Unit, ceiling: Ceiling) -> None:
-    """Refuse (``FLX-4010``) a set of records whose releases spend past the lifetime budget.
-
-    Read whatever floor the run must meet: the budget is the records', not the floor's. Every
-    entry counts, a partial one too (its event bounds at least what it covers). An entry whose event
-    has a rho bound (:func:`rho_bound`) is held in rho, ``k^2`` times at a finer unit of group ``k``,
-    and the sum may not pass rho 1. An entry with no rho bound (an approximate-DP or a subsampled
-    event) cannot be held to it and is refused: the budget fails closed. A ceiling a bundle tightens
-    also holds the ledger, as it composes at the ceiling's delta, to its epsilon. The ledger refuses
-    (its own code) an entry at a unit it cannot convert.
-    """
-    budget = (
+def _budget_text(ceiling: Ceiling) -> str:
+    return (
         f"the budget of these records is rho {shown(LIFETIME_RHO)}, for every release of them, "
         f"held as epsilon {shown(ceiling.epsilon)} at delta {shown_delta(ceiling.delta)} "
         f"({ceiling.source})"
     )
-    total = L.compose(entries, ceiling.delta, unit)
+
+
+def spent_rho(
+    entries: Sequence[L.Entry],
+    unit: L.Unit,
+    ceiling: Ceiling,
+    stated: Optional[Mapping[str, L.Event]] = None,
+) -> Decimal:
+    """What a set of records' releases spend of the budget, in rho, rounded up.
+
+    Every entry counts, a partial one too (its event bounds at least what it covers), ``k^2`` times
+    at a finer unit of group ``k``. A release in *stated* counts by its stated loss's rho bound when
+    that has one, and by its event's otherwise. An entry with no rho bound (an approximate-DP or a
+    subsampled event) cannot be held to the budget and is refused (``FLX-4010``): it fails closed.
+    """
     spent = Decimal(0)
     for entry in entries:
-        rho = rho_bound(entry.event)
+        claimed = (stated or {}).get(entry.release)
+        rho = rho_bound(claimed) if claimed is not None else None
+        if rho is None:
+            rho = rho_bound(entry.event)
         if rho is None:
             raise FluxError(
                 FLX_4010,
                 f"the release {entry.release[:24]}... states its loss as an event with no rho "
                 f"bound (an approximate-DP or a subsampled event), so it cannot be held to the "
-                f"budget: {budget}; state the release under zero-concentrated or pure DP",
+                f"budget: {_budget_text(ceiling)}; state the release under zero-concentrated or "
+                "pure DP",
             )
         group = _group(entry, unit)
         spent = _UP.add(spent, _UP.multiply(rho, Decimal(group * group)))
+    return spent
+
+
+def check_budget(
+    entries: Sequence[L.Entry],
+    unit: L.Unit,
+    ceiling: Ceiling,
+    stated: Optional[Mapping[str, L.Event]] = None,
+) -> Decimal:
+    """Refuse (``FLX-4010``) a set of records whose releases spend past the lifetime budget.
+
+    Read whatever floor the run must meet: the budget is the records', not the floor's. The spend
+    is :func:`spent_rho`, and it may not pass rho 1. A ceiling a bundle tightens also holds the
+    ledger, as it composes at the ceiling's delta, to its epsilon. The ledger refuses (its own code)
+    an entry at a unit it cannot convert. Returns the spend.
+    """
+    total = L.compose(entries, ceiling.delta, unit)
+    spent = spent_rho(entries, unit, ceiling, stated)
     if spent > LIFETIME_RHO + _ARITHMETIC_SLACK:
         raise FluxError(
             FLX_4010,
-            f"the releases of these records spend rho {shown(spent)}, past the budget: {budget}; "
-            "release with a smaller budget, since no option raises it",
+            f"the releases of these records spend rho {shown(spent)}, past the budget: "
+            f"{_budget_text(ceiling)}; release with a smaller budget, since no option raises it",
         )
     if ceiling.source != BUILT_IN_SOURCE and total.epsilon > ceiling.epsilon:
         raise FluxError(
             FLX_4010,
             f"the run's ledger totals epsilon {shown(total.epsilon)} over its full-cover "
-            f"releases, past the budget: {budget}; release with a smaller budget, since no option "
-            "raises it",
+            f"releases, past the budget: {_budget_text(ceiling)}; release with a smaller budget, "
+            "since no option raises it",
         )
+    return spent
 
 
 def _stated_number(loss: Mapping[str, Any], key: str, where: str) -> Decimal:
