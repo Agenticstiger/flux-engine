@@ -47,9 +47,7 @@ import contextlib
 import dataclasses
 import os
 import re
-import shutil
 import signal
-import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -86,6 +84,7 @@ from flux_engine.clone.keys import Reach, check_reach, continued_key
 from flux_engine.clone.leaf import StreamTick
 from flux_engine.clone.plan_lines import CheckedStream, check_continuation
 from flux_engine.clone.refusals import refuse, refuse_steps
+from flux_engine.clone.scratch import scratch_directory
 from flux_engine.clone.ticks import tick_bounds, tick_through
 from flux_engine.core.canonical import nfc, sha256_hex
 from flux_engine.core.clonecodes import FLX_3407
@@ -752,8 +751,9 @@ def _genesis(
     require_run_digest_binds_plan(layout, plan_document, run_digest_document)
     run_digest = digest_of_document(run_digest_document, subject="runDigest").value
 
-    scratch = Path(tempfile.mkdtemp(prefix="flux-clone-"))
-    try:
+    # The scratch directory is locked while it is used and swept by a later command if this one
+    # is killed before it removes it (clone/scratch.py).
+    with scratch_directory() as scratch:
         copy = RunLayout.for_state_dir(scratch, run_id).ensure()
         write_bytes_atomic(copy.plan_path, read_bytes_nofollow(layout.plan_path))
         applied = run_apply(
@@ -777,8 +777,6 @@ def _genesis(
                 f"{regenerated}; a clone starts from a run that replays",
             )
         result = applied.artifacts["pipeline"]
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
 
     world = _World()
     world.run_digest = run_digest
