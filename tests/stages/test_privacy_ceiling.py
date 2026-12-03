@@ -125,7 +125,7 @@ def test_a_bundle_ceiling_that_loosens_is_refused(tmp_path: Path, maximum: Dict[
 def test_a_bundle_ceiling_beside_a_raised_floor_is_read(tmp_path: Path) -> None:
     privacy = {
         "minimumGrade": {"confidential": "P3"},
-        "maximumLoss": {"epsilon": "9", "delta": "1e-10"},
+        "maximumLoss": {"epsilon": "7", "delta": "1e-10"},
     }
     outcome = _planned(_bundle(tmp_path, "confidential", privacy=privacy), tmp_path)
     assert outcome.exit_code == 0, outcome.stderr
@@ -190,7 +190,7 @@ def test_a_generator_event_joins_the_pinned_profile_and_the_total_is_held(tmp_pa
     with pytest.raises(FluxError) as caught:
         _gate(_with_generator(_bundle(second), above), second)
     assert caught.value.code.code == "FLX-4010"
-    assert "totals rho" in str(caught.value) or "totals epsilon" in str(caught.value)
+    assert "spend rho" in str(caught.value)
     assert "the budget of these records is rho 1" in str(caught.value)
 
 
@@ -225,3 +225,26 @@ def test_a_shipped_run_states_its_ledger_in_its_evidence(tmp_path: Path) -> None
     assert "ComposedDpEvent of 2 parts (2 x GaussianDpEvent (noise_multiplier 2.24))" in text
     assert "recomputed from its parameters" in text
     assert text.index("Privacy ledger") < text.index("| `subscriber` | `tier` |")
+
+
+def test_a_generator_the_ledger_cannot_compose_is_refused_with_no_floor(tmp_path: Path) -> None:
+    # A unit off the profile's chain: the ledger refuses it, and with no floor that refusal stands
+    # rather than leaving every other release of the records unchecked.
+    off = _generator(
+        event={"class_name": "ZCDpEvent", "rho": "0.1"}, privacyUnit={"expose": "plan"}, rho="0.1"
+    )
+    with pytest.raises(FluxError) as caught:
+        _gate(_with_generator(_bundle(tmp_path, "none"), off), tmp_path)
+    assert caught.value.code.code == "FLX-4007", str(caught.value)
+
+
+def test_a_partial_profile_counts_toward_the_budget_with_no_floor(tmp_path: Path) -> None:
+    # Not P3, so the pinned profile is entered as partial; its noise still spends the budget.
+    near = _generator(
+        event={"class_name": "ZCDpEvent", "rho": "0.9"}, privacyUnit={"expose": "subscriber"}
+    )
+    bundle = _bundle(tmp_path, "none", change=lambda p: p["privacy"].update(publicStructure=False))
+    with pytest.raises(FluxError) as caught:
+        _gate(_with_generator(bundle, near), tmp_path)
+    assert caught.value.code.code == "FLX-4010", str(caught.value)
+    assert "spend rho" in str(caught.value)

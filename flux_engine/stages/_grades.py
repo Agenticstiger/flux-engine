@@ -281,6 +281,43 @@ def _evidence_ledgers(
         return (), f"the engine refused it ({error.code.code})"
 
 
+def _unit_of_ledger(ledger: Any) -> Any:
+    """The unit a ledger was composed at; :func:`run_ledgers` always names it."""
+    assert ledger.unit is not None
+    return ledger.unit
+
+
+def _budget_ledgers(
+    simulation: Mapping[str, Any],
+    profile: Optional[Mapping[str, Any]],
+    release: Optional[str],
+    ceiling: Any,
+    *,
+    where: str,
+) -> Tuple[Any, ...]:
+    """Every set of records the run rests on, composed for the budget; the ledger's refusals stand."""
+    from flux_engine.governance.ledger_wiring import (
+        generator_account,
+        profile_account,
+        run_ledgers,
+    )
+
+    declared = [
+        item for item in declared_generators(simulation, where=where) if item.grade is Pattern.P4
+    ]
+    pinned = (
+        profile_account(profile, release=release)
+        if isinstance(profile, Mapping)
+        and isinstance(profile.get("privacy"), Mapping)
+        and release is not None
+        else None
+    )
+    generators = [account for account in map(generator_account, declared) if account]
+    if pinned is None and not generators:
+        return ()
+    return run_ledgers(pinned, generators, delta=ceiling.delta)
+
+
 def privacy_receipt(
     simulation: Mapping[str, Any],
     profile: Optional[Mapping[str, Any]],
@@ -342,13 +379,19 @@ def require_within_ceiling(
     privacy = profile.get("privacy") if isinstance(profile, Mapping) else None
     if isinstance(privacy, Mapping):
         check_stated_loss(privacy.get("privacyLoss"), where="the pinned profile")
+    for item in declared_generators(simulation, where=where):
+        stated = getattr(item, "privacy", None)
+        if item.grade is Pattern.P4 and stated is not None and stated.epsilon is not None:
+            check_stated_loss(
+                {"epsilon": str(stated.epsilon), "delta": str(stated.delta)},
+                where=f"the generator of {item.expose_id}",
+            )
     if not strict:
-        # No floor needs the ledger complete, yet the budget is the records' own: what the ledger
-        # can compose is held to it, and what it cannot is stated in the evidence as before.
+        # No floor needs the ledger complete, yet the budget is the records' own: every set of
+        # records the run rests on is held to it, and one the ledger cannot compose is refused.
         ceiling = _ceiling(simulation, profile, accounting, where=where)
-        composed, _ = _evidence_ledgers(simulation, profile, release, accounting, where=where)
-        for ledger in composed:
-            check_budget(ledger.total, ceiling)
+        for ledger in _budget_ledgers(simulation, profile, release, ceiling, where=where):
+            check_budget(ledger.entries, _unit_of_ledger(ledger), ceiling)
         return ()
     from flux_engine.governance.ledger_wiring import (
         check_ceiling,
@@ -384,7 +427,7 @@ def require_within_ceiling(
     ceiling = _ceiling(simulation, profile, accounting, where=where)
     ledgers = run_ledgers(pinned, generators, delta=ceiling.delta)
     for ledger in ledgers:
-        check_budget(ledger.total, ceiling)
+        check_budget(ledger.entries, _unit_of_ledger(ledger), ceiling)
         check_ceiling(ledger.total, ceiling, column=column, floor=floor)
     return ledgers
 

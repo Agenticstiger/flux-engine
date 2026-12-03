@@ -19,7 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import ROUND_CEILING, ROUND_FLOOR, Context, Decimal
 from functools import lru_cache
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping, Optional, Sequence
 
 from flux_engine.core.errors import FluxError, get
 from flux_engine.governance import ledger as L
@@ -34,6 +34,7 @@ __all__ = [
     "check_stated_loss",
     "lifetime_epsilon",
     "read_maximum_loss",
+    "rho_bound",
     "shown",
     "shown_delta",
 ]
@@ -50,6 +51,7 @@ _UNIT = L.Unit("unit")
 _NO_RELEASE = "sha256:" + "0" * 64
 _DOWN = Context(prec=30, rounding=ROUND_FLOOR)
 _SHOWN = Decimal("0.000001")
+BUILT_IN_SOURCE = "the built-in ceiling"
 
 
 @dataclass(frozen=True)
@@ -82,7 +84,7 @@ def built_in_ceiling(units: Optional[int]) -> Ceiling:
     else:
         inverse = _DOWN.divide(Decimal(1), Decimal(units) * Decimal(units))
         delta = min(inverse, _BUILT_IN_DELTA)
-    return Ceiling(_most_epsilon(delta), delta, "the built-in ceiling")
+    return Ceiling(_most_epsilon(delta), delta, BUILT_IN_SOURCE)
 
 
 def _decimal(value: Any, where: str) -> Decimal:
@@ -114,72 +116,116 @@ def read_maximum_loss(block: Any, *, units: Optional[int], where: str) -> Ceilin
             f"{where}.delta is zero or above {shown_delta(built_in.delta)}, the built-in "
             "ceiling's delta: a Simulation may tighten the ceiling and never loosen it",
         )
-    most = _most_epsilon(delta)
+    most = min(_most_epsilon(delta), built_in.epsilon)
     if epsilon > most:
         raise FluxError(
             code,
-            f"{where}.epsilon is above {shown(most)}, the built-in ceiling at delta "
-            f"{shown_delta(delta)} (epsilon 10, or rho {shown(LIFETIME_RHO)} where that is "
-            "smaller): a Simulation may tighten the ceiling and never loosen it",
+            f"{where}.epsilon is above {shown(most)}, the built-in ceiling (epsilon 10, or rho "
+            f"{shown(LIFETIME_RHO)} where that is smaller, at delta {shown_delta(built_in.delta)} "
+            "and at the bundle's own): a Simulation may tighten the ceiling and never loosen it, "
+            "and a smaller delta buys no larger epsilon",
         )
     return Ceiling(epsilon, delta, "the bundle's maximumLoss")
 
 
-def _zcdp_rho(event: L.Event) -> Optional[Decimal]:
-    """The exact rho of an event made only of ``ZCDpEvent`` leaves, or ``None``."""
+#: Upward arithmetic for a rho bound, so a bound is never rounded below the loss it bounds.
+_UP = Context(prec=40, rounding=ROUND_CEILING)
+_DOWN_WIDE = Context(prec=40, rounding=ROUND_FLOOR)
+#: What the ledger's 30-digit noise multipliers may add to an exact rho: an irrational multiplier
+#: (a Gaussian of scale 1 at squared sensitivity 2) is kept rounded down, which raises its bound by
+#: less than this. A total within it of the budget is within the budget.
+_ARITHMETIC_SLACK = Decimal("1e-25")
+
+
+def _inverse_square_half(value: Decimal) -> Decimal:
+    """``1 / (2 value^2)``, rounded up."""
+    return _UP.divide(
+        Decimal(1), _DOWN_WIDE.multiply(Decimal(2), _DOWN_WIDE.multiply(value, value))
+    )
+
+
+def rho_bound(event: L.Event) -> Optional[Decimal]:
+    """The rho of a zCDP bound on *event*, rounded up, or ``None`` when it has none.
+
+    ``ZCDpEvent`` is its rho; a Gaussian of noise multiplier ``m`` is ``1/(2 m^2)``; a discrete
+    Gaussian is ``D^2/(2 s^2)`` (Canonne, Kamath and Steinke 2020); a pure-DP release, a Laplace
+    of multiplier ``m`` (epsilon ``1/m``) or ``EpsilonDeltaDpEvent`` with delta 0, is ``epsilon^2/2``
+    (Bun and Steinke 2016, Proposition 1.4); compositions add. An approximate-DP event (delta above
+    0) and a Poisson-subsampled Gaussian have no such bound.
+    """
     if isinstance(event, L.ZCDpEvent):
         return event.rho
+    if isinstance(event, (L.GaussianDpEvent, L.LaplaceDpEvent)):
+        return _inverse_square_half(event.noise_multiplier)
+    if isinstance(event, L.DiscreteGaussianDpEvent):
+        return _UP.multiply(
+            _UP.multiply(event.sensitivity, event.sensitivity), _inverse_square_half(event.sigma)
+        )
+    if isinstance(event, L.EpsilonDeltaDpEvent):
+        if not event.delta.is_zero():
+            return None
+        return _UP.divide(_UP.multiply(event.epsilon, event.epsilon), Decimal(2))
     if isinstance(event, L.SelfComposedDpEvent):
-        inner = _zcdp_rho(event.event)
-        return None if inner is None else inner * event.count
+        inner = rho_bound(event.event)
+        return None if inner is None else _UP.multiply(inner, Decimal(event.count))
     if isinstance(event, L.ComposedDpEvent):
-        return _sum_rho(event.events)
+        total = Decimal(0)
+        for member in event.events:
+            part = rho_bound(member)
+            if part is None:
+                return None
+            total = _UP.add(total, part)
+        return total
     return None
 
 
-def _sum_rho(events: Any) -> Optional[Decimal]:
-    total = Decimal(0)
-    for member in events:
-        part = _zcdp_rho(member)
-        if part is None:
-            return None
-        total += part
-    return total
+def _group(entry: L.Entry, unit: L.Unit) -> int:
+    """The group an entry's unit is charged at: 1 at the ledger's unit, ``k`` at a finer one."""
+    return 1 if entry.unit == unit else int(entry.group_size or 1)
 
 
-def _total_rho(total: L.Total) -> Optional[Decimal]:
-    if not total.applied:
-        return None
-    return _sum_rho([item.converted or item.event for item in total.applied])
+def check_budget(entries: Sequence[L.Entry], unit: L.Unit, ceiling: Ceiling) -> None:
+    """Refuse (``FLX-4010``) a set of records whose releases spend past the lifetime budget.
 
-
-def check_budget(total: L.Total, ceiling: Ceiling) -> None:
-    """Refuse (``FLX-4010``) a ledger whose full-cover total is past *ceiling*.
-
-    Read whatever floor the run must meet: the budget is the records', not the floor's. A ledger of
-    zCDP releases is named by its total rho, any other by its epsilon. A partial entry adds nothing
-    to the total, as the ledger composes it; the floor gate refuses it where a floor needs it.
+    Read whatever floor the run must meet: the budget is the records', not the floor's. Every
+    entry counts, a partial one too (its event bounds at least what it covers). An entry whose event
+    has a rho bound (:func:`rho_bound`) is held in rho, ``k^2`` times at a finer unit of group ``k``,
+    and the sum may not pass rho 1. An entry with no rho bound (an approximate-DP or a subsampled
+    event) cannot be held to it and is refused: the budget fails closed. A ceiling a bundle tightens
+    also holds the ledger, as it composes at the ceiling's delta, to its epsilon. The ledger refuses
+    (its own code) an entry at a unit it cannot convert.
     """
     budget = (
         f"the budget of these records is rho {shown(LIFETIME_RHO)}, for every release of them, "
         f"held as epsilon {shown(ceiling.epsilon)} at delta {shown_delta(ceiling.delta)} "
         f"({ceiling.source})"
     )
-    if total.delta > ceiling.delta:
+    total = L.compose(entries, ceiling.delta, unit)
+    spent = Decimal(0)
+    for entry in entries:
+        rho = rho_bound(entry.event)
+        if rho is None:
+            raise FluxError(
+                FLX_4010,
+                f"the release {entry.release[:24]}... states its loss as an event with no rho "
+                f"bound (an approximate-DP or a subsampled event), so it cannot be held to the "
+                f"budget: {budget}; state the release under zero-concentrated or pure DP",
+            )
+        group = _group(entry, unit)
+        spent = _UP.add(spent, _UP.multiply(rho, Decimal(group * group)))
+    if spent > LIFETIME_RHO + _ARITHMETIC_SLACK:
         raise FluxError(
             FLX_4010,
-            f"the run's ledger is converted at delta {shown_delta(total.delta)}, above "
-            f"{shown_delta(ceiling.delta)}; {budget}",
+            f"the releases of these records spend rho {shown(spent)}, past the budget: {budget}; "
+            "release with a smaller budget, since no option raises it",
         )
-    if total.epsilon <= ceiling.epsilon:
-        return
-    rho = _total_rho(total)
-    spent = f"rho {shown(rho)}" if rho is not None else f"epsilon {shown(total.epsilon)}"
-    raise FluxError(
-        FLX_4010,
-        f"the run's ledger totals {spent} over its full-cover releases, past the budget: "
-        f"{budget}; release with a smaller budget, since no option raises it",
-    )
+    if ceiling.source != BUILT_IN_SOURCE and total.epsilon > ceiling.epsilon:
+        raise FluxError(
+            FLX_4010,
+            f"the run's ledger totals epsilon {shown(total.epsilon)} over its full-cover "
+            f"releases, past the budget: {budget}; release with a smaller budget, since no option "
+            "raises it",
+        )
 
 
 def _stated_number(loss: Mapping[str, Any], key: str, where: str) -> Decimal:
@@ -212,7 +258,7 @@ def check_stated_loss(loss: Any, *, where: str) -> None:
     epsilon = _stated_number(loss, "epsilon", where)
     delta = _stated_number(loss, "delta", where)
     if delta.is_zero():
-        if epsilon * epsilon > 2 * LIFETIME_RHO:
+        if _UP.multiply(epsilon, epsilon) > 2 * LIFETIME_RHO:
             raise FluxError(
                 FLX_4010,
                 f"{where} states epsilon {shown(epsilon)} at delta 0, which is more than "
