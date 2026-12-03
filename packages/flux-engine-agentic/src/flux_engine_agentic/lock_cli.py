@@ -25,14 +25,13 @@ unless the command is ``lock`` and every check passed.
 
 from __future__ import annotations
 
-import json
 import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-from flux_engine.api.agentic import FLX_4112, FLX_4113, FLX_4114
+from flux_engine.api.agentic import FLX_4108, FLX_4112, FLX_4113, FLX_4114
 from flux_engine.concordance.record import Ed25519Signer
 from flux_engine.core.errors import FluxError
 from flux_engine.seam.coverage import printable
@@ -42,6 +41,12 @@ from flux_engine_agentic import mlbom, signing
 from flux_engine_agentic.lock import LockedModel, ModelLock
 
 __all__ = ["run_models_bom", "run_models_check", "run_models_claim", "run_models_lock"]
+
+
+def _os_refusal(code: Any, path: object, error: OSError) -> FluxError:
+    """An ``OSError`` no lower layer mapped, as the command's refusal naming *path*."""
+    named = getattr(error, "filename", None) or path
+    return FluxError(code, f"{named}: {error.strerror or error}")
 
 
 def _relative(lock_directory: Path, name: str) -> str:
@@ -58,10 +63,27 @@ def _relative(lock_directory: Path, name: str) -> str:
     return "/".join(parts)
 
 
+def _refuse_unwritable_arguments(args: Any) -> None:
+    """``FLX-4112`` for an argument holding a lone surrogate, which no encoding can write.
+
+    A byte of a command line that is not valid text reaches Python as one, and would otherwise
+    fail only when the lock is written.
+    """
+    for name, value in sorted(vars(args).items()):
+        values = value if isinstance(value, list) else [value]
+        if any(isinstance(item, str) and model_lock.has_surrogate(item) for item in values):
+            flag = "FILE" if name == "files" else "--" + name.replace("_", "-")
+            raise FluxError(
+                FLX_4112,
+                f"{flag}: holds a byte that is not valid text, which a lock cannot hold",
+            )
+
+
 def run_models_lock(args: Any) -> int:
     """Run ``fluxsim models lock`` for the parsed arguments; return the exit status."""
     lock_path = Path(os.path.abspath(args.lock or model_lock.DEFAULT_LOCK_NAME))
     try:
+        _refuse_unwritable_arguments(args)
         if args.revision is None and not args.no_revision:
             raise FluxError(FLX_4112, "give --revision, or --no-revision when there is none")
         paths = [_relative(lock_path.parent, name) for name in args.files]
@@ -86,6 +108,9 @@ def run_models_lock(args: Any) -> int:
     except FluxError as refused:
         print(str(refused), file=sys.stderr)
         return 2 if refused.code is FLX_4112 else 1
+    except OSError as error:
+        print(str(_os_refusal(FLX_4112, lock_path, error)), file=sys.stderr)
+        return 2
     print(f"{entry['name']}  {entry['digest']}")
     print(f"written to {written}")
     return 0
@@ -137,7 +162,9 @@ def _claim_lines(claim: training_claim.VerifiedClaim) -> List[str]:
         f"training claim {claim.path}: its signature verified against a trusted key",
         f"  owner {printable(claim.owner)}",
         f"  records {printable(claim.records)}",
-        f"  stated at {claim.stated_at}, with the key id {printable(claim.key_id)}, as its signer states it",
+        f"  stated at {claim.stated_at}, with the key id {printable(claim.key_id)}, as its signer "
+        "states it",
+        f"  verified with the trusted key {claim.trusted_key}",
         "  covers:",
     ]
     lines.extend(f"    local/{name}@{digest}" for name, digest in claim.models)
@@ -259,69 +286,96 @@ def _claim_arguments(args: Any) -> Optional[Tuple[str, List[bytes]]]:
     return None if claim is None else (claim, keys)
 
 
+def _check_artifacts(
+    lock: ModelLock,
+    resolved: Optional[LockedModel],
+    statuses: Optional[Mapping[str, str]],
+    claim: Optional[training_claim.VerifiedClaim],
+) -> Dict[str, Any]:
+    """What ``models check --json`` reports of a passing check, as the envelope's artifacts."""
+    default = model_lock.default_model(lock)
+    shown = [resolved] if resolved is not None else model_lock.order(lock.models)
+    return {
+        "lock": str(lock.path),
+        "resolved": None if resolved is None else resolved.name,
+        "default": None if default is None else default.name,
+        "models": [_model_document(model, _status_of(model, statuses)) for model in shown],
+        "runtimes": [runtime.name for runtime in lock.runtimes],
+        "signatures": "not checked" if statuses is None else "checked offline",
+        "claim": (
+            None
+            if claim is None
+            else {
+                "owner": claim.owner,
+                "records": claim.records,
+                "statedAt": claim.stated_at,
+                "keyIdAsStated": claim.key_id,
+                "trustedKey": claim.trusted_key,
+                "models": [f"local/{name}@{digest}" for name, digest in claim.models],
+                "trainedOnRecords": False,
+                "declaredBy": "the owner; not checkable by the engine",
+            }
+        ),
+    }
+
+
+def _print_json_result(result: Any) -> int:
+    """Print *result* as every command does: the CLI-wide envelope, and a refusal on stderr too."""
+    from flux_engine.cli._output import _print_result
+
+    return _print_result(result, as_json=True)
+
+
 def run_models_check(args: Any) -> int:
     """Run ``fluxsim models check`` for the parsed arguments; return the exit status."""
     as_json = bool(getattr(args, "json", False))
     lock_path = args.lock or model_lock.DEFAULT_LOCK_NAME
     try:
-        signature_arguments = _signature_arguments(args)
-        claim_arguments = _claim_arguments(args)
-        lock = model_lock.read_lock(lock_path)
-        model_lock.check_files(lock)
-        resolved = model_lock.resolve(lock, args.model) if args.model else None
-        statuses: Optional[Dict[str, str]] = None
-        if signature_arguments["verify"]:
-            statuses = signing.verify_signatures(
-                lock,
-                key=signature_arguments["key"],
-                certificate=signature_arguments["certificate"],
-                chain=signature_arguments["chain"],
+        try:
+            signature_arguments = _signature_arguments(args)
+            claim_arguments = _claim_arguments(args)
+            lock = model_lock.read_lock(lock_path)
+            model_lock.check_files(lock)
+            resolved = model_lock.resolve(lock, args.model) if args.model else None
+            statuses: Optional[Dict[str, str]] = None
+            if signature_arguments["verify"]:
+                statuses = signing.verify_signatures(
+                    lock,
+                    key=signature_arguments["key"],
+                    certificate=signature_arguments["certificate"],
+                    chain=signature_arguments["chain"],
+                )
+            claim = (
+                None
+                if claim_arguments is None
+                else training_claim.read_claim(claim_arguments[0], lock, claim_arguments[1])
             )
-        claim = (
-            None
-            if claim_arguments is None
-            else training_claim.read_claim(claim_arguments[0], lock, claim_arguments[1])
-        )
+        except OSError as error:
+            raise _os_refusal(FLX_4108, lock_path, error) from error
     except FluxError as refused:
         if as_json:
-            document = {"ok": False, "error": {"code": refused.code.code, "message": str(refused)}}
-            print(json.dumps(document, indent=2))
-        else:
-            print(str(refused), file=sys.stderr)
+            from flux_engine.api.stages import StageResult
+
+            return _print_json_result(
+                StageResult(
+                    stage="models-check",
+                    exit_code=1,
+                    stderr=str(refused),
+                    error_code=refused.code.code,
+                )
+            )
+        print(str(refused), file=sys.stderr)
         return 1
     if as_json:
-        default = model_lock.default_model(lock)
-        shown = [resolved] if resolved is not None else model_lock.order(lock.models)
-        print(
-            json.dumps(
-                {
-                    "ok": True,
-                    "lock": str(lock.path),
-                    "resolved": None if resolved is None else resolved.name,
-                    "default": None if default is None else default.name,
-                    "models": [
-                        _model_document(model, _status_of(model, statuses)) for model in shown
-                    ],
-                    "runtimes": [runtime.name for runtime in lock.runtimes],
-                    "signatures": "not checked" if statuses is None else "checked offline",
-                    "claim": (
-                        None
-                        if claim is None
-                        else {
-                            "owner": claim.owner,
-                            "records": claim.records,
-                            "statedAt": claim.stated_at,
-                            "keyId": claim.key_id,
-                            "models": [f"local/{name}@{digest}" for name, digest in claim.models],
-                            "trainedOnRecords": False,
-                            "declaredBy": "the owner; not checkable by the engine",
-                        }
-                    ),
-                },
-                indent=2,
+        from flux_engine.api.stages import StageResult
+
+        return _print_json_result(
+            StageResult(
+                stage="models-check",
+                exit_code=0,
+                _artifacts=_check_artifacts(lock, resolved, statuses, claim),
             )
         )
-        return 0
     print(_text(lock, resolved, statuses, claim))
     return 0
 
@@ -350,6 +404,9 @@ def run_models_claim(args: Any) -> int:
     except FluxError as refused:
         print(str(refused), file=sys.stderr)
         return 1
+    except OSError as error:
+        print(str(_os_refusal(FLX_4114, args.out, error)), file=sys.stderr)
+        return 1
     count = len(chosen)
     print(f"claim for {count} {'model' if count == 1 else 'models'}, stated at {stated_at}:")
     for model in sorted(chosen.values(), key=lambda item: item.name):
@@ -372,6 +429,9 @@ def run_models_bom(args: Any) -> int:
         written = mlbom.write_bom(args.out, bom, replace=args.replace)
     except FluxError as refused:
         print(str(refused), file=sys.stderr)
+        return 1
+    except OSError as error:
+        print(str(_os_refusal(FLX_4112, args.out, error)), file=sys.stderr)
         return 1
     count = len(bom["components"])
     print(f"written to {written}")

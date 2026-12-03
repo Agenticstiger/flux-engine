@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 from dataclasses import dataclass
 from datetime import datetime
@@ -41,7 +42,9 @@ from flux_engine_agentic.lock import (
     LockedModel,
     ModelLock,
     fraction_problems,
+    has_surrogate,
     parse_strict,
+    structure_problem,
 )
 
 __all__ = [
@@ -77,7 +80,8 @@ class VerifiedClaim:
     owner: str
     records: str
     stated_at: str
-    key_id: str
+    key_id: str  #: the id the signer wrote beside its signature; not covered by it
+    trusted_key: str  #: ``sha256:`` of the raw bytes of the trusted key that verified
     models: Tuple[
         Tuple[str, str], ...
     ]  #: each covered model's name and digest, in the claim's order
@@ -106,6 +110,9 @@ def pae(payload_type: str, payload: bytes) -> bytes:
 
 def _statement_problems(statement: Any) -> List[str]:
     """What is wrong with *statement* beyond its shape, and its shape: every problem found."""
+    broken = structure_problem(statement)
+    if broken is not None:
+        return [f"the statement {broken}"]
     problems = fraction_problems(statement)
     if isinstance(statement, dict):
         if statement.get("_type") != STATEMENT_TYPE:
@@ -174,7 +181,12 @@ def sign_statement(statement: Mapping[str, Any], signer: Ed25519Signer) -> Dict[
     """The DSSE envelope of *statement*, signed by *signer* over the pre-authentication encoding."""
     if not signer.key_id.strip():
         raise _refuse("a signature names the key it was taken with: give a key id")
-    body = canonical_bytes(dict(statement))
+    if has_surrogate(signer.key_id):
+        raise _refuse("the key id holds a lone surrogate, which cannot be written as text")
+    try:
+        body = canonical_bytes(dict(statement))
+    except (ValueError, UnicodeError, FluxError) as error:
+        raise _refuse(f"the statement cannot be written as canonical JSON: {error}") from error
     return {
         "payloadType": PAYLOAD_TYPE,
         "payload": base64.b64encode(body).decode("ascii"),
@@ -183,8 +195,16 @@ def sign_statement(statement: Mapping[str, Any], signer: Ed25519Signer) -> Dict[
 
 
 def write_claim(path: "str | Path", envelope: Mapping[str, Any]) -> Path:
-    """Write *envelope* to *path* atomically, as JSON with a final newline."""
-    return safeio.write_text_atomic(path, json.dumps(envelope, indent=2) + "\n")
+    """Write *envelope* to *path* atomically, as JSON with a final newline.
+
+    Raises ``FLX-4114`` naming the path when it cannot be written.
+    """
+    try:
+        return safeio.write_text_atomic(path, json.dumps(envelope, indent=2) + "\n")
+    except (OSError, ValueError) as error:
+        raise _refuse(
+            f"{path}: cannot be written: {getattr(error, 'strerror', None) or error}"
+        ) from error
 
 
 def _envelope_of(path: Path) -> Dict[str, Any]:
@@ -200,6 +220,9 @@ def _envelope_of(path: Path) -> Dict[str, Any]:
         envelope = parse_strict(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError) as error:
         raise _refuse(f"{path}: is not valid JSON: {error}") from error
+    broken = structure_problem(envelope)
+    if broken is not None:
+        raise _refuse(f"{path}: the envelope {broken}")
     problems = fraction_problems(envelope)
     if problems:
         raise _refuse(f"{path}: " + "; ".join(problems))
@@ -250,13 +273,16 @@ def read_claim(path: "str | Path", lock: ModelLock, trusted_keys: Sequence[bytes
     if body is None:
         raise _refuse(f"{where}: the payload is not base64")
     message = pae(PAYLOAD_TYPE, body)
-    verified: Optional[str] = None
+    verified: Optional[Tuple[str, str]] = None
     for item in envelope["signatures"]:
         raw = _decoded(item["sig"])
         if raw is None or len(raw) != _ED25519_SIGNATURE_BYTES:
             continue
-        if ed25519_verifies(trusted_keys, raw, message):
-            verified = item["keyid"]
+        for key in trusted_keys:
+            if ed25519_verifies([key], raw, message):
+                verified = (item["keyid"], "sha256:" + hashlib.sha256(bytes(key)).hexdigest())
+                break
+        if verified is not None:
             break
     if verified is None:
         raise _refuse(f"{where}: no signature verifies against a trusted key")
@@ -283,6 +309,7 @@ def read_claim(path: "str | Path", lock: ModelLock, trusted_keys: Sequence[bytes
         owner=predicate["owner"],
         records=predicate["records"],
         stated_at=predicate["statedAt"],
-        key_id=verified,
+        key_id=verified[0],
+        trusted_key=verified[1],
         models=tuple(covered),
     )

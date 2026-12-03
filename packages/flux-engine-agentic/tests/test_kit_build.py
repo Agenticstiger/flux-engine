@@ -26,9 +26,17 @@ pytestmark = pytest.mark.unit
 SPEC = Path(__file__).resolve().parents[3] / "docs" / "spec"
 
 
+#: Tests that read files and run no build, so they need no pip.
+NEEDS_NO_PIP = {
+    "test_the_packaged_schema_is_the_specifications_schema",
+    "test_the_verifier_needs_only_the_standard_library_and_the_engine_not_at_all",
+}
+
+
 @pytest.fixture(autouse=True)
-def pip_is_there() -> None:
-    kitkit.need_pip()
+def pip_is_there(request: pytest.FixtureRequest) -> None:
+    if request.node.name not in NEEDS_NO_PIP:
+        kitkit.need_pip()
 
 
 def build(

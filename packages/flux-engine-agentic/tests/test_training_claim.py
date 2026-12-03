@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import hashlib
 import json
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
@@ -190,11 +191,13 @@ def test_the_command_json_carries_the_claim(
 ) -> None:
     claim_command(capsys, garden, "alpha")
     status, out, _ = check_command(capsys, garden, "--json")
-    document = json.loads(out)
+    document = json.loads(out)["artifacts"]
     assert status == 0
     assert document["claim"]["owner"] == "Example Garden Society"
     assert document["claim"]["models"] == [reference(garden, "alpha")]
-    assert document["claim"]["keyId"] == "owner-2026"
+    assert document["claim"]["keyIdAsStated"] == "owner-2026"
+    assert "keyId" not in document["claim"]
+    assert document["claim"]["trustedKey"] == "sha256:" + hashlib.sha256(public()).hexdigest()
     assert document["claim"]["trainedOnRecords"] is False
 
 
@@ -568,3 +571,26 @@ def test_a_key_file_may_hold_the_key_as_hex_and_a_bad_one_is_refused_with_the_co
         capsys, garden, "alpha", **{"--signing-key": str(garden / "absent.key")}
     )
     assert status == 1 and err.startswith("FLX-4114: ") and "absent.key" in err
+
+
+def test_the_trusted_key_that_verified_is_reported_among_two(
+    garden: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    claim_command(capsys, garden, "alpha")
+    args = [
+        "check",
+        "--lock",
+        str(garden / "flux-model-lock.json"),
+        "--claim",
+        str(garden / "claim.json"),
+        "--claim-key",
+        str(garden / "other.pub"),
+        "--claim-key",
+        str(garden / "owner.pub"),
+    ]
+    status, out, _ = run(capsys, *args)
+    expected = "sha256:" + hashlib.sha256(public()).hexdigest()
+    assert status == 0 and f"verified with the trusted key {expected}" in out
+    assert "as its signer states it" in out
+    status, out, _ = run(capsys, *args, "--json")
+    assert json.loads(out)["artifacts"]["claim"]["trustedKey"] == expected

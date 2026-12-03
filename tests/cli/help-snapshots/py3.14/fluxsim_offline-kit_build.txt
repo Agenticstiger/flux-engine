@@ -9,7 +9,7 @@ from a checkout of the repository it is installed with pip install
 ./packages/flux-engine-agentic. Build an offline kit in OUT, a directory that
 must not exist. The wheelhouse is made with one pip download, for the Python
 version and platform you name, from a requirements file whose every line is
-pinned with == and carries --hash=sha256: (the engine, flux-sim-engine, and
+pinned with == and carries --hash=sha256: (the engine (flux-sim-engine) and
 flux-engine-agentic must both be in it); a line without a pin or a hash, an
 option, a marker or an extra is refused, and the hashes are never taken from
 what was downloaded. pip runs as the interpreter that runs this command,

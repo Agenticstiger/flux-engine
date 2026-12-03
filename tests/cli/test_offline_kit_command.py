@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -121,6 +122,8 @@ def test_json_is_refused_as_text_only_once_the_distribution_is_loaded(tmp_path: 
     try:
         metadata.distribution("flux-engine-agentic")
     except metadata.PackageNotFoundError:
+        if os.environ.get("FLUX_AGENTIC_INSTALLED") == "1":
+            pytest.fail("FLUX_AGENTIC_INSTALLED=1, and flux-engine-agentic is not installed")
         pytest.skip("flux-engine-agentic is not installed here")
     result = subprocess.run(
         [sys.executable, "-m", "flux_engine.cli", "--json", "offline-kit", "verify", str(tmp_path)],

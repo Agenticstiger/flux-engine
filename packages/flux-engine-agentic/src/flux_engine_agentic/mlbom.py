@@ -112,7 +112,10 @@ def build_bom(lock: ModelLock, allowed: Sequence[str]) -> Dict[str, Any]:
         "version": 1,
         "components": components,
     }
-    digest = hashlib.sha256(jcs_bytes(bom)).digest()
+    try:
+        digest = hashlib.sha256(jcs_bytes(bom)).digest()
+    except (ValueError, UnicodeError) as error:
+        raise FluxError(FLX_4112, f"the BOM cannot be written as JSON: {error}") from error
     bom["serialNumber"] = _serial_number(digest)
     return bom
 
@@ -127,4 +130,15 @@ def write_bom(path: "os.PathLike[str] | str", bom: Mapping[str, Any], *, replace
     target = Path(os.path.abspath(path))
     if os.path.lexists(target) and not replace:
         raise FluxError(FLX_4112, f"{target}: already exists; give --replace to replace it")
-    return safeio.write_bytes_atomic(target, bom_bytes(bom))
+    try:
+        data = bom_bytes(bom)
+    except (ValueError, UnicodeError) as error:
+        raise FluxError(
+            FLX_4112, f"{target}: the BOM cannot be written as JSON: {error}"
+        ) from error
+    try:
+        return safeio.write_bytes_atomic(target, data)
+    except OSError as error:
+        raise FluxError(
+            FLX_4112, f"{target}: cannot be written: {error.strerror or error}"
+        ) from error

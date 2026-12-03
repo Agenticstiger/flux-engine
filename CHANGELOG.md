@@ -465,17 +465,20 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   CycloneDX 1.7 ML-BOM of the models named with `--model local/<name>@<digest>` and of the servers the lock names,
   as RFC 8785 canonical JSON with no timestamp, no prompt and nothing a server reported. The same lock and models
   give the same bytes in any order of `--model`; the serial number is a version 8 UUID of the digest of the BOM.
-  An existing file is refused unless `--replace` is given. `MODEL-LOCK-SPEC.md` section 5 defines the fields.
-- `fluxsim offline-kit build` and `fluxsim offline-kit verify`: planned, and in no release, and they need a distribution
-  that is not published. `build` makes a directory that carries the wheels of the engine, `flux-engine-agentic` and
-  their dependencies for one Python version and platform, by one `pip download --require-hashes` from a requirements
-  file that pins every line with `==` and `--hash=sha256:`, and, with `--lock`, the model, server and signature files a
-  model lock names, each checked against the lock as it is copied. It writes `KIT.json` last, prints its sha256 and the
-  commands to run on the machine the kit goes to, downloads no model and no server, and leaves no directory behind when
-  it fails (`FLX-4115`). The kit carries `verify_kit.py`, a copy of a checker that needs only Python's standard library;
-  it checks the manifest first, then every file, link and unlisted file, the wheels against the requirements and the
-  files of the lock (`FLX-4116`). `verify` runs those checks with the installed engine and checks the lock as
-  `fluxsim models check` does. `MODEL-LOCK-SPEC.md` section 6 defines the kit.
+  An existing file is refused unless `--replace` is given. `MODEL-LOCK-SPEC.md` section 5 defines the fields. The
+  distribution is not published.
+- `fluxsim offline-kit build` and `fluxsim offline-kit verify`: planned, and in no release, and they need a
+  distribution that is not published. `build` makes a directory that carries the wheels of the engine,
+  `flux-engine-agentic` and their dependencies for one Python version and platform, by one `pip download
+  --require-hashes` from a requirements file that pins every line with `==` and `--hash=sha256:`, and, with
+  `--lock`, the model, server and signature files a model lock names, each checked against the lock as it is
+  copied. It writes `KIT.json` last, prints its sha256 and the commands to run on the machine the kit goes to,
+  downloads no model and no server, and leaves no directory behind when it fails (`FLX-4115`). The kit carries
+  `verify_kit.py`, a copy of a checker that needs only Python's standard library; it checks the manifest first,
+  then every file, link and unlisted file, the wheels against the requirements and the files of the lock
+  (`FLX-4116`). `verify` runs those checks with the installed engine and checks the lock as `fluxsim models check`
+  does. `MODEL-LOCK-SPEC.md` section 6 defines the kit. A directory that holds no listed file and a symbolic link
+  or junction are refused; a hard link is hashed like any file.
 
 ## 0.14.0 - 2026-11-29
 

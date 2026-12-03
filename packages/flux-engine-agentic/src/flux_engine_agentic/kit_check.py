@@ -18,7 +18,7 @@ It checks, in this order, and prints every failure it finds by path:
    opened until this passes.
 2. Every listed file is a regular file reached through no link at any step, with the size and the
    sha256 listed. A file is read in chunks and never past its size.
-3. The kit holds no unlisted file and no link of any kind.
+3. The kit holds no unlisted file, no unlisted directory and no symbolic link or junction.
 4. Every wheel is named in ``wheelhouse/requirements.txt`` with its hash, every requirement has
    its wheel, and the two releases the manifest names have theirs.
 5. Every file the model lock names is listed with the lock's sha256 and size, and every model,
@@ -42,12 +42,15 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 __all__ = [
     "check_kit",
+    "check_kit_with_manifest",
     "check_manifest",
     "is_kit_path",
+    "is_reparse_point",
     "load_manifest",
     "main",
     "normalize",
     "parse_requirements",
+    "version_key",
     "wheel_name",
 ]
 
@@ -105,6 +108,54 @@ def wheel_name(file_name: str) -> Optional[Tuple[str, str]]:
     if found is None:
         return None
     return normalize(found.group("name")), found.group("version").lower()
+
+
+_VERSION = re.compile(
+    r"v?(?:(?P<epoch>[0-9]+)!)?(?P<release>[0-9]+(?:\.[0-9]+)*)"
+    r"(?:[-_.]?(?P<pre>alpha|a|beta|b|preview|pre|c|rc)[-_.]?(?P<pre_n>[0-9]+)?)?"
+    r"(?:-(?P<post_n>[0-9]+)|[-_.]?(?P<post>post|rev|r)[-_.]?(?P<post_m>[0-9]+)?)?"
+    r"(?:[-_.]?(?P<dev>dev)[-_.]?(?P<dev_n>[0-9]+)?)?"
+    r"(?:\+(?P<local>[a-z0-9]+(?:[-_.][a-z0-9]+)*))?"
+)
+_PRE = {
+    "alpha": "a",
+    "a": "a",
+    "beta": "b",
+    "b": "b",
+    "c": "rc",
+    "rc": "rc",
+    "pre": "rc",
+    "preview": "rc",
+}
+
+
+def version_key(version: str) -> str:
+    """*version* in the one spelling PEP 440 says equal versions share, for comparing two.
+
+    Case and a leading ``v`` do not matter, ``alpha``, ``beta``, ``c``, ``pre`` and ``preview``
+    are ``a``, ``b`` and ``rc``, the separators and the missing numbers of a pre-release, a
+    post-release and a development release are filled in, trailing zeros of the release are
+    dropped (``0.14`` is ``0.14.0``), and the epoch and the local part are kept. Text that is
+    not a version is returned lower-cased, so only an identical text equals it.
+    """
+    text = version.strip().lower()
+    found = _VERSION.fullmatch(text)
+    if found is None:
+        return text
+    release = [int(part) for part in found.group("release").split(".")]
+    while len(release) > 1 and release[-1] == 0:
+        release.pop()
+    key = f"{int(found.group('epoch') or 0)}!" + ".".join(map(str, release))
+    if found.group("pre"):
+        key += f"{_PRE[found.group('pre')]}{int(found.group('pre_n') or 0)}"
+    if found.group("post_n") is not None or found.group("post"):
+        number = found.group("post_n") or found.group("post_m") or 0
+        key += f".post{int(number)}"
+    if found.group("dev"):
+        key += f".dev{int(found.group('dev_n') or 0)}"
+    if found.group("local"):
+        key += "+" + re.sub(r"[-_.]", ".", found.group("local"))
+    return key
 
 
 # ------------------------------------------------------------------------- strict JSON
@@ -179,9 +230,23 @@ def _classify(name: str, parent: int, error: OSError) -> _Unsafe:
     return _Unsafe(f"{name!r} cannot be opened: {error.strerror or error}")
 
 
+def is_reparse_point(info: Any) -> bool:
+    """Whether a stat result is a Windows reparse point (a junction or a link), from its attributes.
+
+    Python 3.11 has no ``os.path.isjunction``, so a junction is told by the attribute the file
+    system sets; where the result has none (every other platform) this is ``False``.
+    """
+    mask = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    return bool(getattr(info, "st_file_attributes", 0) & mask)
+
+
 def _is_link(info: "os.stat_result", path: str) -> bool:
     isjunction = getattr(os.path, "isjunction", None)
-    return stat.S_ISLNK(info.st_mode) or bool(isjunction is not None and isjunction(path))
+    return (
+        stat.S_ISLNK(info.st_mode)
+        or is_reparse_point(info)
+        or bool(isjunction is not None and isjunction(path))
+    )
 
 
 def _open_below_posix(root: str, parts: Sequence[str]) -> int:
@@ -558,7 +623,7 @@ def _wheel_problems(
         pinned = pins.get(name)
         if pinned is None:
             problems.append(f"{path}: the wheel is not named in {_REQUIREMENTS}")
-        elif pinned[0] != version:
+        elif version_key(pinned[0]) != version_key(version):
             problems.append(f"{path}: {_REQUIREMENTS} pins {name}=={pinned[0]}, not {version}")
         elif entry["sha256"] not in pinned[1]:
             problems.append(f"{path}: its sha256 is not the sha256 pinned in {_REQUIREMENTS}")
@@ -567,7 +632,8 @@ def _wheel_problems(
             problems.append(f"{_REQUIREMENTS}: {name}=={version} has no wheel in the kit")
     for entry in document.get("distributions") or []:
         name, version = normalize(entry["distribution"]), entry["version"].lower()
-        if named.get(name) != version:
+        held = named.get(name)
+        if held is None or version_key(held) != version_key(version):
             problems.append(
                 f"{_MANIFEST}: distributions lists {entry['distribution']} {entry['version']}, "
                 "and the kit holds no wheel of that release"
@@ -671,9 +737,11 @@ def _lock_problems(root: str, files: Mapping[str, Mapping[str, Any]]) -> List[st
 
 
 def _scan(root: str, listed: Set[str]) -> List[str]:
-    """Every link, every file that is not listed and everything that is neither a file nor a directory."""
+    """Every link, every file that is not listed, every directory that holds no listed file, and
+    everything that is neither a file nor a directory."""
     problems: List[str] = []
     pending: List[Tuple[str, str]] = [(root, "")]
+    directories: List[str] = []
     count = 0
     while pending:
         directory, prefix = pending.pop()
@@ -691,26 +759,36 @@ def _scan(root: str, listed: Set[str]) -> List[str]:
                 return problems
             relative = prefix + entry.name
             isjunction = getattr(os.path, "isjunction", None)
-            if entry.is_symlink() or (isjunction is not None and isjunction(entry.path)):
+            if (
+                entry.is_symlink()
+                or (isjunction is not None and isjunction(entry.path))
+                or is_reparse_point(entry.stat(follow_symlinks=False))
+            ):
                 problems.append(f"{relative}: is a link; a kit holds none")
             elif entry.is_dir(follow_symlinks=False):
                 pending.append((entry.path, relative + "/"))
+                directories.append(relative + "/")
             elif entry.is_file(follow_symlinks=False):
                 if relative not in listed and relative != _MANIFEST:
                     problems.append(f"{relative}: is not listed in {_MANIFEST}")
             else:
                 problems.append(f"{relative}: is neither a regular file nor a directory")
+    for directory_name in sorted(directories):
+        if not any(path.startswith(directory_name) for path in listed):
+            problems.append(
+                f"{directory_name.rstrip('/')}: is a directory that holds no listed file"
+            )
     return problems
 
 
-def check_kit(root: str) -> List[str]:
-    """Every failure of the kit at *root*, each starting with the path it is about; none is a pass."""
+def check_kit_with_manifest(root: str) -> Tuple[List[str], Optional[Dict[str, Any]]]:
+    """Every failure of the kit at *root*, and the manifest that was read, from one read of it."""
     document, problems = load_manifest(root)
     if document is None:
-        return problems
+        return problems, None
     problems = check_manifest(document)
     if problems:
-        return problems
+        return problems, document
     files = {entry["path"]: entry for entry in document["files"]}
     for path, entry in files.items():
         try:
@@ -725,7 +803,12 @@ def check_kit(root: str) -> List[str]:
     problems.extend(_scan(root, set(files)))
     problems.extend(_wheel_problems(root, files, document))
     problems.extend(_lock_problems(root, files))
-    return problems
+    return problems, document
+
+
+def check_kit(root: str) -> List[str]:
+    """Every failure of the kit at *root*, each starting with the path it is about; none is a pass."""
+    return check_kit_with_manifest(root)[0]
 
 
 def main(argv: Sequence[str]) -> int:
@@ -734,13 +817,12 @@ def main(argv: Sequence[str]) -> int:
         print("usage: python3 -I verify_kit.py <kit directory>", file=sys.stderr)
         return 2
     root = argv[0]
-    problems = check_kit(root)
+    problems, document = check_kit_with_manifest(root)
     if problems:
         for problem in problems:
             print(problem, file=sys.stderr)
         print(f"the kit at {root} fails {len(problems)} check(s)", file=sys.stderr)
         return 1
-    document, _ = load_manifest(root)
     count = len(document["files"]) if document else 0
     print(f"offline kit {root}: every check passed, {count} files listed and found, none unlisted")
     return 0

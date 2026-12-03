@@ -316,17 +316,33 @@ def test_check_in_json_is_a_document_and_a_refusal_is_one_too(
 ) -> None:
     lock = _custom_and_open(tmp_path, capsys)
     status, out, _ = run(capsys, "check", "--lock", str(lock), "--json")
-    document: Dict[str, Any] = json.loads(out)
-    assert status == 0 and document["ok"] is True
+    envelope: Dict[str, Any] = json.loads(out)
+    document = envelope["artifacts"]
+    assert status == 0 and envelope["ok"] is True and envelope["error"] is None
     assert [m["name"] for m in document["models"]] == ["open-model", "custom-model"]
     assert document["models"][1]["terms"] == "custom"
     assert document["models"][1]["licenceUri"] == "https://example.org/terms"
     assert document["default"] == "open-model"
     assert document["signatures"] == "not checked"
     (tmp_path / "m" / "custom.gguf").unlink()
-    status, out, _ = run(capsys, "check", "--lock", str(lock), "--json")
+    status, out, err = run(capsys, "check", "--lock", str(lock), "--json")
     refused = json.loads(out)
     assert status == 1 and refused["ok"] is False and refused["error"]["code"] == "FLX-4109"
+    assert refused["exitCode"] == 1 and "FLX-4109" in err
+
+
+def test_check_in_json_has_the_envelope_every_other_command_has(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from flux_engine.cli import main
+
+    lock = _custom_and_open(tmp_path, capsys)
+    _, out, _ = run(capsys, "check", "--lock", str(lock), "--json")
+    mine = json.loads(out)
+    main(["--json", "plugins"])
+    other = json.loads(capsys.readouterr().out)
+    assert sorted(mine) == sorted(other)
+    assert mine["stage"] == "models-check" and mine["formatVersion"] == other["formatVersion"]
 
 
 def test_the_signature_of_a_locked_model_is_reported_and_not_checked(

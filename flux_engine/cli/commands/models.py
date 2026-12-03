@@ -474,7 +474,7 @@ def _configure_offline_kit(sub: argparse._SubParsersAction[argparse.ArgumentPars
             + "Build an offline kit in OUT, a directory that must not exist. The wheelhouse is "
             "made with one pip download, for the Python version and platform you name, from a "
             "requirements file whose every line is pinned with == and carries --hash=sha256: "
-            "(the engine, flux-sim-engine, and flux-engine-agentic must both be in it); a line "
+            "(the engine (flux-sim-engine) and flux-engine-agentic must both be in it); a line "
             "without a pin or a hash, an option, a marker or an extra is refused, and the "
             "hashes are never taken from what was downloaded. pip runs as the interpreter that "
             "runs this command, isolated, and reads its own configuration: a PIP_ variable that "
@@ -527,7 +527,7 @@ def _configure_offline_kit(sub: argparse._SubParsersAction[argparse.ArgumentPars
         description=(
             _KIT_PLANNED
             + "Check a kit: KIT.json, every listed file (a regular file reached through no "
-            "link, with its size and sha256), that the kit holds no unlisted file and no link, "
+            "link, with its size and sha256), that the kit holds no unlisted file, no directory without a listed file, and no symbolic link or junction, "
             "that every wheel is named in requirements.txt with its hash, and, when the kit "
             "carries a model lock, the lock as fluxsim models check does and that every file it "
             "names is listed with the lock's sha256. Exit 0 when every check passes and 1 when "

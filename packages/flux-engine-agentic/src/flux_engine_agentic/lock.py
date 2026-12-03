@@ -60,6 +60,8 @@ __all__ = [
     "files_digest",
     "hash_file_below",
     "fraction_problems",
+    "has_surrogate",
+    "is_reparse_point",
     "order",
     "parse_strict",
     "read_below",
@@ -67,6 +69,7 @@ __all__ = [
     "resolve",
     "signature_status",
     "split_relative",
+    "structure_problem",
     "validate_document",
     "write_lock",
 ]
@@ -209,19 +212,58 @@ def _locate(document: Any, pointer: str) -> str:
 
 
 def _fractions(value: Any, where: List[Any], document: Any) -> List[str]:
+    """One message for each marked number, in document order, walked without recursion."""
     found: List[str] = []
-    if isinstance(value, _NotAnInteger):
-        found.append(
-            f"{_locate(document, _pointer_of(where))} is written as {value.text}, with a "
-            "fraction or an exponent; give a plain integer"
-        )
-    elif isinstance(value, dict):
-        for key, member in value.items():
-            found.extend(_fractions(member, [*where, key], document))
-    elif isinstance(value, list):
-        for index, member in enumerate(value):
-            found.extend(_fractions(member, [*where, index], document))
+    stack: List[Tuple[Any, List[Any]]] = [(value, where)]
+    while stack:
+        current, path = stack.pop()
+        if isinstance(current, _NotAnInteger):
+            found.append(
+                f"{_locate(document, _pointer_of(path))} is written as {current.text}, with a "
+                "fraction or an exponent; give a plain integer"
+            )
+        elif isinstance(current, dict):
+            stack.extend((member, [*path, key]) for key, member in reversed(list(current.items())))
+        elif isinstance(current, list):
+            stack.extend(
+                (member, [*path, index]) for index, member in reversed(list(enumerate(current)))
+            )
     return found
+
+
+#: A document of a lock, a claim or a manifest nests far less than this.
+MAX_DEPTH = 32
+
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def structure_problem(document: Any) -> Optional[str]:
+    """What is wrong with how *document* is built, found without recursion, or ``None``.
+
+    A document nested deeper than :data:`MAX_DEPTH` is one, and so is a string (a key or a
+    value) that holds a lone surrogate, which no encoding can write.
+    """
+    stack: List[Tuple[Any, int]] = [(document, 1)]
+    while stack:
+        current, depth = stack.pop()
+        if isinstance(current, (dict, list)):
+            if depth > MAX_DEPTH:
+                return f"is nested more than {MAX_DEPTH} levels deep"
+            if isinstance(current, dict):
+                for key, member in current.items():
+                    if _SURROGATE.search(key):
+                        return "holds a key with a lone surrogate, which cannot be written as text"
+                    stack.append((member, depth + 1))
+            else:
+                stack.extend((member, depth + 1) for member in current)
+        elif isinstance(current, str) and _SURROGATE.search(current):
+            return "holds a string with a lone surrogate, which cannot be written as text"
+    return None
+
+
+def has_surrogate(text: str) -> bool:
+    """Whether *text* holds a lone surrogate, which no encoding can write."""
+    return _SURROGATE.search(text) is not None
 
 
 def _schema() -> Mapping[str, Any]:
@@ -330,6 +372,9 @@ def validate_document(document: Any) -> None:
     Raises ``FLX-4108`` for a lock that is not valid (every problem found in one step is in the
     message) and ``FLX-4109`` for a model whose stated digest is not the digest of its files.
     """
+    broken = structure_problem(document)
+    if broken is not None:
+        raise _refuse(FLX_4108, f"the lock {broken}")
     marked = _fractions(document, [], document)
     if marked:
         raise _refuse(FLX_4108, "; ".join(marked))
@@ -440,9 +485,23 @@ def _open_below_posix(directory: Path, parts: Sequence[str]) -> int:
         os.close(descriptor)
 
 
+def is_reparse_point(info: Any) -> bool:
+    """Whether a stat result is a Windows reparse point (a junction or a link), from its attributes.
+
+    Python 3.11 has no ``os.path.isjunction``, so a junction is told by the attribute the file
+    system sets; where the result has none (every other platform) this is ``False``.
+    """
+    mask = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    return bool(getattr(info, "st_file_attributes", 0) & mask)
+
+
 def _is_link(info: "os.stat_result", path: str) -> bool:
     isjunction = getattr(os.path, "isjunction", None)
-    return stat.S_ISLNK(info.st_mode) or bool(isjunction is not None and isjunction(path))
+    return (
+        stat.S_ISLNK(info.st_mode)
+        or is_reparse_point(info)
+        or bool(isjunction is not None and isjunction(path))
+    )
 
 
 def _open_below_lstat(directory: Path, parts: Sequence[str]) -> int:
@@ -885,4 +944,9 @@ def write_lock(path: "os.PathLike[str] | str", entry: Mapping[str, Any], *, repl
         raise _refuse(
             FLX_4112, f"the lock that would result is not valid: {error.detail}"
         ) from error
-    return safeio.write_text_atomic(target, text)
+    try:
+        return safeio.write_text_atomic(target, text)
+    except (OSError, UnicodeError) as error:
+        raise _refuse(
+            FLX_4112, f"{target}: cannot be written: {getattr(error, 'strerror', None) or error}"
+        ) from error

@@ -146,14 +146,17 @@ FLX_4112: ErrorCode = register(
     "the input of fluxsim models lock is refused",
     "The planned command `fluxsim models lock` hashes the files it is given and writes a model "
     "lock entry for them, and refuses before it writes anything when a file lies outside the "
-    "lock's directory or cannot be read as a regular file below it, when the format cannot be "
+    "lock's directory, when an argument holds a byte that is not valid text, when the format "
+    "cannot be "
     "inferred (only one `.gguf` file infers `gguf`; otherwise `--format` is needed), when a "
     "declaration it cannot know is missing, among them `--not-trained-on-records`, which is "
     "the owner's declaration that the model was not trained or tuned on the records, when the "
     "licence terms and their identifier or address do not agree (`open` needs one of Apache-2.0, "
     "MIT, BSD-2-Clause, BSD-3-Clause or ISC, `custom` needs the address of the terms), when "
     "the name is already in the lock and `--replace` is not given, or when the lock that would "
-    "result is not valid. The command is planned and in no release. Nothing was written.",
+    "result is not valid or cannot be written (a file that cannot be read as a regular file "
+    "below the lock's directory is `FLX-4109`). The command is planned and in no release. "
+    "Nothing was written.",
 )
 
 FLX_4113: ErrorCode = register(
@@ -205,7 +208,7 @@ FLX_4115: ErrorCode = register(
     "in the file; when pip fails or times out; when a downloaded wheel is not one the file "
     "pins, or has a sha256 the file does not give, or a pinned wheel was not downloaded; when a "
     "file the lock names is not under `models/`, `runtime/` or `signatures/`, cannot be read as "
-    "a regular file below the lock's directory through no link, or has a size or sha256 other "
+    "a regular file below the lock's directory through no symbolic link or junction, or has a size or sha256 other "
     "than the lock's; or when the manifest that would result does not follow its schema. The "
     "message names the line, the wheel or the path. No model and no server is downloaded. The "
     "command is planned and in no release.",
@@ -221,7 +224,7 @@ FLX_4116: ErrorCode = register(
     "is out of code point order, is repeated, differs from another only in letter case or "
     "would leave the kit; when a listed file is missing, is not a regular file, is reached "
     "through a link, or has a size or sha256 other than the manifest's; when the kit holds a "
-    "file the manifest does not list or any link; when a wheel is not named in "
+    "file the manifest does not list, a directory that holds no listed file, or a symbolic link or junction; when a wheel is not named in "
     "`wheelhouse/requirements.txt` with its hash, or a requirement has no wheel; or when a file "
     "the model lock names is not listed with the lock's sha256. A failed model lock is the "
     "lock's own refusal, `FLX-4108` or `FLX-4109`. Every failure is printed by path and nothing "

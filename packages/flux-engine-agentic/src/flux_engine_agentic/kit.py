@@ -56,6 +56,7 @@ __all__ = [
     "PIP_TIMEOUT_SECONDS",
     "KitBuilt",
     "build_kit",
+    "pip_notes",
     "run_offline_kit_build",
     "run_offline_kit_verify",
     "verify_kit",
@@ -159,8 +160,27 @@ def _lock_plan(lock: model_lock.ModelLock) -> List[Tuple[str, str]]:
     return result
 
 
+_USERINFO = re.compile(r"(\b[A-Za-z][A-Za-z0-9+.-]*://)[^/@\s]*@")
+_QUERY = re.compile(r"(\b[A-Za-z][A-Za-z0-9+.-]*://[^\s?#]*)\?[^\s#]*")
+
+
+def _redacted(text: str) -> str:
+    """*text* without the credentials of a URL in it: ``user:pass@`` and the query string."""
+    return _QUERY.sub(r"\1?<redacted>", _USERINFO.sub(r"\1<redacted>@", text))
+
+
+def pip_notes() -> Tuple[str, ...]:
+    """One line for each ``PIP_`` variable set that can name another index, by name only."""
+    return tuple(
+        f"{name} is set in the environment and pip reads it; what protects this kit is the "
+        "hashes you pinned, which every downloaded wheel is compared with"
+        for name in PIP_INDEX_SETTINGS
+        if name in os.environ
+    )
+
+
 def _tail(text: str, lines: int = 20) -> str:
-    kept = text.strip().splitlines()[-lines:]
+    kept = _redacted(text).strip().splitlines()[-lines:]
     return "\n".join(kept)
 
 
@@ -230,11 +250,14 @@ def _check_wheels(wheelhouse: Path, pins: Mapping[str, Tuple[str, Any]]) -> List
             raise _refuse(f"{name}: is not named as a wheel is, NAME-VERSION-TAGS.whl")
         distribution, version = parsed
         pinned = pins.get(distribution)
-        if pinned is None or pinned[0] != version:
+        if pinned is None or kit_check.version_key(pinned[0]) != kit_check.version_key(version):
             raise _refuse(f"{name}: is not one of the wheels the requirements file pins")
         if distribution in found:
             raise _refuse(f"{name}: is a second wheel of {distribution}")
-        digest, size = model_lock.hash_file_below(wheelhouse, name)
+        try:
+            digest, size = model_lock.hash_file_below(wheelhouse, name)
+        except ValueError as why:
+            raise _refuse(f"{name}: {why}") from None
         if digest not in pinned[1]:
             raise _refuse(
                 f"{name}: its sha256 is {digest}, which is not one the requirements file pins for "
@@ -342,13 +365,8 @@ def build_kit(
     if links is not None and not os.path.isdir(links):
         raise _refuse(f"--find-links {find_links}: is not a directory")
     if lock is not None:
-        model_lock.read_lock(lock)
-    notes = tuple(
-        f"{name} is set in the environment and pip reads it; what protects this kit is the "
-        "hashes you pinned, which every downloaded wheel is compared with"
-        for name in PIP_INDEX_SETTINGS
-        if name in os.environ
-    )
+        _lock_plan(model_lock.read_lock(lock))
+    notes = pip_notes()
     try:
         os.mkdir(target)
     except FileExistsError:
@@ -361,6 +379,11 @@ def build_kit(
         _download(wheelhouse, requirements_path, python_version, platform, links, pip_timeout)
         entries = _check_wheels(wheelhouse, pins)
         wheels = len(entries)
+        released = {
+            parsed[0]: parsed[1]
+            for parsed in (kit_check.wheel_name(e["path"].split("/")[-1]) for e in entries)
+            if parsed is not None
+        }
         safeio.write_text_atomic(wheelhouse / "requirements.txt", _requirements_text(pins))
         entries.append(_entry(target, "wheelhouse/requirements.txt", "requirements"))
         if lock is not None:
@@ -372,7 +395,7 @@ def build_kit(
             "_schemaURL": _SCHEMA_URL,
             "formatVersion": "1-0-0",
             "distributions": [
-                {"distribution": name, "version": pins[name][0]}
+                {"distribution": name, "version": released[name]}
                 for name in ("flux-engine-agentic", "flux-sim-engine")
             ],
             "python": {"version": python_version, "platform": platform},
@@ -387,6 +410,11 @@ def build_kit(
         text = json.dumps(document, indent=2) + "\n"
         safeio.write_text_atomic(target / "KIT.json", text)
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    except (ValueError, OSError) as error:
+        shutil.rmtree(target, ignore_errors=True)
+        if isinstance(error, FluxError):
+            raise
+        raise _refuse(f"the kit could not be built: {error}") from error
     except BaseException:
         shutil.rmtree(target, ignore_errors=True)
         raise
@@ -413,6 +441,8 @@ def run_offline_kit_build(args: Any) -> int:
         )
     except FluxError as refused:
         print(str(refused), file=sys.stderr)
+        for note in pip_notes():
+            print(f"note: {note}", file=sys.stderr)
         return 1
     kit = shlex.quote(str(built.path))
     for note in built.notes:
@@ -446,11 +476,9 @@ def verify_kit(path: str) -> Tuple[List[str], Optional[model_lock.ModelLock], in
 
     The lock's own refusal is raised as the ``FluxError`` it is.
     """
-    problems = kit_check.check_kit(path)
-    if problems:
+    problems, document = kit_check.check_kit_with_manifest(path)
+    if problems or document is None:
         return problems, None, 0
-    document, _ = kit_check.load_manifest(path)
-    assert document is not None
     problems = list(schema_error_messages(document, _schema()))
     if problems:
         return [f"{kit_check._MANIFEST}: {message}" for message in problems], None, 0
@@ -477,7 +505,9 @@ def run_offline_kit_verify(args: Any) -> int:
             print(f"  {problem}", file=sys.stderr)
         return 1
     print(f"offline kit {args.kit}: every check passed")
-    print(f"  {count} files listed and found with their sizes and sha256, none unlisted, no link")
+    print(
+        f"  {count} files listed and found with their sizes and sha256, none unlisted, no symbolic link or junction"
+    )
     if lock is None:
         print("  the kit carries no model lock")
     else:

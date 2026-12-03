@@ -29,13 +29,14 @@ from __future__ import annotations
 import base64
 import json
 import os
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
 from flux_engine.api.agentic import FLX_4113
 from flux_engine.core.errors import FluxError
 from flux_engine.seam.coverage import printable
-from flux_engine_agentic.lock import LockedModel, ModelLock, read_below
+from flux_engine_agentic.lock import LockedModel, ModelLock, is_reparse_point, read_below
 
 __all__ = [
     "INSTALL_STEP",
@@ -90,6 +91,15 @@ def model_path_of(model: LockedModel) -> Tuple[str, FrozenSet[str], bool]:
     return prefix, frozenset(path[cut:] for path in paths), True
 
 
+def expected_digests(model: LockedModel) -> Dict[str, str]:
+    """The sha256 the lock pins for each name :func:`model_path_of` says a signature must list."""
+    path, names, is_directory = model_path_of(model)
+    if not is_directory:
+        return {".": model.files[0].sha256}
+    cut = len(path) + 1 if path else 0
+    return {item.path[cut:]: item.sha256 for item in model.files}
+
+
 def _walk(root: Path, model: LockedModel) -> Set[str]:
     """Every file below *root*, as paths relative to it, never following a link."""
     found: Set[str] = set()
@@ -104,7 +114,7 @@ def _walk(root: Path, model: LockedModel) -> Set[str]:
                     if seen > MAX_ENTRIES:
                         raise _refuse(model, f"its directory holds more than {MAX_ENTRIES} entries")
                     relative = prefix + item.name
-                    if item.is_symlink():
+                    if item.is_symlink() or is_reparse_point(item.stat(follow_symlinks=False)):
                         raise _refuse(model, f"its directory holds a link, {printable(relative)}")
                     if item.is_dir(follow_symlinks=False):
                         stack.append((Path(item.path), relative + "/"))
@@ -156,16 +166,27 @@ def _read_capped(path: str, limit: int) -> bytes:
         return stream.read(limit)
 
 
-def _signed_statement(bundle: bytes, model: LockedModel) -> Tuple[Set[str], Optional[bytes]]:
-    """The file names the signed statement lists and the signing certificate, in the bundle.
+def _signed_statement(bundle: bytes, model: LockedModel) -> Tuple[Dict[str, str], Optional[bytes]]:
+    """The signed file names with their sha256, and the signing certificate, in the bundle.
 
-    Called only after the library verified the bundle, so the statement is the signed one.
+    Called only after the library verified the bundle, so the statement is the signed one. A
+    statement that is not file-serialized with sha256 is refused: the digests it holds could not
+    be compared with the lock's.
     """
     try:
         document = json.loads(bundle.decode("utf-8"))
         payload = json.loads(base64.b64decode(document["dsseEnvelope"]["payload"], validate=True))
-        resources = payload["predicate"]["resources"]
-        names = {str(item["name"]) for item in resources}
+        predicate = payload["predicate"]
+        serialization = predicate["serialization"]
+        method, hash_type = serialization["method"], serialization["hash_type"]
+        resources = {}
+        for item in predicate["resources"]:
+            if str(item["algorithm"]).lower() != "sha256":
+                hash_type = str(item["algorithm"])
+            name = str(item["name"])
+            if name in resources:
+                raise ValueError("a name is listed twice")
+            resources[name] = str(item["digest"]).lower()
         chain = document["verificationMaterial"].get("x509CertificateChain")
         certificate = (
             None
@@ -176,7 +197,11 @@ def _signed_statement(bundle: bytes, model: LockedModel) -> Tuple[Set[str], Opti
         raise _refuse(
             model, "the bundle is not a model-signing bundle whose signed statement can be read"
         ) from None
-    return names, certificate
+    if method != "files" or str(hash_type).lower() != "sha256":
+        raise _refuse(
+            model, "this check supports file-serialized bundles with sha256 only; the bundle is not"
+        )
+    return resources, certificate
 
 
 def _library(model: LockedModel) -> Any:
@@ -238,32 +263,50 @@ def verify_model_signature(
         _check_directory(lock, model, path, names)
     target = lock.directory / path if path else lock.directory
     pinned: Optional[bytes] = None
+    # The library reads its bundle by path, so it is handed a private copy of the bytes read
+    # and parsed here: what was read is what is verified, and a swap of the file cannot differ.
+    handle, copy_name = tempfile.mkstemp(prefix="flux-bundle-", suffix=".json")
     try:
-        config = verifying.Config()
-        if key is not None:
-            config = config.use_elliptic_key_verifier(public_key=Path(key))
-        else:
-            assert certificate is not None
-            try:
-                pinned = _pem_to_der(_read_capped(certificate, MAX_BUNDLE_BYTES))
-            except (OSError, ValueError) as error:
-                raise _refuse(
-                    model, f"the certificate {certificate} cannot be read: {_one_line(error)}"
-                ) from None
-            roots = [Path(item) for item in chain] or [Path(certificate)]
-            config = config.use_certificate_verifier(certificate_chain=roots)
-        config.verify(target, lock.directory / bundle_name)
-    except FluxError:
-        raise
-    except Exception as error:
-        raise _refuse(model, f"the signature does not verify: {_one_line(error)}") from None
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(bundle)
+        try:
+            config = verifying.Config()
+            if key is not None:
+                config = config.use_elliptic_key_verifier(public_key=Path(key))
+            else:
+                assert certificate is not None
+                try:
+                    pinned = _pem_to_der(_read_capped(certificate, MAX_BUNDLE_BYTES))
+                except (OSError, ValueError) as error:
+                    raise _refuse(
+                        model, f"the certificate {certificate} cannot be read: {_one_line(error)}"
+                    ) from None
+                roots = [Path(item) for item in chain] or [Path(certificate)]
+                config = config.use_certificate_verifier(certificate_chain=roots)
+            config.verify(target, Path(copy_name))
+        except FluxError:
+            raise
+        except Exception as error:
+            raise _refuse(model, f"the signature does not verify: {_one_line(error)}") from None
+    finally:
+        try:
+            os.unlink(copy_name)
+        except OSError:
+            pass
     signed, carried = _signed_statement(bundle, model)
-    if signed != names:
+    if set(signed) != names:
         raise _refuse(
             model,
             "the signature covers other files than the lock names for it: it lists "
             f"{sorted(map(printable, signed))} and the lock names {sorted(map(printable, names))}",
         )
+    for name, digest in sorted(expected_digests(model).items()):
+        if signed[name] != digest:
+            raise _refuse(
+                model,
+                f"the signature covers {printable(name)} with the sha256 {signed[name]}, and "
+                f"the lock pins {digest}; the signed bytes are not the pinned bytes",
+            )
     if pinned is not None and carried != pinned:
         raise _refuse(
             model, "the signing certificate in the bundle is not the certificate that was given"

@@ -16,7 +16,7 @@ be installed, and the module's file must lie under the environment's `purelib` o
 distribution's `RECORD`, so a directory of that name on the current directory or on `PYTHONPATH` is refused, never
 imported. Without the distribution the command is refused with the step that installs it, and `fluxsim --help`
 imports nothing from it. This page fixes the formats and the rules ahead of the commands it names; `fluxsim
-models` is the first one built.
+models` (with `lock`, `check`, `claim` and `bom`) and `fluxsim offline-kit` (with `build` and `verify`) are built so far, all still planned and in no release.
 
 Normative files beside this page:
 
@@ -233,7 +233,7 @@ signatures/...                model-signing bundles the lock names
 
 `KIT.json` lists every other file of the kit with its role, size and sha256, in code point order of path, the
 releases of the engine and of `flux-engine-agentic`, and the Python platform the wheelhouse is for. A kit holds no
-file it does not list, no link, and no path outside these places.
+file it does not list, no symbolic link or junction, and no path outside these places.
 
 ### 6.2 Building it
 
@@ -266,8 +266,8 @@ On the target machine, before anything is installed:
    checks `KIT.json` itself as a schema cannot: every path against the manifest's path rule and its role's place,
    the order of paths, which refuses a repeated one, two paths that differ only in letter case, and any path that
    would resolve outside the kit; only then does it open a file. It then checks, with the standard library alone,
-   that every listed file is a regular file reached through no link and present with its size and sha256, that the
-   kit holds no unlisted file and no link, that every wheel is named in `requirements.txt` with its hash, and that
+   that every listed file is a regular file reached through no symbolic link or junction and present with its size and sha256, that the
+   kit holds no unlisted file and no symbolic link or junction, that every wheel is named in `requirements.txt` with its hash, and that
    every file the lock names is listed with the same sha256. It prints each failure by path and exits non-zero on
    any.
 3. `python3 -I -m pip install --no-index --find-links <kit>/wheelhouse --require-hashes -r

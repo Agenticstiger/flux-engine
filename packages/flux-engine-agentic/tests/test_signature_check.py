@@ -288,7 +288,9 @@ def test_a_signed_statement_that_lists_other_files_than_the_lock_names_is_refuse
 ) -> None:
     """The library compares the files it hashes; this compares the files the entry pins."""
     lock = kit.lock(kit.signed_model("beta", BETA))
-    monkeypatch.setattr(signing, "_signed_statement", lambda bundle, model: ({"config.json"}, None))
+    monkeypatch.setattr(
+        signing, "_signed_statement", lambda bundle, model: ({"config.json": "0" * 64}, None)
+    )
     message = refusal(lambda: signing.verify_signatures(lock, key=str(kit.public_path)))
     assert "other files than the lock names" in message
 
@@ -396,7 +398,7 @@ def test_the_command_json_names_the_status_of_each_model(
         str(kit.public_path),
         "--json",
     )
-    document = json.loads(out)
+    document = json.loads(out)["artifacts"]
     assert status == 0 and document["signatures"] == "checked offline"
     assert document["models"][0]["signature"] == "signature verified (key)"
 
