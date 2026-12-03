@@ -3508,7 +3508,8 @@ def _declared_exempt(
         exempt.update(key)
     if isinstance(entry.get("activation"), str):
         exempt.add(str(entry["activation"]))
-    for tracked in entry.get("tracked") or ():
+    listed = entry.get("tracked")
+    for tracked in listed if isinstance(listed, list) else ():
         if isinstance(tracked, Mapping) and isinstance(tracked.get("column"), str):
             exempt.add(str(tracked["column"]))
     end = entry.get("end")
@@ -3538,8 +3539,11 @@ def _ended_status(expose: AuthoredExpose, entry: Mapping[str, Any]) -> None:
     column, value = end.get("column"), end.get("value")
     if not isinstance(column, str) or not isinstance(value, str):
         return
+    listed = entry.get("tracked")
     tracked = {
-        str(item.get("column")) for item in entry.get("tracked") or () if isinstance(item, Mapping)
+        str(item.get("column"))
+        for item in (listed if isinstance(listed, list) else ())
+        if isinstance(item, Mapping)
     }
     plan = next((item for item in expose.columns if item.name == column), None)
     levels = plan.declaration.get("levels") if plan is not None else None
@@ -4990,7 +4994,7 @@ def _author_bundle(
     _release_dated_columns(planned.authored, dated)
     _trade_fitted_ends(planned.authored, histories, dated)
     if declared is None:
-        _keep_within_parent_lives(planned, histories, dated, window)
+        _keep_within_parent_lives(planned, histories, dated, window, projections)
     _declare_copulas(planned.authored, planned.reading, dated, histories)
     layers = _Layers(window, histories, projections, dated)
     contract_path = planned.contract_path
@@ -6963,7 +6967,11 @@ _NO_ROOM_FOR_VERSION = (
 
 
 def _keep_within_parent_lives(
-    planned: _Planned, histories: _Histories, dated: Any, window: Tuple[str, str]
+    planned: _Planned,
+    histories: _Histories,
+    dated: Any,
+    window: Tuple[str, str],
+    projections: Projected,
 ) -> None:
     """Hold each entity of a written history inside the lifetime of its parent, where the declared numbers prove the plan can place it.
 
@@ -6993,7 +7001,9 @@ def _keep_within_parent_lives(
         )
         if target is None or nfc(target) not in lives or target in held:
             continue
-        if _parents_leave_room(planned, entry, lives[nfc(target)], target, window):
+        if _parents_leave_room(
+            planned, entry, lives[nfc(target)], target, (window, dated.within, projections)
+        ):
             parent["lifetime"] = True
         else:
             histories.notes.append(
@@ -7013,12 +7023,37 @@ def _declared_units(expose: AuthoredExpose, name: str, divisor: int) -> Optional
         return None
 
 
+def _validity_cut(
+    expose: AuthoredExpose,
+    validity: Tuple[str, str],
+    contract: Mapping[str, Any],
+    divisor: int,
+) -> Tuple[int, int]:
+    """The first unit and the limit the ranges on *validity*'s columns allow, in the chain's units.
+
+    The intersection of every range the start and the end column declare, taken inward: the low end
+    rounded up, and the limit the last declared instant's unit, never the unit after it.
+    """
+    low, limit = -(10**18), 10**18
+    for name in validity:
+        plan = next((item for item in expose.columns if item.name == name), None)
+        if plan is None:
+            continue
+        found = list(_declared_ranges_of(expose, plan, contract))
+        _, _, declared = _declared_range_of(expose, plan, name)
+        if declared is not None:
+            found.append((_milliseconds(declared["min"]), _milliseconds(declared["max"])))
+        for first, last in found:
+            low, limit = max(low, -(-first // divisor)), min(limit, last // divisor)
+    return low, limit
+
+
 def _parents_leave_room(
     planned: _Planned,
     entry: Mapping[str, Any],
     life: Mapping[str, Any],
     target: str,
-    window: Tuple[str, str],
+    context: Tuple[Tuple[str, str], Sequence[Mapping[str, Any]], Projected],
 ) -> bool:
     """Whether every parent row the declarations allow leaves an entity of *entry* the room for one version.
 
@@ -7027,20 +7062,37 @@ def _parents_leave_room(
     parent's start cell (absent for NULL) and ``pe`` its last day (absent for no end, a NULL end or
     an end before ``ps``), both in the chain's unit, and an absent bound cuts nothing. ``z`` is 1 when
     an ended entity's last version is closed (``closeLast``, or no ``end``), else 0, and ``first`` the
-    window's first unit. With ``need = z + 2``, the interval is never empty when
+    window's first unit. KERNEL-SPEC-2 section 8.4 (the range on the validity columns, "The fit")
+    also raises ``first`` to the range's low end and caps ``until`` at its limit, as the layout does
+    (``validity_bound``): ``first'`` and ``until'`` below. The range is the intersection of the
+    ranges declared on the history's validity start and end, taken inward (low rounded up, limit
+    not past the last instant); a history that a projection copies, whose copies' ranges join it,
+    proves nothing, and neither does a parent that is itself a period (a ``within`` entry with
+    ``lifetime: true`` names its emit), whose end the grandparent's end cuts to its start. With
+    ``need = z + 2``, the interval is never empty when
 
-    - ``first`` and the parent start's declared maximum are each at most ``until - need``, and
+    - ``first'`` and the parent start's declared maximum are each at most ``until' - need``, and
     - a lifetime with an end keeps ``pe - max(first, ps)`` at least ``need``: with a duration
       histogram, the lowest bin edge ``d`` and the declared start minimum ``s`` give
-      ``min(s + d - first, d)``; with the end's own declared range, its minimum less
-      ``max(first, start maximum)``.
+      ``min(s + d - first', d)``; with the end's own declared range, its minimum less
+      ``max(first', start maximum)``.
 
     A lifetime with no end has no ``pe``. Anything the declarations do not settle (a range, a
     duration that is no histogram, a parent start and a chain of different kinds) proves nothing.
     """
     from flux_engine.generator.history import unit_of
 
+    window, withins, projections = context
     contract = planned.contract
+    if any(
+        nfc(str(item["emit"])) == nfc(target) and item.get("lifetime") is True for item in withins
+    ):
+        return False
+    if any(
+        nfc(str(item.get("of"))) == nfc(str(entry["emit"]))
+        for item in (*projections.snapshots, *projections.events, *projections.periods)
+    ):
+        return False
     expose = next((item for item in planned.authored if item.expose_id == entry["emit"]), None)
     parent = next((item for item in planned.authored if nfc(item.expose_id) == nfc(target)), None)
     if expose is None or parent is None or contract is None:
@@ -7071,6 +7123,8 @@ def _parents_leave_room(
     if first_ms is None or starts is None:
         return False
     first = first_ms // divisor
+    cut = _validity_cut(expose, validity, contract, divisor)
+    first, until = max(first, cut[0]), min(until, cut[1])
     if first > until - need or starts[1] > until - need:
         return False
     if end is None:

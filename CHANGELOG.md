@@ -89,9 +89,12 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   history writer does. A member the file sets keeps the file's value, and each member given says so in the notes.
 - `fluxsim init` holds a history it writes inside its parents' lifetimes (`parent.lifetime: true`) where the bundle
   gives the parent expose a `lifetimes` entry and the parent is not itself a history, so a version never starts
-  before its parent row or outlives it. The key is written only where the declared start range and lifetime prove
-  that no parent row can leave an entity no room for a version, at any scale; otherwise init writes none and says
-  so in its notes. The authoring check now reads the parent's lifetime as `plan` does.
+  before its parent row or outlives it. The key is written only where the declared numbers prove that no parent row
+  can leave an entity no room for a version, at any scale: the parent's start range and lifetime (a duration
+  histogram or the end's range), the history's validity range, and the history's own window and `until`. A parent
+  that is itself a period (the child of a `within` lifetime) and a history a projection copies prove nothing. Where
+  they do not, init writes no key and says so in its notes. The authoring check now reads the parent's lifetime as
+  `plan` does.
 - The parameter register lists a history declared with `fluxsim init --history` one member at a time, as it lists
   a history init writes (`entities`, `versions`, `start`, `length`, `reasons`, `parent/minChildren`, `end/share`
   and each tracked column's `initial` and `transitions`), so `fluxsim fit` can move one member of it.
@@ -176,8 +179,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   for relative weights), in the candidate that is run and in the patch and calibrated bundle written, as plain
   `replace` operations registered as calibrated; every other list keeps its bytes, and so does a list that is not
   plain numbers. A move that leaves the others nothing, a list whose other elements are all 0, or a rescale that
-  would write a share below 0 is refused with `FLX-7101`, naming the list. A list holding a number the profile or
-  the contract states is refused with `FLX-3705` before the first run, since the fit would rewrite it.
+  would write a share below 0 is refused with `FLX-7101`, naming the list. A list another of whose elements is not an
+  assumption or default number is refused with `FLX-3705` before the first run, since the fit would rewrite it.
 
 ### Security
 
@@ -548,10 +551,10 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   format that holds weights, an unknown class, a class nothing is asked of and an asked class left unweighed are
   each refused with `FLX-5038`, naming it. A request with no weights keeps its format and bytes.
 - A history file (`fluxsim init --history`) may carry `lifetimes` entries, spelled as the bundle's own. Each is checked
-  with the bundle's lifetime checks and refused (exit 1) naming `lifetimes[i]`; a malformed duration histogram is
-  refused by the bundle's own reader, which names the column: an unknown key, an emit init does not write, two
-  entries for one emit, a start equal to its end, a column that is not DATE or TIMESTAMP or ends of two types, and
-  a lifetime on a history's own emit. A file lifetime replaces the
+  with the bundle's lifetime checks and refused (exit 1) in these cases: an unknown key, an emit init does not write,
+  two entries for one emit, a start equal to its end, a column that is not DATE or TIMESTAMP or ends of two types, and
+  a lifetime on a history's own emit. Refusals name `lifetimes[i]`; a malformed duration histogram is refused by the
+  bundle's own reader, which names the column. A file lifetime replaces the
   one init would write for that emit, and every entry that reads a lifetime (`within`, exposures, rates, the end
   column's range, a history's `parent.lifetime`) is written against the lifetime in force. A file with no
   `lifetimes` writes the bundle it wrote before.

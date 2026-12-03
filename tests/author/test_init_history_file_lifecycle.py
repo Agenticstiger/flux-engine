@@ -122,3 +122,18 @@ def test_an_entry_with_no_usable_entities_is_left_to_the_plans_check(
     assert result.exit_code != 0
     assert "Traceback" not in str(result.stderr)
     assert "plan_version" in str(result.stderr)
+
+
+@pytest.mark.parametrize("tracked", [7, "x", {"column": "status"}, True])
+def test_an_entry_whose_tracked_is_not_a_list_is_left_to_the_plans_check(
+    tmp_path: Path, tracked: Any
+) -> None:
+    document = _file()
+    document["history"][0]["tracked"] = tracked
+    (tmp_path / "plans.fluid.yml").write_text(_lifecycle_contract(), encoding="utf-8")
+    _inputs(tmp_path)
+    (tmp_path / "plans.fluid.yml").write_text(_lifecycle_contract(), encoding="utf-8")
+    result = _init(tmp_path, _write(tmp_path, document))
+    assert result.exit_code != 0
+    assert "Traceback" not in str(result.stderr)
+    assert "plan_version" in str(result.stderr)

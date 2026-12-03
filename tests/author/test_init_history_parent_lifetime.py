@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 import pytest
 import yaml
@@ -51,8 +51,9 @@ def _library(*, lives: bool) -> str:
     return text
 
 
-def _histogram(counts: List[int]) -> Dict[str, Any]:
-    edges = [_ms(2025, month, 1) for month in range(1, len(counts) + 2)]
+def _histogram(counts: List[int], first: Tuple[int, int] = (2025, 1)) -> Dict[str, Any]:
+    months = [first[1] - 1 + step for step in range(len(counts) + 1)]
+    edges = [_ms(first[0] + month // 12, month % 12 + 1, 1) for month in months]
     return {
         "definition": "marginalHistogram/1",
         "sampleSize": {"min": 900, "max": 1100},
@@ -64,7 +65,7 @@ def _histogram(counts: List[int]) -> Dict[str, Any]:
     }
 
 
-def _pair() -> Dict[str, Any]:
+def _pair(bins: Tuple[str, str, str] = ("1800", "2500", "3000")) -> Dict[str, Any]:
     """Members leave between five and eight years after they join, and never before."""
     sample = {"min": 900, "max": 1100}
     return {
@@ -80,7 +81,7 @@ def _pair() -> Dict[str, Any]:
         "statistics": [
             {
                 "definition": "marginalHistogram/1",
-                "bins": ["1800", "2500", "3000"],
+                "bins": list(bins),
                 "sampleSize": sample,
                 "disclosure": "none",
                 "groups": [{"group": "", "k": 1000, "binCounts": [500, 500], "status": "F"}],
@@ -183,3 +184,55 @@ def test_the_bound_holds_at_a_larger_scale(tmp_path: Path) -> None:
         scale=2,
     )
     assert planned.success, planned.stderr
+
+
+def test_a_range_on_the_validity_columns_that_ends_before_the_parents_start_is_not_a_bound(
+    tmp_path: Path,
+) -> None:
+    # valid_from ranges to 2025-09-01, so a version starts by 2025-09-02 at the latest, and a
+    # parent that may start on 2025-09-01 leaves an entity no room, whatever until says.
+    profile = _library_profile(lives=True)
+    columns = profile["tables"]["member"]["columns"]
+    columns["joined_on"]["statistics"] = [_histogram([300, 500, 200, 0, 0, 0, 0, 50])]
+    result = _written(tmp_path, profile, _library(lives=True))
+    assert _no_key_noted(result), result.artifacts["notes"]
+    (history,) = _block(tmp_path)["history"]
+    assert history["parent"] == {"relationship": "member"}
+
+
+def test_a_range_on_the_validity_columns_that_starts_after_the_parents_do_is_not_a_bound(
+    tmp_path: Path,
+) -> None:
+    # Members join from 2024-07 and live 20 to 60 days; no version can start before the validity
+    # range's low end (2025-01-01), by when a short-lived member has gone.
+    profile = _library_profile(lives=True)
+    columns = profile["tables"]["member"]["columns"]
+    early = _histogram([300, 500, 200], (2024, 7))
+    columns["joined_on"]["statistics"] = [early]
+    columns["left_on"]["statistics"] = [early]
+    profile["tables"]["member"]["datePairs"] = [_pair(("20", "40", "60"))]
+    result = _written(tmp_path, profile, _library(lives=True))
+    assert _no_key_noted(result), result.artifacts["notes"]
+    (history,) = _block(tmp_path)["history"]
+    assert history["parent"] == {"relationship": "member"}
+
+
+def test_a_parent_that_is_itself_a_period_is_not_a_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A period's end is cut at its parent's end, so it can equal its start: no room is proved.
+    from flux_engine.author import bundle
+
+    original = bundle._keep_within_parent_lives
+
+    def with_a_period(planned: Any, histories: Any, dated: Any, *rest: Any) -> None:
+        period = {"emit": "member", "relationship": "household", "lifetime": True}
+        dated.within.append(period)
+        try:
+            original(planned, histories, dated, *rest)
+        finally:
+            dated.within.remove(period)
+
+    monkeypatch.setattr(bundle, "_keep_within_parent_lives", with_a_period)
+    result = _written(tmp_path, _library_profile(lives=True), _library(lives=True))
+    assert _no_key_noted(result), result.artifacts["notes"]
