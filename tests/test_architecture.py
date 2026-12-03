@@ -186,7 +186,10 @@ def test_the_flux_stats_contract_forbids_the_whole_engine() -> None:
     assert contract["type"] == "forbidden" and contract["allow_indirect_imports"] is False
     assert contract["as_packages"] is True
     assert set(contract["forbidden_modules"]) == _FLUX_STATS_FORBIDS
-    assert not contract.get("ignore_imports")
+    # The one exception: the privacy statement reader takes the sha256 from the standard library over
+    # artefact bytes as given and over its own JCS bytes (KERNEL-SPEC section 2, the jcs-document digest),
+    # in this one module, and compares it with the digests a statement and a caller give.
+    assert contract.get("ignore_imports") == ["flux_stats.privacy_statement -> hashlib"]
 
 
 class _CallVisitor(ast.NodeVisitor):

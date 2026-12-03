@@ -897,39 +897,22 @@ def _is_run(needle: List[str], hay: List[str]) -> bool:
     return any(_normalise(hay[i : i + size]) == needle for i in range(len(hay) - size + 1))
 
 
-def duplicate_key(text: str) -> Optional[str]:
-    """The first key a YAML mapping repeats, or None. PyYAML keeps the last silently."""
-    import yaml
-
-    try:
-        nodes = list(yaml.compose_all(text, Loader=yaml.SafeLoader))
-    except yaml.YAMLError:
-        return None
-    stack: List[Any] = [n for n in nodes if n is not None]
-    while stack:
-        node = stack.pop()
-        if isinstance(node, yaml.MappingNode):
-            seen: Set[Any] = set()
-            for key, value in node.value:
-                label = getattr(key, "value", None)
-                if label in seen:
-                    return str(label)
-                seen.add(label)
-                stack += [key, value]
-        elif isinstance(node, yaml.SequenceNode):
-            stack += list(node.value)
-    return None
-
-
 def _yaml_problem(text: str, name: str) -> Optional[str]:
     from flux_stats.exact_yaml import load_documents
 
     try:
         load_documents(text, name=name)
     except Exception as exc:  # FluxError from the exact reader
-        return f"does not parse: {_first_line(str(exc))}"
-    repeated = duplicate_key(text)
-    return f"repeats the key `{repeated}`" if repeated else None
+        # The reader's own words, without the code's title and the file it names.
+        lines = [part for part in str(exc).splitlines() if part.strip()]
+        detail = (lines[-1] if lines else str(exc)).strip().split(" -- ", 1)[-1]
+        for named in (f"{name}: ", f"{name.rsplit('/', 1)[-1]}: "):
+            if detail.startswith(named):
+                detail = detail[len(named) :]
+                break
+        detail = detail[:300]
+        return detail if detail.startswith("repeats the") else f"does not parse: {detail}"
+    return None
 
 
 def rule_declarations(doc: Doc, ctx: Context) -> List[Finding]:

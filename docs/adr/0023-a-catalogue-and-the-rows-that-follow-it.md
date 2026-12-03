@@ -129,3 +129,17 @@ reference expose is checked for equality with its published rows.
 
 - A catalogue too large to publish whole, which would move it to grouped statistics alone.
 - A contract-side spelling of a stable trait or a weighted pick, should FLUID gain one.
+
+## Amendment of 2026-12-02: a whole-number key into a catalogue
+
+A foreign key's declared levels from its level histogram over a reference expose's keys (section 5) hold
+for a whole-number key too. The histogram lists the keys as decimal text, which is how a whole number reads
+as a category (SEAM-FIDELITY-SPEC section 2), so the key is planned as a categorical over those levels
+(`int_levels`, as a history's tracked whole-number key is) when the key's own profile entry carries a
+level histogram, every level is a published key inside the range the contract declares for the key, the
+catalogue's key is a whole number, and no rule, dependency, copy or clique sets the key. Its withheld cells
+and noisy counts are read as any count table's are, and the levels are not capped at the 64 a grouping
+column may hold, since a foreign key is no grouping column. A key the profile lists among a table's history
+columns keeps the plan the history path gives it: the levels the history declares when it tracks the key,
+and a uniform pick when it carries the key. Any other whole-number key keeps the plan it had and picks a
+catalogue row uniformly. A bundle without such a key keeps every byte.

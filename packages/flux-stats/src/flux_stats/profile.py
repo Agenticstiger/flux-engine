@@ -162,6 +162,7 @@ __all__ = [
     "SCHEMA_URL_1_4_0",
     "NULL_COUNT_2",
     "SCHEMA_URL_1_5_0",
+    "SCHEMA_URL_1_6_0",
     "SEVERAL",
     "STRUCTURAL_CLASSES",
     "SampleSize",
@@ -203,6 +204,11 @@ SCHEMA_URL_1_4_0 = "https://agenticstiger.github.io/flux/engine/spec/profile/1-4
 #: column and a ``noise`` block on a member of a table's ``history``, both released only under the
 #: account. :data:`_FORMS_OF_1_5_0` names them.
 SCHEMA_URL_1_5_0 = "https://agenticstiger.github.io/flux/engine/spec/profile/1-5-0/FluxProfile.json"
+
+#: Format ``1-6-0``, the ``$id`` of ``docs/spec/profile-1-6.schema.json``. It adds a release's cover in
+#: the ``privacy`` block (``records``, ``covers``, ``leavesOut``) and a tracked column's ``structural``
+#: pairs (PROFILE-SPEC.md sections 3a and 5).
+SCHEMA_URL_1_6_0 = "https://agenticstiger.github.io/flux/engine/spec/profile/1-6-0/FluxProfile.json"
 
 #: Every form that only format ``1-5-0`` holds, by the key the reader names it with, and what the
 #: refusal calls it (:meth:`_Reader.require_1_5_0`).
@@ -272,16 +278,26 @@ _READ_FORMATS = (
     SCHEMA_URL_1_3_0,
     SCHEMA_URL_1_4_0,
     SCHEMA_URL_1_5_0,
+    SCHEMA_URL_1_6_0,
 )
 
 #: The formats that hold the sections of format ``1-2-0`` (``invariants``, ``privacy``).
-_FROM_1_2_0 = (SCHEMA_URL_1_2_0, SCHEMA_URL_1_3_0, SCHEMA_URL_1_4_0, SCHEMA_URL_1_5_0)
+_FROM_1_2_0 = (
+    SCHEMA_URL_1_2_0,
+    SCHEMA_URL_1_3_0,
+    SCHEMA_URL_1_4_0,
+    SCHEMA_URL_1_5_0,
+    SCHEMA_URL_1_6_0,
+)
 
 #: The formats that hold the forms of format ``1-3-0``.
-_FROM_1_3_0 = (SCHEMA_URL_1_3_0, SCHEMA_URL_1_4_0, SCHEMA_URL_1_5_0)
+_FROM_1_3_0 = (SCHEMA_URL_1_3_0, SCHEMA_URL_1_4_0, SCHEMA_URL_1_5_0, SCHEMA_URL_1_6_0)
 
 #: The formats that hold the forms of format ``1-4-0``.
-_FROM_1_4_0 = (SCHEMA_URL_1_4_0, SCHEMA_URL_1_5_0)
+_FROM_1_4_0 = (SCHEMA_URL_1_4_0, SCHEMA_URL_1_5_0, SCHEMA_URL_1_6_0)
+
+#: The formats that hold the forms of format ``1-5-0``.
+FROM_1_5_0 = (SCHEMA_URL_1_5_0, SCHEMA_URL_1_6_0)
 
 #: The most columns a ``per`` names (PROFILE-SPEC.md section 3).
 MAX_PER_COLUMNS = 8
@@ -2438,6 +2454,15 @@ class _Reader:
                     here, "a tracked column is a categorical column that is no key or window column"
                 )
             cut = self.allow_emptied_entries
+            if isinstance(declared[name], Mapping) and "structural" in declared[name]:
+                # Format 1-6-0's structural pairs must be held at zero and never drawn; this
+                # reader does not hold them yet, so it refuses them by name rather than read
+                # the cells as counts.
+                raise refuse(
+                    f"{here}.structural",
+                    "a tracked column's structural pairs (format 1-6-0) are not read by this "
+                    "engine yet",
+                )
             raw = _mapping(
                 declared[name],
                 here,
@@ -3293,7 +3318,13 @@ def parse_profile(document: Any, *, allow_emptied_entries: bool = False) -> Prof
     if raw["_schemaURL"] not in _READ_FORMATS:
         raise refuse("profile._schemaURL", "this reader reads " + ", ".join(_READ_FORMATS))
     _require_format_of_sections(raw)
-    accounting = read_accounting(raw["privacy"], "profile.privacy") if "privacy" in raw else None
+    accounting = (
+        read_accounting(
+            raw["privacy"], "profile.privacy", from_1_6=raw["_schemaURL"] == SCHEMA_URL_1_6_0
+        )
+        if "privacy" in raw
+        else None
+    )
     encoding = _mapping(
         raw["encoding"], "profile.encoding", required=("fractionalBits", "rounding")
     )
@@ -3314,7 +3345,7 @@ def parse_profile(document: Any, *, allow_emptied_entries: bool = False) -> Prof
         accounting=accounting,
         from_1_3=raw["_schemaURL"] in _FROM_1_3_0,
         from_1_4=raw["_schemaURL"] in _FROM_1_4_0,
-        from_1_5=raw["_schemaURL"] == SCHEMA_URL_1_5_0,
+        from_1_5=raw["_schemaURL"] in FROM_1_5_0,
         allow_emptied_entries=allow_emptied_entries,
     )
     if accounting is not None and accounting.follows:

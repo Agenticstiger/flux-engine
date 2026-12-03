@@ -63,6 +63,9 @@ ALLOWED_IMPORTS: FrozenSet[str] = frozenset(
         "enum",
         "fractions",
         "functools",
+        # flux_stats.privacy_statement's: the sha256 over artefact bytes as given and over its own JCS bytes
+        # (KERNEL-SPEC section 2, the jcs-document digest), in that one module.
+        "hashlib",
         "itertools",
         "json",
         "math",
@@ -241,6 +244,42 @@ def test_the_registry_source_imports_only_its_allowlist() -> None:
     for path in sorted(STATS.rglob("*.py")):
         stray = _imported_names(path) - allowed
         assert not stray, f"{path.relative_to(PACKAGE_ROOT)} imports {sorted(stray)}"
+
+
+def test_only_the_privacy_statement_reader_imports_hashlib() -> None:
+    """The import-linter contract names the same one module; this holds where the linter does not run."""
+    importers = sorted(
+        path.name for path in STATS.rglob("*.py") if "hashlib" in _imported_names(path)
+    )
+    assert importers == ["privacy_statement.py"]
+
+
+def test_no_other_flux_stats_module_imports_the_privacy_statement_reader() -> None:
+    """The reader is an end of the package: nothing in flux_stats loads it, so a profile import stays light."""
+    stray = []
+    for path in sorted(STATS.rglob("*.py")):
+        if path.name == "privacy_statement.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import) and any(
+                alias.name == "flux_stats.privacy_statement" for alias in node.names
+            ):
+                stray.append(path.name)
+            elif isinstance(node, ast.ImportFrom) and (
+                node.module == "flux_stats.privacy_statement"
+                or (
+                    node.module == "flux_stats"
+                    and any(a.name == "privacy_statement" for a in node.names)
+                )
+                or (node.level and node.module == "privacy_statement")
+                or (
+                    node.level
+                    and node.module is None
+                    and any(a.name == "privacy_statement" for a in node.names)
+                )
+            ):
+                stray.append(path.name)
+    assert stray == []
 
 
 def _fresh(statement: str) -> Dict[str, Any]:

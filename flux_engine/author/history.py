@@ -55,6 +55,7 @@ from flux_engine.author.children import count_children, declare_counted
 from flux_engine.author.columns import ColumnPlan, cell_weights, count_cells, share_texts
 from flux_engine.author.date_spread import DateSpread, declared_spread
 from flux_engine.author.gap_fit import GAP_FIT_ITERATIONS, GapFit, Interval, fit_gap
+from flux_engine.author.noisy import READ_TOGETHER
 from flux_engine.author.order_activation import OrderedBy, ordered_activation
 from flux_engine.core.canonical import nfc
 from flux_engine.core.clock import format_rfc3339_ms, parse_rfc3339_ms
@@ -168,6 +169,9 @@ class HistoryWritten:
     #: The members of the entry that no statistic of the profile gives, by their position below the
     #: entry, with the sentence that says what they rest on: each is assumed.
     derived: Dict[Tuple[str, ...], str] = field(default_factory=dict)
+    #: The withheld statistics the entry draws something in place of, with what it draws: the
+    #: ledger keeps each withheld and says so.
+    in_place: List[_Note] = field(default_factory=list)
     #: The end column, and how far the ends the entry's length gives lie from its published
     #: histogram (total variation), when the length is derived from the published histograms.
     fitted_end: Optional[Tuple[str, Fraction]] = None
@@ -411,6 +415,67 @@ class _Derived:
     #: The share of the end column's rows that are closed (end before ``until``), or ``None``.
     closed: Optional[Fraction]
     how: str
+
+
+def _length_from_versions(
+    source: HistorySource,
+    history: Mapping[str, Any],
+    kind: LogicalKind,
+    until: int,
+    entities: int,
+    end: str,
+) -> _Derived:
+    """The length drawn evenly over the days an entity's versions share, where nothing else says it.
+
+    An entity's versions follow one another from its first start to the window's end, so they share
+    its span: from the mean of the published first starts (the window's middle when the release
+    withholds them) to the window's end. With ``v`` versions per entity on average (the table's
+    rows over its entities), a version lasts ``span / v`` days on average, and a whole length
+    drawn evenly from 1 to ``2 span / v - 1`` days has that mean, held within the window and at
+    least 2 days at the top, so a span under a day and a half per version draws a mean of 1.5. Raises
+    :class:`_Skip` when the window is too short for a length.
+    """
+    scale = 1 if kind is LogicalKind.DATE else _DAY_MS
+    low_unit, _ = _window_units(source, kind)
+    window_days = (until - low_unit) // scale
+    if window_days <= 1:
+        raise _Skip(
+            f"the run's window holds {max(window_days, 0)} days, too few to draw a version's length in"
+        )
+    mean = _mean_first_start(history.get("firstStart"), kind)
+    first = Fraction(low_unit + until, 2) if mean is None else mean
+    span = max(Fraction(until) - first, Fraction(0)) / scale
+    per_entity = Fraction(max(source.rows, entities), entities)
+    longest = min(window_days, max(2, int(2 * span / per_entity - 1 + Fraction(1, 2))))
+    length = {"bins": ["1", str(longest)], "binWeights": ["1"], "closed": "lower"}
+    where = "the window's middle" if mean is None else "the mean published first start"
+    how = (
+        f"the days of a version, which the release withholds, and the histogram of {end!r} is not "
+        f"one the bundle draws from: drawn evenly from 1 to {longest} days, so the "
+        f"{_share_text_of(per_entity)} versions of an entity on average fill the days from "
+        f"{where} to the window's end"
+    )
+    return _Derived(None, length, None, how)
+
+
+def _mean_first_start(node: Any, kind: LogicalKind) -> Optional[Fraction]:
+    """The mean of a published histogram of first starts, in the chain's unit; ``None`` if withheld."""
+    group = _group(node)
+    edges = _edges_ms(node.get("bins")) if isinstance(node, Mapping) else None
+    counts = group.get("binCounts") if group is not None else None
+    if edges is None or not isinstance(counts, list) or len(counts) != len(edges) - 1:
+        return None
+    if not all(_whole(count) is not None and count >= 0 for count in counts) or not sum(counts):
+        return None
+    middles = [Fraction(low + high, 2) for low, high in zip(edges[:-1], edges[1:], strict=True)]
+    mean_ms = sum((m * c for m, c in zip(middles, counts, strict=True)), Fraction(0)) / sum(counts)
+    return mean_ms / _DAY_MS if kind is LogicalKind.DATE else mean_ms
+
+
+def _share_text_of(value: Fraction) -> str:
+    """A positive rational as a short decimal, two places at most."""
+    text = f"{float(value):.2f}".rstrip("0").rstrip(".")
+    return text
 
 
 def _spread_days(spread: DateSpread) -> List[Interval]:
@@ -2115,6 +2180,7 @@ def _length_of(
     window: Tuple[LogicalKind, str, str, int],
     held_and_lifecycle: Tuple[FrozenSet[str], "_Lifecycle"],
     written: HistoryWritten,
+    entities: int,
 ) -> Tuple[Dict[str, Any], Optional["_Derived"]]:
     """The entry's ``length``, read from the published histogram or derived where the release withholds it."""
     kind, start, end, until = window
@@ -2136,10 +2202,8 @@ def _length_of(
     _refuse_a_lost_tie(source, start, *held_and_lifecycle)
     derived = _derive_length(source, kind, start, end, until)
     if derived is None:
-        raise _Skip(
-            "the histogram of version lengths is withheld, and the histogram of "
-            f"{end!r} is not one the bundle draws from, so no length can be derived"
-        )
+        derived = _length_from_versions(source, history, kind, until, entities, end)
+        written.in_place.append((base + ("versionLength",), "the length: " + derived.how))
     written.unused.append(
         (
             base + ("versionLength",),
@@ -2161,7 +2225,13 @@ def _build(source: HistorySource, written: HistoryWritten) -> None:
     declared = declared_end(source.contract_expose, end)
     open_end = _open_end(source, end, declared)
     withheld = _withheld(history.get("versionLength"))
-    level, chain_reason, chain_withheld = _chain_of(history, kind, declared, withheld)
+    # Lengths rebuilt from bins read together past the noise floor are not a published histogram,
+    # so a withheld chain still takes the entry's default, as it does with the lengths withheld.
+    rebuilt = (
+        isinstance(history.get("versionLength"), Mapping)
+        and READ_TOGETHER in history["versionLength"]
+    )
+    level, chain_reason, chain_withheld = _chain_of(history, kind, declared, withheld or rebuilt)
     entities, versions = _entities_of(history, base, source, natural[0], withheld, written)
     entry: Dict[str, Any] = {"emit": source.expose_id, "entities": entities}
     if versions is not None:
@@ -2173,7 +2243,7 @@ def _build(source: HistorySource, written: HistoryWritten) -> None:
     if first is not None:
         entry["start"] = first
     entry["length"], derived = _length_of(
-        history, base, source, (kind, start, end, until), (held, lifecycle), written
+        history, base, source, (kind, start, end, until), (held, lifecycle), written, entities
     )
     entry["until"] = _until(source, kind)
     entry["chain"] = level

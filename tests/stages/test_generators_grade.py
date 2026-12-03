@@ -101,11 +101,19 @@ def _plugin(grade: str, **extra: Any) -> Dict[str, Any]:
 
 
 def _declare(bundle: Path, expose_id: str, grade: str, **extra: Any) -> None:
+    """Declare a plugin on *expose_id*. A ``P4`` account states its loss as an event the engine
+    recomputes, stated at the expose, unless *extra* gives its own ``privacy`` (ADR 0041 section 9).
+    """
+    entry = _plugin(grade, **extra)
+    if grade == "P4" and "privacy" not in extra:
+        entry["privacy"].update(
+            event={"class_name": "ZCDpEvent", "rho": "0.1"}, privacyUnit={"expose": expose_id}
+        )
     _edit(
         bundle,
         lambda d: d.setdefault("extensions", {})
         .setdefault(NAMESPACE, {})
-        .update(generators={expose_id: _plugin(grade, **extra)}),
+        .update(generators={expose_id: entry}),
     )
 
 
@@ -203,6 +211,16 @@ def test_a_p4_plugin_meets_the_floor_of_pii_and_the_profiles_grade_still_counts(
     outcome = _planned(bundle, tmp_path)
     assert outcome.exit_code == 0, outcome.stderr
     assert outcome.artifacts["plan_document"]["privacyGrade"] == "P3", "P3 is below P4"
+
+
+def test_a_p4_plugin_whose_account_states_no_event_meets_no_pii_floor(tmp_path: Path) -> None:
+    bundle = _starter(tmp_path)
+    without_event = _plugin("P4")["privacy"]
+    _declare(bundle, "payment_recovery_moment", "P4", privacy=without_event)
+    outcome = plan(bundle, state_dir=tmp_path / "state")
+    assert outcome.error_code == "FLX-4005", outcome.stderr
+    assert "no event the engine can recompute" in outcome.stderr
+    assert not list((tmp_path / "state").glob("runs/*"))
 
 
 def test_a_p4_plugin_does_not_lift_a_profile_graded_p1(tmp_path: Path) -> None:

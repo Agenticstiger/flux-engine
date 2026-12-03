@@ -330,6 +330,21 @@ its description and is reviewed against this table before it merges.
   since a store holds only the types of its closed table. `arrivalCursor`, `entries` and `outcomes` are 0 until the
   sinks, the entries log and the outcome store are built, and a header with another value is refused.
 
+## Amendment of 2026-12-02: the surfaces, and the stop flag
+
+[ADR 0045](./0045-a-living-clone-is-reached-through-one-api.md) adds the ways a person or a connected program reaches a
+clone: `clone try`, `up`, `pause`, `speed`, `stop` and `status --watch`, a built-in demo world, a control file read at
+each tick boundary, a terminal view and MCP tools, all over the engine facade. Two things here change with it:
+
+- **The stop flag.** A stop at a date becomes `--until T` on every clone command, and `--to` names where rows go.
+  Section 9's `--to T`, which `start`, `step` and `resume` take today, never shipped in a release; the change that adds
+  `clone up` renames it.
+- **Resume.** `clone resume` also lets a paused clone run on, and leaves a running one as it is, saying so; a clone no
+  process runs is resumed from its latest checkpoint, as section 4 says.
+
+Pace, a pause and a stop stay outside every digest, as section 1 says: the control file and the writer's acknowledgement
+are in no leaf, manifest, checkpoint or receipt.
+
 ## Amendment of 2026-12-02: verify
 
 - **Status.** `fluxsim clone verify CLONE [--through N] [--bundle B] [--state-dir S] [--json]` is built
