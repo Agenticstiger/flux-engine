@@ -82,6 +82,10 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   of those classes, so the history members get at least half of the owner's total. A request beside an exact
   release names 1-3-0 and holds no weights. Requests for contracts with no validity window keep their bytes
   (PROFILE-REQUEST-SPEC.md sections 8 and 9).
+- `fluxsim init --history` gives a declared history entry the contract's lifecycle where the file sets none: the
+  natural entity's `lifecycle.activation` as its `activation`, and its `lifecycle.endMarker` as a `finalVersion`
+  end whose share is the rows the marker's column holds on its value over the entry's entities, as init's own
+  history writer does. A member the file sets keeps the file's value, and each member given says so in the notes.
 
 ### Fixed
 

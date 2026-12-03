@@ -145,6 +145,7 @@ from flux_engine.author.history import (
     Published,
     declare_date_ranges,
     declared_end,
+    declared_lifecycle_members,
     decline_history,
     restate_assumptions,
     write_history,
@@ -3627,12 +3628,40 @@ def _declared_histories(
     for entry in entries:
         expose = by_emit[str(entry["emit"])]
         plans = {plan.name: plan for plan in expose.columns}
+        _lifecycle_of_declared(expose, entry, keys, contract, window, result)
         declare_date_ranges(
             plans, expose.kinds, window, _declared_exempt(expose, entry, keys, contract)
         )
         _ended_status(expose, entry)
         _parent_key(expose, entry, keys)
     return result
+
+
+def _lifecycle_of_declared(
+    expose: AuthoredExpose,
+    entry: Dict[str, Any],
+    keys: ContractKeys,
+    contract: Mapping[str, Any],
+    window: Tuple[str, str],
+    result: _Histories,
+) -> None:
+    """Give a declared entry the ``activation`` and the ``end`` of the contract's lifecycle that it sets none of."""
+    source = HistorySource(
+        expose_id=expose.expose_id,
+        table={},
+        rows=expose.rows,
+        plans={plan.name: plan for plan in expose.columns},
+        kinds=expose.kinds,
+        contract_expose=contract["exposes"][expose.index],
+        keys=keys.expose(expose.expose_id),
+        window=window,
+        minimum_cell=0,
+        fractional_bits=0,
+        set_by_rules=frozenset(expose.derives) | frozenset(expose.copies) | expose.dependents,
+    )
+    members, notes = declared_lifecycle_members(source, entry)
+    entry.update(members)
+    result.notes.extend((f"{expose.expose_id}: {subject}", text) for subject, text in notes)
 
 
 def _declared_projections(
