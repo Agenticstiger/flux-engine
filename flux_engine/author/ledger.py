@@ -13,7 +13,8 @@ one state for each:
   it;
 - ``unused``, with the reason no rule reads it;
 - ``withheld``: the profile publishes no value for it (a status other than
-  ``F``), so there was nothing to read.
+  ``F``), so there was nothing to read; where init draws something in its
+  place, the note says what.
 
 The bundle records the unused ones in its parameter register
 (PARAMETER-REGISTER-SPEC, format 1-2-0), and ``--strict`` refuses them.
@@ -444,6 +445,16 @@ class Ledger:
         if entry.state != USED:
             entry.state = USED
             entry.note = how
+
+    def derive(self, tokens: Tuple[str, ...], how: str) -> None:
+        """Say what init drew in place of the withheld statistic at *tokens*, *how* saying what.
+
+        The statistic stays withheld, so the counts keep their meaning; its note gains *how*. A
+        pointer to no listed statistic, or to one the profile publishes, is ignored.
+        """
+        entry = self._entries.get(tuple(tokens))
+        if entry is not None and entry.state == WITHHELD:
+            entry.note = f"{entry.note}; init derived {how}"
 
     def keep(self, tokens: Tuple[str, ...], how: str) -> None:
         """Say that a rule reads the keys that name the entry at *tokens*, *how* saying for what.

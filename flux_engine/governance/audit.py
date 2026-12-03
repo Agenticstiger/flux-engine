@@ -6,7 +6,7 @@
 
 Implements KERNEL-SPEC section 10's ``decisionsDigest`` ("raw bytes of
 ``decisions.ndjson``") and section 13's governance band together with the
-RFC-04 decision contract (``flux-enforcement-0.5.0.json#/$defs/decision``).
+RFC-04 decision contract (``flux-enforcement-*.json#/$defs/decision``).
 
 Two files, one accumulator (:class:`DecisionAuditLog`):
 
@@ -43,10 +43,11 @@ written -- the domain the run digest table names for it.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple, Union
 
 from jsonschema import Draft202012Validator
 
@@ -54,6 +55,7 @@ from flux_engine.core.digest import DigestRef, digest_of_bytes
 from flux_engine.core.errors import FluxError, register
 from flux_engine.core.trace import TraceOp, trace_record
 from flux_engine.safeio import require_real_directory, write_bytes_atomic
+from flux_engine.spec import SOURCE_VERSION, _version_tuple
 
 __all__ = [
     "AuditedDecision",
@@ -69,7 +71,7 @@ FLX_4003 = register(
     "FLX-4003",
     "decision record does not satisfy the RFC-04 decision contract",
     "A decision was about to be recorded to decisions.ndjson but it does not "
-    "validate against flux-enforcement-0.5.0.json#/$defs/decision -- the schema "
+    "validate against the installed flux-spec's flux-enforcement schema, #/$defs/decision -- the schema "
     "every conformant gate's output must satisfy. This should be unreachable for "
     "a decision produced by flux_engine.spec.enforce.decide; seeing it means a "
     "caller constructed or mutated a decision object by hand before recording it.",
@@ -82,9 +84,27 @@ FLX_4003 = register(
 META_FIELDS: Tuple[str, ...] = ("seq", "runId", "documentId", "skillRef", "tickMs", "phase")
 
 
+def _enforcement_schema_name(names: Iterable[str], spec_version: str) -> str:
+    """The newest ``flux-enforcement-X.Y.Z.json`` in *names* at or below *spec_version*.
+
+    A specification release republishes the enforcement schema only when the decision
+    changes (0.6.0 added ``windowRemaining``), so the file to validate against is the
+    newest one that does not postdate the installed release, not one named after it.
+    """
+    ceiling = _version_tuple(spec_version)
+    found = []
+    for name in names:
+        match = re.fullmatch(r"flux-enforcement-(\d+\.\d+\.\d+)\.json", name)
+        if match and _version_tuple(match.group(1)) <= ceiling:
+            found.append((_version_tuple(match.group(1)), name))
+    if not found:
+        raise FileNotFoundError(f"flux-spec {spec_version} carries no flux-enforcement schema")
+    return max(found)[1]
+
+
 @lru_cache(maxsize=1)
 def _decision_schema() -> Mapping[str, Any]:
-    """Load ``flux-enforcement-0.5.0.json`` once, from the ``flux_spec`` distribution.
+    """Load the installed release's ``flux-enforcement-X.Y.Z.json`` once, from ``flux_spec``.
 
     Read through the distribution's own resource resolver
     (``flux_spec._paths.schema_dir``, which knows the difference between a
@@ -94,7 +114,9 @@ def _decision_schema() -> Mapping[str, Any]:
     """
     from flux_spec._paths import schema_dir
 
-    return json.loads((schema_dir() / "flux-enforcement-0.5.0.json").read_text(encoding="utf-8"))
+    directory = schema_dir()
+    name = _enforcement_schema_name((path.name for path in directory.iterdir()), SOURCE_VERSION)
+    return json.loads((directory / name).read_text(encoding="utf-8"))
 
 
 @lru_cache(maxsize=1)

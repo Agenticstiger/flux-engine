@@ -558,6 +558,7 @@ def _noisy_lines(bundle: Any) -> List[str]:
         lines.append(
             f"  - {printable(entry.pointer)}: {entry.noise['mechanism']}, scale "
             f"{entry.noise['scale']}, variance {entry.noise['variance']}"
+            + (f"; {entry.noise['read']}" if entry.noise.get("read") else "")
         )
     return lines
 
