@@ -61,7 +61,7 @@ from flux_engine.core.canonical import nfc
 from flux_engine.core.clock import format_rfc3339_ms, parse_rfc3339_ms
 from flux_engine.core.errors import FluxError, get
 from flux_engine.seam.contract import LogicalKind
-from flux_engine.seam.keys import ExposeKeys, window_ends
+from flux_engine.seam.keys import ExposeKeys, validity_window
 from flux_stats.definitions import LEVEL_HISTOGRAM, MARGINAL_HISTOGRAM, MEAN
 
 __all__ = [
@@ -1697,19 +1697,10 @@ def restate_assumptions(expose: Any) -> None:
 
 def _validity(source: HistorySource) -> Tuple[LogicalKind, Tuple[str, ...], str, str]:
     """The type of the chain, the natural entity's columns, the start and the end, or :class:`_Skip`."""
-    ends = window_ends(source.contract_expose.get("semantics"))
-    natural = tuple(
-        entity.column
-        for entity in (source.keys.entities if source.keys is not None else ())
-        if entity.kind == "natural"
-    )
-    start, end = ends.get("start"), ends.get("end")
-    if len(natural) != 1 or start is None or end is None:
-        raise _Skip("the contract declares no validity window for the expose")
-    kinds = (source.kinds.get(start), source.kinds.get(end))
-    if kinds[0] not in _UNITS or kinds[0] is not kinds[1] or kinds[0] is None:
-        raise _Skip("the validity window is not two columns of one DATE or TIMESTAMP type")
-    return kinds[0], natural, start, end
+    window = validity_window(source.contract_expose.get("semantics"), source.keys, source.kinds)
+    if isinstance(window, str):
+        raise _Skip(window)
+    return window.kind, window.natural, window.start, window.end
 
 
 def declared_end(contract_expose: Mapping[str, Any], end: str) -> Mapping[str, Any]:

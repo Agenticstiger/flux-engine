@@ -35,6 +35,12 @@ grouping could draw given a parent column (``linked``). A column that a key, a r
 rule of the contract sets is drawn from none of them, so none of them is asked for it, and a
 column's logical type decides the rest. Which of the asked columns a profile answers, and so which
 ``init`` draws that way, is the profile's: the request holds the candidates.
+
+A table whose contract declares a validity window (:func:`flux_engine.seam.keys.validity_window`:
+one natural entity, and a start and an end of one ``DATE`` or ``TIMESTAMP`` type) is asked for its
+history, ``history: {}``, and a request that asks one holds ``init``'s default weights
+(:func:`init_weights`) and is written as format 1-4-0 (PROFILE-REQUEST-SPEC.md sections 8 and 9).
+A contract that declares no window keeps the format and the bytes its request had.
 """
 
 from __future__ import annotations
@@ -42,12 +48,24 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import replace
 from itertools import combinations
-from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Sequence, Set, Tuple
+from typing import (
+    Any,
+    Dict,
+    FrozenSet,
+    Iterable,
+    List,
+    Mapping,
+    NamedTuple,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+)
 
 from flux_engine.core.errors import FluxError
 from flux_engine.seam.contract import LogicalKind, compile_expose
 from flux_engine.seam.facts import contract_rule_ids, fact_name
-from flux_engine.seam.keys import compile_keys, declared_exposes
+from flux_engine.seam.keys import ValidityWindow, compile_keys, declared_exposes, validity_window
 from flux_engine.seam.resolve import FLX_3105
 from flux_stats import definition_for_kind, metrics
 from flux_stats.column_metrics import CATEGORY, NUMBER, TIMESTAMP
@@ -68,17 +86,20 @@ from flux_stats.request import (
     RequestEnd,
     RequestExposure,
     RequestFact,
+    RequestHistory,
     RequestLinked,
     RequestQuery,
     RequestRankCorrelation,
     RequestRelationship,
     RequestTable,
     RequestWorkload,
+    asked_classes,
 )
 
 __all__ = [
     "column_domains",
     "fact_name",
+    "init_weights",
     "request_for_contract",
     "contract_rule_ids",
     "workload_of",
@@ -409,6 +430,11 @@ def request_for_contract(
                 )
             )
         ranked = _rank_columns(drawn[expose_id])
+        window = validity_window(
+            exposes[expose_id].get("semantics"),
+            held,
+            {column.name: column.logical_type.kind for column in compiled.columns},
+        )
         tables.append(
             RequestTable(
                 expose_id=expose_id,
@@ -422,6 +448,7 @@ def request_for_contract(
                     else ()
                 ),
                 clique_columns=_clique_columns(drawn[expose_id]),
+                history=RequestHistory() if isinstance(window, ValidityWindow) else None,
             )
         )
         asked_columns[expose_id] = frozenset(
@@ -461,7 +488,7 @@ def request_for_contract(
                     )
                 )
     workload = workload_of(reads, asked_columns)
-    return ProfileRequest(
+    request = ProfileRequest(
         contract_digest=contract_digest,
         fractional_bits=fractional_bits,
         tables=tuple(
@@ -471,3 +498,20 @@ def request_for_contract(
         facts=tuple(facts),
         queries=tuple(queries),
     )
+    return replace(request, weights=init_weights(request))
+
+
+def init_weights(request: ProfileRequest) -> Optional[Tuple[Tuple[str, int], ...]]:
+    """The weights ``init`` asks with (PROFILE-REQUEST-SPEC.md section 9), or ``None``.
+
+    Only a request that asks a ``history`` holds weights. Each other class it asks something of has
+    weight 1, and ``history`` the number of those classes, or 1 when it is the only one, so a
+    profiler that releases a noisy statistic in every asked class gives the history members half
+    of the owner's total, and more when some class has none. The weights are a function of the
+    request alone, never of the data, and the owner may replace them.
+    """
+    asked = asked_classes(request)
+    if "history" not in asked:
+        return None
+    others = [name for name in asked if name != "history"]
+    return tuple((name, (len(others) or 1) if name == "history" else 1) for name in asked)

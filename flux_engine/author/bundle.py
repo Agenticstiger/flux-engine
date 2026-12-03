@@ -168,7 +168,11 @@ from flux_engine.author.projection import (
     span_primary_key,
 )
 from flux_engine.author.ranges import column_range
-from flux_engine.author.replace import ask_for_private_release, replacements_for
+from flux_engine.author.replace import (
+    ask_for_history,
+    ask_for_private_release,
+    replacements_for,
+)
 from flux_engine.author.stored import STORE_MIN_CELLS, externalise_tables, write_scratch_files
 from flux_engine.author.window import (
     WINDOW_END_LIMIT_MS,
@@ -1991,6 +1995,8 @@ def _cite_and_replace(
     ledger.replacements = replaceable
     if asked is not None and "privacy" in pinned:
         asked = ask_for_private_release(asked, document, column_domains(document))
+    elif asked is not None:
+        asked = ask_for_history(asked, document, pinned)
     return cited, asked
 
 

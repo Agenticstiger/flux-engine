@@ -73,6 +73,15 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   adds the clock and clone schemas and an enforcement window; the engine reads none of it yet and answers the same
   under both. An audited decision is checked against the newest enforcement schema the installed release carries,
   so a decision with a `windowRemaining` is accepted under 0.6.x.
+- `fluxsim init` asks the history of every table whose contract declares a validity window: exactly one natural
+  entity, and a start and an end of one `DATE` or `TIMESTAMP` type, the test a history is written by. A first
+  request written from a contract alone asks `history: {}` of each such table; a request beside a bundle asks it of
+  the tables it holds, for an exact release where the profile publishes no history and for a private release of
+  every such table. A request that asks a history for a private release, and every first request that asks one,
+  holds the default weights of request format 1-4-0: 1 for each other class it asks and, for `history`, the number
+  of those classes, so the history members get at least half of the owner's total. A request beside an exact
+  release names 1-3-0 and holds no weights. Requests for contracts with no validity window keep their bytes
+  (PROFILE-REQUEST-SPEC.md sections 8 and 9).
 
 ### Fixed
 
@@ -512,6 +521,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   anything is written. Without the flag every file is the bytes it was. The Simulation is read back after the
   block is written and must be the original plus the block. The next block ends with `clone try` and `clone up` hints, and `--json` gains `artifacts.clone` with `histories`, `streams`, `refusals` and `next`. `fluxsim clone try`
   gains `--profile FILE` for a bundle whose Simulation pins a profile, which every bundle `init` writes from a profile does.
+- flux-stats reads, checks and writes profile request format 1-4-0: `weights`, a whole number from 1 to 1 000 000
+  for each class of statistics a request asks something of and for no other class, read in name order.
+  `asked_classes` names the classes a request asks, `WEIGHT_CLASSES` the nine of the specification. An earlier
+  format that holds weights, an unknown class, a class nothing is asked of and an asked class left unweighed are
+  each refused with `FLX-5038`, naming it. A request with no weights keeps its format and bytes.
 
 ## 0.14.0 - 2026-11-29
 

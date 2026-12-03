@@ -26,7 +26,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from flux_stats.column_metrics import CATEGORY, DOMAINS, NUMBER, TIMESTAMP
@@ -63,6 +63,10 @@ __all__ = [
     "MOST_RELATIONSHIP_LINKS",
     "REQUEST_SCHEMA_URL_1_2_0",
     "REQUEST_SCHEMA_URL_1_3_0",
+    "REQUEST_SCHEMA_URL_1_4_0",
+    "MOST_WEIGHT",
+    "WEIGHT_CLASSES",
+    "asked_classes",
     "NULL_COUNT",
     "RequestHistory",
     "RequestLinked",
@@ -129,6 +133,29 @@ REQUEST_SCHEMA_URL_1_2_0 = (
 REQUEST_SCHEMA_URL_1_3_0 = (
     "https://agenticstiger.github.io/flux/engine/spec/profile-request/1-3-0/FluxProfileRequest.json"
 )
+
+#: Format ``1-4-0`` of the request. It adds ``weights`` at the top of the document: relative weights
+#: by class of statistics for a profiler that releases under differential privacy (section 9). A
+#: request that holds no weights keeps the format it named before and its bytes. ``1-4-0`` holds
+#: everything ``1-3-0`` does.
+REQUEST_SCHEMA_URL_1_4_0 = (
+    "https://agenticstiger.github.io/flux/engine/spec/profile-request/1-4-0/FluxProfileRequest.json"
+)
+
+#: The classes of statistics ``weights`` may weigh (format 1-4-0), in name order: a closed list.
+WEIGHT_CLASSES: Tuple[str, ...] = (
+    "cliques",
+    "columns",
+    "dates",
+    "history",
+    "linked",
+    "nullCounts",
+    "queries",
+    "rankCorrelations",
+    "relationships",
+)
+#: A weight is a whole number from 1 to this.
+MOST_WEIGHT = 1_000_000
 
 #: The statistic a column may ask for in format 1-3-0 whatever its domain: how many rows hold a
 #: value and how many hold NULL, released with noise (PROFILE-SPEC.md section 3a). It is a name a
@@ -320,6 +347,8 @@ class ProfileRequest:
     facts: Tuple[RequestFact, ...] = ()
     #: Format 1-1-0 (consumer additions): the consumers' queries a profiler answers.
     queries: Tuple["RequestQuery", ...] = ()
+    #: Format 1-4-0: each asked class of statistics and its weight, in name order, or ``None``.
+    weights: Optional[Tuple[Tuple[str, int], ...]] = None
 
     def table(self, expose_id: str) -> Optional[RequestTable]:
         """One table's entry, or ``None``."""
@@ -635,15 +664,16 @@ def parse_request(document: Any) -> ProfileRequest:
         document,
         "request",
         required=("_schemaURL", "tables"),
-        optional=("contract", "encoding", "relationships", "facts", "queries"),
+        optional=("contract", "encoding", "relationships", "facts", "queries", "weights"),
     )
     if raw["_schemaURL"] not in _READ_FORMATS:
         raise _refuse(
             "request._schemaURL",
             "this reader reads " + ", ".join(_READ_FORMATS),
         )
-    from_1_3_0 = raw["_schemaURL"] == REQUEST_SCHEMA_URL_1_3_0
-    from_1_2_0 = raw["_schemaURL"] in (REQUEST_SCHEMA_URL_1_2_0, REQUEST_SCHEMA_URL_1_3_0)
+    from_1_4_0 = raw["_schemaURL"] == REQUEST_SCHEMA_URL_1_4_0
+    from_1_3_0 = from_1_4_0 or raw["_schemaURL"] == REQUEST_SCHEMA_URL_1_3_0
+    from_1_2_0 = from_1_3_0 or raw["_schemaURL"] == REQUEST_SCHEMA_URL_1_2_0
     dated = raw["_schemaURL"] != REQUEST_SCHEMA_URL
     additions = dated
     digest: Optional[str] = None
@@ -695,7 +725,7 @@ def parse_request(document: Any) -> ProfileRequest:
     if "queries" in raw:
         _needs_1_1_0(additions, "request.queries")
         queries = _queries(raw["queries"], "request.queries", tables)
-    return ProfileRequest(
+    request = ProfileRequest(
         contract_digest=digest,
         fractional_bits=bits,
         tables=tuple(tables[name] for name in sorted(tables)),
@@ -703,6 +733,15 @@ def parse_request(document: Any) -> ProfileRequest:
         facts=facts,
         queries=queries,
     )
+    if "weights" not in raw:
+        return request
+    if not from_1_4_0:
+        raise _refuse(
+            "request.weights",
+            "is an addition of format 1-4-0, and this document names an earlier format: "
+            f"name {REQUEST_SCHEMA_URL_1_4_0} in _schemaURL",
+        )
+    return replace(request, weights=_weights(raw["weights"], asked_classes(request)))
 
 
 def load_request_text(text: str, *, name: str = "profile request") -> ProfileRequest:
@@ -924,6 +963,8 @@ def request_document(request: ProfileRequest) -> Dict[str, Any]:
         ]
     if request.queries:
         document["queries"] = _queries_document(request.queries)
+    if request.weights is not None:
+        document["weights"] = {name: weight for name, weight in request.weights}
     return document
 
 
@@ -1002,10 +1043,13 @@ class RequestWorkload:
 def _schema_url_of(request: ProfileRequest) -> str:
     """The earliest format that holds every addition the request uses, so one without keeps its text.
 
-    Format 1-3-0 when the request holds an addition of :data:`_ADDITIONS_OF_1_3_0`, 1-2-0 when it
+    Format 1-4-0 when the request holds weights, 1-3-0 when it holds an addition of
+    :data:`_ADDITIONS_OF_1_3_0`, 1-2-0 when it
     holds one of :data:`_ADDITIONS_OF_1_2_0`, 1-1-0 when it holds one of that format, and 1-0-0
     otherwise.
     """
+    if request.weights is not None:
+        return REQUEST_SCHEMA_URL_1_4_0
     if any(
         addition.held(entry)
         for addition in _ADDITIONS_OF_1_3_0
@@ -1066,6 +1110,7 @@ _READ_FORMATS: Tuple[str, ...] = (
     REQUEST_SCHEMA_URL_1_1_0,
     REQUEST_SCHEMA_URL_1_2_0,
     REQUEST_SCHEMA_URL_1_3_0,
+    REQUEST_SCHEMA_URL_1_4_0,
 )
 
 
@@ -1120,6 +1165,62 @@ def _history(value: Any, where: str, columns: Sequence[RequestColumn]) -> Reques
         if domains[name] != CATEGORY:
             raise _refuse(f"{where}.columns[{position}]", "names a column that is not categorical")
     return RequestHistory(columns=names)
+
+
+def asked_classes(request: ProfileRequest) -> Tuple[str, ...]:
+    """The classes of statistics *request* asks something of, in name order (section 9).
+
+    A class is asked when the request holds at least one of the asks it covers: a non-empty list,
+    a ``history`` object or ``rowCount: true``. Facts and workloads belong to no class.
+    """
+    tables, links = request.tables, request.relationships
+    columns = [column for table in tables for column in table.columns]
+    asked = {
+        "cliques": any(table.clique_columns for table in tables),
+        "columns": any(table.row_count for table in tables)
+        or any(
+            column.metrics or any(item != NULL_COUNT for item in column.statistics)
+            for column in columns
+        ),
+        "dates": any(table.date_pairs or table.calendar for table in tables),
+        "history": any(table.history is not None for table in tables),
+        "linked": any(link.linked for link in links),
+        "nullCounts": any(NULL_COUNT in column.statistics for column in columns),
+        "queries": bool(request.queries),
+        "rankCorrelations": any(table.rank_correlations for table in tables),
+        "relationships": any(
+            link.statistics or link.group_by or link.dates or link.exposure for link in links
+        ),
+    }
+    return tuple(name for name in WEIGHT_CLASSES if asked[name])
+
+
+def _weights(value: Any, asked: Sequence[str]) -> Tuple[Tuple[str, int], ...]:
+    """The request's ``weights``: a whole number from 1 to :data:`MOST_WEIGHT` for every class in
+    *asked* and for no other class, read in name order."""
+    if not isinstance(value, Mapping):
+        raise _refuse("request.weights", f"expected a mapping, got {type(value).__name__}")
+    raw: Mapping[str, Any] = value
+    for name in raw:
+        if name not in WEIGHT_CLASSES:
+            raise _refuse(
+                f"request.weights.{_scalar(name)}",
+                "is not a class of weights: one of " + ", ".join(WEIGHT_CLASSES),
+            )
+    for name in sorted(raw):
+        weight = raw[name]
+        if (
+            isinstance(weight, bool)
+            or not isinstance(weight, int)
+            or not 1 <= weight <= MOST_WEIGHT
+        ):
+            raise _refuse(f"request.weights.{name}", f"is a whole number from 1 to {MOST_WEIGHT}")
+        if name not in asked:
+            raise _refuse(f"request.weights.{name}", "weighs a class the request asks nothing of")
+    for name in asked:
+        if name not in raw:
+            raise _refuse("request.weights", f"does not weigh the asked class {name!r}")
+    return tuple((name, raw[name]) for name in WEIGHT_CLASSES if name in raw)
 
 
 def _entries_of(request: ProfileRequest, section: str) -> Sequence[Any]:
