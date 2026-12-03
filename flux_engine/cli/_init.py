@@ -21,7 +21,7 @@ import sys
 from dataclasses import dataclass, replace
 from importlib import metadata
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import unquote, urlparse
 
 from flux_engine.api.stages import StageResult
@@ -193,24 +193,39 @@ def run_init(
     declared = _history_declared(history, contract, profile, window)
     if isinstance(declared, StageResult):
         return declared
+    flags = {
+        "strict": strict,
+        "allow": allow,
+        "consumers": consumers,
+        "window": given,
+        "history": declared,
+        "clone": clone,
+    }
+    return _written_project(directory, (contract, profile), request, overlays, flags)
+
+
+def _written_project(
+    directory: str,
+    inputs: Tuple[Optional[str], Optional[str]],
+    request: Optional[str],
+    overlays: Tuple[str, ...],
+    flags: Mapping[str, Any],
+) -> StageResult:
+    """The project for *inputs*, the contract and the profile: a bundle, a profile request or the starter.
+
+    *flags* are the fields of :class:`_AuthorRequest` besides the two inputs (``--strict``,
+    ``--allow``, ``--consumers``, the window, the history and ``--clone``).
+    """
+    contract, profile = inputs
     if contract is not None and profile is not None:
-        asked = _AuthorRequest(
-            contract,
-            profile,
-            strict,
-            allow,
-            consumers=consumers,
-            window=given,
-            history=declared,
-            clone=clone,
-        )
+        asked = _AuthorRequest(contract, profile, **flags)
         if overlays:
             return run_author_overlays(directory, asked, overlays)
         return run_author(directory, asked)
     if contract is not None:
         from flux_engine.cli._request import run_request
 
-        return run_request(directory, contract, request, consumers=consumers)
+        return run_request(directory, contract, request, consumers=flags["consumers"])
     return _starter_written(directory)
 
 

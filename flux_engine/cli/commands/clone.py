@@ -122,6 +122,10 @@ _TO_HELP = (
     "tick is relayed once it is committed, one JSON line per row naming its stream, tick and "
     "columns (a Kafka target is not built yet)"
 )
+_PROFILE_HELP = (
+    "the profile document the bundle's Simulation pins, as fluxsim run --profile takes it: a "
+    "bundle that fluxsim init wrote from a profile needs it"
+)
 _BEHIND_HELP = (
     "when a paced run falls a whole tick behind: wait (catch up, the default) or fail "
     "(stop with a refusal); a tick is never skipped or reordered"
@@ -179,23 +183,10 @@ def _add_wait(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Add ``fluxsim clone`` to *sub*, the commands of the ``fluxsim`` parser."""
-    clone_p = sub.add_parser(
-        "clone",
-        help=(
-            "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, "
-            "start, step, replay, verify, try"
-        ),
-        description=(
-            "A living clone runs the world of a recorded run on past the end of its history, "
-            "one tick at a time, and keeps a record any tool can verify: one leaf per tick and a "
-            "Merkle tree head over them. Nothing about the pace or where a run paused is in a "
-            "digest. No row depends on the tick size, but the head does."
-        ),
-    )
-    clone_sub = clone_p.add_subparsers(dest="clone_command", title="commands", metavar="<command>")
-
+def _add_start_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone start`` to *clone_sub*."""
     start_p = clone_sub.add_parser(
         "start",
         help="start a clone of a recorded run",
@@ -218,7 +209,13 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     start_p.add_argument("--simulation-id", default=None, help="the Simulation to clone")
     _add_state_dir(start_p)
     _add_json_flag(start_p)
+    start_p.set_defaults(stage_name="clone-start")
 
+
+def _add_step_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone step`` to *clone_sub*."""
     step_p = clone_sub.add_parser(
         "step",
         help="step a clone on",
@@ -236,7 +233,13 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     _add_stop(step_p)
     _add_state_dir(step_p)
     _add_json_flag(step_p)
+    step_p.set_defaults(stage_name="clone-step")
 
+
+def _add_resume_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone resume`` to *clone_sub*."""
     resume_p = clone_sub.add_parser(
         "resume",
         help="run a paused clone on, or resume a stopped one from its latest checkpoint",
@@ -268,7 +271,13 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     _add_wait(resume_p)
     _add_state_dir(resume_p)
     _add_json_flag(resume_p)
+    resume_p.set_defaults(stage_name="clone-resume")
 
+
+def _add_try_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone try`` to *clone_sub*."""
     try_p = clone_sub.add_parser(
         "try",
         help="the first ticks of a clone, printed: a built-in demo world, or a bundle",
@@ -305,10 +314,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         "--profile",
         default=None,
         metavar="FILE",
-        help=(
-            "the profile document the bundle's Simulation pins, as fluxsim run --profile takes "
-            "it: a bundle that fluxsim init wrote from a profile needs it"
-        ),
+        help=_PROFILE_HELP,
     )
     try_p.add_argument(
         "--watch",
@@ -325,7 +331,13 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         help="write the demo world's bundle into DIR, a new or empty directory, and run nothing",
     )
     _add_json_flag(try_p)
+    try_p.set_defaults(stage_name="clone-try")
 
+
+def _add_status_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone status`` to *clone_sub*."""
     status_p = clone_sub.add_parser(
         "status",
         help="show where a clone stands",
@@ -343,7 +355,13 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         help="read again every second until interrupted, showing ticks per second and lag",
     )
     _add_json_flag(status_p)
+    status_p.set_defaults(stage_name="clone-status")
 
+
+def _add_up_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone up`` to *clone_sub*."""
     up_p = clone_sub.add_parser(
         "up",
         help="run a bundle's genesis and keep a clone of it going until stopped",
@@ -369,10 +387,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         "--profile",
         default=None,
         metavar="FILE",
-        help=(
-            "the profile document the bundle's Simulation pins, as fluxsim run --profile takes "
-            "it: a bundle that fluxsim init wrote from a profile needs it"
-        ),
+        help=_PROFILE_HELP,
     )
     up_p.add_argument("--to", default=None, metavar="TARGET", help=_TO_HELP)
     up_p.add_argument(
@@ -393,7 +408,13 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     _add_stop(up_p)
     _add_state_dir(up_p)
     _add_json_flag(up_p)
+    up_p.set_defaults(stage_name="clone-up")
 
+
+def _add_pause_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone pause`` to *clone_sub*."""
     pause_p = clone_sub.add_parser(
         "pause",
         help="ask a running clone to pause",
@@ -406,7 +427,13 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     pause_p.add_argument("clone", help="the clone directory")
     _add_wait(pause_p)
     _add_json_flag(pause_p)
+    pause_p.set_defaults(stage_name="clone-pause")
 
+
+def _add_speed_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone speed`` to *clone_sub*."""
     speed_p = clone_sub.add_parser(
         "speed",
         help="give a running clone a new pace",
@@ -419,7 +446,13 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     speed_p.add_argument("pace", help=_PACE_HELP)
     _add_wait(speed_p)
     _add_json_flag(speed_p)
+    speed_p.set_defaults(stage_name="clone-speed")
 
+
+def _add_stop_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone stop`` to *clone_sub*."""
     stop_p = clone_sub.add_parser(
         "stop",
         help="ask a running clone to stop",
@@ -432,7 +465,13 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     stop_p.add_argument("clone", help="the clone directory")
     _add_wait(stop_p)
     _add_json_flag(stop_p)
+    stop_p.set_defaults(stage_name="clone-stop")
 
+
+def _add_replay_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone replay`` to *clone_sub*."""
     replay_p = clone_sub.add_parser(
         "replay",
         help="recompute a clone's head from the bundle and the run alone",
@@ -457,7 +496,13 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     replay_p.add_argument("--simulation-id", default=None, help="the Simulation to clone")
     _add_state_dir(replay_p)
     _add_json_flag(replay_p)
+    replay_p.set_defaults(stage_name="clone-replay")
 
+
+def _add_verify_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone verify`` to *clone_sub*."""
     verify_p = clone_sub.add_parser(
         "verify",
         help="read a clone back and check its record, its row order and its windows",
@@ -505,18 +550,37 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         ),
     )
     _add_json_flag(verify_p)
-
-    start_p.set_defaults(stage_name="clone-start")
-    step_p.set_defaults(stage_name="clone-step")
-    resume_p.set_defaults(stage_name="clone-resume")
-    try_p.set_defaults(stage_name="clone-try")
-    status_p.set_defaults(stage_name="clone-status")
-    replay_p.set_defaults(stage_name="clone-replay")
-    up_p.set_defaults(stage_name="clone-up")
-    pause_p.set_defaults(stage_name="clone-pause")
-    speed_p.set_defaults(stage_name="clone-speed")
-    stop_p.set_defaults(stage_name="clone-stop")
     verify_p.set_defaults(stage_name="clone-verify")
+
+
+def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Add ``fluxsim clone`` to *sub*, the commands of the ``fluxsim`` parser."""
+    clone_p = sub.add_parser(
+        "clone",
+        help=(
+            "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, "
+            "start, step, replay, verify, try"
+        ),
+        description=(
+            "A living clone runs the world of a recorded run on past the end of its history, "
+            "one tick at a time, and keeps a record any tool can verify: one leaf per tick and a "
+            "Merkle tree head over them. Nothing about the pace or where a run paused is in a "
+            "digest. No row depends on the tick size, but the head does."
+        ),
+    )
+    clone_sub = clone_p.add_subparsers(dest="clone_command", title="commands", metavar="<command>")
+
+    _add_start_parser(clone_sub)
+    _add_step_parser(clone_sub)
+    _add_resume_parser(clone_sub)
+    _add_try_parser(clone_sub)
+    _add_status_parser(clone_sub)
+    _add_up_parser(clone_sub)
+    _add_pause_parser(clone_sub)
+    _add_speed_parser(clone_sub)
+    _add_stop_parser(clone_sub)
+    _add_replay_parser(clone_sub)
+    _add_verify_parser(clone_sub)
 
 
 def _head_type(value: str) -> str:

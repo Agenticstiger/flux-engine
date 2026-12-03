@@ -445,11 +445,16 @@ async def sample(
 # code. Each result's ``stage`` is ``clone-<verb>``.
 
 
-def _clone_stage(name: str) -> Any:
-    """The stage function *name* of :mod:`flux_engine.clone.stages`, imported on first use."""
+async def _clone_call(
+    function: str, command: str, timeout: Optional[float], **arguments: Any
+) -> StageResult:
+    """Run *function* of :mod:`flux_engine.clone.stages` with *arguments*, off the event loop.
+
+    The module is imported on the first call, and the result is named ``clone-<command>``.
+    """
     from flux_engine.clone import stages
 
-    return getattr(stages, name)
+    return await _call(getattr(stages, function), timeout, f"clone-{command}", **arguments)
 
 
 async def clone_try(
@@ -469,10 +474,10 @@ async def clone_try(
     takes it. The result's ``artifacts["ticks"]`` holds one :class:`~flux_engine.api.clone.CloneTick`
     per tick.
     """
-    return await _call(
-        _clone_stage("try_stage"),
+    return await _clone_call(
+        "try_stage",
+        "try",
         timeout,
-        "clone-try",
         bundle=bundle,
         ticks=ticks,
         rows=rows,
@@ -509,10 +514,10 @@ async def clone_up(
     :func:`clone_speed` and :func:`clone_stop`. *clone_dir* defaults to a directory named from the
     bundle under *state_dir* (``.flux`` by default), where the genesis run is kept too.
     """
-    return await _call(
-        _clone_stage("up_stage"),
+    return await _clone_call(
+        "up_stage",
+        "up",
         timeout,
-        "clone-up",
         bundle=bundle,
         ticks=ticks,
         until=until,
@@ -535,27 +540,7 @@ async def clone_status(
     apart from the liveness probe, which asks for the writer lock without blocking and drops it at
     once.
     """
-    return await _call(_clone_stage("status_stage"), timeout, "clone-status", clone_dir=clone_dir)
-
-
-async def _clone_control(
-    verb: str,
-    clone_dir: Union[str, Path],
-    pace: Optional[str],
-    surface: str,
-    wait: float,
-    timeout: Optional[float],
-) -> StageResult:
-    return await _call(
-        _clone_stage("control_stage"),
-        timeout,
-        f"clone-{verb}",
-        verb=verb,
-        clone_dir=clone_dir,
-        pace=pace,
-        surface=surface,
-        wait=wait,
-    )
+    return await _clone_call("status_stage", "status", timeout, clone_dir=clone_dir)
 
 
 async def clone_pause(
@@ -573,7 +558,16 @@ async def clone_pause(
     ``artifacts["control"]`` is a :class:`~flux_engine.api.clone.CloneControlResult`. A system
     without ``fcntl`` (Windows) refuses with a usage error.
     """
-    return await _clone_control("pause", clone_dir, None, surface, wait, timeout)
+    return await _clone_call(
+        "control_stage",
+        "pause",
+        timeout,
+        verb="pause",
+        clone_dir=clone_dir,
+        pace=None,
+        surface=surface,
+        wait=wait,
+    )
 
 
 async def clone_resume(
@@ -594,10 +588,10 @@ async def clone_resume(
     resumed from its latest checkpoint, or from genesis with ``from_genesis=True``, and stepped to
     *ticks* or *until*, one of which it needs.
     """
-    return await _call(
-        _clone_stage("resume_stage"),
+    return await _clone_call(
+        "resume_stage",
+        "resume",
         timeout,
-        "clone-resume",
         clone_dir=clone_dir,
         from_genesis=from_genesis,
         ticks=ticks,
@@ -618,7 +612,16 @@ async def clone_speed(
     timeout: Optional[float] = None,
 ) -> StageResult:
     """``fluxsim clone speed``: the running clone takes a new *pace* within 200 ms, from a new anchor."""
-    return await _clone_control("speed", clone_dir, pace, surface, wait, timeout)
+    return await _clone_call(
+        "control_stage",
+        "speed",
+        timeout,
+        verb="speed",
+        clone_dir=clone_dir,
+        pace=pace,
+        surface=surface,
+        wait=wait,
+    )
 
 
 async def clone_stop(
@@ -629,4 +632,13 @@ async def clone_stop(
     timeout: Optional[float] = None,
 ) -> StageResult:
     """``fluxsim clone stop``: the running clone commits the tick in hand, checkpoints and exits."""
-    return await _clone_control("stop", clone_dir, None, surface, wait, timeout)
+    return await _clone_call(
+        "control_stage",
+        "stop",
+        timeout,
+        verb="stop",
+        clone_dir=clone_dir,
+        pace=None,
+        surface=surface,
+        wait=wait,
+    )
