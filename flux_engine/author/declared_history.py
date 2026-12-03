@@ -7,7 +7,7 @@
 The file is one YAML document, a mapping, read as an overlay file is
 (:func:`flux_engine.seam.overlay.read_overlay_file`): a regular file within the size a bundle file
 may have, UTF-8, exactly one document. Its keys are a closed set: ``history`` (required, a
-non-empty list), ``snapshots``, ``events``, ``periods`` and ``asOf`` (lists) and ``timeBounds``
+non-empty list), ``snapshots``, ``events``, ``periods``, ``asOf`` and ``lifetimes`` (lists) and ``timeBounds``
 (``start`` and ``end``, read as ``--window`` is). The entries are written as the Simulation's
 namespace holds them (ADR 0017 for ``history``, ADR 0027 for the projections and ``asOf``), so the
 file is the bundle's own spelling and the plan checks the entries themselves.
@@ -42,9 +42,17 @@ __all__ = [
 ]
 
 #: The keys of a history file; every other key is refused.
-HISTORY_FILE_KEYS = ("history", "snapshots", "events", "periods", "asOf", "timeBounds")
+HISTORY_FILE_KEYS = (
+    "history",
+    "snapshots",
+    "events",
+    "periods",
+    "asOf",
+    "lifetimes",
+    "timeBounds",
+)
 
-_LISTS = ("snapshots", "events", "periods", "asOf")
+_LISTS = ("snapshots", "events", "periods", "asOf", "lifetimes")
 _PROJECTIONS = ("snapshots", "events", "periods")
 
 
@@ -66,6 +74,9 @@ class DeclaredHistory:
     as_of: Optional[Tuple[Mapping[str, Any], ...]] = None
     #: The window the file gives, RFC 3339 texts, or ``None``.
     time_bounds: Optional[Tuple[str, str]] = None
+    #: The ``lifetimes`` entries the file gives: each is the lifetime of its emit, in place of the
+    #: one init would write for it.
+    lifetimes: Tuple[Mapping[str, Any], ...] = ()
 
     def history_entries(self) -> List[Dict[str, Any]]:
         """A copy of the ``history`` entries, as given."""
@@ -74,6 +85,10 @@ class DeclaredHistory:
     def projection_entries(self, key: str) -> List[Dict[str, Any]]:
         """A copy of the ``snapshots``, ``events`` or ``periods`` entries, as given."""
         return [copy.deepcopy(dict(entry)) for entry in getattr(self, key)]
+
+    def lifetime_entries(self) -> List[Dict[str, Any]]:
+        """A copy of the ``lifetimes`` entries, as given."""
+        return [copy.deepcopy(dict(entry)) for entry in self.lifetimes]
 
     def as_of_entries(self) -> Optional[List[Dict[str, Any]]]:
         """A copy of the ``asOf`` entries, or ``None`` when the file gives none."""
@@ -185,6 +200,7 @@ def read_history_file(path: Path) -> DeclaredHistory:
         periods=lists["periods"],
         as_of=lists["asOf"] if "asOf" in document else None,
         time_bounds=_time_bounds(document, name),
+        lifetimes=lists["lifetimes"],
     )
 
 

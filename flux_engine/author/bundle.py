@@ -4971,7 +4971,7 @@ def _author_bundle(
         [expose for expose in planned.drawn if expose.skipped is None],
         _follows_the_entity(planned.authored, histories),
     )
-    dated = _dated_columns(planned, window, fallbacks, histories, projections)
+    dated = _dated_columns(planned, window, fallbacks, histories, projections, declared)
     _release_dated_columns(planned.authored, dated)
     _trade_fitted_ends(planned.authored, histories, dated)
     bound = _keep_within_parent_lives(planned.keys, histories, dated) if declared is None else []
@@ -5553,8 +5553,12 @@ def _dated_columns(
     fallbacks: _Fallbacks,
     histories: _Histories,
     projections: Projected,
+    declared_history: Optional[DeclaredHistory] = None,
 ) -> Any:
     """Declare the dates of the written exposes: ``within`` entries, exposures and ``rates``.
+
+    A history file's ``lifetimes`` entries are the lifetimes of their emits, and each entry that
+    reads a lifetime is written against them.
 
     A column a written history, or a projection entry of it, sets is dated by no lifetime and no
     ``within`` entry, and a snapshot whose history sets both dates of a pair takes no lifetime
@@ -5562,53 +5566,59 @@ def _dated_columns(
     """
     history_columns = _history_columns(planned, histories, projections)
     snapshots = {str(entry["emit"]) for entry in projections.snapshots}
-    declared = declare_dates(
-        planned.reading.profile,
-        {
-            expose.expose_id: DatedExpose(
-                kinds={name: kind for name, kind in expose.kinds.items() if kind in DATE_KINDS},
-                blocked=frozenset(expose.derives)
-                | frozenset(expose.dependents)
-                | frozenset(expose.copies)
-                | frozenset(plan.name for plan in expose.columns if plan.fixed),
-                columns=frozenset(expose.kinds),
-                history={
-                    name: f"{label} sets {name!r}"
-                    for name, label in _setters(expose, history_columns)
-                },
-                projected_keys={
-                    name: f"{label} sets its foreign key {name!r}"
-                    for name, label in _setters(expose, history_columns)
-                    if label != _HISTORY_LABEL
-                },
-                carried=_carried_by_snapshot(expose, projections, snapshots),
-                orders=tuple(contract_date_orders(planned.contract["exposes"][expose.index])),
-                required=frozenset(
-                    name
-                    for name, context in expose.contexts.items()
-                    if name in expose.kinds and context.column.required
-                ),
-                bounds=_date_bounds(expose),
-                declared=_declared_spans(expose, planned.contract),
-                spreads=_date_spreads(expose),
-                rows=expose.rows,
-                window=_validity_window(expose, planned.contract["exposes"][expose.index]),
-            )
-            for expose in planned.authored
-            if not expose.reference
-        },
-        planned.keys,
-        window_end=window_end_ms(window[1]),
-        window_start=window_start_ms(window[0]),
-        minimum_cell=planned.reading.minimum_cell,
-        declined_exposures={
-            **fallbacks.declined,
-            **_drawn_exposures(planned.authored, planned.keys),
-            **_copied_exposures(_copied_picks(planned.contract)),
-        },
-        declined_within=fallbacks.undated,
-        declined_rates=fallbacks.unrated,
-    )
+    given = declared_history.lifetime_entries() if declared_history is not None else []
+    try:
+        declared = declare_dates(
+            planned.reading.profile,
+            {
+                expose.expose_id: DatedExpose(
+                    kinds={name: kind for name, kind in expose.kinds.items() if kind in DATE_KINDS},
+                    blocked=frozenset(expose.derives)
+                    | frozenset(expose.dependents)
+                    | frozenset(expose.copies)
+                    | frozenset(plan.name for plan in expose.columns if plan.fixed),
+                    columns=frozenset(expose.kinds),
+                    history={
+                        name: f"{label} sets {name!r}"
+                        for name, label in _setters(expose, history_columns)
+                    },
+                    projected_keys={
+                        name: f"{label} sets its foreign key {name!r}"
+                        for name, label in _setters(expose, history_columns)
+                        if label != _HISTORY_LABEL
+                    },
+                    carried=_carried_by_snapshot(expose, projections, snapshots),
+                    orders=tuple(contract_date_orders(planned.contract["exposes"][expose.index])),
+                    required=frozenset(
+                        name
+                        for name, context in expose.contexts.items()
+                        if name in expose.kinds and context.column.required
+                    ),
+                    bounds=_date_bounds(expose),
+                    declared=_declared_spans(expose, planned.contract),
+                    spreads=_date_spreads(expose),
+                    rows=expose.rows,
+                    window=_validity_window(expose, planned.contract["exposes"][expose.index]),
+                )
+                for expose in planned.authored
+                if not expose.reference
+            },
+            planned.keys,
+            window_end=window_end_ms(window[1]),
+            window_start=window_start_ms(window[0]),
+            minimum_cell=planned.reading.minimum_cell,
+            declined_exposures={
+                **fallbacks.declined,
+                **_drawn_exposures(planned.authored, planned.keys),
+                **_copied_exposures(_copied_picks(planned.contract)),
+            },
+            declined_within=fallbacks.undated,
+            declined_rates=fallbacks.unrated,
+            given_lifetimes=given,
+            given_by=declared_history.name if declared_history is not None else "",
+        )
+    except DeclaredHistoryError as error:
+        raise AuthorError(str(error)) from None
     _declare_end_ranges(planned.authored, declared.end_ranges)
     return declared
 

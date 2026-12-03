@@ -543,6 +543,13 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `asked_classes` names the classes a request asks, `WEIGHT_CLASSES` the nine of the specification. An earlier
   format that holds weights, an unknown class, a class nothing is asked of and an asked class left unweighed are
   each refused with `FLX-5038`, naming it. A request with no weights keeps its format and bytes.
+- A history file (`fluxsim init --history`) may carry `lifetimes` entries, spelled as the bundle's own. Each is checked
+  with the bundle's lifetime checks and refused (exit 1) naming `lifetimes[i]` and never quoting the file's values:
+  an unknown key, an emit init does not write, two entries for one emit, a start equal to its end, a column that is
+  not DATE or TIMESTAMP or ends of two types, and a lifetime on a history's own emit. A file lifetime replaces the
+  one init would write for that emit, and every entry that reads a lifetime (`within`, exposures, rates, the end
+  column's range, a history's `parent.lifetime`) is written against the lifetime in force. A file with no
+  `lifetimes` writes the bundle it wrote before.
 
 ## 0.14.0 - 2026-11-29
 
