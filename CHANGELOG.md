@@ -103,7 +103,7 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   counts by the rho its loss bounds (a stated rho, a pure-DP or Laplace epsilon as epsilon squared over 2, a Gaussian
   or discrete Gaussian by its noise), a partial release too and `k^2` times at a finer unit, and the releases of one
   set of records may spend at most rho 1 whatever floor the run must meet (`FLX-4010`). A release with no rho bound,
-  an approximate-DP or Poisson-subsampled event, is refused, as is a set of records the ledger cannot compose. The
+  an approximate-DP event at a delta above 0, is refused, as is a set of records the ledger cannot compose. The
   built-in ceiling is the smaller of epsilon 10 and the ledger's conversion of rho 1 (about 9.52 at `1e-9`), and a
   `maximumLoss` above it, at the built-in delta or its own, is refused (`FLX-3105`). A profile or a `P4` generator
   whose stated loss alone is past the budget is refused when `plan` or `ship` reads it, before any row is made. A run

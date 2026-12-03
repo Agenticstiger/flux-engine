@@ -337,12 +337,16 @@ privacy claim it prints is read against this record before it merges.
 and no option raises it. It is held in rho, release by release. A release counts by the rho its loss bounds: its
 stated rho; a pure-DP epsilon (a Laplace of multiplier `m` has epsilon `1/m`, and `EpsilonDeltaDpEvent` at delta 0)
 as `epsilon^2 / 2` (Bun and Steinke 2016, Proposition 1.4); a Gaussian of multiplier `m` as `1/(2 m^2)`; a discrete
-Gaussian as `D^2/(2 s^2)` (Canonne, Kamath and Steinke 2020); compositions add, and an entry at a finer unit of group
-`k` counts `k^2` times. The pinned release counts by its stated loss's bound, which the profile reader has shown
+Gaussian as `D^2/(2 s^2)` (Canonne, Kamath and Steinke 2020); a Poisson-subsampled Gaussian as its inner Gaussian,
+since subsampling never raises a Renyi divergence; compositions add, and an entry at a finer unit of group `k` counts
+`k^2` times. The pinned release counts by its stated loss's bound, which the profile reader has shown
 bounds its parts, and by its parts' where the stated loss has none (an approximate-DP profile). A partial entry
-counts too: its event bounds at least what it covers. The releases of one set of records may spend at most rho 1,
+counts too: its event bounds at least what it covers, so a set that holds one states its spend as a lower bound. A
+`P4` generator whose account states a loss and no event enters no total a floor reads, yet spends its stated loss,
+at the pinned profile's unit; a generator whose model digest is the pinned profile's is refused (`FLX-4006`). The
+releases of one set of records may spend at most rho 1,
 whatever floor the run must meet (`FLX-4010`, named by the rho spent). A release with no rho bound, an
-approximate-DP event at a delta above 0 or a Poisson-subsampled Gaussian, cannot be held to the budget and is
+approximate-DP event at a delta above 0, cannot be held to the budget and is
 refused: the budget fails closed. So is a set of records the ledger cannot compose, with or without a floor, rather
 than leaving its other releases unchecked. Measured as an epsilon at a delta instead, a Laplace release of epsilon 9.5
 would pass under the ceiling at `1e-9` while spending rho 45; held in rho it is refused.
@@ -371,7 +375,7 @@ digest under `privacyReceipt`, and the run digest carries the same key, so the r
 the run digest and travels with the run in the evidence pack. Both keys are present only for such a run, so every
 plan of a run with no account, and every recorded plan, keeps its bytes; a new plan of a run that rests on a private
 release gains the key, so its digest and run id differ from a plan made before it. `apply` refuses a run whose
-receipt is missing, does not hash to the plan's key, writes a key twice or has no canonical form, and a receipt
+receipt is missing, does not hash to the plan's key, writes a key twice or holds a value the canonical form cannot hold, and a receipt
 beside a plan that names none (`FLX-2102`); a replay and a clone copy the receipt into their scratch run with the
 plan. The accountant is named by the arithmetic's version, `flux-ledger/1`, not the engine's, so an engine release
 that keeps the arithmetic keeps the receipt's bytes.

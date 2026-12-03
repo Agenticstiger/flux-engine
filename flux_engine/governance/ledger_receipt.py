@@ -24,7 +24,13 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from flux_engine.core.digest import digest_of_document
 from flux_engine.governance import ledger as L
-from flux_engine.governance.ledger_ceiling import LIFETIME_RHO, Ceiling, shown, spent_rho
+from flux_engine.governance.ledger_ceiling import (
+    LIFETIME_RHO,
+    Ceiling,
+    shown,
+    spent_rho,
+    statement_entries,
+)
 
 __all__ = [
     "RECEIPT_FORMAT",
@@ -171,7 +177,7 @@ def receipt_document(
             mechanisms.update(mechanisms_of(entry.event))
         item: Dict[str, Any] = {}
         if any(entry.covers == "full" for entry in entries):
-            total = L.compose(entries, ceiling.delta, ledger.unit)
+            entries, total = statement_entries(ledger.entries, ledger.unit, ceiling.delta, claims)
             item["ledger"] = ledger_document(entries, ledger.unit, total)
         else:
             item["uncovered"] = {
@@ -182,6 +188,9 @@ def receipt_document(
                 "complete": False,
             }
         item["spent"] = {"rho": shown(spent_rho(ledger.entries, ledger.unit, ceiling, claims))}
+        if any(entry.covers == "partial" for entry in ledger.entries):
+            # A partial entry's event bounds only what it covers: what it leaves out is not counted.
+            item["spent"]["atLeast"] = True
         if ledger.records is not None:
             item["records"] = ledger.records
         if ledger.listed:

@@ -103,6 +103,8 @@ GAUSS = L.GaussianDpEvent(Decimal(2))
         (L.LaplaceDpEvent(Decimal(2)), "0.125"),  # epsilon 1/m, pure DP, epsilon^2 / 2
         (L.EpsilonDeltaDpEvent(Decimal(1), Decimal(0)), "0.5"),
         (L.SelfComposedDpEvent(GAUSS, 3), "0.375"),
+        # subsampling never raises a Renyi divergence: the inner Gaussian bounds the step
+        (L.PoissonSampledDpEvent(Decimal("0.01"), GAUSS), "0.125"),
         (L.ComposedDpEvent((GAUSS, L.ZCDpEvent(Decimal("0.5")))), "0.625"),
     ],
     ids=lambda value: type(value).__name__ if not isinstance(value, str) else value,
@@ -115,7 +117,7 @@ def test_an_event_has_the_rho_bound_of_its_mechanism(event: L.Event, rho: str) -
     "event",
     [
         L.EpsilonDeltaDpEvent(Decimal("0.1"), Decimal("0.000000001")),
-        L.PoissonSampledDpEvent(Decimal("0.01"), GAUSS),
+        L.ComposedDpEvent((GAUSS, L.EpsilonDeltaDpEvent(Decimal("1"), Decimal("1e-9")))),
     ],
     ids=lambda value: type(value).__name__,
 )
@@ -172,7 +174,7 @@ def test_a_gaussian_at_exactly_rho_one_is_within_the_budget() -> None:
     [
         # (9.5, 1e-12) converts under epsilon 9.52 at 1e-9, yet it has no rho: refused, not passed.
         L.EpsilonDeltaDpEvent(Decimal("9.5"), Decimal("0.000000000001")),
-        L.PoissonSampledDpEvent(Decimal("0.01"), GAUSS),
+        L.SelfComposedDpEvent(L.EpsilonDeltaDpEvent(Decimal("1"), Decimal("1e-10")), 2),
     ],
     ids=lambda value: type(value).__name__,
 )

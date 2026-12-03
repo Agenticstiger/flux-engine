@@ -336,4 +336,4 @@ def test_a_set_with_no_full_cover_entry_is_written_with_no_total() -> None:
     assert "ledger" not in item
     assert item["uncovered"]["complete"] is False
     assert "total" not in item["uncovered"]
-    assert item["spent"] == {"rho": "0.2"}
+    assert item["spent"] == {"rho": "0.2", "atLeast": True}

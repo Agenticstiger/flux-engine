@@ -186,4 +186,4 @@ def beyond_the_lifetime_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     from flux_engine.governance import ledger_ceiling
 
     monkeypatch.setattr(ledger_ceiling, "check_stated_loss", lambda loss, *, where: None)
-    monkeypatch.setattr(ledger_ceiling, "check_budget", lambda total, ceiling: None)
+    monkeypatch.setattr(ledger_ceiling, "check_budget", lambda *args, **kwargs: None)

@@ -218,7 +218,7 @@ def _plan_receipt(layout: RunLayout, document: Mapping[str, Any]) -> None:
         if isinstance(receipt, dict):
             found = receipt_digest(receipt)
     except (FluxError, OSError, RecursionError, ValueError):
-        found = None  # unreadable, a key twice, or no canonical form: not the receipt it names
+        found = None  # unreadable, a key twice, or a value the canonical form cannot hold
     if found != named:
         raise FluxError(FLX_2102, f"{path} does not hash to the plan's {RECEIPT_KEY}; {remedy}")
 

@@ -190,8 +190,9 @@ def test_a_generator_event_joins_the_pinned_profile_and_the_total_is_held(tmp_pa
     with pytest.raises(FluxError) as caught:
         _gate(_with_generator(_bundle(second), above), second)
     assert caught.value.code.code == "FLX-4010"
-    assert "spend rho" in str(caught.value)
-    assert "the budget of these records is rho 1" in str(caught.value)
+    # The account's stated rho alone is past the budget, so it is refused before its event is
+    # composed with the pinned profile's.
+    assert "the generator of subscriber states rho 3" in str(caught.value)
 
 
 def test_a_generator_past_the_budget_is_refused_with_no_floor(tmp_path: Path) -> None:
@@ -248,3 +249,57 @@ def test_a_partial_profile_counts_toward_the_budget_with_no_floor(tmp_path: Path
         _gate(_with_generator(bundle, near), tmp_path)
     assert caught.value.code.code == "FLX-4010", str(caught.value)
     assert "spend rho" in str(caught.value)
+
+
+def _approximate(profile: Dict[str, Any]) -> None:
+    """The cliques under approximate DP, each epsilon 3 at delta 5e-7, inside epsilon 6 at 1e-6."""
+    profile["privacy"]["measure"] = "approximateDP"
+    profile["privacy"]["privacyLoss"] = {"epsilon": "6", "delta": "0.000001"}
+    for clique in profile["tables"]["subscriber"]["cliques"]:
+        clique["noise"]["privacyLoss"] = {"epsilon": "3", "delta": "0.0000005"}
+
+
+def test_an_approximate_dp_profile_whose_delta_reaches_the_ceilings_is_planned(
+    tmp_path: Path,
+) -> None:
+    # Its stated loss leaves nothing to convert at the ceiling's delta, so the receipt enters it by
+    # its Gaussian parts, which the stated loss bounds; their rho is held to the budget.
+    outcome = _planned(_bundle(tmp_path, "none", change=_approximate), tmp_path)
+    assert outcome.exit_code == 0, outcome.stderr
+    run_dir = Path(outcome.artifacts["run_dir"])
+    receipt = json.loads((run_dir / "privacy-receipt.json").read_text("utf-8"))
+    (item,) = receipt["ledgers"]
+    assert item["ledger"]["entries"][0]["event"]["class_name"] != "EpsilonDeltaDpEvent"
+
+
+def test_a_bundle_ceiling_is_held_on_the_ledger_the_receipt_writes(tmp_path: Path) -> None:
+    # The stated loss composes above epsilon 4.5 at 1e-9, though the parts alone do not: the receipt
+    # writes the stated loss, so the ceiling is checked on it.
+    privacy = {"maximumLoss": {"epsilon": "4.5", "delta": "0.000000001"}}
+    outcome = _planned(_bundle(tmp_path, "none", privacy=privacy), tmp_path)
+    assert outcome.error_code == "FLX-4010", outcome.stderr
+
+
+def test_a_generator_stating_only_a_rho_past_the_budget_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(FluxError) as caught:
+        _gate(_with_generator(_bundle(tmp_path, "none"), _generator(rho="5")), tmp_path)
+    assert caught.value.code.code == "FLX-4010", str(caught.value)
+    assert "the generator of subscriber" in str(caught.value)
+
+
+def test_a_generator_with_no_event_spends_its_stated_loss_with_no_floor(tmp_path: Path) -> None:
+    # The pinned profile states rho 0.3; a generator stating rho 0.9 and no event spends it too.
+    with pytest.raises(FluxError) as caught:
+        _gate(_with_generator(_bundle(tmp_path, "none"), _generator(rho="0.9")), tmp_path)
+    assert caught.value.code.code == "FLX-4010", str(caught.value)
+    assert "spend rho 1.2" in str(caught.value)
+
+
+def test_a_generator_claiming_the_pinned_profiles_digest_is_refused(tmp_path: Path) -> None:
+    block = _generator(
+        event={"class_name": "ZCDpEvent", "rho": "0.1"}, privacyUnit={"expose": "subscriber"}
+    )
+    block["subscriber"]["model"]["digest"] = "sha256:" + "cd" * 32
+    with pytest.raises(FluxError) as caught:
+        _gate(_with_generator(_bundle(tmp_path, "none"), block), tmp_path)
+    assert caught.value.code.code == "FLX-4006", str(caught.value)

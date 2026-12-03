@@ -16,10 +16,10 @@ ceiling that loosens when it reads the bundle, without importing the evidence.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import ROUND_CEILING, ROUND_FLOOR, Context, Decimal
 from functools import lru_cache
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.core.errors import FluxError, get
 from flux_engine.governance import ledger as L
@@ -36,6 +36,7 @@ __all__ = [
     "read_maximum_loss",
     "rho_bound",
     "spent_rho",
+    "statement_entries",
     "shown",
     "shown_delta",
 ]
@@ -151,8 +152,9 @@ def rho_bound(event: L.Event) -> Optional[Decimal]:
     ``ZCDpEvent`` is its rho; a Gaussian of noise multiplier ``m`` is ``1/(2 m^2)``; a discrete
     Gaussian is ``D^2/(2 s^2)`` (Canonne, Kamath and Steinke 2020); a pure-DP release, a Laplace
     of multiplier ``m`` (epsilon ``1/m``) or ``EpsilonDeltaDpEvent`` with delta 0, is ``epsilon^2/2``
-    (Bun and Steinke 2016, Proposition 1.4); compositions add. An approximate-DP event (delta above
-    0) and a Poisson-subsampled Gaussian have no such bound.
+    (Bun and Steinke 2016, Proposition 1.4); a Poisson-subsampled Gaussian is bounded by its inner
+    Gaussian, since subsampling never raises a Renyi divergence; compositions add. An approximate-DP
+    event (delta above 0) has no such bound.
     """
     if isinstance(event, L.ZCDpEvent):
         return event.rho
@@ -166,6 +168,10 @@ def rho_bound(event: L.Event) -> Optional[Decimal]:
         if not event.delta.is_zero():
             return None
         return _UP.divide(_UP.multiply(event.epsilon, event.epsilon), Decimal(2))
+    if isinstance(event, L.PoissonSampledDpEvent):
+        # Sampling a record with probability q never raises the Renyi divergence of the mechanism
+        # it feeds (joint quasi-convexity), so the inner Gaussian's bound holds for the step.
+        return rho_bound(event.event)
     if isinstance(event, L.SelfComposedDpEvent):
         inner = rho_bound(event.event)
         return None if inner is None else _UP.multiply(inner, Decimal(event.count))
@@ -203,8 +209,8 @@ def spent_rho(
 
     Every entry counts, a partial one too (its event bounds at least what it covers), ``k^2`` times
     at a finer unit of group ``k``. A release in *stated* counts by its stated loss's rho bound when
-    that has one, and by its event's otherwise. An entry with no rho bound (an approximate-DP or a
-    subsampled event) cannot be held to the budget and is refused (``FLX-4010``): it fails closed.
+    that has one, and by its event's otherwise. An entry with no rho bound (an approximate-DP event at a
+    delta above 0) cannot be held to the budget and is refused (``FLX-4010``): it fails closed.
     """
     spent = Decimal(0)
     for entry in entries:
@@ -216,13 +222,38 @@ def spent_rho(
             raise FluxError(
                 FLX_4010,
                 f"the release {entry.release[:24]}... states its loss as an event with no rho "
-                f"bound (an approximate-DP or a subsampled event), so it cannot be held to the "
+                f"bound (an approximate-DP event at a delta above 0), so it cannot be held to the "
                 f"budget: {_budget_text(ceiling)}; state the release under zero-concentrated or "
-                "pure DP",
+                "pure DP, or its loss as the event of its rho bound",
             )
         group = _group(entry, unit)
         spent = _UP.add(spent, _UP.multiply(rho, Decimal(group * group)))
     return spent
+
+
+def statement_entries(
+    entries: Sequence[L.Entry],
+    unit: L.Unit,
+    delta: Decimal,
+    stated: Optional[Mapping[str, L.Event]] = None,
+) -> Tuple[List[L.Entry], L.Total]:
+    """The entries a receipt and a privacy statement write, and their total at *delta*.
+
+    A release in *stated* is entered with the event its stated loss defines (PRIVACY-STATEMENT-SPEC.md
+    section 3.4). Where that cannot compose at *delta*, an approximate-DP loss whose own delta leaves
+    nothing to convert the rest at, the release is entered with the event of its parts, which the
+    stated loss bounds. The budget's epsilon check and the receipt read the same entries.
+    """
+    if stated:
+        swapped = [
+            replace(entry, event=stated[entry.release]) if entry.release in stated else entry
+            for entry in entries
+        ]
+        try:
+            return swapped, L.compose(swapped, delta, unit)
+        except FluxError:
+            pass
+    return list(entries), L.compose(entries, delta, unit)
 
 
 def check_budget(
@@ -238,7 +269,6 @@ def check_budget(
     ledger, as it composes at the ceiling's delta, to its epsilon. The ledger refuses (its own code)
     an entry at a unit it cannot convert. Returns the spend.
     """
-    total = L.compose(entries, ceiling.delta, unit)
     spent = spent_rho(entries, unit, ceiling, stated)
     if spent > LIFETIME_RHO + _ARITHMETIC_SLACK:
         raise FluxError(
@@ -246,7 +276,10 @@ def check_budget(
             f"the releases of these records spend rho {shown(spent)}, past the budget: "
             f"{_budget_text(ceiling)}; release with a smaller budget, since no option raises it",
         )
-    if ceiling.source != BUILT_IN_SOURCE and total.epsilon > ceiling.epsilon:
+    if ceiling.source == BUILT_IN_SOURCE:
+        return spent
+    _, total = statement_entries(entries, unit, ceiling.delta, stated)
+    if total.epsilon > ceiling.epsilon:
         raise FluxError(
             FLX_4010,
             f"the run's ledger totals epsilon {shown(total.epsilon)} over its full-cover "

@@ -322,10 +322,51 @@ def _budget_ledgers(
         and release is not None
         else None
     )
-    generators = [account for account in map(generator_account, declared) if account]
+    generators = [
+        generator_account(item) or _stated_account(item, pinned)
+        for item in declared
+        if generator_account(item) is not None or _stated_account(item, pinned) is not None
+    ]
+    for account in generators:
+        if release is not None and account.entry.release == release:
+            from flux_engine.governance.ledger_errors import FLX_4006
+
+            raise FluxError(
+                FLX_4006,
+                f"a generator's model digest {release[:24]}... is the pinned profile's: a release is "
+                "entered once, under its own account",
+            )
     if pinned is None and not generators:
         return ()
     return run_ledgers(pinned, generators, delta=ceiling.delta)
+
+
+def _stated_account(item: Any, pinned: Any) -> Any:
+    """A ``P4`` account that states its loss and no event, entered by its stated loss for the budget.
+
+    With no event it enters no total a floor reads (ADR 0041 section 9), yet what it states is spent
+    from the records: a rho as ``ZCDpEvent``, an epsilon and delta as ``EpsilonDeltaDpEvent``, at the
+    pinned profile's unit (or its own expose's). An epsilon at a delta above 0 has no rho bound, so
+    the budget refuses it. ``None`` when it states no loss or names no model digest.
+    """
+    from flux_engine.governance import ledger as L
+    from flux_engine.governance.ledger_wiring import GeneratorAccount
+
+    privacy = getattr(item, "privacy", None)
+    digest = getattr(item, "model_digest", None)
+    if privacy is None or digest is None or privacy.event is not None:
+        return None
+    if privacy.rho is not None:
+        event: Any = L.ZCDpEvent(L._number(str(privacy.rho), "privacy.rho"))
+    elif privacy.epsilon is not None:
+        delta = L._number(str(privacy.delta or "0"), "privacy.delta")
+        event = L.EpsilonDeltaDpEvent(L._number(str(privacy.epsilon), "privacy.epsilon"), delta)
+    else:
+        return None
+    unit = pinned.entry.unit if pinned is not None else L.Unit(item.expose_id)
+    return GeneratorAccount(
+        L.Entry(digest, event, "full", unit), getattr(privacy, "records", None), ()
+    )
 
 
 def privacy_receipt(
@@ -393,10 +434,14 @@ def require_within_ceiling(
         check_stated_loss(privacy.get("privacyLoss"), where="the pinned profile")
     for item in declared_generators(simulation, where=where):
         stated = getattr(item, "privacy", None)
-        if item.grade is Pattern.P4 and stated is not None and stated.epsilon is not None:
+        if item.grade is not Pattern.P4 or stated is None:
+            continue
+        where_of = f"the generator of {item.expose_id}"
+        if stated.rho is not None:
+            check_stated_loss({"rho": str(stated.rho)}, where=where_of)
+        if stated.epsilon is not None:
             check_stated_loss(
-                {"epsilon": str(stated.epsilon), "delta": str(stated.delta)},
-                where=f"the generator of {item.expose_id}",
+                {"epsilon": str(stated.epsilon), "delta": str(stated.delta)}, where=where_of
             )
     if not strict:
         # No floor needs the ledger complete, yet the budget is the records' own: every set of
