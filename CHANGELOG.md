@@ -404,6 +404,26 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   ticks (default 10), `--rows` prints 0 to 100 rows of each stream per tick (default 3), `--tick` sets a tick's
   length (default `P1D`), and `--json` names the world, each stream's columns in order and every tick's row counts.
   The demo world's genesis run digest and its head after ten ticks are pinned by a test.
+- A running clone is steered through one file in its directory. A requester takes `control.lock`, writes
+  `control.json` (RFC 8785 JSON: a sequence number, the state asked for, `run`, `pause` or `stop`, a pace and the
+  surface that asked) only when the last request written has been acknowledged, and waits a bounded time for the
+  writer's answer in `live.json`, which also holds the writer's pace, ticks per second and lag. The writer reads
+  the file at each tick boundary and, while it waits for a paced tick or is paused, every 200 ms at most. A pause
+  commits the tick in hand, writes a checkpoint and waits with the directory's lock held; a resume and a new pace
+  start the pace again from now, so the ticks that follow are not late and `--behind fail` does not fire on them; a
+  stop commits the tick in hand, writes a checkpoint and ends the run (`stopped`). The file is refused, by name and
+  in the log, when it is not a regular file, is above 4 KiB, is not owned by the clone's owner or grants a group or
+  other permission, and the writer runs on. Neither file is in a leaf, a manifest, a checkpoint or a receipt, so a
+  clone paused, resumed and sped up has the head of one that was not, and `replay` and `verify` read neither.
+  Whether a clone is running is told by the directory's writer lock alone, which a probe asks for without blocking
+  and drops at once; a writer that starts retries the lock for a second, so a probe never makes it fail.
+- `flux_engine.api` gains the records of a living clone (`CloneView`, `CloneTick`, `CloneBadge`, `CloneReach`,
+  `StreamRows` and `CloneControlResult`, with the closed `CloneState`) and `__api_version__` moves from `"0.1"` to
+  `"0.2"`. `flux_engine.engine` gains `clone_try`, `clone_up`, `clone_status`, `clone_pause`, `clone_resume`,
+  `clone_speed` and `clone_stop`. `clone_up` without `detach` runs to `ticks` or `until`, and is refused without
+  either, since a clone that runs on is never run inside a call. `clone_status` reads the badge from one function
+  over the clone's recorded evidence: `declared numbers only` for a bundle that pins no profile,
+  `unverified: no privacy receipt` for a pinned profile with no receipt, and `unverified: not checked` otherwise.
 
 ## 0.14.0 - 2026-11-29
 

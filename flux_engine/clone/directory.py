@@ -13,6 +13,7 @@
     segments/<tick:012d>.manifest.json              the tick's commit: streams, entries, leaf
     checkpoints/                                    the checkpoints' store (ADR 0040)
     checkpoints.json                                the checkpoints kept, written after their blobs
+    control.json, control.lock, live.json           how a running clone is steered (not bound by anything)
 
 ``clone.json`` holds the clone's identity (``cloneId`` and the preimage it is the digest of, with
 a 32-byte random nonce), ``g`` and ``tickMs`` as decimal strings, the bundle's ``inputDigest``, the
@@ -42,7 +43,8 @@ says so (``FLX-3408``) and the directory can be removed. Any ``OSError`` the dir
 ``FLX-3408``, naming the errno.
 
 **One writer.** A writer handle holds an exclusive, non-blocking ``flock`` on the directory for as
-long as it lives; a second writer is refused at once. A reader takes no lock and sees the committed
+long as it lives; a second writer is refused once its retries, for up to a second, end (a liveness
+probe holds the lock for an instant). A reader takes no lock and sees the committed
 ticks only; a committed tick whose leaf line is not written yet is rebuilt from its manifest in
 the reader's memory, never written.
 
@@ -65,6 +67,7 @@ import os
 import re
 import stat
 import sys
+import time
 from pathlib import Path
 from typing import (
     Any,
@@ -92,9 +95,11 @@ __all__ = [
     "DIRECTORY_FORMAT",
     "MAX_FILE_BYTES",
     "CloneDirectory",
+    "CONTROL_FILES",
     "CloneDirectoryError",
     "clone_id_of",
     "new_manifest",
+    "writer_lock_held",
 ]
 
 #: The ``format`` member of ``clone.json``.
@@ -114,6 +119,12 @@ _SOURCE_NAME = "source.json"
 CHECKPOINT_STORE = "checkpoints"
 CHECKPOINT_RECEIPT = "checkpoints.json"
 _STREAMS_DIR = "streams"
+#: The files steering a running clone (ADR 0045 section 4): the request, the requesters' lock and
+#: the writer's acknowledgement. The layout admits them; nothing the directory binds reads them.
+CONTROL_FILES = ("control.json", "control.lock", "live.json")
+#: How long a writer that starts keeps trying the lock a liveness probe may hold for an instant.
+_LOCK_RETRY_SECONDS = 1.0
+_LOCK_RETRY_STEP = 0.01
 
 _MANIFEST_KEYS = frozenset(
     {"cloneId", "format", "g", "genesis", "inputDigest", "kernel", "preimage", "streams", "tickMs"}
@@ -545,11 +556,26 @@ if sys.platform == "win32":  # pragma: no cover - the CI matrix runs Linux and m
     _HELD_ERRNOS = _HELD_ERRNOS | {errno.EACCES, errno.EDEADLK}
 
 
+class _LockHeld(CloneDirectoryError):
+    """Another process holds the directory's lock (``FLX-3408``): the one lock failure worth retrying."""
+
+
 class _Lock:
     """An exclusive, non-blocking advisory lock on the clone directory, held until released."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, retry_seconds: float = 0.0) -> None:
         self._descriptor: Optional[int] = None
+        deadline = time.monotonic() + retry_seconds
+        while True:
+            try:
+                self._take(root)
+                return
+            except _LockHeld:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(_LOCK_RETRY_STEP)
+
+    def _take(self, root: Path) -> None:
         descriptor = -1
         try:
             if sys.platform == "win32":  # pragma: no cover - the CI matrix runs Linux and macOS
@@ -572,7 +598,7 @@ class _Lock:
     @staticmethod
     def _refusal(root: Path, error: OSError) -> CloneDirectoryError:
         if error.errno in _HELD_ERRNOS:
-            return CloneDirectoryError(f"another writer holds the clone directory {root}")
+            return _LockHeld(f"another writer holds the clone directory {root}")
         name = errno.errorcode.get(error.errno or 0, str(error.errno))
         return CloneDirectoryError(f"the clone directory cannot be locked ({name}): {root}")
 
@@ -586,6 +612,38 @@ class _Lock:
             os.lseek(descriptor, 0, os.SEEK_SET)
             msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
         os.close(descriptor)  # closing the descriptor drops a flock
+
+
+@_guarded_io
+def writer_lock_held(path: "os.PathLike[str] | str") -> bool:
+    """Whether a process holds the writer lock of the clone directory at *path* (ADR 0045 section 4).
+
+    A probe: it asks for the lock without blocking, and a lock it gets is dropped at once. It
+    repairs nothing and writes nothing, so it cannot disturb a live writer; the lock is asked for
+    shared, so two probes never refuse each other. A clone whose process died holds none, whatever
+    its ``live.json`` says.
+    """
+    with _no_links():
+        root = safeio.require_real_directory(path)
+    if sys.platform == "win32":  # pragma: no cover - the CI matrix runs Linux and macOS
+        try:
+            _Lock(root).release()
+        except _LockHeld:
+            return True
+        return False
+    import fcntl
+
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(root, flags)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except OSError as error:
+        if error.errno in _HELD_ERRNOS:
+            return True
+        raise
+    finally:
+        os.close(descriptor)  # closing the descriptor drops the lock
+    return False
 
 
 class CloneDirectory:
@@ -691,7 +749,8 @@ class CloneDirectory:
             root = safeio.require_real_directory(path)
         if not root.is_dir():
             raise CloneDirectoryError(f"{root} is not a clone directory")
-        lock = _Lock(root) if writer else None
+        # A writer that starts retries for a second: a liveness probe holds the lock for an instant.
+        lock = _Lock(root, retry_seconds=_LOCK_RETRY_SECONDS) if writer else None
         try:
             _audit(root)
             manifest = cls._read_manifest(root)
@@ -1055,6 +1114,7 @@ class CloneDirectory:
         _audit(self._root)
         expected = {"clone.json", "leaves.ndjson", "segments", _SOURCE_NAME}
         expected |= {CHECKPOINT_STORE, CHECKPOINT_RECEIPT}
+        expected |= set(CONTROL_FILES)
         if sys.platform == "win32":  # pragma: no cover - the lock file is Windows only
             expected.add(".lock")
         for entry in os.scandir(self._root):

@@ -32,6 +32,7 @@ the cold path of every command stays as it was.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from typing import Any, Dict, Tuple
 
@@ -105,7 +106,12 @@ def result_schema(stage: str) -> Dict[str, Any]:
 
 
 def _json_safe(value: Any) -> Any:
-    """Drop the one artifact value that is not data: a live ``PipelineResult``."""
+    """Drop the one artifact value that is not data (a live ``PipelineResult``).
+
+    A governed clone record (:mod:`flux_engine.api.clone`) is data too: it is its fields.
+    """
+    if dataclasses.is_dataclass(value) and type(value).__module__ == "flux_engine.api.clone":
+        return _json_safe(dataclasses.asdict(value))  # type: ignore[arg-type]
     if isinstance(value, dict):
         return {k: _json_safe(v) for k, v in value.items() if k != "pipeline"}
     if isinstance(value, (list, tuple)):

@@ -69,10 +69,20 @@ def test_every_stage_has_a_facade_callable() -> None:
     """One coroutine per stage, and the one function that renders their results.
 
     ``sample`` is a stage outside the loop that :data:`StageName` names: it reads a contract's
-    text, not a bundle, so the loop's closed tuple does not carry it.
+    text, not a bundle, so the loop's closed tuple does not carry it. The clone callables are
+    outside it too: their results are named ``clone-<verb>``.
     """
-    assert sorted(engine.__all__) == sorted([*StageName, "sample", "envelope"])
-    for name in (*StageName, "sample"):
+    clones = [
+        "clone_pause",
+        "clone_resume",
+        "clone_speed",
+        "clone_status",
+        "clone_stop",
+        "clone_try",
+        "clone_up",
+    ]
+    assert sorted(engine.__all__) == sorted([*StageName, "sample", *clones, "envelope"])
+    for name in (*StageName, "sample", *clones):
         assert asyncio.iscoroutinefunction(getattr(engine, name)), name
 
 

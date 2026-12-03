@@ -9,7 +9,7 @@ This package is the surface a third-party implementation targets and an
 in-process consumer imports against. Everything outside `flux_engine.api`
 and `flux_engine.engine` (the facade described under "The engine facade"
 below) is internal and may move without notice. Everything inside this
-package is governed by `__api_version__`, which is `"0.1"` today and
+package is governed by `__api_version__`, which is `"0.2"` today and
 moves on its own schedule. Removing or renaming anything listed below is
 a breaking change to that number, regardless of what the engine's own
 version does.
@@ -114,6 +114,20 @@ against, not extension points to ship against, and the tables below mark them.
 | `LineageEventType` | Start, complete, fail, abort. |
 | `DatasetRef` | One end of a lineage edge. |
 
+### Living clones
+
+| Name | What it is |
+|---|---|
+| `CloneView` | One reading of a clone: its id, committed tick, tree head, `G`, tick length, reach, rows per stream, checkpoints, state, pace, ticks per second, lag and badge. Pace, rate and lag are the writer's last acknowledgement and are absent when the clone has none. |
+| `CloneState` | Running, paused or stopped. Whether a writer is there is told by the clone directory's lock, never by what the clone last wrote. |
+| `CloneBadge` | What the clone's numbers rest on: a line, the reason, and the digest of the privacy receipt when the run recorded one. The engine makes it from the clone's recorded evidence; a surface shows it and never computes it. |
+| `CloneReach` | How far a clone can run, and the emit and column that set it. |
+| `StreamRows` | The rows one stream holds. |
+| `CloneTick` | One committed tick as a sample shows it: its window, the rows each stream holds and the first rows of each. |
+| `CloneControlResult` | The outcome of one control request: its sequence number, the surface that asked, what was asked, and whether the writer acknowledged it in time. |
+
+A rate on this surface is a decimal string and a lag is whole milliseconds, so no field is a float.
+
 ### The verify readout
 
 | Name | What it is |
@@ -169,6 +183,17 @@ Seven callables, one per stage, each returning the `StageResult` named
 below: `validate`, `plan`, `apply`, `run`, `verify`, `ship`, `replay`. An eighth,
 `sample`, makes rows with the shape of a FLUID contract's ports from the contract's text
 alone ([The sample mode](./sample.md)); its result's `stage` is `"sample"`.
+
+Seven more callables reach a living clone: `clone_try`, `clone_up`, `clone_status`,
+`clone_pause`, `clone_resume`, `clone_speed` and `clone_stop`. Each takes a bundle (`clone_try`,
+`clone_up`) or a clone directory positionally, everything else by keyword, and returns a
+`StageResult` whose `stage` is `"clone-try"`, `"clone-up"`, and so on. `clone_status` carries a
+`CloneView` as `artifacts["view"]`. A clone that runs on outlives a call, so `clone_up` runs to a
+stop condition (`ticks` or `until`) or, with `detach=True`, starts `fluxsim clone up` as a child
+process (`fluxsim clone up`, which a build without that command refuses with a usage error) and returns once that process has written its first acknowledgement. From then on the
+clone is steered with `clone_pause`, `clone_resume`, `clone_speed` and `clone_stop`, which write one
+owner-only control file in the clone directory and wait a bounded time for the writer to
+acknowledge. These need a POSIX system; on Windows they are refused.
 
 `envelope(result)` turns any of those results into the document `fluxsim <stage> --json`
 prints for it: `formatVersion`, `stage`, `exitCode`, `ok`, `artifacts` and `error`, in plain
