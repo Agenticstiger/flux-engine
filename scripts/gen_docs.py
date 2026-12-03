@@ -323,7 +323,7 @@ def cli_pages() -> Dict[str, str]:
 
     for name, parser in commands.items():
         nested = _subparsers(parser)
-        description = _help_for(root, name) or name
+        description = _help_for(root, name) or _first_sentence(parser.description) or name
         lines = [
             _front_matter(f"fluxsim {name}", description),
             _GENERATED.format(source=source),
@@ -349,6 +349,11 @@ def cli_pages() -> Dict[str, str]:
 
     pages["reference/cli/README.md"] = _cli_index(root, commands, source)
     return pages
+
+
+def _first_sentence(text: str | None) -> str:
+    words = " ".join((text or "").split())
+    return words.split(". ", 1)[0].rstrip(".")
 
 
 def _help_for(parser: argparse.ArgumentParser, child: str) -> str:
@@ -385,7 +390,12 @@ def _cli_index(
         lines += [line.rstrip() for line in example.command.split("\n")]
     lines += ["```", "", "## Commands", "", "| Command | What it does |", "|---|---|"]
     for name in commands:
-        lines.append(f"| [`fluxsim {name}`](./{name}.md) | {_cell(_help_for(root, name))} |")
+        help_text = _help_for(root, name)
+        if not help_text:
+            # A command with no help line is one `fluxsim --help` leaves out (a planned one that
+            # no release carries); its page is still written, and the index leaves it out too.
+            continue
+        lines.append(f"| [`fluxsim {name}`](./{name}.md) | {_cell(help_text)} |")
     lines += ["", "## Options every command accepts", "", "| Option | Description |", "|---|---|"]
     for option in _options(root):
         lines.append(f"| `{option.flags}` | {_cell(option.help)} |")

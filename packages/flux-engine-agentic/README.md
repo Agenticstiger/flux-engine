@@ -1,0 +1,31 @@
+# flux-engine-agentic
+
+Groundwork for a planned model-assisted part of the FLUX Simulation Engine (`flux-sim-engine`), as a distribution of its own. It holds what the engine would need in order to work with a language model that a person runs on their own machine.
+
+The model-assisted mode is planned and ships in no release, and this distribution is not published. A deterministic run, a clone in the deterministic mode and every other `fluxsim` command read none of this package, need no model and import nothing from it. The core loads it only when a command that needs it runs, and only after checking that it is installed in the environment: a directory of the same name on the current directory or on `PYTHONPATH` is refused and never imported. Without the distribution such a command is refused with the step that installs it, and `fluxsim --help` imports nothing from it.
+
+## What it holds so far
+
+- `fluxsim models`, a planned command that `fluxsim --help` does not list: asks each port of a probe list on `127.0.0.1` for `GET /v1/models` and prints what each server reported, labelled as the server's own claim and unchecked. With `--endpoint URL` it asks one endpoint instead. When no server answers, it prints the steps that would start one and exits 0.
+- `flux_engine_agentic.endpoint`: the loopback rule. An endpoint is `http://`, a literal `127.0.0.1` or `[::1]`, and a port. A host name (`localhost` included), user information, a zone id, an IPv4-mapped address, any other address and `https://` are refused.
+- `flux_engine_agentic.probe`: the probe, and the probe list (`11434`, `1234`, `9931`, `8080`, `8000`, or `--port`, or the environment variable `FLUX_MODEL_PROBE_PORTS`).
+
+## What it never does
+
+- It contacts a loopback address and no other. The probe sends one `GET` to each port, with a `Host` and an `Accept` header and nothing else: no API key, no body. It uses no proxy, follows no redirect and reads at most 1 MiB, under one deadline of 2 seconds per port.
+- It downloads nothing: no model and no model server. Where a model is missing, it prints the steps and stops, and the person runs them.
+- It reports nothing anywhere: no usage report, no crash report and no update check, and no setting turns one on.
+
+It imports the Python standard library and the engine, and nothing else. Its tests read the source of every module and fail on any other import, and record every connection the command opens.
+
+## Install
+
+This package is not published yet, so `pip install flux-engine-agentic` does not get it. Install it from a checkout of the repository, into the environment that runs `fluxsim`:
+
+```text
+pip install ./packages/flux-engine-agentic
+```
+
+It needs Python 3.11 or newer and a `flux-sim-engine` of the same release line. Install it as a regular, not editable, install: the engine refuses an editable one.
+
+Installing it does not turn on `fidelity: agentic`. A bundle that declares it is still refused (`FLX-4101`) until this package declares the mode it runs, which it does not yet; a directory named `flux_engine_agentic` on the path is never enough.

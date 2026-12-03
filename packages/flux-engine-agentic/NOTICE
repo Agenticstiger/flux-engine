@@ -1,0 +1,6 @@
+FLUX engine agentic extension (flux-engine-agentic)
+Copyright 2026 Agentics Transformation Limited
+
+This package imports the Python standard library and the FLUX Simulation Engine
+(flux-sim-engine) alone: no third-party runtime dependency, and no model, model
+server or model file.

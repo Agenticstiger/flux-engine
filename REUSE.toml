@@ -20,6 +20,7 @@ SPDX-PackageDownloadLocation = "https://github.com/Agenticstiger/flux-engine"
 path = [
   "README.md",
   "packages/flux-stats/README.md",
+  "packages/flux-engine-agentic/README.md",
   "CHANGELOG.md",
   "CONTRIBUTING.md",
   "GOLDEN-CHANGELOG.md",
@@ -40,10 +41,10 @@ SPDX-FileCopyrightText = "Copyright 2026 Agentics Transformation Limited"
 SPDX-License-Identifier = "Apache-2.0"
 
 # A NOTICE file is shipped as it is and takes no header, so its notice is stated
-# here and overrides the text. flux-stats ships a NOTICE of its own in its
-# distributions, beside its LICENSE.
+# here and overrides the text. flux-stats and flux-engine-agentic each ship a NOTICE
+# of their own in their distributions, beside their LICENSE.
 [[annotations]]
-path = ["NOTICE", "packages/flux-stats/NOTICE"]
+path = ["NOTICE", "packages/flux-stats/NOTICE", "packages/flux-engine-agentic/NOTICE"]
 precedence = "override"
 SPDX-FileCopyrightText = "Copyright 2026 Agentics Transformation Limited"
 SPDX-License-Identifier = "Apache-2.0"

@@ -6,16 +6,17 @@ how a person carries it to a machine with no network: the servers it talks to, t
 model's files, the CycloneDX entry that records the model beside a run's evidence, and the offline kit, one medium
 holding the engine's wheels, a model server and the model files.
 
-All of it lives in the `flux-engine-agentic` distribution, beside the core. The model-assisted mode is off by
-default: a deterministic run, a clone in the deterministic mode and every other command read none of this, need no
-model, and import nothing from that distribution. The core `fluxsim` names the commands this page describes
-(`fluxsim models`, `fluxsim offline-kit`) and, only when one of them runs, loads `flux_engine_agentic`, the name
+All of it is planned for the `flux-engine-agentic` distribution, beside the core, which no release carries yet.
+The model-assisted mode will be off by default: a deterministic run, a clone in the deterministic mode and every
+other command read none of this, need no model, and import nothing from that distribution. The core `fluxsim` names
+the commands this page describes (`fluxsim models`, `fluxsim offline-kit`) and, only when one of them runs, loads
+`flux_engine_agentic`, the name
 `fidelity: agentic` already checks, as ADR 0032 section 3 loads a plugin: the `flux-engine-agentic` distribution must
 be installed, and the module's file must lie under the environment's `purelib` or `platlib` and be listed in that
 distribution's `RECORD`, so a directory of that name on the current directory or on `PYTHONPATH` is refused, never
 imported. Without the distribution the command is refused with the step that installs it, and `fluxsim --help`
-imports nothing from it. This page fixes the formats and the rules before the
-commands it names are built.
+imports nothing from it. This page fixes the formats and the rules ahead of the commands it names; `fluxsim
+models` is the first one built.
 
 Normative files beside this page:
 
@@ -240,8 +241,9 @@ On the target machine, before anything is installed:
    kit holds no unlisted file and no link, that every wheel is named in `requirements.txt` with its hash, and that
    every file the lock names is listed with the same sha256. It prints each failure by path and exits non-zero on
    any.
-3. `python3 -m pip install --no-index --find-links wheelhouse --require-hashes -r wheelhouse/requirements.txt`
-   installs from the kit alone.
+3. `python3 -I -m pip install --no-index --find-links <kit>/wheelhouse --require-hashes -r
+   <kit>/wheelhouse/requirements.txt`, with `<kit>` an absolute path and run from outside the kit, installs from the
+   kit alone; the isolated interpreter keeps the current directory off `sys.path`, as in step 2.
 4. `fluxsim offline-kit verify <kit>` repeats the checks with the installed engine, and checks the lock as section
    3.3 does.
 

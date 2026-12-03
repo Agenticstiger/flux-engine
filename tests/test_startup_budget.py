@@ -115,8 +115,10 @@ _NOT_ON_A_PLAIN_RUN = (
 
 #: The engine modules a one-job run of the related-star fixture may load: a ratchet above
 #: the count at the time it was set (231), so a new module-level import on the run path
-#: fails here rather than adding to every run's start.
-_MOST_ENGINE_MODULES_ON_A_RUN = 235
+#: fails here rather than adding to every run's start. Raised from 235 to 236 for the module
+#: of the `fluxsim models` command, which every CLI start imports as it does each command's; the
+#: work of that command is in a distribution the core does not import until the command runs.
+_MOST_ENGINE_MODULES_ON_A_RUN = 236
 
 _RUN_PROBE = """
 import json, sys

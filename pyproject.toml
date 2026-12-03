@@ -307,8 +307,9 @@ flux-stats = { workspace = true }
 line-length = 100
 target-version = "py311"
 # flux_stats is this repository's own code, so import sorting files it with
-# flux_engine as first-party rather than among the third-party packages.
-src = [".", "packages/flux-stats/src"]
+# flux_engine as first-party rather than among the third-party packages, and so is
+# flux_engine_agentic (packages/flux-engine-agentic, not a workspace member).
+src = [".", "packages/flux-stats/src", "packages/flux-engine-agentic/src"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B"]
@@ -337,6 +338,10 @@ disallow_untyped_defs = true
 
 [[tool.mypy.overrides]]
 module = "flux_stats.*"
+disallow_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = "flux_engine_agentic.*"
 disallow_untyped_defs = true
 
 [tool.pytest.ini_options]

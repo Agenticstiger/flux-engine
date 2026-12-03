@@ -91,6 +91,7 @@
           "replay",
           "sample",
           "clone",
+          "models",
           "story",
           "calibrate",
           "accuracy",
@@ -3420,6 +3421,81 @@
         "required": false,
         "help": "emit machine-readable JSON",
         "metavar": null,
+        "choices": null
+      }
+    ]
+  },
+  "fluxsim models": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim models",
+    "usage": null,
+    "description": "Planned, and in no release: list the models that servers on this machine report. The model-assisted mode this command belongs to is planned and ships in no release. The command needs the flux-engine-agentic distribution, which is not published; from a checkout of the repository it is installed with pip install ./packages/flux-engine-agentic. It only looks: it sends one GET /v1/models to each port of the probe list on 127.0.0.1, with no key and no body, and nothing else. Only a loopback address is ever contacted, nothing is downloaded and nothing is reported anywhere. What a server says about a model is its own claim and is listed as unchecked. When no server answers it prints the steps that would start one and exits 0.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'models'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim models",
+        "note": "ask each default port on this machine which models it offers"
+      },
+      {
+        "command": "fluxsim models --port 9931 --port 8080",
+        "note": "ask these ports instead of the default list"
+      },
+      {
+        "command": "fluxsim models --endpoint http://127.0.0.1:9931",
+        "note": "ask one endpoint: a literal loopback address and a port"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/models.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_AppendAction",
+        "option_strings": [
+          "--port"
+        ],
+        "dest": "port",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "probe this port on 127.0.0.1, repeatable; replaces the default list 11434, 1234, 9931, 8080, 8000 and the environment variable FLUX_MODEL_PROBE_PORTS, a comma-separated list of port numbers",
+        "metavar": "PORT",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--endpoint"
+        ],
+        "dest": "endpoint",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "probe this one endpoint instead of the port list: http://127.0.0.1:PORT or http://[::1]:PORT, never a host name; it cannot be combined with --port or FLUX_MODEL_PROBE_PORTS",
+        "metavar": "URL",
         "choices": null
       }
     ]

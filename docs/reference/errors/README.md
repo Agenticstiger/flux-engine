@@ -232,6 +232,9 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 | [FLX-4102](./FLX-4102.md) | skill binding is not permitted by the document's agentPolicy |
 | [FLX-4103](./FLX-4103.md) | fidelity: stochastic declared with no sweep executor available |
 | [FLX-4104](./FLX-4104.md) | Simulation.spec.fidelity names a value this engine does not recognise |
+| [FLX-4105](./FLX-4105.md) | a command needs the flux-engine-agentic distribution, which is not installed or was refused |
+| [FLX-4106](./FLX-4106.md) | a model server endpoint is not a literal loopback address |
+| [FLX-4107](./FLX-4107.md) | the model probe's port list is not valid |
 | [FLX-4110](./FLX-4110.md) | no jurisdiction is known for a market |
 
 ## 5000: numerics

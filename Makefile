@@ -36,6 +36,7 @@
 #                             test-slow-rest-shard (SLOW_SHARDS shards)
 #   Packaging (wheel smoke)   packaging-smoke
 #   flux-stats alone          test-stats-alone
+#   flux-engine-agentic       test-agentic
 #   Proof material            proof-guard
 #   Memo keys (FLUX_CHECK_MEMOS)
 #                             test-memo-check
@@ -45,7 +46,7 @@
         test test-fast test-fast-cov test-fast-shard test-fast-cov-shard coverage-combine fast-partition \
         fast-durations test-vectors test-digests test-memo-check test-determinism \
         test-slow test-slow-acceptance test-slow-rest test-slow-rest-shard slow-durations slow-partition \
-        describe gate-conform packaging-smoke test-stats-alone lineage-extra publish-extra kafka-extra kafka-integration \
+        describe gate-conform packaging-smoke test-stats-alone test-agentic lineage-extra publish-extra kafka-extra kafka-integration \
         third-party-licenses release-guard first-run docs-gen docs-check docs-test help-snapshots check bench
 
 # Local runs use the repository virtualenv. CI installs into the runner's own
@@ -170,7 +171,7 @@ SLOW_REST := -m slow --ignore=tests/acceptance --ignore=tests/golden
 # the CI selections and `test` stays available for a developer who wants it.
 ci-local: lineage-extra publish-extra kafka-extra test-memo-check lint format-check typecheck imports register-lint guardrail skills-check reuse \
           proof-guard describe gate-conform slow-partition fast-partition test-fast-cov test-digests \
-          test-slow-acceptance test-slow-rest packaging-smoke test-stats-alone
+          test-slow-acceptance test-slow-rest packaging-smoke test-stats-alone test-agentic
 
 # The sibling ../FLUX checkout is optional: only the tests that read its example
 # bundles need it, and without it they are skipped. A missing one must still
@@ -198,11 +199,17 @@ check: lint format-check typecheck imports register-lint guardrail skills-check 
 # tests go through every static gate the engine's do.
 STATS_DIR := packages/flux-stats
 
+# packages/flux-engine-agentic is the third (the model-assisted mode, off by default and loaded
+# by the core only when a command that needs it runs): not a uv workspace member, and not in
+# the engine's test paths. Its source goes through ruff, black and mypy, and its tests through
+# the first two, like flux-stats's; `make test-agentic` runs them.
+AGENTIC_DIR := packages/flux-engine-agentic
+
 lint:
-	$(BIN)ruff check flux_engine tests scripts $(STATS_DIR)
+	$(BIN)ruff check flux_engine tests scripts $(STATS_DIR) $(AGENTIC_DIR)
 
 format-check:
-	$(BIN)black --check flux_engine tests scripts $(STATS_DIR)
+	$(BIN)black --check flux_engine tests scripts $(STATS_DIR) $(AGENTIC_DIR)
 
 # Mirrors `Gates`, and is repeated on every `full` cell of the `Test` matrix.
 # This is the one linter not consolidated away: mypy pins python_version for
@@ -214,7 +221,7 @@ format-check:
 # type gate covered. Adding it surfaced one real annotation error on the day it
 # was switched on.
 typecheck:
-	$(BIN)mypy flux_engine $(STATS_DIR)/src/flux_stats scripts
+	$(BIN)mypy flux_engine $(STATS_DIR)/src/flux_stats $(AGENTIC_DIR)/src/flux_engine_agentic scripts
 
 imports:
 	$(BIN)lint-imports
@@ -520,6 +527,37 @@ test-stats-alone:
 	$(CI_SCRATCH)/stats-alone/venv/bin/pip install --quiet $(CI_SCRATCH)/stats-alone/dist/flux_stats-*.whl --group $(STATS_DIR)/pyproject.toml:test
 	$(CI_SCRATCH)/stats-alone/venv/bin/python -I -c "import importlib.util as u; assert u.find_spec('flux_engine') is None, 'flux_engine is importable, so this is not an environment without the engine'; print('flux_engine is not installed here')"
 	cd $(STATS_DIR) && "$(CURDIR)/$(CI_SCRATCH)/stats-alone/venv/bin/pytest" -p no:cacheprovider
+
+# ----------------------------------------------------- flux-engine-agentic
+# Mirrors the `flux-engine-agentic` job. The model-assisted distribution is loaded by the core
+# only from where it was installed, so its tests run against installed wheels, never an
+# editable tree: this builds the engine, flux-stats and flux-engine-agentic wheels in an
+# isolated interpreter, installs all three non-editable into a clean environment, and runs
+# the package's own tests from its directory, then the core tests that need the distribution
+# installed (the refusal's origin checks, `fluxsim models` end to end, and `fidelity: agentic` staying refused) from the repository
+# root under FLUX_AGENTIC_INSTALLED=1, which turns their skip into a failure. That run is
+# `python -m pytest`, because the suite's conftest imports the `tests` package from the current
+# directory: the tests' own process then holds the engine's source tree, while every `fluxsim`
+# they start, and the distribution they check, are the installed wheels. The wheels
+# are named on the install line, so the 0.14 line of the engine and flux-stats that the
+# package requires resolves from them and not from an index. As for flux-stats, a build/
+# left over from an earlier build is removed first.
+AGENTIC_SCRATCH := $(CI_SCRATCH)/agentic
+test-agentic:
+	rm -rf $(AGENTIC_SCRATCH)
+	mkdir -p $(AGENTIC_SCRATCH)
+	$(BIN)python -m venv $(AGENTIC_SCRATCH)/build-env
+	$(AGENTIC_SCRATCH)/build-env/bin/pip install --quiet --upgrade pip build
+	rm -rf $(AGENTIC_DIR)/build $(AGENTIC_DIR)/src/flux_engine_agentic.egg-info
+	$(AGENTIC_SCRATCH)/build-env/bin/python -m build --wheel --outdir $(AGENTIC_SCRATCH)/dist .
+	$(AGENTIC_SCRATCH)/build-env/bin/python -m build --wheel --outdir $(AGENTIC_SCRATCH)/dist $(STATS_DIR)
+	$(AGENTIC_SCRATCH)/build-env/bin/python -m build --wheel --outdir $(AGENTIC_SCRATCH)/dist $(AGENTIC_DIR)
+	$(BIN)python -m venv $(AGENTIC_SCRATCH)/venv
+	$(AGENTIC_SCRATCH)/venv/bin/pip install --quiet --upgrade pip
+	$(AGENTIC_SCRATCH)/venv/bin/pip install --quiet $(AGENTIC_SCRATCH)/dist/flux_sim_engine-*.whl $(AGENTIC_SCRATCH)/dist/flux_stats-*.whl $(AGENTIC_SCRATCH)/dist/flux_engine_agentic-*.whl --group $(AGENTIC_DIR)/pyproject.toml:test "hypothesis>=6.100" "pytest-timeout>=2.3"
+	$(AGENTIC_SCRATCH)/venv/bin/python -I -c "import importlib.metadata as m, importlib.util as u, json; d = m.distribution('flux-engine-agentic'); editable = json.loads(d.read_text('direct_url.json') or '{}').get('dir_info', {}).get('editable'); assert not editable, 'an editable install'; origin = u.find_spec('flux_engine_agentic').origin; assert 'site-packages' in origin, origin; print('flux-engine-agentic', d.version, 'is installed, not editable, at', origin)"
+	cd $(AGENTIC_DIR) && "$(CURDIR)/$(AGENTIC_SCRATCH)/venv/bin/pytest" -p no:cacheprovider
+	FLUX_AGENTIC_INSTALLED=1 $(AGENTIC_SCRATCH)/venv/bin/python -m pytest -p no:cacheprovider tests/api/test_agentic_loading.py tests/cli/test_models_command.py tests/cli/test_agentic_fidelity_stays_refused.py
 
 # ------------------------------------------------------------ Lineage extra
 # Mirrors the `Lineage extra` job. Every other target runs without the

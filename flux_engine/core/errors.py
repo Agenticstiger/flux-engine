@@ -81,6 +81,7 @@ _CORE_CODE_MODULES: Tuple[str, ...] = (
     "flux_engine.accuracy.policy",
     "flux_engine.evidence.report",
     "flux_engine.api.accuracy",
+    "flux_engine.api.agentic",
     "flux_engine.concordance.errors",
     "flux_engine.consumers.runner_errors",
     "flux_engine.consumers.verify_errors",
