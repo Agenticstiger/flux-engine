@@ -322,6 +322,13 @@ def test_a_yaml_block_with_a_repeated_key_is_refused(tmp_path: Path) -> None:
     assert "declarations" in body_rules(tmp_path, fence("yaml", "a: 1", "a: 1"))
 
 
+def test_a_repeated_key_is_named_with_both_places() -> None:
+    assert check_skills._yaml_problem("name: a\nname: b\n", "skills/x/SKILL.md") == (
+        "repeats the key 'name', first written at line 1, column 1; a YAML reader keeps one of "
+        "the two values and drops the other, so write each key once (line 2, column 1)"
+    )
+
+
 def test_a_yaml_block_that_does_not_parse_is_refused(tmp_path: Path) -> None:
     assert "declarations" in body_rules(tmp_path, fence("yaml", "a: [1"))
 

@@ -489,6 +489,12 @@ forbidden_modules = [
   "secrets",
   "hashlib",
 ]
+# The one exception is the privacy statement reader. It takes the sha256 from the standard library over
+# artefact bytes as given and over its own JCS bytes (KERNEL-SPEC section 2, the jcs-document digest),
+# in this one module, and it compares that with the subject digests a statement holds and with the
+# bundle, plan and pin digests a caller gives. It reads no clock, draws no randomness and makes no
+# identity. A hashlib import in any other flux_stats module still breaks this contract.
+ignore_imports = ["flux_stats.privacy_statement -> hashlib"]
 # flux-stats is released on its own (ADR 0009) so that the profiler, which
 # runs where the data lives and never with the engine (ADR 0003, amended
 # 2026-11-16), forms the statistics the engine compares. The dependency runs

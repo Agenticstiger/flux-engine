@@ -21,5 +21,7 @@ commands:
   resume      resume a clone from its latest checkpoint, or from genesis
   status      show where a clone stands
   replay      recompute a clone's head from the bundle and the run alone
+  verify      read a clone back and check its record, its row order and its
+              windows
 
 docs: https://agenticstiger.github.io/flux/engine/reference/cli/clone.html

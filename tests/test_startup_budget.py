@@ -162,3 +162,37 @@ def test_a_plain_run_loads_no_stage_it_does_not_call_and_stays_within_its_module
         f"{_MOST_ENGINE_MODULES_ON_A_RUN}: defer the new import, or raise the budget "
         "with the reason"
     )
+
+
+#: Optional libraries that only one command each may import: a terminal user interface (`[tui]`),
+#: an MCP server (`[mcp]`) and the separately installed ``flux-engine-agentic`` distribution, whose
+#: import name is ``flux_engine_agentic``. None of them may load when the help is printed.
+_COMMAND_ONLY_LIBRARIES = ("textual", "mcp", "flux_engine_agentic")
+
+_HELP_PROBE = (
+    "import contextlib, io, sys\n"
+    "from flux_engine.cli import main\n"
+    "code = None\n"
+    "with contextlib.redirect_stdout(io.StringIO()) as printed:\n"
+    "    try:\n"
+    "        main(['--help'])\n"
+    "    except SystemExit as stop:\n"
+    "        code = stop.code\n"
+    "loaded = [name for name in {names!r} if name in sys.modules]\n"
+    "print(code, 'usage:' in printed.getvalue(), loaded)"
+).format(names=_COMMAND_ONLY_LIBRARIES)
+
+
+@pytest.mark.unit
+def test_printing_the_help_exits_0_and_loads_no_command_only_library() -> None:
+    result = subprocess.run(
+        [sys.executable, "-c", _HELP_PROBE],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == "0 True []", (
+        "`fluxsim --help` must print its usage, exit 0 and load none of "
+        f"{_COMMAND_ONLY_LIBRARIES}: import them inside the command that uses them.\n"
+        f"stdout={result.stdout!r} stderr={result.stderr!r}"
+    )

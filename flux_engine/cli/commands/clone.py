@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 import os
-from typing import Any, Callable, Dict, Tuple
+from typing import Any, Callable, Dict, List, Tuple
 
 from flux_engine.cli._args import (
     _BUNDLE_HELP,
@@ -52,6 +52,16 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
         ),
     ),
     "clone status": (Example("fluxsim clone status ./clone --json", "the same, as JSON"),),
+    "clone verify": (
+        Example(
+            "fluxsim clone verify ./clone",
+            "read a clone back: its record, the order of its rows and each week's enforced lines",
+        ),
+        Example(
+            "fluxsim clone verify ./clone --through 14 --json",
+            "the same through tick 14, as JSON",
+        ),
+    ),
     "clone replay": (
         Example(
             "fluxsim clone replay ./bundle --run-id de72fa4b22711c52 --through 30 \\\n"
@@ -93,7 +103,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Add ``fluxsim clone`` to *sub*, the commands of the ``fluxsim`` parser."""
     clone_p = sub.add_parser(
         "clone",
-        help="run a recorded world forward on a clock: start, step, resume, status, replay",
+        help="run a recorded world forward on a clock: start, step, resume, status, replay, verify",
         description=(
             "A living clone runs the world of a recorded run on past the end of its history, "
             "one tick at a time, and keeps a record any tool can verify: one leaf per tick and a "
@@ -207,11 +217,60 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     _add_state_dir(replay_p)
     _add_json_flag(replay_p)
 
+    verify_p = clone_sub.add_parser(
+        "verify",
+        help="read a clone back and check its record, its row order and its windows",
+        description=(
+            "Read a clone directory without writing to it and check it. The record: every stored "
+            "stream file is digested again, the head is rebuilt, and the world is regenerated from "
+            "the bundle and the recorded run, so each tick's stored bytes and leaf must equal what the "
+            "bundle gives, and the head the report prints is the bundle's. The order: the stored rows of a tick are in record order and record times do "
+            "not go back. Each window of seven days from G: the history's lines (ADR 0017 section "
+            "14) and the events' lines (ADR 0027 section 10) on the versions table as the "
+            "continuation made it, one violating entity failing the line. The directory's own "
+            "check also covers every committed tick's stored file, its manifest and the head, "
+            "whatever --through says, and a directory that does not hold is refused (FLX-3408); "
+            "the regeneration, the order and the windows run through --through. "
+            "When a tick is not what the bundle gives, later ticks are not checked, and the report "
+            "names them. The report names the bundle and the state directory it used, each with where "
+            "it came from, and the run id, the input digest and the run digest it checked; a "
+            "failing entity is named by its ordinal, never by its key. The privacy receipt (none recorded: never a pass), the entries and the "
+            "statistical lines are not yet checked. Exit 0 when the record, the order and every "
+            "window hold; exit 1 when one does not, and for a directory that does not hold "
+            "(FLX-3408), a recorded run that does not generate again (FLX-3407) or whose files do "
+            "not give its run digest (FLX-2110); exit 2 for a --through outside the committed ticks "
+            "and for a clone with no committed tick."
+        ),
+    )
+    verify_p.add_argument("clone", help="the clone directory")
+    verify_p.add_argument(
+        "--through",
+        type=int,
+        default=None,
+        metavar="N",
+        help="the last tick to check, from 1 to the committed tick (default: the committed tick)",
+    )
+    verify_p.add_argument(
+        "--bundle",
+        default=None,
+        help="the bundle (default: the one it started from, an absolute path in its source.json)",
+    )
+    verify_p.add_argument(
+        "--state-dir",
+        default=None,
+        help=(
+            "the run-state directory of the recorded run "
+            "(default: the one the clone started from, an absolute path in its source.json)"
+        ),
+    )
+    _add_json_flag(verify_p)
+
     start_p.set_defaults(stage_name="clone-start")
     step_p.set_defaults(stage_name="clone-step")
     resume_p.set_defaults(stage_name="clone-resume")
     status_p.set_defaults(stage_name="clone-status")
     replay_p.set_defaults(stage_name="clone-replay")
+    verify_p.set_defaults(stage_name="clone-verify")
 
 
 def _head_type(value: str) -> str:
@@ -259,9 +318,9 @@ def _in_clone_dir(error: OSError, where: Any) -> bool:
 
 
 def _guarded(
-    args: argparse.Namespace, stage: str, work: Callable[[], Any], where: Any = None
+    args: argparse.Namespace, stage: str, work: Callable[[], Tuple[Any, ...]], where: Any = None
 ) -> int:
-    """Run *work*, which returns ``(artifacts, stdout)``; a refusal becomes the stage's result.
+    """Run *work*, which returns ``(artifacts, stdout)``, ``(artifacts, stdout, exit code)`` or ``(artifacts, stdout, exit code, stderr)``; a refusal becomes the stage's result.
 
     An ``OSError`` that names a path inside the clone directory *where* is ``FLX-3408``; any
     other reaches the CLI's own handler, as it does for every other command.
@@ -274,7 +333,10 @@ def _guarded(
 
     try:
         try:
-            artifacts, stdout = work()
+            done = work()
+            artifacts, stdout = done[0], done[1]
+            code = done[2] if len(done) > 2 else 0
+            message = done[3] if len(done) > 3 else ""
         except OSError as error:
             if isinstance(error, FluxError) or not _in_clone_dir(error, where):
                 raise
@@ -295,7 +357,9 @@ def _guarded(
     except CloneError as error:
         result = StageResult(stage=stage, exit_code=1, stderr=str(error))
     else:
-        result = StageResult(stage=stage, exit_code=0, _artifacts=artifacts, stdout=stdout)
+        result = StageResult(
+            stage=stage, exit_code=code, _artifacts=artifacts, stdout=stdout, stderr=message
+        )
     return _print_result(result, as_json=args.json)
 
 
@@ -412,3 +476,113 @@ def _cmd_clone_replay(args: argparse.Namespace) -> int:
         )
 
     return _guarded(args, "clone-replay", work)
+
+
+def _range_text(noun: str, first: int, last: int) -> str:
+    return f"{noun} {first}" if first == last else f"{noun}s {first}-{last}"
+
+
+def _source_text(origin: str) -> str:
+    return {
+        "flag": "from the flag",
+        "clone": "from the clone's source.json",
+        "default": "the default",
+    }[origin]
+
+
+def _sources_lines(report: Any) -> List[str]:
+    """The lines that say what the clone was checked against: its id, head, bundle, state directory and run."""
+    from flux_engine.seam.coverage import printable
+
+    return [
+        f"clone {report.clone_id}",
+        f"through tick {report.through}, head {report.head}",
+        f"bundle {printable(report.bundle[0])} ({_source_text(report.bundle[1])})",
+        f"state dir {printable(report.state_dir[0])} ({_source_text(report.state_dir[1])})",
+        f"run {printable(report.run_id)}, input digest {printable(report.input_digest)}, "
+        f"genesis run digest {printable(report.genesis)}",
+    ]
+
+
+def _record_line(report: Any) -> str:
+    from flux_engine.seam.coverage import printable
+
+    record = report.record
+    if record.failing is None:
+        return f"record: pass, {record.verified_through} ticks equal to the bundle's"
+    tick, stream = record.failing
+    what = "the leaf" if stream is None else f"stream {printable(stream)}"
+    return f"record: FAIL, tick {tick}, {what}, is not what the bundle gives"
+
+
+def _order_line(report: Any) -> str:
+    from flux_engine.seam.coverage import printable
+
+    failing = report.order.failing
+    if failing is None:
+        through = report.checked_through
+        return f"order: pass through tick {through}" if through else "order: no tick checked"
+    tick, stream, row = failing
+    where = "" if row is None else f", row {row}"
+    return f"order: FAIL, tick {tick} of stream {printable(stream)}{where}"
+
+
+def _line_text(name: str, line: Any) -> str:
+    """One enforced line of a window: its status, its entities and, if it fails, the first that does."""
+    from flux_engine.seam.coverage import printable
+
+    text = f"  {name}: {line.status}, {line.entities} entities"
+    if line.failing is not None:
+        entity = "" if line.failing.entity is None else f"entity {line.failing.entity} "
+        text += f"; first failing: {entity}of stream {printable(line.failing.stream)}"
+        if line.failing.row is not None:
+            text += f", its first row in the window: {line.failing.row}"
+    return text
+
+
+def _window_lines(window: Any) -> List[str]:
+    """A window's own line and one line for each of its enforced lines."""
+    cut = ", partial" if window.partial else ""
+    verdict = "pass" if window.ok else "FAIL"
+    lines = [f"window {window.window} (ticks {window.first}-{window.last}{cut}): {verdict}"]
+    lines.extend(_line_text(name, line) for name, line in window.lines.items())
+    return lines
+
+
+def _not_checked_line(skipped: Any) -> str:
+    return (
+        f"{_range_text('window', skipped.first_window, skipped.last_window)} "
+        f"({_range_text('tick', skipped.first_tick, skipped.last_tick)}): not checked, "
+        f"the record does not hold from tick {skipped.first_tick}"
+    )
+
+
+def _verify_text(report: Any) -> str:
+    lines = _sources_lines(report)
+    lines.append(_record_line(report))
+    lines.append(_order_line(report))
+    for window in report.windows:
+        lines.extend(_window_lines(window))
+    if report.not_checked is not None:
+        lines.append(_not_checked_line(report.not_checked))
+    lines.append(f"privacy receipt: {report.privacy_receipt['detail']}")
+    lines.append(f"entries: {report.entries['detail']}")
+    lines.append("the clone holds" if report.ok else "the clone does not hold")
+    return "\n".join(lines)
+
+
+def _cmd_clone_verify(args: argparse.Namespace) -> int:
+    def work() -> Tuple[Dict[str, Any], str, int, str]:
+        from flux_engine.clone.verify import verify_clone
+
+        report = verify_clone(
+            args.clone,
+            through=args.through,
+            bundle_dir=args.bundle,
+            state_dir=args.state_dir,
+        )
+        if report.ok:
+            return report.as_document(), _verify_text(report), 0, ""
+        return report.as_document(), _verify_text(report), 1, "the clone does not hold"
+
+    return _guarded(args, "clone-verify", work, args.clone)

@@ -107,6 +107,34 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   whose write failed part way takes no further write until the clone is opened again, which repairs it. A stream
   file of a clone that does not end in a line feed is named as such, and the step-rate refusal of a `dayBefore`
   chain names its extra day instead of saying that records are dates.
+- `init` read a noisy history member as withheld when every one of its cells stood inside the noise, and wrote no
+  history when the member was `versionLength` and the end column had no histogram to derive the lengths from. Adjacent
+  bins of a marginal histogram member that are inside the noise alone are now read together where their sum clears
+  the floor of a sum of that many cells (the union bound over every run of bins), and spread over the bins by their
+  widths. The members that count the entities (`versionsPerEntity`, `firstStart`, `lastVersion`) and those that count
+  the pairs of versions (`versionLength`, `chain`) share one total, the inverse-variance mean of what each states held to
+  what the table and its entity key can hold, and each noisy one is projected onto it. Where the lengths stay withheld
+  and nothing derives them, they are drawn evenly over the days an entity's versions share, from the mean first start
+  to the window's end, and the ledger and the notes say so. The ledger's `noise` entry of a member gains `read`,
+  which says what was merged and projected. A release whose members clear the floor and agree on their totals writes
+  the bundle it wrote before (ADR 0019, amendment of 2026-12-02 on a noisy history).
+- `init` drew a whole-number foreign key into a table the profile publishes whole (a catalogue) by picking a
+  catalogue row uniformly, even when the profile counted the key by level over the catalogue's keys. It read the key
+  as a number, a placeholder over the span of the key it references, and never as the categorical its level
+  histogram names. Such a key now declares those levels, as a text key already did: each catalogue row takes its
+  share of the children, withheld cells share what the published counts leave of the total, and noisy counts are
+  read through their point estimate. A key whose counts name a level that is no published key, that has no counts,
+  or that the profile lists among a table's history columns keeps the plan it had. A bundle moves only where its
+  contract has such a key and its profile counts it; no recorded plan changes.
+- The exact YAML read (`flux_stats.exact_yaml`, the read a bundle's digests are taken over, and its check before the
+  reference validator) kept the last of two equal keys in a mapping and dropped the first with no word, so a digest
+  could cover a document other than the one written. A mapping that writes one key twice is now refused
+  (`FLX-3105`), naming the key and the line and column of both, never a value. Keys are equal as either the exact
+  read or the reference validator builds them: `1`, `0x1` and `true` are one key, and so are `1` and
+  `1.0000000000000000001`, which the validator builds as one float. A key written again through an alias is a repeat
+  too. A key a merge key (`<<`) copies still gives way to the mapping's own, and a mapping that writes the merge key
+  twice is refused: one merge key names several mappings as a sequence. The skills check names a repeated key in
+  the reader's words, with both places.
 
 ### Security
 
@@ -259,16 +287,16 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
 - A privacy statement, format 1-0-0 (`PRIVACY-STATEMENT-SPEC.md`, `privacy-statement-1-0.schema.json` and
   `privacy-statement-1-0-example.json`): an in-toto Statement v1 whose predicate states the guarantee behind a released
-  profile (subjects: the profile and the owner's record of the release) or a bundle (subjects: the bundle and its
-  plan). It carries the profile's `privacy` block as written, the loss as an epsilon at a delta with the conversion
-  named, the mechanisms, the ledger of the records with its total (ADR 0041), the policy the release was checked
-  against, and each empirical check with its threshold; an output-checked release states that no formal guarantee
-  stands behind it, and the owner's opt-in. The page says what a reader checks: the signature offline, the subject
-  digests, the copied block, the conversion and the ledger's total recomputed (rounded up to the places the statement
-  writes), the ledger's entry for the release, its unit and its `complete`, and each check's result. A ledger event is
-  checked against the shape of its dp-accounting class, a formal statement must state its cover, and the measure and
-  the ledger fix the conversion method: pure DP is stated as approximate DP with delta 0, and a ledger's delta is at most
-  0.000001. No command writes or reads one yet.
+  profile (subjects: the profile and, under a formal guarantee, the owner's record of the release) or a bundle
+  (subjects: the bundle and its plan). It carries the profile's `privacy` block as written, the loss as an epsilon at a
+  delta with the conversion named, the mechanisms, the ledger of the records with its total (ADR 0041), the policy the
+  release was checked against, and each empirical check with its threshold; an output-checked release states that no
+  formal guarantee stands behind it, and the owner's opt-in. The page says what a reader checks: the signature offline,
+  the subject digests, the copied block, the conversion and the ledger's total recomputed (rounded up to the places the
+  statement writes), the ledger's entry for the release, its unit and its `complete`, and each check's result. A ledger
+  event is checked against the shape of its dp-accounting class, a formal statement must state its cover, and the
+  measure and the ledger fix the conversion method: pure DP is stated as approximate DP with delta 0, and a ledger's
+  delta is at most 0.000001. No command writes or reads one yet.
 - `docs/spec/MODEL-LOCK-SPEC.md` fixes, before any of it is built, what the model-assisted mode needs to know
   about a local model and how a person carries one to a machine with no network: model servers on a literal
   loopback address only, with a probe whose ports are configuration (no server's default port is fixed); a model
@@ -279,6 +307,68 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   manifest, checked with the standard library before anything is installed. No model or model server is ever
   downloaded, the probe sends no key, and the kit builder fetches only the wheels a person lists, pinned by hashes
   they supply. Schemas and examples of both formats are beside the page.
+- flux-stats: `noise_merging`, post-processing of a noisy histogram before its noise floor: `run_floor` and
+  `merged_runs` read adjacent cells inside the noise together where their sum clears the floor of a run,
+  `spread_runs` spreads a run's sum over its cells by width, `pooled_total` is the inverse-variance mean of totals
+  that count the same records, and `project_onto_total` moves a member's cells onto a given total (ADR 0019,
+  amendment of 2026-12-02 on a noisy history).
+- ADR 0045 records how a person or a connected program reaches a living clone: one Python API (governed clone
+  records and clone callables on `flux_engine.engine`) under every surface, the clone verbs and a built-in demo world,
+  a control file for pausing, resuming, changing the pace and stopping a running clone outside every digest, a
+  terminal view and MCP tools in extras, and one privacy badge. ADR 0043 gains an amendment: `--until` becomes the
+  stop flag of the clone commands. Nothing of it is built yet. The README's roadmap says what of the clone is built.
+
+- A privacy statement of an output-checked release names the profile alone: such a release writes no record of the
+  release, so only a statement under a formal guarantee names the owner's record beside the profile, and `nonDp` with
+  its `optIn` stays required. The schema ties the subjects to `formalDp`, and
+  `privacy-statement-1-0-output-checked-example.json` shows the shape. Format 1-0-0 has not been released, so it keeps
+  its version.
+- A run's privacy ledger (ADR 0041 sections 1, 6, 7, 9 and 10). The profile reader reads format 1-6-0: `records`,
+  `covers` and `leavesOut` are checked and read, and a tracked column's `structural` member is refused by name
+  (`FLX-5036`) until the reader holds those cells at zero. A run enters its pinned profile in the ledger from the
+  mechanism, scale and sensitivity of each noisy part, never from the loss the profile states, and each generator
+  plugin whose `P4` account states an `event` from that event (ADR 0032, amendment of 2026-12-02); the entries of one
+  set of records compose into one total. `plan` and `ship` hold a run that meets a floor of P3 or P4 to a ceiling:
+  epsilon 10 at delta `min(1/N^2, 1e-6)`, or `1e-9` when the profile states no row count for the unit's table (no
+  profile graded P3 states one), which a Simulation may tighten under `privacy.maximumLoss` and never loosen
+  (`FLX-3105`); `apply --run-id` reads the grade its run recorded. A total above the ceiling, a ledger that holds a
+  partial account, or a `P4` account with no event is refused there (`FLX-4005`), and so is a profile under
+  approximate DP whose `cliqueSelection` share names no mechanism (`FLX-4006`). A 1-6-0
+  profile that states `covers: partial` is graded P1 and says first that its account covers the noisy parts only; a
+  stated full cover the grade contradicts says so and is entered as partial; a 1-6-0 reference table the unit does
+  not reach, and that relates into no reached table, is graded as fixed public data and named in `EVIDENCE.md`.
+  `EVIDENCE.md` states the ledger beside the grade, in the order of ADR 0041 section 10. A run with no such floor is
+  not held to the ceiling, and no recorded plan or golden moves.
+- `flux_stats.privacy_statement` reads and writes the privacy statement, on the standard library alone.
+  `build_release_statement` makes a release statement from a profile's bytes and the owner's record of the release (the
+  profile's digest, its `privacy` block copied as written, the mechanisms its noise blocks name, and the conversion:
+  `rho + 2 sqrt(rho ln(1/delta))` at delta 0.000001 rounded up to three places under zero-concentrated DP, the stated
+  loss under approximate DP) and refuses by a named event what the specification does not allow: a formal statement
+  from a profile with no `covers`, one without a release record, an output-checked release without its opt-in or with
+  a release record. `check` returns one named finding for each rule of section 5 that needs only the statement and
+  the files the caller holds: the whole shape of the schema, read by hand and anchored at both ends, the subjects and
+  the digests, the copied block, the conversion, the order and the bounds, and each audit's result. A statement that
+  names a policy is refused as unchecked, since the contract's policy reader is not part of the format's checks yet;
+  the ledger's own reader and composition come in through two hooks, and a statement with a ledger that is given none
+  is refused, never passed. A formal statement needs a profile of format 1-6-0 or later, the first to state a cover:
+  an earlier format is refused by the builder and found by `check`, whatever the profile carries. An argument of the
+  wrong kind is refused by name in the builder and raises `TypeError` in `check`. `notes` lists what a reader reports
+  beside a passing statement (no formal guarantee, a partial cover, a structure not shown to be public, and each
+  audit that failed). `jcs_bytes` is a small RFC 8785 serialiser, tested byte for byte against `rfc8785`.
+- `fluxsim clone verify CLONE [--through N] [--bundle B] [--state-dir S] [--json]` reads a clone back without writing to
+  it and says whether it holds. It digests the stored ticks again and regenerates them from the bundle and the recorded
+  run, so a tick that agrees with the directory but not with the bundle, or whose leaf is not the one the bundle gives,
+  fails the record line, naming the tick and the stream (so the head it prints is the bundle's). The report names the
+  bundle and state directory it used and whether each came from a flag or the clone, and a relative path in the clone's
+  `source.json` is refused. A failing entity is named by its ordinal, never its key. It checks the stored rows of each
+  tick are in record order, and, for each window of seven days from `G`, runs the history lines and the change-event
+  lines on the versions table as the continuation made it. One violating entity fails the window. The directory's own
+  check also covers every committed tick's stored file, its manifest and the head, even with `--through`, and a
+  directory that does not hold is refused (`FLX-3408`); the rest runs through `--through`. When a tick is not what the
+  bundle gives, later ticks are not checked and the report names them. Exit 0 when the clone holds, 1 when it does not
+  (and for `FLX-3408`, `FLX-3407` and `FLX-2110`), 2 for a bad `--through` or a clone with no committed tick. The
+  privacy receipt (none recorded, never a pass) and the entries (no entries) are reported and do not yet decide the exit
+  code. The same check is `verify_clone` in `flux_engine.clone`.
 - `fluxsim models` lists the models the servers on this machine report, and `flux-engine-agentic`, a distribution of
   its own that is not released yet, holds the work. The core loads it only when the command runs, from the
   environment's `purelib` or `platlib` and a file its `RECORD` lists, and refuses an editable install and a directory

@@ -580,3 +580,130 @@ def test_without_pyyaml_reading_names_the_extra_that_installs_it() -> None:
         [sys.executable, "-c", script], capture_output=True, text=True, check=True, timeout=120
     ).stdout
     assert "pip install 'flux-stats[yaml]'" in out
+
+
+@pytest.mark.parametrize(
+    ("text", "key", "first", "second"),
+    [
+        ("a: 1\nb: 2\na: 3\n", "'a'", "line 1, column 1", "(line 3, column 1)"),
+        ("m:\n  k: old\n  k: new\n", "'k'", "line 2, column 3", "(line 3, column 3)"),
+        ("- {a: 1}\n- {a: 1, a: 2}\n", "'a'", "line 2, column 4", "(line 2, column 10)"),
+        ("m:\n  a: 1\n  'a': 2\n", "'a'", "line 2, column 3", "(line 3, column 3)"),
+        ("m:\n  1: a\n  0x1: b\n", "'0x1'", "line 2, column 3", "(line 3, column 3)"),
+        ("m:\n  1: a\n  true: b\n", "'true'", "line 2, column 3", "(line 3, column 3)"),
+    ],
+    ids=["top", "nested", "in-a-sequence", "quoted", "spelled-otherwise", "equal-in-python"],
+)
+def test_a_mapping_that_repeats_a_key_is_refused_by_the_read_and_the_check(
+    text: str, key: str, first: str, second: str
+) -> None:
+    for refusal in (_refused(text), _checked(text)):
+        message = str(refusal)
+        assert refusal.code.code == "FLX-3105"
+        assert f"repeats the key {key}, first written at {first}" in message
+        assert message.endswith(second)
+
+
+def _checked(text: str) -> FluxError:
+    with pytest.raises(FluxError) as refused:
+        check_documents(text, name=NAME)
+    return refused.value
+
+
+def test_floats_the_validator_builds_as_one_are_refused_though_the_exact_read_keeps_them_apart() -> (
+    None
+):
+    for text in (
+        "m:\n  0.1: a\n  0.10000000000000000001: b\n",
+        "m:\n  1: a\n  1.0000000000000000001: b\n",
+        "m:\n  true: a\n  1.0000000000000000001: b\n",
+    ):
+        assert "repeats the key" in str(_refused(text))
+        assert "repeats the key" in str(_checked(text))
+
+
+def test_timestamps_both_reads_keep_as_text_are_two_keys() -> None:
+    text = "m:\n  2024-01-01 00:00:00+00:00: a\n  2024-01-01T00:00:00Z: b\n"
+    check_documents(text, name=NAME)
+    assert load_documents(text, name=NAME) == (
+        {"m": {"2024-01-01 00:00:00+00:00": "a", "2024-01-01T00:00:00Z": "b"}},
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["m: {&k a: 1, *k : 2}\n", "? &k a\n: 1\n? *k\n: 2\n", "a: &k kk\nb: {*k : 1, *k : 2}\n"],
+    ids=["flow", "block", "alias-of-a-value"],
+)
+def test_a_key_written_again_through_an_alias_is_a_repeat(text: str) -> None:
+    assert "repeats the key" in str(_refused(text))
+    assert "repeats the key" in str(_checked(text))
+
+
+def test_a_key_tagged_as_a_timestamp_that_is_none_still_reads_as_its_text() -> None:
+    for text in ("m:\n  !!timestamp foo: 1\n", "m: {!!timestamp '': 1}\n"):
+        check_documents(text, name=NAME)
+        load_documents(text, name=NAME)
+
+
+def test_a_key_too_long_to_read_is_refused_before_any_reader_builds_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A sexagesimal integer is built part by part, at a cost of the square of its parts.
+    built = []
+    monkeypatch.setitem(
+        yaml.SafeLoader.yaml_constructors,
+        "tag:yaml.org,2002:int",
+        lambda loader, node: built.append(node) or 0,
+    )
+    text = "? 1" + ":1" * 20_000 + "\n: v\n"
+    for refusal in (_refused(text), _checked(text)):
+        assert refusal.code.code == "FLX-1003"
+    assert built == []
+
+
+def test_the_read_and_the_check_name_the_same_first_problem() -> None:
+    text = "{!!bool maybe: 1, a: 1, a: 2}\n"
+    assert str(_refused(text)) == str(_checked(text))
+
+
+def test_a_key_a_merge_copies_gives_way_to_the_mappings_own() -> None:
+    text = (
+        "base: &b {a: 1, c: 2}\n"
+        "own: {<<: *b, a: 2}\n"
+        "held: &h {<<: *b, a: 3}\n"
+        "again: *h\n"
+        "x: &x {a: 1}\n"
+        "y: &y {a: 2}\n"
+        "both: {<<: [*x, *y], b: 1}\n"
+    )
+    check_documents(text, name=NAME)
+    (document,) = load_documents(text, name=NAME)
+    assert document["own"] == {"a": 2, "c": 2}
+    assert document["again"] == {"a": 3, "c": 2}
+    assert document["both"] == {"a": 1, "b": 1}
+
+
+def test_a_mapping_that_repeats_the_merge_key_is_refused() -> None:
+    text = "x: &x {a: 1}\ny: &y {a: 2}\nz: {<<: *x, <<: *y}\n"
+    for refusal in (_refused(text), _checked(text)):
+        message = str(refusal)
+        assert "repeats the merge key (<<), first written at line 3, column 5" in message
+        assert message.endswith("(line 3, column 13)")
+
+
+def test_a_repeated_key_is_named_short_and_never_its_values() -> None:
+    long_key = "k" * 200
+    message = str(_refused(f"{long_key}: first-secret\n{long_key}: second-secret\n"))
+    assert "first-secret" not in message and "second-secret" not in message
+    assert f"'{'k' * 60}...'" in message
+    assert long_key not in message
+
+
+def test_keys_that_differ_are_read_and_a_key_no_read_builds_is_left_to_the_read() -> None:
+    assert load_documents("m:\n  1: a\n  '1': b\n  1.5: c\n", name=NAME) == (
+        {"m": {1: "a", "1": "b", Decimal("1.5"): "c"}},
+    )
+    message = str(_refused("m:\n  [1]: a\n  [1]: b\n"))
+    assert "repeats" not in message
+    assert "unhashable" in message

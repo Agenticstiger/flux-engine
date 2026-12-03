@@ -78,6 +78,7 @@ from flux_engine.cli.commands.clone import (
     _cmd_clone_start,
     _cmd_clone_status,
     _cmd_clone_step,
+    _cmd_clone_verify,
 )
 from flux_engine.cli.commands.describe import _cmd_describe
 from flux_engine.cli.commands.explain import _cmd_explain
@@ -351,11 +352,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "resume": _cmd_clone_resume,
             "status": _cmd_clone_status,
             "replay": _cmd_clone_replay,
+            "verify": _cmd_clone_verify,
         }
         if args.clone_command in clone_dispatch:
             return _run_command(clone_dispatch[args.clone_command], args)
         _children(parser)["clone"].error(
-            "clone requires a subcommand: start, step, resume, status, replay"
+            "clone requires a subcommand: start, step, resume, status, replay, verify"
         )
 
     if args.command == "accuracy":
