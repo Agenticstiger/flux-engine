@@ -63,6 +63,12 @@ EXPECTED_PUBLIC_NAMES = sorted(
         "Claim",
         "ClaimBasis",
         "ClaimType",
+        "CloneBadge",
+        "CloneControlResult",
+        "CloneReach",
+        "CloneState",
+        "CloneTick",
+        "CloneView",
         "Credibility",
         "DatasetRef",
         "DIGEST_DOMAINS",
@@ -94,6 +100,7 @@ EXPECTED_PUBLIC_NAMES = sorted(
         "SkillRunner",
         "StageName",
         "StageResult",
+        "StreamRows",
         "Validity",
         "ValidateFailed",
         "VerifyFailed",
@@ -192,7 +199,7 @@ def test_every_exported_name_actually_resolves() -> None:
 
 @pytest.mark.unit
 def test_api_version_is_declared() -> None:
-    assert api.__api_version__ == "0.1"
+    assert api.__api_version__ == "0.2"
 
 
 @pytest.mark.unit

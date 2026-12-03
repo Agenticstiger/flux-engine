@@ -34,12 +34,14 @@ The package takes no runtime import on any kernel module. The digest type
 every port speaks in is carried here structurally, as
 :class:`~flux_engine.api.digests.DigestRef`.
 
-``__api_version__`` is ``"0.1"``. It moves independently of the engine's
+``__api_version__`` is ``"0.2"``. It moves independently of the engine's
 own version: a change that removes or renames anything exported here is a
 breaking change to this number, whatever the engine's release does.
 """
 
 from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
 
 from flux_engine.api.accuracy import (
     AccuracyGate,
@@ -75,6 +77,40 @@ from flux_engine.api.stages import (
 )
 from flux_engine.api.verdict import Reproducibility, Validity, VerifyVerdict
 
+if TYPE_CHECKING:
+    from flux_engine.api.clone import (
+        CloneBadge,
+        CloneControlResult,
+        CloneReach,
+        CloneState,
+        CloneTick,
+        CloneView,
+        StreamRows,
+    )
+
+#: The clone records are imported on first use, so a run that never reads a clone loads none of
+#: them (``tests/test_startup_budget.py`` counts the modules a plain run loads).
+_CLONE_NAMES = frozenset(
+    {
+        "CloneBadge",
+        "CloneControlResult",
+        "CloneReach",
+        "CloneState",
+        "CloneTick",
+        "CloneView",
+        "StreamRows",
+    }
+)
+
+
+def __getattr__(name: str) -> Any:
+    if name in _CLONE_NAMES:
+        from flux_engine.api import clone
+
+        return getattr(clone, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 #: The ports this build declares and does not itself implement or inject.
 #: Not in ``__all__``: it is a fact *about* the surface, not a member of
 #: it, and the frozen surface is Protocols and records.
@@ -102,7 +138,7 @@ RESERVED_PORTS = frozenset(
     }
 )
 
-__api_version__ = "0.1"
+__api_version__ = "0.2"
 
 __all__ = [
     "__api_version__",
@@ -130,6 +166,14 @@ __all__ = [
     "Claim",
     "ClaimBasis",
     "ClaimType",
+    # living clones
+    "CloneBadge",
+    "CloneControlResult",
+    "CloneReach",
+    "CloneState",
+    "CloneTick",
+    "CloneView",
+    "StreamRows",
     # fidelity
     "FidelityProver",
     "FidelityStatement",
