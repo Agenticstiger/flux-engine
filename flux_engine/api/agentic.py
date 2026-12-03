@@ -172,8 +172,10 @@ FLX_4113: ErrorCode = register(
     "model; the bundle is missing, is a link or is not a regular file; the files the lock names "
     "do not verify under the signature; the model's directory holds a file the lock does not "
     "name, or the bundle itself, so that a signature could cover files the lock does not pin; or "
-    "the signature covers files other than the ones the entry names. The message names the "
-    "model. A signature shows who signed the bytes the lock pins, not that the model is sound. "
+    "the signature covers files other than the ones the entry names. Only bundles that are "
+    "file-serialized with sha256 are accepted, and each signed file's sha256 must equal the "
+    "sha256 the lock pins for it, the signed set being equal to the entry's files, so a "
+    "signature is bound to the pinned bytes. The message names the model. A signature shows who signed the bytes the lock pins, not that the model is sound. "
     "This is planned groundwork for the model-assisted mode, which is in no release, as is the "
     "command `fluxsim models check`. Nothing was fetched.",
 )

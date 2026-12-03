@@ -52,10 +52,15 @@ class _Library:
 
 
 def _bundle(
-    resources: List[Dict[str, str]], *, method: str = "files", hash_type: str = "sha256"
+    resources: List[Dict[str, str]],
+    *,
+    method: str = "files",
+    hash_type: str = "sha256",
+    predicate_type: str = "https://model_signing/signature/v1.0",
 ) -> bytes:
     payload = {
         "_type": "https://in-toto.io/Statement/v1",
+        "predicateType": predicate_type,
         "predicate": {
             "serialization": {"method": method, "hash_type": hash_type},
             "resources": resources,
@@ -161,3 +166,40 @@ def test_a_statement_that_lists_other_names_than_the_entry_is_refused(
     other = {"name": "other.gguf", "algorithm": "sha256", "digest": "0" * 64}
     _write_bundle(tmp_path, _bundle([_resource(lock), other]))
     assert "other files than the lock names" in _refused(lock, tmp_path)
+
+
+def test_another_predicate_type_is_refused_by_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = _setup(tmp_path, monkeypatch, _Library())
+    _write_bundle(tmp_path, _bundle([_resource(lock)], predicate_type="https://example.test/x"))
+    message = _refused(lock, tmp_path)
+    assert "predicateType" in message and "https://model_signing/signature/v1.0" in message
+
+
+def test_a_failure_to_make_the_private_copy_is_refused_for_that_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = _setup(tmp_path, monkeypatch, _Library())
+    _write_bundle(tmp_path, _bundle([_resource(lock)]))
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(signing.tempfile, "mkstemp", broken)
+    message = _refused(lock, tmp_path)
+    assert "model 'alpha'" in message and "No space left" in message
+
+
+def test_a_reparse_point_in_the_model_directory_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = {"models/a.gguf": b"a-weights", "models/b.gguf": b"b-weights"}
+    entry = lockkit.entry(tmp_path, "alpha", files, signed=True)
+    lockkit.write(tmp_path, lockkit.document(entry))
+    monkeypatch.setattr(signing, "_library", lambda model: _Library())
+    lock = model_lock.read_lock(tmp_path / "flux-model-lock.json")
+    _write_bundle(tmp_path, _bundle([]))
+    monkeypatch.setattr(signing, "is_reparse_point", lambda info: True)
+    message = _refused(lock, tmp_path)
+    assert "holds a link" in message

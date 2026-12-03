@@ -451,10 +451,12 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `flux-engine-agentic`, which is not published. With `--signature-key` (a PEM public key) or
   `--signature-certificate` (with `--certificate-chain` for the roots to trust), `models check` verifies each model's
   model-signing bundle under `signatures/` offline, as the lock's `method` says, with the optional `model-signing`
-  extra (`pip install './packages/flux-engine-agentic[model-signing]'`; without it the request is refused, never
+  extra (`pip install './packages/flux-engine-agentic[model-signing]'`; without it the check is refused, never
   passed). It never uses the keyless method, a transparency log or the network, refuses a model directory that holds a
   file the lock does not name or the bundle itself, and prints `signature verified (key)` or `(certificate)` per
-  model; a failed or impossible check is `FLX-4113`. `models claim` writes the owner's training claim, an in-toto
+  model; a failed or impossible check is `FLX-4113`. Only bundles that are file-serialized with sha256 are accepted,
+  and each signed file's sha256 must equal the sha256 the lock pins for it (the signed set equal to the entry's
+  files), so a signature is bound to the pinned bytes. `models claim` writes the owner's training claim, an in-toto
   statement in a DSSE envelope signed with the owner's ed25519 key that the named models were not trained or tuned on
   the records, and `models check --claim PATH --claim-key PATH` verifies it offline against trusted public keys,
   refusing a signature no trusted key verifies, a wrong type, a `trainedOnRecords` that is not `false`, a repeated key

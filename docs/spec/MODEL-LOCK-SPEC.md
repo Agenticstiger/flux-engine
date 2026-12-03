@@ -152,7 +152,10 @@ A reader of a lock, before any model it names is used:
    signature is refused with that step, never passed. The library is pointed at the model's single file or at the
    deepest directory that holds all its files. A directory that holds a file the lock does not name, or the bundle
    itself, is refused, so that a signature can never cover files the lock does not pin; and a signature whose signed
-   statement lists other files than the entry names is refused. The checks of step 3 run first.
+   statement lists other files than the entry names is refused.
+   Only bundles that are file-serialized with sha256 are accepted, and each signed file's sha256 must
+   equal the sha256 the lock pins for it, the signed set being equal to the entry's files, so a signature is
+   bound to the pinned bytes. The checks of step 3 run first.
 
 A failed check is refused, never reported as a pass, and never fetches anything to repair itself. Hashing the
 files is the trust root; a digest a server or a hub reports is a second signal only. The check proves which files

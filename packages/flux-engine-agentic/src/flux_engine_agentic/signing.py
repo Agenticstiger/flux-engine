@@ -54,6 +54,9 @@ MAX_BUNDLE_BYTES = 4 * 1024 * 1024
 #: A model directory with more entries than this is refused, so a walk is bounded.
 MAX_ENTRIES = 100_000
 
+#: The predicate type of a model-signing statement; any other is refused.
+PREDICATE_TYPE = "https://model_signing/signature/v1.0"
+
 _NAME_LIMIT = 5
 
 
@@ -176,6 +179,7 @@ def _signed_statement(bundle: bytes, model: LockedModel) -> Tuple[Dict[str, str]
     try:
         document = json.loads(bundle.decode("utf-8"))
         payload = json.loads(base64.b64decode(document["dsseEnvelope"]["payload"], validate=True))
+        predicate_type = payload["predicateType"]
         predicate = payload["predicate"]
         serialization = predicate["serialization"]
         method, hash_type = serialization["method"], serialization["hash_type"]
@@ -197,6 +201,12 @@ def _signed_statement(bundle: bytes, model: LockedModel) -> Tuple[Dict[str, str]
         raise _refuse(
             model, "the bundle is not a model-signing bundle whose signed statement can be read"
         ) from None
+    if predicate_type != PREDICATE_TYPE:
+        raise _refuse(
+            model,
+            f"the signed statement's predicateType is not {PREDICATE_TYPE}; "
+            "this check reads model-signing statements only",
+        )
     if method != "files" or str(hash_type).lower() != "sha256":
         raise _refuse(
             model, "this check supports file-serialized bundles with sha256 only; the bundle is not"
@@ -265,10 +275,20 @@ def verify_model_signature(
     pinned: Optional[bytes] = None
     # The library reads its bundle by path, so it is handed a private copy of the bytes read
     # and parsed here: what was read is what is verified, and a swap of the file cannot differ.
-    handle, copy_name = tempfile.mkstemp(prefix="flux-bundle-", suffix=".json")
     try:
-        with os.fdopen(handle, "wb") as stream:
-            stream.write(bundle)
+        handle, copy_name = tempfile.mkstemp(prefix="flux-bundle-", suffix=".json")
+    except OSError as error:
+        raise _refuse(
+            model, f"a private copy of the bundle cannot be made: {_one_line(error)}"
+        ) from None
+    try:
+        try:
+            with os.fdopen(handle, "wb") as stream:
+                stream.write(bundle)
+        except OSError as error:
+            raise _refuse(
+                model, f"a private copy of the bundle cannot be written: {_one_line(error)}"
+            ) from None
         try:
             config = verifying.Config()
             if key is not None:

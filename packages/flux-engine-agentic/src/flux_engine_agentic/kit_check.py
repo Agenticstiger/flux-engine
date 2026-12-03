@@ -743,6 +743,7 @@ def _scan(root: str, listed: Set[str]) -> List[str]:
     pending: List[Tuple[str, str]] = [(root, "")]
     directories: List[str] = []
     count = 0
+    isjunction = getattr(os.path, "isjunction", None)
     while pending:
         directory, prefix = pending.pop()
         try:
@@ -758,23 +759,32 @@ def _scan(root: str, listed: Set[str]) -> List[str]:
                 problems.append(f"the kit holds more than {MAX_ENTRIES} entries; the scan stopped")
                 return problems
             relative = prefix + entry.name
-            isjunction = getattr(os.path, "isjunction", None)
-            if (
-                entry.is_symlink()
-                or (isjunction is not None and isjunction(entry.path))
-                or is_reparse_point(entry.stat(follow_symlinks=False))
-            ):
-                problems.append(f"{relative}: is a link; a kit holds none")
-            elif entry.is_dir(follow_symlinks=False):
-                pending.append((entry.path, relative + "/"))
-                directories.append(relative + "/")
-            elif entry.is_file(follow_symlinks=False):
-                if relative not in listed and relative != _MANIFEST:
-                    problems.append(f"{relative}: is not listed in {_MANIFEST}")
-            else:
-                problems.append(f"{relative}: is neither a regular file nor a directory")
+            try:
+                if (
+                    entry.is_symlink()
+                    or (isjunction is not None and isjunction(entry.path))
+                    or is_reparse_point(entry.stat(follow_symlinks=False))
+                ):
+                    problems.append(f"{relative}: is a link; a kit holds none")
+                elif entry.is_dir(follow_symlinks=False):
+                    pending.append((entry.path, relative + "/"))
+                    directories.append(relative + "/")
+                elif entry.is_file(follow_symlinks=False):
+                    if relative not in listed and relative != _MANIFEST:
+                        problems.append(f"{relative}: is not listed in {_MANIFEST}")
+                else:
+                    problems.append(f"{relative}: is neither a regular file nor a directory")
+            except OSError as error:
+                problems.append(f"{relative}: cannot be read: {error.strerror or error}")
+    # Every directory prefix of a listed path, built once, so each directory is one lookup.
+    held: Set[str] = set()
+    for path in listed:
+        cut = path.find("/")
+        while cut != -1:
+            held.add(path[: cut + 1])
+            cut = path.find("/", cut + 1)
     for directory_name in sorted(directories):
-        if not any(path.startswith(directory_name) for path in listed):
+        if directory_name not in held:
             problems.append(
                 f"{directory_name.rstrip('/')}: is a directory that holds no listed file"
             )

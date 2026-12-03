@@ -160,7 +160,7 @@ def _lock_plan(lock: model_lock.ModelLock) -> List[Tuple[str, str]]:
     return result
 
 
-_USERINFO = re.compile(r"(\b[A-Za-z][A-Za-z0-9+.-]*://)[^/@\s]*@")
+_USERINFO = re.compile(r"(\b[A-Za-z][A-Za-z0-9+.-]*://)[^/\s]*@")
 _QUERY = re.compile(r"(\b[A-Za-z][A-Za-z0-9+.-]*://[^\s?#]*)\?[^\s#]*")
 
 
@@ -412,8 +412,6 @@ def build_kit(
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
     except (ValueError, OSError) as error:
         shutil.rmtree(target, ignore_errors=True)
-        if isinstance(error, FluxError):
-            raise
         raise _refuse(f"the kit could not be built: {error}") from error
     except BaseException:
         shutil.rmtree(target, ignore_errors=True)

@@ -298,3 +298,53 @@ def test_an_empty_directory_in_a_kit_is_refused(tmp_path: Path) -> None:
     (root / "spare/inner").mkdir(parents=True)
     text = "\n".join(kit_check.check_kit(str(root)))
     assert "models/empty" in text and "spare" in text and "holds no listed file" in text
+
+
+def test_a_file_removed_during_the_scan_is_a_problem_not_a_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = kitkit.hand_kit(tmp_path)
+    real = kit_check.os.scandir
+
+    class _Gone:
+        def __init__(self, entry: Any) -> None:
+            self._entry = entry
+            self.name = entry.name
+            self.path = entry.path
+
+        def stat(self, follow_symlinks: bool = True) -> Any:
+            raise FileNotFoundError(2, "No such file or directory", self.path)
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._entry, name)
+
+    def scandir(path: Any) -> Any:
+        return [_Gone(item) for item in real(path)]
+
+    monkeypatch.setattr(kit_check.os, "scandir", scandir)
+    problems = kit_check._scan(str(root), set())
+    assert problems and all("cannot be read" in item for item in problems)
+
+
+def test_a_reparse_point_in_a_kit_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = kitkit.hand_kit(tmp_path)
+    monkeypatch.setattr(kit_check, "is_reparse_point", lambda info: True)
+    text = "\n".join(kit_check._scan(str(root), set()))
+    assert "is a link; a kit holds none" in text
+
+
+def test_many_empty_directories_are_each_refused(tmp_path: Path) -> None:
+    root = kitkit.hand_kit(tmp_path)
+    for number in range(20):
+        (root / f"spare{number}" / "inner").mkdir(parents=True)
+    problems = kit_check.check_kit(str(root))
+    empties = [item for item in problems if "holds no listed file" in item]
+    assert len(empties) >= 40
+
+
+def test_a_password_with_an_at_sign_is_redacted_up_to_the_host() -> None:
+    text = kit._redacted("failed: https://user:p@ss@host.example/simple/x")
+    assert "p@ss" not in text and "ss@" not in text
+    assert text == "failed: https://<redacted>@host.example/simple/x"
