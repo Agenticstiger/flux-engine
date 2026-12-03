@@ -147,8 +147,8 @@ def test_weights_in_a_document_of_an_earlier_format_are_refused() -> None:
 @pytest.mark.parametrize(
     ("weights", "named"),
     [
-        ("weights: {columns: 1, history: 1, budget: 1}\n", "budget"),
-        ("weights: {columns: 1, history: 1, facts: 1}\n", "facts"),
+        ("weights: {columns: 1, history: 1, budget: 1}\n", "not one of"),
+        ("weights: {columns: 1, history: 1, facts: 1}\n", "not one of"),
         ("weights: {columns: 1, history: 1, queries: 1}\n", "queries"),
         ("weights: {columns: 1}\n", "history"),
         ("weights: {history: 1}\n", "columns"),
@@ -256,3 +256,29 @@ def test_a_relationship_statistic_and_a_column_metric_each_name_their_class() ->
     )
     # A column's statistic other than nullCount/2 alone asks the columns class.
     assert asked_classes(columns_only) == ("columns",)
+
+
+def test_an_unknown_class_is_refused_without_quoting_it() -> None:
+    long_key = "x" * 600
+    said = _refusal(_leases(f"weights: {{columns: 1, history: 1, {long_key}: 1}}\n"))
+    assert "request.weights" in said and long_key not in said
+    assert "cliques" in said  # names the classes it reads instead
+
+
+def test_check_request_refuses_a_class_that_is_not_a_string_with_flx_5038() -> None:
+    for weights in ((("columns", 1), ("history", 1), (1, 1)), (("columns", "1"), ("history", 1))):
+        with pytest.raises(FluxError) as refused:
+            check_request(_request(weights=weights))  # type: ignore[arg-type]
+        assert refused.value.code.code == "FLX-5038"
+
+
+def test_the_new_names_are_exported() -> None:
+    import flux_stats.request as module
+
+    for name in (
+        "REQUEST_SCHEMA_URL_1_4_0",
+        "WEIGHT_CLASSES",
+        "MOST_CLASS_WEIGHT",
+        "asked_classes",
+    ):
+        assert name in module.__all__

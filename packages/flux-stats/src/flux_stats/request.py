@@ -83,6 +83,10 @@ __all__ = [
     "load_request_text",
     "parse_request",
     "render_request",
+    "MOST_CLASS_WEIGHT",
+    "REQUEST_SCHEMA_URL_1_4_0",
+    "WEIGHT_CLASSES",
+    "asked_classes",
 ]
 
 FLX_5038 = register(
@@ -799,15 +803,8 @@ def _weights(value: Any, where: str, asked: Sequence[str]) -> Tuple[Tuple[str, i
     found: List[Tuple[str, int]] = []
     for key in value:
         if not isinstance(key, str) or key not in WEIGHT_CLASSES:
-            raise _refuse(
-                where,
-                (
-                    f"names {key!r}, which is no class: the classes are "
-                    + ", ".join(WEIGHT_CLASSES)
-                    if isinstance(key, str)
-                    else "names a class that is not a string"
-                ),
-            )
+            # The key is not echoed: it is the request's own text, and no class of the nine.
+            raise _refuse(where, "names a class that is not one of " + ", ".join(WEIGHT_CLASSES))
         if key not in asked:
             raise _refuse(where, f"weighs the class {key!r}, which this request asks nothing of")
         weight = value[key]
@@ -904,6 +901,15 @@ def check_request(request: ProfileRequest) -> None:
         _name(fact.table, f"{where} table")
         _name(fact.rule, f"{where} rule")
     _twice([fact.name for fact in request.facts], "request", "fact")
+    for name, weight in request.weights:
+        if not isinstance(name, str) or name not in WEIGHT_CLASSES:
+            raise _refuse(
+                "request.weights", "names a class that is not one of " + ", ".join(WEIGHT_CLASSES)
+            )
+        if isinstance(weight, bool) or not isinstance(weight, int):
+            raise _refuse(
+                f"request.weights.{name}", f"is a whole number from 1 to {MOST_CLASS_WEIGHT}"
+            )
     _twice([name for name, _weight in request.weights], "request", "weighed class")
     # What the rules above do not mirror, the reader holds: the document the request is
     # written as is read here by the reader itself.
