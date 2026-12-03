@@ -27,8 +27,9 @@ from dataclasses import replace
 from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 from flux_engine.api.stages import StageResult
+from flux_engine.stages import progress as _progress
 
-__all__ = ["Timings", "collecting", "lap", "render", "span", "timed"]
+__all__ = ["Timings", "collecting", "lap", "measured", "render", "span", "timed"]
 
 
 class Timings:
@@ -101,22 +102,43 @@ def collecting(enabled: bool = True) -> Iterator[Optional[Timings]]:
 def span(name: str) -> Iterator[None]:
     """Note how long the block takes, when a stage is collecting; otherwise do nothing."""
     timings = _CURRENT.get()
-    if timings is None:
+    if timings is None and _progress.active() is None:
         yield
         return
     begun = time.perf_counter()
+    failed = False
     try:
         yield
+    except BaseException:
+        failed = True
+        raise
     finally:
-        timings.add(name, time.perf_counter() - begun)
+        seconds = time.perf_counter() - begun
+        if timings is not None:
+            timings.add(name, seconds)
+        _progress.phase_span(name, seconds, keep_error=failed)
 
 
-def timed(enabled: bool, call: Callable[[], StageResult]) -> StageResult:
+def timed(
+    enabled: bool,
+    call: Callable[[], StageResult],
+    *,
+    stage: str,
+    on_event: Optional[_progress.EventSink] = None,
+    subject: Optional[str] = None,
+) -> StageResult:
     """*call*'s result, with the timings of the work it did when *enabled*.
 
     The lines are added to the result's output and its ``timings`` artifact. A result that
-    nested stages collected for (``run``) is reported once, by the outermost.
+    nested stages collected for (``run``) is reported once, by the outermost. *stage* and
+    *on_event* are the stage's name and its progress sink (:mod:`flux_engine.stages.progress`):
+    the stage's started and finished events surround the call.
     """
+    return _progress.staged(on_event, stage, lambda: measured(enabled, call), subject=subject)
+
+
+def measured(enabled: bool, call: Callable[[], StageResult]) -> StageResult:
+    """*call*'s result with its timings added when *enabled*, and no progress events of its own."""
     outer = _CURRENT.get()
     with collecting(enabled) as timings:
         result = call()
@@ -140,6 +162,7 @@ def lap(name: str) -> None:
             timings._last = time.perf_counter()
         else:
             timings.lap(name)
+    _progress.phase_lap(name)
 
 
 def render(timings: Timings) -> str:

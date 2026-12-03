@@ -36,6 +36,7 @@ from flux_engine.core.errors import FluxError
 from flux_engine.stages.apply import apply as run_apply
 from flux_engine.stages.deliver import open_sink
 from flux_engine.stages.plan import plan_with_result as run_plan_with_result
+from flux_engine.stages.progress import EventSink, staged
 from flux_engine.stages.timings import timed
 
 __all__ = ["run"]
@@ -203,6 +204,7 @@ def run(
     generator_path: Optional[Path] = None,
     most_rows: Optional[int] = None,
     max_rows: Optional[int] = None,
+    on_event: Optional[EventSink] = None,
 ) -> StageResult:
     """``plan`` + ``apply``, then ``verify``/``ship`` when asked for.
 
@@ -235,6 +237,10 @@ def run(
     it). A plan above it raises :class:`~flux_engine.stages.pipeline.PlannedRowsAboveCeiling`,
     which is not a :class:`~flux_engine.core.errors.FluxError`, to the caller. *max_rows* is
     :func:`flux_engine.stages.plan.plan`'s, the periodic rows' budget of the plan.
+
+    *on_event* is called with each progress event of the call, in order, from this thread
+    (:mod:`flux_engine.stages.progress`); the plan and the apply inside it report to it too. It is
+    outside every digest, and an exception it raises stops the call.
     """
     return timed(
         timings,
@@ -265,6 +271,9 @@ def run(
             most_rows=most_rows,
             max_rows=max_rows,
         ),
+        stage="run",
+        on_event=on_event,
+        subject=simulation_id,
     )
 
 
@@ -356,21 +365,28 @@ def _run(
         if asked
     ]
 
-    planned, planned_result = run_plan_with_result(
-        bundle_directory,
-        simulation_id=simulation_id,
-        state_dir=state_dir,
-        zone=zone,
-        jobs=jobs,
-        strict_coverage=strict_coverage,
-        profile=profile,
-        scale=scale,
-        allow_generators=allow_generators,
-        generator_path=generator_path,
-        reuse_committed=True,
-        common_draws_of=None if common_draws_of is None else Path(common_draws_of),
-        most_rows=most_rows,
-        max_rows=max_rows,
+    # The plan is a stage of its own in the progress events, as ``apply`` is, though it is
+    # reached through ``plan_with_result`` to keep the execution it made.
+    planned, planned_result = staged(
+        None,
+        "plan",
+        lambda: run_plan_with_result(
+            bundle_directory,
+            simulation_id=simulation_id,
+            state_dir=state_dir,
+            zone=zone,
+            jobs=jobs,
+            strict_coverage=strict_coverage,
+            profile=profile,
+            scale=scale,
+            allow_generators=allow_generators,
+            generator_path=generator_path,
+            reuse_committed=True,
+            common_draws_of=None if common_draws_of is None else Path(common_draws_of),
+            most_rows=most_rows,
+            max_rows=max_rows,
+        ),
+        result_of=lambda pair: pair[0],
     )
     artifacts: Dict[str, Any] = {"plan": dict(planned.artifacts)}
     stdout_lines = [line for line in (planned.stdout,) if line]

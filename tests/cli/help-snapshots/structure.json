@@ -776,6 +776,21 @@
         "choices": null
       },
       {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--events"
+        ],
+        "dest": "events",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "write the stage's progress as events, one JSON object per line (CloudEvents 1.0, docs/reference/events.md), to a new file PATH, or to standard error when PATH is -; a name already taken, a link as the last path component and a directory are refused before any work (FLX-3421); outside every digest, so the run's files are the same with and without it",
+        "metavar": "PATH",
+        "choices": null
+      },
+      {
         "class": "_StoreTrueAction",
         "option_strings": [
           "-j",
@@ -1093,6 +1108,21 @@
         "required": false,
         "help": "run-state directory (default: ./.flux)",
         "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--events"
+        ],
+        "dest": "events",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "write the stage's progress as events, one JSON object per line (CloudEvents 1.0, docs/reference/events.md), to a new file PATH, or to standard error when PATH is -; a name already taken, a link as the last path component and a directory are refused before any work (FLX-3421); outside every digest, so the run's files are the same with and without it",
+        "metavar": "PATH",
         "choices": null
       },
       {
@@ -1527,6 +1557,21 @@
         "required": false,
         "help": "run-state directory (default: ./.flux)",
         "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--events"
+        ],
+        "dest": "events",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "write the stage's progress as events, one JSON object per line (CloudEvents 1.0, docs/reference/events.md), to a new file PATH, or to standard error when PATH is -; a name already taken, a link as the last path component and a directory are refused before any work (FLX-3421); outside every digest, so the run's files are the same with and without it",
+        "metavar": "PATH",
         "choices": null
       },
       {
@@ -2276,6 +2321,21 @@
         "required": false,
         "help": "run-state directory (default: ./.flux)",
         "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--events"
+        ],
+        "dest": "events",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "write the stage's progress as events, one JSON object per line (CloudEvents 1.0, docs/reference/events.md), to a new file PATH, or to standard error when PATH is -; a name already taken, a link as the last path component and a directory are refused before any work (FLX-3421); outside every digest, so the run's files are the same with and without it",
+        "metavar": "PATH",
         "choices": null
       },
       {

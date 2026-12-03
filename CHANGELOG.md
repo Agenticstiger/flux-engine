@@ -410,6 +410,17 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   is checked whichever principal is asked for; a column has one masking rule; a principal that has white space around it or holds a character no name shows (a format, filler, unassigned or private-use character, or a variation selector) is refused, as is one
   that equals a declared principal only after compatibility normalisation and case folding; and the text output names the view and the withheld
   columns.
+- `fluxsim plan`, `apply`, `run` and `replay` report their progress as events, so a job can follow a long stage
+  without parsing its text. `--events PATH` writes one event per line (JSON lines) to a new file, and `--events -`
+  writes them to standard error, leaving standard output for the result and for `--json`. The library stages and
+  `flux_engine.engine` take `on_event`, a function of one mapping called in order from the stage's own thread. The
+  events are CloudEvents 1.0 objects, built with the standard library: `flux.stage.started`, `flux.phase.finished`,
+  `flux.stage.finished` (with the `FLX` code of a failure) and `flux.port.emitted` (the synthetic rows an output
+  port made). They carry no message, path, value or input count, and `progress-event-1.schema.json` closes their
+  keys. The file is created new, mode `0600`, its last path component never a link, and a name already
+  taken, a link or a directory is refused before any work with `FLX-3421`, as is a line that cannot be written. A callback that raises
+  stops the stage. A run's files and digests are the same bytes with and without events, at any `--jobs`. See
+  `docs/reference/events.md`; `fluxsim describe --self` names the schema under `progress_events`.
 
 ## 0.14.0 - 2026-11-29
 

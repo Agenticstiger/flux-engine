@@ -119,6 +119,7 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 | [FLX-3418](./FLX-3418.md) | the contract has no port to sample |
 | [FLX-3419](./FLX-3419.md) | an option of the sample request is not usable |
 | [FLX-3420](./FLX-3420.md) | a regex rule costs more steps per value than fluxsim sample spends |
+| [FLX-3421](./FLX-3421.md) | --events names a file that cannot be written as a progress log |
 | [FLX-3501](./FLX-3501.md) | a sink needs an optional extra that is not installed |
 | [FLX-3502](./FLX-3502.md) | a value has no exact representation in the sink's format |
 | [FLX-3503](./FLX-3503.md) | the data read back is not the stream it is read as |

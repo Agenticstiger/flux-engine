@@ -37,8 +37,11 @@ from typing import Any, Dict, Tuple
 
 __all__ = [
     "FORMAT_VERSION",
+    "PROGRESS_EVENT_VERSION",
     "SCHEMA_STAGES",
     "envelope",
+    "progress_event_schema",
+    "progress_event_schema_id",
     "result_schema",
     "schema_id",
     "schema_ids",
@@ -99,6 +102,30 @@ def result_schema(stage: str) -> Dict[str, Any]:
     from importlib.resources import files
 
     name = schema_file_name(stage)
+    text = files(__name__).joinpath("schemas", name).read_text(encoding="utf-8")
+    document: Dict[str, Any] = json.loads(text)
+    return document
+
+
+#: The version of the progress event (``--events``, ``on_event``), a document of its own: it is not
+#: a result, so it does not move :data:`FORMAT_VERSION`. Its schema is
+#: ``progress-event-<version>.schema.json``.
+PROGRESS_EVENT_VERSION = "1"
+
+
+def progress_event_schema_id() -> str:
+    """The ``$id`` of the JSON Schema of one progress event."""
+    return (
+        "https://agenticstiger.github.io/flux/engine/spec/progress-event/"
+        f"{PROGRESS_EVENT_VERSION}/FluxProgressEvent.json"
+    )
+
+
+def progress_event_schema() -> Dict[str, Any]:
+    """The JSON Schema of one progress event, read from the installed package (a fresh object)."""
+    from importlib.resources import files
+
+    name = f"progress-event-{PROGRESS_EVENT_VERSION}.schema.json"
     text = files(__name__).joinpath("schemas", name).read_text(encoding="utf-8")
     document: Dict[str, Any] = json.loads(text)
     return document

@@ -326,6 +326,7 @@ from flux_engine.stages._range_setters import (
     uncut_columns,
     validity_range,
 )
+from flux_engine.stages.progress import muted, port_emitted
 from flux_engine.stages.scaling import (
     FLX_3404,
     FLX_3405,
@@ -2067,6 +2068,9 @@ def _execute_with_parent_kept(
 
     The refusal stands (*cut* is raised) at scale 1 or above, for a parent no floor is worked out
     for and for a refusal the floor already answered.
+
+    This is a second attempt at the stage's own work, so its progress events are offered too: a
+    phase can be reported again when a stage repeats work.
     """
     scale, era = call["scale"], call["era"]
     kept = None if scale is None else floor_for_cut(declared_emits, era.scale_floors, cut, scale)
@@ -2659,8 +2663,10 @@ def _refuses_unscaled(directory: Any, options: Mapping[str, Any]) -> bool:
 
     It runs in one process, so a layout refusal keeps its class (a worker re-raises it plain).
     """
+    # A probe, not the stage's own work: its phases are not reported, and a sink is not asked.
     try:
-        execute(directory, jobs=1, **options)
+        with muted():
+            execute(directory, jobs=1, **options)
     except TooFewChildRows:
         return True
     except FluxError:
@@ -4501,13 +4507,16 @@ def _generate_emit(
         )
         with span(f"frame {name}"), writer:
             writer.write_all(rows)
+    emitted = writer.result()
+    if not (plan is not None and plan.plugin is not None and defer_plugin):
+        port_emitted(name, emitted.rows)
     return EmitOutcome(
         resolved=resolved,
         expose=expose,
         digests=digests,
         plan=plan,
         rows=rows,
-        result=writer.result(),
+        result=emitted,
         writer=writer,
         mapping=mapping,
         processes=processes,
