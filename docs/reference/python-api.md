@@ -188,7 +188,9 @@ Seven more callables reach a living clone: `clone_try`, `clone_up`, `clone_statu
 `clone_pause`, `clone_resume`, `clone_speed` and `clone_stop`. Each takes a bundle (`clone_try`,
 `clone_up`) or a clone directory positionally, everything else by keyword, and returns a
 `StageResult` whose `stage` is `"clone-try"`, `"clone-up"`, and so on. `clone_status` carries a
-`CloneView` as `artifacts["view"]`. A clone that runs on outlives a call, so `clone_up` runs to a
+`CloneView` as `artifacts["view"]`, beside the status document `fluxsim clone status --json` prints, and
+the clone records are one camelCase JSON form in `envelope` and on the command line. `clone_up` takes no
+bundle for the built-in demo world and a `profile` for a bundle that pins one. A clone that runs on outlives a call, so `clone_up` runs to a
 stop condition (`ticks` or `until`) or, with `detach=True`, starts `fluxsim clone up` as a child
 process (a list of arguments, never a shell) and returns once that process has written its first
 acknowledgement. From then on the

@@ -163,6 +163,9 @@ def test_save_refuses_a_directory_that_is_not_empty(
         (["clone", "try", "--rows", "-1"], "--rows"),
         (["clone", "try", ""], "the bundle is an empty path"),
         (["clone", "try", "--save", ""], "--save is an empty path"),
+        (["clone", "try", "--save", "OUT", "--ticks", "10"], "--save writes the demo world and"),
+        (["clone", "try", "--save", "OUT", "--rows", "3"], "--save writes the demo world and"),
+        (["clone", "try", "--save", "OUT", "--tick", "P1D"], "--save writes the demo world and"),
     ],
 )
 def test_usage_errors_exit_2_before_anything_runs(

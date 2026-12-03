@@ -224,8 +224,4 @@ def _cmd_init(args: argparse.Namespace) -> int:
         history=args.history,
         clone=args.clone,
     )
-    return _print_result(
-        result,
-        as_json=args.json,
-        next_steps=tuple(result.artifacts.get("clone", {}).get("next", ())),
-    )
+    return _print_result(result, as_json=args.json)

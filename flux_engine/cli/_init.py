@@ -889,11 +889,32 @@ def _clone_declared(bundle: Any, asked: _AuthorRequest) -> Any:
             stderr="\n".join(lines),
             error_code=left[0].code if left else "FLX-3403",
         )
-    return _CloneDeclared(
-        files=with_block(bundle.files, [held.member for held in kept]),
-        candidates=tuple(kept),
-        left=tuple(left),
-    )
+    members = [held.member for held in kept]
+    files = with_block(bundle.files, members)
+    _require_block_only(simulation, replace(bundle, files=files), members)
+    return _CloneDeclared(files=files, candidates=tuple(kept), left=tuple(left))
+
+
+def _require_block_only(
+    original: Dict[str, Any], written: Any, members: List[Dict[str, Any]]
+) -> None:
+    """Read the written Simulation back and refuse unless it is the original plus the block.
+
+    ``with_block`` edits the text of the file. This parses the result again and holds it equal to
+    the document ``init`` made with only the ``continuation`` block added to the engine's
+    namespace, so a text edit that changed anything else, or put the block elsewhere, writes
+    nothing. It is a failure of the engine, not of the person's input: an internal error.
+    """
+    import copy
+
+    expected = copy.deepcopy(original)
+    namespace = expected.setdefault("extensions", {}).setdefault("com.agentics.flux/1", {})
+    namespace["continuation"] = {"histories": copy.deepcopy(members)}
+    if _simulation_document(written) != expected:
+        raise RuntimeError(
+            "internal error: the Simulation with the continuation block does not read back as "
+            "the Simulation init made plus the block, so nothing was written"
+        )
 
 
 def _simulation_document(bundle: Any) -> Dict[str, Any]:
@@ -925,18 +946,23 @@ def _clone_described(
         )
     prefix = command_prefix()
     quoted = shlex.quote(directory)
+    given = shlex.quote(profile)
     hints = [
-        f"{prefix} clone try {quoted} --profile {shlex.quote(profile)}   "
-        "the first ticks of the clone, then it is removed",
-        f"{prefix} clone start {quoted} --run-id <id> --clone-dir ./clone   "
-        f"after `{prefix} run {quoted} --profile {shlex.quote(profile)}` prints the run id",
+        f"{prefix} clone try {quoted} --profile {given}",
+        f"{prefix} clone up {quoted} --profile {given} --ticks 10",
     ]
     head, sep, tail = result.stdout.rpartition("\n\nnext:")
-    text = (
-        f"{head}\n\n" + "\n".join(lines) + f"{sep}{tail}"
-        if sep
-        else (result.stdout + "\n\n" + "\n".join(lines))
-    )
+    if sep:
+        # The hints join the next block: `plan` accepts this bundle, so they run.
+        text = (
+            f"{head}\n\n"
+            + "\n".join(lines)
+            + f"{sep}{tail}"
+            + "".join(f"\n  {hint}" for hint in hints)
+        )
+    else:
+        text = result.stdout + "\n\n" + "\n".join(lines)
+        hints = []
     artifacts = dict(result.artifacts)
     artifacts["clone"] = {
         "histories": [held.member for held in declared.candidates],

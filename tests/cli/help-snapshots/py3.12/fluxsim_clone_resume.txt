@@ -48,7 +48,7 @@ options:
                         stream, tick and columns (a Kafka target is not built
                         yet)
   --wait SECONDS        how long to wait for the running clone to acknowledge
-                        the request (default 5)
+                        the request: above 0 and at most 600 (default 5)
   --state-dir STATE_DIR
                         run-state directory (default: ./.flux)
   -j, --json            emit machine-readable JSON

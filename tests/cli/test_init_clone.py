@@ -196,20 +196,6 @@ def test_the_json_envelope_carries_the_histories_the_streams_and_the_refusals(
     assert {"directory", "files", "next", "exposes", "ledger"} <= set(artifacts)
 
 
-def test_next_lines_name_the_try_and_the_start_on_standard_error(
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr("flux_engine.cli._output.progress_enabled", lambda **_: True)
-    assert main(_continuable(tmp_path / "bundle", "--clone")) == 0
-    captured = capsys.readouterr()
-    assert "continuation: plan_version" in captured.out
-    hints = [line for line in captured.err.splitlines() if line.startswith("next: ")]
-    assert any("clone try" in line and "--profile" in line for line in hints)
-    assert any("clone start" in line and "--run-id" in line for line in hints)
-
-
 def test_clone_needs_a_contract_and_a_profile_and_no_overlay(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -220,3 +206,95 @@ def test_clone_needs_a_contract_and_a_profile_and_no_overlay(
     assert main(_continuable(tmp_path / "b", "--clone", "--overlay", str(overlay))) == 2
     assert "--overlay" in capsys.readouterr().err
     assert not (tmp_path / "a").exists() and not (tmp_path / "b").exists()
+
+
+# -- the bundle it writes goes on to a clone ---------------------------------------------------------
+
+
+def test_clone_up_takes_the_profile_the_bundle_pins_and_makes_a_clone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "bundle"
+    assert main(_continuable(target, "--clone")) == 0
+    capsys.readouterr()
+    where = ["--clone-dir", str(tmp_path / "clone"), "--state-dir", str(tmp_path / "state")]
+    code = main(
+        ["clone", "up", str(target), "--profile", str(CONTINUABLE / "profile.json"), *where]
+        + ["--ticks", "2", "-j"]
+    )
+    assert code == 0, capsys.readouterr().err
+    assert json.loads(capsys.readouterr().out)["artifacts"]["tick"] == 2
+
+
+def test_clone_up_without_the_profile_a_bundle_pins_says_so(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "bundle"
+    assert main(_continuable(target, "--clone")) == 0
+    capsys.readouterr()
+    where = ["--clone-dir", str(tmp_path / "clone"), "--state-dir", str(tmp_path / "state")]
+    assert main(["clone", "up", str(target), *where, "--ticks", "2"]) != 0
+    assert not (tmp_path / "clone").exists()
+
+
+def test_the_human_next_block_names_the_try_and_the_up_and_no_start_that_needs_a_run_id(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "bundle"
+    assert main(_continuable(target, "--clone", "-j")) == 0
+    artifacts = json.loads(capsys.readouterr().out)["artifacts"]
+    assert any("clone try" in step for step in artifacts["clone"]["next"])
+    assert any("clone up" in step and "--ticks 10" in step for step in artifacts["clone"]["next"])
+    assert not any("clone start" in step for step in artifacts["clone"]["next"])
+    other = tmp_path / "other"
+    assert main(_continuable(other, "--clone")) == 0
+    out = capsys.readouterr().out
+    block = out[out.rindex("next:") :].splitlines()
+    assert any("clone try" in line and "--profile" in line for line in block)
+    assert any(
+        "clone up" in line and "--ticks 10" in line and "--profile" in line for line in block
+    )
+    assert not any("clone start" in line for line in out.splitlines())
+
+
+def test_the_hint_it_prints_for_up_runs(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    import shlex
+
+    target = tmp_path / "bundle"
+    assert main(_continuable(target, "--clone", "-j")) == 0
+    hint = next(
+        step
+        for step in json.loads(capsys.readouterr().out)["artifacts"]["clone"]["next"]
+        if "clone up" in step
+    )
+    words = shlex.split(hint)
+    assert words[words.index("up") - 1] == "clone"
+    argv = words[words.index("clone") :] + [
+        "--clone-dir",
+        str(tmp_path / "clone"),
+        "--state-dir",
+        str(tmp_path / "state"),
+    ]
+    assert main(argv) == 0
+
+
+def test_a_block_that_does_not_read_back_as_the_original_plus_the_block_is_an_internal_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from flux_engine.author import continuation as continuation_module
+
+    real = continuation_module.with_block
+    calls: List[int] = []
+
+    def damaged(files: Any, members: Any) -> Any:
+        # The plan check writes the block first; the written bundle's block is the last call, and
+        # it comes back without the block.
+        calls.append(1)
+        return real(files, members) if len(calls) == 1 else tuple(files)
+
+    monkeypatch.setattr(continuation_module, "with_block", damaged)
+    target = tmp_path / "bundle"
+    code = main(_continuable(target, "--clone"))
+    assert code != 0
+    assert "internal error" in capsys.readouterr().err
+    assert not target.exists()

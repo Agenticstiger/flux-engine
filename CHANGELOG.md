@@ -411,9 +411,14 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   the file at each tick boundary and, while it waits for a paced tick or is paused, every 200 ms at most. A pause
   commits the tick in hand, writes a checkpoint and waits with the directory's lock held; a resume and a new pace
   start the pace again from now, so the ticks that follow are not late and `--behind fail` does not fire on them; a
-  stop commits the tick in hand, writes a checkpoint and ends the run (`stopped`). The file is refused, by name and
-  in the log, when it is not a regular file, is above 4 KiB, is not owned by the clone's owner or grants a group or
-  other permission, and the writer runs on. Neither file is in a leaf, a manifest, a checkpoint or a receipt, so a
+  stop commits the tick in hand, writes a checkpoint and ends the run (`stopped`), and is acknowledged only once that
+  checkpoint is written. Each writer start has an identity in `live.json` (with its process id), published before its
+  first tick; a request names the writer it read, and one written for another writer is acknowledged as ignored and
+  changes nothing, so a request from before a restart never acts on the clone after it. The file is refused, by name
+  and in the log, when it is not a regular file, is above 4 KiB, has more than one name, is not owned by the user
+  running the clone or grants a group or other permission, and the writer runs on. A requester, the writer's channel
+  and a resume refuse a clone directory another user owns or one that grants a group or other write permission, and a
+  clone directory is made `0700`. Neither file is in a leaf, a manifest, a checkpoint or a receipt, so a
   clone paused, resumed and sped up has the head of one that was not, and `replay` and `verify` read neither.
   Whether a clone is running is told by the directory's writer lock alone, which a probe asks for without blocking
   and drops at once; a writer that starts retries the lock for a second, so a probe never makes it fail.
@@ -424,23 +429,32 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   either, since a clone that runs on is never run inside a call. `clone_status` reads the badge from one function
   over the clone's recorded evidence: `declared numbers only` for a bundle that pins no profile,
   `unverified: no privacy receipt` for a pinned profile, since a run records no privacy receipt yet, and
-  `unverified: not checked` when the run's plan cannot be read.
-- `fluxsim clone up BUNDLE` runs the bundle's genesis itself, records the run in the clone, starts the clone and
+  `unverified: not checked` when the run's plan cannot be read. A clone record has one camelCase JSON form, so the
+  envelope of a result holds what the command line prints: `envelope(await clone_status(d))` is what `fluxsim clone
+  status d --json` prints.
+- `fluxsim clone up [BUNDLE]` runs the bundle's genesis itself (the built-in demo world when there is no bundle, and
+  `--profile FILE` for a bundle that pins a profile), records the run in the clone, starts the clone and
   keeps it running until `clone stop`, a signal, `--ticks N` or `--until T`. `--to` names where rows go besides the
   clone directory: `-` for standard output or a file path (a `kafka:` target is refused with a usage error until it
   is built). A target receives a tick only after the tick's manifest is committed, one JSON line per row,
   `{"stream": NAME, "tick": K, "row": {COLUMN: VALUE, ...}}`, with the columns in the stream's order and the line
   written as `clone try` writes a row; a file is owner-only and ends with a progress line naming its last tick and the head
   through it, and `clone resume --to FILE` refuses a file whose progress line the clone's leaves do not match, and
-  catches a file up that is behind its clone. `--to -` with `--json` is a usage error. `clone_up(detach=True)` now
-  starts a real `fluxsim clone up` as a child process and returns once it has written its first acknowledgement.
+  catches a file up that is behind its clone. A file target must be new (made `0600`) or a regular file with one name,
+  owned by the user running the clone, with no group or other permission. `--to -` with `--json` is a usage error. A
+  clone directory that holds anything is refused before the genesis run. `clone_up(detach=True)` now starts a real
+  `fluxsim clone up` from the install beside the running Python (a bundle named after `--`) and returns once the
+  child has written its own first acknowledgement, naming its process id; a child that ends first is reported with
+  its exit code and the end of its standard error.
 - `fluxsim clone pause`, `speed` and `stop` write one request to a running clone through its control file as the
   `cli` surface and report the state the clone acknowledged, or exit 1 when none came within `--wait SECONDS`;
-  `stop` also waits for the process to exit. `fluxsim clone resume` is told apart by the directory's writer lock: a
+  `stop` also waits for the clone directory to be released. `--wait` is a number of seconds above 0 and at most 600. `fluxsim clone resume` is told apart by the directory's writer lock: a
   clone whose process holds it is asked to run on (a paused clone runs on, a running one says so), and a clone no
   process runs is resumed from its latest checkpoint or from genesis as before. `fluxsim clone status` adds the
   clone's state from the liveness probe, its pace, ticks per second and lag, the sequence number and surface of
-  the last request it acknowledged and its badge, and `--watch` reads again every second until interrupted.
+  the last request it acknowledged and its badge, and `--watch` reads again every second until interrupted, after one full reading, from the writer's report and the
+  newest committed tick alone. A run's summary says why it stopped in words (`stopped after 3 ticks: the --ticks
+  count`), and an `--until` at or before the clone's start is a usage error naming it.
 - The stop at a date is `--until T` on `clone start`, `step`, `resume` and `up`; `--to` names a target. The date
   flag of the first three was `--to T` and never shipped in a release, so there is no alias.
 - `fluxsim init --clone` writes the clone's `continuation` block into the Simulation it writes, from the contract and
@@ -450,8 +464,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   or 1, is written with no `end` and the output says so. Each history it cannot continue is left out and named with its
   reason (`FLX-3403`: no events emit reads it, or the plan refuses the block, such as an INT key spread over a range);
   when none can be continued nothing is written and the exit code is 1. The engine's own plan accepts the block before
-  anything is written. Without the flag every file is the bytes it was. The output ends with `clone try` and `clone start`
-  hints, and `--json` gains `artifacts.clone` with `histories`, `streams`, `refusals` and `next`. `fluxsim clone try`
+  anything is written. Without the flag every file is the bytes it was. The Simulation is read back after the
+  block is written and must be the original plus the block. The next block ends with `clone try` and `clone up` hints, and `--json` gains `artifacts.clone` with `histories`, `streams`, `refusals` and `next`. `fluxsim clone try`
   gains `--profile FILE` for a bundle whose Simulation pins a profile, which every bundle `init` writes from a profile does.
 
 ## 0.14.0 - 2026-11-29

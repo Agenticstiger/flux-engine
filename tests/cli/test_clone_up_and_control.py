@@ -74,7 +74,7 @@ def test_up_runs_the_genesis_and_the_clone_and_prints_where_it_stopped(
     assert main(_up(library, tmp_path, "--ticks", "3")) == 0
     captured = capsys.readouterr()
     assert "genesis run " in captured.out and "tick 3, head sha256:" in captured.out
-    assert "stopped at ticks after 3 ticks" in captured.out
+    assert "stopped after 3 ticks: the --ticks count" in captured.out
     assert "next: fluxsim clone resume" in captured.err
 
 
@@ -292,9 +292,60 @@ def test_status_watch_reads_again_until_interrupted(
     monkeypatch.setattr(command, "_pause_between_readings", pause)
     assert main(["clone", "status", str(tmp_path / "clone"), "--watch"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert len(lines) == 3 and all(
-        line.startswith("tick 2  stopped  head sha256:") for line in lines
-    )
+    # One full reading at the start, then a line a second.
+    assert lines[0].startswith("clone sha256:") and "head sha256:" in lines[0]
+    assert len(lines) == 4 and all(line.startswith("tick 2  stopped") for line in lines[1:])
+
+
+def test_status_watch_after_its_first_reading_does_not_open_and_audit_the_clone(
+    library: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from flux_engine.cli.commands import clone as command
+    from flux_engine.clone import resume_clone
+    from flux_engine.clone import stages as stages_module
+
+    assert main(_up(library, tmp_path, "--ticks", "2")) == 0
+    capsys.readouterr()
+    clone = tmp_path / "clone"
+    counting = {"on": True}
+    opened: List[int] = []
+    full: List[int] = []
+    real_open = CloneDirectory.open.__func__  # type: ignore[attr-defined]
+    real_reading = stages_module.reading_of
+
+    def counting_open(cls: Any, *args: Any, **kwargs: Any) -> Any:
+        if counting["on"]:
+            opened.append(1)
+        return real_open(cls, *args, **kwargs)
+
+    def counting_reading(path: Any) -> Any:
+        reading = real_reading(path)
+        full.append(len(opened))
+        return reading
+
+    monkeypatch.setattr(CloneDirectory, "open", classmethod(counting_open))
+    monkeypatch.setattr(stages_module, "reading_of", counting_reading)
+    seen: List[int] = []
+
+    def pause() -> None:
+        seen.append(len(opened))
+        if len(seen) == 1:
+            # The clone goes on between two readings; the watch must see the new tick.
+            counting["on"] = False
+            resume_clone(clone, ticks=1, state_dir=tmp_path / "state")
+            counting["on"] = True
+        if len(seen) == 3:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(command, "_pause_between_readings", pause)
+    assert main(["clone", "status", str(clone), "--watch"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[1].startswith("tick 2  stopped") and lines[2].startswith("tick 3  stopped")
+    assert len(full) == 1  # one full reading, at the start
+    assert seen == [full[0]] * 3  # and no open of the directory at any later second
 
 
 # -- a clone that runs ----------------------------------------------------------------------------------
@@ -344,7 +395,7 @@ def test_pause_resume_speed_and_stop_steer_a_running_clone(
     assert main(["clone", "pause", clone, "-j"]) == 0
     control = _json(capsys)["artifacts"]["control"]
     assert control["surface"] == "cli" and control["acknowledged"] is True
-    assert control["state_now"] == "paused" and control["state"] == "pause"
+    assert control["stateNow"] == "paused" and control["state"] == "pause"
     assert liveness(clone) == "paused"
     assert main(["clone", "status", clone]) == 0
     text = capsys.readouterr().out
@@ -452,3 +503,130 @@ def test_every_new_verb_has_json_examples_and_no_example_joins_two_commands() ->
     for verb in ("up", "pause", "speed", "stop", "resume", "status"):
         assert EXAMPLES[f"clone {verb}"]
     assert not any("&&" in e.command for items in EXAMPLES.values() for e in items)
+
+
+# -- a wait is a bounded, finite, positive number ------------------------------------------------------
+
+
+@pytest.mark.parametrize("wait", ["0", "-1", "nan", "inf", "601", "abc"])
+@pytest.mark.parametrize("verb", ["pause", "stop", "resume"])
+def test_a_wait_that_is_not_finite_above_0_and_at_most_600_is_a_usage_error(
+    verb: str, wait: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exited:
+        main(["clone", verb, str(tmp_path), "--wait", wait])
+    assert exited.value.code == 2
+    assert "--wait" in capsys.readouterr().err
+
+
+def test_a_speed_wait_is_bounded_the_same_way(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exited:
+        main(["clone", "speed", str(tmp_path), "max", "--wait", "0"])
+    assert exited.value.code == 2
+
+
+# -- up with no bundle is the built-in world -------------------------------------------------------------
+
+
+def test_up_with_no_bundle_runs_the_built_in_demo_world(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from flux_engine.clone.demo.sample import try_clone
+
+    argv = ["clone", "up", "--clone-dir", str(tmp_path / "c"), "--state-dir", str(tmp_path / "s")]
+    assert main([*argv, "--ticks", "10", "-j"]) == 0
+    artifacts = _json(capsys)["artifacts"]
+    assert artifacts["head"] == try_clone(None, ticks=10, rows=0).head
+
+
+def test_up_with_no_bundle_and_no_stop_is_the_usage_error_every_up_gives(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["clone", "up", "--clone-dir", str(tmp_path / "c"), "--state-dir", str(tmp_path / "s")]
+    assert main(argv) == 2
+    assert "--ticks or --until" in capsys.readouterr().err
+
+
+def test_up_checks_the_directory_before_the_genesis_run(
+    library: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "clone").mkdir()
+    (tmp_path / "clone" / "x").write_text("1", "utf-8")
+    assert main(_up(library, tmp_path, "--ticks", "1")) == 1
+    assert "not empty" in capsys.readouterr().err
+    assert not (tmp_path / "state").exists()
+
+
+# -- resume --to - keeps standard output for rows ------------------------------------------------------
+
+
+def test_resume_to_standard_output_prints_rows_there_and_the_summary_on_standard_error(
+    library: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(_up(library, tmp_path, "--ticks", "1")) == 0
+    capsys.readouterr()
+    argv = ["clone", "resume", str(tmp_path / "clone"), "--state-dir", str(tmp_path / "state")]
+    assert main([*argv, "--ticks", "2", "--to", "-"]) == 0
+    captured = capsys.readouterr()
+    lines = [json.loads(line) for line in captured.out.splitlines()]
+    assert lines and all(list(held) == ["stream", "tick", "row"] for held in lines)
+    assert "tick 3, head sha256:" in captured.err and "stopped after 2 ticks" in captured.err
+
+
+# -- the words a run says about why it stopped ---------------------------------------------------------
+
+
+def test_a_run_says_why_it_stopped_in_words(
+    library: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(_up(library, tmp_path, "--ticks", "3")) == 0
+    out = capsys.readouterr().out
+    assert "stopped after 3 ticks: the --ticks count" in out
+    assert "stopped at" not in out
+    assert (
+        main(
+            ["clone", "step", str(tmp_path / "clone"), "--state-dir", str(tmp_path / "state")]
+            + ["--until", "2026-01-05"]
+        )
+        == 0
+    )
+    assert "stopped after 2 ticks: the --until date" in capsys.readouterr().out
+
+
+def test_an_until_at_or_before_the_start_of_the_clone_is_a_usage_error_naming_it(
+    library: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(_up(library, tmp_path, "--until", "2000-01-01")) == 2
+    err = capsys.readouterr().err
+    assert "at or before G" in err and "2025-12-31T00:00:00Z" in err
+    assert not (tmp_path / "clone").exists()
+
+
+def test_the_words_for_each_way_a_run_stops() -> None:
+    from flux_engine.cli.commands.clone import _stop_words
+
+    assert _stop_words("stopped") == "a stop request"
+    assert _stop_words("ticks") == "the --ticks count"
+    assert _stop_words("ticks", until=True) == "the --until date"
+    assert _stop_words("reach") == "the reach"
+    assert _stop_words("signal") == "a signal"
+
+
+# -- the stop acknowledged is a stop with its checkpoint --------------------------------------------------
+
+
+@posix_only
+def test_a_stop_says_the_directory_is_released_not_that_a_process_has_exited(
+    running: "subprocess.Popen[bytes]", tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clone = str(tmp_path / "clone")
+    assert main(["clone", "stop", clone]) == 0
+    said = capsys.readouterr().out
+    assert "process has exited" not in said and "its process" not in said
+    assert "the clone directory is released" in said
+    # The stop was acknowledged after its checkpoint: it is there the moment the command returns.
+    assert main(["clone", "status", clone, "-j"]) == 0
+    artifacts = _json(capsys)["artifacts"]
+    assert artifacts["checkpoints"][-1] == artifacts["tick"]

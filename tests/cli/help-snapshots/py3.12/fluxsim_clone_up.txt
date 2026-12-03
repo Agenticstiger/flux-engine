@@ -1,14 +1,16 @@
-usage: fluxsim clone up [-h] [--to TARGET] [--clone-dir CLONE_DIR]
-                        [--tick DURATION] [--pace PACE] [--behind {wait,fail}]
+usage: fluxsim clone up [-h] [--profile FILE] [--to TARGET]
+                        [--clone-dir CLONE_DIR] [--tick DURATION]
+                        [--pace PACE] [--behind {wait,fail}]
                         [--ticks N | --until T] [--state-dir STATE_DIR] [-j]
-                        bundle
+                        [bundle]
 
-Run the bundle's genesis itself, record its run in the clone, start the clone
-and keep it running until `fluxsim clone stop`, a signal, --ticks or --until.
-A target (--to) receives each tick only after the tick is committed in the
-clone directory, one JSON line per row, naming its stream, tick and columns; a
-file ends with a progress line naming its last tick and the head through it,
-and `clone resume --to FILE` refuses a file the clone's leaves do not match.
+Run the bundle's genesis itself (the built-in demo world when there is no
+bundle), record its run in the clone, start the clone and keep it running
+until `fluxsim clone stop`, a signal, --ticks or --until. A target (--to)
+receives each tick only after the tick is committed in the clone directory,
+one JSON line per row, naming its stream, tick and columns; a file ends with a
+progress line naming its last tick and the head through it, and `clone resume
+--to FILE` refuses a file the clone's leaves do not match.
 
 examples:
   # run the genesis, then keep a clone going: one world hour per wall second
@@ -21,10 +23,14 @@ examples:
   fluxsim clone up ./library --clone-dir ./clone --ticks 30 --to ./rows.ndjson
 
 arguments:
-  bundle                path to the FLUX bundle directory
+  bundle                a bundle directory with a continuation block (default:
+                        the built-in demo world)
 
 options:
   -h, --help            show this help message and exit
+  --profile FILE        the profile document the bundle's Simulation pins, as
+                        fluxsim run --profile takes it: a bundle that fluxsim
+                        init wrote from a profile needs it
   --to TARGET           where rows go besides the clone directory: - for
                         standard output or a file path; each tick is relayed
                         once it is committed, one JSON line per row naming its

@@ -12,7 +12,7 @@ whose clock, leaves, checkpoints, sinks and threat model it leaves as they are, 
 amendment there records it). [ADR 0044](./0044-a-model-proposes-to-a-clone-the-engine-decides.md)'s model-assisted mode
 would reach a clone through the same surfaces and add none of its own.
 
-**Built:** the verbs `clone try`, `clone up` (targets `-` and a file, with `--ticks` or `--until`), `clone status`
+**Built:** the verbs `clone try`, `clone up` (targets `-` and a file, with `--ticks` or `--until`, `--profile`, and the demo world when there is no bundle), `clone status`
 (with `--watch`), `clone pause`, `clone resume`, `clone speed` and `clone stop`; the control file with its
 liveness probe; the clone records of `flux_engine.api` and the facade callables `clone_try`, `clone_up` (with
 `detach`), `clone_status`, `clone_pause`, `clone_resume`, `clone_speed` and `clone_stop`; the built-in demo world; and
@@ -74,7 +74,7 @@ performed). The receipts, with versions and licences, are in the change that add
 | Verb | What it does |
 |---|---|
 | `clone try [BUNDLE]` | genesis and ten ticks in a temporary directory at pace `max`, printed tick by tick, then the directory is removed; with no bundle, the built-in demo world (section 3); `--ticks N`, `--rows N` (rows shown per stream and tick), `--watch` (run again whenever a file of the bundle changes), `--save DIR` (write the demo bundle out, to edit and watch) |
-| `clone up BUNDLE` | runs the genesis itself, records the run id in the clone, starts the clone and keeps it running until a stop; `--to` names where rows go besides the clone directory (`-` for standard output, a file, later `kafka:HOST:PORT`), `--clone-dir` (default under the state directory, named from the Simulation), `--tick`, `--pace`, `--behind`, `--ticks N` or `--until T` |
+| `clone up [BUNDLE]` | runs the genesis itself (the built-in demo world with no bundle; `--profile` for a bundle that pins one), records the run id in the clone, starts the clone and keeps it running until a stop; `--to` names where rows go besides the clone directory (`-` for standard output, a file, later `kafka:HOST:PORT`), `--clone-dir` (default under the state directory, named from the Simulation), `--tick`, `--pace`, `--behind`, `--ticks N` or `--until T` |
 | `clone status CLONE` | one reading, lock-free apart from the liveness probe of section 4; `--watch` re-reads every second until interrupted and shows ticks per second and lag |
 | `clone pause CLONE` | asks the running clone to stop after the tick in hand, commit it, write a checkpoint and wait |
 | `clone resume CLONE` | two cases, told apart by the directory's writer lock: a clone whose process holds the lock is asked to run on, which un-pauses a paused clone and leaves a running one as it is, saying it is running; a clone no process runs is resumed from its latest checkpoint, or from genesis with `--from genesis`, as today |
@@ -114,10 +114,17 @@ socket in version 1.
 
 - **The layout gains three files.** `control.json`, the requesters' `control.lock` and the writer's `live.json` are
   named in the clone directory's layout, so its check admits them; none is part of what the check binds.
-- **The document** is RFC 8785 JSON: a format name, a sequence number, the state asked for (`run`, `pause` or
-  `stop`) or none to keep it, a pace or none to keep it, and the surface that asked (`cli`, `api`, `tui` or `mcp`).
-  Unknown members, a sequence number other than the last one plus one, and a pace that does not parse are refused,
-  by name, and leave the clone as it was.
+- **The document** is RFC 8785 JSON: a format name, a sequence number, the writer it is for, the state asked for
+  (`run`, `pause` or `stop`) or none to keep it, a pace or none to keep it, and the surface that asked (`cli`, `api`,
+  `tui` or `mcp`). Unknown members, a sequence number other than the last one plus one, and a pace that does not
+  parse are refused, by name, and leave the clone as it was.
+- **Each writer start has an identity.** `live.json` carries a `writer` (16 hex characters drawn at each start) and
+  the writer's `pid`, published as soon as the writer holds the directory and before its first tick. A requester
+  reads it, names it in `control.json`, and counts a request acknowledged only when `live.json` carries the same
+  writer, a sequence number at least its own and its own surface. The writer acts only on a request for its own
+  identity: one for another is acknowledged as ignored (`ignored: for another writer`) and changes nothing, so a
+  request written before a restart never acts on the clone that started after it; the requester then says the clone
+  restarted. A requester that finds the lock held and no `live.json` within the wait says the clone is starting.
 - **One request at a time.** A requester takes `control.lock` and holds it until the writer acknowledges its request
   in `live.json` or a bounded wait ends. It writes only when the last request written is the last one acknowledged,
   so no request overwrites another the writer has not seen; it then reports the state acknowledged, or that none
@@ -127,7 +134,8 @@ socket in version 1.
   the pace, as a start does, so the ticks that follow are not counted late and `--behind fail` does not fire on
   them. A paused writer keeps the directory's lock; its checkpoint is written before it waits.
 - **The writer acknowledges** each request it acts on in `live.json`: the sequence number, the surface that asked,
-  the state, the pace, ticks per second and lag. Readers show it.
+  the state, the pace, ticks per second and lag. Readers show it. A stop is acknowledged once its checkpoint is
+  written, so an acknowledged stop is one whose checkpoint exists.
 - **Alive or not** is told by the directory's writer lock alone: a probe takes the lock without blocking and, if it
   gets it, drops it at once without repair or write, so a clone whose process died reads as stopped whatever
   `live.json` says. `status` and `resume` use this probe; a process that holds the lock is running or paused. A
@@ -136,8 +144,12 @@ socket in version 1.
   `replay` and `verify` read neither. A pause and a resume give the same bytes as a run without them.
 - **Written and read owner-only.** Both files are written through a temporary name, set to `0600` on its descriptor
   before `os.replace`, and read without following a link. The writer refuses a request in a file that is not a regular
-  file, is larger than 4 KiB, is not owned by the clone's owner or grants any group or other permission; it logs the
-  refusal by name and runs on. A link or a FIFO planted in the directory is refused by the directory's own audit when
+  file, is larger than 4 KiB, has more than one name, is not owned by the user running the process or grants any
+  group or other permission; it logs the refusal by name and runs on. The trusted owner is that user
+  (`os.geteuid()`), never whoever owns the directory: a requester, the writer's channel and a resume refuse a clone
+  directory another user owns or one that grants a group or other write permission, and a clone directory is made
+  `0700`. A `--to FILE` target must likewise be a regular file with one name, owned by that user, with no group or
+  other permission, or new (made `0600` with `O_EXCL`). A link or a FIFO planted in the directory is refused by the directory's own audit when
   the clone is next opened, as any other planted entry is. These checks are POSIX ones: on Windows, in version 1, the
   control verbs, `detach=True`, and the terminal view's and the MCP server's actions are refused, both of those run
   read-only, and a clone there is stopped by `Ctrl-C` as today.
@@ -207,7 +219,7 @@ server, other users against the clone directory, the person's machine against a 
 
 | STRIDE | Threat | Mitigation | Test that checks it |
 |---|---|---|---|
-| Tampering | Another user, a link or a FIFO steers a clone through `control.json` | owner-only file of the clone's owner, no-follow open, regular file inside the directory, size cap, strict parse | a file of another owner, a group-readable file, an oversized file and a FIFO in place of the file are each refused by a running writer, which runs on; a link or a FIFO in the directory is refused by name when the clone is next opened |
+| Tampering | Another user, a link or a FIFO steers a clone through `control.json` | owner-only file of the running user, no-follow open, regular file with one name inside the directory, size cap, strict parse, a `0700` directory the running user owns | a file of another owner, a group-readable file, a hard-linked file, an oversized file and a FIFO in place of the file are each refused by a running writer, which runs on; a directory that others can write to or another user owns is refused by the requester, the channel and a resume; a link or a FIFO in the directory is refused by name when the clone is next opened |
 | Tampering | A control request changes a byte | both files outside every leaf, manifest, checkpoint and receipt | heads equal with and without pauses, resumes and speed changes on a fake clock; `replay` and `verify` never open the files |
 | Elevation of privilege | A connected client writes, starts or deletes without the person's choice | read-only by default; writes only with `--allow-writes`, which the person sets; prepare then complete with a single-use, in-memory token bound to the arguments, so the host can show the plan first; annotations | the tool list without the flag holds no write tool; a token used twice, late, or with another argument is refused |
 | Information disclosure | A connected client reads outside the project, or rows beyond what a peek allows | one root, no link crossed; peeks bounded in rows and bytes; errors carry no path outside the root | a `..` path, an absolute path outside, a link out of the root, and a peek past its bound are each refused |
@@ -215,6 +227,7 @@ server, other users against the clone directory, the person's machine against a 
 | Denial of service | A flood of control requests or peeks stalls the writer | the writer reads the file between ticks, and at most every 200 ms while it waits or is paused; requests go one at a time under `control.lock`; peeks read committed segments lock-free | a thousand requests between two ticks leave the tick rate within its bound |
 | Elevation of privilege | `--local` runs an unexpected image or command | Docker's command line with a list of arguments, an image pinned by digest, the command printed and confirmed unless `--yes`; container tests run in CI only | the argument list is pinned by a test; a tag without a digest is refused |
 | Repudiation | Nobody can tell who paused or slowed a clone | the sequence number and the requester's surface are recorded in `live.json` and printed by `clone status` | each verb's request appears in `live.json` with its sequence number and surface |
+| Spoofing | A request written before a restart acts on the clone that started after it | each writer start has an identity in `live.json`, named in the request; a request for another is acknowledged as ignored | a request for another writer changes nothing and is acknowledged as ignored; an answer of another writer is a clone that restarted |
 | Spoofing | A clone whose process died shows as running, or a liveness probe disturbs a live writer | alive is told by a non-blocking try of the writer lock, dropped at once with no repair or write, never by `live.json` | after `kill -9` of a running clone, `status` reads stopped; a probe while a writer runs leaves its next tick and head unchanged |
 
 What stays outside: a person who can write the clone directory as its owner controls the clone; the head, taken
