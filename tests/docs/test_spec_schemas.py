@@ -361,6 +361,12 @@ def test_the_privacy_statement_schema_and_its_example_validate() -> None:
     assert schema["properties"]["predicateType"]["const"] == example["predicateType"]
     assert example["predicateType"].endswith("/privacy-statement/1-0-0")
     Draft202012Validator(schema).validate(example)
+    checked = json.loads(
+        (SPEC / "privacy-statement-1-0-output-checked-example.json").read_text(encoding="utf-8")
+    )
+    Draft202012Validator(schema).validate(checked)
+    assert checked["predicate"]["formalDp"] is False
+    assert [subject["name"] for subject in checked["subject"]] == ["profile"]
 
 
 def test_a_statement_copies_the_privacy_block_of_profile_format_1_6_0() -> None:
@@ -379,6 +385,7 @@ def test_a_statement_without_formal_dp_states_its_opt_in_and_no_guarantee() -> N
     schema, example = _statement_schema()
     validator = Draft202012Validator(schema)
     plain = copy.deepcopy(example)
+    plain["subject"] = [example["subject"][0]]
     predicate = plain["predicate"]
     predicate["formalDp"] = False
     for key in ("conversion", "mechanisms"):
@@ -400,6 +407,40 @@ def test_a_statement_without_formal_dp_states_its_opt_in_and_no_guarantee() -> N
     missing = copy.deepcopy(example)
     missing["predicate"]["nonDp"] = predicate["nonDp"]
     assert list(validator.iter_errors(missing))
+
+
+def test_an_output_checked_release_names_its_profile_alone() -> None:
+    import copy
+
+    from jsonschema import Draft202012Validator
+
+    schema, example = _statement_schema()
+    validator = Draft202012Validator(schema)
+    profile, record = example["subject"]
+    assert (profile["name"], record["name"]) == ("profile", "releaseRecord")
+    plain = copy.deepcopy(example)
+    predicate = plain["predicate"]
+    predicate["formalDp"] = False
+    for key in ("conversion", "mechanisms"):
+        del predicate[key]
+    del predicate["release"]["privacy"]
+    predicate["nonDp"] = {"optIn": "--allow-non-dp-release", "checks": ["minimum cell size"]}
+    plain["subject"] = [profile]
+    validator.validate(plain)
+    for subjects in ([profile, record], [record], []):
+        broken = copy.deepcopy(plain)
+        broken["subject"] = subjects
+        assert list(validator.iter_errors(broken)), [s["name"] for s in subjects]
+    no_opt_in = copy.deepcopy(plain)
+    del no_opt_in["predicate"]["nonDp"]["optIn"]
+    assert list(validator.iter_errors(no_opt_in))
+    no_non_dp = copy.deepcopy(plain)
+    del no_non_dp["predicate"]["nonDp"]
+    assert list(validator.iter_errors(no_non_dp))
+    formal = copy.deepcopy(example)
+    for subjects in ([profile], [record], [profile, profile]):
+        formal["subject"] = subjects
+        assert list(validator.iter_errors(formal)), [s["name"] for s in subjects]
 
 
 def test_a_bundle_statement_names_its_bundle_and_plan_and_states_its_ledger() -> None:

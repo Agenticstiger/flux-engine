@@ -10,14 +10,11 @@ Each structural mutation of a valid statement is refused by the schema and by th
 under the schema and refused by the reader by its rule's name.
 
 The subject rule of the specification is that a release statement holds the profile always and the release
-record exactly when the release is formal; a statement without a guarantee holds the profile alone. The
-schema file still says two subjects, so these tests read an amended copy of it in memory and the schema
-file is brought up to the rule beside the specification.
+record exactly when the release is formal; a statement without a guarantee holds the profile alone.
 """
 
 from __future__ import annotations
 
-import copy
 import json
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Tuple
@@ -40,55 +37,14 @@ SCHEMA: Dict[str, Any] = json.loads((SPEC / "privacy-statement-1-0.schema.json")
 EXAMPLE: Dict[str, Any] = json.loads(
     (SPEC / "privacy-statement-1-0-example.json").read_text("utf-8")
 )
+OUTPUT_CHECKED: Dict[str, Any] = json.loads(
+    (SPEC / "privacy-statement-1-0-output-checked-example.json").read_text("utf-8")
+)
 URL = "https://agenticstiger.github.io/flux/engine/spec/profile/{}/FluxProfile.json"
 RECORD = b"the owner's record"
 
 
-def _amended() -> Dict[str, Any]:
-    # This in-memory amendment goes when the spec's subject amendment lands in the schema file.
-    """The schema with the amended subject rule: the record is held exactly when the release is formal."""
-    schema = copy.deepcopy(SCHEMA)
-    schema["properties"]["subject"]["minItems"] = 1
-    release_rule = schema["allOf"][0]
-    release_rule["if"]["required"] = ["predicate"]
-    release_rule["if"]["properties"]["predicate"]["required"] = ["statementOf", "formalDp"]
-    release_rule["if"]["properties"]["predicate"]["properties"]["formalDp"] = {"const": True}
-    release_rule["then"]["properties"]["subject"]["allOf"] = [
-        {"contains": {"properties": {"name": {"const": "profile"}}, "required": ["name"]}},
-        {"contains": {"properties": {"name": {"const": "releaseRecord"}}, "required": ["name"]}},
-    ]
-    schema["allOf"].append(
-        {
-            "if": {
-                "required": ["predicate"],
-                "properties": {
-                    "predicate": {
-                        "required": ["statementOf", "formalDp"],
-                        "properties": {
-                            "statementOf": {"const": "release"},
-                            "formalDp": {"const": False},
-                        },
-                    }
-                },
-            },
-            "then": {
-                "properties": {
-                    "subject": {
-                        "maxItems": 1,
-                        "contains": {
-                            "properties": {"name": {"const": "profile"}},
-                            "required": ["name"],
-                        },
-                    }
-                }
-            },
-        }
-    )
-    return schema
-
-
-AMENDED = _amended()
-VALIDATOR = Draft202012Validator(AMENDED, format_checker=FormatChecker())
+VALIDATOR = Draft202012Validator(SCHEMA, format_checker=FormatChecker())
 
 
 def _profile(covers: str = "full") -> bytes:
@@ -173,21 +129,26 @@ def _names(statement: Dict[str, Any]) -> List[str]:
     return sorted({finding.name for finding in findings})
 
 
-def test_the_schema_file_and_the_amended_copy_are_schemas() -> None:
+def test_the_schema_file_is_a_schema() -> None:
     Draft202012Validator.check_schema(SCHEMA)
-    Draft202012Validator.check_schema(AMENDED)
 
 
 def test_the_example_validates_and_its_reader_passes_it_but_for_the_policy() -> None:
-    assert not list(
-        Draft202012Validator(SCHEMA, format_checker=FormatChecker()).iter_errors(EXAMPLE)
-    )
     assert not _errors(EXAMPLE)
     assert sorted(finding.name for finding in check(json.dumps(EXAMPLE).encode("utf-8"))) == [
         "policy-unchecked",
         "profile-unchecked",
         "release-record-unchecked",
     ]
+
+
+def test_the_output_checked_example_validates_and_its_reader_passes_it_but_for_the_profile() -> (
+    None
+):
+    assert not _errors(OUTPUT_CHECKED)
+    written = json.dumps(OUTPUT_CHECKED).encode("utf-8")
+    assert [finding.name for finding in check(written)] == ["profile-unchecked"]
+    assert [subject["name"] for subject in OUTPUT_CHECKED["subject"]] == ["profile"]
 
 
 @pytest.mark.parametrize(

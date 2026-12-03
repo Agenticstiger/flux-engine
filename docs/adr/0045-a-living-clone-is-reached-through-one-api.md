@@ -1,0 +1,230 @@
+---
+title: "ADR 0045: a living clone is reached through one API"
+---
+
+# ADR 0045: a living clone is reached through one API: verbs, a built-in demo world, a control file, a terminal view and MCP tools, all thin clients of the engine facade, each showing the clone's privacy badge
+
+## Status
+
+Accepted 2026-12-02; not built yet. It builds on [ADR 0043](./0043-a-living-clone-runs-a-world-forward-on-a-clock.md),
+whose clock, leaves, checkpoints, sinks and threat model it leaves as they are, and on the engine facade of
+[the Python API page](../reference/python-api.md). It changes the stop flag of ADR 0043 section 9's commands (an
+amendment there records it). [ADR 0044](./0044-a-model-proposes-to-a-clone-the-engine-decides.md)'s model-assisted mode
+would reach a clone through the same surfaces and add none of its own.
+
+## Context
+
+**What exists.** `fluxsim clone start`, `step`, `resume`, `status` and `replay` run a recorded world forward into a
+clone directory. To see a clone today a person runs `fluxsim run`, copies the run id it prints, writes the
+`continuation` block by hand, starts the clone and reads NDJSON segments from the directory. Pause is a signal, a
+running clone's pace cannot change, `status` is one reading, and nothing else can drive a clone: `flux_engine.clone.run`
+is internal, there is no MCP server and no skill names a clone. The README still calls the living clone proposed.
+
+**Borrow before build.** In the repository: the facade `flux_engine.engine` (one `async def` per stage over
+`asyncio.to_thread`, keyword names that hold, `envelope`), the governed records of `flux_engine.api`, the clone driver's
+signal handling and tick boundary (`clone/run.py`), the clone directory's single-writer `flock`, lock-free readers and
+no-follow opens (`clone/directory.py`, `safeio.py`), the Kafka sink and its audience gate (ADR 0038), the `--json`
+envelope (RESULT-SPEC), the cold-path guards (`tests/test_startup_budget.py`) and the skill check of
+[ADR 0033](./0033-agent-skills-drive-fluxsim-and-a-check-keeps-them-in-step.md). Read for the surfaces, pattern only unless
+named: ShadowTraffic's sample mode (`--stdout --sample 10`, `--watch`; commercial), Materialize's load generators (one
+statement starts a named multi-table world with a tick interval and a stop tick; BSL), Neon's branches (a fork with a
+time to live; the service is commercial), Temporal's event history and its pause, signal and reset controls, k9s
+(Apache-2.0: a `:` command mode, `?` key hints, a read-only mode), Textual (MIT: a command palette, a footer of key
+bindings, headless tests through `run_test`), the official MCP Python SDK (MIT: stdio servers, tool annotations such
+as `readOnlyHint` and `destructiveHint`), the Neon and Supabase MCP servers (a read-only switch, one project per server,
+prepare then complete for risky steps), Testcontainers (a module that hands back a broker's address) and the
+`apache/kafka` image (a single-node broker with no configuration), and cosign's verify output (a list of the checks it
+performed). The receipts, with versions and licences, are in the change that adds this record.
+
+## Decision
+
+### 1. One API, every surface a thin client
+
+- **The records** of a clone's surface are governed and live in `flux_engine/api/clone.py`, under the package's rules:
+  immutable dataclasses and Protocols, tuples for plurals, no float, no logic. They are what a reading returns: a clone's
+  view (its id, tick, head, `G`, tick length, reach, rows per stream, checkpoints, state, pace, ticks per second, lag
+  and badge), one tick of a sample, the badge, and the result of a control request. Adding them moves
+  `__api_version__` from `"0.1"` to `"0.2"`.
+- **The entry points** are clone callables on the facade `flux_engine.engine`, one `async def` per verb, by its
+  rules: the bundle or clone directory positional, everything else by a keyword whose name holds from its first
+  release, a soft `timeout`, and a `StageResult` that `envelope` turns into what `fluxsim clone <verb> --json` prints.
+  The facade stays orchestration: the work is done by the clone package (`clone/run.py`, `clone/control.py`,
+  `clone/demo/`), which no surface imports.
+- **A clone that runs on outlives a call.** A facade call runs in a worker thread, its `timeout` only stops the
+  waiting, and a signal handler is set only on the main thread, so a clone without a stop condition is never run
+  inside a call. `clone_up` with `ticks` or `until` runs to its stop as any stage does; with `detach=True` it starts
+  `fluxsim clone up` as a child process (a list of arguments, never a shell), returns once that process has
+  written its first acknowledgement to `live.json`, and from then on the clone is steered only through the control
+  file. The terminal view and the MCP server start clones this way.
+- **Every surface goes through them.** The command line, the terminal view, the MCP server, a later local daemon and
+  a host application call the same callables and render the same records. No surface reads a clone directory,
+  computes a digest or a badge, or starts a clone by any other route, so one genesis call and one badge function serve
+  all of them.
+
+### 2. Verbs
+
+| Verb | What it does |
+|---|---|
+| `clone try [BUNDLE]` | genesis and ten ticks in a temporary directory at pace `max`, printed tick by tick, then the directory is removed; with no bundle, the built-in demo world (section 3); `--ticks N`, `--rows N` (rows shown per stream and tick), `--watch` (run again whenever a file of the bundle changes), `--save DIR` (write the demo bundle out, to edit and watch) |
+| `clone up BUNDLE` | runs the genesis itself, records the run id in the clone, starts the clone and keeps it running until a stop; `--to` names where rows go besides the clone directory (`-` for standard output, a file, later `kafka:HOST:PORT`), `--clone-dir` (default under the state directory, named from the Simulation), `--tick`, `--pace`, `--behind`, `--ticks N` or `--until T` |
+| `clone status CLONE` | one reading, lock-free apart from the liveness probe of section 4; `--watch` re-reads every second until interrupted and shows ticks per second and lag |
+| `clone pause CLONE` | asks the running clone to stop after the tick in hand, commit it, write a checkpoint and wait |
+| `clone resume CLONE` | two cases, told apart by the directory's writer lock: a clone whose process holds the lock is asked to run on, which un-pauses a paused clone and leaves a running one as it is, saying it is running; a clone no process runs is resumed from its latest checkpoint, or from genesis with `--from genesis`, as today |
+| `clone speed CLONE PACE` | the running clone takes a new pace within 200 ms, from a new anchor (section 4) |
+| `clone stop CLONE` | the running clone stops after the tick in hand, commits it, writes a checkpoint and exits |
+| `clone fork`, `clone export`, `clone gc` | ADR 0043's export, and a fork from a checkpoint under a new clone id with a time to live that only marks expiry; deletion only by `gc` |
+| `clone tui`, `fluxsim mcp` | the terminal view (section 5) and the MCP server (section 6) |
+
+- **One meaning per flag.** `--to` names a target on every clone verb, so a stop at a date is `--until T` on `up`,
+  `start`, `step` and `resume` alike. Today `start`, `step` and `resume` take `--to T` as the stop date; it never shipped
+  in a release, and the change that adds `clone up` renames it rather than keeping it beside the new meaning.
+- **A target relays committed ticks.** The clone directory stays the record of reference (ADR 0043 section 5); a
+  target receives a tick only after its manifest is committed. Kafka targets are ADR 0043's sink, with ADR 0038's
+  audience gate. A file target ends with a progress line naming its last tick and the head through it, and resume
+  refuses a file whose progress line the clone's leaves do not match.
+- **`--local`** with a Kafka target may start a single-node broker on the person's machine: through the Docker
+  command line, with a list of arguments and never a shell, from an image pinned by digest; it prints the command and
+  the address it will use and asks before it runs it, unless `--yes`. Testcontainers is used only once its licence is
+  checked, as an optional extra. Nothing starts a container for a person who did not ask.
+- **Output.** Every verb has `--json`, the envelope of RESULT-SPEC; human output stays short and prints `next:` hints
+  on standard error, which `FLUX_NO_PROGRESS` silences. `--to -` and `--json` both write standard output, so together
+  they are a usage error.
+
+### 3. The built-in demo world
+
+The engine ships one small neutral world under `flux_engine/clone/demo/`: a lending library whose members hold
+memberships that change plan and end, and whose changes stream as events. It declares a `continuation` block and no
+profile pin, so it runs with no data, no model, no network and no container, and its badge reads "declared numbers
+only" (section 7). `clone try` and `clone up` with no bundle use it; `clone try --save DIR` writes it out as an
+ordinary bundle. As the starter bundle's run digest is, its genesis run digest and its head after ten ticks are
+pinned by a test, so a change that moves them names the new values there and in a `GOLDEN-CHANGELOG.md` row.
+
+### 4. The control file
+
+Pause, resume, speed and stop reach a running clone through one file in its directory, `control.json`. There is no
+socket in version 1.
+
+- **The layout gains three files.** `control.json`, the requesters' `control.lock` and the writer's `live.json` are
+  named in the clone directory's layout, so its check admits them; none is part of what the check binds.
+- **The document** is RFC 8785 JSON: a format name, a sequence number, the state asked for (`run`, `pause` or
+  `stop`) or none to keep it, a pace or none to keep it, and the surface that asked (`cli`, `api`, `tui` or `mcp`).
+  Unknown members, a sequence number other than the last one plus one, and a pace that does not parse are refused,
+  by name, and leave the clone as it was.
+- **One request at a time.** A requester takes `control.lock` and holds it until the writer acknowledges its request
+  in `live.json` or a bounded wait ends. It writes only when the last request written is the last one acknowledged,
+  so no request overwrites another the writer has not seen; it then reports the state acknowledged, or that none
+  came, and releases the lock.
+- **The writer reads it** at each tick boundary and, while it waits for a paced tick or while paused, at least every
+  200 ms, so a stop is acted on within that, not a whole tick later. A resume and a speed change set a new anchor for
+  the pace, as a start does, so the ticks that follow are not counted late and `--behind fail` does not fire on
+  them. A paused writer keeps the directory's lock; its checkpoint is written before it waits.
+- **The writer acknowledges** each request it acts on in `live.json`: the sequence number, the surface that asked,
+  the state, the pace, ticks per second and lag. Readers show it.
+- **Alive or not** is told by the directory's writer lock alone: a probe takes the lock without blocking and, if it
+  gets it, drops it at once without repair or write, so a clone whose process died reads as stopped whatever
+  `live.json` says. `status` and `resume` use this probe; a process that holds the lock is running or paused. A
+  writer that starts retries its lock for up to a second before it refuses, so a probe never makes a start fail.
+- **Outside every digest,** as pace is: neither file is in a leaf, a manifest, a checkpoint or a receipt, and
+  `replay` and `verify` read neither. A pause and a resume give the same bytes as a run without them.
+- **Written and read owner-only.** Both files are written through a temporary name, set to `0600` on its descriptor
+  before `os.replace`, and read without following a link. The writer refuses a request in a file that is not a regular
+  file, is larger than 4 KiB, is not owned by the clone's owner or grants any group or other permission; it logs the
+  refusal by name and runs on. A link or a FIFO planted in the directory is refused by the directory's own audit when
+  the clone is next opened, as any other planted entry is. These checks are POSIX ones: on Windows, in version 1, the
+  control verbs, `detach=True`, and the terminal view's and the MCP server's actions are refused, both of those run
+  read-only, and a clone there is stopped by `Ctrl-C` as today.
+- **Requesters** are processes of the clone's owner: the verbs, the facade, the terminal view and the MCP server all
+  write the file through one function in `clone/control.py`.
+
+### 5. The terminal view
+
+`fluxsim clone tui` lists the clones under a project root and shows each one's state, tick, ticks per second, rows
+per table, lag and badge. A `:` palette runs pause, resume, speed, fork and stop; `?` shows the keys in force, and a
+footer keeps the main ones visible. `--readonly` hides every action. It is built on Textual in a `[tui]` extra,
+imported only by this command; it reads and acts only through the facade, and its tests drive it headless.
+
+### 6. MCP tools
+
+`fluxsim mcp --root DIR` serves MCP tools over standard input and output with the official Python SDK, in an `[mcp]`
+extra imported only by this command.
+
+- **Read-only by default.** The tools list clones, read a clone's view and badge, peek at a stream's committed rows
+  (a bounded count and size, read lock-free, never moving a cursor) and run `verify`. Each is annotated read-only.
+- **Writes are opt-in.** With `--allow-writes`, pause, resume, speed and stop are added, and starting, forking,
+  exporting and collecting are two steps: a prepare tool returns what would happen (ticks, rate, targets, the bundle's
+  digest and badge) and a single-use token bound to the digest of its arguments, and a complete tool takes the token
+  within ten minutes. A changed argument needs a new prepare. Tokens live in the server process's memory only, are
+  used once, and are gone when it ends. Prepare then complete lets the host show the person the plan before it is
+  carried out; the gate on writing at all is `--allow-writes`, which the person sets when they start the server.
+  Write tools carry the destructive annotation where they are.
+- **One project.** Every path argument is resolved inside the root and refused if it leaves it or crosses a link. The
+  server opens no network connection of its own; a Kafka target is reached only through a started clone's sink, with
+  the person's options and environment.
+- **Errors** are the envelope's `error`, an FLX code and its message; no trace or local path outside the root is
+  returned. The engine's skills gain one for clones, checked by ADR 0033's check like the others.
+
+### 7. The privacy badge
+
+Every surface shows one badge per clone, made by one function from the clone's recorded evidence and never by a
+surface. The genesis leaf cites the run's digest; through it the function reads the run's evidence: the grade of the
+pinned profile (ADR 0020), the privacy receipt the run records (the unit, rho and, where stated, epsilon and delta
+with the conversion named) once the run writes one, and whether `fluxsim verify` passed on that evidence. The leaf's
+format does not change for this.
+
+- "verified" only when the evidence verifies and the clone's own checks pass; otherwise "unverified", with the named
+  reason.
+- A bundle that pins no profile reads "declared numbers only": its numbers come from no records.
+- A clone of a run that pins a profile but records no privacy receipt reads "unverified: no privacy receipt".
+- A surface shows the receipt's digest and never computes one. `fluxsim verify` prints the checks it performed, one
+  line each, and names any check it did not perform as not checked.
+
+### 8. Cold path and extras
+
+`fluxsim --help` and `import flux_engine.cli` load no Textual, no MCP SDK and no `flux_engine_agentic`; a test holds it,
+beside the existing guards. Every library a surface needs sits in an extra and is imported inside the function that
+uses it.
+
+## Threat model
+
+The four steps of OWASP's Threat Modeling Cheat Sheet (CC BY-SA 4.0), with Microsoft's STRIDE categories as prompts,
+for what this record adds; ADR 0043's table still holds for the clone itself.
+
+**1. Decompose.** Principals: the clone's owner; other local users; a client connected to the MCP server; the host that
+started that client. Assets: the clone directory, the control and live files, the sink credentials in the environment,
+the files under the project root. Flows: requests into `control.json`; readings out of the directory; MCP requests
+over standard input and responses back; a broker started on request. Trust boundaries: the connected client against the MCP
+server, other users against the clone directory, the person's machine against a container image.
+
+**2 and 3. Threats and mitigations.**
+
+| STRIDE | Threat | Mitigation | Test that checks it |
+|---|---|---|---|
+| Tampering | Another user, a link or a FIFO steers a clone through `control.json` | owner-only file of the clone's owner, no-follow open, regular file inside the directory, size cap, strict parse | a file of another owner, a group-readable file, an oversized file and a FIFO in place of the file are each refused by a running writer, which runs on; a link or a FIFO in the directory is refused by name when the clone is next opened |
+| Tampering | A control request changes a byte | both files outside every leaf, manifest, checkpoint and receipt | heads equal with and without pauses, resumes and speed changes on a fake clock; `replay` and `verify` never open the files |
+| Elevation of privilege | A connected client writes, starts or deletes without the person's choice | read-only by default; writes only with `--allow-writes`, which the person sets; prepare then complete with a single-use, in-memory token bound to the arguments, so the host can show the plan first; annotations | the tool list without the flag holds no write tool; a token used twice, late, or with another argument is refused |
+| Information disclosure | A connected client reads outside the project, or rows beyond what a peek allows | one root, no link crossed; peeks bounded in rows and bytes; errors carry no path outside the root | a `..` path, an absolute path outside, a link out of the root, and a peek past its bound are each refused |
+| Spoofing | A surface shows a badge the evidence does not support | one badge function over recorded evidence; "verified" only when verify passes; surfaces render, never compute | a clone with a tampered receipt reads "unverified" with its reason on every surface |
+| Denial of service | A flood of control requests or peeks stalls the writer | the writer reads the file between ticks, and at most every 200 ms while it waits or is paused; requests go one at a time under `control.lock`; peeks read committed segments lock-free | a thousand requests between two ticks leave the tick rate within its bound |
+| Elevation of privilege | `--local` runs an unexpected image or command | Docker's command line with a list of arguments, an image pinned by digest, the command printed and confirmed unless `--yes`; container tests run in CI only | the argument list is pinned by a test; a tag without a digest is refused |
+| Repudiation | Nobody can tell who paused or slowed a clone | the sequence number and the requester's surface are recorded in `live.json` and printed by `clone status` | each verb's request appears in `live.json` with its sequence number and surface |
+| Spoofing | A clone whose process died shows as running, or a liveness probe disturbs a live writer | alive is told by a non-blocking try of the writer lock, dropped at once with no repair or write, never by `live.json` | after `kill -9` of a running clone, `status` reads stopped; a probe while a writer runs leaves its next tick and head unchanged |
+
+What stays outside: a person who can write the clone directory as its owner controls the clone; the head, taken
+from a channel the reader trusts, is what binds a clone to its bytes (ADR 0043).
+
+**4. Review and validate.** Each change that builds a part of this record maps the rows it touches to their tests in
+its description and is reviewed against this table before it merges.
+
+## Consequences
+
+- A first clone takes one command and no setup: `fluxsim clone try`.
+- A clone is steered while it runs, and its pace changes without a restart.
+- The engine gains two extras, `[tui]` and `[mcp]`, and a governed set of clone records; `__api_version__` moves to
+  `"0.2"`.
+- The stop flag of the clone commands becomes `--until` when `clone up` is added.
+
+## What would change this decision
+
+- A host that needs to steer a clone across machines: a local daemon over the same facade, then a socket, would
+  replace the file as the way in.
+- A second clone kernel or a hosted clone: the badge and the records would need a field naming where the clone runs.
