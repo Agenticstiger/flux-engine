@@ -615,3 +615,71 @@ def test_a_profile_ledger_unit_is_a_statement_ledger_unit() -> None:
     unit = account.entry.unit
     written = {"expose": unit.expose, "relationships": list(unit.relationships)}
     Draft202012Validator({"$ref": "#/$defs/LedgerUnit", "$defs": schema["$defs"]}).validate(written)
+
+
+def _two_hop_garden() -> Dict[str, Any]:
+    """The garden profile with a second hop: one gardener's leases, then each lease's plots."""
+    document = _garden()
+    document["tables"]["lease"]["columns"].setdefault("id", {"domain": "category"})
+    document["tables"]["plot"] = {"columns": {"lease_id": {"domain": "category"}}}
+    link = {
+        "parent": {"table": "lease", "columns": ["id"]},
+        "child": {"table": "plot", "columns": ["lease_id"]},
+    }
+    document["relationships"].append(dict(link, statistics=[]))
+    document["privacy"]["privacyUnit"]["follows"].append(dict(link, maxChildren=3))
+    return document
+
+
+def _model(*follows: str) -> Any:
+    from types import SimpleNamespace
+
+    from flux_engine.governance.ledger_wiring import generator_account
+
+    privacy = SimpleNamespace(
+        event={"class_name": "ZCDpEvent", "rho": "0.01"},
+        epsilon=None,
+        delta=None,
+        unit_expose="gardener",
+        unit_follows=follows,
+        group_size=3,
+        records=None,
+        ledger=(),
+    )
+    account = generator_account(SimpleNamespace(privacy=privacy, model_digest=rel("a model")))
+    assert account is not None
+    return account
+
+
+def test_a_one_hop_generator_composes_into_a_two_hop_profile_ledger() -> None:
+    profile = profile_account(_two_hop_garden(), release=PINNED)
+    assert profile is not None
+    assert profile.entry.unit == L.Unit("gardener", ("lease", "plot"))
+    model = _model("gardener/lease")
+    assert model.entry.unit == L.Unit("gardener", ("lease",))
+    (ledger,) = run_ledgers(profile, [model], delta="1e-9")
+    assert ledger.unit == profile.entry.unit
+    applied = {item.release: item for item in ledger.total.applied}
+    assert set(applied) == {PINNED, rel("a model")}
+    assert applied[rel("a model")].converted == L.ZCDpEvent(Decimal("0.09"))
+
+
+def test_a_generator_unit_off_the_profile_chain_is_refused() -> None:
+    profile = profile_account(_two_hop_garden(), release=PINNED)
+    assert profile is not None
+    with pytest.raises(FluxError) as caught:
+        run_ledgers(profile, [_model("lease/plot")], delta="1e-9")
+    assert caught.value.code.code == "FLX-4007"
+
+
+def test_a_two_hop_profile_ledger_unit_is_a_statement_ledger_unit() -> None:
+    from jsonschema import Draft202012Validator
+
+    spec = FIXTURE.parents[2].parent / "docs" / "spec" / "privacy-statement-1-0.schema.json"
+    schema: Dict[str, Any] = json.loads(spec.read_text(encoding="utf-8"))
+    account = profile_account(_two_hop_garden(), release=PINNED)
+    assert account is not None
+    unit = account.entry.unit
+    written = {"expose": unit.expose, "relationships": list(unit.relationships)}
+    assert written["relationships"] == ["lease", "plot"]
+    Draft202012Validator({"$ref": "#/$defs/LedgerUnit", "$defs": schema["$defs"]}).validate(written)
