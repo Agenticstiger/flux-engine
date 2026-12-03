@@ -4808,13 +4808,36 @@ def _namespace_labels(
 _DECLARED_KEYS = frozenset({HISTORY_KEY, SNAPSHOTS_KEY, EVENTS_KEY, PERIODS_KEY, ASOF_KEY})
 
 
+def _history_member_depth(path: Tuple[str, ...]) -> int:
+    """How many tokens of *path*, a counted number of a ``history`` entry, name its member.
+
+    The key and the entry's index come first. A tracked column's member is below its index
+    (``tracked``, the index, ``initial`` or ``transitions``), a ``parent`` or ``end`` member is one
+    key down, and every other statistic is the one key.
+    """
+    member = path[2:3]
+    if member == ("tracked",):
+        return min(len(path), 5)
+    if member in (("parent",), ("end",)):
+        return min(len(path), 4)
+    return min(len(path), 3)
+
+
 def _declared_labels(
     namespace: Mapping[str, Any], profile: Mapping[str, Any]
 ) -> List[Tuple[Tuple[str, ...], Basis]]:
-    """One assumed label for each entry (or key) of the declared keys that holds a counted number."""
+    """One assumed label for each entry (or key) of the declared keys that holds a counted number.
+
+    A ``history`` entry is labelled one member at a time, as init's own history is: each of its
+    statistics (``versions``, ``start``, ``length``, ``reasons``, a member of ``parent`` or of
+    ``end``) and each ``initial`` and ``transitions`` of a tracked column is a place of its own, so
+    a fit can address one of them. Every other key is labelled by entry.
+    """
     places: List[Tuple[str, ...]] = []
     for path in counted_positions(namespace, _DECLARED_KEYS):
         at = path[:2] if isinstance(namespace.get(path[0]), list) else path[:1]
+        if at[:1] == (HISTORY_KEY,) and len(at) == 2:
+            at = path[: _history_member_depth(path)]
         if at not in places:
             places.append(at)
     return [(at, _basis_of(profile, None, _DECLARED_BY_HISTORY)) for at in places]

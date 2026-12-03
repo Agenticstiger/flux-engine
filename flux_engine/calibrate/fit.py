@@ -48,7 +48,7 @@ from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.calibrate.bundle import CalibratedBundle, write_calibrated_bundle
 from flux_engine.calibrate.errors import (
@@ -72,6 +72,12 @@ from flux_engine.calibrate.patch import (
     splice,
 )
 from flux_engine.calibrate.search import INSTALL_COMMAND, CmaCalibrator, Evaluation, FitResult
+from flux_engine.calibrate.shares import (
+    ShareList,
+    is_share_pointer,
+    locate_share_lists,
+    rescaled_values,
+)
 from flux_engine.concordance.queries import QueryRow
 from flux_engine.consumers.outcome import QueryTarget, profile_targets, query_rows, require_apart
 from flux_engine.core.errors import FluxError
@@ -221,6 +227,8 @@ class _Evaluator:
     draws_of: Path
     #: The weight of each query a noisy release states a rate for (:func:`query_weights`).
     weights: Mapping[str, Fraction] = field(default_factory=dict)
+    #: The lists of shares a parameter is an element of, by file name.
+    share_lists: Mapping[str, Tuple[ShareList, ...]] = field(default_factory=dict)
     count: int = 0
 
     def __call__(self, values: Tuple[Fraction, ...]) -> Evaluation:
@@ -282,6 +290,16 @@ class _Evaluator:
         return query_rows(counted.registry, counted.digests, list(batch.queries), pinned, held_out)
 
     def _write_candidate(self, bundle: Path, values: Tuple[Fraction, ...]) -> None:
+        """Write the bundle with *values* spliced in at their pointers, and every other byte as it was.
+
+        A candidate that sets an element of a list of shares (``levelWeights``, ``binWeights``,
+        ``weights``), which the kernel requires to sum to 1 and refuses rather than renormalises, also
+        rewrites the list's other elements: each is scaled by the one factor that makes the list sum
+        to 1 again (:func:`~flux_engine.calibrate.shares.rescaled`), so the candidate bundle stays valid.
+        Only a list the candidate moved is rewritten; any other list keeps its bytes. A candidate whose
+        moved shares are 1 or more, or that leaves nothing to scale, is refused (``FLX-7101``) rather
+        than written as a list that does not sum to 1.
+        """
         chosen = {
             parameter.key: exact_text(value)
             for parameter, value in zip(self.parameters, values, strict=True)
@@ -294,10 +312,42 @@ class _Evaluator:
                     for parameter in self.parameters
                     if parameter.document == name
                 ]
+                for share_list, texts in _siblings(self.parameters, values, self.share_lists):
+                    if share_list.document == name:
+                        edits.extend((share_list.items[i][0], text) for i, text in texts.items())
                 data = splice(data.decode("utf-8"), edits).encode("utf-8")
             path = bundle / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
+
+
+def _siblings(
+    parameters: Sequence[FitParameter],
+    values: Sequence[Fraction],
+    share_lists: Mapping[str, Tuple[ShareList, ...]],
+) -> List[Tuple[ShareList, Dict[int, str]]]:
+    """For each list of shares a candidate moved, the other elements' new value texts by index.
+
+    One rule serves the candidate that is run and the patch and bundle that are written, so they hold
+    identical bytes for the list. A list no element of which moved from its value before gives none.
+    """
+    found: List[Tuple[ShareList, Dict[int, str]]] = []
+    for lists in share_lists.values():
+        for share_list in lists:
+            moved: Dict[int, Fraction] = {}
+            changed = False
+            for parameter, value in zip(parameters, values, strict=True):
+                if (
+                    parameter.document == share_list.document
+                    and parameter.tokens[:-1] == share_list.tokens
+                ):
+                    moved[int(parameter.tokens[-1])] = value
+                    changed = changed or value != parameter.before
+            if changed:
+                texts = rescaled_values(share_list, moved)
+                if texts:
+                    found.append((share_list, texts))
+    return found
 
 
 def _receipt(layout: Any) -> Mapping[str, Any]:
@@ -449,6 +499,22 @@ def _locations(prepared: _Prepared, files: Mapping[str, bytes]) -> Dict[str, Dic
     return found
 
 
+def _share_lists(
+    prepared: _Prepared, files: Mapping[str, bytes]
+) -> Dict[str, Tuple[ShareList, ...]]:
+    """The lists of shares the parameters are elements of, in the bundle's own text."""
+    found: Dict[str, Tuple[ShareList, ...]] = {}
+    for name in sorted({parameter.document for parameter in prepared.parameters}):
+        moved = [
+            parameter.tokens
+            for parameter in prepared.parameters
+            if parameter.document == name and is_share_pointer(parameter.tokens)
+        ]
+        if moved:
+            found[name] = locate_share_lists(files[name].decode("utf-8"), name, moved)
+    return found
+
+
 def _candidate_files(prepared: _Prepared, bundle: Path) -> Dict[str, bytes]:
     """The files a candidate bundle holds: the FLUX and FLUID documents, the lockfile and the store, as the bundle has them."""
     from flux_engine.seam.resolve import LOCK_FILE_NAME
@@ -486,13 +552,45 @@ def patch_document(
 
 
 def _operations(
-    parameters: Sequence[FitParameter], values: Sequence[Fraction]
-) -> Tuple[Operation, ...]:
-    """One ``replace`` for each value the fit moved, in the order of the parameters."""
-    return tuple(
-        Operation(parameter.document, parameter.pointer, exact_text(value))
+    parameters: Sequence[FitParameter],
+    values: Sequence[Fraction],
+    share_lists: Mapping[str, Tuple[ShareList, ...]],
+) -> Tuple[Tuple[Operation, ...], Tuple[FitParameter, ...]]:
+    """One ``replace`` for each value the fit moved, in the order of the parameters, then the operations
+    on the other elements of a list of shares a moved element of it rescaled, with the parameters that
+    stand for those elements (their register entries are written as any moved value's are)."""
+    moved = [
+        (parameter, Operation(parameter.document, parameter.pointer, exact_text(value)))
         for parameter, value in zip(parameters, values, strict=True)
         if value != parameter.before
+    ]
+    derived: List[Tuple[FitParameter, Operation]] = []
+    for share_list, texts in _siblings(parameters, values, share_lists):
+        anchor = next(
+            parameter
+            for parameter in parameters
+            if parameter.document == share_list.document
+            and parameter.tokens[:-1] == share_list.tokens
+        )
+        stem = anchor.pointer.rsplit("/", 1)[0]
+        for index, text in texts.items():
+            before = share_list.items[index][1]
+            parameter = FitParameter(
+                document=anchor.document,
+                doc_id=anchor.doc_id,
+                pointer=f"{stem}/{index}",
+                tokens=(*share_list.tokens, str(index)),
+                minimum=Fraction(0),
+                maximum=Fraction(1),
+                step=Fraction(1, 10**18),
+                before=before,
+                source=anchor.source,
+            )
+            derived.append((parameter, Operation(parameter.document, parameter.pointer, text)))
+    everything = [*moved, *derived]
+    return (
+        tuple(operation for _, operation in everything),
+        tuple(parameter for parameter, _ in everything),
     )
 
 
@@ -583,14 +681,14 @@ def _check_held_out(
 def _write_bundle(
     request: FitRequest,
     prepared: _Prepared,
-    outcome_parts: Tuple[Sequence[Operation], str, Mapping[str, str]],
+    outcome_parts: Tuple[Sequence[Operation], Sequence[FitParameter], str, Mapping[str, str]],
     gate: GateReport,
 ) -> CalibratedBundle:
-    operations, digest, versions = outcome_parts
+    operations, moved, digest, versions = outcome_parts
     return write_calibrated_bundle(
         request.bundle,
         request.out,
-        parameters=prepared.parameters,
+        parameters=moved,
         operations=operations,
         queries=[name for name in prepared.calibration_ids if name in prepared.stated],
         patch=digest,
@@ -648,6 +746,7 @@ def run_fit(request: FitRequest) -> FitOutcome:
                 runner=runner,
                 draws_of=request.bundle,
                 weights=prepared.weights,
+                share_lists=_share_lists(prepared, files),
             )
             calibrator = CmaCalibrator(
                 prepared.parameters,
@@ -672,7 +771,9 @@ def run_fit(request: FitRequest) -> FitOutcome:
                 "sqlglot": SQLGLOT_VERSION,
                 "duckdb": str(runner.hello["duckdb"]),
             }
-            operations = _operations(prepared.parameters, result.values)
+            operations, moved = _operations(
+                prepared.parameters, result.values, evaluator.share_lists
+            )
             document = patch_document(prepared, result, operations, versions)
             text = render_patch(document)
             patch_path = patch_path_of(request.out)
@@ -690,7 +791,7 @@ def run_fit(request: FitRequest) -> FitOutcome:
     finally:
         shutil.rmtree(work, ignore_errors=True)
     bundle = (
-        _write_bundle(request, prepared, (operations, digest, versions), gate)
+        _write_bundle(request, prepared, (operations, moved, digest, versions), gate)
         if gate is not None and gate.calibrated and operations
         else None
     )

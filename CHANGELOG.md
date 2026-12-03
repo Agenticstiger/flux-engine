@@ -91,6 +91,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   before its parent row or outlives it. Where the parents' lifetimes leave an entity no room for a version, which
   only a plan sees, init drafts the bundle without the bound and says so in its notes. The authoring check now reads
   the parent's lifetime as `plan` does.
+- The parameter register lists a history declared with `fluxsim init --history` one member at a time, as it lists
+  a history init writes (`entities`, `versions`, `start`, `length`, `reasons`, `parent/minChildren`, `end/share`
+  and each tracked column's `initial` and `transitions`), so `fluxsim fit` can move one member of it.
 
 ### Fixed
 
@@ -166,6 +169,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   now says it is the stored head and not the bundle's, and `--json` gives `head` as null with the stored one in
   `storedHead`. A bundle that is not a directory now exits 2, since nothing was checked, and the report gives the
   clone's tick length (`tickMs`, a decimal string as in `clone status`), which the head depends on.
+- `fluxsim fit` stopped with `FLX-7101` when a candidate moved one share of a list of shares (`levelWeights`,
+  `binWeights`, `weights`), since the list no longer summed to 1. The other elements of that list are now scaled by
+  one factor so it sums to exactly 1, in the candidate that is run and in the patch and calibrated bundle written,
+  as plain `replace` operations registered as calibrated; every other list keeps its bytes. A move that leaves the
+  others nothing, or a list whose other elements are all 0, is refused with `FLX-7101`, naming the list.
 
 ### Security
 

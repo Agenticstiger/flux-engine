@@ -41,6 +41,7 @@ __all__ = [
     "Located",
     "Operation",
     "locate",
+    "locate_items",
     "patch_digest",
     "render_patch",
     "splice",
@@ -127,6 +128,23 @@ def locate(
                 raise _refuse(document, pointer, "the pointer reaches no member")
         found[pointer] = _scalar(node, text, document, pointer)
     return found
+
+
+def locate_items(text: str, document: str, tokens: Sequence[str]) -> List[Located]:
+    """Where each item of the list at *tokens* is written in *text*, the file *document*, in order.
+
+    ``FLX-3711`` for tokens that reach no list, an item that is not one number written on one line,
+    and the other refusals of :func:`locate`.
+    """
+    pointer = "/" + "/".join(tokens)
+    node: Optional[Any] = _graph(text, document)
+    for token in tokens:
+        node = _member(node, token)
+        if node is None:
+            raise _refuse(document, pointer, "the pointer reaches no member")
+    if not isinstance(node, yaml.SequenceNode):
+        raise _refuse(document, pointer, "the target is not a list")
+    return [_scalar(item, text, document, pointer) for item in node.value]
 
 
 def _mapping_member(node: Any, token: str) -> Optional[Any]:
