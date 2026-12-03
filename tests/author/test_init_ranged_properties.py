@@ -47,6 +47,7 @@ metadata:
 exposes:
   - exposeId: bed
     kind: table
+    policy: { classification: Public }
     binding:
       platform: local
       format: parquet

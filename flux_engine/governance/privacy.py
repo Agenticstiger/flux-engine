@@ -47,6 +47,7 @@ from flux_engine.core.grades import Pattern, at_least, weakest
 
 __all__ = [
     "BUILT_IN_FLOORS",
+    "declared_public",
     "FLX_4005",
     "GradeBelowMinimum",
     "SENSITIVITY_LABELS",
@@ -180,6 +181,14 @@ def read_floors(block: Any, *, where: str, code: ErrorCode) -> Mapping[str, Patt
             )
         raised[label] = pattern
     return raised
+
+
+def declared_public(expose: Any) -> bool:
+    """Whether a contract's expose declares itself public: its own ``policy.classification`` is
+    ``Public`` (FLUID's ``exposePolicy``). A product-level classification does not count, and
+    neither does anything a profile or a bundle says: only the contract's owner declares it."""
+    policy = expose.get("policy") if isinstance(expose, Mapping) else None
+    return isinstance(policy, Mapping) and policy.get("classification") == "Public"
 
 
 def effective_floors(raised: Optional[Mapping[str, Pattern]] = None) -> Mapping[str, Pattern]:

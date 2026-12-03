@@ -143,3 +143,14 @@ column may hold, since a foreign key is no grouping column. A key the profile li
 columns keeps the plan the history path gives it: the levels the history declares when it tracks the key,
 and a uniform pick when it carries the key. Any other whole-number key keeps the plan it had and picks a
 catalogue row uniformly. A bundle without such a key keeps every byte.
+
+## Amendment of 2026-12-03: a reference expose only where the contract declares it public
+
+A reference expose is a real table copied whole, with the rows a profile publishes under `references` and no noise.
+Only the contract's owner may declare such a table public, so `init` writes `reference: true` only for an expose whose
+own `policy.classification` is `Public` (FLUID's `exposePolicy`); a product-level classification, a profile or a
+bundle does not count. Any other expose the profile publishes whole is generated from its other statistics, and the
+bundle's notes say why. `plan` refuses a `reference: true` emit whose contract expose is not declared public
+(`FLX-3105`). In the same spirit, `ship` refuses (`FLX-8003`), before it commits or packs anything, a pack that would
+carry the committed slice's real records: a slice file inside the bundle or the run directory, or a file there with a
+slice's bytes; the check is of whole files as the owner committed them.

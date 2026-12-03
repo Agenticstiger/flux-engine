@@ -45,6 +45,7 @@ KEYS = ["101", "102", "103"]
 PRODUCT = """\
   - exposeId: product
     kind: table
+    policy: { classification: Public }
     binding:
       platform: local
       format: parquet
@@ -164,6 +165,9 @@ def test_a_transition_to_a_value_that_is_no_key_leaves_the_column_carried(tmp_pa
     assert "names a level the column does not declare" in state["note"]
 
 
+WITH_PRODUCT_NOT_PUBLIC = WITH_PRODUCT.replace("    policy: { classification: Public }\n", "", 1)
+
+
 def test_a_foreign_key_into_a_table_that_is_not_released_whole_is_carried(tmp_path: Path) -> None:
     profile = _with_product()
     del profile["references"]
@@ -171,7 +175,7 @@ def test_a_foreign_key_into_a_table_that_is_not_released_whole_is_carried(tmp_pa
         "rowCount": 3,
         "columns": {"product_id": {"domain": "number", "metrics": _metrics("101", "103", 3)}},
     }
-    result = _init(tmp_path, profile, WITH_PRODUCT)
+    result = _init(tmp_path, profile, WITH_PRODUCT_NOT_PUBLIC)
     assert "product_id" not in _tracked(tmp_path)
     state = _states(result)[f"{HISTORY}/columns/product_id/transitions"]
     assert "the emit declares no levels for the column, so it is carried" in state["note"]

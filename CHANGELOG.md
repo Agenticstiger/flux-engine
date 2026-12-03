@@ -112,6 +112,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - A generator's account whose `privacyUnit.follows` reaches a table by two relationships, follows one into the
   unit's own expose, starts from a parent the unit does not reach or runs in a cycle is refused (`FLX-3105`), as the
   profile reader already refuses such a profile: a ledger unit names each step by its child table alone.
+- `init` writes a reference expose (a table copied whole from a profile's `references`) only where the contract's
+  own expose declares `policy.classification: Public`, and generates any other from its statistics; `plan` refuses
+  `reference: true` on an expose the contract does not declare public (`FLX-3105`). `ship` refuses (`FLX-8003`),
+  before it commits or packs anything, a pack that would carry the committed slice: a slice inside the bundle or the
+  run directory, or a file there with a slice's bytes (ADR 0023, the amendment of 2026-12-03).
 
 ### Fixed
 

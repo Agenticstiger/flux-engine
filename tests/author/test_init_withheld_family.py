@@ -134,12 +134,13 @@ worlds = st.builds(
 # ---------------------------------------------------------------------------
 
 
-def _expose(name: str, columns: List[str], semantics: str = "") -> str:
+def _expose(name: str, columns: List[str], semantics: str = "", public: bool = False) -> str:
     schema = "\n".join(f"        - {column}" for column in columns)
     return (
         f"  - exposeId: {name}\n"
         "    kind: table\n"
-        "    binding:\n"
+        + ("    policy: { classification: Public }\n" if public else "")
+        + "    binding:\n"
         "      platform: local\n"
         "      format: parquet\n"
         f"      location: {{ path: ./out/{name}.parquet }}\n"
@@ -182,6 +183,7 @@ def _contract(world: World) -> str:
             "{ name: zone, type: STRING, required: true }",
         ],
         _entity("area", "area_id"),
+        public=True,
     )
     text += _expose(
         "branch",

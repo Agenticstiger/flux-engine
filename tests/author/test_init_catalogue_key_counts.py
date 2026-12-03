@@ -76,6 +76,7 @@ exposes:
         - {{ name: plot, type: primary, expr: id }}
   - exposeId: plant
     kind: table
+    policy: {{ classification: Public }}
 {_BINDING.format(name="plant")}    contract:
       schema:
         - {{ name: plant_id, type: {key_type}, required: true }}

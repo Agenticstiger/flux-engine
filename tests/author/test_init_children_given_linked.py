@@ -58,6 +58,7 @@ metadata:
 exposes:
   - exposeId: library
     kind: table
+    policy: { classification: Public }
     binding:
       platform: local
       format: parquet

@@ -33,7 +33,7 @@ The data owner writes the section where the data lives ([PROFILE-SPEC.md](../spe
 
 ## Declare the expose
 
-The emit's block carries `reference: true` and no other key. The contract declares the table's columns, its key and its relationships as it does for any expose; every contract column must be one of the published columns, and every published column a contract column.
+The emit's block carries `reference: true` and no other key. A reference expose is a real table copied whole, so the contract's own expose declares it public, `policy: {classification: Public}`; `init` writes no reference expose without it and `plan` refuses one (`FLX-3105`). The contract declares the table's columns, its key and its relationships as it does for any expose; every contract column must be one of the published columns, and every published column a contract column.
 
 ```yaml
 extensions:

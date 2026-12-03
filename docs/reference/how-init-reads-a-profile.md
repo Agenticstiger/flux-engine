@@ -59,7 +59,9 @@ These rules shape the assumptions:
   levels for this purpose. A statistic grouped by a number column of the profile (format
   `1-3-0`) is listed as unused: a number column publishes bins, not levels.
 - A table the profile publishes whole under `references` (format `1-3-0`) is written as a
-  reference expose: `reference: true` and nothing else, so its rows are the published ones. A
+  reference expose when the contract's own expose declares `policy.classification: Public`:
+  `reference: true` and nothing else, so its rows are the published ones. Any other such table is
+  generated from its statistics. A
   foreign key into it declares the levels the profile counts it over (the child rows of each
   catalogue row). It does so when they are keys of the catalogue. A foreign key whose statistic is over
   other values declares none. So it picks a catalogue row uniformly, and its statistic is

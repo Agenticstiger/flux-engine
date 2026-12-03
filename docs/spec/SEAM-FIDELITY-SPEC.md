@@ -128,7 +128,8 @@ violate (EXPR-SPEC-2.md §7). The setting for a rule's violations that EXPR-SPEC
 step; until then a violation's candidates are drawn from the column's own statistics. `rules` holds the emit's
 FLUX-side rules, a list of entries that each name their `language` (EXPR-SPEC-2.md §1).
 
-`reference: true` makes the emit a reference expose: its rows are the rows the pinned profile publishes for it
+`reference: true` makes the emit a reference expose, which the contract's own expose must declare public
+(`policy.classification: Public`, refused otherwise with `FLX-3105`): its rows are the rows the pinned profile publishes for it
 (`references`, PROFILE-SPEC.md §5b), one per published row in published order, each cell read as its contract
 column's type (a number as canonical decimal text, a date as `YYYY-MM-DD`, a timestamp as its milliseconds, a bool
 as `true` or `false`, a string as stored, `null` as NULL). The block carries no other key, the Simulation pins a

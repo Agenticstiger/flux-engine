@@ -94,6 +94,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -111,12 +112,14 @@ from typing import (
     Tuple,
     Union,
 )
+from urllib.parse import unquote, urlparse
 
 from flux_engine.api.stages import StageResult
 from flux_engine.api.verdict import Reproducibility
-from flux_engine.concordance.errors import FLX_8001
+from flux_engine.concordance.errors import FLX_8001, FLX_8003
 from flux_engine.concordance.gate import GateAction, GateCheck, GateDecision, run_gate
 from flux_engine.core import kernel2
+from flux_engine.core.canonical import sha256_hex_chunks
 from flux_engine.core.digest import DigestRef, digest_of_document
 from flux_engine.core.errors import FluxError
 from flux_engine.core.grades import Pattern
@@ -153,7 +156,7 @@ from flux_engine.safeio import (
     require_real_directory,
     write_text_atomic,
 )
-from flux_engine.seam.coverage import ExposeCoverage
+from flux_engine.seam.coverage import ExposeCoverage, printable
 from flux_engine.seam.declared import NotGenerated
 from flux_engine.stages.apply import (
     load_recorded_plan,
@@ -1897,6 +1900,83 @@ def _require_bundle_is_the_runs(
         raise InputDigestMoved(planned=planned, current=current)
 
 
+def _slice_path(uri: str) -> Optional[Path]:
+    parsed = urlparse(uri)
+    return Path(unquote(parsed.path)) if parsed.scheme == "file" else None
+
+
+def _sha256_of(path: Path) -> str:
+    with path.open("rb") as handle:
+        return sha256_hex_chunks(iter(lambda: handle.read(1 << 20), b""))
+
+
+def _inside(path: Path, root: Path) -> bool:
+    """Whether *path* is *root* or lies under it, by the file system's own identity of a directory
+    (``samefile``), so a spelling the file system folds (case on macOS) is the same directory."""
+    for here in (path, *path.parents):
+        try:
+            if here == root or os.path.samefile(here, root):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _refuse_packed_records(slices: Mapping[str, str], bundle_dir: Path, layout: RunLayout) -> None:
+    """Refuse (``FLX-8003``) a pack that would carry a committed slice's records.
+
+    The slice is the owner's real records; the pack is made to be shared. A slice inside the bundle
+    or the run directory, or a file there with a slice's bytes, would travel with it. Names the
+    expose and the place, never a record or a count. A copy of part of a slice is not recognised: the check is
+    of whole files, as the owner committed them.
+    """
+    if not slices:
+        return
+    bundle = bundle_dir.resolve()
+    run = layout.run_dir.resolve()
+
+    def packed(path: Path) -> bool:
+        return _inside(path, run) or _inside(path, bundle)
+
+    sizes: Dict[int, List[Tuple[str, str]]] = {}
+    for expose_id, uri in sorted(slices.items()):
+        path = _slice_path(uri)
+        if path is None or not path.is_file():
+            continue
+        resolved = path.resolve()
+        if packed(resolved):
+            raise FluxError(
+                FLX_8003,
+                f"the committed slice of {printable(expose_id)} is at {resolved}, which ship "
+                "packs; keep the slice outside the bundle and the run directory",
+            )
+        size = resolved.stat().st_size
+        if size == 0:
+            continue  # an empty slice holds no records (the slice reader refuses it, FLX-5035)
+        sizes.setdefault(size, []).append((expose_id, _sha256_of(resolved)))
+    if not sizes:
+        return
+    for root in (bundle, run):
+        for folder, directories, names in os.walk(root, followlinks=False):
+            here = Path(folder)
+            directories[:] = [name for name in directories if packed(here / name)]
+            for name in names:
+                candidate = here / name
+                if candidate.is_symlink() or not candidate.is_file():
+                    continue
+                same = sizes.get(candidate.stat().st_size)
+                if not same:
+                    continue
+                digest = _sha256_of(candidate)
+                for expose_id, held_digest in same:
+                    if digest == held_digest:
+                        raise FluxError(
+                            FLX_8003,
+                            f"{candidate} has the bytes of the committed slice of "
+                            f"{printable(expose_id)}, and ship would pack it; remove the copy",
+                        )
+
+
 def ship(
     bundle_directory: Union[str, Path],
     *,
@@ -1973,6 +2053,18 @@ def ship(
     # linked output directory (FLX-2118) must leave the run exactly as it was.
     require_real_directory(Path(out_dir))
     slices = committed_slice or {}
+    # Before the gate commits a slice to the boundary store and before anything is packed: a
+    # pack that would carry the owner's records is refused while nothing has been written.
+    try:
+        _refuse_packed_records(slices, directory, layout)
+    except FluxError as error:
+        return StageResult(
+            stage="ship",
+            exit_code=1,
+            _artifacts={"code": error.code.code},
+            stderr=str(error),
+            error_code=error.code.code,
+        )
 
     # Both artifacts, not just the receipt: this stage re-derives every
     # component of `run-digest.json` before it packs anything, so a run
