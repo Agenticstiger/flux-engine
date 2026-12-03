@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 from pathlib import Path
 from typing import Any, List, Mapping, Sequence, Tuple
 
@@ -204,6 +206,7 @@ def test_a_file_that_is_ahead_of_the_clone_is_refused(recorded: Recorded, tmp_pa
 def test_a_file_of_rows_with_no_progress_line_is_refused(tmp_path: Path) -> None:
     out = tmp_path / "rows.ndjson"
     out.write_text('[1,2,3]\n{"other":1}\n', "ascii")
+    out.chmod(0o600)
     with pytest.raises(TargetRefused, match="does not end in a progress line"):
         open_target(str(out))
 
@@ -232,3 +235,76 @@ def test_a_link_is_not_followed_for_a_file_target(tmp_path: Path) -> None:
     link.symlink_to(real)
     with pytest.raises(TargetRefused, match="cannot be opened"):
         open_target(str(link))
+
+
+# -- a file target is the owner's alone ---------------------------------------------------------------
+
+
+def _progress_file(path: Path, mode: int) -> None:
+    path.write_text('{"progress":{"head":"sha256:' + "0" * 64 + '","tick":0}}\n', "ascii")
+    path.chmod(mode)
+
+
+@pytest.mark.parametrize("mode", [0o640, 0o604, 0o660, 0o666])
+def test_an_existing_file_with_a_group_or_other_permission_is_refused(
+    tmp_path: Path, mode: int
+) -> None:
+    out = tmp_path / "rows.ndjson"
+    _progress_file(out, mode)
+    with pytest.raises(TargetRefused, match="group or other permission"):
+        open_target(str(out), clone_dir=tmp_path)
+
+
+def test_an_existing_file_with_two_names_is_refused(tmp_path: Path) -> None:
+    out = tmp_path / "rows.ndjson"
+    _progress_file(out, 0o600)
+    os.link(out, tmp_path / "second-name")
+    with pytest.raises(TargetRefused, match="more than one name"):
+        open_target(str(out), clone_dir=tmp_path)
+
+
+def test_an_existing_file_of_another_owner_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "rows.ndjson"
+    _progress_file(out, 0o600)
+    monkeypatch.setattr(os, "geteuid", lambda: os.stat(out).st_uid + 1)
+    with pytest.raises(TargetRefused, match="not owned by you"):
+        open_target(str(out), clone_dir=tmp_path)
+
+
+def test_a_new_file_is_made_owner_only_whatever_the_umask(tmp_path: Path) -> None:
+    out = tmp_path / "rows.ndjson"
+    before = os.umask(0)
+    try:
+        open_target(str(out)).close()
+    finally:
+        os.umask(before)
+    assert stat.S_IMODE(out.stat().st_mode) == 0o600
+
+
+def test_a_dangling_link_is_not_made_into_a_file(tmp_path: Path) -> None:
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path / "nowhere")
+    with pytest.raises(TargetRefused):
+        open_target(str(link))
+    assert not (tmp_path / "nowhere").exists()
+
+
+# -- what counts as a target that is not built --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "spec", ["kafka:localhost:9092", "http://example.org/x", "s3://bucket/key"]
+)
+def test_only_a_kafka_or_a_scheme_form_is_a_target_that_is_not_built(spec: str) -> None:
+    with pytest.raises(TargetRefused, match="is not built yet"):
+        open_target(spec)
+
+
+def test_a_file_name_with_a_colon_is_a_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    open_target("rows:today.ndjson").close()
+    assert (tmp_path / "rows:today.ndjson").is_file()

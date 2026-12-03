@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import sys
 from pathlib import Path
@@ -41,6 +42,10 @@ __all__ = ["STDOUT", "RowTarget", "TargetRefused", "open_target", "row_text", "s
 
 #: The target that is standard output.
 STDOUT = "-"
+
+#: A target that is not a file: ``kafka:`` (a target not built yet) or ``scheme://``. Any other name,
+#: a colon in it or not, is a file.
+_SCHEME = re.compile(r"(?:(kafka):|([A-Za-z][A-Za-z0-9+.-]*)://)", re.ASCII)
 
 #: The most bytes at the end of a file looked at for its progress line.
 _TAIL_BYTES = 4096
@@ -168,18 +173,48 @@ def _progress_of(line: bytes) -> Optional[Tuple[int, str]]:
 
 
 def _open_file(path: Path) -> Tuple[int, int]:
-    """The file's descriptor (appending, owner-only, no link followed) and its size."""
-    flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+    """The file's descriptor (appending, owner-only, no link followed) and its size.
+
+    A new file is made with ``O_EXCL`` and ``O_NOFOLLOW`` at ``0600``, whatever the umask. A file
+    that already exists must be a regular file with one name, owned by the user running the
+    process, with no group or other permission: a target is where a clone's rows go, so it is
+    never a file someone else can read or has a second name for.
+    """
+    base = os.O_RDWR | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
     try:
-        descriptor = os.open(path, flags, 0o600)
+        descriptor = os.open(path, base | os.O_CREAT | os.O_EXCL, 0o600)
+        created = True
+    except FileExistsError:
+        created = False
     except OSError as error:
         raise TargetRefused(
             f"the file target cannot be opened: {error.strerror or 'an error'}"
         ) from None
-    info = os.fstat(descriptor)
-    if not stat.S_ISREG(info.st_mode):
+    if not created:
+        try:
+            descriptor = os.open(path, base)
+        except OSError as error:
+            raise TargetRefused(
+                f"the file target cannot be opened: {error.strerror or 'an error'}"
+            ) from None
+    try:
+        info = os.fstat(descriptor)
+        if created and hasattr(os, "fchmod"):
+            os.fchmod(descriptor, 0o600)
+        elif not stat.S_ISREG(info.st_mode):
+            raise TargetRefused("the file target is not a regular file")
+        elif info.st_nlink != 1:
+            raise TargetRefused("the file target has more than one name (a hard link)")
+        elif hasattr(os, "geteuid") and info.st_uid != os.geteuid():
+            raise TargetRefused("the file target is not owned by you")
+        elif info.st_mode & 0o077:
+            raise TargetRefused(
+                "the file target grants a group or other permission; chmod it to 600 or give a "
+                "new file"
+            )
+    except BaseException:
         os.close(descriptor)
-        raise TargetRefused("the file target is not a regular file")
+        raise
     return descriptor, info.st_size
 
 
@@ -202,12 +237,12 @@ def open_target(
         raise TargetRefused("--to is empty: give - for standard output or a file path")
     if spec == STDOUT:
         return _stdout_target(columns_of)
-    if ":" in spec and not spec.startswith((".", "/", "~")) and not Path(spec).exists():
-        scheme = spec.split(":", 1)[0]
-        if scheme.isidentifier() and len(scheme) > 1:
-            raise TargetRefused(
-                f"--to {scheme}: is not built yet: give - for standard output or a file path"
-            )
+    named = _SCHEME.match(spec)
+    if named is not None:
+        scheme = named.group(1) or named.group(2)
+        raise TargetRefused(
+            f"--to {scheme}: is not built yet: give - for standard output or a file path"
+        )
     descriptor, size = _open_file(Path(spec))
     try:
         last = _progress_of(_last_line(descriptor, size)) if size else None

@@ -778,3 +778,40 @@ def test_a_create_refused_after_making_its_directories_leaves_none_of_them(
     with pytest.raises(CloneDirectoryError):
         make(root)
     assert _listing(tmp_path) == []
+
+
+# -- who may use the directory ------------------------------------------------------------------------
+
+
+def test_a_clone_directory_is_made_owner_only_whatever_the_umask(tmp_path: Path) -> None:
+    import stat
+
+    before = os.umask(0)
+    try:
+        make(tmp_path / "clone").close()
+    finally:
+        os.umask(before)
+    assert stat.S_IMODE((tmp_path / "clone").stat().st_mode) == 0o700
+
+
+@pytest.mark.parametrize("mode", [0o770, 0o707, 0o777])
+def test_create_refuses_an_existing_directory_others_can_write_to(
+    tmp_path: Path, mode: int
+) -> None:
+    where = tmp_path / "shared"
+    where.mkdir()
+    where.chmod(mode)
+    with pytest.raises(CloneDirectoryError, match="group or other"):
+        make(where)
+    assert os.listdir(where) == []
+
+
+def test_create_refuses_an_existing_directory_another_user_owns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    where = tmp_path / "theirs"
+    where.mkdir()
+    monkeypatch.setattr(os, "geteuid", lambda: where.stat().st_uid + 1)
+    with pytest.raises(CloneDirectoryError, match="not owned by you"):
+        make(where)
+    assert os.listdir(where) == []
