@@ -10,25 +10,35 @@ pause and a resume give the same bytes as a run without them, and ``replay`` and
 none of them:
 
 ``control.json``
-    The request: RFC 8785 JSON with a format name, a sequence number, the state asked for
-    (``run``, ``pause`` or ``stop``) or ``null`` to keep it, a pace or ``null`` to keep it, and the
-    surface that asked (``cli``, ``api``, ``tui`` or ``mcp``).
+    The request: RFC 8785 JSON with a format name, a sequence number, the writer it is for (the
+    identity the requester read in ``live.json``), the state asked for (``run``, ``pause`` or
+    ``stop``) or ``null`` to keep it, a pace or ``null`` to keep it, and the surface that asked
+    (``cli``, ``api``, ``tui`` or ``mcp``).
 ``control.lock``
     The requesters' lock. A requester holds it from before it writes until the writer has
     acknowledged its request or a bounded wait ends, so no request overwrites one the writer has
     not seen.
 ``live.json``
     The writer's acknowledgement: the sequence number it last acted on and the surface that asked,
-    and the state, pace, ticks per second and lag the writer last reported.
+    the state, pace, ticks per second and lag the writer last reported, and the writer's own
+    identity (16 hex characters drawn at each start) and process id. The writer publishes it as soon
+    as it holds the directory, before its first tick. A request for another identity is
+    acknowledged as ignored and changes nothing, so a request read before a restart never acts on
+    the clone that started after it.
 
 **One requester function.** :func:`request_control` is the only way a surface writes
 ``control.json``. It writes only when the last request written is the last one acknowledged.
 
 **The writer reads strictly.** :class:`ControlChannel` opens the file without following a link,
-checks that it is a regular file of at most 4 KiB owned by the clone's owner (the user that owns
-the clone directory) with no group or other permission, and parses it by name: an unknown member,
+checks that it is a regular file of at most 4 KiB with one name, owned by the user running the
+clone, with no group or other permission, and parses it by name: an unknown member,
 a sequence number other than the last one plus one and a pace that does not parse are each
 refused. A refused file is logged by its refusal's name and the writer runs on.
+
+**Whose directory.** The trusted owner is the user running the process (``os.geteuid()``), never
+whoever owns the directory: a directory owned by another user, or one that grants a group or other
+write permission, is refused by a requester, by the writer's channel and by a resume, with a usage
+error (:func:`require_private_directory`). A clone directory is made ``0700``.
 
 **Alive or not** is told by the directory's writer lock alone (:func:`liveness`), never by what
 ``live.json`` says: a clone whose process died reads as stopped.
@@ -43,6 +53,7 @@ import errno
 import json
 import logging
 import os
+import re
 import secrets
 import stat
 import sys
@@ -53,7 +64,13 @@ from typing import Any, Callable, Dict, Optional, Set, Union
 
 from flux_engine.api.clone import CloneControlResult
 from flux_engine.clone.directory import CONTROL_FILES, writer_lock_held
-from flux_engine.clone.run import POLL_SECONDS, CloneUsageError, WallClock, parse_pace
+from flux_engine.clone.run import (
+    POLL_SECONDS,
+    CloneError,
+    CloneUsageError,
+    WallClock,
+    parse_pace,
+)
 from flux_engine.core.canonical import canonical_bytes
 
 __all__ = [
@@ -61,20 +78,24 @@ __all__ = [
     "LIVE_FORMAT",
     "LIVE_STATES",
     "MAX_BYTES",
+    "MAX_WAIT_SECONDS",
     "POLL_SECONDS",
     "REQUEST_STATES",
     "SURFACES",
     "ControlChannel",
     "ControlRefused",
     "ControlRequest",
+    "IGNORED_FOR_OTHER_WRITER",
     "LiveRecord",
     "liveness",
     "open_channel",
     "parse_live",
     "parse_request",
+    "check_wait",
     "rate_text",
     "read_live",
     "request_control",
+    "require_private_directory",
 ]
 
 CONTROL_FORMAT = "flux-clone-control/1"
@@ -91,6 +112,8 @@ REQUEST_STATES = ("run", "pause", "stop")
 LIVE_STATES = ("running", "paused", "stopped")
 #: How long a requester waits for the writer's acknowledgement, and for the requesters' lock.
 DEFAULT_WAIT_SECONDS = 5.0
+#: The longest wait a surface may ask for: a request is acknowledged within a poll, not minutes.
+MAX_WAIT_SECONDS = 600.0
 #: How often a requester looks at ``live.json`` while it waits.
 _LOOK_SECONDS = 0.02
 #: The most characters of a pace a request may carry.
@@ -100,10 +123,26 @@ _MOST_SEQUENCE = 2**53 - 1
 
 _LOG = logging.getLogger(__name__)
 
-_REQUEST_KEYS = frozenset({"format", "pace", "sequence", "state", "surface"})
+#: What ``live.json`` says of a request that was written for another writer.
+IGNORED_FOR_OTHER_WRITER = "for another writer"
+
+_REQUEST_KEYS = frozenset({"format", "pace", "sequence", "state", "surface", "writer"})
 _LIVE_KEYS = frozenset(
-    {"format", "lagMs", "pace", "sequence", "state", "surface", "ticksPerSecond"}
+    {
+        "format",
+        "ignored",
+        "lagMs",
+        "pace",
+        "pid",
+        "sequence",
+        "state",
+        "surface",
+        "ticksPerSecond",
+        "writer",
+    }
 )
+_WRITER = re.compile(r"[0-9a-f]{16}\Z")
+_RATE = re.compile(r"[0-9]{1,15}\.[0-9]{3}\Z")
 
 
 class ControlRefused(ValueError):
@@ -124,6 +163,7 @@ class ControlRequest:
 
     sequence: int
     surface: str
+    writer: str
     state: Optional[str] = None
     pace: Optional[str] = None
 
@@ -134,6 +174,7 @@ class ControlRequest:
             "sequence": self.sequence,
             "state": self.state,
             "surface": self.surface,
+            "writer": self.writer,
         }
         return canonical_bytes(document) + b"\n"
 
@@ -148,16 +189,22 @@ class LiveRecord:
     pace: str
     ticks_per_second: str
     lag_ms: int
+    writer: str
+    pid: int
+    ignored: Optional[str] = None
 
     def to_bytes(self) -> bytes:
         document: Dict[str, Any] = {
             "format": LIVE_FORMAT,
+            "ignored": self.ignored,
             "lagMs": self.lag_ms,
             "pace": self.pace,
+            "pid": self.pid,
             "sequence": self.sequence,
             "state": self.state,
             "surface": self.surface,
             "ticksPerSecond": self.ticks_per_second,
+            "writer": self.writer,
         }
         return canonical_bytes(document) + b"\n"
 
@@ -230,6 +277,9 @@ def parse_request(data: bytes, *, last: int) -> Optional[ControlRequest]:
             "wrong-sequence", "the sequence number is not the last acknowledged one plus one"
         )
     state, pace, surface = document["state"], document["pace"], document["surface"]
+    writer = document["writer"]
+    if not isinstance(writer, str) or not _WRITER.match(writer):
+        raise ControlRefused("bad-writer", "the writer is 16 lower-case hex characters")
     if state is not None and state not in REQUEST_STATES:
         raise ControlRefused("bad-state", "the state is run, pause, stop or null")
     if surface not in SURFACES:
@@ -238,7 +288,7 @@ def parse_request(data: bytes, *, last: int) -> Optional[ControlRequest]:
         pace = _checked_pace(pace)
     if state is None and pace is None:
         raise ControlRefused("empty-request", "a request asks for a state or a pace")
-    return ControlRequest(sequence=sequence, surface=surface, state=state, pace=pace)
+    return ControlRequest(sequence=sequence, surface=surface, writer=writer, state=state, pace=pace)
 
 
 def parse_live(data: bytes) -> LiveRecord:
@@ -252,35 +302,76 @@ def parse_live(data: bytes) -> LiveRecord:
         raise ControlRefused("bad-surface", "the surface is cli, api, tui, mcp or null")
     if document["state"] not in LIVE_STATES:
         raise ControlRefused("bad-state", "the state is running, paused or stopped")
-    if not isinstance(document["pace"], str) or not isinstance(document["ticksPerSecond"], str):
-        raise ControlRefused("bad-text", "the pace and the rate are text")
+    pace = _checked_pace(document["pace"])
+    rate = document["ticksPerSecond"]
+    if not isinstance(rate, str) or not _RATE.match(rate):
+        raise ControlRefused("bad-rate", "the rate is a decimal with three places")
+    writer = document["writer"]
+    if not isinstance(writer, str) or not _WRITER.match(writer):
+        raise ControlRefused("bad-writer", "the writer is 16 lower-case hex characters")
+    ignored = document["ignored"]
+    if ignored is not None and ignored != IGNORED_FOR_OTHER_WRITER:
+        raise ControlRefused("bad-ignored", "the ignored note is not one this format has")
     return LiveRecord(
         sequence=_whole(document["sequence"], "the sequence number"),
         surface=surface,
         state=document["state"],
-        pace=document["pace"],
-        ticks_per_second=document["ticksPerSecond"],
+        pace=pace,
+        ticks_per_second=rate,
         lag_ms=_whole(document["lagMs"], "the lag"),
+        writer=writer,
+        pid=_whole(document["pid"], "the process id"),
+        ignored=ignored,
     )
 
 
 # -- the files ------------------------------------------------------------------------------------
 
 
-def _owner_of(directory: Path) -> int:
-    """The user that owns the clone directory: the one whose files the clone may read.
+def _user() -> int:
+    """The user running this process: the only one whose files a clone reads.
 
-    The one place the owner is looked up, so a test can name another owner without a ``chown``.
+    Windows has no user ids (every file reads as user 0), so it is 0 there.
     """
-    return os.stat(directory).st_uid
+    return os.geteuid() if hasattr(os, "geteuid") else 0
+
+
+def require_private_directory(clone_dir: Union[str, Path]) -> None:
+    """Refuse (a usage error) a clone directory this process cannot trust to steer a clone in.
+
+    The directory must be a real directory owned by the user running the process, and must grant
+    no group or other write permission. The owner is the process's own user (``os.geteuid()``),
+    never the directory's: a directory another user made and owns is not one to steer a clone in.
+    Checked on POSIX; where there is no ``geteuid`` (Windows) nothing is steered and nothing is
+    checked.
+    """
+    if not hasattr(os, "geteuid"):  # pragma: no cover - the CI matrix runs Linux and macOS
+        return
+    try:
+        info = os.lstat(clone_dir)
+    except OSError as error:
+        name = errno.errorcode.get(error.errno or 0, "OSError")
+        raise CloneUsageError(f"the clone directory cannot be looked at ({name})") from None
+    if not stat.S_ISDIR(info.st_mode):
+        raise CloneUsageError("the clone directory is not a directory of its own: it is a link")
+    if info.st_uid != _user():
+        raise CloneUsageError(
+            "the clone directory is not owned by you: a clone is steered only in a directory "
+            "the user running it owns"
+        )
+    if info.st_mode & 0o022:
+        raise CloneUsageError(
+            "the clone directory grants group or other write permission; "
+            "remove it (chmod go-w) before steering the clone"
+        )
 
 
 def _read_owned(path: Path, owner: int) -> Optional[bytes]:
     """The bytes of the control or live file at *path*, or ``None`` when there is no such file.
 
     Opened without following a link and without blocking, and judged on the descriptor: a regular
-    file, at most :data:`MAX_BYTES`, owned by *owner*, with no group or other permission. Anything
-    else is a :class:`ControlRefused`, named.
+    file with one name, at most :data:`MAX_BYTES`, owned by *owner*, with no group or other
+    permission. Anything else is a :class:`ControlRefused`, named.
     """
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
@@ -295,10 +386,14 @@ def _read_owned(path: Path, owner: int) -> Optional[bytes]:
         info = os.fstat(descriptor)
         if not stat.S_ISREG(info.st_mode):
             raise ControlRefused("not-a-regular-file", f"{path.name} is not a regular file")
+        if info.st_nlink != 1:
+            raise ControlRefused(
+                "more-than-one-name", f"{path.name} has more than one name (a hard link)"
+            )
         if info.st_size > MAX_BYTES:
             raise ControlRefused("too-large", f"{path.name} is above {MAX_BYTES} bytes")
         if info.st_uid != owner:
-            raise ControlRefused("other-owner", f"{path.name} is not owned by the clone's owner")
+            raise ControlRefused("other-owner", f"{path.name} is not owned by you")
         if info.st_mode & 0o077:
             raise ControlRefused(
                 "group-or-other-permission", f"{path.name} grants a group or other permission"
@@ -342,12 +437,12 @@ def _write_owner_only(path: Path, data: bytes) -> None:
 def read_live(clone_dir: Union[str, Path]) -> Optional[LiveRecord]:
     """The writer's last report, or ``None`` when there is none or the file does not hold.
 
-    A reader gets the same judgement the writer gives a request: the clone's owner, owner-only, a
-    plain file of at most 4 KiB.
+    A reader gets the same judgement the writer gives a request: the running user's, owner-only, a
+    plain file of at most 4 KiB with one name.
     """
     directory = Path(clone_dir)
     try:
-        data = _read_owned(directory / LIVE_NAME, _owner_of(directory))
+        data = _read_owned(directory / LIVE_NAME, _user())
         return None if data is None else parse_live(data)
     except (ControlRefused, OSError):
         return None
@@ -378,7 +473,10 @@ class ControlChannel:
 
     def __init__(self, directory: Union[str, Path]) -> None:
         self.directory = Path(directory)
-        self.owner = _owner_of(self.directory)
+        require_private_directory(self.directory)
+        #: This writer start's identity, told to every requester through ``live.json``.
+        self.writer = secrets.token_hex(8)
+        self.pid = os.getpid()
         self.surface: Optional[str] = None
         #: How many times the request file was looked at: a test reads it to bound a flood.
         self.polls = 0
@@ -392,7 +490,7 @@ class ControlChannel:
         the number as its own, so a stale ``stop`` cannot end a clone that has just started.
         """
         try:
-            data = _read_owned(self.directory / name, self.owner)
+            data = _read_owned(self.directory / name, _user())
             if data is None:
                 return 0
             return _whole(_object(data, name).get("sequence"), "the sequence number")
@@ -403,7 +501,7 @@ class ControlChannel:
         """The next request, or ``None``: nothing new, or a file this writer refused."""
         self.polls += 1
         try:
-            data = _read_owned(self.directory / CONTROL_NAME, self.owner)
+            data = _read_owned(self.directory / CONTROL_NAME, _user())
             request = None if data is None else parse_request(data, last=self.sequence)
         except ControlRefused as refusal:
             if refusal.name not in self._reported:
@@ -415,8 +513,16 @@ class ControlChannel:
         self._reported.clear()
         return request
 
-    def publish(self, *, state: str, pace: str, ticks_per_second: str, lag_ms: int) -> None:
-        """Write ``live.json`` at the sequence last acknowledged."""
+    def publish(
+        self,
+        *,
+        state: str,
+        pace: str,
+        ticks_per_second: str,
+        lag_ms: int,
+        ignored: Optional[str] = None,
+    ) -> None:
+        """Write ``live.json`` at the sequence last acknowledged, under this writer's identity."""
         record = LiveRecord(
             sequence=self.sequence,
             surface=self.surface,
@@ -424,6 +530,9 @@ class ControlChannel:
             pace=pace,
             ticks_per_second=ticks_per_second,
             lag_ms=lag_ms,
+            writer=self.writer,
+            pid=self.pid,
+            ignored=ignored,
         )
         try:
             _write_owner_only(self.directory / LIVE_NAME, record.to_bytes())
@@ -432,12 +541,25 @@ class ControlChannel:
             _LOG.warning("live.json is not written (%s)", name)
 
     def acknowledge(
-        self, request: ControlRequest, *, state: str, pace: str, ticks_per_second: str, lag_ms: int
+        self,
+        request: ControlRequest,
+        *,
+        state: str,
+        pace: str,
+        ticks_per_second: str,
+        lag_ms: int,
+        ignored: Optional[str] = None,
     ) -> None:
-        """Take *request* as acted on and say so in ``live.json``."""
+        """Take *request* as read and say so in ``live.json``; *ignored* says it was not acted on."""
         self.sequence = request.sequence
         self.surface = request.surface
-        self.publish(state=state, pace=pace, ticks_per_second=ticks_per_second, lag_ms=lag_ms)
+        self.publish(
+            state=state,
+            pace=pace,
+            ticks_per_second=ticks_per_second,
+            lag_ms=lag_ms,
+            ignored=ignored,
+        )
 
 
 def open_channel(directory: Union[str, Path]) -> Optional[ControlChannel]:
@@ -456,6 +578,23 @@ def open_channel(directory: Union[str, Path]) -> Optional[ControlChannel]:
 
 
 # -- the requesters' side -------------------------------------------------------------------------
+
+
+def check_wait(wait: object) -> float:
+    """*wait* as seconds: a finite number above 0 and at most :data:`MAX_WAIT_SECONDS`, or a usage error.
+
+    Every surface checks its ``--wait`` here, so a wait that is not a number, is not finite, is not
+    above 0 or is longer than ten minutes is refused the same way on each.
+    """
+    ok = isinstance(wait, (int, float)) and not isinstance(wait, bool)
+    if ok and 0 < float(wait) <= MAX_WAIT_SECONDS:  # type: ignore[arg-type]
+        return float(wait)  # type: ignore[arg-type]
+    raise CloneUsageError(
+        f"the wait is a number of seconds above 0 and at most {MAX_WAIT_SECONDS:g}, "
+        f"not {wait!r}"
+        if ok
+        else f"the wait is a number of seconds above 0 and at most {MAX_WAIT_SECONDS:g}"
+    )
 
 
 def _require_posix() -> None:
@@ -506,14 +645,49 @@ def _pending(directory: Path, owner: int, acknowledged: int) -> bool:
         return False
 
 
-def _await(
+def _writer_report(directory: Path, clock: WallClock, deadline: float) -> Optional[LiveRecord]:
+    """The writer's report once ``live.json`` holds one, or ``None`` when the wait ends first."""
+    while True:
+        held = read_live(directory)
+        if held is not None:
+            return held
+        if clock.monotonic() >= deadline:
+            return None
+        clock.sleep(_LOOK_SECONDS)
+
+
+def _await_sequence(
     directory: Path, sequence: int, clock: WallClock, deadline: float
 ) -> Optional[LiveRecord]:
-    """The writer's report once it has acknowledged *sequence*, or ``None`` when the wait ends."""
+    """The writer's report once it has reached *sequence*, whoever asked, or ``None`` at the end."""
     while True:
         held = read_live(directory)
         if held is not None and held.sequence >= sequence:
             return held
+        if clock.monotonic() >= deadline:
+            return None
+        clock.sleep(_LOOK_SECONDS)
+
+
+def _await(
+    directory: Path, request: ControlRequest, clock: WallClock, deadline: float
+) -> Optional[LiveRecord]:
+    """The writer's acknowledgement of *request*, or ``None`` when the wait ends.
+
+    An acknowledgement is the report of the writer the request names, at a sequence number of at
+    least the request's, for the request's own surface. A report of another writer at that
+    sequence is a clone that restarted: it read the request and ignored it.
+    """
+    while True:
+        held = read_live(directory)
+        if held is not None and held.sequence >= request.sequence:
+            if held.writer != request.writer:
+                raise CloneError(
+                    "the clone restarted before it took the request: it was written for a "
+                    "process that is gone; ask again"
+                )
+            if held.surface == request.surface:
+                return held
         if clock.monotonic() >= deadline:
             return None
         clock.sleep(_LOOK_SECONDS)
@@ -531,13 +705,16 @@ def request_control(
 ) -> CloneControlResult:
     """Ask the running clone in *clone_dir* for a *state* (``run``, ``pause`` or ``stop``) or a *pace*.
 
-    The one function every surface writes a request with. It checks the clone is running (the
-    directory's writer lock is held), takes ``control.lock``, writes only when the last request
-    written is the last acknowledged, writes the request through an owner-only staged file, waits
-    at most *wait_seconds* for the acknowledgement and releases the lock. A clone that is not
-    running, a request given neither a state nor a pace and an earlier request the writer has not
+    The one function every surface writes a request with. It checks the clone directory is the
+    running user's, checks the clone is running (the directory's writer lock is held), takes
+    ``control.lock``, reads the writer's identity in ``live.json``, writes only when the last
+    request written is the last acknowledged, writes the request for that writer through an
+    owner-only staged file, waits at most *wait_seconds* for the writer's acknowledgement and
+    releases the lock. A clone that is not running, one whose writer has not yet said who it is, a
+    request given neither a state nor a pace and an earlier request the writer has not
     acknowledged by the end of the wait are usage errors. A request the writer does not
-    acknowledge in time is a result with ``acknowledged`` false: it was written, and it stands.
+    acknowledge in time is a result with ``acknowledged`` false: it was written, and it stands. A
+    writer that restarted before it took the request is a refusal (exit code 1).
 
     *after_write* is called once the request is written and before the wait, for a test that has
     to run the writer from the same thread.
@@ -552,34 +729,42 @@ def request_control(
     if state is None and pace is None:
         raise CloneUsageError("a control request asks for a state or a pace")
     directory = Path(clone_dir)
+    require_private_directory(directory)
     wall = clock or WallClock()
     deadline = wall.monotonic() + wait_seconds
     if liveness(directory) == "stopped":
         raise CloneUsageError(
             "the clone is not running: no process holds its directory, so nothing would read the request"
         )
-    owner = _owner_of(directory)
+    owner = _user()
     descriptor = _lock_requesters(directory, wall, deadline)
     try:
-        held = read_live(directory)
-        acknowledged = 0 if held is None else held.sequence
-        if _pending(directory, owner, acknowledged):
-            if _await(directory, acknowledged + 1, wall, deadline) is None:
+        held = _writer_report(directory, wall, deadline)
+        if held is None:
+            raise CloneUsageError("the clone is starting; try again")
+        if _pending(directory, owner, held.sequence):
+            if _await_sequence(directory, held.sequence + 1, wall, deadline) is None:
                 raise CloneUsageError(
                     "an earlier request is still waiting for the clone to acknowledge it"
                 )
-            held = read_live(directory)
-            acknowledged = 0 if held is None else held.sequence
-        sequence = acknowledged + 1
-        request = ControlRequest(sequence=sequence, surface=surface, state=state, pace=pace)
+            held = _writer_report(directory, wall, deadline)
+            if held is None:  # pragma: no cover - the file was there a moment ago
+                raise CloneUsageError("the clone is starting; try again")
+        request = ControlRequest(
+            sequence=held.sequence + 1,
+            surface=surface,
+            writer=held.writer,
+            state=state,
+            pace=pace,
+        )
         _write_owner_only(directory / CONTROL_NAME, request.to_bytes())
         if after_write is not None:
             after_write()
-        answer = _await(directory, sequence, wall, deadline)
+        answer = _await(directory, request, wall, deadline)
     finally:
         os.close(descriptor)  # closing the descriptor drops the lock
     return CloneControlResult(
-        sequence=sequence,
+        sequence=request.sequence,
         surface=surface,
         acknowledged=answer is not None,
         state=state,

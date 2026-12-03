@@ -1202,6 +1202,8 @@ class _Steer:
         self.pace_text = pace_text
         self.paused = False
         self.stopped = False
+        #: A stop request read and not yet acknowledged: it is, once the stop's checkpoint is written.
+        self._stop_request: Optional[Any] = None
         #: Milliseconds the tick last waited for was late (0 when it was early or on time).
         self.lag_ms = 0
         self.anchor_wall = 0.0
@@ -1265,6 +1267,12 @@ class _Steer:
         request = self.channel.poll()
         if request is None:
             return False
+        if request.writer != self.channel.writer:
+            # Written for a writer that is gone: nothing it asks is done, and it is said so.
+            from flux_engine.clone.control import IGNORED_FOR_OTHER_WRITER
+
+            self.channel.acknowledge(request, ignored=IGNORED_FOR_OTHER_WRITER, **self._report())
+            return False
         if request.pace is not None:
             self.pace, self.pace_text = parse_pace(request.pace), request.pace
             self.reset_anchor()
@@ -1276,14 +1284,39 @@ class _Steer:
             self.reset_anchor()
         elif request.state == "stop":
             self.stopped = True
+            # Acknowledged once the stop's checkpoint is written (:meth:`acknowledge_stop`), so an
+            # acknowledged stop is a stop whose checkpoint exists.
+            self._stop_request = request
+            return True
         self.channel.acknowledge(request, **self._report())
         return True
+
+    def acknowledge_stop(self) -> None:
+        """Acknowledge the stop request this drive read, now that its checkpoint is written."""
+        request, self._stop_request = self._stop_request, None
+        if request is not None and self.channel is not None:
+            self.channel.acknowledge(request, **self._report())
 
     def hold(self) -> None:
         """While paused, wait and read the file every :data:`POLL_SECONDS`, the lock held."""
         while self.paused and not self.stopped and not self.stop.is_set():
             self.clock.sleep(POLL_SECONDS)
             self.poll()
+
+
+def _announce(directory: CloneDirectory, pace_text: str) -> Optional[Any]:
+    """The writer's control channel, with its identity in ``live.json`` from the moment it holds the directory.
+
+    A requester that finds the lock held reads who the writer is from ``live.json``, so it is
+    published before anything slow (a regeneration, a genesis checkpoint) and well before the first
+    tick, not left to the previous writer's file.
+    """
+    from flux_engine.clone import control as control_mod
+
+    channel = control_mod.open_channel(directory.path)
+    if channel is not None:
+        channel.publish(state="running", pace=pace_text, ticks_per_second="0.000", lag_ms=0)
+    return channel
 
 
 def _drive(
@@ -1297,6 +1330,7 @@ def _drive(
     clock: WallClock,
     stop: threading.Event,
     checkpoints: _Checkpoints,
+    channel: Optional[Any] = None,
     relay: Optional[Relay] = None,
 ) -> Tuple[str, int]:
     """Commit ticks until *target*, the reach, a stop request or a signal; the reason and the ticks made.
@@ -1306,12 +1340,10 @@ def _drive(
     A checkpoint follows a tick when one is due, and the tick a run stops at always has one. A
     run that fails writes none at the failure: the checkpoint before it stands.
     """
-    from flux_engine.clone import control as control_mod
-
     steer = _Steer(
         world,
         directory,
-        control_mod.open_channel(directory.path),
+        channel,
         clock,
         stop,
         checkpoints,
@@ -1337,6 +1369,7 @@ def _drive(
                 relay=relay,
             )
             checkpoints.at_stop()
+            steer.acknowledge_stop()
     finally:
         steer.finished()
     return stopped, made
@@ -1400,6 +1433,15 @@ def _drive_ticks(
             checkpoints.write()
 
 
+def _utc_text(ms: int) -> str:
+    """*ms* as a UTC instant, ``2026-01-01T00:00:00Z``, or the number when it is out of range."""
+    try:
+        moment = datetime.fromtimestamp(ms // 1000, tz=timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        return f"{ms} ms"
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def _target(
     world: _World, committed: int, ticks: Optional[int], to: Optional[int]
 ) -> Optional[int]:
@@ -1411,6 +1453,11 @@ def _target(
             raise CloneUsageError(f"--ticks is a whole number, 0 or more: {ticks!r}")
         target = committed + ticks
     elif to is not None:
+        if to <= world.g_ms:
+            raise CloneUsageError(
+                f"--until {_utc_text(to)} is at or before G, {_utc_text(world.g_ms)}, where the "
+                "clone starts; give an instant after it"
+            )
         target = max(committed, tick_through(world.g_ms, world.tick_ms, to))
         if world.reach is not None and to > world.reach.until:
             check_reach(
@@ -1520,6 +1567,7 @@ def start_clone(
     }
     directory = CloneDirectory.create(clone_dir, manifest, source=source)
     with directory:
+        channel = _announce(directory, pace)
         wall = clock or WallClock()
         checkpoints = _Checkpoints(world, directory, wall, [])
         checkpoints.write()
@@ -1533,6 +1581,7 @@ def start_clone(
             clock=wall,
             stop=stop or threading.Event(),
             checkpoints=checkpoints,
+            channel=channel,
             relay=relay,
         )
         return _report(directory, world, stopped, made, notes=checkpoints.notes())
@@ -1588,8 +1637,12 @@ def resume_clone(
     recorded one is ``FLX-3407``.
     """
     parsed = parse_pace(pace)
+    from flux_engine.clone.control import require_private_directory
+
+    require_private_directory(clone_dir)
     directory = CloneDirectory.open(clone_dir, writer=True)
     with directory:
+        channel = _announce(directory, pace)
         manifest = directory.manifest
         source = directory.read_source()
         bundle = bundle_dir if bundle_dir is not None else source.get("bundle")
@@ -1660,6 +1713,7 @@ def resume_clone(
             clock=wall,
             stop=stop or threading.Event(),
             checkpoints=checkpoints,
+            channel=channel,
             relay=relay,
         )
         return _report(
