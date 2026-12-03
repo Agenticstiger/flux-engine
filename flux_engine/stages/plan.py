@@ -78,7 +78,6 @@ from flux_engine.generator.periods import DEFAULT_PERIODIC_ROWS
 from flux_engine.generator.relations import ForeignKey, history_pick_of
 from flux_engine.generator.statistics import FLX_3402
 from flux_engine.generators import environment as _environment
-from flux_engine.governance.ledger_receipt import RECEIPT_KEY, receipt_digest
 from flux_engine.lineage.emitter import dataset_for_expose
 from flux_engine.outcomes.responses import REPLICATE_PLAN_KEY, RESPONSES_PLAN_KEY, Replicate
 from flux_engine.safeio import (
@@ -964,7 +963,8 @@ def plan_with_result(
     """
     directory = Path(bundle_directory)
     state = Path(state_dir) if state_dir is not None else Path(".flux")
-    receipts: Dict[str, Dict[str, Any]] = {}
+    # The receipt of the plan last recorded; the plan written is the one recorded last.
+    last_receipt: List[Optional[Dict[str, Any]]] = [None]
 
     def planned_record(
         result: "_pipeline.PipelineResult",
@@ -990,9 +990,11 @@ def plan_with_result(
         # The receipt's digest is a key only of a plan whose run has a ledger, so every other plan,
         # and every recorded one, keeps its bytes.
         receipt = _privacy_receipt(result, pinned)
+        last_receipt[0] = receipt
         if receipt is not None:
+            from flux_engine.governance.ledger_receipt import RECEIPT_KEY, receipt_digest
+
             document[RECEIPT_KEY] = receipt_digest(receipt)
-            receipts[document[RECEIPT_KEY]] = receipt
         digested = build_plan_digest(document)
         document["planDigest"] = digested.ref.value
         return pinned, document, digested
@@ -1071,12 +1073,11 @@ def plan_with_result(
 
     run_id = run_id_for(digested.ref.value)
     layout = RunLayout.for_state_dir(state, run_id).ensure()
-    if RECEIPT_KEY in document:
+    receipt = last_receipt[0]
+    if receipt is not None:
         # Beside the plan, never inside it: the plan names its digest, so the receipt is bound
         # to the plan digest and the run digest, and travels in the evidence pack with the run.
-        write_text_atomic(
-            layout.privacy_receipt_path, render_document(receipts[document[RECEIPT_KEY]])
-        )
+        write_text_atomic(layout.privacy_receipt_path, render_document(receipt))
     write_text_atomic(layout.plan_path, render_document(document))
     # Written whole, never appended to: the bytes are a pure function of the
     # path set, so a run killed mid-write is repaired by the next plan rather

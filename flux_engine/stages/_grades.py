@@ -383,6 +383,8 @@ def privacy_receipt(
     :func:`require_within_ceiling`, which refuses a ledger that cannot be composed, so every set of
     records the run rests on is written.
     """
+    if not _has_account(simulation, profile, where=where):
+        return None
     ceiling = _ceiling(simulation, profile, accounting, where=where)
     ledgers = _budget_ledgers(simulation, profile, release, ceiling, where=where)
     if not ledgers:
@@ -390,6 +392,16 @@ def privacy_receipt(
     from flux_engine.governance.ledger_receipt import receipt_document
 
     return receipt_document(ledgers, ceiling, _stated(profile, release))
+
+
+def _has_account(
+    simulation: Mapping[str, Any], profile: Optional[Mapping[str, Any]], *, where: str
+) -> bool:
+    """Whether the run rests on a release with an account: a pinned profile with a ``privacy``
+    block, or a ``P4`` generator. A run that rests on none loads no ledger module."""
+    if isinstance(profile, Mapping) and isinstance(profile.get("privacy"), Mapping):
+        return True
+    return any(item.grade is Pattern.P4 for item in declared_generators(simulation, where=where))
 
 
 def _check_generator_stated_losses(simulation: Mapping[str, Any], *, where: str) -> None:
@@ -444,9 +456,11 @@ def require_within_ceiling(
         and expose_id not in fixed
         and (expose_id, name) in emitted
     )
+    privacy = profile.get("privacy") if isinstance(profile, Mapping) else None
+    if not strict and not _has_account(simulation, profile, where=where):
+        return ()  # a run that rests on no release with an account spends nothing
     from flux_engine.governance.ledger_ceiling import check_budget, check_stated_loss
 
-    privacy = profile.get("privacy") if isinstance(profile, Mapping) else None
     if isinstance(privacy, Mapping):
         check_stated_loss(privacy.get("privacyLoss"), where="the pinned profile")
     _check_generator_stated_losses(simulation, where=where)

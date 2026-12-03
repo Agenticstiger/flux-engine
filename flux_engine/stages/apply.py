@@ -195,19 +195,21 @@ def _plan_receipt(layout: RunLayout, document: Mapping[str, Any]) -> None:
     run. A plan that names none has no receipt beside it, and one there is refused too: nothing
     would bind it, yet it would travel with the run's evidence.
     """
-    from flux_engine.governance.ledger_receipt import RECEIPT_KEY, receipt_digest
-
     path = layout.privacy_receipt_path
-    named = document.get(RECEIPT_KEY)
+    # The key ledger_receipt.RECEIPT_KEY names, read without importing the ledger on a run that
+    # has none.
+    named = document.get("privacyReceipt")
     remedy = "the privacy receipt was removed or edited; run `fluxsim plan` again"
     if named is None:
         if os.path.lexists(path):
             raise FluxError(
                 FLX_2102,
-                f"{path} is beside a plan that names no {RECEIPT_KEY}; remove it, or run "
+                f"{path} is beside a plan that names no privacyReceipt; remove it, or run "
                 "`fluxsim plan` again",
             )
         return
+    from flux_engine.governance.ledger_receipt import RECEIPT_KEY, receipt_digest
+
     if not is_regular_file(path):
         raise FluxError(FLX_2102, f"{path} is missing or not a regular file; {remedy}")
     found: Optional[str] = None
