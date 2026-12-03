@@ -125,3 +125,39 @@ def test_a_fit_that_moves_a_share_writes_a_calibrated_bundle_with_the_list_summi
         if entry["source"] == "calibrated"
     ]
     assert {pointer.rsplit("/", 1)[1] for pointer in calibrated} == {"0", "1"}
+
+
+def _a_share_beside_one_the_profile_states(namespace: Dict[str, Any]) -> None:
+    _move_a_share(namespace)
+    entry = next(
+        item
+        for item in namespace["parameters"]
+        if item["pointer"].endswith("/columns/amount/binWeights/0")
+    )
+    entry.pop("reason")
+    entry["source"] = "profile"
+    entry["statistic"] = {
+        "pointer": "/tables/subscriptions/columns/amount/metrics/min",
+        "definition": "min/1",
+    }
+
+
+@pytest.mark.integration
+def test_a_share_whose_neighbour_the_profile_states_is_refused_before_any_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_stage = importlib.import_module("flux_engine.stages.run")
+
+    def never(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("an evaluation ran")
+
+    monkeypatch.setattr(run_stage, "run_on_common_draws", never)
+    bundle = copy_bundle(tmp_path, _a_share_beside_one_the_profile_states)
+    with pytest.raises(FluxError) as error:
+        run_fit(
+            FitRequest(
+                bundle, PROFILE, tmp_path / "calibrated", HELD_OUT, state_dir=tmp_path / "state"
+            )
+        )
+    assert error.value.code.code == "FLX-3705"
+    assert "binWeights" in str(error.value) and "profile" in str(error.value)

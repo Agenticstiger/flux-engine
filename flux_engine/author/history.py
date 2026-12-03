@@ -2040,9 +2040,10 @@ def declared_lifecycle_members(
         return {}, []
     held = _fixed(source, (start, end, *natural)) | source.set_by_rules
     declared = declared_lifecycle(source.contract_expose, natural[0])
+    listed = entry.get("tracked")
     tracked = {
         str(item["column"])
-        for item in entry.get("tracked") or ()
+        for item in (listed if isinstance(listed, list) else ())
         if isinstance(item, Mapping) and isinstance(item.get("column"), str)
     }
     lifecycle = _Lifecycle()
@@ -2059,7 +2060,9 @@ def declared_lifecycle_members(
                     f"{lifecycle.activation!r}.",
                 )
             )
-    if "end" not in entry:
+    entities = entry.get("entities")
+    counted = isinstance(entities, int) and not isinstance(entities, bool) and entities >= 1
+    if "end" not in entry and counted:
         _end_marker(source, declared, held | tracked, lifecycle)
         closed = (
             _derived_closed(source, entry, None, lifecycle)

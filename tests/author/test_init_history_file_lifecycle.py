@@ -85,3 +85,40 @@ def test_a_contract_with_no_lifecycle_leaves_the_entry_as_the_file_gives_it(
     assert result.exit_code == 0, result.stderr
     (entry,) = _namespace(tmp_path)[HISTORY_KEY]
     assert "end" not in entry and "activation" not in entry
+
+
+def test_the_end_share_init_derived_is_not_labelled_as_the_files(tmp_path: Path) -> None:
+    _written(tmp_path, _file())
+    entries = {
+        entry["pointer"]: entry
+        for entry in _namespace(tmp_path)["parameters"]
+        if entry["pointer"].endswith("/history/0/end/share")
+    }
+    (share,) = entries.values()
+    assert "lifecycle.endMarker" in share["reason"]
+    assert "declared by --history" not in share["reason"]
+    others = [
+        entry
+        for entry in _namespace(tmp_path)["parameters"]
+        if "/history/0/entities" in entry["pointer"]
+    ]
+    assert all("declared by --history" in entry["reason"] for entry in others)
+
+
+@pytest.mark.parametrize("entities", ["missing", "abc", 1000.5, [1], None, 0, -5, True])
+def test_an_entry_with_no_usable_entities_is_left_to_the_plans_check(
+    tmp_path: Path, entities: Any
+) -> None:
+    document = _file()
+    if entities == "missing":
+        del document["history"][0]["entities"]
+    else:
+        document["history"][0]["entities"] = entities
+    document["history"][0]["tracked"] = entities if isinstance(entities, list) else None
+    (tmp_path / "plans.fluid.yml").write_text(_lifecycle_contract(), encoding="utf-8")
+    _inputs(tmp_path)
+    (tmp_path / "plans.fluid.yml").write_text(_lifecycle_contract(), encoding="utf-8")
+    result = _init(tmp_path, _write(tmp_path, document))
+    assert result.exit_code != 0
+    assert "Traceback" not in str(result.stderr)
+    assert "plan_version" in str(result.stderr)

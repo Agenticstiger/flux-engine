@@ -80,17 +80,18 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   every such table. A request that asks a history for a private release, and every first request that asks one,
   holds the default weights of request format 1-4-0: 1 for each other class it asks and, for `history`, the number
   of those classes, so the history members get at least half of the owner's total. A request beside an exact
-  release names 1-3-0 and holds no weights. Requests for contracts with no validity window keep their bytes
-  (PROFILE-REQUEST-SPEC.md sections 8 and 9).
+  release names 1-3-0 and holds no weights. A request beside a private release now asks the history only of tables
+  with one natural entity and a start and an end of one type, where it asked any table with both window ends
+  before. Requests for contracts with no validity window keep their bytes (PROFILE-REQUEST-SPEC.md sections 8 and 9).
 - `fluxsim init --history` gives a declared history entry the contract's lifecycle where the file sets none: the
   natural entity's `lifecycle.activation` as its `activation`, and its `lifecycle.endMarker` as a `finalVersion`
   end whose share is the rows the marker's column holds on its value over the entry's entities, as init's own
   history writer does. A member the file sets keeps the file's value, and each member given says so in the notes.
 - `fluxsim init` holds a history it writes inside its parents' lifetimes (`parent.lifetime: true`) where the bundle
   gives the parent expose a `lifetimes` entry and the parent is not itself a history, so a version never starts
-  before its parent row or outlives it. Where the parents' lifetimes leave an entity no room for a version, which
-  only a plan sees, init drafts the bundle without the bound and says so in its notes. The authoring check now reads
-  the parent's lifetime as `plan` does.
+  before its parent row or outlives it. The key is written only where the declared start range and lifetime prove
+  that no parent row can leave an entity no room for a version, at any scale; otherwise init writes none and says
+  so in its notes. The authoring check now reads the parent's lifetime as `plan` does.
 - The parameter register lists a history declared with `fluxsim init --history` one member at a time, as it lists
   a history init writes (`entities`, `versions`, `start`, `length`, `reasons`, `parent/minChildren`, `end/share`
   and each tracked column's `initial` and `transitions`), so `fluxsim fit` can move one member of it.
@@ -170,10 +171,13 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `storedHead`. A bundle that is not a directory now exits 2, since nothing was checked, and the report gives the
   clone's tick length (`tickMs`, a decimal string as in `clone status`), which the head depends on.
 - `fluxsim fit` stopped with `FLX-7101` when a candidate moved one share of a list of shares (`levelWeights`,
-  `binWeights`, `weights`), since the list no longer summed to 1. The other elements of that list are now scaled by
-  one factor so it sums to exactly 1, in the candidate that is run and in the patch and calibrated bundle written,
-  as plain `replace` operations registered as calibrated; every other list keeps its bytes. A move that leaves the
-  others nothing, or a list whose other elements are all 0, is refused with `FLX-7101`, naming the list.
+  `binWeights`, `weights`, a `*WeightsGiven` row), since the list no longer summed to its total. The other elements
+  of that list are now scaled by one factor so the list keeps the total it had (1 for shares, the sum of the weights
+  for relative weights), in the candidate that is run and in the patch and calibrated bundle written, as plain
+  `replace` operations registered as calibrated; every other list keeps its bytes, and so does a list that is not
+  plain numbers. A move that leaves the others nothing, a list whose other elements are all 0, or a rescale that
+  would write a share below 0 is refused with `FLX-7101`, naming the list. A list holding a number the profile or
+  the contract states is refused with `FLX-3705` before the first run, since the fit would rewrite it.
 
 ### Security
 
@@ -544,9 +548,10 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   format that holds weights, an unknown class, a class nothing is asked of and an asked class left unweighed are
   each refused with `FLX-5038`, naming it. A request with no weights keeps its format and bytes.
 - A history file (`fluxsim init --history`) may carry `lifetimes` entries, spelled as the bundle's own. Each is checked
-  with the bundle's lifetime checks and refused (exit 1) naming `lifetimes[i]` and never quoting the file's values:
-  an unknown key, an emit init does not write, two entries for one emit, a start equal to its end, a column that is
-  not DATE or TIMESTAMP or ends of two types, and a lifetime on a history's own emit. A file lifetime replaces the
+  with the bundle's lifetime checks and refused (exit 1) naming `lifetimes[i]`; a malformed duration histogram is
+  refused by the bundle's own reader, which names the column: an unknown key, an emit init does not write, two
+  entries for one emit, a start equal to its end, a column that is not DATE or TIMESTAMP or ends of two types, and
+  a lifetime on a history's own emit. A file lifetime replaces the
   one init would write for that emit, and every entry that reads a lifetime (`within`, exposures, rates, the end
   column's range, a history's `parent.lifetime`) is written against the lifetime in force. A file with no
   `lifetimes` writes the bundle it wrote before.

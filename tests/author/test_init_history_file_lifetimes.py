@@ -137,6 +137,7 @@ def test_a_file_with_no_lifetimes_writes_the_bytes_it_wrote_before(tmp_path: Pat
         ({**LIFETIME, "start": "no_such_column"}, "names no DATE or TIMESTAMP column"),
         ({**LIFETIME, "colour": "red"}, "carries a key a lifetimes entry does not read"),
         ({**LIFETIME, "end": "joined_on"}, "as its start and as its end"),
+        ({"emit": "member", "start": None, "end": None}, "each the name of a column"),
     ],
 )
 def test_an_entry_the_bundle_would_refuse_is_refused_naming_it(
@@ -144,7 +145,7 @@ def test_an_entry_the_bundle_would_refuse_is_refused_naming_it(
 ) -> None:
     result = _init(tmp_path, _file(entry))
     assert result.exit_code != 0
-    assert "lifetimes[0]" in result.stderr
+    assert "--history history.yml: lifetimes[0]" in result.stderr
     assert problem in result.stderr
     for value in ("nowhere", "no_such_column", "colour", "red"):
         assert value not in result.stderr

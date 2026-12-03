@@ -729,14 +729,16 @@ class _Declarer:
         """
         seen: Dict[str, int] = {}
         for index, entry in enumerate(entries):
-            at = f"{name}: lifetimes[{index}]"
+            at = f"--history {name}: lifetimes[{index}]"
             if any(str(key) not in _LIFETIME_KEYS for key in entry):
                 raise DeclaredHistoryError(
                     f"{at} carries a key a lifetimes entry does not read "
                     f"({', '.join(_LIFETIME_KEYS)})"
                 )
             if "end" in entry and entry["end"] == entry.get("start"):
-                raise DeclaredHistoryError(f"{at} names one column as its start and as its end")
+                if isinstance(entry["end"], str):
+                    raise DeclaredHistoryError(f"{at} names one column as its start and as its end")
+                raise DeclaredHistoryError(f"{at}: start and end are each the name of a column")
             emit = str(entry["emit"])
             if emit not in self.exposes:
                 raise DeclaredHistoryError(
@@ -754,9 +756,9 @@ class _Declarer:
             )
         except FluxError as error:
             detail = printable(error.detail or str(error))
-            raise DeclaredHistoryError(f"{name}: {detail}") from None
+            raise DeclaredHistoryError(f"--history {name}: {detail}") from None
         for index, (raw, life) in enumerate(zip(entries, read, strict=True)):
-            at = f"{name}: lifetimes[{index}]"
+            at = f"--history {name}: lifetimes[{index}]"
             held = self.exposes[life.emit]
             for key, column in (("start", life.start), ("end", life.end)):
                 if column is not None and column not in held.kinds:

@@ -122,7 +122,7 @@ def test_shares_that_cannot_sum_to_one_again_are_refused_naming_the_list(
 
 
 def test_others_that_are_all_zero_are_refused() -> None:
-    text = LIST.replace('"0.3"', "'0'").replace("- 0.2\n", "- '0'\n")
+    text = LIST.replace("'0.5'", "'1'").replace('"0.3"', "'0'").replace("- 0.2\n", "- '0'\n")
     (share_list,) = locate_share_lists(text, "doc.yml", [(*TOKENS, "0")])
     with pytest.raises(FluxError) as error:
         rescaled(share_list, {0: Fraction(1, 2)})
@@ -132,3 +132,61 @@ def test_others_that_are_all_zero_are_refused() -> None:
 def test_items_of_a_list_are_located_in_order() -> None:
     found = locate_items(LIST, "doc.yml", TOKENS)
     assert [LIST[where.start : where.end] for where in found] == ["'0.5'", '"0.3"', "0.2"]
+
+
+RELATIVE = """\
+columns:
+  plan:
+    levelWeights:
+    - '3'
+    - '5'
+    - '2'
+"""
+
+
+def test_relative_weights_keep_the_total_they_had() -> None:
+    (share_list,) = locate_share_lists(RELATIVE, "doc.yml", [(*TOKENS, "0")])
+    own = [(share_list.items[0][0], "4")]
+    text = splice(RELATIVE, [*own, *rescaled(share_list, {0: Fraction(4)})])
+    weights = [Fraction(str(item)) for item in _weights(text)]
+    assert weights[0] == 4
+    assert sum(weights) == 10
+    assert abs(weights[1] / weights[2] - Fraction(5, 2)) < Fraction(1, 10**12)
+
+
+def test_a_row_of_a_given_weight_table_is_a_list_of_shares() -> None:
+    assert is_share_pointer(
+        ("emits", "t", "fidelity", "columns", "c", "binWeightsGiven", "low", "1")
+    )
+    assert is_share_pointer(("c", "levelWeightsGiven", "a", "b", "2"))
+    # A level that happens to be called weights, under a Given table, is a key, not a list's name.
+    assert is_share_pointer(("c", "binWeightsGiven", "weights", "1"))
+    (share_list,) = locate_share_lists(
+        "c:\n  binWeightsGiven:\n    weights:\n    - '0.5'\n    - '0.5'\n",
+        "doc.yml",
+        [("c", "binWeightsGiven", "weights", "1")],
+    )
+    assert share_list.tokens == ("c", "binWeightsGiven", "weights")
+
+
+def test_a_list_that_is_not_plain_numbers_is_left_as_it_was() -> None:
+    text = "a:\n  levelWeights:\n  - &x '0.5'\n  - *x\nb:\n  levelWeights:\n  - '0.5'\n  - high\n"
+    assert locate_share_lists(text, "doc.yml", [("a", "levelWeights", "0")]) == ()
+    assert locate_share_lists(text, "doc.yml", [("b", "levelWeights", "0")]) == ()
+    mapping = "c:\n  levelWeightsGiven:\n    a:\n      x: '0.5'\n      y: '0.5'\n"
+    assert locate_share_lists(mapping, "doc.yml", [("c", "levelWeightsGiven", "a", "x")]) == ()
+
+
+def test_a_rescale_that_would_write_a_negative_share_is_refused() -> None:
+    tiny = "w:\n  weights:\n  - '0.9999999999999994'\n"
+    tiny += "".join("  - '0.0000000000000000006'\n" for _ in range(1000))
+    (share_list,) = locate_share_lists(tiny, "doc.yml", [("w", "weights", "0")])
+    with pytest.raises(FluxError) as error:
+        rescaled(share_list, {0: Fraction(1) - Fraction(55, 10**17)})
+    assert error.value.code.code == "FLX-7101"
+    assert "below 0" in str(error.value) and "/w/weights" in str(error.value)
+    items = "w:\n  weights:\n  - '0.505'\n" + "".join("  - '0.005'\n" for _ in range(99))
+    (share_list,) = locate_share_lists(items, "doc.yml", [("w", "weights", "0")])
+    with pytest.raises(FluxError) as again:
+        rescaled(share_list, {0: Fraction(1) - Fraction(16, 10**17)})
+    assert again.value.code.code == "FLX-7101"

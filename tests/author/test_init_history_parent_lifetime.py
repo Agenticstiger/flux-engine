@@ -137,18 +137,49 @@ def test_a_parent_with_no_lifetime_leaves_the_history_parent_as_it_was(tmp_path:
     assert history["parent"] == {"relationship": "member"}
 
 
-def test_a_parent_that_leaves_an_entity_no_room_is_not_a_bound(tmp_path: Path) -> None:
-    # The leave dates are drawn over the whole window, so some members leave before their
-    # memberships could begin: the plan would refuse the bound, so the history is written without it.
+def _no_key_noted(result: Any) -> bool:
+    said = {item["subject"]: item["assumption"] for item in result.artifacts["notes"]}
+    return any(
+        "history parent member" in subject
+        and "could leave an entity no room for a version" in text
+        and "no parent.lifetime is written" in text
+        for subject, text in said.items()
+    )
+
+
+def test_a_parent_that_may_leave_an_entity_no_room_is_not_a_bound(tmp_path: Path) -> None:
+    # The leave dates are drawn over the whole window, so some members could leave before their
+    # memberships begin: the declared numbers do not prove the room, so no key is written. The
+    # decision is made from the declarations.
     result = _written(
         tmp_path, _library_profile(lives=True, long_lives=False), _library(lives=True)
     )
-    said = {item["subject"]: item["assumption"] for item in result.artifacts["notes"]}
-    assert any(
-        "history parent member" in subject and "no parent.lifetime is written" in text
-        for subject, text in said.items()
-    ), said
+    assert _no_key_noted(result), result.artifacts["notes"]
     block = _block(tmp_path)
     assert [item["emit"] for item in block["lifetimes"]] == ["member"]
     (history,) = block["history"]
     assert history["parent"] == {"relationship": "member"}
+
+
+def test_parents_that_may_start_in_the_last_day_of_the_window_are_not_a_bound(
+    tmp_path: Path,
+) -> None:
+    profile = _library_profile(lives=True)
+    columns = profile["tables"]["member"]["columns"]
+    columns["joined_on"]["statistics"] = [_histogram([300, 500, 200, 0, 0, 0, 0, 0, 50])]
+    result = _written(tmp_path, profile, _library(lives=True))
+    assert _no_key_noted(result), result.artifacts["notes"]
+    (history,) = _block(tmp_path)["history"]
+    assert history["parent"] == {"relationship": "member"}
+
+
+def test_the_bound_holds_at_a_larger_scale(tmp_path: Path) -> None:
+    _written(tmp_path, _library_profile(lives=True), _library(lives=True))
+    planned = plan(
+        tmp_path / "bundle",
+        state_dir=tmp_path / "state",
+        profile=tmp_path / "plans.profile.json",
+        stage=False,
+        scale=2,
+    )
+    assert planned.success, planned.stderr

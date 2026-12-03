@@ -964,7 +964,8 @@ def request_document(request: ProfileRequest) -> Dict[str, Any]:
     if request.queries:
         document["queries"] = _queries_document(request.queries)
     if request.weights is not None:
-        document["weights"] = {name: weight for name, weight in request.weights}
+        given = dict(request.weights)
+        document["weights"] = {name: given[name] for name in WEIGHT_CLASSES if name in given}
     return document
 
 
@@ -1204,7 +1205,7 @@ def _weights(value: Any, asked: Sequence[str]) -> Tuple[Tuple[str, int], ...]:
     for name in raw:
         if name not in WEIGHT_CLASSES:
             raise _refuse(
-                f"request.weights.{_scalar(name)}",
+                f"request.weights.{name!r}",
                 "is not a class of weights: one of " + ", ".join(WEIGHT_CLASSES),
             )
     for name in sorted(raw):

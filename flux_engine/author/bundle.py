@@ -187,6 +187,7 @@ from flux_engine.core.clock import format_rfc3339_ms
 from flux_engine.core.digest import digest_of_document
 from flux_engine.core.errors import FluxError
 from flux_engine.expr2.errors import FLX_6204
+from flux_engine.generator.dates import DAY_MS as _DAY_MS
 from flux_engine.generator.relations import filled_key_bins
 from flux_engine.generator.statistics import FLX_3402
 from flux_engine.governance.privacy import effective_floors, sensitivities_of
@@ -3637,6 +3638,13 @@ def _declared_histories(
     return result
 
 
+#: Why the ``end.share`` of a declared entry that init filled in from the contract is assumed.
+_END_SHARE_DERIVED = (
+    "init derived it from the contract's lifecycle.endMarker: the rows its column holds on the "
+    "marker's value, over the entities; the history file sets no end."
+)
+
+
 def _lifecycle_of_declared(
     expose: AuthoredExpose,
     entry: Dict[str, Any],
@@ -3662,6 +3670,8 @@ def _lifecycle_of_declared(
     members, notes = declared_lifecycle_members(source, entry)
     entry.update(members)
     result.notes.extend((f"{expose.expose_id}: {subject}", text) for subject, text in notes)
+    if "end" in members:
+        result.derived.setdefault(expose.expose_id, {})[("end", "share")] = _END_SHARE_DERIVED
 
 
 def _declared_projections(
@@ -4779,6 +4789,11 @@ def _namespace_labels(
         # The numbers under the keys the file declares are its own, not statistics of the
         # profile's history: every counted position under them is assumed, one entry for each.
         found.extend(_declared_labels(namespace, profile))
+        for at, entry in enumerate(namespace.get(HISTORY_KEY) or ()):
+            for member, reason in (derived or {}).get(str(entry["emit"]), {}).items():
+                place_at = (HISTORY_KEY, str(at)) + member
+                found[:] = [item for item in found if item[0] != place_at]
+                found.append((place_at, assumed(reason)))
     else:
         for entry in namespace.get(HISTORY_KEY) or ():
             place(
@@ -4974,34 +4989,21 @@ def _author_bundle(
     dated = _dated_columns(planned, window, fallbacks, histories, projections, declared)
     _release_dated_columns(planned.authored, dated)
     _trade_fitted_ends(planned.authored, histories, dated)
-    bound = _keep_within_parent_lives(planned.keys, histories, dated) if declared is None else []
+    if declared is None:
+        _keep_within_parent_lives(planned, histories, dated, window)
     _declare_copulas(planned.authored, planned.reading, dated, histories)
     layers = _Layers(window, histories, projections, dated)
     contract_path = planned.contract_path
 
-    def draft() -> Tuple[_Drafted, Tuple[StarterFile, ...]]:
-        found = _draft_documents(planned, inputs, layers, team)
-        return found, _starter_files(
-            contract_path,
-            planned.contract_bytes,
-            found.world,
-            found.persona,
-            found.simulation,
-            planned.scoped,
-        )
-
-    drafted, files = draft()
-    if bound and _parent_bound_refused(files, Path(inputs.profile_path), drafted.simulation):
-        for emit, parent in bound:
-            del parent["lifetime"]
-            histories.notes.append(
-                (
-                    f"{emit}: history parent {parent['relationship']}",
-                    "A parent's lifetime leaves an entity no room for a version, so the history "
-                    "is not held inside its parents' lifetimes (no parent.lifetime is written).",
-                )
-            )
-        drafted, files = draft()
+    drafted = _draft_documents(planned, inputs, layers, team)
+    files = _starter_files(
+        contract_path,
+        planned.contract_bytes,
+        drafted.world,
+        drafted.persona,
+        drafted.simulation,
+        planned.scoped,
+    )
     try:
         _refuse_unless_widened(files, planned.authored, fallbacks.widened, planned.contract)
     except _RangesWidened as more:
@@ -6954,21 +6956,28 @@ def _simulation_of(files: Sequence[StarterFile]) -> Mapping[str, Any]:
     return {}
 
 
+_NO_ROOM_FOR_VERSION = (
+    "the parents' declared lifetimes could leave an entity no room for a version, so the history "
+    "is not held inside them (no parent.lifetime is written)."
+)
+
+
 def _keep_within_parent_lives(
-    keys: Optional[ContractKeys], histories: _Histories, dated: Any
-) -> List[Tuple[str, Dict[str, Any]]]:
-    """Hold each entity of a written history inside the lifetime of its parent, where the bundle gives the parent one.
+    planned: _Planned, histories: _Histories, dated: Any, window: Tuple[str, str]
+) -> None:
+    """Hold each entity of a written history inside the lifetime of its parent, where the declared numbers prove the plan can place it.
 
     KERNEL-SPEC-2 section 8.4 (the parent bound): ``parent.lifetime: true`` keeps an entity's
     versions between the start and the end of its parent row. It is written only for a parent
     expose the bundle declares a ``lifetimes`` entry for, which says when the parent rows begin
-    and end, and for no other, so a bundle whose parents have no lifetime keeps its entries. It
-    returns each emit with the ``parent`` mapping it wrote the key to.
+    and end, and only when :func:`_parents_leave_room` shows that no parent row the declarations
+    allow can leave an entity without the room for one version (``FLX-3403``), whatever the scale.
+    A parent whose lifetime proves nothing gets a note and no key.
     """
-    found: List[Tuple[str, Dict[str, Any]]] = []
+    keys = planned.keys
     if keys is None:
-        return found
-    lives = {str(entry["emit"]) for entry in dated.lifetimes}
+        return
+    lives = {nfc(str(entry["emit"])): entry for entry in dated.lifetimes}
     held = {str(entry["emit"]) for entry in histories.entries}
     for entry in histories.entries:
         parent = entry.get("parent")
@@ -6982,39 +6991,102 @@ def _keep_within_parent_lives(
             ),
             None,
         )
-        if target in lives and target not in held:
+        if target is None or nfc(target) not in lives or target in held:
+            continue
+        if _parents_leave_room(planned, entry, lives[nfc(target)], target, window):
             parent["lifetime"] = True
-            found.append((str(entry["emit"]), parent))
-    return found
-
-
-def _parent_bound_refused(
-    files: Sequence[StarterFile], profile_path: Path, simulation: Mapping[str, Any]
-) -> bool:
-    """Whether a plan of the bundle refuses a ``parent.lifetime`` (``FLX-3403``) for the lifetimes the parents draw.
-
-    A parent that ends before its entity could have one version leaves the entity no room, which
-    only the plan sees, since it reads the parents' final lifetimes. The plan runs at the scale a
-    trial does, so it stays quick; any other refusal is not this one's to answer.
-    """
-    from flux_engine.stages.plan import plan
-
-    with tempfile.TemporaryDirectory(prefix="fluxsim-init-") as scratch:
-        directory = Path(scratch) / "bundle"
-        directory.mkdir()
-        write_scratch_files(directory, files)
-        try:
-            result = plan(
-                directory,
-                state_dir=Path(scratch) / "state",
-                profile=profile_path,
-                stage=False,
-                scale=_trial_scale(simulation),
-                max_rows=_MOST_COUNTED_PAIRS,
+        else:
+            histories.notes.append(
+                (f"{entry['emit']}: history parent {parent['relationship']}", _NO_ROOM_FOR_VERSION)
             )
-        except FluxError as error:
-            return error.code.code == "FLX-3403" and "parent.lifetime" in str(error)
-    return not result.success and "parent.lifetime" in result.stderr
+
+
+def _declared_units(expose: AuthoredExpose, name: str, divisor: int) -> Optional[Tuple[int, int]]:
+    """The declared range of column *name* in the chain's units, or ``None`` when it declares none."""
+    plan = next((item for item in expose.columns if item.name == name), None)
+    _, _, declared = _declared_range_of(expose, plan, name)
+    if declared is None:
+        return None
+    try:
+        return _milliseconds(declared["min"]) // divisor, _milliseconds(declared["max"]) // divisor
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _parents_leave_room(
+    planned: _Planned,
+    entry: Mapping[str, Any],
+    life: Mapping[str, Any],
+    target: str,
+    window: Tuple[str, str],
+) -> bool:
+    """Whether every parent row the declarations allow leaves an entity of *entry* the room for one version.
+
+    KERNEL-SPEC-2 section 8.4: the plan refuses ``FLX-3403`` when, for some entity,
+    ``[max(first, ps), limit - z - 2]`` is empty, with ``limit = min(until, pe)``. ``ps`` is the
+    parent's start cell (absent for NULL) and ``pe`` its last day (absent for no end, a NULL end or
+    an end before ``ps``), both in the chain's unit, and an absent bound cuts nothing. ``z`` is 1 when
+    an ended entity's last version is closed (``closeLast``, or no ``end``), else 0, and ``first`` the
+    window's first unit. With ``need = z + 2``, the interval is never empty when
+
+    - ``first`` and the parent start's declared maximum are each at most ``until - need``, and
+    - a lifetime with an end keeps ``pe - max(first, ps)`` at least ``need``: with a duration
+      histogram, the lowest bin edge ``d`` and the declared start minimum ``s`` give
+      ``min(s + d - first, d)``; with the end's own declared range, its minimum less
+      ``max(first, start maximum)``.
+
+    A lifetime with no end has no ``pe``. Anything the declarations do not settle (a range, a
+    duration that is no histogram, a parent start and a chain of different kinds) proves nothing.
+    """
+    from flux_engine.generator.history import unit_of
+
+    contract = planned.contract
+    expose = next((item for item in planned.authored if item.expose_id == entry["emit"]), None)
+    parent = next((item for item in planned.authored if nfc(item.expose_id) == nfc(target)), None)
+    if expose is None or parent is None or contract is None:
+        return False
+    validity = _validity_window(expose, contract["exposes"][expose.index])
+    start, end = life.get("start"), life.get("end")
+    if validity is None or not isinstance(start, str):
+        return False
+    kind = expose.kinds[validity[0]]
+    if parent.kinds.get(start) is not kind or (
+        end is not None and parent.kinds.get(end) is not kind
+    ):
+        return False
+    day = 1 if kind is LogicalKind.DATE else _DAY_MS
+    divisor = _DAY_MS if kind is LogicalKind.DATE else 1
+    first_ms = instant_ms(window[0])
+    try:
+        until = unit_of(str(entry["until"]), kind)
+    except (FluxError, KeyError):
+        return False
+    closing = entry.get("end")
+    need = 2 + (
+        1
+        if closing is None or (isinstance(closing, Mapping) and closing.get("mode") == "closeLast")
+        else 0
+    )
+    starts = _declared_units(parent, start, divisor)
+    if first_ms is None or starts is None:
+        return False
+    first = first_ms // divisor
+    if first > until - need or starts[1] > until - need:
+        return False
+    if end is None:
+        return True
+    duration = life.get("duration")
+    if isinstance(duration, Mapping):
+        edges = duration.get("bins")
+        try:
+            shortest = int(str(edges[0])) * day  # type: ignore[index]
+        except (TypeError, ValueError, IndexError, KeyError):
+            return False
+        return min(starts[0] + shortest - first, shortest) >= need
+    if duration is not None:
+        return False
+    ends = _declared_units(parent, str(end), divisor)
+    return ends is not None and ends[0] - max(first, starts[1]) >= need
 
 
 def _trade_fitted_ends(

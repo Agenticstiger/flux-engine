@@ -53,6 +53,7 @@ from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tupl
 from flux_engine.calibrate.bundle import CalibratedBundle, write_calibrated_bundle
 from flux_engine.calibrate.errors import (
     FLX_3704,
+    FLX_3705,
     FLX_3707,
     FLX_3708,
     FLX_3709,
@@ -61,7 +62,12 @@ from flux_engine.calibrate.errors import (
 )
 from flux_engine.calibrate.gate import GateReport, judge
 from flux_engine.calibrate.objective import inside_noise, query_weights, score, stated_queries
-from flux_engine.calibrate.parameters import FitParameter, exact_text, resolve_parameters
+from flux_engine.calibrate.parameters import (
+    _MOVABLE,
+    FitParameter,
+    exact_text,
+    resolve_parameters,
+)
 from flux_engine.calibrate.patch import (
     METHOD_ID,
     Located,
@@ -293,12 +299,13 @@ class _Evaluator:
         """Write the bundle with *values* spliced in at their pointers, and every other byte as it was.
 
         A candidate that sets an element of a list of shares (``levelWeights``, ``binWeights``,
-        ``weights``), which the kernel requires to sum to 1 and refuses rather than renormalises, also
-        rewrites the list's other elements: each is scaled by the one factor that makes the list sum
-        to 1 again (:func:`~flux_engine.calibrate.shares.rescaled`), so the candidate bundle stays valid.
+        ``weights``, a ``*WeightsGiven`` row), which the kernel refuses rather than renormalises when it
+        no longer sums to what it did, also rewrites the list's other elements: each is scaled by the
+        one factor that gives the list its total again (:func:`~flux_engine.calibrate.shares.rescaled`;
+        1 for shares, the sum of the weights for relative weights), so the candidate bundle stays valid.
         Only a list the candidate moved is rewritten; any other list keeps its bytes. A candidate whose
-        moved shares are 1 or more, or that leaves nothing to scale, is refused (``FLX-7101``) rather
-        than written as a list that does not sum to 1.
+        moved shares are the total or more, that leaves nothing to scale, or that would write a share
+        below 0, is refused (``FLX-7101``) rather than written as a list that does not keep its total.
         """
         chosen = {
             parameter.key: exact_text(value)
@@ -379,6 +386,8 @@ class _Prepared:
     weights: Mapping[str, Fraction] = field(default_factory=dict)
     #: The calibration queries whose rates stand inside the noise, which the fit leaves out.
     inside: Tuple[str, ...] = ()
+    #: The bundle's parameter register, for the source of each element of a list of shares.
+    register: Optional[Any] = None
 
 
 def _register_of(loaded: Any, cast: Any) -> ParameterRegister:
@@ -448,10 +457,9 @@ def _prepare(request: FitRequest, ceilings: Ceilings) -> _Prepared:
     flux_files = {
         name: load_documents_exact(request.bundle / name) for name in loaded.flux_file_names
     }
+    register = _register_of(loaded, cast)
     parameters = resolve_parameters(
-        registry.calibration.parameters,
-        register=_register_of(loaded, cast),
-        flux_files=flux_files,
+        registry.calibration.parameters, register=register, flux_files=flux_files
     )
     plan = prepare_queries(
         request.bundle,
@@ -483,6 +491,7 @@ def _prepare(request: FitRequest, ceilings: Ceilings) -> _Prepared:
         stated=stated,
         weights=query_weights(targets),
         inside=tuple(inside),
+        register=register,
     )
 
 
@@ -502,7 +511,11 @@ def _locations(prepared: _Prepared, files: Mapping[str, bytes]) -> Dict[str, Dic
 def _share_lists(
     prepared: _Prepared, files: Mapping[str, bytes]
 ) -> Dict[str, Tuple[ShareList, ...]]:
-    """The lists of shares the parameters are elements of, in the bundle's own text."""
+    """The lists of shares the parameters are elements of, in the bundle's own text.
+
+    ``FLX-3705`` (before any evaluation) when a list's other elements, which a move rescales, are not
+    all assumption or default numbers: a fit does not write what the profile or the contract states.
+    """
     found: Dict[str, Tuple[ShareList, ...]] = {}
     for name in sorted({parameter.document for parameter in prepared.parameters}):
         moved = [
@@ -511,8 +524,44 @@ def _share_lists(
             if parameter.document == name and is_share_pointer(parameter.tokens)
         ]
         if moved:
-            found[name] = locate_share_lists(files[name].decode("utf-8"), name, moved)
+            located = locate_share_lists(files[name].decode("utf-8"), name, moved)
+            found[name] = tuple(_with_sources(prepared, share_list) for share_list in located)
     return found
+
+
+def _sources_of(register: Any) -> Dict[Tuple[str, Tuple[str, ...]], Any]:
+    """The source of each number of *register*, by document id and tokens."""
+    if register is None:
+        return {}
+    return {(item.number.document, item.number.tokens): item.source for item in register.numbers}
+
+
+def _with_sources(prepared: _Prepared, share_list: ShareList) -> ShareList:
+    """*share_list* with the register source of each element, or ``FLX-3705`` (nothing is run) when a
+    sibling a move rescales is not an assumption or a default."""
+    anchor = next(
+        parameter
+        for parameter in prepared.parameters
+        if parameter.document == share_list.document and parameter.tokens[:-1] == share_list.tokens
+    )
+    moved = {
+        parameter.tokens[-1]
+        for parameter in prepared.parameters
+        if parameter.document == share_list.document and parameter.tokens[:-1] == share_list.tokens
+    }
+    registered = _sources_of(prepared.register)
+    sources = []
+    for index in range(len(share_list.items)):
+        source = registered.get((anchor.doc_id, (*share_list.tokens, str(index))), anchor.source)
+        if str(index) not in moved and source not in _MOVABLE:
+            raise FluxError(
+                FLX_3705,
+                f"{share_list.label()}: moving one of its shares rescales the others, and element "
+                f"{index} has the source {source.value}; a fit moves only assumption or default "
+                "numbers. Nothing was run.",
+            )
+        sources.append(source)
+    return replace(share_list, sources=tuple(sources))
 
 
 def _candidate_files(prepared: _Prepared, bundle: Path) -> Dict[str, bytes]:
@@ -584,7 +633,7 @@ def _operations(
                 maximum=Fraction(1),
                 step=Fraction(1, 10**18),
                 before=before,
-                source=anchor.source,
+                source=share_list.sources[index] if share_list.sources else anchor.source,
             )
             derived.append((parameter, Operation(parameter.document, parameter.pointer, text)))
     everything = [*moved, *derived]

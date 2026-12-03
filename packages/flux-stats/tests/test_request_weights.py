@@ -133,7 +133,14 @@ def test_an_earlier_format_that_holds_weights_is_refused_naming_the_format(url: 
 
 def test_an_unknown_class_is_refused_naming_it() -> None:
     said = _refusal(_text(URL_1_4_0, "weights:\n  columns: 1\n  history: 1\n  budget: 1\n"))
-    assert 'request.weights."budget"' in said
+    assert "request.weights.'budget'" in said
+
+
+def test_an_unknown_class_with_a_bidi_control_is_quoted_escaped() -> None:
+    said = _refusal(
+        _text(URL_1_4_0, 'weights:\n  columns: 1\n  history: 1\n  "bu\\u202edget": 1\n')
+    )
+    assert "\u202e" not in said and "\\u202e" in said
 
 
 def test_a_class_the_request_asks_nothing_of_is_refused_naming_it() -> None:
@@ -209,3 +216,11 @@ def test_each_class_is_asked_by_exactly_the_asks_it_covers() -> None:
     assert asked_classes(replace(empty, relationships=(linked,))) == ("linked",)
     counted_children = replace(linked, statistics=("mean/1",), linked=())
     assert asked_classes(replace(empty, relationships=(counted_children,))) == ("relationships",)
+
+
+def test_weights_are_written_in_name_order_whatever_the_tuple_order() -> None:
+    read = load_request_text(_text(URL_1_4_0, "weights:\n  columns: 1\n  history: 3\n"))
+    shuffled = replace(read, weights=(("history", 3), ("columns", 1)))
+    text = render_request(shuffled)
+    assert text.index('"columns": 1') < text.index('"history": 3')
+    assert render_request(read) == text
