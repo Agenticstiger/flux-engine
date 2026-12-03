@@ -49,6 +49,10 @@ value:
 * a document nested too deeply for the parser is refused instead of raising
   :class:`RecursionError`.
 
+A mapping that writes one key twice is refused too, before anything is built,
+naming the key and both places: PyYAML keeps the last of two equal keys and
+drops the first with no word (:func:`_refuse_repeated_keys`).
+
 Prior art for the bounds: go-yaml v3's alias budget (``decode.go``, its
 refusal of "excessive aliasing") and ruamel.yaml's ``max_depth``. PyYAML's
 SafeLoader bounds none of these.
@@ -105,7 +109,8 @@ FLX_3105 = register(
     "periods entry is refused on kernel 0.1.0, which has no chain of versions to read, and "
     "its block is refused when it is not a list of entries (or a mapping for one emit), or "
     "when an entry carries a key the block does not know at any level; the message names "
-    "the entry and the key.",
+    "the entry and the key. The read refuses a mapping that writes one key twice, "
+    "naming the key and where it is written each time.",
 )
 
 
@@ -228,6 +233,7 @@ def _build_loader() -> Any:
 
         def construct_document(self, node: Any) -> Any:
             _check_bounds(node, self.budget)
+            _refuse_repeated_keys(self, node)
             return super().construct_document(node)
 
     ExactLoader.add_constructor(_FLOAT_TAG, _construct_exact_float)
@@ -598,6 +604,115 @@ def _construct_every_typed_scalar(loader: Any, document: Any) -> None:
                 pending.extend((value, key))
 
 
+#: The tag PyYAML's merge-key expansion gives a ``=`` key; it reads as a string.
+_VALUE_TAG = "tag:yaml.org,2002:value"
+
+#: The most characters of a repeated key a refusal shows.
+_MOST_KEY_SHOWN = 60
+
+
+def _key_identities(loader: Any, node: Any) -> List[Tuple[str, Any]]:
+    """What the mapping key *node* is to this read, and to the reference validator's read.
+
+    Two keys are one when either read builds them into one dictionary key, as
+    Python compares keys: ``1``, ``0x1`` and ``true`` are one key. The two
+    reads differ only on a float, which the reference validator builds as a
+    binary ``float``: ``0.1`` and ``0.10000000000000000001`` are two keys here
+    and one there, and so are ``1`` and ``1.0000000000000000001``. The
+    validator's float is the decimal this read forms, rounded as ``float()``
+    rounds its text, so a key this read refuses costs nothing more. A key this
+    read cannot build gives nothing: the read refuses it when it builds the
+    document. A collection is never a key either read can build.
+    """
+    yaml = _yaml()
+    if not isinstance(node, yaml.ScalarNode):
+        return []
+    if node.tag == _VALUE_TAG:
+        return [("exact", node.value), ("validator", node.value)]
+    build = type(loader).yaml_constructors.get(node.tag)
+    if build is None:
+        return []
+    try:
+        value = build(loader, node)
+        hash(value)
+        validator = float(value) if isinstance(value, Decimal) else value
+    except Exception:  # noqa: BLE001 - the read refuses the key when it builds it
+        return []
+    return [("exact", value), ("validator", validator)]
+
+
+def _shown_key(node: Any) -> str:
+    """The text of the key *node*, quoted and cut to ``_MOST_KEY_SHOWN`` characters."""
+    text = str(node.value)
+    if len(text) > _MOST_KEY_SHOWN:
+        text = text[:_MOST_KEY_SHOWN] + "..."
+    return repr(text)
+
+
+def _refuse_repeated_keys(loader: Any, document: Any) -> None:
+    """Refuse a mapping in *document* that writes one key twice, before it is built.
+
+    PyYAML keeps the last of two equal keys and drops the first with no word,
+    so the document read is not the one written. YAML says a mapping's keys
+    are unique. A merge key (``<<``) is not a repeat: the pairs it copies give
+    way to the mapping's own (the YAML 1.1 merge type), so only the pairs the
+    mapping writes itself are compared. A mapping that writes the merge key
+    twice is refused too, since which merge wins is then the reader's choice;
+    one merge key names several mappings in a sequence. A key written again
+    through an alias of it is a repeat as well. The refusal names the
+    key and both places, never a value. Each node is visited once, so an alias
+    costs nothing more. Prior art: the PyYAML ``UniqueKeyLoader`` recipe
+    (yaml/pyyaml#165) and ruamel.yaml's ``DuplicateKeyError``, which refuses a
+    repeated merge key whatever ``allow_duplicate_keys`` says.
+    """
+    yaml = _yaml()
+    seen: Set[int] = set()
+    pending: List[Any] = [document]
+    while pending:
+        node = pending.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, yaml.SequenceNode):
+            pending.extend(reversed(node.value))
+            continue
+        if not isinstance(node, yaml.MappingNode):
+            continue
+        for key, value in reversed(node.value):
+            pending.extend((value, key))
+        _refuse_a_repeat_in(loader, node)
+
+
+def _refuse_a_repeat_in(loader: Any, mapping: Any) -> None:
+    """Refuse the first pair of the mapping node *mapping* whose key an earlier pair writes."""
+    first: Dict[Tuple[str, Any], Tuple[int, Any]] = {}
+    merge_key = None
+    for index, (key, _) in enumerate(mapping.value):
+        if key.tag != _MERGE_TAG:
+            for identity in _key_identities(loader, key):
+                place, earlier = first.setdefault(identity, (index, key))
+                if place != index:
+                    raise _refuse(
+                        key,
+                        f"repeats the key {_shown_key(key)}, first written at {_at(earlier)}; a "
+                        "YAML reader keeps one of the two values and drops the other, so write "
+                        "each key once",
+                    )
+        elif merge_key is None:
+            merge_key = key
+        else:
+            raise _refuse(
+                key,
+                f"repeats the merge key (<<), first written at {_at(merge_key)}; name every "
+                "mapping to merge in one merge key, as a sequence",
+            )
+
+
+def _at(node: Any) -> str:
+    """Where *node* is written: ``line L, column C``."""
+    return _where(node)[1][1:-1]
+
+
 def _loader(text: str, name: str, budget: ReadBudget) -> Any:
     loader = _build_loader()(text, budget)
     loader.name = name  # every mark names the file, as a stream opened from it would
@@ -710,6 +825,7 @@ def check_documents(text: str, *, name: str, budget: Optional[ReadBudget] = None
         while loader.check_node():
             document = loader.get_node()
             _check_bounds(document, budget)
+            _refuse_repeated_keys(loader, document)
             _construct_every_typed_scalar(loader, document)
     except RecursionError:
         raise FluxError(FLX_3105, f"{name}: nests too deeply to read") from None
