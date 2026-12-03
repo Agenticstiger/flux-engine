@@ -105,6 +105,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `maximumLoss` above it is refused (`FLX-3105`). A profile whose stated loss alone is past the budget is refused
   when `plan` or `ship` reads it, before any row is made. A run that must meet a floor of P3 or P4 is still refused
   a partial ledger (`FLX-4005`). No recorded plan or golden moves (ADR 0041, the amendment of 2026-12-02).
+- A generator's account whose `privacyUnit.follows` reaches a table by two relationships, follows one into the
+  unit's own expose, starts from a parent the unit does not reach or runs in a cycle is refused (`FLX-3105`), as the
+  profile reader already refuses such a profile: a ledger unit names each step by its child table alone.
 
 ### Fixed
 

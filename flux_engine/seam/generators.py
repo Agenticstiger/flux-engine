@@ -336,6 +336,24 @@ def _read_ledger(block: Mapping[str, Any], where: str, code: ErrorCode) -> Dict[
             f"{where}.privacyUnit.follows is a list of distinct '<parent table>/<child table>' "
             "names",
         )
+    pairs = [tuple(item.split("/", 1)) for item in follows]
+    children = [child for _, child in pairs]
+    reached = {expose}
+    grew = True
+    while grew:
+        grew = False
+        for parent, child in pairs:
+            if parent in reached and child not in reached:
+                reached.add(child)
+                grew = True
+    if len(set(children)) != len(children) or expose in children or not set(children) <= reached:
+        raise FluxError(
+            code,
+            f"{where}.privacyUnit.follows names each table as the child of one followed "
+            "relationship only, never the unit's own expose, and each parent the unit reaches: "
+            "a second path into a table would understate what one unit changes, and a parent "
+            "the unit does not reach moves rows the unit does not hold",
+        )
     found: Dict[str, Any] = {
         "event": _copy(block["event"]),
         "unit_expose": expose,

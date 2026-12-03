@@ -181,7 +181,11 @@ ledger pins none. An entry whose unit is neither the ledger's nor a finer one of
 A unit is named by its expose and the child table of each relationship it follows, in the order its `follows` lists
 them, never sorted, as a privacy statement names it (PRIVACY-STATEMENT-SPEC.md section 3.4). A finer unit is one that
 stops earlier on the same chain, so its relationships are a prefix of the ledger's: a unit that skips a step, or lists
-the steps in another order, is not finer.
+the steps in another order, is not finer. The child table alone names a step because a unit reaches each table by one
+followed relationship only: the profile reader refuses a second path into a table, or a followed relationship into the
+unit's own expose (`FLX-5036`), and a generator's account is refused the same (`FLX-3105`), since a table reached from
+two parents would count one unit's rows there once where it changes them twice, and so understate the loss. A
+generator's `follows` must also reach each parent from the unit's expose, with no cycle, as the profile reader's must.
 
 ### 6. What an entry covers
 
