@@ -8,7 +8,7 @@ editLink: false
 
 # Schemas
 
-This version of the engine implements **FLUX 0.5.5** and accepts specification releases in the range `>=0.5.5,<0.6`; `fluxsim describe --self` reports the one that is running. The FLUX schema accepts documents that declare a `fluxVersion` of `0.3.0`, `0.4.0`, `0.4.1`, `0.5.0`, `0.5.1`, `0.5.2`, `0.5.3`, `0.5.4`, `0.5.5`, and refuses any other. A FLUID contract is checked against the schema of its own `fluidVersion`, from the versions this release carries: **0.7.3**, **0.7.4**, **0.7.5**, **0.7.6**, **0.7.7**.
+This version of the engine implements **FLUX 0.5.5** and accepts specification releases in the range `>=0.5.5,<0.7`; `fluxsim describe --self` reports the one that is running. The FLUX schema accepts documents that declare a `fluxVersion` of `0.3.0`, `0.4.0`, `0.4.1`, `0.5.0`, `0.5.1`, `0.5.2`, `0.5.3`, `0.5.4`, `0.5.5`, and refuses any other. A FLUID contract is checked against the schema of its own `fluidVersion`, from the versions this release carries: **0.7.3**, **0.7.4**, **0.7.5**, **0.7.6**, **0.7.7**.
 
 Each link has the version in its file name, so it does not move when a newer specification is published. This page is generated, and it changes in the same commit that moves the engine to a newer specification.
 

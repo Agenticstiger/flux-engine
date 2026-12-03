@@ -17,7 +17,9 @@ says how `init` reads a released date histogram: only where its counts stand cle
 
 **Amended 2026-11-29:** the releases of the same records add up in one ledger, in Rényi DP, converted once ([ADR 0041](./0041-one-privacy-ledger-per-set-of-records.md); see the last amendment).
 
-**Amended 2026-12-02:** a profile request may weigh classes of statistics against each other, and a profiler splits its total in those proportions; the owner's total stays the only bound (see the last amendment).
+**Amended 2026-12-02:** a profile request may weigh classes of statistics against each other, and a profiler splits its total in those proportions; the owner's total stays the only bound ([amendment of 2026-12-02](#amendment-of-2026-12-02-a-request-may-weigh-the-split-request-format-1-4-0)).
+
+**Amended 2026-12-02:** a noisy history member's bins inside the noise are read together where they clear it as one, members that count the same records share one total, and withheld lengths come from the versions ([amendment of 2026-12-02](#amendment-of-2026-12-02-a-noisy-history-read-past-its-floor-and-lengths-from-the-versions)).
 
 ## Context
 
@@ -475,3 +477,60 @@ noise, which `init` then reads as withheld (the amendment of 2026-11-25 on a noi
   (MIT) composes zero-concentrated losses by adding rho. Both keep the total with the owner of the data.
 - Pujol et al., "Budget Sharing for Multi-Analyst Differential Privacy" (arXiv 2011.01192), studies how an owner
   divides one budget among several analysts' workloads, which is the owner's choice point 3 keeps.
+
+## Amendment of 2026-12-02: a noisy history read past its floor, and lengths from the versions
+
+### Context
+
+The floor of the amendment of 2026-11-25 reads a history member's cell only where it stands clear of the noise. Where a
+release spreads its counts thin, or its budget is small, every cell of a member can fall inside the floor, and the
+member is read as withheld: a member such as `versionLength` then says nothing, and when the end column has no
+histogram to derive the lengths from either, `init` writes no history at all. The release still carries more than
+that. Several adjacent bins can stand clear of the noise together, and members that count the same records state
+the same total, each with its own noise.
+
+### Decision
+
+1. **Adjacent bins are read together where they clear the floor as one.** For a member that is a marginal
+   histogram (`versionsPerEntity`, `firstStart`, `versionLength`), each stretch of bins that are inside the floor on
+   their own is cut, from the left, into the shortest runs whose noisy sum exceeds the floor of a sum of that many
+   cells (`flux_stats.noise_merging.run_floor`). That floor takes the union bound over every run the histogram holds
+   (`m (m + 1) / 2` for `m` bins), with the sum's variance `k` times a cell's: `sqrt(2 k v (5 + ceil(ln N)))` for
+   Gaussian noise, and for Laplace noise the lower of `k b (5 + ceil(ln(N k)))` (a sum exceeds `a` only if a term
+   exceeds `a / k`) and `2 b (5 + ceil(ln N) + k ln(4/3))` (Chernoff at `1 / 2b`, with `ln(4/3)` taken just above). A run's sum is spread over its bins by their widths, the even density a histogram has within a bin. A bin
+   clear on its own is never merged, and bins left at the end of a stretch carry no weight, as before. This is the
+   "collapse categories" step of statistical disclosure control, applied to what the noise lets one read.
+2. **Members that count the same records share one total.** `versionsPerEntity`, `firstStart` and `lastVersion`
+   count the entities; `versionLength` and `chain` count the pairs of consecutive versions. Where two or more of a
+   family state a total, the shared total is their inverse-variance mean (an exact member, with no variance, decides
+   it; the entities are held to the table's rows, its `rowCount` or else its largest published `count`, and to the
+   values its entity key can take, its published distinct count and, where the contract types it as an integer, the span of its min and max, and the pairs to the rows less one),
+   and each noisy member is projected onto it: the closest non-negative point that adds up to it, over the
+   cells left after the floor (non-negative least squares under the sum, by the simplex projection the point
+   estimate already uses), spelled as whole counts by the largest remainder. This is the post-processing of the 2020
+   Census TopDown algorithm. A tracked column's `initial` is left out of the entities, since a first version whose
+   value is NULL is in none of its cells.
+3. **Lengths come from the versions when nothing else gives them.** Where `versionLength` is withheld (or read as
+   withheld) and the end column has no histogram the bundle draws from, the lengths are drawn evenly from 1 to
+   `2 S / v - 1` days (at least 2, so a span shorter than a day and a half per version draws a mean of 1.5 days),
+   held within the window, where `v` is the table's rows over its entities and `S` the days from the
+   mean published first start (the window's middle when that is withheld) to the window's end. An entity's versions
+   follow one another over that span, so a version lasts `S / v` days on average. The ledger keeps `versionLength`
+   withheld and its note says how the lengths were drawn, the notes `init` prints say the same, and the run says it
+   made the assumption.
+   Lengths rebuilt from bins read together are not a published histogram, so where the release withholds how the
+   versions meet, the chain takes the entry's default (`nextStart`), as it does when the lengths are withheld.
+4. **The ledger says what was done.** A noisy member's `noise` entry in the ledger gains `read`, a sentence naming
+   the runs read together and the shared total it was projected onto; the noise lines `init` prints repeat it.
+5. **Privacy.** Each step reads the released numbers only, so it is post-processing and spends no privacy loss.
+
+### Consequences
+
+- Bundles written from profiles whose history carries noise change where a member's bins merge or where its family's
+  totals disagree. A release whose members all clear the floor and agree on their totals writes the bundle it wrote
+  before; its ledger's `noise` entries gain `read` wherever a family states two totals or more. Exact profiles keep
+  their bytes.
+- A history that was not written because its lengths were withheld and its end column had no histogram is now
+  written, with lengths the run states as assumed.
+- Plans already recorded replay unchanged: this changes what `init` writes, not what the generator draws from a
+  bundle.
