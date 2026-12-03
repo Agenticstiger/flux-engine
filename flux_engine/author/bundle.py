@@ -4951,19 +4951,34 @@ def _author_bundle(
     dated = _dated_columns(planned, window, fallbacks, histories, projections)
     _release_dated_columns(planned.authored, dated)
     _trade_fitted_ends(planned.authored, histories, dated)
+    bound = _keep_within_parent_lives(planned.keys, histories, dated) if declared is None else []
     _declare_copulas(planned.authored, planned.reading, dated, histories)
-    drafted = _draft_documents(
-        planned, inputs, _Layers(window, histories, projections, dated), team
-    )
+    layers = _Layers(window, histories, projections, dated)
     contract_path = planned.contract_path
-    files = _starter_files(
-        contract_path,
-        planned.contract_bytes,
-        drafted.world,
-        drafted.persona,
-        drafted.simulation,
-        planned.scoped,
-    )
+
+    def draft() -> Tuple[_Drafted, Tuple[StarterFile, ...]]:
+        found = _draft_documents(planned, inputs, layers, team)
+        return found, _starter_files(
+            contract_path,
+            planned.contract_bytes,
+            found.world,
+            found.persona,
+            found.simulation,
+            planned.scoped,
+        )
+
+    drafted, files = draft()
+    if bound and _parent_bound_refused(files, Path(inputs.profile_path), drafted.simulation):
+        for emit, parent in bound:
+            del parent["lifetime"]
+            histories.notes.append(
+                (
+                    f"{emit}: history parent {parent['relationship']}",
+                    "A parent's lifetime leaves an entity no room for a version, so the history "
+                    "is not held inside its parents' lifetimes (no parent.lifetime is written).",
+                )
+            )
+        drafted, files = draft()
     try:
         _refuse_unless_widened(files, planned.authored, fallbacks.widened, planned.contract)
     except _RangesWidened as more:
@@ -6906,6 +6921,69 @@ def _simulation_of(files: Sequence[StarterFile]) -> Mapping[str, Any]:
     return {}
 
 
+def _keep_within_parent_lives(
+    keys: Optional[ContractKeys], histories: _Histories, dated: Any
+) -> List[Tuple[str, Dict[str, Any]]]:
+    """Hold each entity of a written history inside the lifetime of its parent, where the bundle gives the parent one.
+
+    KERNEL-SPEC-2 section 8.4 (the parent bound): ``parent.lifetime: true`` keeps an entity's
+    versions between the start and the end of its parent row. It is written only for a parent
+    expose the bundle declares a ``lifetimes`` entry for, which says when the parent rows begin
+    and end, and for no other, so a bundle whose parents have no lifetime keeps its entries. It
+    returns each emit with the ``parent`` mapping it wrote the key to.
+    """
+    found: List[Tuple[str, Dict[str, Any]]] = []
+    if keys is None:
+        return found
+    lives = {str(entry["emit"]) for entry in dated.lifetimes}
+    held = {str(entry["emit"]) for entry in histories.entries}
+    for entry in histories.entries:
+        parent = entry.get("parent")
+        if not isinstance(parent, dict) or "relationship" not in parent:
+            continue
+        target = next(
+            (
+                item.target
+                for item in keys.expose(str(entry["emit"])).relationships
+                if item.name == parent["relationship"]
+            ),
+            None,
+        )
+        if target in lives and target not in held:
+            parent["lifetime"] = True
+            found.append((str(entry["emit"]), parent))
+    return found
+
+
+def _parent_bound_refused(
+    files: Sequence[StarterFile], profile_path: Path, simulation: Mapping[str, Any]
+) -> bool:
+    """Whether a plan of the bundle refuses a ``parent.lifetime`` (``FLX-3403``) for the lifetimes the parents draw.
+
+    A parent that ends before its entity could have one version leaves the entity no room, which
+    only the plan sees, since it reads the parents' final lifetimes. The plan runs at the scale a
+    trial does, so it stays quick; any other refusal is not this one's to answer.
+    """
+    from flux_engine.stages.plan import plan
+
+    with tempfile.TemporaryDirectory(prefix="fluxsim-init-") as scratch:
+        directory = Path(scratch) / "bundle"
+        directory.mkdir()
+        write_scratch_files(directory, files)
+        try:
+            result = plan(
+                directory,
+                state_dir=Path(scratch) / "state",
+                profile=profile_path,
+                stage=False,
+                scale=_trial_scale(simulation),
+                max_rows=_MOST_COUNTED_PAIRS,
+            )
+        except FluxError as error:
+            return error.code.code == "FLX-3403" and "parent.lifetime" in str(error)
+    return not result.success and "parent.lifetime" in result.stderr
+
+
 def _trade_fitted_ends(
     exposes: Sequence[AuthoredExpose], histories: _Histories, dated: Any
 ) -> None:
@@ -7280,6 +7358,30 @@ def _given_across_link(resolved: Any) -> bool:
     )
 
 
+def _parent_lifetime(
+    resolved: Any, entry: Any, planned: Sequence[Tuple[Any, Any]]
+) -> Optional[Tuple[str, Optional[str]]]:
+    """The start and the end of the ``lifetimes`` entry on the emit a history's ``parent`` reaches.
+
+    Read only for an entry that declares ``parent.lifetime``, as the plan stage reads it, so the
+    check here meets the entry the way ``plan`` does.
+    """
+    from flux_engine.seam.dates import lifetime_entries_of
+
+    parent = entry.parent
+    if parent is None or not parent.lifetime:
+        return None
+    reached = next(
+        (item.target for item in resolved.keys.relationships if item.name == parent.relationship),
+        None,
+    )
+    for other, _ in planned:
+        if reached is not None and nfc(other.expose_id) == nfc(reached):
+            held = lifetime_entries_of(other.extension, other.expose_id)[:1]
+            return (held[0].start, held[0].end) if held else None
+    return None
+
+
 def _relate(planned: Sequence[Tuple[Any, Any]]) -> None:
     """Relate each contract's generator plans as ``plan`` relates them, refusing with ``FLX-3403``.
 
@@ -7313,7 +7415,12 @@ def _relate(planned: Sequence[Tuple[Any, Any]]) -> None:
             if start is not None:
                 histories.setdefault(str(resolved.contract_path), {})[
                     nfc(plan.expose.expose_id)
-                ] = HistoryBinding(entry=declared[0], entities=declared[0].entities, start=start)
+                ] = HistoryBinding(
+                    entry=declared[0],
+                    entities=declared[0].entities,
+                    start=start,
+                    parent_lifetime=_parent_lifetime(resolved, declared[0], planned),
+                )
     for path, (document, plans) in contracts.items():
         keys = compile_keys(document)
         if keys is not None and keys.declares_keys:

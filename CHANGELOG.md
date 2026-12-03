@@ -86,6 +86,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   natural entity's `lifecycle.activation` as its `activation`, and its `lifecycle.endMarker` as a `finalVersion`
   end whose share is the rows the marker's column holds on its value over the entry's entities, as init's own
   history writer does. A member the file sets keeps the file's value, and each member given says so in the notes.
+- `fluxsim init` holds a history it writes inside its parents' lifetimes (`parent.lifetime: true`) where the bundle
+  gives the parent expose a `lifetimes` entry and the parent is not itself a history, so a version never starts
+  before its parent row or outlives it. Where the parents' lifetimes leave an entity no room for a version, which
+  only a plan sees, init drafts the bundle without the bound and says so in its notes. The authoring check now reads
+  the parent's lifetime as `plan` does.
 
 ### Fixed
 
