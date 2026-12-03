@@ -20,6 +20,8 @@ from flux_engine.api.agentic import (
     FLX_4112,
     FLX_4113,
     FLX_4114,
+    FLX_4115,
+    FLX_4116,
     ed25519_verifies,
     schema_error_messages,
 )
@@ -45,6 +47,8 @@ SPEC = Path(__file__).resolve().parents[2] / "docs" / "spec"
             ["--verify-signatures", "model-signing", "transparency log", "does not name"],
         ),
         ("FLX-4114", FLX_4114, ["trainedOnRecords", "payloadType", "not that it is true"]),
+        ("FLX-4115", FLX_4115, ["--hash", "flux-engine-agentic", "No model", "pip"]),
+        ("FLX-4116", FLX_4116, ["verify_kit.py", "standard library", "letter case", "link"]),
     ],
 )
 def test_the_codes_are_registered_and_say_the_mode_is_planned_and_in_no_release(

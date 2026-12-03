@@ -179,6 +179,8 @@ def test_the_package_has_the_modules_this_test_reads() -> None:
         "claim.py",
         "cli.py",
         "endpoint.py",
+        "kit.py",
+        "kit_check.py",
         "lock.py",
         "lock_cli.py",
         "mlbom.py",
@@ -242,11 +244,49 @@ def test_the_signature_library_is_imported_in_one_module_and_not_at_module_level
     )
 
 
+#: The one module that runs a program, and only the one ``pip download`` of an offline kit's
+#: wheelhouse, from a list argv with no shell. No other module imports ``subprocess``.
+SUBPROCESS_MODULE = "kit.py"
+
+
+def test_subprocess_is_imported_by_the_kit_builder_alone() -> None:
+    importers = {
+        path.name
+        for path in _package_sources()
+        for name in _imported(ast.parse(path.read_text(encoding="utf-8")))
+        if name == "subprocess" or name.startswith("subprocess.")
+    }
+    assert importers == {SUBPROCESS_MODULE}
+
+
+def test_the_kit_builder_runs_pip_with_a_list_and_never_a_shell() -> None:
+    tree = ast.parse((_package_sources()[0].parent / SUBPROCESS_MODULE).read_text(encoding="utf-8"))
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "subprocess"
+        and node.func.attr not in ("TimeoutExpired", "DEVNULL")
+    ]
+    assert [call.func.attr for call in calls] == ["run"]  # type: ignore[attr-defined]
+    assert not any(keyword.arg == "shell" for keyword in calls[0].keywords)
+
+
+def test_the_standalone_checker_imports_no_part_of_the_engine_or_this_package() -> None:
+    tree = ast.parse((_package_sources()[0].parent / "kit_check.py").read_text(encoding="utf-8"))
+    for name in _imported(tree):
+        assert name.split(".")[0] in sys.stdlib_module_names, name
+
+
 @pytest.mark.parametrize("path", _package_sources(), ids=lambda path: path.name)
 def test_a_module_imports_nothing_that_fetches_serves_or_mails(path: Path) -> None:
     tree = ast.parse(path.read_text(encoding="utf-8"))
     for name in _imported(tree):
         for forbidden in FORBIDDEN:
+            if forbidden == "subprocess" and path.name == SUBPROCESS_MODULE:
+                continue
             assert name != forbidden and not name.startswith(
                 forbidden + "."
             ), f"{path.name} imports {name}"

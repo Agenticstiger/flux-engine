@@ -245,6 +245,15 @@ records them). A requirements file with a line that has no hash is refused: the 
 what it has just downloaded, which would prove nothing. The engine and `flux-engine-agentic` must both be in it.
 It downloads no model and no server, and it writes no file the manifest does not list.
 
+The command is `fluxsim offline-kit build OUT --requirements FILE --python-version X.Y --platform TAG [--lock PATH]
+[--find-links DIR]`. `OUT` must not exist, and a build that fails leaves no directory behind. With `--lock`, the files
+the lock names are copied from the lock's directory through the no-link walk of section 3.3 and each is checked against
+the lock as it is copied, and the lock's paths must already lie under `models/`, `runtime/` and `signatures/`. The one
+`pip download` runs as a list of arguments with no shell, under a timeout, and sees the environment unchanged, so a
+mirror the person configured still works; a `PIP_` variable that could name another index is listed in the output by
+name. What protects the kit is not where a wheel came from but that each downloaded wheel is compared with the hash the
+person pinned. It then prints the sha256 of `KIT.json` and the commands of section 6.3 with an absolute path.
+
 ### 6.3 Checking and installing it
 
 On the target machine, before anything is installed:
@@ -264,8 +273,8 @@ On the target machine, before anything is installed:
 3. `python3 -I -m pip install --no-index --find-links <kit>/wheelhouse --require-hashes -r
    <kit>/wheelhouse/requirements.txt`, with `<kit>` an absolute path and run from outside the kit, installs from the
    kit alone; the isolated interpreter keeps the current directory off `sys.path`, as in step 2.
-4. `fluxsim offline-kit verify <kit>` repeats the checks with the installed engine, and checks the lock as section
-   3.3 does.
+4. `fluxsim offline-kit verify <kit>` repeats the checks with the installed engine, validates `KIT.json` against its
+   schema, and checks the lock as section 3.3 does. It exits 0 on a pass and 1 on any failure.
 
 Publishing a ready-made kit that carries a third-party server or model file is outside this specification; the
 builder makes one for the person who needs it, under the licences of what they pack.

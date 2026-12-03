@@ -23,7 +23,7 @@ the agentic tier ships separately and can be uninstalled without touching
 anything else.
 
 The same module owns what the core needs to know about that distribution: the
-refusals its commands share (``FLX-4105`` to ``FLX-4109`` and ``FLX-4111`` to ``FLX-4114``),
+refusals its commands share (``FLX-4105`` to ``FLX-4109`` and ``FLX-4111`` to ``FLX-4116``),
 :func:`schema_error_messages`, which validates a document for it, :func:`ed25519_verifies`, which
 checks a signature for it, and
 :func:`load_agentic_distribution`, the one place the core imports it. The
@@ -190,6 +190,42 @@ FLX_4114: ErrorCode = register(
     "the second, or the owner or the records text is empty. A signature shows who made the "
     "claim, not that it is true: it can be checked only against a published training data list. "
     "The command is planned and in no release. Nothing was written when it was refused.",
+)
+
+FLX_4115: ErrorCode = register(
+    "FLX-4115",
+    "an offline kit cannot be built from what was given",
+    "The planned command `fluxsim offline-kit build` makes a directory that carries wheels, and "
+    "the model and server files a model lock names, to a machine with no network. It refuses, "
+    "and leaves no directory behind, when the output already exists; when the Python version or "
+    "the platform is not one pip download takes; when a requirements line is not "
+    "`NAME==VERSION --hash=sha256:HEX` (a line without a pin or a hash, an option, an "
+    "environment marker, an extra and a name given twice are refused, and a hash is never "
+    "taken from what was downloaded); when `flux-sim-engine` or `flux-engine-agentic` is not "
+    "in the file; when pip fails or times out; when a downloaded wheel is not one the file "
+    "pins, or has a sha256 the file does not give, or a pinned wheel was not downloaded; when a "
+    "file the lock names is not under `models/`, `runtime/` or `signatures/`, cannot be read as "
+    "a regular file below the lock's directory through no link, or has a size or sha256 other "
+    "than the lock's; or when the manifest that would result does not follow its schema. The "
+    "message names the line, the wheel or the path. No model and no server is downloaded. The "
+    "command is planned and in no release.",
+)
+
+FLX_4116: ErrorCode = register(
+    "FLX-4116",
+    "an offline kit fails a check",
+    "A kit is checked before anything is installed from it, by `verify_kit.py`, which the kit "
+    "carries and which needs only Python's standard library, and again by `fluxsim offline-kit "
+    "verify` with the installed engine. A kit fails when `KIT.json` cannot be read, repeats a "
+    "key or does not follow its format; when a path breaks the path rule or its role's place, "
+    "is out of code point order, is repeated, differs from another only in letter case or "
+    "would leave the kit; when a listed file is missing, is not a regular file, is reached "
+    "through a link, or has a size or sha256 other than the manifest's; when the kit holds a "
+    "file the manifest does not list or any link; when a wheel is not named in "
+    "`wheelhouse/requirements.txt` with its hash, or a requirement has no wheel; or when a file "
+    "the model lock names is not listed with the lock's sha256. A failed model lock is the "
+    "lock's own refusal, `FLX-4108` or `FLX-4109`. Every failure is printed by path and nothing "
+    "is repaired or fetched. The command is planned and in no release.",
 )
 
 #: The step the refusal of :func:`load_agentic_distribution` ends with. The distribution is not

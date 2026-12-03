@@ -28,6 +28,7 @@ from typing import Any, List, Mapping, Optional
 from flux_engine.core.errors import FluxError
 from flux_engine.seam.coverage import printable
 from flux_engine_agentic.endpoint import parse_endpoint
+from flux_engine_agentic.kit import run_offline_kit_build, run_offline_kit_verify
 from flux_engine_agentic.lock_cli import (
     run_models_bom,
     run_models_check,
@@ -47,6 +48,7 @@ from flux_engine_agentic.probe import (
 __all__ = [
     "INSTALL_STEPS",
     "run_models",
+    "run_offline_kit",
     "run_models_bom",
     "run_models_check",
     "run_models_claim",
@@ -112,6 +114,13 @@ def _server_lines(reports: List[ServerReport]) -> List[str]:
     if silent:
         lines.append(f"  no server on {', '.join(silent)}")
     return lines
+
+
+def run_offline_kit(args: Any) -> int:
+    """Run ``fluxsim offline-kit build`` or ``verify`` for the parsed arguments; return the status."""
+    if getattr(args, "offline_kit_command", None) == "build":
+        return run_offline_kit_build(args)
+    return run_offline_kit_verify(args)
 
 
 def run_models(

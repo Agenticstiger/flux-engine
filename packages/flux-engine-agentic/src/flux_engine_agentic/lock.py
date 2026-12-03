@@ -55,6 +55,7 @@ __all__ = [
     "ModelLock",
     "build_entry",
     "check_files",
+    "copy_below",
     "default_model",
     "files_digest",
     "hash_file_below",
@@ -546,6 +547,78 @@ def read_below(directory: "os.PathLike[str] | str", path: str, limit: int) -> by
         raise
     with os.fdopen(descriptor, "rb", buffering=0) as stream:
         return stream.read(limit)
+
+
+def copy_below(
+    directory: "os.PathLike[str] | str",
+    path: str,
+    destination: "os.PathLike[str] | str",
+    *,
+    expected_size: Optional[int] = None,
+    max_size: Optional[int] = None,
+) -> Tuple[str, int]:
+    """Copy the regular file at *path* below *directory* to a new file, never through a link.
+
+    The walk is the one :func:`hash_file_below` makes. The file is streamed in 1 MiB chunks to
+    *destination*, which must not exist, and hashed as it goes; at most one byte more than its
+    size is read, so a file that grows is seen. The size must be *expected_size* when that is
+    given, and at most *max_size* when that is given. Returns the sha256 and the size of what was
+    written. On any failure *destination* is removed and ``ValueError`` says why, in words that
+    follow the path.
+    """
+    try:
+        parts = split_relative(path)
+    except ValueError as why:
+        raise ValueError(f"the path {why}") from None
+    try:
+        source = _open_below(Path(directory), parts)
+    except _Unsafe as why:
+        raise ValueError(str(why)) from None
+    except OSError as error:
+        raise ValueError(f"cannot be opened: {error.strerror or error}") from error
+    try:
+        info = os.fstat(source)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("is not a regular file")
+        size = info.st_size
+        if expected_size is not None and size != expected_size:
+            raise ValueError(f"has {size} bytes, and the lock says {expected_size}")
+        if max_size is not None and size > max_size:
+            raise ValueError(f"has {size} bytes, more than the {max_size} allowed")
+    except BaseException:
+        os.close(source)
+        raise
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW | _O_BINARY | _O_CLOEXEC
+    try:
+        target = os.open(destination, flags, 0o644)
+    except OSError as error:
+        os.close(source)
+        raise ValueError(f"cannot be copied to {destination}: {error.strerror or error}") from error
+    digest = hashlib.sha256()
+    total = 0
+    try:
+        with (
+            os.fdopen(source, "rb", buffering=0) as reader,
+            os.fdopen(target, "wb", buffering=0) as writer,
+        ):
+            while total <= size:
+                block = reader.read(min(_CHUNK, size + 1 - total))
+                if not block:
+                    break
+                digest.update(block)
+                writer.write(block)
+                total += len(block)
+        if total > size:
+            raise ValueError(f"grew past the {size} bytes it had while it was read")
+        if total < size:
+            raise ValueError(f"gave {total} bytes, and it had {size}")
+    except BaseException:
+        try:
+            os.unlink(destination)
+        except OSError:
+            pass
+        raise
+    return digest.hexdigest(), total
 
 
 def check_files(lock: ModelLock) -> None:

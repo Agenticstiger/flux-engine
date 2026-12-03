@@ -244,6 +244,8 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 | [FLX-4112](./FLX-4112.md) | the input of fluxsim models lock is refused |
 | [FLX-4113](./FLX-4113.md) | a model's signature cannot be checked, or does not verify |
 | [FLX-4114](./FLX-4114.md) | an owner's training claim is refused |
+| [FLX-4115](./FLX-4115.md) | an offline kit cannot be built from what was given |
+| [FLX-4116](./FLX-4116.md) | an offline kit fails a check |
 
 ## 5000: numerics
 

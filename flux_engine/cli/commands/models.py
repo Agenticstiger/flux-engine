@@ -15,6 +15,10 @@ work is planned for the ``flux-engine-agentic`` distribution, which is not publi
 :func:`flux_engine.api.agentic.load_agentic_distribution` imports when the command runs and
 never on ``--help``, so a core install with no such distribution refuses it with the step that
 installs it from a checkout and every other command is unaffected.
+
+``fluxsim offline-kit build`` and ``verify`` are planned and in no release too (a kit to install from
+a medium, ``docs/spec/MODEL-LOCK-SPEC.md`` section 6); they live here so the cold path loads no
+further module for them.
 """
 
 from __future__ import annotations
@@ -76,6 +80,26 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
             "fluxsim models bom --lock kit/flux-model-lock.json "
             "--model local/olmo-2-1b-instruct@sha256:<digest> --out ml-bom.cdx.json",
             "write the CycloneDX ML-BOM of a locked model and the servers the lock names",
+        ),
+    ),
+    "offline-kit": (
+        Example(
+            "fluxsim offline-kit build kit --requirements requirements.txt --python-version 3.12 "
+            "--platform manylinux2014_x86_64 --lock flux-model-lock.json",
+            "pack the wheels, and the model files a lock names, into a new directory",
+        ),
+        Example("fluxsim offline-kit verify kit", "check a kit with the installed engine"),
+    ),
+    "offline-kit build": (
+        Example(
+            "fluxsim offline-kit build kit --requirements requirements.txt --python-version 3.12 "
+            "--platform manylinux2014_x86_64",
+            "download the hashed wheels for one Python and platform into a new directory",
+        ),
+    ),
+    "offline-kit verify": (
+        Example(
+            "fluxsim offline-kit verify kit", "check every file of a kit and the lock it holds"
         ),
     ),
 }
@@ -389,6 +413,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     )
     _add_json_flag(check_p)
     check_p.set_defaults(stage_name="models-check")
+    _configure_offline_kit(sub)
 
 
 def _cmd_models(args: argparse.Namespace) -> int:
@@ -413,3 +438,123 @@ def _cmd_models(args: argparse.Namespace) -> int:
         )
     cli = importlib.import_module(f"{agentic.__name__}.cli")
     return int(cli.run_models(args))
+
+
+_KIT_PLANNED = (
+    "Planned, and in no release, like the model-assisted mode it belongs to. The command needs "
+    "the flux-engine-agentic distribution, which is not published; from a checkout of the "
+    "repository it is installed with pip install ./packages/flux-engine-agentic. "
+)
+
+
+def _configure_offline_kit(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Add ``fluxsim offline-kit`` to *sub*; no help line, as for ``models``."""
+    # No help line, as for ``models``: the parent's help lists only what a release carries.
+    kit_p = sub.add_parser(
+        "offline-kit",
+        description=(
+            "Planned, and in no release: build and check an offline kit, one directory that "
+            "carries the engine, flux-engine-agentic and their dependencies as hashed wheels, "
+            "and the model and server files a model lock names, to a machine with no network. "
+            "The command needs the flux-engine-agentic distribution, which is not published; "
+            "from a checkout of the repository it is installed with "
+            "pip install ./packages/flux-engine-agentic. It downloads no model and no server."
+        ),
+    )
+    kit_p.set_defaults(stage_name="offline-kit")
+    kit_sub = kit_p.add_subparsers(
+        dest="offline_kit_command", title="commands", metavar="<command>", required=True
+    )
+
+    build_p = kit_sub.add_parser(
+        "build",
+        help="planned, and in no release: build an offline kit",
+        description=(
+            _KIT_PLANNED
+            + "Build an offline kit in OUT, a directory that must not exist. The wheelhouse is "
+            "made with one pip download, for the Python version and platform you name, from a "
+            "requirements file whose every line is pinned with == and carries --hash=sha256: "
+            "(the engine, flux-sim-engine, and flux-engine-agentic must both be in it); a line "
+            "without a pin or a hash, an option, a marker or an extra is refused, and the "
+            "hashes are never taken from what was downloaded. pip runs as the interpreter that "
+            "runs this command, isolated, and reads its own configuration: a PIP_ variable that "
+            "can name another index is listed in the output by name, and what protects the kit "
+            "is the hashes you pinned, which every downloaded wheel is compared with. With "
+            "--lock, the model, server and signature files the lock names are copied in from the "
+            "lock's directory, each checked against the lock, opened without following a link; "
+            "they must lie under models/, runtime/ and signatures/. KIT.json is written last, "
+            "and the command prints its sha256 and the commands to run on the machine the kit "
+            "goes to. No model and no server is downloaded."
+        ),
+    )
+    build_p.add_argument("out", metavar="OUT", help="the directory to create; it must not exist")
+    build_p.add_argument(
+        "--requirements",
+        required=True,
+        metavar="FILE",
+        help="every wheel to pack, one per line, as NAME==VERSION --hash=sha256:HEX",
+    )
+    build_p.add_argument(
+        "--python-version",
+        required=True,
+        metavar="X.Y",
+        help="the Python version the wheelhouse is for, as pip download --python-version, such as 3.12",
+    )
+    build_p.add_argument(
+        "--platform",
+        required=True,
+        metavar="TAG",
+        help="the platform tag the wheelhouse is for, as pip download --platform",
+    )
+    build_p.add_argument(
+        "--lock",
+        default=None,
+        metavar="PATH",
+        help="a model lock whose model, server and signature files are packed with it",
+    )
+    build_p.add_argument(
+        "--find-links",
+        default=None,
+        metavar="DIR",
+        help="take the wheels from this directory and from no index (pip download --no-index "
+        "--find-links)",
+    )
+    build_p.set_defaults(stage_name="offline-kit-build")
+
+    verify_p = kit_sub.add_parser(
+        "verify",
+        help="planned, and in no release: check an offline kit with the installed engine",
+        description=(
+            _KIT_PLANNED
+            + "Check a kit: KIT.json, every listed file (a regular file reached through no "
+            "link, with its size and sha256), that the kit holds no unlisted file and no link, "
+            "that every wheel is named in requirements.txt with its hash, and, when the kit "
+            "carries a model lock, the lock as fluxsim models check does and that every file it "
+            "names is listed with the lock's sha256. Exit 0 when every check passes and 1 when "
+            "one fails. Nothing is fetched."
+        ),
+    )
+    verify_p.add_argument("kit", metavar="KIT", help="the kit directory")
+    verify_p.set_defaults(stage_name="offline-kit-verify")
+
+
+def _cmd_offline_kit(args: argparse.Namespace) -> int:
+    import importlib
+
+    from flux_engine.api.agentic import load_agentic_distribution
+    from flux_engine.api.stages import StageResult
+
+    # Refused with FLX-4105 unless the distribution is installed where this environment keeps
+    # its packages; only then is anything of it imported.
+    agentic = load_agentic_distribution()
+    if getattr(args, "json", False):
+        return _print_result(
+            StageResult(
+                stage="offline-kit",
+                exit_code=2,
+                stderr="offline-kit prints text only; --json is not offered",
+            ),
+            as_json=True,
+        )
+    cli = importlib.import_module(f"{agentic.__name__}.cli")
+    return int(cli.run_offline_kit(args))
