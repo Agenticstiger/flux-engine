@@ -1,0 +1,580 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""``fluxsim clone export``: a clone as of a tick, written as a run directory (ADR 0043).
+
+The export is a static snapshot of the clone as of tick ``N``, the way Delta Lake time travel reads a
+table as of a version: nothing in it moves when the clone goes on. It is a committed run directory,
+``DIR/runs/<run id>/``, that ``fluxsim verify`` takes as it takes any run.
+
+**What is written.** The clone is verified first (:func:`~flux_engine.clone.verify.regenerate`), and
+one that does not hold is refused, naming the line that fails. The recorded run's files are then
+copied as they are, except these:
+
+* each events emit is the recorded run's emit followed by the stored ticks ``1..N``, which are
+  already framed (their rows continue at the recorded count plus those placed);
+* each continued history's emit is its versions table as of tick ``N``, built from the rows the
+  generator makes for the recorded history: each step the clone took is replayed on them (the closes
+  and opens ``version_deltas`` gives), the entities stay contiguous, and an entity's new versions
+  follow its recorded ones. Before anything is written two checks are made: the unchanged rows render
+  to the recorded history emit byte for byte, and the table rendered decodes to the versions table
+  the verification checked the clone's windows against;
+* the seam attestation of each changed emit (``synthetic.rows`` and ``synthetic.outputDigest``);
+* ``plan.json``, which gains a top-level ``clone`` member (``cloneId``, ``through``, ``head`` and the
+  leaf format), so its ``planDigest`` and the run id derived from it are the export's own;
+* ``run-digest.json`` (the plan digest and the changed emits' components), ``lineage.ndjson`` (the
+  new plan and run digests and the run id they give) and ``receipt.json``, which is written last and
+  has no declared golden baseline: the golden baseline a bundle declares is not this run's.
+
+What ``ship`` wrote into the recorded run (the scorecard, the evidence note, the sink and forecast
+records, the calibration provenance) and any ``fidelity-record-*.json`` are not copied: a record of a
+committed slice of the recorded run is not one of the export. The report names what was left out;
+``ship`` the export again for its own evidence.
+
+**Safety.** The run is staged in a hidden directory beside the target and renamed into
+``DIR/runs/<run id>`` in one step, so a failure leaves nothing. The target run directory must not
+exist and no link is followed, in the clone, the recorded run or the target. The staged run is
+owner-only. The whole of each changed emit is held in memory while it is built.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import shutil
+import stat
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+
+from flux_engine.clone.continuation import END_CLOSE
+from flux_engine.clone.deltas import CLOSE, version_deltas
+from flux_engine.clone.directory import CloneDirectory
+from flux_engine.clone.leaf import LEAF_FORMAT, StreamTick
+from flux_engine.clone.run import CloneError, _Stream
+from flux_engine.clone.verify import (
+    _DEFAULT_STATE,
+    Regenerated,
+    VerifyReport,
+    _columns_of,
+    _Pair,
+    _recorded_emit,
+    regenerate,
+)
+from flux_engine.concordance.rule_shares import stored_rows
+from flux_engine.core.digest import DigestRef, build_plan_digest, digest_of_document
+from flux_engine.generator.history import open_end_unit
+from flux_engine.generator.rows import generate_row_slice, written_rows
+from flux_engine.generator.versionview import unit_value
+from flux_engine.lineage.emitter import build_run_id
+from flux_engine.safeio import (
+    json_lines,
+    read_bytes_nofollow,
+    refuse_links_within,
+    require_real_directory,
+    write_bytes_atomic,
+    write_text_atomic,
+)
+from flux_engine.seam.coverage import printable
+from flux_engine.seam.emit import block_lines, frame_block, output_digest
+from flux_engine.stages.errors import FLX_2102, FLX_2109, FLX_2110
+from flux_engine.stages.layout import (
+    COMPONENT_LEDGER,
+    RUN_FILE_REMEDY,
+    RunLayout,
+    read_json_object,
+    run_id_for,
+)
+from flux_engine.stages.run_binding import _FIXED_FILES
+
+__all__ = [
+    "CloneExportError",
+    "ExportReport",
+    "export_clone",
+    "genesis_rows",
+    "render_history",
+]
+
+#: Files ``ship``, ``run --sink`` and ``calibrate --write`` put in a run directory: never copied.
+_SHIP_OUTPUTS = frozenset(
+    {
+        "sink-receipts.json",
+        "scorecard.json",
+        "forecast-accuracy.json",
+        "EVIDENCE.md",
+        "calibration-provenance.json",
+    }
+)
+
+#: Files an export writes itself, rather than copies.
+_WRITTEN = frozenset({"plan.json", "run-digest.json", "receipt.json", "lineage.ndjson"})
+
+#: Per-emit files copied, by the name's shape; a changed emit's attestation is written, not copied.
+_COPIED_PER_EMIT = re.compile(r"(?:seam-attestation|fidelity-input)-(?P<id>.+)\.json")
+_ATTESTATION = re.compile(r"seam-attestation-(?P<id>.+)\.json")
+_STREAM = re.compile(r"(?P<id>.+)\.ndjson")
+#: A share of an emit's stream (``apply --shard I/N``): not part of an export.
+_SHARD = re.compile(r"\.shard-[0-9]{1,9}-of-[0-9]{1,9}$")
+
+
+class CloneExportError(CloneError):
+    """A clone that cannot be exported: it does not hold, or the target is taken."""
+
+
+@dataclass(frozen=True)
+class ExportReport:
+    """What :func:`export_clone` wrote: the run, its digests, the rows of each changed emit and what was left out."""
+
+    clone_id: str
+    through: int
+    head: str
+    run_id: str
+    plan_digest: str
+    run_digest: str
+    #: The directory written, ``DIR/runs/<run id>``.
+    run_dir: str
+    #: The rows of each emit the export changed, by expose id.
+    rows: Mapping[str, int]
+    #: The names, relative to the recorded run, of what was not copied.
+    left_out: Tuple[str, ...]
+
+    def as_document(self) -> Dict[str, Any]:
+        return {
+            "cloneId": self.clone_id,
+            "through": self.through,
+            "head": self.head,
+            "runId": self.run_id,
+            "planDigest": self.plan_digest,
+            "runDigest": self.run_digest,
+            "runDir": self.run_dir,
+            "rows": dict(self.rows),
+            "leftOut": list(self.left_out),
+        }
+
+
+# -- why a clone does not export -------------------------------------------------------------------
+
+
+def _why(report: VerifyReport) -> str:
+    """The first line of *report* that does not hold, as a sentence that names no value of the data."""
+    if report.record.failing is not None:
+        tick, stream = report.record.failing
+        what = f"the stream {printable(stream)}" if stream is not None else "its leaf"
+        found = f"the record fails at tick {tick}: {what} is not the one the bundle gives"
+    elif report.order.failing is not None:
+        tick, stream, _ = report.order.failing
+        found = f"the order fails at tick {tick}: the stored rows of {printable(stream)} are not in record order"
+    else:
+        found = "a window does not hold"
+        for window in report.windows:
+            failed = [(name, line) for name, line in window.lines.items() if line.status != "pass"]
+            if failed:
+                name, line = failed[0]
+                where = "" if line.failing is None else f" in {printable(line.failing.stream)}"
+                found = f"window {window.window} fails the line {printable(name)}{where}"
+                break
+    return f"the clone does not verify, so it is not exported: {found}; `fluxsim clone verify` has the report"
+
+
+# -- the history's rows ----------------------------------------------------------------------------
+
+
+def genesis_rows(stream: _Stream) -> List[List[Any]]:
+    """The recorded history's rows as the generator makes them, one list a row."""
+    plan = stream.history_plan
+    return [list(row) for row in generate_row_slice(plan, 0, plan.rows, root=stream.root)]
+
+
+def render_history(stream: _Stream, rows: Sequence[Sequence[Any]]) -> bytes:
+    """*rows* of the history as its emit holds them: the hidden columns left off, each row framed."""
+    plan = stream.history_plan
+    written = written_rows(plan, tuple(tuple(row) for row in rows))
+    block, _ = frame_block(written, stream.history_outcome.expose)
+    return block
+
+
+def _not_laid_out(history_id: str) -> CloneExportError:
+    return CloneExportError(
+        f"the history {printable(history_id)} is not laid out as its generator lays it, so its "
+        "versions cannot be built"
+    )
+
+
+def _versions_table(pair: _Pair) -> List[List[Any]]:
+    """The history's versions table as of the clone's last tick, in the generator's cell values.
+
+    Each entity's recorded versions are the rows the generator makes for them. Each step the clone
+    took is replayed as :meth:`_Pair._apply_step` replays it on the decoded table: a close sets the
+    last version's end, an open copies the last version and sets its start, its open end, its tracked
+    levels and the values the end entry sets.
+    """
+    stream = pair.stream
+    base = genesis_rows(stream)
+    offsets, counts = stream.chain.versions.offsets, stream.chain.versions.counts
+    expected = 0
+    for index in range(len(offsets)):
+        if int(offsets[index]) != expected:
+            raise _not_laid_out(pair.history_id)
+        expected += int(counts[index])
+    if expected != len(base):
+        raise _not_laid_out(pair.history_id)
+    entry, kind = stream.cont.entry, pair.kind
+    position = stream.position
+    start_at, end_at = position[pair.versions.start], position[str(pair.versions.end)]
+    unit = open_end_unit(entry, kind)
+    open_value = None if unit is None else unit_value(kind, unit)
+    end = entry.end
+    steps = pair.applied or {}
+    table: List[List[Any]] = []
+    for entity in range(len(offsets)):
+        first = int(offsets[entity])
+        chain = base[first : first + int(counts[entity])]
+        for step in steps.get(entity, ()):
+            for delta in version_deltas(entry, step):
+                if delta.action == CLOSE:
+                    chain[-1][end_at] = unit_value(kind, delta.at)
+                    if step.kind == END_CLOSE and end is not None and end.column and end.value:
+                        if end.column in position:
+                            chain[-1][position[end.column]] = end.value
+                    continue
+                made = list(chain[-1])
+                made[start_at] = unit_value(kind, delta.at)
+                made[end_at] = open_value
+                for column, level in zip(pair.tracked, delta.levels or (), strict=True):
+                    made[position[column]] = level
+                for column, value in delta.set_values:
+                    made[position[column]] = value
+                chain.append(made)
+        table.extend(chain)
+    return table
+
+
+def _history_emits(held: Regenerated, recorded: RunLayout) -> Dict[str, bytes]:
+    """Each continued history's emit as of the clone's last tick, after the two checks."""
+    emits: Dict[str, bytes] = {}
+    first: Dict[str, _Pair] = {}
+    for pair in held.pairs:
+        other = first.setdefault(pair.history_id, pair)
+        if other is not pair and other.chains != pair.chains:
+            raise CloneExportError(
+                f"the streams of the history {printable(pair.history_id)} do not agree on its "
+                "versions, so the history is not exported"
+            )
+    for history_id, pair in first.items():
+        stored = pair._history_emit
+        if render_history(pair.stream, genesis_rows(pair.stream)) != stored:
+            raise CloneExportError(
+                f"the history {printable(history_id)} generated again is not the recorded run's "
+                "emit, so its versions are not exported"
+            )
+        data = render_history(pair.stream, _versions_table(pair))
+        names = _columns_of(recorded, history_id)
+        decoded = stored_rows(
+            pair.model_history,
+            history_id,
+            names,
+            [json.loads(line) for line in json_lines(data.decode("utf-8")) if line],
+        )
+        table = [
+            {name: row.get(name) for name in names} for key in pair.keys for row in pair.chains[key]
+        ]
+        if decoded != table:
+            raise CloneExportError(
+                f"the history {printable(history_id)} as built is not the versions table the clone "
+                "was verified against, so it is not exported"
+            )
+        emits[history_id] = data
+    return emits
+
+
+# -- the events' rows ------------------------------------------------------------------------------
+
+
+def _events_emits(held: Regenerated, recorded: RunLayout, clone_dir: Path) -> Dict[str, bytes]:
+    """Each events emit: the recorded run's, then the stored ticks ``1..N``, each read against its manifest."""
+    components = _read_components(recorded)
+    last = held.report.through
+    emits: Dict[str, bytes] = {}
+    with CloneDirectory.open(clone_dir) as directory:
+        if directory.clone_id != held.report.clone_id or directory.committed_tick() < last:
+            raise CloneExportError("the clone changed while it was exported")
+        for pair in held.pairs:
+            name = pair.events_id
+            parts = [_recorded_emit(recorded, components, name)]
+            for tick in range(1, last + 1):
+                stored = directory.read_stream_tick(name, tick, limit=1 << 40)
+                declared = directory.segment_manifest(tick)["streams"][name]
+                if stored is None or StreamTick.of(stored) != declared:
+                    raise CloneExportError("the clone changed while it was exported")
+                parts.append(stored)
+            emits[name] = b"".join(parts)
+    return emits
+
+
+def _read_components(recorded: RunLayout) -> Mapping[str, Any]:
+    document = read_json_object(recorded.run_digest_path, code=FLX_2110, remedy=RUN_FILE_REMEDY)
+    components = document.get("components")
+    return components if isinstance(components, Mapping) else {}
+
+
+# -- the run directory -----------------------------------------------------------------------------
+
+
+def _dump(document: Any) -> str:
+    return json.dumps(document, indent=2, sort_keys=True) + "\n"
+
+
+def _lineage(
+    data: bytes, plan_digest: DigestRef, run_digest: str, seed_root: int
+) -> Optional[bytes]:
+    """The recorded lineage with the export's digests and the run id they give; ``None`` when it is not the run's own shape."""
+    run_id = build_run_id(plan_digest, seed_root, 0)
+    lines: List[str] = []
+    try:
+        for line in data.decode("utf-8").splitlines():
+            if not line:
+                continue
+            event = json.loads(line)
+            run = event["run"]
+            facet = run["facets"]["flux.determinism"]
+            facet["planDigest"] = plan_digest.value
+            facet["runDigest"] = run_digest
+            run["runId"] = run_id
+            lines.append(json.dumps(event, sort_keys=True) + "\n")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return "".join(lines).encode("utf-8")
+
+
+def _entries(directory: Path) -> List[os.DirEntry[str]]:
+    try:
+        return sorted(os.scandir(directory), key=lambda entry: entry.name)
+    except FileNotFoundError:
+        return []
+
+
+def _is_copied(name: str) -> bool:
+    """Whether the recorded run's file *name*, directly in the run directory, is one an export copies."""
+    if name in _SHIP_OUTPUTS or name in _WRITTEN:
+        return False
+    if name in _FIXED_FILES or name in COMPONENT_LEDGER.values():
+        return True
+    return _COPIED_PER_EMIT.fullmatch(name) is not None
+
+
+def _is_rewritten(name: str, changed: Sequence[str]) -> bool:
+    """Whether *name* is the seam attestation of a changed emit, which the export writes anew."""
+    found = _ATTESTATION.fullmatch(name)
+    return found is not None and found.group("id") in changed
+
+
+def _stage_run(
+    held: Regenerated,
+    recorded: RunLayout,
+    staged: RunLayout,
+    emits: Mapping[str, bytes],
+) -> Tuple[Dict[str, Any], Dict[str, int], List[str]]:
+    """Write the export's files into *staged*, the receipt last; the run's digests, rows and what was left out."""
+    report = held.report
+    changed = sorted(emits)
+    left_out: List[str] = []
+    old_plan = read_json_object(recorded.plan_path, code=FLX_2102, remedy=RUN_FILE_REMEDY)
+    plan = dict(old_plan)
+    plan["clone"] = {
+        "cloneId": report.clone_id,
+        "through": report.through,
+        "head": report.head,
+        "leaf": LEAF_FORMAT,
+    }
+    digested = build_plan_digest(plan)
+    plan["planDigest"] = digested.ref.value
+    write_text_atomic(staged.plan_path, _dump(plan))
+
+    for entry in _entries(recorded.run_dir):
+        name = entry.name
+        regular = entry.is_file(follow_symlinks=False)
+        if name == "emits" and entry.is_dir(follow_symlinks=False):
+            continue
+        if name in _WRITTEN or _is_rewritten(name, changed):
+            continue
+        if regular and _is_copied(name):
+            write_bytes_atomic(staged.run_dir / name, read_bytes_nofollow(Path(entry.path)))
+        else:
+            left_out.append(name)
+    for entry in _entries(recorded.emits_dir):
+        found = _STREAM.fullmatch(entry.name)
+        if found is not None and found.group("id") in emits:
+            continue
+        if (
+            found is not None
+            and entry.is_file(follow_symlinks=False)
+            and not _SHARD.search(found.group("id"))
+        ):
+            write_bytes_atomic(staged.emits_dir / entry.name, read_bytes_nofollow(Path(entry.path)))
+        else:
+            left_out.append(f"emits/{entry.name}")
+
+    old_receipt = read_json_object(recorded.receipt_path, code=FLX_2109, remedy=RUN_FILE_REMEDY)
+    old_digest = read_json_object(recorded.run_digest_path, code=FLX_2110, remedy=RUN_FILE_REMEDY)
+    rows: Dict[str, int] = {}
+    receipt_emits = {name: dict(value) for name, value in old_receipt["emits"].items()}
+    components = dict(old_digest["components"])
+    component_emits = dict(components["emits"])
+    for name in changed:
+        data = emits[name]
+        count = len(block_lines(data))
+        attestation = read_json_object(
+            recorded.seam_attestation_path(name), code=FLX_2110, remedy=RUN_FILE_REMEDY
+        )
+        header = {
+            "exposeId": name,
+            "columns": list(attestation["columns"]),
+            "types": list(attestation["types"]),
+            "contractDigest": attestation["reference"]["contractDigest"],
+        }
+        digest = output_digest(header, [data], subject=f"outputDigest:{name}").value
+        attestation["synthetic"]["rows"] = count
+        attestation["synthetic"]["outputDigest"] = digest
+        write_bytes_atomic(staged.emit_path(name), data)
+        write_text_atomic(staged.seam_attestation_path(name), _dump(attestation))
+        receipt_emits[name]["rows"] = count
+        receipt_emits[name]["outputDigest"] = digest
+        component_emits[name] = digest
+        rows[name] = count
+    components["emits"] = component_emits
+
+    run_digest_document = dict(old_digest)
+    run_digest_document["planDigest"] = digested.ref.value
+    run_digest_document["components"] = components
+    run_digest = digest_of_document(run_digest_document, subject="runDigest").value
+    write_text_atomic(staged.run_digest_path, _dump(run_digest_document))
+
+    lineage = _lineage(
+        (
+            read_bytes_nofollow(recorded.lineage_path)
+            if os.path.lexists(recorded.lineage_path)
+            else b""
+        ),
+        digested.ref,
+        run_digest,
+        held.world.streams[0].root.value,
+    )
+    if lineage is None:
+        left_out.append("lineage.ndjson")
+    else:
+        write_bytes_atomic(staged.lineage_path, lineage)
+
+    receipt = dict(old_receipt)
+    receipt.update(
+        {
+            "runId": staged.run_id,
+            "planDigest": digested.ref.value,
+            "runDigest": run_digest,
+            "declaredGoldenBaseline": None,
+            "emits": receipt_emits,
+        }
+    )
+    write_text_atomic(staged.receipt_path, _dump(receipt))
+    return {"planDigest": digested.ref.value, "runDigest": run_digest}, rows, sorted(left_out)
+
+
+def _planned_run_id(recorded: RunLayout, report: VerifyReport) -> str:
+    """The run id the export will have: derived from the plan the recorded one gives with the clone member."""
+    plan = read_json_object(recorded.plan_path, code=FLX_2102, remedy=RUN_FILE_REMEDY)
+    plan["clone"] = {
+        "cloneId": report.clone_id,
+        "through": report.through,
+        "head": report.head,
+        "leaf": LEAF_FORMAT,
+    }
+    return run_id_for(build_plan_digest(plan).ref.value)
+
+
+def _remove_made(paths: Sequence[Path]) -> None:
+    for path in paths:
+        try:
+            os.rmdir(path)
+        except OSError:
+            return
+
+
+def export_clone(
+    clone_dir: Union[str, Path],
+    *,
+    to: Union[str, Path],
+    through: Optional[int] = None,
+    bundle_dir: Union[str, Path, None] = None,
+    state_dir: Union[str, Path, None] = None,
+) -> ExportReport:
+    """Write the clone in *clone_dir*, as of tick *through* (its committed tick by default), as a run under *to*.
+
+    The run is ``<to>/runs/<run id>``. A clone that does not verify is refused
+    (:class:`CloneExportError`), as is a target run directory that exists; a link anywhere is
+    ``FLX-2118``. Nothing is written until the clone, the history and the target have all held, and
+    a failure after that removes what was made.
+    """
+    held = regenerate(
+        clone_dir,
+        through=through,
+        bundle_dir=bundle_dir,
+        state_dir=state_dir,
+        keep_steps=True,
+    )
+    report = held.report
+    if not report.ok:
+        raise CloneExportError(_why(report))
+    recorded = RunLayout.for_state_dir(
+        Path(held.state_dir) if held.state_dir is not None else _DEFAULT_STATE,
+        str(held.source["runId"]),
+    ).require_real_dirs()
+    refuse_links_within(recorded.run_dir)
+
+    emits = _events_emits(held, recorded, Path(clone_dir))
+    emits.update(_history_emits(held, recorded))
+
+    target = Path(to)
+    layout = RunLayout.for_state_dir(target, _planned_run_id(recorded, report))
+    for directory in (target, layout.runs_dir, layout.run_dir):
+        require_real_directory(directory)
+    if os.path.lexists(layout.run_dir):
+        raise CloneExportError(
+            f"{printable(str(layout.run_dir))} exists; an export does not replace a run"
+        )
+
+    made: List[Path] = []
+    for directory in (target, layout.runs_dir):
+        if not os.path.lexists(directory):
+            made.append(directory)
+    staging = target / f".export-{secrets.token_hex(8)}"
+    try:
+        require_real_directory(target, create=True)
+        os.mkdir(staging, 0o700)
+        staged = RunLayout.for_state_dir(staging, layout.run_id).ensure()
+        os.chmod(staged.run_dir, stat.S_IRWXU)
+        os.chmod(staged.emits_dir, stat.S_IRWXU)
+        digests, rows, left_out = _stage_run(held, recorded, staged, emits)
+        require_real_directory(layout.runs_dir, create=True)
+        if os.path.lexists(layout.run_dir):
+            raise CloneExportError(
+                f"{printable(str(layout.run_dir))} exists; an export does not replace a run"
+            )
+        os.rename(staged.run_dir, layout.run_dir)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        _remove_made(list(reversed(made)))
+        raise
+    shutil.rmtree(staging, ignore_errors=True)
+    return ExportReport(
+        clone_id=report.clone_id,
+        through=report.through,
+        head=report.head,
+        run_id=layout.run_id,
+        plan_digest=digests["planDigest"],
+        run_digest=digests["runDigest"],
+        run_dir=str(layout.run_dir),
+        rows=rows,
+        left_out=tuple(left_out),
+    )

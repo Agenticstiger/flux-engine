@@ -788,6 +788,28 @@ def _row_conformance(
     return problems
 
 
+#: What the golden leg says of a run that ``clone export`` wrote: its plan carries a ``clone`` member.
+CLONE_EXPORT_NOTE = "not this run's: a clone export"
+
+
+def _is_clone_export(plan_document: Mapping[str, Any]) -> bool:
+    """Whether the recorded plan is a ``clone export``'s: it carries a top-level ``clone`` member."""
+    return isinstance(plan_document.get("clone"), Mapping)
+
+
+def _clone_export_golden() -> Dict[str, Any]:
+    """The golden leg of a clone export: a snapshot of a clone is not the run a baseline records, so nothing is compared."""
+    return {
+        "reproducibility": Reproducibility.NOT_CHECKED,
+        "reason": CLONE_EXPORT_NOTE,
+        "cloneExport": True,
+        "outputsIdentical": None,
+        "detail": None,
+        "specGoldenMatch": None,
+        "specGoldenMismatch": False,
+    }
+
+
 def _golden(
     layout: RunLayout,
     simulation_id: str,
@@ -2243,7 +2265,9 @@ def _leg_lines(
     lines: List[str] = []
 
     reproducibility = golden.get("reproducibility", Reproducibility.NOT_CHECKED)
-    if reproducibility is Reproducibility.NOT_CHECKED:
+    if golden.get("cloneExport"):
+        lines.append(f"  golden: {CLONE_EXPORT_NOTE}")
+    elif reproducibility is Reproducibility.NOT_CHECKED:
         lines.append(
             f"  golden: not checked ({golden.get('reason', 'no baseline recorded yet')} "
             '-- record one with `--update-golden --reason "<why>"`)'
@@ -3099,6 +3123,13 @@ def _refusal_code(outcomes: Mapping[str, Any], failed: Sequence[str]) -> Optiona
 def _update_golden_baseline(loaded: _Loaded, legs: _Legs, *, reason: Optional[str]) -> StageResult:
     """Step 6a (``--update-golden``): record this run as the baseline, if every leg held."""
     receipt = loaded.receipt
+    if _is_clone_export(loaded.recorded_plan):
+        return StageResult(
+            stage="verify",
+            exit_code=1,
+            _artifacts={"golden": {"updated": False, "problems": [CLONE_EXPORT_NOTE]}},
+            stderr=f"refusing to update the golden baseline -- {CLONE_EXPORT_NOTE}",
+        )
     scorecard_extra = legs.against.artifact()
     if not legs.legs_ok:
         problems = [
@@ -3228,16 +3259,20 @@ def _verdict(
     fidelity_outcomes, against = legs.fidelity_outcomes, legs.against
     scorecard_extra = against.artifact()
     register, leg_error_code = loaded.register, legs.error_code
-    golden = _golden(
-        loaded.layout,
-        receipt["simulationId"],
-        run_digest,
-        loaded.run_digest_document["components"],
-        update=False,
-        reason=reason,
-        declared_baseline=receipt.get("declaredGoldenBaseline"),
-        generated_at=_now(),
-        kernel_version=loaded.kernel.version,
+    golden = (
+        _clone_export_golden()
+        if _is_clone_export(loaded.recorded_plan)
+        else _golden(
+            loaded.layout,
+            receipt["simulationId"],
+            run_digest,
+            loaded.run_digest_document["components"],
+            update=False,
+            reason=reason,
+            declared_baseline=receipt.get("declaredGoldenBaseline"),
+            generated_at=_now(),
+            kernel_version=loaded.kernel.version,
+        )
     )
 
     reproducibility = golden.get("reproducibility", Reproducibility.NOT_CHECKED)
