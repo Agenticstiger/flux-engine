@@ -1,0 +1,360 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""``collect``: the explicit sweep of forks whose expiry has passed, and what it never touches."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import pytest
+
+from flux_engine.clone import CloneUsageError, WallClock, leaf, start_clone
+from flux_engine.clone import gc as gc_module
+from flux_engine.clone.directory import CloneDirectory, new_manifest
+from flux_engine.clone.fork import fork_clone
+from flux_engine.clone.gc import GcReport, collect
+from flux_engine.store.blobs import write_blob
+from flux_engine.store.media import RECORD_JSON
+from tests.clone._recorded import Recorded, build
+
+NOW = 1_800_000_000_000
+DIGEST = "sha256:" + "cd" * 32
+SOURCE: Dict[str, object] = {
+    "bundle": "/b",
+    "stateDir": None,
+    "runId": "de72fa4b22711c52",
+    "simulationId": None,
+    "zone": None,
+    "reach": None,
+}
+
+
+def _clock(now: int = NOW) -> WallClock:
+    return WallClock(lambda: 0.0, lambda _: None, lambda: now)
+
+
+def _make(path: Path, *, expires: Optional[int] = None, forked: bool = True, ticks: int = 2) -> str:
+    """A clone directory with *ticks* ticks, a checkpoint store and the control files; its id."""
+    fork: Optional[Dict[str, Any]] = None
+    if forked:
+        fork = {
+            "parent": "sha256:" + "ab" * 32,
+            "tick": "1",
+            "head": DIGEST,
+            "expires": None if expires is None else str(expires),
+        }
+    manifest = new_manifest(
+        clone=DIGEST,
+        plan_digest=DIGEST,
+        g_ms=1_700_000_000_000,
+        tick_ms=86_400_000,
+        input_digest=DIGEST,
+        genesis=DIGEST,
+        kernel="0.2.0",
+        streams=["events", "members"],
+        fork=fork,
+    )
+    with CloneDirectory.create(path, manifest, SOURCE) as directory:
+        for k in range(1, ticks + 1):
+            parts = {"events": b'{"k":%d}\n' % k, "members": b""}
+            body = {name: leaf.StreamTick.of(data) for name, data in parts.items()}
+            directory.write_tick(k, parts, leaf.tick_leaf(k, body))
+        write_blob(directory.checkpoint_store, RECORD_JSON, b'{"a":1}')
+        directory.write_receipt(b"{}")
+    for name in ("control.json", "live.json", "control.lock"):
+        (path / name).write_bytes(b"{}")
+    return str(manifest["cloneId"])
+
+
+def _names(entries: Any) -> List[str]:
+    return sorted(Path(entry.path).name for entry in entries)
+
+
+def test_an_expired_fork_is_removed_whole_and_a_live_one_is_not(tmp_path: Path) -> None:
+    gone_id = _make(tmp_path / "gone", expires=NOW)
+    _make(tmp_path / "later", expires=NOW + 1)
+    _make(tmp_path / "none", expires=None)
+    _make(tmp_path / "plain", forked=False)
+    (tmp_path / "notes").mkdir()
+    (tmp_path / "notes" / "a.txt").write_text("a", "utf-8")
+    report = collect([tmp_path], clock=_clock())
+    assert _names(report.removed) == ["gone"]
+    assert report.removed[0].clone_id == gone_id
+    assert report.removed[0].path == str(tmp_path / "gone")
+    assert _names(report.not_expired) == ["later", "none", "plain"]
+    assert report.kept == ()
+    assert not (tmp_path / "gone").exists()
+    assert [p.name for p in sorted(tmp_path.iterdir())] == ["later", "none", "notes", "plain"]
+    assert (tmp_path / "notes" / "a.txt").read_text("utf-8") == "a"
+    for name in ("later", "none", "plain"):
+        assert CloneDirectory.open(tmp_path / name).committed_tick() == 2
+
+
+def test_a_clone_without_an_expiry_is_never_removed(tmp_path: Path) -> None:
+    _make(tmp_path / "none", expires=None)
+    _make(tmp_path / "plain", forked=False)
+    far = NOW * 1000
+    report = collect([tmp_path], clock=_clock(far))
+    assert report.removed == ()
+    assert [entry.expires_ms for entry in report.not_expired] == [None, None]
+    assert (tmp_path / "none").is_dir() and (tmp_path / "plain").is_dir()
+
+
+def test_a_path_may_be_one_clone_directory(tmp_path: Path) -> None:
+    _make(tmp_path / "gone", expires=5)
+    _make(tmp_path / "other", expires=5)
+    report = collect([tmp_path / "gone"], clock=_clock())
+    assert _names(report.removed) == ["gone"]
+    assert (tmp_path / "other").is_dir()
+
+
+def test_a_folder_is_read_one_level_deep(tmp_path: Path) -> None:
+    (tmp_path / "group").mkdir()
+    _make(tmp_path / "group" / "gone", expires=5)
+    report = collect([tmp_path], clock=_clock())
+    assert report.removed == () and report.kept == () and report.not_expired == ()
+    assert (tmp_path / "group" / "gone").is_dir()
+
+
+def test_a_clone_a_writer_holds_is_kept_running(tmp_path: Path) -> None:
+    _make(tmp_path / "busy", expires=5)
+    with CloneDirectory.open(tmp_path / "busy", writer=True):
+        report = collect([tmp_path], clock=_clock())
+    assert report.removed == ()
+    assert _names(report.kept) == ["busy"]
+    assert "running" in str(report.kept[0].reason)
+    assert CloneDirectory.open(tmp_path / "busy").committed_tick() == 2
+    assert _names(collect([tmp_path], clock=_clock()).removed) == ["busy"]
+
+
+def test_a_clone_that_holds_a_link_is_kept_and_nothing_is_followed(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "precious.txt").write_text("keep", "utf-8")
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    _make(folder / "linked", expires=5)
+    os.symlink(outside, folder / "linked" / "segments" / "alias")
+    report = collect([folder], clock=_clock())
+    assert report.removed == () and _names(report.kept) == ["linked"]
+    assert "link" in str(report.kept[0].reason)
+    assert (folder / "linked" / "clone.json").is_file()
+    assert (outside / "precious.txt").read_text("utf-8") == "keep"
+    assert [p.name for p in folder.iterdir()] == ["linked"], "nothing was staged"
+
+
+def test_a_link_to_a_clone_is_not_one(tmp_path: Path) -> None:
+    _make(tmp_path / "real" / "gone", expires=5)
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    os.symlink(tmp_path / "real" / "gone", folder / "alias")
+    report = collect([folder], clock=_clock())
+    assert report.removed == () and report.kept == ()
+    assert (tmp_path / "real" / "gone" / "clone.json").is_file()
+    with_link = collect([folder / "alias"], clock=_clock())
+    assert with_link.removed == () and len(with_link.kept) == 1
+    assert (tmp_path / "real" / "gone" / "clone.json").is_file()
+
+
+def test_a_folder_that_is_a_link_is_kept(tmp_path: Path) -> None:
+    _make(tmp_path / "real" / "gone", expires=5)
+    os.symlink(tmp_path / "real", tmp_path / "alias")
+    report = collect([tmp_path / "alias"], clock=_clock())
+    assert report.removed == () and len(report.kept) == 1
+    assert (tmp_path / "real" / "gone").is_dir()
+
+
+def test_a_file_the_layout_does_not_write_keeps_the_clone_where_it_is(tmp_path: Path) -> None:
+    _make(tmp_path / "mine", expires=5)
+    (tmp_path / "mine" / "notes.txt").write_text("mine", "utf-8")
+    report = collect([tmp_path], clock=_clock())
+    assert report.removed == () and _names(report.kept) == ["mine"]
+    assert "notes.txt" in str(report.kept[0].reason)
+    assert (tmp_path / "mine" / "notes.txt").read_text("utf-8") == "mine"
+    assert (tmp_path / "mine" / "clone.json").is_file()
+
+
+def test_a_file_that_appears_while_a_clone_is_removed_stays_in_the_staged_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make(tmp_path / "mine", expires=5)
+    real = gc_module._walk
+    planted: List[Path] = []
+
+    def plant(fd: int, kind: str, prefix: str, *, remove: bool, found: Any) -> None:
+        if remove and not planted:
+            (staged,) = [p for p in tmp_path.iterdir() if p.name.startswith(".flux-gc-")]
+            (staged / "late.txt").write_text("late", "utf-8")
+            planted.append(staged)
+        real(fd, kind, prefix, remove=remove, found=found)
+
+    monkeypatch.setattr(gc_module, "_walk", plant)
+    report = collect([tmp_path], clock=_clock())
+    (staged,) = planted
+    assert not (tmp_path / "mine").exists()
+    assert [p.name for p in staged.iterdir()] == ["late.txt"]
+    assert report.removed == () and len(report.kept) == 1
+    assert "late.txt" in str(report.kept[0].reason)
+    assert report.kept[0].path == str(staged)
+
+
+def test_a_staged_leftover_of_a_cut_gc_is_finished_by_the_next(tmp_path: Path) -> None:
+    clone_id = _make(tmp_path / "cut", expires=5)
+    staged = tmp_path / ".flux-gc-0123456789abcdef"
+    (tmp_path / "cut").rename(staged)
+    (staged / "clone.json").unlink()
+    (staged / "leaves.ndjson").unlink()
+    report = collect([tmp_path], clock=_clock())
+    assert not staged.exists()
+    assert [entry.path for entry in report.removed] == [str(staged)]
+    assert clone_id not in json.dumps([e.path for e in report.removed])
+    assert report.kept == ()
+
+
+def test_a_staged_leftover_holding_an_unknown_file_is_kept_with_its_file(tmp_path: Path) -> None:
+    _make(tmp_path / "cut", expires=5)
+    staged = tmp_path / ".flux-gc-0123456789abcdef"
+    (tmp_path / "cut").rename(staged)
+    (staged / "notes.txt").write_text("mine", "utf-8")
+    report = collect([tmp_path], clock=_clock())
+    assert report.removed == () and [e.path for e in report.kept] == [str(staged)]
+    assert [p.name for p in staged.iterdir()] == ["notes.txt"]
+    again = collect([tmp_path], clock=_clock())
+    assert len(again.kept) == 1 and (staged / "notes.txt").is_file()
+
+
+def test_a_staged_leftover_that_holds_a_link_is_kept(tmp_path: Path) -> None:
+    _make(tmp_path / "cut", expires=5)
+    staged = tmp_path / ".flux-gc-0123456789abcdef"
+    (tmp_path / "cut").rename(staged)
+    os.symlink(tmp_path, staged / "alias")
+    report = collect([tmp_path], clock=_clock())
+    assert report.removed == () and len(report.kept) == 1
+    assert (staged / "clone.json").is_file()
+
+
+def test_a_dry_run_removes_nothing_and_lists_what_would_go(tmp_path: Path) -> None:
+    _make(tmp_path / "gone", expires=5)
+    _make(tmp_path / "later", expires=NOW + 5)
+    staged = tmp_path / ".flux-gc-0123456789abcdef"
+    _make(tmp_path / "cut", expires=5)
+    (tmp_path / "cut").rename(staged)
+    before = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*"))
+    report = collect([tmp_path], dry_run=True, clock=_clock())
+    assert report.dry_run
+    assert sorted(entry.path for entry in report.removed) == sorted(
+        [str(tmp_path / "gone"), str(staged)]
+    )
+    assert _names(report.not_expired) == ["later"]
+    assert sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*")) == before
+    assert report.as_document()["dryRun"] is True
+
+
+def test_a_folder_others_can_write_to_is_not_collected_from(tmp_path: Path) -> None:
+    folder = tmp_path / "open"
+    folder.mkdir()
+    _make(folder / "gone", expires=5)
+    folder.chmod(0o777)
+    try:
+        report = collect([folder], clock=_clock())
+    finally:
+        folder.chmod(0o700)
+    assert report.removed == () and len(report.kept) == 1
+    assert (folder / "gone" / "clone.json").is_file()
+
+
+def test_a_clone_owned_by_another_user_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make(tmp_path / "theirs", expires=5)
+    monkeypatch.setattr(gc_module, "_user", lambda: os.geteuid() + 1)
+    report = collect([tmp_path], clock=_clock())
+    assert report.removed == ()
+    assert (tmp_path / "theirs" / "clone.json").is_file()
+
+
+def test_a_clone_others_can_write_to_is_kept(tmp_path: Path) -> None:
+    _make(tmp_path / "open", expires=5)
+    (tmp_path / "open").chmod(0o777)
+    try:
+        report = collect([tmp_path], clock=_clock())
+    finally:
+        (tmp_path / "open").chmod(0o700)
+    assert report.removed == () and len(report.kept) == 1
+
+
+def test_a_clone_json_that_does_not_read_is_kept(tmp_path: Path) -> None:
+    _make(tmp_path / "bad", expires=5)
+    (tmp_path / "bad" / "clone.json").write_text("{not json", "utf-8")
+    report = collect([tmp_path], clock=_clock())
+    assert report.removed == () and _names(report.kept) == ["bad"]
+    assert (tmp_path / "bad" / "clone.json").is_file()
+
+
+def test_a_missing_path_is_a_usage_error(tmp_path: Path) -> None:
+    with pytest.raises(CloneUsageError):
+        collect([tmp_path / "nowhere"], clock=_clock())
+    with pytest.raises(CloneUsageError):
+        collect([], clock=_clock())
+
+
+def test_several_paths_are_each_swept(tmp_path: Path) -> None:
+    _make(tmp_path / "a" / "gone", expires=5)
+    _make(tmp_path / "b" / "gone", expires=5)
+    report = collect([tmp_path / "a", tmp_path / "b"], clock=_clock())
+    assert len(report.removed) == 2 and not (tmp_path / "a" / "gone").exists()
+    assert not (tmp_path / "b" / "gone").exists()
+
+
+def test_the_document_has_its_shape(tmp_path: Path) -> None:
+    _make(tmp_path / "gone", expires=5)
+    _make(tmp_path / "later", expires=NOW + 7)
+    document = collect([tmp_path], clock=_clock()).as_document()
+    assert json.loads(json.dumps(document)) == document
+    assert set(document) == {"dryRun", "removed", "kept", "notExpired"}
+    assert set(document["removed"][0]) == {"path", "cloneId", "reason", "expires"}
+    assert document["notExpired"][0]["expires"] == str(NOW + 7)
+    assert document["removed"][0]["expires"] == "5"
+
+
+def test_a_fork_made_by_fork_clone_is_collected_when_its_time_comes(tmp_path: Path) -> None:
+    recorded: Recorded = build(tmp_path / "recorded")
+    parent = tmp_path / "parent"
+    start_clone(
+        recorded.bundle,
+        run_id=recorded.run_id,
+        state_dir=recorded.state,
+        clone_dir=parent,
+        ticks=2,
+    )
+    folder = tmp_path / "forks"
+    report = fork_clone(
+        parent,
+        clone_dir_new=folder / "short",
+        at=1,
+        ttl="PT1H",
+        state_dir=recorded.state,
+        clock=_clock(),
+    )
+    fork_clone(
+        parent,
+        clone_dir_new=folder / "long",
+        at=2,
+        ttl="P30D",
+        state_dir=recorded.state,
+        clock=_clock(),
+    )
+    fork_clone(parent, clone_dir_new=folder / "open", at=2, state_dir=recorded.state)
+    assert report.expires_ms == NOW + 3_600_000
+    early = collect([folder], clock=_clock(NOW + 3_599_999))
+    assert early.removed == () and len(early.not_expired) == 3
+    late = collect([folder], clock=_clock(NOW + 3_600_000))
+    assert _names(late.removed) == ["short"] and late.removed[0].clone_id == report.clone_id
+    assert _names(late.not_expired) == ["long", "open"]
+    assert (parent / "clone.json").is_file()
+    assert isinstance(late, GcReport)

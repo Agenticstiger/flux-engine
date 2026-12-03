@@ -20,6 +20,12 @@ a 32-byte random nonce), ``g`` and ``tickMs`` as decimal strings, the bundle's `
 ``genesis`` run digest, the ``kernel`` and the ``streams`` the clone writes. The tree head never
 reads the identity, so two clones of the same world share a head and differ in ``cloneId``.
 
+A clone made by ``clone fork`` also holds a ``fork`` member, ``{parent, tick, head, expires}``: the
+parent's ``cloneId``, the tick it was forked at and the head through it (a decimal string and a
+digest), and the instant after which ``clone gc`` may collect it, in decimal milliseconds, or
+``null`` for a clone that is never collected. Nothing the head, a leaf or a checkpoint binds reads
+the member.
+
 **The stream namespace.** Stream files live one level down, under ``segments/streams/``, so no
 exposeId can collide with a tick manifest's name. An exposeId is the engine's identifier shape
 (``IDENTIFIER_PATTERN``) and two streams equal once case is folded are refused, because on a
@@ -131,11 +137,16 @@ _LOCK_RETRY_STEP = 0.01
 _MANIFEST_KEYS = frozenset(
     {"cloneId", "format", "g", "genesis", "inputDigest", "kernel", "preimage", "streams", "tickMs"}
 )
+#: The optional ``fork`` member of a manifest, which only a forked clone holds.
+_FORK_KEY = "fork"
+_FORK_KEYS = frozenset({"expires", "head", "parent", "tick"})
 _PREIMAGE_KEYS = frozenset({"clone", "nonce", "planDigest"})
 _SEGMENT_KEYS = frozenset({"entries", "format", "leaf", "streams", "tick"})
 _SEGMENT_FORMAT = "flux-clone-segment/1"
 _DIGEST = re.compile(r"\Asha256:[0-9a-f]{64}\Z")
 _NONCE = re.compile(r"\A[0-9a-f]{64}\Z")
+_POSITIVE = re.compile(r"\A[1-9][0-9]*\Z")
+_WHOLE = re.compile(r"\A(?:0|[1-9][0-9]*)\Z")
 _DECIMAL = re.compile(r"\A(?:0|-?[1-9][0-9]*)\Z")
 _MANIFEST_NAME = re.compile(r"\A([0-9]{12})\.manifest\.json\Z")
 _SEGMENT_NAME = re.compile(r"\A([0-9]{12})\.ndjson\Z")
@@ -208,10 +219,12 @@ def new_manifest(
     genesis: str,
     kernel: str,
     streams: Sequence[str],
+    fork: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """A clone manifest with a fresh identity: a new 32-byte nonce from ``os.urandom``.
 
     *clone* is the digest of the clone block, *plan_digest* the plan's, *genesis* the run digest.
+    *fork*, for a clone made by ``clone fork``, is the ``fork`` member (see the module docstring).
     """
     preimage = {"clone": clone, "nonce": os.urandom(32).hex(), "planDigest": plan_digest}
     manifest: Dict[str, Any] = {
@@ -225,6 +238,8 @@ def new_manifest(
         "streams": sorted(streams),
         "tickMs": str(tick_ms),
     }
+    if fork is not None:
+        manifest[_FORK_KEY] = dict(fork) if isinstance(fork, Mapping) else fork
     _check_manifest(manifest)
     return manifest
 
@@ -237,10 +252,26 @@ def _check_expose_id(expose_id: object) -> str:
     return expose_id
 
 
+def _check_fork(fork: object) -> None:
+    """Refuse a ``fork`` member that is not the closed shape."""
+    if not isinstance(fork, Mapping) or frozenset(fork) != _FORK_KEYS:
+        raise CloneDirectoryError(f"fork holds exactly {sorted(_FORK_KEYS)}")
+    for key in ("parent", "head"):
+        if not isinstance(fork[key], str) or not _DIGEST.match(fork[key]):
+            raise CloneDirectoryError(f"fork.{key} is sha256: and 64 lowercase hex digits")
+    if not isinstance(fork["tick"], str) or not _POSITIVE.match(fork["tick"]):
+        raise CloneDirectoryError("fork.tick is a decimal string above zero")
+    expires = fork["expires"]
+    if expires is not None and not (isinstance(expires, str) and _WHOLE.match(expires)):
+        raise CloneDirectoryError("fork.expires is a decimal string of milliseconds, or null")
+
+
 def _check_manifest(manifest: Mapping[str, Any]) -> None:
     """Refuse a manifest that is not the closed shape, or whose ``cloneId`` is not its preimage's."""
-    if not isinstance(manifest, Mapping) or frozenset(manifest) != _MANIFEST_KEYS:
+    if not isinstance(manifest, Mapping) or frozenset(manifest) - {_FORK_KEY} != _MANIFEST_KEYS:
         raise CloneDirectoryError("clone.json holds exactly the clone manifest's keys")
+    if _FORK_KEY in manifest:
+        _check_fork(manifest[_FORK_KEY])
     if manifest["format"] != DIRECTORY_FORMAT:
         raise CloneDirectoryError(f"clone.json says format {DIRECTORY_FORMAT!r}")
     for key in ("cloneId", "genesis", "inputDigest"):
