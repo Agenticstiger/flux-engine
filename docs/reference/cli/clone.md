@@ -179,6 +179,7 @@ fluxsim clone try ./library --watch
 | `--ticks` | `N` | how many ticks to run (default 10) |
 | `--rows` | `N` | how many rows of each stream to print per tick (default 3) |
 | `--tick` | `DURATION` | the length of a tick: whole days, hours, minutes or seconds (default P1D) |
+| `--profile` | `FILE` | the profile document the bundle's Simulation pins, as fluxsim run --profile takes it: a bundle that fluxsim init wrote from a profile needs it |
 | `--watch` |  | try the bundle again each time one of its .flux.yml or .fluid.yml documents (or .yaml) or its flux.lock changes, until interrupted |
 | `--save` | `DIR` | write the demo world's bundle into DIR, a new or empty directory, and run nothing |
 | `-j, --json` |  | emit machine-readable JSON |

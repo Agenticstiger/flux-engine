@@ -443,6 +443,16 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   the last request it acknowledged and its badge, and `--watch` reads again every second until interrupted.
 - The stop at a date is `--until T` on `clone start`, `step`, `resume` and `up`; `--to` names a target. The date
   flag of the first three was `--to T` and never shipped in a release, so there is no alias.
+- `fluxsim init --clone` writes the clone's `continuation` block into the Simulation it writes, from the contract and
+  the profile. Each history that an events emit reads gets an entry: its `dwell` is the profile's version lengths and
+  its `end.hazardPerYear` is the history's end share turned into a constant hazard over the span an entity is watched
+  for (the rows the profile counts per entity times the mean version length); a history with no end share, or one of 0
+  or 1, is written with no `end` and the output says so. Each history it cannot continue is left out and named with its
+  reason (`FLX-3403`: no events emit reads it, or the plan refuses the block, such as an INT key spread over a range);
+  when none can be continued nothing is written and the exit code is 1. The engine's own plan accepts the block before
+  anything is written. Without the flag every file is the bytes it was. The output ends with `clone try` and `clone start`
+  hints, and `--json` gains `artifacts.clone` with `histories`, `streams`, `refusals` and `next`. `fluxsim clone try`
+  gains `--profile FILE` for a bundle whose Simulation pins a profile, which every bundle `init` writes from a profile does.
 
 ## 0.14.0 - 2026-11-29
 

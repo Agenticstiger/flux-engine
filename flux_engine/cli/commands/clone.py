@@ -284,6 +284,15 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         help="the length of a tick: whole days, hours, minutes or seconds (default P1D)",
     )
     try_p.add_argument(
+        "--profile",
+        default=None,
+        metavar="FILE",
+        help=(
+            "the profile document the bundle's Simulation pins, as fluxsim run --profile takes "
+            "it: a bundle that fluxsim init wrote from a profile needs it"
+        ),
+    )
+    try_p.add_argument(
         "--watch",
         action="store_true",
         help=(
@@ -1104,6 +1113,8 @@ def _try_usage(args: argparse.Namespace) -> Optional[str]:
         return "--save is an empty path; give a new or empty directory"
     if args.save is not None and args.bundle is not None:
         return "--save writes the demo world; give it no bundle"
+    if args.profile is not None and args.bundle is None:
+        return "--profile is the profile a bundle pins; the demo world pins none"
     if args.save is not None and args.watch:
         return "--save writes the demo world and runs nothing; watch the saved bundle afterwards"
     if args.watch and args.bundle is None:
@@ -1131,7 +1142,11 @@ def _cmd_clone_try(args: argparse.Namespace) -> int:
         from flux_engine.clone.ticks import parse_tick
 
         report = try_clone(
-            args.bundle, ticks=args.ticks, rows=args.rows, tick_ms=parse_tick(args.tick)
+            args.bundle,
+            ticks=args.ticks,
+            rows=args.rows,
+            tick_ms=parse_tick(args.tick),
+            profile=args.profile,
         )
         return report.as_document(), _try_text(report)
 
@@ -1194,6 +1209,7 @@ def _watch(args: argparse.Namespace) -> int:
             ticks=args.ticks,
             rows=args.rows,
             tick_ms=tick_ms,
+            profile=args.profile,
             show=show,
             refused=refused,
         )

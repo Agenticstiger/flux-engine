@@ -32,6 +32,11 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
             "write one bundle for each profile overlay, such as what if the table doubles",
         ),
         Example(
+            "fluxsim init bundle --contract contract.plans.fluid.yaml \\\n"
+            "    --profile plans.profile.json --clone",
+            "also write the block a living clone runs the versioned tables on with",
+        ),
+        Example(
             "fluxsim init bundle --contract contract.orders.fluid.yaml \\\n"
             "    --profile orders.profile.json --consumers consumers.yml",
             "declare what your consumers' SQL needs: its levels, and report the rest",
@@ -68,6 +73,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     _add_input_options(init_p)
     _add_check_options(init_p)
     _add_shape_options(init_p)
+    _add_clone_option(init_p)
     _add_json_flag(init_p)
 
     init_p.set_defaults(stage_name="init")
@@ -186,21 +192,40 @@ def _add_shape_options(init_p: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_clone_option(init_p: argparse.ArgumentParser) -> None:
+    """The option that writes the block a living clone runs a history on with."""
+    init_p.add_argument(
+        "--clone",
+        action="store_true",
+        help=(
+            "with --contract and --profile: also write the clone's continuation block "
+            "(docs/adr/0043), one entry for each history that an events emit reads: its dwell is "
+            "the profile's version lengths and its hazard of ending comes from the profile's end "
+            "share. A history that cannot be continued is left out and named with its reason; "
+            "when none can be, nothing is written and the exit code is 1. Without the flag the "
+            "files are the same as ever"
+        ),
+    )
+
+
 def _cmd_init(args: argparse.Namespace) -> int:
     from flux_engine.cli._init import run_init
 
+    result = run_init(
+        args.directory,
+        contract=args.contract,
+        profile=args.profile,
+        strict=args.strict,
+        allow=tuple(args.allow or ()),
+        request=args.request,
+        overlays=tuple(args.overlay or ()),
+        consumers=args.consumers,
+        window=tuple(args.window) if args.window else None,
+        history=args.history,
+        clone=args.clone,
+    )
     return _print_result(
-        run_init(
-            args.directory,
-            contract=args.contract,
-            profile=args.profile,
-            strict=args.strict,
-            allow=tuple(args.allow or ()),
-            request=args.request,
-            overlays=tuple(args.overlay or ()),
-            consumers=args.consumers,
-            window=tuple(args.window) if args.window else None,
-            history=args.history,
-        ),
+        result,
         as_json=args.json,
+        next_steps=tuple(result.artifacts.get("clone", {}).get("next", ())),
     )

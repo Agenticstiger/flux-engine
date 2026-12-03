@@ -215,6 +215,10 @@
         "note": "write one bundle for each profile overlay, such as what if the table doubles"
       },
       {
+        "command": "fluxsim init bundle --contract contract.plans.fluid.yaml \\\n    --profile plans.profile.json --clone",
+        "note": "also write the block a living clone runs the versioned tables on with"
+      },
+      {
         "command": "fluxsim init bundle --contract contract.orders.fluid.yaml \\\n    --profile orders.profile.json --consumers consumers.yml",
         "note": "declare what your consumers' SQL needs: its levels, and report the rest"
       }
@@ -387,6 +391,21 @@
         "required": false,
         "help": "with --contract and --profile: a YAML file of a declared history and its projections (the namespace's history, snapshots, events, periods and asOf, and an optional timeBounds), merged into the bundle in place of the ones init would infer; counted layouts, exact allotments and the ended status's weight are written to fit it",
         "metavar": "FILE",
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "--clone"
+        ],
+        "dest": "clone",
+        "nargs": 0,
+        "const": "True",
+        "default": "False",
+        "type": null,
+        "required": false,
+        "help": "with --contract and --profile: also write the clone's continuation block (docs/adr/0043), one entry for each history that an events emit reads: its dwell is the profile's version lengths and its hazard of ending comes from the profile's end share. A history that cannot be continued is left out and named with its reason; when none can be, nothing is written and the exit code is 1. Without the flag the files are the same as ever",
+        "metavar": null,
         "choices": null
       },
       {
@@ -3250,6 +3269,21 @@
         "required": false,
         "help": "the length of a tick: whole days, hours, minutes or seconds (default P1D)",
         "metavar": "DURATION",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--profile"
+        ],
+        "dest": "profile",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the profile document the bundle's Simulation pins, as fluxsim run --profile takes it: a bundle that fluxsim init wrote from a profile needs it",
+        "metavar": "FILE",
         "choices": null
       },
       {

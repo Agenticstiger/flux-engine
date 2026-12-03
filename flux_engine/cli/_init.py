@@ -155,6 +155,7 @@ def run_init(
     consumers: Optional[str] = None,
     window: Optional[Tuple[str, str]] = None,
     history: Optional[str] = None,
+    clone: bool = False,
 ) -> StageResult:
     """Scaffold *directory* and report it as a :class:`StageResult`.
 
@@ -167,6 +168,9 @@ def run_init(
     something, is a file, or a write failed. The command line itself was well
     formed in those cases, which is what exit ``2`` is reserved for, so a
     wrapper can tell "pick another name" from "fix the invocation".
+
+    *clone* (``--clone``) writes the clone's ``continuation`` block into the Simulation of a bundle
+    written from a contract and a profile (:func:`_clone_declared`).
     """
     if not directory.strip():
         return StageResult(
@@ -179,6 +183,7 @@ def run_init(
         _request_refused(contract, profile, request),
         _flags_refused(contract, profile, strict, allow),
         _overlays_need_inputs(overlays, contract, profile),
+        _clone_refused(clone, contract, profile, overlays),
     ):
         if refused is not None:
             return refused
@@ -190,7 +195,14 @@ def run_init(
         return declared
     if contract is not None and profile is not None:
         asked = _AuthorRequest(
-            contract, profile, strict, allow, consumers=consumers, window=given, history=declared
+            contract,
+            profile,
+            strict,
+            allow,
+            consumers=consumers,
+            window=given,
+            history=declared,
+            clone=clone,
         )
         if overlays:
             return run_author_overlays(directory, asked, overlays)
@@ -220,6 +232,33 @@ def _request_refused(
             stage="init",
             exit_code=2,
             stderr=("init: --request needs --contract, which the profile request is made from"),
+        )
+    return None
+
+
+def _clone_refused(
+    clone: bool, contract: Optional[str], profile: Optional[str], overlays: Tuple[str, ...]
+) -> Optional[StageResult]:
+    """The refusal (exit ``2``) of ``--clone`` without a contract and a profile, or beside ``--overlay``."""
+    if not clone:
+        return None
+    if contract is None or profile is None:
+        return StageResult(
+            stage="init",
+            exit_code=2,
+            stderr=(
+                "init: --clone needs --contract and --profile: the continuation block is derived "
+                "from what the profile measured of each history"
+            ),
+        )
+    if overlays:
+        return StageResult(
+            stage="init",
+            exit_code=2,
+            stderr=(
+                "init: --clone writes one bundle's block, and --overlay writes one bundle for each "
+                "overlay; write the bundle you mean to clone without --overlay"
+            ),
         )
     return None
 
@@ -658,6 +697,7 @@ class _AuthorRequest:
     consumers: Optional[str] = None
     window: Optional[Tuple[str, str]] = None
     history: Optional[Any] = None
+    clone: bool = False
 
 
 def _authored(asked: _AuthorRequest, overlay: Optional[Any]) -> Any:
@@ -775,6 +815,12 @@ def run_author(directory: str, asked: _AuthorRequest) -> StageResult:
     bundle = _authored(asked, None)
     if isinstance(bundle, StageResult):
         return bundle
+    declared = None
+    if asked.clone:
+        declared = _clone_declared(bundle, asked)
+        if isinstance(declared, StageResult):
+            return declared
+        bundle = replace(bundle, files=declared.files)
     request = _request_path(directory, bundle)
     try:
         names = write_project(Path(directory), lambda: bundle.files)
@@ -783,7 +829,122 @@ def run_author(directory: str, asked: _AuthorRequest) -> StageResult:
     written = _write_request(request, bundle)
     if isinstance(written, StageResult):
         return _naming_what_stays(written, _remove(Path(directory), names, request))
-    return _described(directory, bundle, names, asked.contract, asked.profile, written)
+    described = _described(directory, bundle, names, asked.contract, asked.profile, written)
+    if declared is None:
+        return described
+    return _clone_described(described, declared, directory, asked.profile)
+
+
+@dataclass(frozen=True)
+class _CloneDeclared:
+    """The block ``--clone`` wrote: the files that hold it, what it continues and what it left out."""
+
+    files: Tuple[Any, ...]
+    candidates: Tuple[Any, ...]
+    left: Tuple[Any, ...]
+
+
+def _clone_declared(bundle: Any, asked: _AuthorRequest) -> Any:
+    """The bundle's files with the ``continuation`` block written, or the refusal (exit ``1``).
+
+    Each history the Simulation declares gets an entry made from the profile
+    (:func:`flux_engine.author.continuation.derive_continuation`), and the engine's own plan accepts
+    the block before anything is written (:func:`~flux_engine.author.continuation.check_by_plan`).
+    A history that cannot be continued is left out and named with its reason. When none can be,
+    nothing is written: init never leaves a partial project.
+    """
+    from flux_engine.author.continuation import check_by_plan, derive_continuation, with_block
+    from flux_engine.core.errors import FluxError
+    from flux_engine.seam.coverage import printable
+
+    simulation = _simulation_document(bundle)
+    try:
+        derived = derive_continuation(simulation)
+        kept, refused = check_by_plan(bundle.files, derived.candidates, Path(asked.profile))
+    except ValueError as error:
+        return StageResult(stage="init", exit_code=1, stderr=f"init: {printable(str(error))}")
+    except (FluxError, OSError) as error:
+        return _authoring_refused(error, asked.contract)
+    left = (*derived.left, *refused)
+    if not kept:
+        lines = [
+            "init: --clone found no history it can continue, and writes nothing:",
+            *(f"  {printable(held.emit)}: {held.code}: {printable(held.reason)}" for held in left),
+        ]
+        if not left:
+            lines.append(
+                "  the bundle declares no history; a profile with a table's history gives one"
+            )
+        return StageResult(
+            stage="init",
+            exit_code=1,
+            _artifacts={
+                "code": left[0].code if left else "FLX-3403",
+                "clone": {
+                    "histories": [],
+                    "streams": [],
+                    "refusals": [held.as_document() for held in left],
+                },
+            },
+            stderr="\n".join(lines),
+            error_code=left[0].code if left else "FLX-3403",
+        )
+    return _CloneDeclared(
+        files=with_block(bundle.files, [held.member for held in kept]),
+        candidates=tuple(kept),
+        left=tuple(left),
+    )
+
+
+def _simulation_document(bundle: Any) -> Dict[str, Any]:
+    """The Simulation document a bundle's files hold."""
+    import yaml
+
+    for entry in bundle.files:
+        if entry.name == "simulation.flux.yml":
+            loaded = yaml.safe_load(entry.data)
+            return loaded if isinstance(loaded, dict) else {}
+    return {}
+
+
+def _clone_described(
+    result: StageResult, declared: _CloneDeclared, directory: str, profile: str
+) -> StageResult:
+    """*result*, the bundle's description, with what ``--clone`` made of each history added."""
+    from flux_engine.seam.coverage import printable
+
+    lines: List[str] = []
+    for held in declared.candidates:
+        lines.append(
+            f"continuation: {printable(held.emit)} ({'; '.join(held.notes)}); "
+            f"streams: {', '.join(printable(name) for name in held.streams)}"
+        )
+    for gone in declared.left:
+        lines.append(
+            f"continuation: {printable(gone.emit)} left out ({gone.code}): {printable(gone.reason)}"
+        )
+    prefix = command_prefix()
+    quoted = shlex.quote(directory)
+    hints = [
+        f"{prefix} clone try {quoted} --profile {shlex.quote(profile)}   "
+        "the first ticks of the clone, then it is removed",
+        f"{prefix} clone start {quoted} --run-id <id> --clone-dir ./clone   "
+        f"after `{prefix} run {quoted} --profile {shlex.quote(profile)}` prints the run id",
+    ]
+    head, sep, tail = result.stdout.rpartition("\n\nnext:")
+    text = (
+        f"{head}\n\n" + "\n".join(lines) + f"{sep}{tail}"
+        if sep
+        else (result.stdout + "\n\n" + "\n".join(lines))
+    )
+    artifacts = dict(result.artifacts)
+    artifacts["clone"] = {
+        "histories": [held.member for held in declared.candidates],
+        "streams": sorted({name for held in declared.candidates for name in held.streams}),
+        "refusals": [held.as_document() for held in declared.left],
+        "next": hints,
+    }
+    return replace(result, _artifacts=artifacts, stdout=text)
 
 
 def _request_path(directory: str, bundle: Any) -> Optional[Path]:

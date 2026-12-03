@@ -118,14 +118,17 @@ def _instant(ms: int) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _genesis(bundle: Path, state: Path) -> str:
-    """Plan and apply *bundle* into *state*; its run id, or its refusal raised."""
+def _genesis(bundle: Path, state: Path, profile: Union[str, Path, None] = None) -> str:
+    """Plan and apply *bundle* into *state*; its run id, or its refusal raised.
+
+    *profile* is the profile document the Simulation pins, when it pins one.
+    """
     from flux_engine.core.errors import FluxError, get
     from flux_engine.stages.pipeline import PlannedRowsAboveCeiling
     from flux_engine.stages.run import run
 
     try:
-        result = run(bundle, state_dir=state, most_rows=MOST_GENESIS_ROWS)
+        result = run(bundle, state_dir=state, most_rows=MOST_GENESIS_ROWS, profile=profile)
     except PlannedRowsAboveCeiling as error:
         raise CloneError(
             f"the genesis plans {error.rows:,} rows, above the {MOST_GENESIS_ROWS:,} a try runs; "
@@ -212,10 +215,12 @@ def try_clone(
     ticks: int = 10,
     rows: int = 3,
     tick_ms: int = _DAY_MS,
+    profile: Union[str, Path, None] = None,
 ) -> TryReport:
     """Run *bundle*'s genesis and *ticks* ticks of a clone of it, in a directory removed after.
 
-    With no *bundle*, the built-in demo world (:mod:`flux_engine.clone.demo`). *rows* is how many
+    With no *bundle*, the built-in demo world (:mod:`flux_engine.clone.demo`). *profile* is the
+    profile document a bundle's Simulation pins, as ``fluxsim run --profile`` takes it. *rows* is how many
     rows of each stream and tick the report holds. The genesis run, the clone and every file of
     both live in one temporary directory, made owner-only by :mod:`tempfile`; it is removed when
     the try returns or raises, though not when the process is killed. ``SIGINT`` or ``SIGTERM``
@@ -234,7 +239,7 @@ def try_clone(
         else:
             source, world, named = Path(bundle), "bundle", str(bundle)
         state = base / "state"
-        run_id = _genesis(source, state)
+        run_id = _genesis(source, state, profile)
         clone_dir = base / "clone"
         report = start_clone(
             source,
@@ -280,6 +285,7 @@ def watch_clone(
     ticks: int = 10,
     rows: int = 3,
     tick_ms: int = _DAY_MS,
+    profile: Union[str, Path, None] = None,
     show: Callable[[TryReport], None],
     refused: Optional[Callable[[Exception], None]] = None,
     sleep: Callable[[float], None] = time.sleep,
@@ -310,7 +316,9 @@ def watch_clone(
                 seen = now
                 runs += 1
                 try:
-                    show(try_clone(target, ticks=ticks, rows=rows, tick_ms=tick_ms))
+                    show(
+                        try_clone(target, ticks=ticks, rows=rows, tick_ms=tick_ms, profile=profile)
+                    )
                 except (FluxError, CloneError, OSError, ValueError) as error:
                     if refused is None:
                         raise
