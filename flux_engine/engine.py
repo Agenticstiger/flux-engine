@@ -478,7 +478,7 @@ async def clone_try(
 
 
 async def clone_up(
-    bundle: Union[str, Path],
+    bundle: Union[str, Path, None] = None,
     *,
     ticks: Optional[int] = None,
     until: Optional[str] = None,
@@ -489,8 +489,12 @@ async def clone_up(
     detach: bool = False,
     state_dir: Union[str, Path, None] = None,
     timeout: Optional[float] = None,
+    profile: Union[str, Path, None] = None,
 ) -> StageResult:
     """``fluxsim clone up``, off the event loop: run *bundle*'s genesis and start a clone of it.
+
+    With no *bundle*, the built-in demo world, written under *state_dir*. *profile* is the profile
+    document the bundle's Simulation pins, when it pins one, as ``run`` takes it.
 
     A clone that runs on outlives a call (a facade call runs in a worker thread, its *timeout*
     only stops the waiting, and no signal handler can be set there), so without *detach* one of
@@ -514,6 +518,7 @@ async def clone_up(
         behind=behind,
         detach=detach,
         state_dir=state_dir,
+        profile=profile,
     )
 
 
@@ -559,7 +564,8 @@ async def clone_pause(
     """``fluxsim clone pause``: ask the running clone to commit the tick in hand, checkpoint and wait.
 
     The request goes through the clone's control file; *wait* is how many seconds to wait for the
-    writer's acknowledgement and *surface* names who asked (``api``, ``cli``, ``tui`` or ``mcp``).
+    writer's acknowledgement (above 0 and at most 600, else a usage error) and *surface* names who
+    asked (``api``, ``cli``, ``tui`` or ``mcp``).
     ``artifacts["control"]`` is a :class:`~flux_engine.api.clone.CloneControlResult`. A system
     without ``fcntl`` (Windows) refuses with a usage error.
     """
