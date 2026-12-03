@@ -295,6 +295,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `spread_runs` spreads a run's sum over its cells by width, `pooled_total` is the inverse-variance mean of totals
   that count the same records, and `project_onto_total` moves a member's cells onto a given total (ADR 0019,
   amendment of 2026-12-02 on a noisy history).
+- ADR 0045 records how a person or a connected program reaches a living clone: one Python API (governed clone
+  records and clone callables on `flux_engine.engine`) under every surface, the clone verbs and a built-in demo world,
+  a control file for pausing, resuming, changing the pace and stopping a running clone outside every digest, a
+  terminal view and MCP tools in extras, and one privacy badge. ADR 0043 gains an amendment: `--until` becomes the
+  stop flag of the clone commands. Nothing of it is built yet. The README's roadmap says what of the clone is built.
 
 ## 0.14.0 - 2026-11-29
 
