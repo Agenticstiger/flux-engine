@@ -118,6 +118,14 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   to the window's end, and the ledger and the notes say so. The ledger's `noise` entry of a member gains `read`,
   which says what was merged and projected. A release whose members clear the floor and agree on their totals writes
   the bundle it wrote before (ADR 0019, amendment of 2026-12-02 on a noisy history).
+- `init` drew a whole-number foreign key into a table the profile publishes whole (a catalogue) by picking a
+  catalogue row uniformly, even when the profile counted the key by level over the catalogue's keys. It read the key
+  as a number, a placeholder over the span of the key it references, and never as the categorical its level
+  histogram names. Such a key now declares those levels, as a text key already did: each catalogue row takes its
+  share of the children, withheld cells share what the published counts leave of the total, and noisy counts are
+  read through their point estimate. A key whose counts name a level that is no published key, that has no counts,
+  or that the profile lists among a table's history columns keeps the plan it had. A bundle moves only where its
+  contract has such a key and its profile counts it; no recorded plan changes.
 
 ### Security
 

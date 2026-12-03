@@ -16,9 +16,10 @@ ADR 0014 passed over:
   (SEAM-FIDELITY-SPEC section 2): a parent row on every row, a parent column drawn from its
   own levels, one ``given`` per column, no cycle among the exposes;
 - a foreign key into a reference expose that the profile counts by level (a ``levelHistogram/1``
-  over the keys) declares those levels, the child rows per catalogue row. A foreign key whose
-  statistic is not over the catalogue's keys draws no level, and so picks a row uniformly
-  (:func:`catalogue_foreign_keys`).
+  over the keys) declares those levels, the child rows per catalogue row, whether the key is text
+  or a whole number (:func:`count_whole_number_keys`), some of its cells withheld or all of them
+  noisy. A foreign key whose statistic is not over the catalogue's keys draws no level, and so
+  picks a row uniformly (:func:`catalogue_foreign_keys`).
 
 Every grouping this leaves out is passed over in the ledger with the reason the generator would
 refuse it for, or the reason it is no table. The tables are read from the profile alone.
@@ -26,14 +27,19 @@ refuse it for, or the reason it is no table. The tables are read from the profil
 
 from __future__ import annotations
 
+import re
+from dataclasses import replace
 from typing import Any, Dict, List, Mapping, Optional, Protocol, Sequence, Set, Tuple
 
 from flux_engine.author.basis import Label, assumed, from_profile
 from flux_engine.author.columns import (
     DEFAULT_TOLERANCES,
     TOLERANCE_REASON,
+    ColumnContext,
     ColumnPlan,
     PropertyPlan,
+    _inside,
+    plan_column,
 )
 from flux_engine.author.given import (
     _child_cells,
@@ -50,14 +56,32 @@ from flux_stats.definitions import LEVEL_HISTOGRAM, MARGINAL_HISTOGRAM
 
 __all__ = [
     "catalogue_foreign_keys",
+    "count_whole_number_keys",
     "link_givens",
     "published_levels",
     "reference_table",
 ]
 
 _LEVELS = LEVEL_HISTOGRAM.identifier
+#: A whole number as canonical decimal text: no sign on zero, no leading zero, no plus.
+_WHOLE = re.compile(r"0|-?[1-9][0-9]*")
 _HISTOGRAM = MARGINAL_HISTOGRAM.identifier
 _CATEGORICAL = (LogicalKind.STRING, LogicalKind.BOOL)
+
+
+class Counted(Protocol):
+    """What :func:`count_whole_number_keys` reads of an expose the bundle writes."""
+
+    expose_id: str
+    columns: List[ColumnPlan]
+    kinds: Dict[str, LogicalKind]
+    contexts: Dict[str, ColumnContext]
+    derives: Dict[str, Tuple[int, str]]
+    copies: Dict[str, Any]
+    dependents: Set[str]
+    drawn_by_cliques: Set[str]
+    reference: bool
+    skipped: Optional[str]
 
 
 class Written(Protocol):
@@ -459,6 +483,7 @@ def catalogue_foreign_keys(
     keys: Optional[ContractKeys],
     references: Mapping[str, Any],
     profile: Mapping[str, Any],
+    declined: Optional[Mapping[Tuple[str, str], str]] = None,
 ) -> None:
     """Declare a foreign key into a reference expose by the keys its profile counts, else by none.
 
@@ -491,7 +516,7 @@ def catalogue_foreign_keys(
                 held = (
                     len(relationship.from_columns) == 1
                     and published is not None
-                    and expose.kinds[column_name] is LogicalKind.STRING
+                    and (expose.kinds[column_name] is LogicalKind.STRING or plan.int_levels)
                     and isinstance(levels, Mapping)
                     and set(map(str, levels)) <= set(published)
                 )
@@ -501,11 +526,21 @@ def catalogue_foreign_keys(
                         "the profile counts: the child rows of each catalogue row"
                     )
                     continue
-                _uniform(plan, expose, target.expose_id, column_name, profile)
+                why = (declined or {}).get((expose.expose_id, column_name), _NO_KEYS)
+                _uniform(plan, expose, target.expose_id, column_name, profile, why)
+
+
+#: Why a foreign key into a catalogue declares no levels, when its values are no catalogue keys.
+_NO_KEYS = "its values are not levels of the catalogue's keys, so the foreign key declares none"
 
 
 def _uniform(
-    plan: ColumnPlan, expose: Written, target: str, column: str, profile: Mapping[str, Any]
+    plan: ColumnPlan,
+    expose: Written,
+    target: str,
+    column: str,
+    profile: Mapping[str, Any],
+    why: str = _NO_KEYS,
 ) -> None:
     """Strip a foreign key into a catalogue to the draw it can keep: a uniform pick."""
     if plan.declaration:
@@ -519,8 +554,7 @@ def _uniform(
                 plan.passed.append(
                     (
                         place,
-                        "its values are not levels of the catalogue's keys, so the foreign key "
-                        "declares none: it picks a catalogue row uniformly",
+                        f"{why}: it picks a catalogue row uniformly",
                     )
                 )
     # A foreign key that may be NULL stays so: only what drew its values is dropped.
@@ -535,3 +569,130 @@ def _uniform(
     plan.choices = [_UNIFORM]
     plan.placeholder = False
     plan.how = f"a foreign key to {printable(target)}, picking a catalogue row uniformly"
+
+
+def count_whole_number_keys(
+    exposes: Sequence[Counted],
+    keys: Optional[ContractKeys],
+    references: Mapping[str, Any],
+    profile: Mapping[str, Any],
+) -> Dict[Tuple[str, str], str]:
+    """Draw a whole-number foreign key into a reference expose over the catalogue keys it counts.
+
+    A text foreign key whose profile counts it by level reads those levels as any text column does.
+    A whole-number one was read as a number, a placeholder laid over the span of the key it
+    references, and so picked a catalogue row uniformly. Its statistic is a ``levelHistogram/1``
+    over the catalogue's published keys, each written as its decimal text (SEAM-FIDELITY-SPEC
+    section 2, "A whole number is a category"), so it is read as the levels of a categorical
+    (:func:`flux_engine.author.columns.plan_column` with ``int_levels``): withheld cells share what
+    the published ones leave, and noisy counts are read through their point estimate, as for any
+    count table. The swap holds only when the column's own profile entry carries that histogram,
+    every level is a published key and lies inside the range the contract declares for the column,
+    and no rule, dependency, copy or clique sets the column. A key the profile lists among a
+    table's history columns keeps its plan: the history path declares it. Any other foreign key
+    keeps its plan too, and :func:`catalogue_foreign_keys` then decides between the levels and a
+    uniform pick. Returns, by ``(expose, column)``, why a key counted over published keys keeps its
+    plan, so the uniform pick names that reason.
+    """
+    declined: Dict[Tuple[str, str], str] = {}
+    if keys is None:
+        return declined
+    by_id = {expose.expose_id: expose for expose in exposes if expose.skipped is None}
+    for expose in exposes:
+        if expose.skipped is not None or expose.reference:
+            continue
+        tracked = _tracked(profile, expose.expose_id)
+        for relationship in keys.expose(expose.expose_id).relationships:
+            column = relationship.from_columns[0]
+            published = _whole_number_keys(relationship, by_id, references)
+            if published is None or column in tracked:
+                continue
+            why = _count_whole_number_key(expose, column, published)
+            if why is not None:
+                declined[(expose.expose_id, column)] = why
+    return declined
+
+
+def _whole_number_keys(
+    relationship: Relationship, by_id: Mapping[str, Counted], references: Mapping[str, Any]
+) -> Optional[Set[str]]:
+    """The published keys of the catalogue a one-column relationship names, when they are whole
+    numbers by the contract, else ``None``."""
+    target = by_id.get(relationship.target)
+    if (
+        target is None
+        or not target.reference
+        or len(relationship.from_columns) != 1
+        or len(relationship.to_columns) != 1
+        or target.kinds.get(relationship.to_columns[0]) is not LogicalKind.INT
+    ):
+        return None
+    table = references.get(target.expose_id)
+    published = (
+        published_levels(table, relationship.to_columns[0]) if isinstance(table, Mapping) else None
+    )
+    return set(published) if published is not None else None
+
+
+def _tracked(profile: Mapping[str, Any], expose_id: str) -> Set[str]:
+    """The columns of *expose_id* that its table's history tracks, as the profile lists them."""
+    tables = profile.get("tables")
+    table = tables.get(expose_id) if isinstance(tables, Mapping) else None
+    history = table.get("history") if isinstance(table, Mapping) else None
+    columns = history.get("columns") if isinstance(history, Mapping) else None
+    return {str(name) for name in columns} if isinstance(columns, Mapping) else set()
+
+
+def _count_whole_number_key(expose: Counted, column: str, published: Set[str]) -> Optional[str]:
+    """Swap one whole-number foreign key's plan for the catalogue keys its profile counts.
+
+    Returns why a key the profile counts over published keys keeps its plan, when that is not
+    that its levels are no keys, or ``None``.
+    """
+    context = expose.contexts.get(column)
+    positions = {plan.name: place for place, plan in enumerate(expose.columns)}
+    if (
+        context is None
+        or column not in positions
+        or expose.kinds.get(column) is not LogicalKind.INT
+        or context.foreign is None
+        or context.int_levels
+    ):
+        return None
+    counted = replace(context, int_levels=True)
+    trial = plan_column(counted)
+    levels = trial.declaration.get("levels")
+    if trial.placeholder or not isinstance(levels, Mapping) or not levels:
+        return None
+    # A level is a whole number written as canonical decimal text, as the catalogue's keys are; any
+    # other text keeps the plan, so the catalogue's own check names it.
+    texts = [str(level) for level in levels]
+    if not set(texts) <= published or not all(_WHOLE.fullmatch(text) for text in texts):
+        return None
+    if column in expose.drawn_by_cliques:
+        return "a clique draws the column, so the foreign key declares no levels of its own"
+    if column in expose.derives or column in expose.copies or column in expose.dependents:
+        return "a rule of the contract sets the column, so the foreign key declares no levels"
+    rule = context.range_rule
+    if rule is not None and not all(_inside(rule, int(text)) for text in texts):
+        return (
+            "some of the catalogue's keys it counts lie outside the range the contract declares "
+            "for the column, so the foreign key declares none"
+        )
+    expose.columns[positions[column]] = trial
+    expose.contexts[column] = counted
+    _restate_grouped_by(expose, column)
+    return None
+
+
+def _restate_grouped_by(expose: Counted, column: str) -> None:
+    """Restate why a statistic grouped by the swapped key is passed over: the key is a foreign key.
+
+    The reason was chosen while the key was still planned as a number.
+    """
+    stale = f"{printable(column)} is not a categorical column of this table"
+    fresh = f"{printable(column)} is a foreign key, so no column is drawn given it"
+    for plan in expose.columns:
+        plan.passed = [
+            (tokens, fresh if reason == stale else reason) for tokens, reason in plan.passed
+        ]
