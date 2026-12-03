@@ -3423,7 +3423,7 @@
     "class": "_FluxArgumentParser",
     "prog": "fluxsim clone up",
     "usage": null,
-    "description": "Run the bundle's genesis itself (the built-in demo world when there is no bundle), record its run in the clone, start the clone and keep it running until `fluxsim clone stop`, a signal, --ticks or --until. A target (--to) receives each tick only after the tick is committed in the clone directory, one JSON line per row, naming its stream, tick and columns; a file ends with a progress line naming its last tick and the head through it, and `clone resume --to FILE` refuses a file the clone's leaves do not match.",
+    "description": "Run the bundle's genesis itself (the built-in demo world when there is no bundle), record its run in the clone, start the clone and keep it running until `fluxsim clone stop`, a signal, --ticks or --until; with neither of the last two it needs a --pace other than max. A target (--to) receives each tick only after the tick is committed in the clone directory, one JSON line per row, naming its stream, tick and columns; a file ends with a progress line naming its last tick and the head through it, and `clone resume --to FILE` refuses a file the clone's leaves do not match.",
     "epilog": null,
     "formatter_class": "_HelpFormatter",
     "defaults": {
@@ -3516,7 +3516,7 @@
         "default": "None",
         "type": null,
         "required": false,
-        "help": "the new directory the clone lives in (default: clones/<bundle name> in the state directory)",
+        "help": "the new directory the clone lives in (default: clones/<simulation name> in the state directory)",
         "metavar": null,
         "choices": null
       },

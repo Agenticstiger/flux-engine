@@ -219,7 +219,7 @@ fluxsim clone status ./clone --watch
 
 ## `fluxsim clone up`
 
-Run the bundle's genesis itself (the built-in demo world when there is no bundle), record its run in the clone, start the clone and keep it running until `fluxsim clone stop`, a signal, --ticks or --until. A target (--to) receives each tick only after the tick is committed in the clone directory, one JSON line per row, naming its stream, tick and columns; a file ends with a progress line naming its last tick and the head through it, and `clone resume --to FILE` refuses a file the clone's leaves do not match.
+Run the bundle's genesis itself (the built-in demo world when there is no bundle), record its run in the clone, start the clone and keep it running until `fluxsim clone stop`, a signal, --ticks or --until; with neither of the last two it needs a --pace other than max. A target (--to) receives each tick only after the tick is committed in the clone directory, one JSON line per row, naming its stream, tick and columns; a file ends with a progress line naming its last tick and the head through it, and `clone resume --to FILE` refuses a file the clone's leaves do not match.
 
 ### Synopsis
 
@@ -252,7 +252,7 @@ fluxsim clone up ./library --clone-dir ./clone --ticks 30 --to ./rows.ndjson
 |---|---|---|
 | `--profile` | `FILE` | the profile document the bundle's Simulation pins, as fluxsim run --profile takes it: a bundle that fluxsim init wrote from a profile needs it |
 | `--to` | `TARGET` | where rows go besides the clone directory: - for standard output or a file path; each tick is relayed once it is committed, one JSON line per row naming its stream, tick and columns (a Kafka target is not built yet) |
-| `--clone-dir` | `CLONE_DIR` | the new directory the clone lives in (default: clones/&lt;bundle name&gt; in the state directory) |
+| `--clone-dir` | `CLONE_DIR` | the new directory the clone lives in (default: clones/&lt;simulation name&gt; in the state directory) |
 | `--tick` | `DURATION` | the length of a tick: whole days, hours, minutes or seconds (default P1D) |
 | `--pace` | `PACE` | how world time maps to wall time, outside every digest: max (no wait), realtime, xN (N world seconds per wall second) or live (catch up, then follow the wall clock) |
 | `--behind` | `BEHIND` | when a paced run falls a whole tick behind: wait (catch up, the default) or fail (stop with a refusal); a tick is never skipped or reordered |

@@ -6,11 +6,12 @@ usage: fluxsim clone up [-h] [--profile FILE] [--to TARGET]
 
 Run the bundle's genesis itself (the built-in demo world when there is no
 bundle), record its run in the clone, start the clone and keep it running
-until `fluxsim clone stop`, a signal, --ticks or --until. A target (--to)
-receives each tick only after the tick is committed in the clone directory,
-one JSON line per row, naming its stream, tick and columns; a file ends with a
-progress line naming its last tick and the head through it, and `clone resume
---to FILE` refuses a file the clone's leaves do not match.
+until `fluxsim clone stop`, a signal, --ticks or --until; with neither of the
+last two it needs a --pace other than max. A target (--to) receives each tick
+only after the tick is committed in the clone directory, one JSON line per
+row, naming its stream, tick and columns; a file ends with a progress line
+naming its last tick and the head through it, and `clone resume --to FILE`
+refuses a file the clone's leaves do not match.
 
 examples:
   # run the genesis, then keep a clone going: one world hour per wall second
@@ -38,7 +39,7 @@ options:
                         yet)
   --clone-dir CLONE_DIR
                         the new directory the clone lives in (default:
-                        clones/<bundle name> in the state directory)
+                        clones/<simulation name> in the state directory)
   --tick DURATION       the length of a tick: whole days, hours, minutes or
                         seconds (default P1D)
   --pace PACE           how world time maps to wall time, outside every
