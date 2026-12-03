@@ -334,28 +334,47 @@ privacy claim it prints is read against this record before it merges.
 ## Amendment of 2026-12-02: one lifetime budget, and a receipt
 
 **The budget.** Every release of one set of records shares one lifetime budget, rho 1 under zero-concentrated DP,
-and no option raises it. The built-in ceiling of section 7 becomes the smaller of epsilon 10 and the ledger's own
-conversion of rho 1 (section 3), at the same delta: about 9.52 at `1e-9` and 7.77 at `1e-6`; epsilon 10 still binds
-only at a delta below about `1.2e-10`. A `maximumLoss` above that ceiling at its own delta is refused (`FLX-3105`).
-A ledger whose full-cover total is past its ceiling, the built-in one or the bundle's, is refused (`FLX-4010`)
-whatever floor the run must meet, named by its total rho when every release in it is a zCDP one and by its epsilon
-otherwise. A run that must meet a floor of `P3` or `P4` is still refused a partial ledger by the floor gate
-(`FLX-4005`). A release whose stated loss alone is past the budget is refused when `plan` or
-`ship` reads it, before any row is made: a rho above 1, a pure-DP epsilon above `sqrt 2` (an epsilon-DP release is
-`epsilon^2 / 2`-zCDP), or an approximate-DP epsilon above the ceiling at its own delta, or a delta above `1e-6`. The
-fixed bound, set once and never raised, follows OpenDP's privacy filter and diffprivlib's `BudgetAccountant`.
-`init` still authors a bundle from such a profile, since reading a release spends nothing; the bundle cannot be
-planned.
+and no option raises it. It is held in rho, release by release. A release counts by the rho its loss bounds: its
+stated rho; a pure-DP epsilon (a Laplace of multiplier `m` has epsilon `1/m`, and `EpsilonDeltaDpEvent` at delta 0)
+as `epsilon^2 / 2` (Bun and Steinke 2016, Proposition 1.4); a Gaussian of multiplier `m` as `1/(2 m^2)`; a discrete
+Gaussian as `D^2/(2 s^2)` (Canonne, Kamath and Steinke 2020); compositions add, and an entry at a finer unit of group
+`k` counts `k^2` times. The pinned release counts by its stated loss's bound, which the profile reader has shown
+bounds its parts, and by its parts' where the stated loss has none (an approximate-DP profile). A partial entry
+counts too: its event bounds at least what it covers. The releases of one set of records may spend at most rho 1,
+whatever floor the run must meet (`FLX-4010`, named by the rho spent). A release with no rho bound, an
+approximate-DP event at a delta above 0 or a Poisson-subsampled Gaussian, cannot be held to the budget and is
+refused: the budget fails closed. So is a set of records the ledger cannot compose, with or without a floor, rather
+than leaving its other releases unchecked. Measured as an epsilon at a delta instead, a Laplace release of epsilon 9.5
+would pass under the ceiling at `1e-9` while spending rho 45; held in rho it is refused.
+
+The built-in ceiling of section 7 becomes the smaller of epsilon 10 and the ledger's own conversion of rho 1 (section
+3), at the same delta: about 9.52 at `1e-9` and 7.77 at `1e-6`; epsilon 10 binds only at a delta below about
+`1.17e-10`. A `maximumLoss` may only tighten it: an epsilon above the built-in ceiling's, at the built-in delta or at
+its own, is refused (`FLX-3105`), so a smaller delta buys no larger epsilon. A ledger past a ceiling a bundle tightens
+is refused too (`FLX-4010`), and a run that must meet a floor of `P3` or `P4` is still refused a partial ledger or a
+total outside the ceiling by the floor gate (`FLX-4005`). A release whose stated loss alone is past the budget is
+refused when `plan` or `ship` reads it, before any row is made: a rho above 1, a pure-DP epsilon above `sqrt 2`, an
+approximate-DP epsilon above the ceiling at its own delta, or a delta above `1e-6`; a `P4` generator's stated loss is
+read the same way. The ledger's 30-digit noise multipliers may raise an exact rho by less than `1e-25` (a Gaussian
+of scale 1 at squared sensitivity 2 has the irrational multiplier `1/sqrt 2`), and a spend within that of rho 1 is
+within the budget. The fixed bound, set once and never raised, follows OpenDP's privacy filter and diffprivlib's
+`BudgetAccountant`. `init` still authors a bundle from such a profile, since reading a release spends nothing; the
+bundle cannot be planned.
 
 **The receipt.** A plan whose run rests on a release with an account writes `privacy-receipt.json` beside `plan.json`:
-the budget, the mechanisms the entries name, and per set of records the ledger as a privacy statement carries it
-(PRIVACY-STATEMENT-SPEC.md section 3.4): unit, entries with their events in dp-accounting's names, and the full-cover
-total, its epsilon rounded up to six places and its deltas exact. `plan.json` names the receipt's `jcs-document` digest
-under `privacyReceipt`, and the run digest carries the same key, so the receipt is bound to the plan digest and the
-run digest and travels with the run in the evidence pack. Both keys are present only for such a run, so every other
-plan and every recorded one keeps its bytes. `apply` refuses a run whose receipt is missing or does not hash to the
-plan's key (`FLX-2102`). The accountant is named by the arithmetic's version, `flux-ledger/1`, not the engine's, so an
-engine release that keeps the arithmetic keeps the receipt's bytes.
+the budget, the mechanisms the entries name, and per set of records what it spends in rho and its ledger as a privacy
+statement carries it (PRIVACY-STATEMENT-SPEC.md section 3.4): unit, entries with their events in dp-accounting's
+names, the pinned release entered with the event its stated loss defines, and the full-cover total, its epsilon
+rounded up to six places and its deltas exact. A set of records with no entry that covers in full has no full-cover
+total, so it is written under `uncovered`, its entries and no total. `plan.json` names the receipt's `jcs-document`
+digest under `privacyReceipt`, and the run digest carries the same key, so the receipt is bound to the plan digest and
+the run digest and travels with the run in the evidence pack. Both keys are present only for such a run, so every
+plan of a run with no account, and every recorded plan, keeps its bytes; a new plan of a run that rests on a private
+release gains the key, so its digest and run id differ from a plan made before it. `apply` refuses a run whose
+receipt is missing, does not hash to the plan's key, writes a key twice or has no canonical form, and a receipt
+beside a plan that names none (`FLX-2102`); a replay and a clone copy the receipt into their scratch run with the
+plan. The accountant is named by the arithmetic's version, `flux-ledger/1`, not the engine's, so an engine release
+that keeps the arithmetic keeps the receipt's bytes.
 
 ## Amendment notes elsewhere
 

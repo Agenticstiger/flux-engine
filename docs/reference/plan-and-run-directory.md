@@ -85,7 +85,7 @@ In an emit's entry:
 | File | Written by | Holds |
 |---|---|---|
 | `plan.json` | `plan` | The plan above. |
-| `privacy-receipt.json` | `plan` | The run's privacy ledgers, one per set of records, and its budget (ADR 0041, the amendment of 2026-12-02). Written only for a run that rests on a release with an account; `plan.json` names its digest under `privacyReceipt`, and `apply` refuses a run whose receipt does not hash to it (`FLX-2102`). |
+| `privacy-receipt.json` | `plan` | The run's privacy ledgers, one per set of records, each with what it spends in rho, and its budget (ADR 0041, the amendment of 2026-12-02); a set with no full-cover entry is written under `uncovered`, with no total. Written only for a run that rests on a release with an account; `plan.json` names its digest under `privacyReceipt`, and `apply` refuses a run whose receipt is missing, does not hash to it or writes a key twice, and one beside a plan that names none (`FLX-2102`). |
 | `seed-paths.ndjson` | `plan` | Every seed path the run materialised, sorted, one canonical path on each line. |
 | `population.ndjson`, `events.ndjson` | `apply` | The generated population and its events. |
 | `.stage/` | `plan` | The rows and files `apply` would write, staged by the plan, so that `apply --run-id` commits them without generating again. `apply` removes it. `plan --no-stage` writes none. |

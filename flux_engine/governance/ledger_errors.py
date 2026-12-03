@@ -98,15 +98,18 @@ FLX_4010: ErrorCode = register(
     "FLX-4010",
     "a release or a run's ledger spends more than the records' budget",
     "Every release of one set of records shares one lifetime budget: rho 1 under zero-concentrated "
-    "differential privacy. A run's ledger is held to it as an epsilon at the ceiling's delta: the "
-    "smaller of epsilon 10 and the ledger's own conversion of rho 1, at delta min(1/N^2, 1e-6), or "
-    "1e-9 when no release publishes N (ADR 0041 section 7), or the Simulation's privacy.maximumLoss, "
-    "which may only tighten it. A ledger whose full-cover total is past that ceiling is refused, "
-    "whatever floor the run must meet, and named by its total rho when every release in it is a "
-    "zCDP one, by its epsilon otherwise. A release whose stated loss alone is past the budget is "
-    "refused too, when plan or ship reads it, before any row is made: a rho above 1, a pure-DP epsilon above the "
-    "square root of 2 (an epsilon-DP release is epsilon squared over 2 zCDP), or an approximate-DP "
-    "epsilon above the ceiling at its own delta, or a delta above 1e-6. No option raises the "
-    "budget. The message names the release or the ledger and the loss, never a count of the "
-    "records. Release with a smaller budget. Nothing was written.",
+    "differential privacy, and no option raises it. Each release counts by the rho bound of its "
+    "loss: the stated rho, a pure-DP epsilon squared over 2, or the bound of its noise (a Gaussian "
+    "1/(2m^2), a discrete Gaussian D^2/(2s^2), a Laplace epsilon squared over 2), a partial release "
+    "too, and k^2 times at a finer unit of group k. The releases of one set of records may not "
+    "spend more than rho 1, whatever floor the run must meet, and a release whose loss has no rho "
+    "bound (an approximate-DP or a Poisson-subsampled event) is refused, since it cannot be held to "
+    "the budget. A Simulation's privacy.maximumLoss may only tighten the ceiling, and a ledger past "
+    "it is refused too. A pinned profile or a P4 generator whose stated loss alone is past the "
+    "budget is refused when plan or ship reads it, before any row is made: a rho above 1, a pure-DP "
+    "epsilon above the square "
+    "root of 2, an approximate-DP epsilon above the ceiling at its own delta, or a delta above "
+    "1e-6. The message names the release or the ledger and the loss, never a count of the "
+    "records. Release with a smaller budget, under zero-concentrated or pure DP. Nothing was "
+    "written.",
 )

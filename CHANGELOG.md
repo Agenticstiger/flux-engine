@@ -99,12 +99,16 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - The parameter register lists a history declared with `fluxsim init --history` one member at a time, as it lists
   a history init writes (`entities`, `versions`, `start`, `length`, `reasons`, `parent/minChildren`, `end/share`
   and each tracked column's `initial` and `transitions`), so `fluxsim fit` can move one member of it.
-- Every release of one set of records shares one lifetime budget of rho 1, and no option raises it. A run's
-  ledger past its ceiling is refused (`FLX-4010`) whatever floor the run must meet; the built-in ceiling is the
-  smaller of epsilon 10 and the ledger's own conversion of rho 1 at its delta (about 9.52 at `1e-9`), and a
-  `maximumLoss` above it is refused (`FLX-3105`). A profile whose stated loss alone is past the budget is refused
-  when `plan` or `ship` reads it, before any row is made. A run that must meet a floor of P3 or P4 is still refused
-  a partial ledger (`FLX-4005`). No recorded plan or golden moves (ADR 0041, the amendment of 2026-12-02).
+- Every release of one set of records shares one lifetime budget of rho 1, and no option raises it. Each release
+  counts by the rho its loss bounds (a stated rho, a pure-DP or Laplace epsilon as epsilon squared over 2, a Gaussian
+  or discrete Gaussian by its noise), a partial release too and `k^2` times at a finer unit, and the releases of one
+  set of records may spend at most rho 1 whatever floor the run must meet (`FLX-4010`). A release with no rho bound,
+  an approximate-DP or Poisson-subsampled event, is refused, as is a set of records the ledger cannot compose. The
+  built-in ceiling is the smaller of epsilon 10 and the ledger's conversion of rho 1 (about 9.52 at `1e-9`), and a
+  `maximumLoss` above it, at the built-in delta or its own, is refused (`FLX-3105`). A profile or a `P4` generator
+  whose stated loss alone is past the budget is refused when `plan` or `ship` reads it, before any row is made. A run
+  that must meet a floor of P3 or P4 is still refused a partial ledger (`FLX-4005`). No recorded plan or golden moves
+  (ADR 0041, the amendment of 2026-12-02).
 - A generator's account whose `privacyUnit.follows` reaches a table by two relationships, follows one into the
   unit's own expose, starts from a parent the unit does not reach or runs in a cycle is refused (`FLX-3105`), as the
   profile reader already refuses such a profile: a ledger unit names each step by its child table alone.
@@ -580,9 +584,13 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   column's range, a history's `parent.lifetime`) is written against the lifetime in force. A file with no
   `lifetimes` writes the bundle it wrote before.
 - `plan` writes `privacy-receipt.json` beside `plan.json` for a run that rests on a release with an account: the
-  budget, the mechanisms, and per set of records the ledger as a privacy statement carries it, so a reader recomputes
-  the total. `plan.json` and the run digest name its digest under `privacyReceipt`, and `apply` refuses a run whose
-  receipt does not hash to it (`FLX-2102`). Every other plan keeps its bytes.
+  budget, the mechanisms, and per set of records what it spends in rho and its ledger as a privacy statement carries
+  it, the pinned release entered with its stated loss, so a statement can carry the ledger unchanged and its reader
+  recomputes the total. `plan.json` and the run digest name its digest under `privacyReceipt`, and `apply` refuses a
+  run whose receipt is missing, does not hash to it, or could be read two ways, and a receipt beside a plan that names
+  none (`FLX-2102`); a replay and a clone carry it into their scratch run. Every plan of a run with no account, and
+  every recorded plan, keeps its bytes; a new plan of a run on a private release gains the key, so its run id differs
+  from one made before.
 
 ## 0.14.0 - 2026-11-29
 
