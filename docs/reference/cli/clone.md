@@ -1,6 +1,6 @@
 ---
 title: "fluxsim clone"
-description: "run a recorded world forward on a clock: start, step, resume, status, replay, verify"
+description: "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, start, step, replay, verify, try"
 editLink: false
 ---
 
@@ -16,8 +16,13 @@ A living clone runs the world of a recorded run on past the end of its history, 
 |---|---|
 | [`fluxsim clone start`](#fluxsim-clone-start) | start a clone of a recorded run |
 | [`fluxsim clone step`](#fluxsim-clone-step) | step a clone on |
-| [`fluxsim clone resume`](#fluxsim-clone-resume) | resume a clone from its latest checkpoint, or from genesis |
+| [`fluxsim clone resume`](#fluxsim-clone-resume) | run a paused clone on, or resume a stopped one from its latest checkpoint |
+| [`fluxsim clone try`](#fluxsim-clone-try) | the first ticks of a clone, printed: a built-in demo world, or a bundle |
 | [`fluxsim clone status`](#fluxsim-clone-status) | show where a clone stands |
+| [`fluxsim clone up`](#fluxsim-clone-up) | run a bundle's genesis and keep a clone of it going until stopped |
+| [`fluxsim clone pause`](#fluxsim-clone-pause) | ask a running clone to pause |
+| [`fluxsim clone speed`](#fluxsim-clone-speed) | give a running clone a new pace |
+| [`fluxsim clone stop`](#fluxsim-clone-stop) | ask a running clone to stop |
 | [`fluxsim clone replay`](#fluxsim-clone-replay) | recompute a clone's head from the bundle and the run alone |
 | [`fluxsim clone verify`](#fluxsim-clone-verify) | read a clone back and check its record, its row order and its windows |
 
@@ -35,7 +40,7 @@ fluxsim clone start [options] <bundle>
 
 ```bash
 # step a clone in six-hour ticks up to a date
-fluxsim clone start ./bundle --run-id de72fa4b22711c52 --clone-dir ./clone --tick PT6H --to 2026-03-01
+fluxsim clone start ./bundle --run-id de72fa4b22711c52 --clone-dir ./clone --tick PT6H --until 2026-03-01
 ```
 
 ### Arguments
@@ -54,7 +59,7 @@ fluxsim clone start ./bundle --run-id de72fa4b22711c52 --clone-dir ./clone --tic
 | `--pace` | `PACE` | how world time maps to wall time, outside every digest: max (no wait), realtime, xN (N world seconds per wall second) or live (catch up, then follow the wall clock) |
 | `--behind` | `BEHIND` | when a paced run falls a whole tick behind: wait (catch up, the default) or fail (stop with a refusal); a tick is never skipped or reordered |
 | `--ticks` | `N` | stop after N more ticks |
-| `--to` | `T` | stop at the last tick that ends by T, an ISO 8601 date or UTC instant |
+| `--until` | `T` | stop at the last tick that ends by T, an ISO 8601 date or UTC instant |
 | `--simulation-id` | `SIMULATION_ID` | the Simulation to clone |
 | `--state-dir` | `STATE_DIR` | run-state directory (default: ./.flux) |
 | `-j, --json` |  | emit machine-readable JSON |
@@ -90,13 +95,13 @@ fluxsim clone step ./clone --ticks 7 --pace x3600
 | `--pace` | `PACE` | how world time maps to wall time, outside every digest: max (no wait), realtime, xN (N world seconds per wall second) or live (catch up, then follow the wall clock) |
 | `--behind` | `BEHIND` | when a paced run falls a whole tick behind: wait (catch up, the default) or fail (stop with a refusal); a tick is never skipped or reordered |
 | `--ticks` | `N` | stop after N more ticks |
-| `--to` | `T` | stop at the last tick that ends by T, an ISO 8601 date or UTC instant |
+| `--until` | `T` | stop at the last tick that ends by T, an ISO 8601 date or UTC instant |
 | `--state-dir` | `STATE_DIR` | run-state directory (default: ./.flux) |
 | `-j, --json` |  | emit machine-readable JSON |
 
 ## `fluxsim clone resume`
 
-Resume a clone after a stop or a crash. The latest checkpoint the clone keeps is checked against the recorded leaves, the kernel and the clone, the ticks after it are regenerated and checked, and the clone steps on. A checkpoint is a cache, trusted only as far as the clone directory is: with --from genesis no checkpoint is read and every tick is regenerated from the bundle.
+Two cases, told apart by the clone directory's writer lock. A clone whose process holds the lock is asked to run on: a paused clone runs on, and one that is running says so; the flags that step a clone are refused for it. A clone no process runs is resumed after a stop or a crash: the latest checkpoint the clone keeps is checked against the recorded leaves, the kernel and the clone, the ticks after it are regenerated and checked, and the clone steps on. A checkpoint is a cache, trusted only as far as the clone directory is: with --from genesis no checkpoint is read and every tick is regenerated from the bundle. The pace defaults to max.
 
 ### Synopsis
 
@@ -107,6 +112,9 @@ fluxsim clone resume [options] <clone>
 ### Examples
 
 ```bash
+# run a paused clone on, or resume a stopped one
+fluxsim clone resume ./clone
+
 # resume from the latest checkpoint and step seven more ticks
 fluxsim clone resume ./clone --ticks 7
 
@@ -129,13 +137,56 @@ fluxsim clone resume ./clone --from genesis --ticks 0
 | `--pace` | `PACE` | how world time maps to wall time, outside every digest: max (no wait), realtime, xN (N world seconds per wall second) or live (catch up, then follow the wall clock) |
 | `--behind` | `BEHIND` | when a paced run falls a whole tick behind: wait (catch up, the default) or fail (stop with a refusal); a tick is never skipped or reordered |
 | `--ticks` | `N` | stop after N more ticks |
-| `--to` | `T` | stop at the last tick that ends by T, an ISO 8601 date or UTC instant |
+| `--until` | `T` | stop at the last tick that ends by T, an ISO 8601 date or UTC instant |
+| `--to` | `TARGET` | where rows go besides the clone directory: - for standard output or a file path; each tick is relayed once it is committed, one JSON line per row naming its stream, tick and columns (a Kafka target is not built yet) |
+| `--wait` | `SECONDS` | how long to wait for the running clone to acknowledge the request: above 0 and at most 600 (default 5) |
 | `--state-dir` | `STATE_DIR` | run-state directory (default: ./.flux) |
+| `-j, --json` |  | emit machine-readable JSON |
+
+## `fluxsim clone try`
+
+Run a bundle's genesis and the first ticks of a clone of it, print each tick, and remove everything: the run, the clone and the directory they lived in. With no bundle it runs the built-in demo world, a lending library, which needs no data, no model, no network and no container. Nothing is sent anywhere.
+
+### Synopsis
+
+```text
+fluxsim clone try [options] [<bundle>]
+```
+
+### Examples
+
+```bash
+# ten days of the built-in demo world, in seconds
+fluxsim clone try
+
+# write the demo world out as a bundle
+fluxsim clone try --save ./library
+
+# try a bundle again each time one of its files changes
+fluxsim clone try ./library --watch
+```
+
+### Arguments
+
+| Argument | Description |
+|---|---|
+| `bundle` (optional) | a bundle directory with a continuation block (default: the built-in demo world) |
+
+### Options
+
+| Option | Value | Description |
+|---|---|---|
+| `--ticks` | `N` | how many ticks to run (default 10) |
+| `--rows` | `N` | how many rows of each stream to print per tick (default 3) |
+| `--tick` | `DURATION` | the length of a tick: whole days, hours, minutes or seconds (default P1D) |
+| `--profile` | `FILE` | the profile document the bundle's Simulation pins, as fluxsim run --profile takes it: a bundle that fluxsim init wrote from a profile needs it |
+| `--watch` |  | try the bundle again each time one of its .flux.yml or .fluid.yml documents (or .yaml) or its flux.lock changes, until interrupted |
+| `--save` | `DIR` | write the demo world's bundle into DIR, a new or empty directory, and run nothing |
 | `-j, --json` |  | emit machine-readable JSON |
 
 ## `fluxsim clone status`
 
-Show a clone's committed tick, head, G, tick, reach, rows per stream and the ticks of the checkpoints it keeps.
+Show a clone's committed tick, head, G, tick, reach, rows per stream and the ticks of the checkpoints it keeps, its state (running, paused or stopped, told by the directory's writer lock alone), its pace, ticks per second and lag, the sequence number and surface of the last request it acknowledged, and its privacy badge.
 
 ### Synopsis
 
@@ -148,6 +199,9 @@ fluxsim clone status [options] <clone>
 ```bash
 # the same, as JSON
 fluxsim clone status ./clone --json
+
+# ticks per second and lag, every second
+fluxsim clone status ./clone --watch
 ```
 
 ### Arguments
@@ -160,6 +214,145 @@ fluxsim clone status ./clone --json
 
 | Option | Value | Description |
 |---|---|---|
+| `--watch` |  | read again every second until interrupted, showing ticks per second and lag |
+| `-j, --json` |  | emit machine-readable JSON |
+
+## `fluxsim clone up`
+
+Run the bundle's genesis itself (the built-in demo world when there is no bundle), record its run in the clone, start the clone and keep it running until `fluxsim clone stop`, a signal, --ticks or --until; with neither of the last two it needs a --pace other than max. A target (--to) receives each tick only after the tick is committed in the clone directory, one JSON line per row, naming its stream, tick and columns; a file ends with a progress line naming its last tick and the head through it, and `clone resume --to FILE` refuses a file the clone's leaves do not match.
+
+### Synopsis
+
+```text
+fluxsim clone up [options] [<bundle>]
+```
+
+### Examples
+
+```bash
+# run the genesis, then keep a clone going: one world hour per wall second
+fluxsim clone up ./library --clone-dir ./clone --tick PT1H --pace x3600
+
+# run 30 ticks and print the committed rows, one JSON line each
+fluxsim clone up ./library --clone-dir ./clone --ticks 30 --to -
+
+# the same into a file, which ends in a line naming the last tick and its head
+fluxsim clone up ./library --clone-dir ./clone --ticks 30 --to ./rows.ndjson
+```
+
+### Arguments
+
+| Argument | Description |
+|---|---|
+| `bundle` (optional) | a bundle directory with a continuation block (default: the built-in demo world) |
+
+### Options
+
+| Option | Value | Description |
+|---|---|---|
+| `--profile` | `FILE` | the profile document the bundle's Simulation pins, as fluxsim run --profile takes it: a bundle that fluxsim init wrote from a profile needs it |
+| `--to` | `TARGET` | where rows go besides the clone directory: - for standard output or a file path; each tick is relayed once it is committed, one JSON line per row naming its stream, tick and columns (a Kafka target is not built yet) |
+| `--clone-dir` | `CLONE_DIR` | the new directory the clone lives in (default: clones/&lt;simulation name&gt; in the state directory) |
+| `--tick` | `DURATION` | the length of a tick: whole days, hours, minutes or seconds (default P1D) |
+| `--pace` | `PACE` | how world time maps to wall time, outside every digest: max (no wait), realtime, xN (N world seconds per wall second) or live (catch up, then follow the wall clock) |
+| `--behind` | `BEHIND` | when a paced run falls a whole tick behind: wait (catch up, the default) or fail (stop with a refusal); a tick is never skipped or reordered |
+| `--ticks` | `N` | stop after N more ticks |
+| `--until` | `T` | stop at the last tick that ends by T, an ISO 8601 date or UTC instant |
+| `--state-dir` | `STATE_DIR` | run-state directory (default: ./.flux) |
+| `-j, --json` |  | emit machine-readable JSON |
+
+## `fluxsim clone pause`
+
+Ask the running clone to stop after the tick in hand, commit it, write a checkpoint and wait. The request goes through the clone's control file, and the command reports the state the clone acknowledged, or exits 1 when none came.
+
+### Synopsis
+
+```text
+fluxsim clone pause [options] <clone>
+```
+
+### Examples
+
+```bash
+# stop after the tick in hand, checkpoint and wait
+fluxsim clone pause ./clone
+```
+
+### Arguments
+
+| Argument | Description |
+|---|---|
+| `clone` | the clone directory |
+
+### Options
+
+| Option | Value | Description |
+|---|---|---|
+| `--wait` | `SECONDS` | how long to wait for the running clone to acknowledge the request: above 0 and at most 600 (default 5) |
+| `-j, --json` |  | emit machine-readable JSON |
+
+## `fluxsim clone speed`
+
+The running clone takes a new pace within 200 ms, from a new anchor, so the ticks that follow are not counted late. The pace is outside every digest.
+
+### Synopsis
+
+```text
+fluxsim clone speed [options] <clone> <pace>
+```
+
+### Examples
+
+```bash
+# the running clone takes a new pace
+fluxsim clone speed ./clone x60
+
+# wait up to ten seconds for it
+fluxsim clone speed ./clone max --wait 10
+```
+
+### Arguments
+
+| Argument | Description |
+|---|---|
+| `clone` | the clone directory |
+| `pace` | how world time maps to wall time, outside every digest: max (no wait), realtime, xN (N world seconds per wall second) or live (catch up, then follow the wall clock) |
+
+### Options
+
+| Option | Value | Description |
+|---|---|---|
+| `--wait` | `SECONDS` | how long to wait for the running clone to acknowledge the request: above 0 and at most 600 (default 5) |
+| `-j, --json` |  | emit machine-readable JSON |
+
+## `fluxsim clone stop`
+
+Ask the running clone to stop after the tick in hand, commit it, write a checkpoint and exit. The command waits for the clone to release its directory, up to --wait seconds.
+
+### Synopsis
+
+```text
+fluxsim clone stop [options] <clone>
+```
+
+### Examples
+
+```bash
+# stop after the tick in hand, checkpoint and exit
+fluxsim clone stop ./clone
+```
+
+### Arguments
+
+| Argument | Description |
+|---|---|
+| `clone` | the clone directory |
+
+### Options
+
+| Option | Value | Description |
+|---|---|---|
+| `--wait` | `SECONDS` | how long to wait for the running clone to acknowledge the request: above 0 and at most 600 (default 5) |
 | `-j, --json` |  | emit machine-readable JSON |
 
 ## `fluxsim clone replay`

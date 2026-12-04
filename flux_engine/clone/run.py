@@ -54,7 +54,19 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Mapping,
+    Optional,
+    Protocol,
+    Sequence,
+    Tuple,
+    Union,
+)
 
 from flux_engine.clone import checkpoint as checkpoint_mod
 from flux_engine.clone import leaf as leaf_mod
@@ -107,6 +119,7 @@ from flux_engine.seam.emit import frame_block
 from flux_engine.stages.layout import RUN_FILE_REMEDY, RunLayout, read_json_object
 
 __all__ = [
+    "POLL_SECONDS",
     "CloneError",
     "CloneReport",
     "CloneStatus",
@@ -120,6 +133,23 @@ __all__ = [
     "clone_status",
     "step_clone",
 ]
+
+
+#: The longest a writer goes between two reads of its control file while it waits for a paced tick or
+#: is paused (ADR 0045 section 4). It is also how long a stop or a new pace can wait.
+POLL_SECONDS = 0.2
+#: How long a writer leaves ``live.json`` as it is while nothing is asked of it.
+_PUBLISH_SECONDS = 1.0
+
+
+class Relay(Protocol):
+    """Where a run relays its rows besides the clone directory (:mod:`flux_engine.clone.targets`)."""
+
+    def begin(self, leaves: Sequence[bytes]) -> None:
+        """The clone's leaves, genesis first, as the run starts."""
+
+    def tick(self, tick: int, streams: Mapping[str, bytes], leaf: bytes) -> None:
+        """A tick whose manifest is committed: its stream bytes in the clone's order, and its leaf."""
 
 
 class CloneError(ValueError):
@@ -248,7 +278,7 @@ def parse_pace(text: str) -> _Pace:
 
 
 def parse_instant(text: str) -> int:
-    """An ISO 8601 date or UTC instant as milliseconds since the epoch, for ``--to``."""
+    """An ISO 8601 date or UTC instant as milliseconds since the epoch, for ``--until``."""
     try:
         if len(text) == 10:
             moment = datetime.fromisoformat(text).replace(tzinfo=timezone.utc)
@@ -257,7 +287,7 @@ def parse_instant(text: str) -> int:
             if moment.tzinfo is None:
                 moment = moment.replace(tzinfo=timezone.utc)
     except ValueError:
-        raise CloneUsageError(f"--to is an ISO 8601 date or UTC instant: {text!r}") from None
+        raise CloneUsageError(f"--until is an ISO 8601 date or UTC instant: {text!r}") from None
     return (
         int(moment.timestamp() * 1000)
         if moment.microsecond == 0
@@ -876,49 +906,6 @@ def _rows_of(directory: CloneDirectory) -> Dict[str, int]:
     return totals
 
 
-def _wait(
-    pace: _Pace,
-    clock: WallClock,
-    stop: threading.Event,
-    *,
-    anchor_wall: float,
-    anchor_world_ms: int,
-    end_ms: int,
-    tick_ms: int,
-    behind_fail: bool,
-    state: Dict[str, bool],
-    k: int,
-) -> None:
-    """Wait for tick *k* to be due; refuse when ``--behind fail`` and it is a whole tick late."""
-    if pace.kind == "max":
-        return
-    wait: Fraction
-    late: Fraction
-    length: Fraction
-    if pace.kind == "scaled":
-        due = Fraction(anchor_wall) + Fraction(end_ms - anchor_world_ms, 1000) / pace.factor
-        late = Fraction(clock.monotonic()) - due
-        length = Fraction(tick_ms, 1000) / pace.factor
-        wait = -late
-    else:
-        wait = Fraction(end_ms - clock.now_ms(), 1000)
-        late = -wait
-        length = Fraction(tick_ms, 1000)
-        if wait > 0:
-            state["caught_up"] = True
-    if wait > 0:
-        remaining = wait
-        while remaining > 0 and not stop.is_set():
-            chunk = remaining if remaining < 1 else Fraction(1)
-            clock.sleep(float(chunk))
-            remaining -= chunk
-        return
-    if behind_fail and late >= length and (pace.kind == "scaled" or state.get("caught_up")):
-        raise CloneError(
-            f"tick {k} is {float(late):.3f} s late, a whole tick or more (--behind fail)"
-        )
-
-
 class _Checkpoints:
     """Writes a clone's checkpoints on their cadence, and at a stop, through one writer handle."""
 
@@ -1134,101 +1121,331 @@ def _restore_latest(
     return None
 
 
+@dataclass(frozen=True)
+class _Drive:
+    """How one drive is steered and relayed: its stop, its pace, its clock and where ticks go.
+
+    *target* is the last tick to make (``None`` runs to the reach, a stop request or a signal),
+    *behind_fail* turns a whole tick of lateness into a refusal, *channel* is the writer's control
+    channel (``None`` where there is none) and *relay* receives each tick once it is committed.
+    """
+
+    target: Optional[int]
+    pace: _Pace
+    pace_text: str
+    behind_fail: bool
+    clock: WallClock
+    stop: threading.Event
+    channel: Optional[Any] = None
+    relay: Optional[Relay] = None
+
+
+class _Steer:
+    """What a clone's control file changes in one drive: the pace, its anchor, a pause and a stop.
+
+    With no channel (Windows, or a directory whose ``live.json`` cannot be written) it only holds
+    the pace and its anchor. A pause writes a checkpoint, then waits with the directory's lock held;
+    a resume and a new pace set the anchor again, as a start does, so the ticks that follow are not
+    counted late and ``--behind fail`` does not fire on them. Nothing here is in a digest.
+    """
+
+    def __init__(
+        self,
+        world: "_World",
+        directory: CloneDirectory,
+        checkpoints: "_Checkpoints",
+        options: _Drive,
+    ) -> None:
+        self.world = world
+        self.directory = directory
+        self.channel = options.channel
+        self.clock = options.clock
+        self.stop = options.stop
+        self.checkpoints = checkpoints
+        self.behind_fail = options.behind_fail
+        self.pace = options.pace
+        self.pace_text = options.pace_text
+        self.paused = False
+        self.stopped = False
+        #: A stop request read and not yet acknowledged: it is, once the stop's checkpoint is written.
+        self._stop_request: Optional[Any] = None
+        #: Milliseconds the tick last waited for was late (0 when it was early or on time).
+        self.lag_ms = 0
+        self.anchor_wall = 0.0
+        self.anchor_tick = 0
+        self.anchor_world_ms = 0
+        self.state: Dict[str, bool] = {}
+        self._rate_from = 0.0
+        self._rate_ticks = 0
+        self._published = 0.0
+        self.reset_anchor()
+
+    def reset_anchor(self) -> None:
+        """Start the pace again from here, as a start does."""
+        self.anchor_wall = self.clock.monotonic()
+        self.anchor_tick = self.directory.committed_tick()
+        self.anchor_world_ms = self.world.g_ms + self.anchor_tick * self.world.tick_ms
+        self.state = {}
+        self._rate_from = self._published = self.anchor_wall
+        self._rate_ticks = 0
+
+    def _name(self) -> str:
+        return "stopped" if self.stopped else "paused" if self.paused else "running"
+
+    def _report(self) -> Dict[str, Any]:
+        from flux_engine.clone.control import rate_text
+
+        seconds = Fraction(self.clock.monotonic()) - Fraction(self._rate_from)
+        rate = "0.000" if self.paused else rate_text(self._rate_ticks, seconds)
+        return {
+            "state": self._name(),
+            "pace": self.pace_text,
+            "ticks_per_second": rate,
+            "lag_ms": self.lag_ms,
+        }
+
+    def started(self) -> None:
+        """Say the writer is up: ``live.json`` at the sequence it adopted."""
+        if self.channel is not None:
+            self.channel.publish(**self._report())
+
+    def ticked(self) -> None:
+        """A tick was committed: count it, and refresh ``live.json`` when a second has gone."""
+        self._rate_ticks += 1
+        if (
+            self.channel is not None
+            and self.clock.monotonic() - self._published >= _PUBLISH_SECONDS
+        ):
+            self._published = self.clock.monotonic()
+            self.channel.publish(**self._report())
+
+    def finished(self) -> None:
+        """Say the writer is done, whatever the reason."""
+        self.stopped = True
+        if self.channel is not None:
+            self.channel.publish(**self._report())
+
+    def poll(self) -> bool:
+        """Read the control file; ``True`` when a request changed the pace, a pause or a stop."""
+        if self.channel is None:
+            return False
+        request = self.channel.poll()
+        if request is None:
+            return False
+        if request.writer != self.channel.writer:
+            # Written for a writer that is gone: nothing it asks is done, and it is said so.
+            from flux_engine.clone.control import IGNORED_FOR_OTHER_WRITER
+
+            self.channel.acknowledge(request, ignored=IGNORED_FOR_OTHER_WRITER, **self._report())
+            return False
+        if request.pace is not None:
+            self.pace, self.pace_text = parse_pace(request.pace), request.pace
+            self.reset_anchor()
+        if request.state == "pause" and not self.paused:
+            self.checkpoints.at_stop()
+            self.paused = True
+        elif request.state == "run" and self.paused:
+            self.paused = False
+            self.reset_anchor()
+        elif request.state == "stop":
+            self.stopped = True
+            # Acknowledged once the stop's checkpoint is written (:meth:`acknowledge_stop`), so an
+            # acknowledged stop is a stop whose checkpoint exists.
+            self._stop_request = request
+            return True
+        self.channel.acknowledge(request, **self._report())
+        return True
+
+    def acknowledge_stop(self) -> None:
+        """Acknowledge the stop request this drive read, now that its checkpoint is written."""
+        request, self._stop_request = self._stop_request, None
+        if request is not None and self.channel is not None:
+            self.channel.acknowledge(request, **self._report())
+
+    def hold(self) -> None:
+        """While paused, wait and read the file every :data:`POLL_SECONDS`, the lock held."""
+        while self.paused and not self.stopped and not self.stop.is_set():
+            self.clock.sleep(POLL_SECONDS)
+            self.poll()
+
+    def before_tick(self, k: int, target: Optional[int], limit: Optional[int]) -> Optional[str]:
+        """Why the run ends before tick *k*, or ``None`` when it goes on.
+
+        The control file is read first, and a pause is held here with the lock held. *limit* is the
+        last tick the world can write, which ends a run with no *target*.
+        """
+        if self.stop.is_set():
+            return "signal"
+        self.poll()
+        if self.paused:
+            self.hold()
+        if self.stopped:
+            return "stopped"
+        if self.stop.is_set():
+            return "signal"
+        if target is not None and k > target:
+            return "ticks"
+        if target is None and limit is not None and k > limit:
+            return "reach"
+        return None
+
+    def _lateness(self, end_ms: int) -> Tuple[Fraction, Fraction, Fraction]:
+        """How long until a tick ending at *end_ms* is due, how late it is, and how long a tick lasts, in seconds."""
+        if self.pace.kind == "scaled":
+            due = (
+                Fraction(self.anchor_wall)
+                + Fraction(end_ms - self.anchor_world_ms, 1000) / self.pace.factor
+            )
+            late = Fraction(self.clock.monotonic()) - due
+            return -late, late, Fraction(self.world.tick_ms, 1000) / self.pace.factor
+        wait = Fraction(end_ms - self.clock.now_ms(), 1000)
+        if wait > 0:
+            self.state["caught_up"] = True
+        return wait, -wait, Fraction(self.world.tick_ms, 1000)
+
+    def _sleep_through(self, wait: Fraction) -> bool:
+        """Sleep *wait* seconds in chunks of at most :data:`POLL_SECONDS`, reading the control file after each.
+
+        ``False`` says a request changed the pace, a pause or a stop; ``True`` says the wait is
+        over, or a signal ended it.
+        """
+        remaining = wait
+        step = Fraction(POLL_SECONDS).limit_denominator(1000)
+        while remaining > 0 and not self.stop.is_set():
+            chunk = remaining if remaining < step else step
+            self.clock.sleep(float(chunk))
+            remaining -= chunk
+            if self.poll():
+                return False
+        return True
+
+    def wait(self, k: int, end_ms: int) -> bool:
+        """Wait for tick *k*, ending at *end_ms*, to be due; refuse when ``--behind fail`` and it is a whole tick late.
+
+        The wait is made in chunks of at most :data:`POLL_SECONDS`, and the control file is read
+        after each (ADR 0045 section 4). ``False`` says a request changed the pace, a pause or a
+        stop, so the caller works out the wait again; ``True`` says the tick is due, or a signal
+        ended the wait.
+        """
+        if self.pace.kind == "max":
+            return True
+        wait, late, length = self._lateness(end_ms)
+        self.lag_ms = max(0, int(late * 1000))
+        if wait > 0:
+            return self._sleep_through(wait)
+        if self.behind_fail and late >= length:
+            if self.pace.kind == "scaled" or self.state.get("caught_up"):
+                raise CloneError(
+                    f"tick {k} is {float(late):.3f} s late, a whole tick or more (--behind fail)"
+                )
+        return True
+
+
+def _announce(directory: CloneDirectory, pace_text: str) -> Optional[Any]:
+    """The writer's control channel, with its identity in ``live.json`` from the moment it holds the directory.
+
+    A requester that finds the lock held reads who the writer is from ``live.json``, so it is
+    published before anything slow (a regeneration, a genesis checkpoint) and well before the first
+    tick, not left to the previous writer's file.
+    """
+    from flux_engine.clone import control as control_mod
+
+    channel = control_mod.open_channel(directory.path)
+    if channel is not None:
+        channel.publish(state="running", pace=pace_text, ticks_per_second="0.000", lag_ms=0)
+    return channel
+
+
 def _drive(
-    world: _World,
-    directory: CloneDirectory,
-    *,
-    target: Optional[int],
-    pace: _Pace,
-    behind_fail: bool,
-    clock: WallClock,
-    stop: threading.Event,
-    checkpoints: _Checkpoints,
+    world: _World, directory: CloneDirectory, checkpoints: _Checkpoints, options: _Drive
 ) -> Tuple[str, int]:
-    """Commit ticks until *target*, the reach or a signal; the reason and the ticks made.
+    """Commit ticks until the target, the reach, a stop request or a signal; the reason and the ticks made.
+
+    The relay, when there is one, is called with each tick once its manifest is committed.
 
     A checkpoint follows a tick when one is due, and the tick a run stops at always has one. A
     run that fails writes none at the failure: the checkpoint before it stands.
     """
+    steer = _Steer(world, directory, checkpoints, options)
     # The stop's checkpoint is written under the same handlers as the ticks: a second signal
     # while it is written asks again to stop, and does not cut the write.
-    with _signals(stop):
-        stopped, made = _drive_ticks(
-            world,
-            directory,
-            target=target,
-            pace=pace,
-            behind_fail=behind_fail,
-            clock=clock,
-            stop=stop,
-            checkpoints=checkpoints,
-        )
-        checkpoints.at_stop()
+    try:
+        with _signals(options.stop):
+            steer.started()
+            if options.relay is not None:
+                options.relay.begin(directory.leaves())
+            stopped, made = _drive_ticks(world, directory, checkpoints, steer, options)
+            checkpoints.at_stop()
+            steer.acknowledge_stop()
+    finally:
+        steer.finished()
     return stopped, made
 
 
 def _drive_ticks(
     world: _World,
     directory: CloneDirectory,
-    *,
-    target: Optional[int],
-    pace: _Pace,
-    behind_fail: bool,
-    clock: WallClock,
-    stop: threading.Event,
     checkpoints: _Checkpoints,
+    steer: _Steer,
+    options: _Drive,
 ) -> Tuple[str, int]:
     limit = world.last_tick()
-    anchor_wall = clock.monotonic()
-    anchor_tick = directory.committed_tick()
-    anchor_world_ms = world.g_ms + anchor_tick * world.tick_ms
-    state: Dict[str, bool] = {}
     made = 0
     while True:
         k = directory.committed_tick() + 1
-        if stop.is_set():
-            return "signal", made
-        if target is not None and k > target:
-            return "ticks", made
-        if target is None and limit is not None and k > limit:
-            return "reach", made
+        ended = steer.before_tick(k, options.target, limit)
+        if ended is not None:
+            return ended, made
         _, end = tick_bounds(world.g_ms, world.tick_ms, k)
-        _wait(
-            pace,
-            clock,
-            stop,
-            anchor_wall=anchor_wall,
-            anchor_world_ms=anchor_world_ms,
-            end_ms=end,
-            tick_ms=world.tick_ms,
-            behind_fail=behind_fail,
-            state=state,
-            k=k,
-        )
+        if not steer.wait(k, end):
+            continue
         data, leaf = world.step(k)
         directory.write_tick(k, data, leaf)
         made += 1
-        if stop.is_set():
+        if options.relay is not None:
+            # After the commit: a target never holds a tick the directory does not.
+            options.relay.tick(k, data, leaf)
+        steer.ticked()
+        if options.stop.is_set():
             return "signal", made
         if checkpoints.due():
             checkpoints.write()
+
+
+def _utc_text(ms: int) -> str:
+    """*ms* as a UTC instant, ``2026-01-01T00:00:00Z``, or the number when it is out of range."""
+    try:
+        moment = datetime.fromtimestamp(ms // 1000, tz=timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        return f"{ms} ms"
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def check_until_after_g(to: int, g_ms: int) -> None:
+    """Refuse (a usage error) an ``--until`` at or before G, where a clone starts."""
+    if to <= g_ms:
+        raise CloneUsageError(
+            f"--until {_utc_text(to)} is at or before G, {_utc_text(g_ms)}, where the "
+            "clone starts; give an instant after it"
+        )
 
 
 def _target(
     world: _World, committed: int, ticks: Optional[int], to: Optional[int]
 ) -> Optional[int]:
     if ticks is not None and to is not None:
-        raise CloneUsageError("--ticks and --to are two ways to stop; give one")
+        raise CloneUsageError("--ticks and --until are two ways to stop; give one")
     target: Optional[int] = None
     if ticks is not None:
         if isinstance(ticks, bool) or ticks < 0:
             raise CloneUsageError(f"--ticks is a whole number, 0 or more: {ticks!r}")
         target = committed + ticks
     elif to is not None:
+        check_until_after_g(to, world.g_ms)
         target = max(committed, tick_through(world.g_ms, world.tick_ms, to))
         if world.reach is not None and to > world.reach.until:
             check_reach(
-                world.reach, to, kind=LogicalKind.TIMESTAMP, emit=world.history_emit, what="--to"
+                world.reach, to, kind=LogicalKind.TIMESTAMP, emit=world.history_emit, what="--until"
             )
     if target is not None and world.reach is not None and target > committed:
         _, end = tick_bounds(world.g_ms, world.tick_ms, target)
@@ -1252,10 +1469,10 @@ def _target(
 
 
 def _require_a_stop(world: _World, target: Optional[int], pace: _Pace) -> None:
-    """Refuse (a usage error) a run that nothing would stop: no ticks, no ``--to``, no reach, pace max."""
+    """Refuse (a usage error) a run that nothing would stop: no ticks, no ``--until``, no reach, pace max."""
     if target is None and world.reach is None and pace.kind == "max":
         raise CloneUsageError(
-            "the clone has no reach, so --ticks or --to is needed to stop a run at pace max"
+            "the clone has no reach, so --ticks or --until is needed to stop a run at pace max"
         )
 
 
@@ -1300,6 +1517,7 @@ def start_clone(
     zone: Optional[str] = None,
     clock: Optional[WallClock] = None,
     stop: Optional[threading.Event] = None,
+    relay: Optional[Relay] = None,
 ) -> CloneReport:
     """Start a clone of a recorded run in *clone_dir* and step it to the stop condition."""
     parsed = parse_pace(pace)
@@ -1333,19 +1551,21 @@ def start_clone(
     }
     directory = CloneDirectory.create(clone_dir, manifest, source=source)
     with directory:
+        channel = _announce(directory, pace)
         wall = clock or WallClock()
         checkpoints = _Checkpoints(world, directory, wall, [])
         checkpoints.write()
-        stopped, made = _drive(
-            world,
-            directory,
+        options = _Drive(
             target=target,
             pace=parsed,
+            pace_text=pace,
             behind_fail=behind == "fail",
             clock=wall,
             stop=stop or threading.Event(),
-            checkpoints=checkpoints,
+            channel=channel,
+            relay=relay,
         )
+        stopped, made = _drive(world, directory, checkpoints, options)
         return _report(directory, world, stopped, made, notes=checkpoints.notes())
 
 
@@ -1360,6 +1580,7 @@ def step_clone(
     state_dir: Union[str, Path, None] = None,
     clock: Optional[WallClock] = None,
     stop: Optional[threading.Event] = None,
+    relay: Optional[Relay] = None,
 ) -> CloneReport:
     """Step a clone on from its latest checkpoint; the ticks after it are regenerated and checked first."""
     return resume_clone(
@@ -1372,6 +1593,7 @@ def step_clone(
         state_dir=state_dir,
         clock=clock,
         stop=stop,
+        relay=relay,
     )
 
 
@@ -1387,6 +1609,7 @@ def resume_clone(
     state_dir: Union[str, Path, None] = None,
     clock: Optional[WallClock] = None,
     stop: Optional[threading.Event] = None,
+    relay: Optional[Relay] = None,
 ) -> CloneReport:
     """Resume a clone: restore its latest checkpoint, regenerate and check the ticks after it, step on.
 
@@ -1396,8 +1619,12 @@ def resume_clone(
     recorded one is ``FLX-3407``.
     """
     parsed = parse_pace(pace)
+    from flux_engine.clone.control import require_private_directory
+
+    require_private_directory(clone_dir)
     directory = CloneDirectory.open(clone_dir, writer=True)
     with directory:
+        channel = _announce(directory, pace)
         manifest = directory.manifest
         source = directory.read_source()
         bundle = bundle_dir if bundle_dir is not None else source.get("bundle")
@@ -1458,16 +1685,17 @@ def resume_clone(
                 checkpoints.off = "checkpoints are off: the genesis body would be above 1 GiB"
             else:
                 checkpoints.write(0, plain=plain, rows=rows)
-        stopped, made = _drive(
-            world,
-            directory,
+        options = _Drive(
             target=target,
             pace=parsed,
+            pace_text=pace,
             behind_fail=behind == "fail",
             clock=wall,
             stop=stop or threading.Event(),
-            checkpoints=checkpoints,
+            channel=channel,
+            relay=relay,
         )
+        stopped, made = _drive(world, directory, checkpoints, options)
         return _report(
             directory,
             world,

@@ -342,7 +342,7 @@ def test_a_bundle_with_no_block_is_refused_naming_what_is_missing(tmp_path: Path
 
 
 def test_a_clone_with_no_reach_needs_a_stop_at_pace_max(recorded: Recorded, tmp_path: Path) -> None:
-    with pytest.raises(CloneUsageError, match="--ticks or --to"):
+    with pytest.raises(CloneUsageError, match="--ticks or --until"):
         _start(recorded, tmp_path, "endless")
     # A bad pace, a stop given twice and a bad count are usage errors, never a record that fails.
     with pytest.raises(CloneUsageError):
@@ -361,7 +361,10 @@ def test_a_clone_with_no_reach_needs_a_stop_at_pace_max(recorded: Recorded, tmp_
 
 
 def test_to_stops_at_the_last_tick_that_ends_by_it(recorded: Recorded, tmp_path: Path) -> None:
-    report = _start(recorded, tmp_path, "to", to=run_module.parse_instant("2025-12-31"))
+    with pytest.raises(CloneUsageError, match="at or before G"):
+        _start(recorded, tmp_path, "to", to=run_module.parse_instant("2025-12-31"))
+    assert not (tmp_path / "to").exists()
+    report = _start(recorded, tmp_path, "to", to=run_module.parse_instant("2025-12-31T12:00:00Z"))
     assert report.tick == 0
     later = step_clone(tmp_path / "to", to=run_module.parse_instant("2026-01-05"))
     assert later.tick == 5 and later.stopped == "ticks"
