@@ -183,7 +183,7 @@ extra imported only by this command.
   `--json`: `clone_status` is `clone status --json` and `clone_try` is `clone try --json`. There is no tool that
   runs `verify` yet; it joins when one is built.
 - **Writes are opt-in.** With `--allow-writes`, starting (detached), pause, resume, speed and stop are added, and each
-  is two steps. A prepare tool changes nothing: it runs the checks the start or the request runs before any work,
+  is two steps. A prepare tool changes nothing: it runs the checks the start or the control runs before any work,
   refuses what the complete step would refuse, and returns what would happen (for a start the ticks, pace, target, the
   bundle's and the profile's digests and the badge; for a control the clone's id, tick, head and state) and a
   single-use token. A start of a bundle that pins a profile takes it as the `profile` argument, a file inside the root. The token is

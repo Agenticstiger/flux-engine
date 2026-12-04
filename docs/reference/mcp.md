@@ -135,7 +135,7 @@ At most 30 ticks and 10 rows per stream. The result is the document of `fluxsim 
 
 These are served only when the person starts the server with `--allow-writes`. Without the flag the tool list holds none of them. Windows has no control file, so there the server serves the read tools only.
 
-Each write is two tools, and every control is a prepare and a complete, with no shortcut. The prepare tool changes nothing: it runs the checks the start or the request runs before any work, and refuses what the complete tool would refuse, so a plan that is returned is one that runs. It returns the plan, a single-use token and the time the token lasts. The complete tool takes the token and the same arguments, and does it.
+Each write is two tools, and every control is a prepare and a complete, with no shortcut. The prepare tool changes nothing: it runs the checks the start or the control runs before any work, and refuses what the complete tool would refuse, so a plan that is returned is one that runs. It returns the plan, a single-use token and the time the token lasts. The complete tool takes the token and the same arguments, and does it.
 
 | Prepare tool | Complete tool | What it does |
 |---|---|---|
