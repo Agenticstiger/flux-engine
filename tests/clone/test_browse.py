@@ -125,7 +125,7 @@ def test_a_row_count_cut_is_truncated_too(project: Path) -> None:
     assert whole["truncated"] is False and whole["reasons"] == []
 
 
-def test_a_peek_names_no_column_when_the_run_is_not_there_and_names_no_path(
+def test_a_peek_gives_positional_rows_when_the_run_is_not_there_and_names_no_path(
     project: Path, tmp_path: Path
 ) -> None:
     import json
@@ -135,9 +135,30 @@ def test_a_peek_names_no_column_when_the_run_is_not_there_and_names_no_path(
     source = json.loads((copy / "source.json").read_text("utf-8"))
     source["stateDir"] = str(tmp_path / "no-such-state")
     (copy / "source.json").write_text(json.dumps(source), "utf-8")
-    with pytest.raises(CloneError, match="columns cannot be named") as caught:
-        browse.peek_clone(copy)
-    assert str(tmp_path) not in str(caught.value)
+    document = browse.peek_clone(copy)
+    assert document["columns"] is None
+    assert "columns are not named" in document["columnsReason"]
+    assert str(tmp_path) not in json.dumps(document)
+    first = next(item for item in document["peek"] if item["rows"])
+    assert all(isinstance(row, list) for row in first["rows"])
+    named = browse.peek_clone(project / "one")
+    assert named["columnsReason"] is None
+    assert document["peek"][0]["rowCount"] == named["peek"][0]["rowCount"]
+
+
+def test_a_peek_that_cannot_name_a_column_still_keeps_its_bounds(
+    project: Path, tmp_path: Path
+) -> None:
+    import json
+
+    copy = tmp_path / "copy"
+    shutil.copytree(project / "one", copy)
+    source = json.loads((copy / "source.json").read_text("utf-8"))
+    source["stateDir"] = str(tmp_path / "no-such-state")
+    (copy / "source.json").write_text(json.dumps(source), "utf-8")
+    document = browse.peek_clone(copy, ticks=4, rows=50, max_bytes=300)
+    assert _json_bytes(document["peek"]) <= 300
+    assert document["truncated"] is True
 
 
 def test_an_attestation_above_its_cap_is_refused_unread(project: Path, tmp_path: Path) -> None:
@@ -423,3 +444,21 @@ def test_the_list_stage_names_the_reasons_it_stopped(project: Path, tmp_path: Pa
     deep = stages.list_stage(root)
     assert deep.artifacts["truncated"] is True
     assert deep.artifacts["reasons"] and "depth limit" in deep.artifacts["reasons"][0]
+
+
+def test_a_listing_does_not_walk_the_runs_of_a_state_directory(
+    project: Path, tmp_path: Path
+) -> None:
+    root = tmp_path / "root"
+    for number in range(500):
+        run = root / ".flux" / "runs" / f"{number:016x}"
+        run.mkdir(parents=True)
+        (run / "plan.json").write_text("{}")
+    shutil.copytree(project / "one", root / ".flux" / "clones" / "demo")
+    found = browse.find_clones(root, max_entries=300)
+    assert found.clones == (Path(".flux/clones/demo"),)
+    assert found.truncated is False and found.reasons == ()
+    elsewhere = tmp_path / "other"
+    (elsewhere / "state" / "runs" / "abc").mkdir(parents=True)
+    shutil.copytree(project / "one", elsewhere / "state" / "clones" / "demo")
+    assert browse.find_clones(elsewhere).clones == (Path("state/clones/demo"),)
