@@ -48,7 +48,9 @@ that disagrees with the first, so that check is this module's own.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
+from decimal import Decimal
 from typing import (
     Any,
     Callable,
@@ -157,6 +159,8 @@ _JOIN_TYPES: FrozenSet[str] = frozenset({"left", "inner"})
 #: unhashable value from a malformed document is refused instead of raising.
 _CARDINALITIES_LIST: List[str] = sorted(_CARDINALITIES)
 _JOIN_TYPES_LIST: List[str] = sorted(_JOIN_TYPES)
+#: The most ``minChildren`` a relationship takes: the most a ``counts`` entry reads (``seam/counts.py``).
+_MOST_MIN_CHILDREN = 1 << 62
 _ENTITY_TYPES: FrozenSet[str] = frozenset({"primary", "foreign", "unique", "natural"})
 #: Entity types that are keys of their own expose.
 _KEY_ENTITY_TYPES: FrozenSet[str] = frozenset({"primary", "unique", "natural"})
@@ -553,23 +557,43 @@ def _relationship(
 
 
 def _min_children(entry: Mapping[str, Any], where: str, cardinality: str) -> int:
-    """``minChildren``: a whole number of 0 or more, 0 when absent; at most 1 for a ``one_to_one``."""
+    """``minChildren``: a whole number from 0 to the most a ``counts`` entry takes, 0 when absent.
+
+    A whole number written as a decimal (``2.0``) is read as its integer, as JSON Schema's ``integer``
+    allows. At most 1 on a ``one_to_one``. A refusal never repeats the value, which may be too long
+    to print.
+    """
     if "minChildren" not in entry:
         return 0
-    value = entry["minChildren"]
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+    value = _whole_number(entry["minChildren"])
+    if value is None:
         raise FluxError(
             FLX_3005,
-            f"{where}: minChildren {value!r} is not a whole number of 0 or more; "
+            f"{where}: minChildren is not a whole number from 0 to {_MOST_MIN_CHILDREN}; "
             "it is the least child rows every parent row has",
         )
     if cardinality == "one_to_one" and value > 1:
         raise FluxError(
             FLX_3005,
-            f"{where}: minChildren {value} is above 1 on a one_to_one relationship, "
+            f"{where}: minChildren is above 1 on a one_to_one relationship, "
             "which gives no parent a second child",
         )
     return value
+
+
+def _whole_number(raw: Any) -> Optional[int]:
+    """*raw* as an integer from 0 to ``_MOST_MIN_CHILDREN``, or ``None``; bounded before any conversion."""
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw if 0 <= raw <= _MOST_MIN_CHILDREN else None
+    if isinstance(raw, float):
+        whole = math.isfinite(raw) and raw.is_integer() and 0 <= raw <= _MOST_MIN_CHILDREN
+        return int(raw) if whole else None
+    if isinstance(raw, Decimal):
+        whole = raw.is_finite() and 0 <= raw <= _MOST_MIN_CHILDREN
+        return int(raw) if whole and raw == raw.to_integral_value() else None
+    return None
 
 
 def _key_columns(value: Any, where: str, code: ErrorCode = FLX_3005) -> Key:

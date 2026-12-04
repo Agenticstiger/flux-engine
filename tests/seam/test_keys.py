@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import copy
 import shutil
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional
 
@@ -28,7 +29,9 @@ from flux_engine.core.errors import FluxError
 from flux_engine.generator.families import ColumnType, classify_column, is_identifier
 from flux_engine.generator.statistics import ColumnStatistics
 from flux_engine.seam.contract import CompiledColumn, parse_logical_type
+from flux_engine.seam.counts import _MOST_MINIMUM
 from flux_engine.seam.keys import (
+    _MOST_MIN_CHILDREN,
     ExposeKeys,
     check_no_key_blocks,
     check_unique_declarations,
@@ -214,7 +217,64 @@ def test_a_one_to_one_relationship_takes_a_minChildren_of_one_and_no_more() -> N
     with pytest.raises(FluxError, match="one_to_one") as caught:
         compile_keys(_orders_and_customers({**relationship, "minChildren": 2}))
     assert caught.value.code.code == "FLX-3005"
-    assert "minChildren 2" in str(caught.value)
+    assert "above 1" in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "declared",
+    [
+        10**5000,
+        -(10**5000),
+        (1 << 62) + 1,
+        1e300,
+        float("inf"),
+        float("nan"),
+        -2.0,
+        Decimal("1E+100000000"),
+        Decimal("NaN"),
+        Decimal("2.5"),
+    ],
+    ids=[
+        "5001-digits",
+        "negative-5001-digits",
+        "above-2-62",
+        "1e300",
+        "inf",
+        "nan",
+        "-2.0",
+        "decimal-exponent",
+        "decimal-nan",
+        "decimal-2.5",
+    ],
+)
+@pytest.mark.parametrize("cardinality", ["many_to_one", "one_to_one"])
+def test_a_minChildren_out_of_range_is_refused_without_its_digits(
+    declared: Any, cardinality: str
+) -> None:
+    relationship = {**COMPOSITE, "cardinality": cardinality, "minChildren": declared}
+    with pytest.raises(FluxError) as caught:
+        compile_keys(_orders_and_customers(relationship))
+    assert caught.value.code.code == "FLX-3005"
+    assert "minChildren" in str(caught.value) and len(str(caught.value)) < 400
+
+
+def test_the_largest_minChildren_the_counts_entry_takes_is_read() -> None:
+    assert _MOST_MIN_CHILDREN == _MOST_MINIMUM
+    keys = compile_keys(_orders_and_customers({**COMPOSITE, "minChildren": 1 << 62}))
+    assert keys is not None
+    assert keys.expose("orders").relationships[0].min_children == 1 << 62
+
+
+@pytest.mark.parametrize(
+    "declared, read", [(2.0, 2), (0.0, 0), (Decimal("2.0"), 2), (Decimal("3"), 3)]
+)
+def test_a_whole_minChildren_written_as_a_float_is_read_as_its_integer(
+    declared: Any, read: int
+) -> None:
+    keys = compile_keys(_orders_and_customers({**COMPOSITE, "minChildren": declared}))
+    assert keys is not None
+    found = keys.expose("orders").relationships[0].min_children
+    assert found == read and type(found) is int
 
 
 def test_a_relationship_name_is_unique_within_its_expose() -> None:

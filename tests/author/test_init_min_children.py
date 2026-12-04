@@ -27,7 +27,7 @@ from __future__ import annotations
 import collections
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 import pytest
 import yaml
@@ -95,7 +95,7 @@ _RENAMED = (
 )
 
 
-def _contract(minimum: Optional[int] = 2) -> str:
+def _contract(minimum: Optional[Union[int, str]] = 2) -> str:
     if minimum is None:
         return CONTRACT
     return CONTRACT.replace(
@@ -256,6 +256,21 @@ def test_child_rows_too_few_for_the_minimum_are_refused(tmp_path: Path) -> None:
         assert result.exit_code == 1
         assert result.error_code == "FLX-3403"
         assert "visit_to_member" in result.stderr and "minChildren" in result.stderr
+
+
+@pytest.mark.parametrize("published", [True, False])
+@pytest.mark.parametrize("cardinality", ["many_to_one", "one_to_one"])
+def test_a_minimum_too_long_to_print_is_refused_not_a_crash(
+    tmp_path: Path, published: bool, cardinality: str
+) -> None:
+    # 4,300 digits, the longest integer the contract reader takes: the minimum times the
+    # members is too long to print, so it is refused before any message holds it.
+    contract = _contract("9" * 4300).replace("many_to_one", cardinality)
+    profile = _profile([_histogram(BINS, PARENTS, 1000)] if published else None)
+    result = _init(tmp_path, profile, contract)
+    assert result.exit_code == 1
+    assert "FLX-3005" in result.stderr and "minChildren" in result.stderr
+    assert "9" * 100 not in result.stderr
 
 
 def test_a_histogram_whose_top_count_is_below_the_minimum_is_refused(tmp_path: Path) -> None:

@@ -616,17 +616,18 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   (`FLX-4116`). `verify` runs those checks with the installed engine and checks the lock as `fluxsim models check`
   does. `MODEL-LOCK-SPEC.md` section 6 defines the kit. A directory that holds no listed file and a symbolic link
   or junction are refused; a hard link is hashed like any file.
-- `fluxsim init` reads `minChildren` from a contract relationship (`exposes[].semantics.relationships[]`, declared on the
-  child expose): every parent row has at least that many child rows through it. The contract reader takes a whole
-  number of 0 or more, default 0, and refuses anything else, and a value above 1 on a `one_to_one` relationship, with
-  `FLX-3005`. `init` writes it as the `counts` entry's `minChildren`, the larger of the contract's and the 1 that a
-  `childless` class means, with each class below the last whose counts are all under it taking no weight. Where the
-  profile publishes no histogram of the relationship, or none at all, the entry holds `minChildren` alone and the
-  foreign key declares no draw of its own. A history's parent over the relationship takes it as its `minChildren`.
-  The register cites it as resting on the contract. Child rows fewer than the minimum times the parent rows, and a
-  histogram whose top count is below the minimum, are refused at `init` (`FLX-3403`), naming the relationship. Where
-  the counted layout may not place the relationship, a note says why the minimum is not laid out. A contract with no
-  `minChildren` gives the bundle it gave before. The FLUID 0.7.7 preview schema allows the key on a relationship.
+- `fluxsim init` reads `minChildren` from a contract relationship (`exposes[].semantics.relationships[]`, declared on
+  the child expose): every parent row has at least that many child rows through it. The contract reader takes a whole
+  number from 0 to 2^62, default 0, and refuses anything else, and a value above 1 on a `one_to_one` relationship, with
+  `FLX-3005`, without repeating the value. `init` writes it as the `counts` entry's `minChildren`, the larger of the
+  contract's and the 1 that a `childless` class means, with each class below the last whose counts are all under it
+  taking no weight. Where the profile publishes no histogram of the relationship, or none at all, the entry holds
+  `minChildren` alone and the foreign key declares no draw of its own. A history's parent over the relationship takes it
+  as its `minChildren`. The register cites it as resting on the contract. Child rows fewer than the minimum times the
+  parent rows, and a histogram whose top count is below the minimum, are refused at `init` (`FLX-3403`), naming the
+  relationship. Where the counted layout may not place the relationship, a note says why the minimum is not laid out. A
+  contract with no `minChildren` gives the bundle it gave before. The FLUID 0.7.7 preview schema allows the key on a
+  relationship.
 
 ## 0.14.0 - 2026-11-29
 

@@ -353,10 +353,10 @@ additive.
 
 A relationship the contract declares on the child expose (`exposes[].semantics.relationships[]`, whose `to` names the
 parent) may carry `minChildren`: a whole number, default 0, so that every parent row has at least that many child rows
-through it. The last line of "What would change this decision" is met. The contract reader refuses a `minChildren`
-that is not a whole number of 0 or more, and one above 1 on a `one_to_one` relationship, with `FLX-3005`. The
-entry's own `minChildren` member and the layout are unchanged; `fluxsim init` writes the member, from the contract,
-with or without a statistic of the profile for the relationship:
+through it. The last line of "What would change this decision" is met. The contract reader refuses a `minChildren` that
+is not a whole number from 0 to 2^62, the most a `counts` entry reads, and one above 1 on a `one_to_one` relationship,
+with `FLX-3005`, without repeating the value. The entry's own `minChildren` member and the layout are unchanged;
+`fluxsim init` writes the member, from the contract, with or without a statistic of the profile for the relationship:
 
 - With a published histogram of children per parent, the entry's `minChildren` is the larger of the contract's and the
   1 that a `childless` class means. Each class below the last whose counts are all under it takes no weight, as the
