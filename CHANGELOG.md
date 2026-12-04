@@ -516,6 +516,13 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   anything is written. Without the flag every file is the bytes it was. The Simulation is read back after the
   block is written and must be the original plus the block. The next block ends with `clone try` and `clone up` hints, and `--json` gains `artifacts.clone` with `histories`, `streams`, `refusals` and `next`. `fluxsim clone try`
   gains `--profile FILE` for a bundle whose Simulation pins a profile, which every bundle `init` writes from a profile does.
+- `flux_stats.request` reads profile request format 1-4-0 (PROFILE-REQUEST-SPEC.md section 9): a top-level
+  `weights` that weighs the classes of statistics a request asks against each other, each a whole number from 1 to
+  1 000 000. It names every asked class and no other; an unknown class, a class the request asks nothing of, an asked
+  class it does not weigh, a weight out of range, and `weights` in a document that names an earlier format are each
+  refused with `FLX-5038`, naming the class. `ProfileRequest.weights` holds them in class name order,
+  `asked_classes` says which classes a request asks, and the writer names 1-4-0 only for a request that holds
+  weights, so every other request keeps its format and its bytes.
 
 ## 0.14.0 - 2026-11-29
 
