@@ -56,7 +56,6 @@ from typing import (
     List,
     Mapping,
     NamedTuple,
-    Optional,
     Sequence,
     Set,
     Tuple,
@@ -501,8 +500,8 @@ def request_for_contract(
     return replace(request, weights=init_weights(request))
 
 
-def init_weights(request: ProfileRequest) -> Optional[Tuple[Tuple[str, int], ...]]:
-    """The weights ``init`` asks with (PROFILE-REQUEST-SPEC.md section 9), or ``None``.
+def init_weights(request: ProfileRequest) -> Tuple[Tuple[str, int], ...]:
+    """The weights ``init`` asks with (PROFILE-REQUEST-SPEC.md section 9), or ``()`` for none.
 
     Only a request that asks a ``history`` holds weights. Each other class it asks something of has
     weight 1, and ``history`` the number of those classes, or 1 when it is the only one, so a
@@ -512,6 +511,6 @@ def init_weights(request: ProfileRequest) -> Optional[Tuple[Tuple[str, int], ...
     """
     asked = asked_classes(request)
     if "history" not in asked:
-        return None
+        return ()
     others = [name for name in asked if name != "history"]
     return tuple((name, (len(others) or 1) if name == "history" else 1) for name in asked)

@@ -174,6 +174,10 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   now says it is the stored head and not the bundle's, and `--json` gives `head` as null with the stored one in
   `storedHead`. A bundle that is not a directory now exits 2, since nothing was checked, and the report gives the
   clone's tick length (`tickMs`, a decimal string as in `clone status`), which the head depends on.
+- `init` now keeps a DATE column that only a periodic table declares, such as a billing date, inside its row's period
+  and inside the validity of the row's version. It used to fall anywhere in the window, so most rows held a date
+  outside their own period. The bundle lists such columns in a new `dates` member of the `periods` entry, and
+  `verify` reports `period:dates_within` for it. A bundle without `dates` is read, hashed and generated as before.
 - `fluxsim fit` stopped with `FLX-7101` when a candidate moved one share of a list of shares (`levelWeights`,
   `binWeights`, `weights`, a `*WeightsGiven` row), since the list no longer summed to its total. The other elements
   of that list are now scaled by one factor so the list keeps the total it had (1 for shares, the sum of the weights
@@ -546,11 +550,18 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   anything is written. Without the flag every file is the bytes it was. The Simulation is read back after the
   block is written and must be the original plus the block. The next block ends with `clone try` and `clone up` hints, and `--json` gains `artifacts.clone` with `histories`, `streams`, `refusals` and `next`. `fluxsim clone try`
   gains `--profile FILE` for a bundle whose Simulation pins a profile, which every bundle `init` writes from a profile does.
-- flux-stats reads, checks and writes profile request format 1-4-0: `weights`, a whole number from 1 to 1 000 000
-  for each class of statistics a request asks something of and for no other class, read in name order.
-  `asked_classes` names the classes a request asks, `WEIGHT_CLASSES` the nine of the specification. An earlier
-  format that holds weights, an unknown class, a class nothing is asked of and an asked class left unweighed are
-  each refused with `FLX-5038`, naming it. A request with no weights keeps its format and bytes.
+- `flux_stats.request` reads profile request format 1-4-0 (PROFILE-REQUEST-SPEC.md section 9): a top-level
+  `weights` that weighs the classes of statistics a request asks against each other, each a whole number from 1 to
+  1 000 000. It names every asked class and no other; an unknown class, a class the request asks nothing of, an asked
+  class it does not weigh, a weight out of range, and `weights` in a document that names an earlier format are each
+  refused with `FLX-5038`, naming the class. `ProfileRequest.weights` holds them in class name order,
+  `asked_classes` says which classes a request asks, and the writer names 1-4-0 only for a request that holds
+  weights, so every other request keeps its format and its bytes.
+- A `Perfbench` workflow runs `tools/perfbench` on a Linux runner, on demand and on a pull request that changes the
+  harness: the ceiling probe over the job-count ladder, the per-PR comparison against a base revision (the latest `v*`
+  tag by default) and the ladder sweep judged by `tools/perfbench/targets.json`, whose shares of the runner's own ceiling
+  judge a hosted runner and a larger one alike. A `runner` input picks a larger runner. Results go to the job summary and
+  an artifact; only a measurement not taken, bytes that differ across job counts or a usage error fail the job.
 - A history file (`fluxsim init --history`) may carry `lifetimes` entries, spelled as the bundle's own. Each is checked
   with the bundle's lifetime checks and refused (exit 1) in these cases: an unknown key, an emit init does not write,
   two entries for one emit, a start equal to its end, a column that is not DATE or TIMESTAMP or ends of two types, and

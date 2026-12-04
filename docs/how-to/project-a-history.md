@@ -356,6 +356,7 @@ A `periods` entry writes one row for each entity and period while a version is v
 | `grain` | `day`, `week`, `month`, `quarter` or `year`. It defaults to the column's FLUID `timeGranularity`, and a column that declares none needs it. |
 | `match` | Which versions a period holds. `overlap`, the default, holds every version valid at some instant of the period, so a period with a change holds both versions. `end` holds the version valid at the period's last instant inside the window, one for each entity at most, a periodic snapshot at the period's close. `start` holds the one valid at its first instant. |
 | `kinds` | A list of `{count, when, overrides}`. Without it there is one kind, one row for each held pair. |
+| `dates` | A list of DATE columns of the emit that the row's own period and version hold: each such cell is moved inside the period cut by the version's validity (a day already inside stays, a NULL stays NULL). It names no period column, no column of the history's emit, no column a kind overrides and no column that declares a range; a rule that sets a listed column, or a column drawn given one, is refused. `init` lists each DATE column only the periodic table declares that no rule sets, no other column is drawn given and no lifetime, `within` or `rates` entry places. |
 
 | `from` | A DATE text `YYYY-MM-DD` (quote it in YAML). The first period starts on this day, the anchor every period is counted from. It defaults to the day of `timeBounds.start`, and is refused (`FLX-3403`) before that day or when it is not before `timeBounds.end`. |
 | `through` | A DATE text `YYYY-MM-DD`. The last period is the last one that starts on or before this day, the day included. It defaults to every period that starts before `timeBounds.end`, and is refused before `from` or when it is not before `timeBounds.end`. A longer window appends no period past it. |
@@ -437,6 +438,7 @@ Each line is enforced, so one violating row fails the run. A check that needs th
 | `event:transition_matches` | each `u` that is not an ending change moves exactly one tracked column, along a transition the history gives a weight above zero. |
 | `period:within_validity` | each periodic row's period holds a version of its entity under the entry's `match`. |
 | `period:matches_valid_version` | each periodic row's columns that name the history's columns equal a version of its entity that the period holds. |
+| `period:dates_within` | each periodic row's `dates` columns lie in the days of a held version's validity cut to the row's period, a NULL counting as inside. Reported only for an entry with `dates`. |
 
 ## What is refused at plan time
 

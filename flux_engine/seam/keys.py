@@ -65,7 +65,7 @@ from typing import (
 )
 
 from flux_engine.core.canonical import nfc
-from flux_engine.core.errors import FluxError, register
+from flux_engine.core.errors import ErrorCode, FluxError, register
 from flux_engine.seam.contract import CompiledExpose, LogicalKind
 
 __all__ = [
@@ -547,17 +547,17 @@ def _relationship(
     )
 
 
-def _key_columns(value: Any, where: str) -> Key:
+def _key_columns(value: Any, where: str, code: ErrorCode = FLX_3005) -> Key:
     if (
         not isinstance(value, Sequence)
         or isinstance(value, (str, bytes))
         or not value
         or not all(isinstance(item, str) for item in value)
     ):
-        raise FluxError(FLX_3005, f"{where} is not a non-empty list of column names")
+        raise FluxError(code, f"{where} is not a non-empty list of column names")
     key = tuple(nfc(item) for item in value)
     if len(set(key)) != len(key):
-        raise FluxError(FLX_3005, f"{where} names a column twice: {list(key)}")
+        raise FluxError(code, f"{where} names a column twice: {list(key)}")
     return key
 
 

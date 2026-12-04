@@ -77,7 +77,7 @@ def test_a_contract_with_no_validity_window_keeps_its_first_request() -> None:
     contract = yaml.safe_load(ORDERS_CONTRACT.read_text(encoding="utf-8"))
     asked = request_for_contract(contract, contract_digest=DIGEST)
     assert set(_histories(asked).values()) == {None}
-    assert asked.weights is None
+    assert asked.weights == ()
     assert REQUEST_SCHEMA_URL_1_4_0 not in render_request(asked)
 
 
@@ -87,7 +87,7 @@ def test_a_window_without_one_natural_entity_asks_no_history() -> None:
     semantics["entities"] = [e for e in semantics["entities"] if e.get("type") != "natural"]
     asked = request_for_contract(contract, contract_digest=DIGEST)
     assert set(_histories(asked).values()) == {None}
-    assert asked.weights is None
+    assert asked.weights == ()
 
 
 def test_a_window_whose_ends_differ_in_type_asks_no_history() -> None:
@@ -129,7 +129,7 @@ def test_the_default_weights_give_the_history_at_least_half() -> None:
         ("columns", 1),
         ("history", 2),
     )
-    assert init_weights(_only("columns")) is None
+    assert init_weights(_only("columns")) == ()
 
 
 def _beside() -> ProfileRequest:
@@ -152,7 +152,7 @@ def test_beside_an_exact_bundle_the_history_is_asked_where_the_profile_has_none(
     contract = _versioned()
     asked = ask_for_history(_beside(), contract, {"tables": {"tier_version": {}}})
     assert _histories(asked) == {"gym_member": None, "tier_version": RequestHistory()}
-    assert asked.weights is None
+    assert asked.weights == ()
     text = render_request(asked)
     assert REQUEST_SCHEMA_URL_1_3_0 in text and "nullCount/2" not in text
     assert load_request_text(text) == asked
@@ -169,7 +169,7 @@ def test_beside_a_private_bundle_the_history_ask_holds_the_weights() -> None:
     asked = ask_for_private_release(_beside(), contract, column_domains(contract))
     assert _histories(asked)["tier_version"] == RequestHistory()
     assert asked.weights == init_weights(asked)
-    assert asked.weights is not None and dict(asked.weights)["history"] >= 1
+    assert asked.weights and dict(asked.weights)["history"] >= 1
     assert REQUEST_SCHEMA_URL_1_4_0 in render_request(asked)
 
 
@@ -179,7 +179,7 @@ def test_beside_a_private_bundle_with_no_versioned_table_no_weights_are_written(
         contract_digest=DIGEST, fractional_bits=16, tables=(_beside().tables[0],)
     )
     asked = ask_for_private_release(only_members, contract, column_domains(contract))
-    assert asked.weights is None
+    assert asked.weights == ()
     assert REQUEST_SCHEMA_URL_1_4_0 not in render_request(asked)
 
 
@@ -189,4 +189,4 @@ def test_beside_a_private_bundle_the_validity_test_is_the_history_s_own() -> Non
     semantics["entities"] = [e for e in semantics["entities"] if e.get("type") != "natural"]
     asked = ask_for_private_release(_beside(), contract, column_domains(contract))
     assert set(_histories(asked).values()) == {None}
-    assert asked.weights is None
+    assert asked.weights == ()
