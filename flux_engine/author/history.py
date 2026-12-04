@@ -61,7 +61,7 @@ from flux_engine.core.canonical import nfc
 from flux_engine.core.clock import format_rfc3339_ms, parse_rfc3339_ms
 from flux_engine.core.errors import FluxError, get
 from flux_engine.seam.contract import LogicalKind
-from flux_engine.seam.keys import ExposeKeys, window_ends
+from flux_engine.seam.keys import ExposeKeys, validity_window
 from flux_stats.definitions import LEVEL_HISTOGRAM, MARGINAL_HISTOGRAM, MEAN
 
 __all__ = [
@@ -74,6 +74,7 @@ __all__ = [
     "catalogue_columns",
     "declare_date_ranges",
     "decline_history",
+    "declared_lifecycle_members",
     "parent_candidates",
     "profile_relationship",
     "release_relationship",
@@ -1697,19 +1698,10 @@ def restate_assumptions(expose: Any) -> None:
 
 def _validity(source: HistorySource) -> Tuple[LogicalKind, Tuple[str, ...], str, str]:
     """The type of the chain, the natural entity's columns, the start and the end, or :class:`_Skip`."""
-    ends = window_ends(source.contract_expose.get("semantics"))
-    natural = tuple(
-        entity.column
-        for entity in (source.keys.entities if source.keys is not None else ())
-        if entity.kind == "natural"
-    )
-    start, end = ends.get("start"), ends.get("end")
-    if len(natural) != 1 or start is None or end is None:
-        raise _Skip("the contract declares no validity window for the expose")
-    kinds = (source.kinds.get(start), source.kinds.get(end))
-    if kinds[0] not in _UNITS or kinds[0] is not kinds[1] or kinds[0] is None:
-        raise _Skip("the validity window is not two columns of one DATE or TIMESTAMP type")
-    return kinds[0], natural, start, end
+    window = validity_window(source.contract_expose.get("semantics"), source.keys, source.kinds)
+    if isinstance(window, str):
+        raise _Skip(window)
+    return window.kind, window.natural, window.start, window.end
 
 
 def declared_end(contract_expose: Mapping[str, Any], end: str) -> Mapping[str, Any]:
@@ -2027,6 +2019,66 @@ def _read_lifecycle(
     for key in sorted(str(name) for name in declared if name not in _LIFECYCLE_KEYS):
         lifecycle.decline(key, "the engine does not read it")
     return lifecycle
+
+
+def declared_lifecycle_members(
+    source: HistorySource, entry: Mapping[str, Any]
+) -> Tuple[Dict[str, Any], List[Tuple[str, str]]]:
+    """The ``activation`` and ``end`` the contract's lifecycle gives a declared *entry*, and a note for each.
+
+    A history file declares an entry as the namespace holds it. Where it sets no ``activation`` and
+    no ``end``, the natural entity's ``lifecycle`` gives them as it does for an entry init writes
+    (:func:`_read_lifecycle`): the activation column when the expose has it at the window's type,
+    and the end marker as a ``finalVersion`` end whose share is the rows the marker's column holds
+    on its value, over the entry's entities. A member the file sets is left as the file sets it,
+    and a member the contract's lifecycle cannot give (a column a tracked column or a key holds,
+    say) is left out. The result is empty when the emit has no validity window.
+    """
+    try:
+        kind, natural, start, end = _validity(source)
+    except _Skip:
+        return {}, []
+    held = _fixed(source, (start, end, *natural)) | source.set_by_rules
+    declared = declared_lifecycle(source.contract_expose, natural[0])
+    listed = entry.get("tracked")
+    tracked = {
+        str(item["column"])
+        for item in (listed if isinstance(listed, list) else ())
+        if isinstance(item, Mapping) and isinstance(item.get("column"), str)
+    }
+    lifecycle = _Lifecycle()
+    members: Dict[str, Any] = {}
+    notes: List[Tuple[str, str]] = []
+    if "activation" not in entry:
+        _activation(source, declared, kind, held | tracked, lifecycle)
+        if lifecycle.activation is not None:
+            members["activation"] = lifecycle.activation
+            notes.append(
+                (
+                    "history activation",
+                    f"The history file sets none, so it is the contract's lifecycle.activation, "
+                    f"{lifecycle.activation!r}.",
+                )
+            )
+    entities = entry.get("entities")
+    counted = isinstance(entities, int) and not isinstance(entities, bool) and entities >= 1
+    if "end" not in entry and counted:
+        _end_marker(source, declared, held | tracked, lifecycle)
+        closed = (
+            _derived_closed(source, entry, None, lifecycle)
+            if lifecycle.marker is not None
+            else None
+        )
+        if lifecycle.marker is not None and closed is not None:
+            members["end"] = _final_end(lifecycle.marker, closed[0])
+            notes.append(
+                (
+                    "history end",
+                    "The history file sets none, so it is the contract's lifecycle.endMarker: the "
+                    "share is the rows its column holds on the marker's value, over the entities.",
+                )
+            )
+    return members, notes
 
 
 def _until(source: HistorySource, kind: LogicalKind) -> str:

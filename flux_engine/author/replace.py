@@ -27,11 +27,12 @@ request does.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple
 
 from flux_engine.seam.contract import compile_expose
-from flux_engine.seam.keys import declared_exposes, window_ends
+from flux_engine.seam.keys import ValidityWindow, compile_keys, declared_exposes, validity_window
 from flux_engine.seam.parameters import Citation, parse_pointer, render_pointer
+from flux_engine.seam.profile_request import init_weights
 from flux_stats import definition_for_kind, metrics
 from flux_stats.column_metrics import CATEGORY, NUMBER, TIMESTAMP
 from flux_stats.request import (
@@ -46,6 +47,7 @@ from flux_stats.request import (
 __all__ = [
     "ASSUMPTIONS_REQUEST_PATH",
     "Replacement",
+    "ask_for_history",
     "ask_for_private_release",
     "replacement_request",
     "replacements_for",
@@ -201,6 +203,62 @@ def replacement_request(
     return request
 
 
+def _windowed(contract: Mapping[str, Any]) -> FrozenSet[str]:
+    """The exposes of *contract* whose contract declares a validity window (section 8 of the
+    request specification): the tables ``init`` reads a history of and asks one of."""
+    exposes = declared_exposes(contract)
+    keys = compile_keys(contract)
+    return frozenset(
+        expose_id
+        for expose_id, expose in exposes.items()
+        if isinstance(
+            validity_window(
+                expose.get("semantics"),
+                keys.expose(expose_id) if keys is not None else None,
+                {
+                    column.name: column.logical_type.kind
+                    for column in compile_expose(expose).columns
+                },
+            ),
+            ValidityWindow,
+        )
+    )
+
+
+def ask_for_history(
+    request: ProfileRequest, contract: Mapping[str, Any], profile: Mapping[str, Any]
+) -> ProfileRequest:
+    """*request* beside a bundle from an exact release: the histories its profile does not publish.
+
+    ``history: {}`` is asked of each table the request already holds whose contract declares a
+    validity window and for which *profile* publishes no ``history``, so a profiler that can
+    measure one is asked for it. The request holds no weights, which mean nothing to an exact
+    release, so one that asks a history names format 1-3-0 and one that asks none keeps its format
+    and bytes.
+    """
+    windowed = _windowed(contract)
+    tables = profile.get("tables")
+    published = tables if isinstance(tables, Mapping) else {}
+    asked = replace(
+        request,
+        tables=tuple(
+            (
+                replace(table, history=RequestHistory())
+                if table.expose_id in windowed
+                and table.history is None
+                and not (
+                    isinstance(published.get(table.expose_id), Mapping)
+                    and "history" in published[table.expose_id]
+                )
+                else table
+            )
+            for table in request.tables
+        ),
+    )
+    check_request(asked)
+    return asked
+
+
 def ask_for_private_release(
     request: ProfileRequest,
     contract: Mapping[str, Any],
@@ -213,10 +271,13 @@ def ask_for_private_release(
     request format 1-3-0): ``history: {}`` for a table whose contract declares a validity window,
     and ``nullCount/2`` for each column of the table the contract allows to be NULL. Only the tables
     the request already holds are asked, and a statistic already asked keeps its place in its
-    column's list, so no pointer of ``replacedBy`` moves: the new one is last. A request for a
-    release that is not private never goes through here and keeps its format and bytes.
+    column's list, so no pointer of ``replacedBy`` moves: the new one is last. A request that asks a
+    history also holds ``init``'s default weights (format 1-4-0), which give the history members at
+    least half of the owner's total. A request for a release that is not private never goes
+    through here.
     """
     exposes = declared_exposes(contract)
+    windowed = _windowed(contract)
     tables = []
     for table in request.tables:
         expose = exposes.get(table.expose_id)
@@ -231,10 +292,10 @@ def ask_for_private_release(
             if name in nullable and NULL_COUNT not in column.statistics:
                 column = replace(column, statistics=column.statistics + (NULL_COUNT,))
             columns.append(column)
-        ends = window_ends(expose.get("semantics"))
-        history = RequestHistory() if "start" in ends and "end" in ends else table.history
+        history = RequestHistory() if table.expose_id in windowed else table.history
         tables.append(replace(table, columns=tuple(columns), history=history))
     asked = replace(request, tables=tuple(tables))
+    asked = replace(asked, weights=init_weights(asked))
     check_request(asked)
     return asked
 

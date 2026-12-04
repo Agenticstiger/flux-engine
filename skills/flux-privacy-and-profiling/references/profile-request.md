@@ -15,6 +15,8 @@ A request holds names and registered identifiers and nothing else. It carries no
 
 Request format 1-2-0 adds four optional asks, which ask for the statistics of profile format 1-4-0: a table's `rankCorrelations` (`kendallTau/1` or `spearmanRho/1` over 2 to 64 number or timestamp columns, which the profile states for every pair), a table's `cliqueColumns` (the columns a profiler may join into cliques), and a relationship's `groupBy` (parent columns its statistics are grouped by) and `linked` (a child column grouped by a parent column through it). A request that uses one names format 1-2-0; one that names an earlier format and holds one is refused with FLX-5038. It still holds names only: how much noise to add, and where, is the data owner's choice.
 
+Request format 1-3-0 adds a table's `history` and a column's `nullCount/2`; format 1-4-0 adds `weights`, relative weights by class of statistics (`columns`, `history` and seven more) that a profiler releasing under differential privacy divides its total by. `fluxsim init` asks `history: {}` of every table whose contract declares a validity window (one natural entity, and a start and an end of one DATE or TIMESTAMP type). A first request that asks one, and one beside a bundle from a private release, hold weights that give the history at least half of the total: 1 for each other class asked, and for `history` the number of those classes. The weights are relative, never a budget, and the data owner may replace them or set them aside.
+
 `fluxsim init` writes the request in name order and refuses with FLX-5038 a contract whose table, column or fact name the reader would refuse, naming it. Run `fluxsim explain FLX-5038` for the remedy.
 
 ## Where it is written

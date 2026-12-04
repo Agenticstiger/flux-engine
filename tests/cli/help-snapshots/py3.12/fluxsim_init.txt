@@ -98,10 +98,11 @@ options:
                       --profile)
   --history FILE      with --contract and --profile: a YAML file of a declared
                       history and its projections (the namespace's history,
-                      snapshots, events, periods and asOf, and an optional
-                      timeBounds), merged into the bundle in place of the ones
-                      init would infer; counted layouts, exact allotments and
-                      the ended status's weight are written to fit it
+                      snapshots, events, periods, asOf and lifetimes, and an
+                      optional timeBounds), merged into the bundle in place of
+                      the ones init would infer; counted layouts, exact
+                      allotments and the ended status's weight are written to
+                      fit it
   --clone             with --contract and --profile: also write the clone's
                       continuation block (docs/adr/0043), one entry for each
                       history that an events emit reads: its dwell is the

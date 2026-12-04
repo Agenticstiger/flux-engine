@@ -27,6 +27,7 @@ Each published pair and calendar histogram is used or recorded as unused with it
 
 from __future__ import annotations
 
+import copy
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -37,6 +38,7 @@ from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tupl
 
 from flux_engine.author.columns import _share_text, cell_weights, count_cells, share_texts
 from flux_engine.author.date_spread import DateSpread, independent_break_share
+from flux_engine.author.declared_history import DeclaredHistoryError
 from flux_engine.author.end_range import Spans
 from flux_engine.author.forms import SUPERSEDED, grouped, number_grouped
 from flux_engine.author.gap_fit import (
@@ -47,9 +49,12 @@ from flux_engine.author.gap_fit import (
     longest_without_leak,
 )
 from flux_engine.author.orders import DateOrder
+from flux_engine.core.errors import FluxError
 from flux_engine.seam.contract import LogicalKind
-from flux_engine.seam.dates import MOST_STATES
+from flux_engine.seam.coverage import printable
+from flux_engine.seam.dates import _LIFETIME_KEYS, MOST_STATES, read_lifetimes_block
 from flux_engine.seam.keys import ContractKeys
+from flux_engine.seam.resolve import FLX_3105
 from flux_stats.definitions import LEVEL_HISTOGRAM, MARGINAL_HISTOGRAM
 from flux_stats.profile import CALENDAR_LEVELS
 from flux_stats.spelling import MOST_DIGITS
@@ -591,6 +596,8 @@ class _Declarer:
         )
         #: expose -> (start, end or None, the declaration)
         self.lifetimes: Dict[str, Dict[str, Any]] = {}
+        #: The exposes whose lifetime a history file gives: no other rule writes one for them.
+        self.given: set[str] = set()
         #: expose -> (start, end) of the lifetime its release's history entry names (see
         #: :meth:`lifetimes_of_histories`).
         self.history_pairs: Dict[str, Tuple[str, str]] = {}
@@ -709,6 +716,72 @@ class _Declarer:
         """Whether a table's date pairs list the two dates of *window* with an order that is not published."""
         return pair_orders(table, *window)[1]
 
+    def declared_lifetimes(self, entries: Sequence[Mapping[str, Any]], name: str) -> None:
+        """Take the ``lifetimes`` entries of a history file: each replaces the lifetime init would write for its emit.
+
+        Each entry is read as the bundle reads one (:func:`read_lifetimes_block`) and held to what
+        a lifetime over the contract's columns needs: the emit is one the bundle writes, the start
+        and the end are DATE or TIMESTAMP columns of one kind that no key, rule or history already
+        sets, and an emit is given one entry. The entries are kept as written, and no rule writes
+        another lifetime for their emits, so every ``within`` entry, exposure and ``rates`` entry
+        that reads a lifetime reads the file's. Raises :class:`DeclaredHistoryError` naming the
+        entry, as ``lifetimes[0]``.
+        """
+        seen: Dict[str, int] = {}
+        for index, entry in enumerate(entries):
+            at = f"--history {name}: lifetimes[{index}]"
+            if any(str(key) not in _LIFETIME_KEYS for key in entry):
+                raise DeclaredHistoryError(
+                    f"{at} carries a key a lifetimes entry does not read "
+                    f"({', '.join(_LIFETIME_KEYS)})"
+                )
+            if "end" in entry and entry["end"] == entry.get("start"):
+                if isinstance(entry["end"], str):
+                    raise DeclaredHistoryError(f"{at} names one column as its start and as its end")
+                raise DeclaredHistoryError(f"{at}: start and end are each the name of a column")
+            emit = str(entry["emit"])
+            if emit not in self.exposes:
+                raise DeclaredHistoryError(
+                    f"{at}.emit names no expose init writes (it is not in the contract, is left "
+                    "out, or is a reference table)"
+                )
+            if emit in seen:
+                raise DeclaredHistoryError(
+                    f"{at}.emit is the emit of lifetimes[{seen[emit]}]: an emit has one lifetime"
+                )
+            seen[emit] = index
+        try:
+            read = read_lifetimes_block(
+                list(entries), emits=frozenset(self.exposes), where="lifetimes", code=FLX_3105
+            )
+        except FluxError as error:
+            detail = printable(error.detail or str(error))
+            raise DeclaredHistoryError(f"--history {name}: {detail}") from None
+        for index, (raw, life) in enumerate(zip(entries, read, strict=True)):
+            at = f"--history {name}: lifetimes[{index}]"
+            held = self.exposes[life.emit]
+            for key, column in (("start", life.start), ("end", life.end)):
+                if column is not None and column not in held.kinds:
+                    raise DeclaredHistoryError(
+                        f"{at}.{key} names no DATE or TIMESTAMP column of the expose"
+                    )
+            if life.end is not None:
+                refused = self._pair_refusal(life.emit, held, life.start, life.end)
+            else:
+                refused = self._set_already(life.emit, life.start)
+            if refused is not None:
+                raise DeclaredHistoryError(f"{at}: {refused}")
+            given = copy.deepcopy(dict(raw))
+            self.lifetimes[life.emit] = given
+            self.given.add(life.emit)
+            by = f"declared by --history {name}"
+            for member in ("target", "duration"):
+                if member in given:
+                    self.cited.append((given, (member,), None, by))
+            self.order_notes.append((f"{life.emit}: lifetimes", by))
+            if life.end is not None and self.window_start is not None:
+                self._record_end_range(life.emit, held, life.end)
+
     def lifetimes_of_histories(self) -> None:
         """A lifetime for the start and the end a release's ``history`` entry names, when none is written for it.
 
@@ -726,7 +799,7 @@ class _Declarer:
         for expose, table in (tables.items() if isinstance(tables, Mapping) else ()):
             held = self.exposes.get(str(expose))
             history = table.get("history") if isinstance(table, Mapping) else None
-            if held is None or not isinstance(history, Mapping):
+            if held is None or not isinstance(history, Mapping) or str(expose) in self.given:
                 continue
             start, end = history.get("start"), history.get("end")
             if not isinstance(start, str) or not isinstance(end, str) or start == end:
@@ -904,6 +977,13 @@ class _Declarer:
             if candidate is not None:
                 candidates.append(candidate)
         if not candidates:
+            return
+        if expose in self.given:
+            self._reject_beaten(
+                candidates,
+                None,
+                "the table declares one lifetime, and the history file gives it one",
+            )
             return
         if expose in self.history_pairs:
             start, end = self.history_pairs[expose]
@@ -1435,9 +1515,13 @@ class _Declarer:
         subject = f"{expose}.{order.rule}"
         if laid in (order.start, order.end):
             by = (
-                "the contract's validity window"
-                if expose in self.window_pairs
-                else "the table's published date pair"
+                "the history file's lifetime"
+                if expose in self.given
+                else (
+                    "the contract's validity window"
+                    if expose in self.window_pairs
+                    else "the table's published date pair"
+                )
             )
             self.declined_orders.append(
                 (
@@ -2277,6 +2361,8 @@ def declare_dates(
     declined_exposures: Optional[Mapping[Tuple[str, str], str]] = None,
     declined_within: Optional[Mapping[Tuple[str, str], str]] = None,
     declined_rates: Optional[Mapping[Tuple[str, str], str]] = None,
+    given_lifetimes: Sequence[Mapping[str, Any]] = (),
+    given_by: str = "",
 ) -> DateDeclarations:
     """The ``lifetimes``, ``within`` and ``rates`` entries a profile supports, with what each came to.
 
@@ -2292,6 +2378,9 @@ def declare_dates(
     its calendar line is printed and does not gate. A ``rates`` entry counts the levels the
     window ``window_start`` to ``window_end`` (milliseconds since the epoch, both inclusive of
     their day or hour) holds, so none is written when *window_start* is not given.
+
+    The *given_lifetimes* of a history file (its name is *given_by*) are the lifetimes of their
+    emits: no rule writes another for them, and every entry that reads a lifetime reads these.
     """
     declarer = _Declarer(
         profile,
@@ -2304,6 +2393,8 @@ def declare_dates(
         declined_within=declined_within,
         declined_rates=declined_rates,
     )
+    if given_lifetimes:
+        declarer.declared_lifetimes(given_lifetimes, given_by)
     declarer.lifetimes_of_histories()
     declarer.lifetimes_of_tables()
     declarer.lifetimes_of_windows()

@@ -311,6 +311,28 @@ def test_every_register_entry_points_at_a_counted_number(tmp_path: Path) -> None
         assert (entry["document"], parse_pointer(entry["pointer"])) in under, entry["pointer"]
 
 
+def test_a_declared_history_is_registered_one_member_at_a_time(tmp_path: Path) -> None:
+    _declared(tmp_path)
+    prefix = f"/{HISTORY_KEY}/0/"
+    entries = {
+        entry["pointer"].split(prefix, 1)[1]: entry
+        for entry in _namespace(tmp_path)["parameters"]
+        if prefix in entry["pointer"]
+    }
+    assert {
+        "entities",
+        "versions",
+        "start",
+        "length",
+        "parent/minChildren",
+        "end/share",
+        "tracked/0/initial",
+        "tracked/0/transitions",
+    } <= set(entries)
+    assert all(entry["source"] == "assumption" for entry in entries.values())
+    assert all("declared by --history" in entry["reason"] for entry in entries.values())
+
+
 def test_a_declared_history_cites_no_statistic_of_the_profiles_history(tmp_path: Path) -> None:
     _declared(tmp_path)
     planned = plan(

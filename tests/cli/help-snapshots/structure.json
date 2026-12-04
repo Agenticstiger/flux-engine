@@ -389,7 +389,7 @@
         "default": "None",
         "type": null,
         "required": false,
-        "help": "with --contract and --profile: a YAML file of a declared history and its projections (the namespace's history, snapshots, events, periods and asOf, and an optional timeBounds), merged into the bundle in place of the ones init would infer; counted layouts, exact allotments and the ended status's weight are written to fit it",
+        "help": "with --contract and --profile: a YAML file of a declared history and its projections (the namespace's history, snapshots, events, periods, asOf and lifetimes, and an optional timeBounds), merged into the bundle in place of the ones init would infer; counted layouts, exact allotments and the ended status's weight are written to fit it",
         "metavar": "FILE",
         "choices": null
       },
