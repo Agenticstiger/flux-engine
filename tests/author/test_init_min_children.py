@@ -538,3 +538,18 @@ def test_a_histogram_the_layout_cannot_read_falls_back_without_a_minimum(tmp_pat
     huge = ["0", "1", str(10**19), str(2 * 10**19)]
     _written(tmp_path, _profile([_histogram(huge, [100, 500, 400], 1000)]), _contract(None))
     assert _entries(tmp_path) == []
+
+
+def test_a_minimum_above_every_populated_class_writes_the_minimum_alone(tmp_path: Path) -> None:
+    # Every member the profile shows has 0 or 1 visit, and the contract asks for 3.
+    counts = [500, 500] + [0] * (len(BINS) - 3)
+    quiet = tmp_path / "quiet"
+    quiet.mkdir()
+    _written(quiet, _profile(None), _contract(3))
+    result = _written(tmp_path, _profile([_histogram(BINS, counts, 1000)]), _contract(3))
+    assert _entries(tmp_path) == [
+        {"emit": "visit", "relationship": "visit_to_member", "minChildren": 3}
+    ]
+    assert _entries(tmp_path) == _entries(quiet)
+    states = {item["pointer"]: item for item in result.artifacts["ledger"]["statistics"]}
+    assert states["/relationships/0/statistics/0"]["state"] == "unused"
