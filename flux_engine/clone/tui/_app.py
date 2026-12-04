@@ -137,6 +137,10 @@ class CloneApp(App[None]):
         with self._reading:
             self.model.scan()
         self.call_from_thread(self.redraw)
+        self._say_cut_short()
+
+    def _say_cut_short(self) -> None:
+        """Say on the message line that a scan left something unread, when it did."""
         if self.model.reasons:
             self._said("the list is cut short: " + "; ".join(self.model.reasons))
 
@@ -148,8 +152,10 @@ class CloneApp(App[None]):
 
     def _step(self) -> None:
         with self._reading:
-            self.model.refresh()
+            rescanned = self.model.refresh()
         self.call_from_thread(self.redraw)
+        if rescanned:
+            self._say_cut_short()
 
     def _table(self) -> DataTable[Any]:
         """The list's table, which is on the base screen whatever screen is showing."""

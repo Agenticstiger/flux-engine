@@ -144,7 +144,11 @@ class ClonesModel:
     # -- finding clones ------------------------------------------------------------------------
 
     def scan(self) -> None:
-        """Look for clones again: new ones are read, ones that no longer open are dropped."""
+        """Look for clones again: new ones are read, ones that no longer open are dropped.
+
+        A scan that a bound cut short did not see every directory, so a clone it knew and did not
+        see is kept: it is dropped by a scan that looked everywhere.
+        """
         found = browse.find_clones(self.root, include_root=True)
         self.reasons = found.reasons
         now = time.monotonic()
@@ -161,6 +165,9 @@ class ClonesModel:
                 kept[path] = _entry(path, label, browse.read_clone(path), now)
             except _UNREADABLE:
                 continue
+        if found.truncated:
+            for path, held in self.entries.items():
+                kept.setdefault(path, held)
         self.entries = kept
 
     def ordered(self) -> List[Entry]:
@@ -168,14 +175,19 @@ class ClonesModel:
 
     # -- keeping them current ------------------------------------------------------------------
 
-    def refresh(self) -> None:
-        """One refresh: a glance at each clone, a full reading where it is due, a rescan now and then."""
+    def refresh(self) -> bool:
+        """One refresh: a glance at each clone, a full reading where it is due, a rescan now and then.
+
+        True when this refresh looked for clones again.
+        """
         self._refreshes += 1
-        if self._refreshes % RESCAN_EVERY == 0:
+        rescanned = self._refreshes % RESCAN_EVERY == 0
+        if rescanned:
             self.scan()
         now = time.monotonic()
         for path, entry in list(self.entries.items()):
             self.entries[path] = self._refreshed(entry, now)
+        return rescanned
 
     @staticmethod
     def _refreshed(entry: Entry, now: float) -> Entry:

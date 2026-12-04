@@ -179,6 +179,52 @@ def test_a_scan_that_a_bound_cut_short_says_so(root: Path, monkeypatch: pytest.M
     assert "the list is cut short" in seen[0] and "entry limit (1)" in seen[0]
 
 
+def test_a_rescan_that_a_bound_cut_short_keeps_the_clones_it_knew(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.clone import browse
+
+    shutil.copytree(root / "library", root / "other")
+    model = _model.ClonesModel(root)
+    model.scan()
+    assert [entry.label for entry in model.ordered()] == ["library", "other"]
+    real = browse.find_clones
+    monkeypatch.setattr(browse, "find_clones", lambda where, **kw: real(where, max_entries=1, **kw))
+    model.scan()
+    assert model.reasons
+    assert [entry.label for entry in model.ordered()] == ["library", "other"]
+    monkeypatch.setattr(browse, "find_clones", real)
+    shutil.rmtree(root / "other")
+    model.scan()
+    assert model.reasons == ()
+    assert [entry.label for entry in model.ordered()] == ["library"]
+
+
+def test_a_periodic_rescan_says_the_list_is_cut_short_too(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.clone import browse
+
+    monkeypatch.setattr(_model, "RESCAN_EVERY", 1)
+    shutil.copytree(root / "library", root / "other")
+    app = CloneApp(root)
+    seen: List[str] = []
+
+    async def script(pilot: Any) -> None:
+        await _settle(pilot)
+        real = browse.find_clones
+        monkeypatch.setattr(
+            browse, "find_clones", lambda where, **kw: real(where, max_entries=1, **kw)
+        )
+        app.say("something else")
+        app._tick()
+        await _settle(pilot)
+        seen.append(app.last_message)
+
+    _drive(app, script)
+    assert "the list is cut short" in seen[0] and "entry limit (1)" in seen[0]
+
+
 def test_a_refresh_glances_and_reads_in_full_only_when_something_moved(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
