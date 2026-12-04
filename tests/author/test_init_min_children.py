@@ -11,8 +11,9 @@ least that many child rows through it. Pinned here, on a gym's members and their
 * with a published histogram of children per parent, the ``counts`` entry's ``minChildren`` is the
   larger of the contract's and the profile's, and a class whose every count is below it takes no
   weight;
-* with no histogram, or no relationship entry at all, the entry holds only ``minChildren`` and the
-  foreign key declares no draw of its own;
+* with no histogram, or no relationship entry at all, the entry holds ``minChildren`` and the
+  children per parent of the foreign key's spread, and the foreign key declares no draw of its own
+  (``test_init_min_children_spread.py``);
 * child rows too few for the minimum, or a histogram whose top count is below it, are refused
   (``FLX-3403``) naming the relationship;
 * a run gives every member at least that many visits;
@@ -201,13 +202,21 @@ def test_childless_alone_still_writes_a_minimum_of_one(tmp_path: Path) -> None:
     assert _entries(tmp_path)[0]["minChildren"] == 1
 
 
-def test_a_relationship_with_no_histogram_gets_an_entry_of_its_minimum_alone(
+def _spread_entry(entries: List[Dict[str, Any]], minimum: int) -> Dict[str, Any]:
+    """The one entry, of the minimum and the foreign key's spread from it up."""
+    (entry,) = entries
+    assert set(entry) == {"emit", "relationship", "minChildren", "children"}
+    assert (entry["emit"], entry["relationship"]) == ("visit", "visit_to_member")
+    assert entry["minChildren"] == minimum
+    assert entry["children"]["levels"][0] == str(minimum)
+    return entry
+
+
+def test_a_relationship_with_no_histogram_gets_an_entry_of_its_minimum_and_its_key_s_spread(
     tmp_path: Path,
 ) -> None:
     result = _written(tmp_path, _profile([_mean(5000, 1000)]))
-    assert _entries(tmp_path) == [
-        {"emit": "visit", "relationship": "visit_to_member", "minChildren": 2}
-    ]
+    _spread_entry(_entries(tmp_path), 2)
     columns = _namespace(tmp_path)["emits"]["visit"]["fidelity"]["columns"]
     assert "member_id" not in columns
     state = {entry["pointer"]: entry for entry in result.artifacts["ledger"]["statistics"]}
@@ -217,9 +226,7 @@ def test_a_relationship_with_no_histogram_gets_an_entry_of_its_minimum_alone(
 
 def test_a_profile_with_no_relationship_at_all_still_writes_the_minimum(tmp_path: Path) -> None:
     _written(tmp_path, _profile(None))
-    assert _entries(tmp_path) == [
-        {"emit": "visit", "relationship": "visit_to_member", "minChildren": 2}
-    ]
+    _spread_entry(_entries(tmp_path), 2)
 
 
 @pytest.mark.parametrize("published", [True, False])
@@ -540,16 +547,14 @@ def test_a_histogram_the_layout_cannot_read_falls_back_without_a_minimum(tmp_pat
     assert _entries(tmp_path) == []
 
 
-def test_a_minimum_above_every_populated_class_writes_the_minimum_alone(tmp_path: Path) -> None:
+def test_a_minimum_above_every_populated_class_writes_the_key_s_spread(tmp_path: Path) -> None:
     # Every member the profile shows has 0 or 1 visit, and the contract asks for 3.
     counts = [500, 500] + [0] * (len(BINS) - 3)
     quiet = tmp_path / "quiet"
     quiet.mkdir()
     _written(quiet, _profile(None), _contract(3))
     result = _written(tmp_path, _profile([_histogram(BINS, counts, 1000)]), _contract(3))
-    assert _entries(tmp_path) == [
-        {"emit": "visit", "relationship": "visit_to_member", "minChildren": 3}
-    ]
+    _spread_entry(_entries(tmp_path), 3)
     assert _entries(tmp_path) == _entries(quiet)
     states = {item["pointer"]: item for item in result.artifacts["ledger"]["statistics"]}
     assert states["/relationships/0/statistics/0"]["state"] == "unused"
