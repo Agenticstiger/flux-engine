@@ -190,7 +190,7 @@ from flux_engine.expr2.errors import FLX_6204
 from flux_engine.generator.dates import DAY_MS as _DAY_MS
 from flux_engine.generator.relations import filled_key_bins
 from flux_engine.generator.statistics import FLX_3402
-from flux_engine.governance.privacy import effective_floors, sensitivities_of
+from flux_engine.governance.privacy import declared_public, effective_floors, sensitivities_of
 from flux_engine.seam.asof import ASOF_KEY
 from flux_engine.seam.associations import ASSOCIATIONS_KEY
 from flux_engine.seam.contract import LogicalKind, compile_expose
@@ -2168,7 +2168,15 @@ def _floored_columns(expose: Mapping[str, Any], expose_id: str) -> List[Tuple[st
 
 
 def _declined_reference(expose: Mapping[str, Any], expose_id: str) -> Optional[str]:
-    """Why a published table is no reference expose, when a column's sensitivity asks a grade."""
+    """Why a published table is no reference expose: the contract does not declare the expose
+    public, or a column's sensitivity asks a grade."""
+    if not declared_public(expose):
+        return (
+            "a reference expose is a real table released whole, with the rows the profile "
+            "publishes and no noise, and the contract does not declare this expose public "
+            "(policy.classification: Public); the expose is generated from its other statistics "
+            "instead"
+        )
     held = _floored_columns(expose, expose_id)
     if not held:
         return None

@@ -2301,8 +2301,14 @@ def verify(
     held_out: Union[str, Path, None] = None,
     max_query_seconds: Optional[int] = None,
     max_query_memory: Optional[int] = None,
+    statement: Union[str, Path, None] = None,
+    statement_key: Union[str, Path, None] = None,
 ) -> StageResult:
     """Verify the run recorded at ``<state_dir>/runs/<run_id>/``.
+
+    *statement* is a privacy statement signed in a DSSE envelope or a Sigstore bundle, checked
+    offline with the public key at *statement_key* and against this run and its pinned *profile*
+    (:func:`_require_statement`, ``FLX-4011``).
 
     *trust_key* is the 32-byte raw ed25519 **public** key any fidelity
     record this run already holds is checked against, and *signing_key* is
@@ -2372,6 +2378,11 @@ def verify(
     paired, refused = _pair_profile(loaded, profile, sample)
     if refused is not None:
         return refused
+    # Leg 0c'. A privacy statement given with the run, checked against it before anything is read.
+    statement_notes: List[str] = []
+    refused = _require_statement(loaded, statement, statement_key, profile, statement_notes)
+    if refused is not None:
+        return refused
     # Leg 0d. The consumers' queries: the registry, and the profile the held-out targets come from.
     queries_plan, refused = _prepare_queries(bundle_directory, loaded, paired, held_out, ceilings)
     if refused is not None:
@@ -2391,12 +2402,16 @@ def verify(
     )
     if update_golden:
         return _update_golden_baseline(loaded, legs, reason=reason)
-    return _verdict(
+    result = _verdict(
         loaded,
         legs,
         reason=reason,
         allow_declared_baseline_drift=allow_declared_baseline_drift,
     )
+    if statement is not None:
+        # The statement passed every rule; a reader still says what limits it (section 5).
+        result._artifacts["statement"] = {"verified": True, "notes": statement_notes}
+    return result
 
 
 def _refused(error: FluxError, *, exit_code: int = 1) -> StageResult:
@@ -2458,6 +2473,82 @@ def _load_run(layout: RunLayout) -> Union[_Loaded, StageResult]:
     return _Loaded(
         layout, receipt, recorded_plan, kernel, run_digest_document, run_digest, register
     )
+
+
+def _require_statement(
+    loaded: _Loaded,
+    statement: Union[str, Path, None],
+    statement_key: Union[str, Path, None],
+    profile: Union[str, Path, None],
+    notes: List[str],
+) -> Optional[StageResult]:
+    """Leg 0c': a privacy statement is signed by the key the reader trusts and holds for this run.
+
+    The signature is checked offline (:func:`~flux_engine.governance.statement_verify.open_signed`),
+    then every rule of PRIVACY-STATEMENT-SPEC.md section 5 against the run's ``inputDigest``, the
+    plan's digest, the profile the plan pins and the run's privacy receipt
+    (:func:`~flux_engine.governance.statement_verify.check_statement`). Any rule broken, a check that
+    could not be made included, refuses the run (``FLX-4011``) by the rules' names. The receipt is
+    read once more here and held to the digest the plan names, so it is the one the run was loaded
+    with. A statement that passes adds its notes (flux-stats's ``notes``: what limits it, such as a
+    partial cover) to *notes*, as ``name: detail``.
+    """
+    if statement is None:
+        return None
+    from flux_engine.governance.ledger_errors import FLX_4011
+    from flux_engine.governance.ledger_receipt import RECEIPT_KEY, receipt_digest
+    from flux_engine.governance.statement_verify import (
+        MOST_KEY_BYTES,
+        MOST_SIGNED_BYTES,
+        check_statement,
+        open_signed,
+    )
+
+    try:
+        if statement_key is None:
+            raise FluxError(
+                FLX_4011,
+                "a statement is checked against the key it was signed with: give --statement-key",
+            )
+        payload = open_signed(
+            read_bytes_nofollow(Path(statement), limit=MOST_SIGNED_BYTES + 1),
+            read_bytes_nofollow(Path(statement_key), limit=MOST_KEY_BYTES + 1),
+        )
+        plan = loaded.recorded_plan
+        receipt: Optional[Dict[str, Any]] = None
+        if plan.get(RECEIPT_KEY) is not None:
+            held = json.loads(
+                read_bytes_nofollow(loaded.layout.privacy_receipt_path).decode("utf-8")
+            )
+            if not isinstance(held, dict) or receipt_digest(held) != plan[RECEIPT_KEY]:
+                raise FluxError(FLX_4011, "the run's privacy receipt changed while it was read")
+            receipt = held
+        names = check_statement(
+            payload,
+            profile=read_bytes_nofollow(Path(profile)) if profile is not None else None,
+            bundle_digest=str(plan["inputDigest"]),
+            plan_digest=str(plan["planDigest"]),
+            pinned_profile_digest=plan.get("profileDigest"),
+            receipt=receipt,
+        )
+        if names:
+            raise FluxError(
+                FLX_4011,
+                "the statement breaks "
+                + ", ".join(names)
+                + " (PRIVACY-STATEMENT-SPEC.md section 5)",
+            )
+        from flux_stats.privacy_statement import notes as statement_notes
+
+        notes.extend(f"{note.name}: {note.detail}" for note in statement_notes(payload))
+    except FluxError as error:
+        return _refused(error)
+    except (OSError, ValueError) as error:
+        detail = getattr(error, "strerror", None) or "it is not what it should be"
+        return _refused(
+            FluxError(FLX_4011, f"a statement, key or receipt could not be read: {detail}")
+        )
+    return None
 
 
 def _require_known_slices(

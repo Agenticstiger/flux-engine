@@ -47,6 +47,7 @@ from flux_engine.core.grades import Pattern, at_least, weakest
 
 __all__ = [
     "BUILT_IN_FLOORS",
+    "declared_public",
     "FLX_4005",
     "GradeBelowMinimum",
     "SENSITIVITY_LABELS",
@@ -72,7 +73,8 @@ FLX_4005 = register(
     "(extensions['com.agentics.flux/1'].generators, ADR 0032) states P4 or P5, and the run's grade is "
     "the weakest of the profile's and every plugin's: P5, a learned model with no privacy account, is "
     "below every floor. `plan` and `ship` also hold a run that meets a floor of P3 or P4 to a "
-    "ceiling on its privacy ledger (ADR 0041): epsilon 10 at delta min(1/N^2, 1e-6), where N is "
+    "ceiling on its privacy ledger (ADR 0041): the smaller of epsilon 10 and the ledger's "
+    "conversion of rho 1, the records' lifetime budget, at delta min(1/N^2, 1e-6), where N is "
     "the row count the profile states for the unit's table, and delta 1e-9 when it states none, "
     "as no profile graded P3 does (`apply --run-id` reads the grade its run recorded). A "
     "Simulation may tighten the ceiling under "
@@ -179,6 +181,14 @@ def read_floors(block: Any, *, where: str, code: ErrorCode) -> Mapping[str, Patt
             )
         raised[label] = pattern
     return raised
+
+
+def declared_public(expose: Any) -> bool:
+    """Whether a contract's expose declares itself public: its own ``policy.classification`` is
+    ``Public`` (FLUID's ``exposePolicy``). A product-level classification does not count, and
+    neither does anything a profile or a bundle says: only the contract's owner declares it."""
+    policy = expose.get("policy") if isinstance(expose, Mapping) else None
+    return isinstance(policy, Mapping) and policy.get("classification") == "Public"
 
 
 def effective_floors(raised: Optional[Mapping[str, Pattern]] = None) -> Mapping[str, Pattern]:

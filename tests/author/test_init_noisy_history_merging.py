@@ -25,7 +25,7 @@ import tests.author.test_history_date_pairs as tiers
 import tests.author.test_init_noisy_release_1_5 as released
 from flux_stats.noise import noise_floor
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("beyond_the_lifetime_budget")]
 
 
 def _noise(scale: str) -> Dict[str, Any]:

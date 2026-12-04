@@ -53,7 +53,7 @@ _BINDING = (
 )
 
 
-def _contract_text(*, sensitivity: str = "") -> str:
+def _contract_text(*, sensitivity: str = "", public: bool = True) -> str:
     return f"""\
 fluidVersion: "0.7.7"
 kind: DataProduct
@@ -65,6 +65,7 @@ metadata:
 exposes:
   - exposeId: product
     kind: table
+    policy: {{ classification: Public }}
 {_BINDING.format(name="product")}    contract:
       schema:
         - {{ name: sku, type: STRING, required: true }}
@@ -170,10 +171,15 @@ def _bundle(
     seed: int = 42,
     sensitivity: str = "",
     lines: int = LINES,
+    public: bool = True,
 ) -> Path:
     target = tmp_path / name
     shutil.copytree(FIXTURE, target)
-    (target / _CONTRACT).write_text(_contract_text(sensitivity=sensitivity), "utf-8")
+    contract = _contract_text(sensitivity=sensitivity)
+    if not public:
+        contract = contract.replace("    policy: { classification: Public }\n", "")
+        assert "classification" not in contract
+    (target / _CONTRACT).write_text(contract, "utf-8")
     document = _profile() if profile is None else profile
     _profile_path(target).write_text(json.dumps(document), "utf-8")
     digest = digest_of_document(document, subject="profile").value
@@ -360,6 +366,19 @@ def test_every_refusal_is_the_one_the_adr_names_before_a_row_exists(
     assert result.exit_code != 0
     assert result.error_code == code, result.stderr
     assert needle in result.stderr
+    assert not list(state.glob("runs/*/plan.json"))
+
+
+@pytest.mark.integration
+def test_a_reference_whose_contract_does_not_declare_the_expose_public_is_refused(
+    tmp_path: Path,
+) -> None:
+    refused = _bundle(tmp_path, name="private-catalogue", public=False)
+    state = tmp_path / "state"
+    result = plan(refused, state_dir=state, profile=_profile_path(refused))
+    assert result.exit_code != 0
+    assert result.error_code == "FLX-3105", result.stderr
+    assert "does not declare the expose public" in result.stderr
     assert not list(state.glob("runs/*/plan.json"))
 
 

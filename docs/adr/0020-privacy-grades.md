@@ -181,6 +181,8 @@ criteria say what a risk assessment tests. None says what stands behind a number
 ceiling: the bundle's `privacy.maximumLoss`, or epsilon at most 10 at delta at most `1/N^2`; a bundle may only
 tighten it. And a release whose account covers only part of what it published is graded `P1`, with the account
 stated beside the grade, never `P3`. `FLX-4005` refuses a run outside the ceiling as it refuses a floor today.
+Since ADR 0041's amendment of 2026-12-02 the built-in ceiling is the smaller of epsilon 10 and the ledger's
+conversion of rho 1, the records' lifetime budget, at that delta.
 
 ## Amendment of 2026-12-01: what profile format 1-6-0 changes in the grade
 

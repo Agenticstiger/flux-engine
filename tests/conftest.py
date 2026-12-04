@@ -173,3 +173,17 @@ def memo_check_off(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(memo_check, "CHECKING", False)
     monkeypatch.delenv(memo_check.ENV_VAR, raising=False)
+
+
+@pytest.fixture
+def beyond_the_lifetime_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lift the records' lifetime budget (rho 1, ``FLX-4010``) for a test that is not about it.
+
+    Some tests read profiles noised far less than a release may be (rho 10 and up), so that the
+    arithmetic of reading noise is pinned by exact figures. The budget itself is tested in
+    ``tests/governance/test_lifetime_budget.py`` and ``tests/stages/test_privacy_ceiling.py``.
+    """
+    from flux_engine.governance import ledger_ceiling
+
+    monkeypatch.setattr(ledger_ceiling, "check_stated_loss", lambda loss, *, where: None)
+    monkeypatch.setattr(ledger_ceiling, "check_budget", lambda *args, **kwargs: None)

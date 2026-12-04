@@ -230,6 +230,8 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 | [FLX-4007](./FLX-4007.md) | a ledger entry is stated at a unit the ledger cannot convert |
 | [FLX-4008](./FLX-4008.md) | a stated epsilon is below what the engine recomputes |
 | [FLX-4009](./FLX-4009.md) | the ledger's delta cannot be split |
+| [FLX-4010](./FLX-4010.md) | a release or a run's ledger spends more than the records' budget |
+| [FLX-4011](./FLX-4011.md) | a privacy statement does not verify |
 | [FLX-4101](./FLX-4101.md) | fidelity: agentic declared without the agentic extension installed |
 | [FLX-4102](./FLX-4102.md) | skill binding is not permitted by the document's agentPolicy |
 | [FLX-4103](./FLX-4103.md) | fidelity: stochastic declared with no sweep executor available |
@@ -347,4 +349,5 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 |---|---|
 | [FLX-8001](./FLX-8001.md) | the ship gate withheld the bundle |
 | [FLX-8002](./FLX-8002.md) | the fidelity record is malformed or its signature does not verify |
+| [FLX-8003](./FLX-8003.md) | the committed slice's records would travel in the evidence pack |
 | [FLX-8030](./FLX-8030.md) | generated evidence prose contains a reserved word |

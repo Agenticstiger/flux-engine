@@ -18,7 +18,7 @@ stage reads the plugins' grades from the bundle and never from a plan.
 
 from __future__ import annotations
 
-from typing import Any, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.core.errors import FluxError
 from flux_engine.core.grades import Pattern, weakest
@@ -49,6 +49,7 @@ __all__ = [
     "GRADE_KEY",
     "column_floors",
     "generator_grades",
+    "privacy_receipt",
     "recorded_grade",
     "require_declared_grade",
     "require_minimum_grade",
@@ -280,6 +281,146 @@ def _evidence_ledgers(
         return (), f"the engine refused it ({error.code.code})"
 
 
+def _stated(profile: Optional[Mapping[str, Any]], release: Optional[str]) -> Dict[str, Any]:
+    """The pinned release's stated-loss event by its digest, or nothing (spec section 3.4)."""
+    from flux_engine.governance.ledger_wiring import stated_event
+
+    if release is None:
+        return {}
+    event = stated_event(profile)
+    return {} if event is None else {release: event}
+
+
+def _unit_of_ledger(ledger: Any) -> Any:
+    """The unit a ledger was composed at; :func:`run_ledgers` always names it."""
+    assert ledger.unit is not None
+    return ledger.unit
+
+
+def _budget_ledgers(
+    simulation: Mapping[str, Any],
+    profile: Optional[Mapping[str, Any]],
+    release: Optional[str],
+    ceiling: Any,
+    *,
+    where: str,
+) -> Tuple[Any, ...]:
+    """Every set of records the run rests on, composed for the budget; the ledger's refusals stand."""
+    from flux_engine.governance.ledger_wiring import (
+        generator_account,
+        profile_account,
+        run_ledgers,
+    )
+
+    declared = [
+        item for item in declared_generators(simulation, where=where) if item.grade is Pattern.P4
+    ]
+    pinned = (
+        profile_account(profile, release=release)
+        if isinstance(profile, Mapping)
+        and isinstance(profile.get("privacy"), Mapping)
+        and release is not None
+        else None
+    )
+    generators = [
+        generator_account(item) or _stated_account(item, pinned)
+        for item in declared
+        if generator_account(item) is not None or _stated_account(item, pinned) is not None
+    ]
+    for account in generators:
+        if release is not None and account.entry.release == release:
+            from flux_engine.governance.ledger_errors import FLX_4006
+
+            raise FluxError(
+                FLX_4006,
+                f"a generator's model digest {release[:24]}... is the pinned profile's: a release is "
+                "entered once, under its own account",
+            )
+    if pinned is None and not generators:
+        return ()
+    return run_ledgers(pinned, generators, delta=ceiling.delta)
+
+
+def _stated_account(item: Any, pinned: Any) -> Any:
+    """A ``P4`` account that states its loss and no event, entered by its stated loss for the budget.
+
+    With no event it enters no total a floor reads (ADR 0041 section 9), yet what it states is spent
+    from the records: a rho as ``ZCDpEvent``, an epsilon and delta as ``EpsilonDeltaDpEvent``, at the
+    pinned profile's unit (or its own expose's). An epsilon at a delta above 0 has no rho bound, so
+    the budget refuses it. ``None`` when it states no loss or names no model digest.
+    """
+    from flux_engine.governance import ledger as L
+    from flux_engine.governance.ledger_wiring import GeneratorAccount
+
+    privacy = getattr(item, "privacy", None)
+    digest = getattr(item, "model_digest", None)
+    if privacy is None or digest is None or privacy.event is not None:
+        return None
+    if privacy.rho is not None:
+        event: Any = L.ZCDpEvent(L._number(str(privacy.rho), "privacy.rho"))
+    elif privacy.epsilon is not None:
+        delta = L._number(str(privacy.delta or "0"), "privacy.delta")
+        event = L.EpsilonDeltaDpEvent(L._number(str(privacy.epsilon), "privacy.epsilon"), delta)
+    else:
+        return None
+    unit = pinned.entry.unit if pinned is not None else L.Unit(item.expose_id)
+    return GeneratorAccount(
+        L.Entry(digest, event, "full", unit), getattr(privacy, "records", None), ()
+    )
+
+
+def privacy_receipt(
+    simulation: Mapping[str, Any],
+    profile: Optional[Mapping[str, Any]],
+    release: Optional[str],
+    accounting: Optional[Accounting],
+    *,
+    where: str,
+) -> Optional[Dict[str, Any]]:
+    """The run's privacy receipt (:mod:`flux_engine.governance.ledger_receipt`), or ``None``.
+
+    ``None`` when the run rests on no release with an account. Read after
+    :func:`require_within_ceiling`, which refuses a ledger that cannot be composed, so every set of
+    records the run rests on is written.
+    """
+    if not _has_account(simulation, profile, where=where):
+        return None
+    ceiling = _ceiling(simulation, profile, accounting, where=where)
+    ledgers = _budget_ledgers(simulation, profile, release, ceiling, where=where)
+    if not ledgers:
+        return None
+    from flux_engine.governance.ledger_receipt import receipt_document
+
+    return receipt_document(ledgers, ceiling, _stated(profile, release))
+
+
+def _has_account(
+    simulation: Mapping[str, Any], profile: Optional[Mapping[str, Any]], *, where: str
+) -> bool:
+    """Whether the run rests on a release with an account: a pinned profile with a ``privacy``
+    block, or a ``P4`` generator. A run that rests on none loads no ledger module."""
+    if isinstance(profile, Mapping) and isinstance(profile.get("privacy"), Mapping):
+        return True
+    return any(item.grade is Pattern.P4 for item in declared_generators(simulation, where=where))
+
+
+def _check_generator_stated_losses(simulation: Mapping[str, Any], *, where: str) -> None:
+    """Hold each ``P4`` generator's stated loss alone to the lifetime budget (``FLX-4010``)."""
+    from flux_engine.governance.ledger_ceiling import check_stated_loss
+
+    for item in declared_generators(simulation, where=where):
+        stated = getattr(item, "privacy", None)
+        if item.grade is not Pattern.P4 or stated is None:
+            continue
+        where_of = f"the generator of {item.expose_id}"
+        if stated.rho is not None:
+            check_stated_loss({"rho": str(stated.rho)}, where=where_of)
+        if stated.epsilon is not None:
+            check_stated_loss(
+                {"epsilon": str(stated.epsilon), "delta": str(stated.delta)}, where=where_of
+            )
+
+
 def require_within_ceiling(
     emits: Sequence[ResolvedEmit],
     simulation: Mapping[str, Any],
@@ -289,11 +430,13 @@ def require_within_ceiling(
     where: str,
     accounting: Optional[Accounting] = None,
 ) -> Tuple[Any, ...]:
-    """Refuse (``FLX-4005``) a run that meets a floor of ``P3`` or ``P4`` outside its ledger's ceiling.
+    """Refuse a run past its records' budget (``FLX-4010``), or one that meets a floor of ``P3`` or
+    ``P4`` outside its ledger's ceiling (``FLX-4005``).
 
-    Read after :func:`require_minimum_grade` has passed (ADR 0041 section 7). A run whose labelled
-    columns set no floor of ``P3`` or stronger is not checked, and states its ledger without being
-    refused by it. Otherwise the ledger of every set of records the run rests on (the pinned
+    Read after :func:`require_minimum_grade` has passed (ADR 0041 section 7). The pinned profile's
+    stated loss, and every ledger the run's releases compose, are held to the budget whatever floor
+    the run must meet. A run whose labelled columns set no floor of ``P3`` or stronger is not checked
+    further, and states what its ledger could not compose. Otherwise the ledger of every set of records the run rests on (the pinned
     profile, *release*, and each ``P4`` generator's account) must be within the ceiling: the
     bundle's ``privacy.maximumLoss`` or the built-in one. A ``P4`` generator whose account states no
     event enters no total, so the run meets no such floor. Returns the ledgers, empty when there is
@@ -313,7 +456,22 @@ def require_within_ceiling(
         and expose_id not in fixed
         and (expose_id, name) in emitted
     )
+    privacy = profile.get("privacy") if isinstance(profile, Mapping) else None
+    if not strict and not _has_account(simulation, profile, where=where):
+        return ()  # a run that rests on no release with an account spends nothing
+    from flux_engine.governance.ledger_ceiling import check_budget, check_stated_loss
+
+    if isinstance(privacy, Mapping):
+        check_stated_loss(privacy.get("privacyLoss"), where="the pinned profile")
+    _check_generator_stated_losses(simulation, where=where)
     if not strict:
+        # No floor needs the ledger complete, yet the budget is the records' own: every set of
+        # records the run rests on is held to it, and one the ledger cannot compose is refused.
+        ceiling = _ceiling(simulation, profile, accounting, where=where)
+        for ledger in _budget_ledgers(simulation, profile, release, ceiling, where=where):
+            check_budget(
+                ledger.entries, _unit_of_ledger(ledger), ceiling, _stated(profile, release)
+            )
         return ()
     from flux_engine.governance.ledger_wiring import (
         check_ceiling,
@@ -349,6 +507,7 @@ def require_within_ceiling(
     ceiling = _ceiling(simulation, profile, accounting, where=where)
     ledgers = run_ledgers(pinned, generators, delta=ceiling.delta)
     for ledger in ledgers:
+        check_budget(ledger.entries, _unit_of_ledger(ledger), ceiling, _stated(profile, release))
         check_ceiling(ledger.total, ceiling, column=column, floor=floor)
     return ledgers
 

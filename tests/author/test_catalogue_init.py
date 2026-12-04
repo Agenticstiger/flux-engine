@@ -60,6 +60,7 @@ metadata:
 exposes:
   - exposeId: product
     kind: table
+    policy: {{ classification: Public }}
 {_BINDING.format(name="product")}    contract:
       schema:
         - {{ name: sku, type: STRING, required: true }}
@@ -560,3 +561,20 @@ def test_init_plans_the_bundle_on_kernel_0_2_0_only_for_a_given_that_is_a_link()
     assert _given_across_link(emit(["x"], "tier.code")) is True
     assert _given_across_link(emit(["x", "tier.code"], "tier.code")) is False
     assert _given_across_link(emit(["x", "tier"], "tier")) is False
+
+
+# -- a reference expose is the contract's to declare public -------------------------------------
+
+
+def test_a_published_table_whose_expose_is_not_declared_public_is_no_reference(
+    tmp_path: Path,
+) -> None:
+    private = contract_text().replace("    policy: {{ classification: Public }}\n", "")
+    private = private.replace("    policy: { classification: Public }\n", "")
+    assert "classification" not in private
+    authored = Authored(tmp_path, _published_and_counted(), private)
+    emits = authored.block["emits"]
+    assert "reference" not in emits.get("product", {})
+    assert authored.block["emits"]["product"]["rows"] == 26
+    reason = authored.unused()["/references/product"]
+    assert "does not declare this expose public" in reason and "policy.classification" in reason

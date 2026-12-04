@@ -191,7 +191,7 @@ from flux_engine.generators.loading import (
     load_declared,
 )
 from flux_engine.governance.audit import DecisionAuditLog
-from flux_engine.governance.privacy import effective_floors, sensitivities_of
+from flux_engine.governance.privacy import declared_public, effective_floors, sensitivities_of
 from flux_engine.governance.skills import agentic_extension_available
 from flux_engine.governance.sovereignty import (
     SovereigntyAuditRow,
@@ -3033,6 +3033,14 @@ def check_reference_declared(
     if not resolved.is_reference:
         return
     here = f"{where}: emit {resolved.expose_id!r} declares reference: true"
+    if not declared_public(resolved.expose):
+        raise FluxError(
+            FLX_3105,
+            f"{here}, and its contract does not declare the expose public "
+            "(policy.classification: Public): a reference expose is a real table copied whole, "
+            "which only the contract's owner may declare public; generate the expose from "
+            "statistics with a fidelity block instead",
+        )
     if not counter_based:
         raise FluxError(
             FLX_3105, f"{here}, which kernel 0.2.0 generates; this run is on kernel 0.1.0"

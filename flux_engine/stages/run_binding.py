@@ -48,6 +48,7 @@ _STAGE_DIRNAME = ".stage"
 _FIXED_FILES = frozenset(
     {
         "plan.json",
+        "privacy-receipt.json",
         "seed-paths.ndjson",
         "decisions.ndjson",
         "decisions.meta.ndjson",

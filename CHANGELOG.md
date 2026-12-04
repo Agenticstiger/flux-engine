@@ -99,6 +99,27 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - The parameter register lists a history declared with `fluxsim init --history` one member at a time, as it lists
   a history init writes (`entities`, `versions`, `start`, `length`, `reasons`, `parent/minChildren`, `end/share`
   and each tracked column's `initial` and `transitions`), so `fluxsim fit` can move one member of it.
+- Every release of one set of records shares one lifetime budget of rho 1, and no option raises it. Each release
+  counts by the rho its loss bounds (a stated rho, a pure-DP or Laplace epsilon as epsilon squared over 2, a Gaussian
+  or discrete Gaussian by its noise), a partial release too and `k^2` times at a finer unit, and the releases of one
+  set of records may spend at most rho 1 whatever floor the run must meet (`FLX-4010`). A release with no rho bound,
+  an approximate-DP event at a delta above 0, is refused, as is a set of records the ledger cannot compose. The
+  built-in ceiling is the smaller of epsilon 10 and the ledger's conversion of rho 1 (about 9.52 at `1e-9`), and a
+  `maximumLoss` above it, at the built-in delta or its own, is refused (`FLX-3105`). A profile or a `P4` generator
+  whose stated loss alone is past the budget is refused when `plan` or `ship` reads it, before any row is made. A run
+  that must meet a floor of P3 or P4 is still refused a partial ledger (`FLX-4005`). No recorded plan or golden moves
+  (ADR 0041, the amendment of 2026-12-02).
+- A generator's account whose `privacyUnit.follows` reaches a table by two relationships, follows one into the
+  unit's own expose, starts from a parent the unit does not reach or runs in a cycle is refused (`FLX-3105`), as the
+  profile reader already refuses such a profile: a ledger unit names each step by its child table alone.
+- `init` writes a reference expose (a table copied whole from a profile's `references`) only where the contract's
+  own expose declares `policy.classification: Public`, and generates any other from its statistics; `plan` refuses
+  `reference: true` on an expose the contract does not declare public (`FLX-3105`). `ship` refuses (`FLX-8003`),
+  before it commits or packs anything, a pack that would carry the committed slice: a slice inside the bundle or the
+  run directory, or a file there with a slice's bytes (ADR 0023, the amendment of 2026-12-03).
+- Ship leaves the state directory out of the evidence pack, and any state directory an earlier run kept inside the
+  bundle, and refuses (`FLX-8003`) a state directory that is the bundle directory itself, or a bundle directory an
+  earlier run used as its state directory.
 
 ### Fixed
 
@@ -616,6 +637,20 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   (`FLX-4116`). `verify` runs those checks with the installed engine and checks the lock as `fluxsim models check`
   does. `MODEL-LOCK-SPEC.md` section 6 defines the kit. A directory that holds no listed file and a symbolic link
   or junction are refused; a hard link is hashed like any file.
+- `plan` writes `privacy-receipt.json` beside `plan.json` for a run that rests on a release with an account: the
+  budget, the mechanisms, and per set of records what it spends in rho and its ledger as a privacy statement carries
+  it, the pinned release entered with its stated loss, so a statement can carry the ledger unchanged and its reader
+  recomputes the total. `plan.json` and the run digest name its digest under `privacyReceipt`, and `apply` refuses a
+  run whose receipt is missing, does not hash to it, or could be read two ways, and a receipt beside a plan that names
+  none (`FLX-2102`); a replay and a clone carry it into their scratch run. Every plan of a run with no account, and
+  every recorded plan, keeps its bytes; a new plan of a run on a private release gains the key, so its run id differs
+  from one made before.
+- `fluxsim verify --statement FILE --statement-key PEM` checks a bundle's privacy statement (PRIVACY-STATEMENT-SPEC.md)
+  against its run, offline: the signature of its DSSE envelope, bare or in a Sigstore bundle of format v0.3, with the
+  public key given (Ed25519, or ECDSA over P-256 or P-384), then every rule of section 5 through flux-stats's checker,
+  against the bundle's `inputDigest`, the plan's digest and the pinned profile, and the statement's ledger against the
+  run's privacy receipt. Any rule broken, or any check that could not be made, is refused (`FLX-4011`) by its name; a
+  keyless bundle is refused as unverifiable here. A statement that passes is reported with its notes.
 
 ## 0.14.0 - 2026-11-29
 

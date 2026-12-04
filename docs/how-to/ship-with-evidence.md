@@ -30,7 +30,7 @@ These examples write the pack beside the bundle directory, so that directory kee
 ```console
 $ fluxsim ship . --run-id 205ba6e504c40820 -o ../out
 [ok] packed ../out/demo.flux.tgz
-     profile=core documents=9 files=38
+     profile=core documents=9 files=24
      merkleRoot=sha256:...
      archive sha256:...
      in-toto statement: ../out/demo.attestation.json
@@ -49,7 +49,6 @@ demo.flux-manifest.json
 demo.flux.tgz
 demo.runtime-evidence.json
 $ tar tzf ../out/demo.flux.tgz | grep -E 'EVIDENCE|manifest'
-demo/.flux/runs/205ba6e504c40820/EVIDENCE.md
 demo/flux-manifest.json
 demo/run/EVIDENCE.md
 ```

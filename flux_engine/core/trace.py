@@ -315,6 +315,7 @@ def build_run_digest_document(
     input_digest: DigestRef,
     plan_digest: DigestRef,
     components: RunComponents,
+    privacy_receipt: Optional[str] = None,
 ) -> DigestedDocument:
     """Build the run digest document and its digest (KERNEL-SPEC §10).
 
@@ -330,6 +331,10 @@ def build_run_digest_document(
         "planDigest": require_domain(plan_digest, DigestDomain.JCS_DOCUMENT).value,
         "components": components.as_document(),
     }
+    if privacy_receipt is not None:
+        # Only a run whose plan names a privacy receipt carries its digest, so every other run
+        # digest keeps its bytes.
+        document["privacyReceipt"] = privacy_receipt
     return DigestedDocument(
         document=document,
         ref=digest_of_document(document, subject="runDigest"),

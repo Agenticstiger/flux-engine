@@ -38,16 +38,12 @@ plan, the receipt, the seam attestation, the lineage), a manifest, and the repor
 
 ```console
 $ tar tzf out/demo.flux.tgz | grep -E 'EVIDENCE|manifest|seam-attestation'
-demo/.flux/runs/205ba6e504c40820/EVIDENCE.md
-demo/.flux/runs/205ba6e504c40820/seam-attestation-payment_recovery_moment.json
 demo/flux-manifest.json
 demo/run/EVIDENCE.md
 demo/run/seam-attestation-payment_recovery_moment.json
 ```
 
-The run is in the archive twice. `run/` is the copy `ship` makes on purpose. `.flux/runs/`
-is there because the example ran inside the bundle directory, so the state directory was
-packed with the bundle; pass `--state-dir` outside the bundle if you want it left out.
+The run is in the archive once, under `run/`. Ship leaves the state directory out of the pack.
 
 A run whose Simulation pins a profile, shipped with `--profile`, also carries
 `run/scorecard.json`: the run's scores against that profile, per property, per table, per
