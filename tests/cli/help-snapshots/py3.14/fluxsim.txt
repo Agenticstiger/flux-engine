@@ -28,7 +28,7 @@ commands:
   replay       re-execute a recorded plan; assert its digest
   sample       sample a FLUID contract's ports from its text alone
   clone        run a recorded world forward on a clock: up, status, pause,
-               resume, speed, stop, start, step, replay, verify, try
+               resume, speed, stop, start, step, replay, verify, try, tui
   mcp          serve the living clones under a project to an MCP client
   story        one entity's history, read from a committed run
   calibrate    declared-scorecard calibration for a Playback
