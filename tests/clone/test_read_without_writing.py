@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, List
@@ -80,6 +81,34 @@ def test_on_windows_the_state_is_the_one_the_writer_last_reported(
     assert reading.view.state == "paused" and reading.view.pace == "x60"
     _live(clone, "stopped")
     assert stages.reading_of(clone).view.state == "stopped"
+
+
+def test_on_windows_a_report_of_a_process_that_is_gone_reads_as_stopped(
+    clone: Path, windows: None
+) -> None:
+    import subprocess
+    import sys
+
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    record = LiveRecord(1, "api", "running", "x60", "1.000", 0, "ab" * 8, gone.pid)
+    control_mod._write_owner_only(clone / "live.json", record.to_bytes())
+    reading = stages.reading_of(clone)
+    assert reading.view.state == "stopped" and reading.note == NOT_PROBED
+    _live(clone, "running")
+    assert stages.reading_of(clone).view.state == "running"
+
+
+def test_on_windows_a_report_that_is_not_refreshed_reads_as_stopped(
+    clone: Path, windows: None
+) -> None:
+    _live(clone, "paused")
+    assert stages.reading_of(clone).view.state == "paused"
+    old = time.time() - 60
+    os.utime(clone / "live.json", (old, old))
+    reading = stages.reading_of(clone)
+    assert reading.view.state == "stopped" and reading.note == NOT_PROBED
+    assert stages.glance_at(clone, TICKS, reading.view.head).state == "stopped"
 
 
 def test_a_glance_on_windows_does_not_probe_either(clone: Path, windows: None) -> None:

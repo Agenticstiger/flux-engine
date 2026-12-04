@@ -352,6 +352,37 @@ def test_a_pause_writes_a_checkpoint_before_it_waits(recorded: Recorded, tmp_pat
 
 
 @posix_only
+def test_a_paused_writer_refreshes_live_json_every_second(
+    recorded: Recorded, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clone = tmp_path / "idle"
+    fake = Fake()
+    published: List[float] = []
+    real = control_mod.ControlChannel.publish
+
+    def counting(self: Any, **report: Any) -> None:
+        published.append(fake.now)
+        real(self, **report)
+
+    monkeypatch.setattr(control_mod.ControlChannel, "publish", counting)
+    _plan(
+        fake,
+        [
+            (5.0, lambda: _ask(clone, state="pause")),
+            (16.0, lambda: _ask(clone, state="stop")),
+        ],
+    )
+    _start(
+        recorded, tmp_path, "idle", tick_ms=TICK_MS, pace="realtime", ticks=50, clock=fake.clock()
+    )
+    idle = [moment for moment in published if 7.0 <= moment <= 15.0]
+    assert len(idle) >= 6
+    assert all(
+        later - earlier >= 1.0 - 1e-9 for earlier, later in zip(idle, idle[1:], strict=False)
+    )
+
+
+@posix_only
 def test_a_stop_commits_the_tick_in_hand_writes_a_checkpoint_and_resumes_to_the_same_head(
     recorded: Recorded, tmp_path: Path, baseline: Any
 ) -> None:

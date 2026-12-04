@@ -1214,6 +1214,10 @@ class _Steer:
     def ticked(self) -> None:
         """A tick was committed: count it, and refresh ``live.json`` when a second has gone."""
         self._rate_ticks += 1
+        self._refresh()
+
+    def _refresh(self) -> None:
+        """Rewrite ``live.json`` when a second has gone since it was written."""
         if (
             self.channel is not None
             and self.clock.monotonic() - self._published >= _PUBLISH_SECONDS
@@ -1233,6 +1237,9 @@ class _Steer:
             return False
         request = self.channel.poll()
         if request is None:
+            # While it waits for a paced tick or is paused it still says it is there, so a reader
+            # that cannot probe the lock can tell a writer that is alive from one that is gone.
+            self._refresh()
             return False
         if request.writer != self.channel.writer:
             # Written for a writer that is gone: nothing it asks is done, and it is said so.
