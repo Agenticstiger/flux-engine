@@ -112,6 +112,13 @@ def _counts_of(tmp_path: Path) -> List[Dict[str, Any]]:
     return found
 
 
+def _public(contract: str, expose: str) -> str:
+    """*contract* whose expose *expose* is classified public, as a reference published whole must be."""
+    marker = f"  - exposeId: {expose}\n    kind: table\n"
+    assert marker in contract
+    return contract.replace(marker, f"{marker}    policy: {{ classification: Public }}\n", 1)
+
+
 def _published_parent(profile: Dict[str, Any], table: str, column: str, rows: int) -> None:
     """Move *table* of *profile* under ``references``, published whole with *rows* rows."""
     from flux_stats.profile import SCHEMA_URL_1_3_0
@@ -309,7 +316,7 @@ def test_a_minimum_inside_a_class_keeps_the_class_and_drops_the_ones_below(tmp_p
 def test_a_parent_that_is_a_reference_expose_takes_no_minimum_and_says_so(tmp_path: Path) -> None:
     profile = _silent()
     _published_parent(profile, "customer", "customer_id", 1000)
-    result = _written(tmp_path, _declaring("1"), profile)
+    result = _written(tmp_path, _public(_declaring("1"), "customer"), profile)
     assert result.exit_code == 0, result.stderr
     assert _counts(tmp_path) == []
     assert "orders.order_to_customer" in result.stdout
@@ -327,7 +334,7 @@ def test_a_link_table_with_a_reference_side_takes_no_minimum_on_either_side(
     profile = _club_profile()
     profile["relationships"] = []
     _published_parent(profile, "club", "club_id", 30)
-    result = init_from_texts(tmp_path, contract, profile, CLUB_NAMES)
+    result = init_from_texts(tmp_path, _public(contract, "club"), profile, CLUB_NAMES)
     assert result.exit_code == 0, result.stderr
     text = (tmp_path / "bundle" / "simulation.flux.yml").read_text(encoding="utf-8")
     block = yaml.safe_load(text)["extensions"][NAMESPACE]

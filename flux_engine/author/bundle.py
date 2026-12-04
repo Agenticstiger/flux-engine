@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import (
     Any,
     Callable,
+    Collection,
     Dict,
     FrozenSet,
     Iterator,
@@ -60,6 +61,7 @@ from flux_engine.author.basis import from_contract as contract_basis
 from flux_engine.author.catalogue import (
     catalogue_foreign_keys,
     count_whole_number_keys,
+    keeps_catalogue_levels,
     link_givens,
     reference_table,
 )
@@ -2464,7 +2466,7 @@ def _lay_out_children(
         )
     if declared.min_children >= 1 and held is None and into_a_history is None:
         if keys is not None and not _declares_otherwise(
-            child_expose, child_plan, keys, sets or ({}, frozenset())
+            child_expose, child_plan, keys, sets or ({}, {})
         ):
             # `_minimum_entries` says why, from the layout's reason.
             held = _NO_COLUMN_OF_ITS_OWN
@@ -2816,7 +2818,7 @@ def _slot_of(
         Optional[Callable[[str, str], Optional[str]]], Optional[Callable[[str, str], Optional[str]]]
     ],
     numbers: Tuple[int, int],
-    sets: _Sets = ({}, frozenset()),
+    sets: _Sets = ({}, {}),
 ) -> _Slot:
     """The :class:`_Slot` of one profile relationship *entry*: placed, or why nothing places it.
 
@@ -2861,12 +2863,28 @@ def _slot_of(
 _MINIMUM_NOT_LAID = "minChildren {minimum} is not laid out: {why}"
 
 #: The relationships a ``sharedColumns`` copy sets the pick of, and the exposes that are references.
-_Sets = Tuple[Mapping[Tuple[str, str], Any], FrozenSet[str]]
+_Sets = Tuple[Mapping[Tuple[str, str], Any], Mapping[str, Any]]
 
 #: Why a relationship's minimum is not laid out where its entry would leave the table nothing.
 _NO_COLUMN_OF_ITS_OWN = (
     "the table would then declare no column of its own, and would not be written"
 )
+
+
+def _still_declared(
+    child: AuthoredExpose, item: ColumnPlan, into: Any, references: Mapping[str, Any]
+) -> bool:
+    """Whether column *item* of *child* still declares something once its links are declared.
+
+    A foreign key *into* a reference expose keeps its levels only where each is a catalogue key
+    (:func:`flux_engine.author.catalogue.keeps_catalogue_levels`); otherwise it keeps no more than
+    its ``nullFraction``.
+    """
+    if not item.declaration:
+        return False
+    if into is None or keeps_catalogue_levels(child, into, item, references):
+        return True
+    return "nullFraction" in item.declaration
 
 
 def _declares_otherwise(
@@ -2886,8 +2904,15 @@ def _declares_otherwise(
         for relationship in relationships
         if (child.expose_id, relationship.name) in copied and len(relationship.from_columns) == 1
     }
+    into_a_reference = {
+        relationship.from_columns[0]: relationship
+        for relationship in relationships
+        if relationship.target in references and len(relationship.from_columns) == 1
+    }
     if child.linked or any(
-        item.declaration for item in child.columns if item is not plan and item.name not in copy_set
+        _still_declared(child, item, into_a_reference.get(item.name), references)
+        for item in child.columns
+        if item is not plan and item.name not in copy_set
     ):
         return True
     pair = association_pair(keys.expose(child.expose_id), [item.name for item in child.columns])
@@ -2908,7 +2933,7 @@ def _minimum_hold(
     holds: Tuple[
         Optional[Callable[[str, str], Optional[str]]], Optional[Callable[[str, str], Optional[str]]]
     ],
-    references: FrozenSet[str] = frozenset(),
+    references: Collection[str] = frozenset(),
 ) -> Optional[str]:
     """Why the counted layout may not place *declared*, a relationship with a ``minChildren``, or ``None``.
 
@@ -2942,7 +2967,7 @@ def _minimum_entries(
     holds: Tuple[
         Optional[Callable[[str, str], Optional[str]]], Optional[Callable[[str, str], Optional[str]]]
     ],
-    sets: _Sets = ({}, frozenset()),
+    sets: _Sets = ({}, {}),
 ) -> List[Tuple[str, str, _Placed]]:
     """The ``counts`` entry, or the reason for none, of each relationship the contract gives a ``minChildren``.
 
@@ -3010,7 +3035,7 @@ def _spread_relationships(
     held_back: Optional[Callable[[str, str], Optional[str]]] = None,
     into_a_history: Optional[Callable[[str, str], Optional[str]]] = None,
     declare_links: Optional[Callable[[], None]] = None,
-    sets: _Sets = ({}, frozenset()),
+    sets: _Sets = ({}, {}),
 ) -> _Spreads:
     """Lay each relationship's children per parent out (ADR 0014 section 5, ADR 0016 section 7).
 
@@ -3113,7 +3138,9 @@ def _spread_relationships(
     )
 
 
-def _without_unwritten(spread: _Spreads, written: Set[str]) -> _Spreads:
+def _without_unwritten(
+    spread: _Spreads, written: Set[str], references: FrozenSet[str] = frozenset()
+) -> _Spreads:
     """*spread* without what it wrote for a relationship whose parent or child emit is not written.
 
     The layout runs before each expose is finished, and an expose is left out at that point when
@@ -3122,8 +3149,15 @@ def _without_unwritten(spread: _Spreads, written: Set[str]) -> _Spreads:
     the Simulation then does not write, which ``plan`` refuses (FLX-3105), so each such
     relationship's entry, its numbers' citations and its sentences are taken back. Its
     statistics are listed unused, with the reason, by :func:`_reset_unwritten_relationships`.
+    A relationship whose parent is one of *references*, written whole, keeps the sentence that
+    says why it has no entry while its child is written.
     """
-    gone = [item for item in spread.laid if not {item.parent, item.child} <= written]
+    gone = [
+        item
+        for item in spread.laid
+        if not {item.parent, item.child} <= written
+        and not (item.entry is None and item.parent in references and item.child in written)
+    ]
     if not gone:
         return spread
     gone_ids = {id(item) for item in gone}
@@ -4854,7 +4888,11 @@ def _draw_and_link(
             declare_links=declare_links,
             sets=(
                 copied or {},
-                frozenset(expose.expose_id for expose in written if expose.reference),
+                {
+                    expose.expose_id: reading.references.get(expose.expose_id)
+                    for expose in written
+                    if expose.reference
+                },
             ),
         )
         _mark_associations(written, keys, spread)
@@ -5541,7 +5579,9 @@ def _plan_bundle(inputs: AuthorInputs, unwritten: FrozenSet[str] = frozenset()) 
     authored = _authored_exposes(contract_path, reading, exposes, drawn)
     _refuse_a_needed_one_value(exposes, keys)
     spread = _without_unwritten(
-        spread, {expose.expose_id for expose in authored if not expose.reference}
+        spread,
+        {expose.expose_id for expose in authored if not expose.reference},
+        frozenset(expose.expose_id for expose in authored if expose.reference),
     )
     return _Planned(
         contract_path,
