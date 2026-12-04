@@ -182,29 +182,42 @@ def _walk(fd: int, kind: str, prefix: str, *, remove: bool, found: _Found) -> No
         found.offenders.append(prefix or ".")
         return
     for name in sorted(names, key=lambda item: (item != "clone.json", item)):
-        shown = prefix + name
+        _visit(fd, name, prefix + name, files, rules, remove=remove, found=found)
+
+
+def _visit(
+    fd: int,
+    name: str,
+    shown: str,
+    files: Pattern[str],
+    rules: _Rules,
+    *,
+    remove: bool,
+    found: _Found,
+) -> None:
+    """Look at one *name* of the directory *fd*: walk a directory, record what is not plain, unlink a layout file."""
+    try:
+        info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    except OSError:
+        found.offenders.append(shown)
+        return
+    if info.st_uid != _user():
+        found.offenders.append(shown)
+    elif stat.S_ISDIR(info.st_mode):
+        _walk_directory(fd, name, info, rules, shown, remove=remove, found=found)
+    elif not stat.S_ISREG(info.st_mode):
+        found.offenders.append(shown)
+    elif not (files.fullmatch(name) or _is_staged(name)):
+        found.extras.append(shown)
+    elif remove:
         try:
-            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            os.unlink(name, dir_fd=fd)
         except FileNotFoundError:
-            continue
+            pass
         except OSError:
             found.offenders.append(shown)
-            continue
-        if info.st_uid != _user():
-            found.offenders.append(shown)
-        elif stat.S_ISDIR(info.st_mode):
-            _walk_directory(fd, name, info, rules, shown, remove=remove, found=found)
-        elif not stat.S_ISREG(info.st_mode):
-            found.offenders.append(shown)
-        elif not (files.fullmatch(name) or _is_staged(name)):
-            found.extras.append(shown)
-        elif remove:
-            try:
-                os.unlink(name, dir_fd=fd)
-            except FileNotFoundError:
-                pass
-            except OSError:
-                found.offenders.append(shown)
 
 
 def _walk_directory(

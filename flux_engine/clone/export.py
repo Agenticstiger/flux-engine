@@ -222,6 +222,57 @@ def _not_laid_out(history_id: str) -> CloneExportError:
     )
 
 
+def _check_laid_out(pair: _Pair, rows: int) -> None:
+    """Refuse a history whose chains are not laid out one after the other over its *rows* genesis rows."""
+    offsets, counts = pair.stream.chain.versions.offsets, pair.stream.chain.versions.counts
+    expected = 0
+    for index in range(len(offsets)):
+        if int(offsets[index]) != expected:
+            raise _not_laid_out(pair.history_id)
+        expected += int(counts[index])
+    if expected != rows:
+        raise _not_laid_out(pair.history_id)
+
+
+def _replay_entity(pair: _Pair, chain: List[List[Any]], steps: Sequence[Any]) -> None:
+    """Replay one entity's *steps* on its *chain* of rows: a close sets the end, an open adds a version."""
+    stream = pair.stream
+    entry, kind = stream.cont.entry, pair.kind
+    position = stream.position
+    start_at, end_at = position[pair.versions.start], position[str(pair.versions.end)]
+    unit = open_end_unit(entry, kind)
+    open_value = None if unit is None else unit_value(kind, unit)
+    for step in steps:
+        for delta in version_deltas(entry, step):
+            if delta.action == CLOSE:
+                chain[-1][end_at] = unit_value(kind, delta.at)
+                _set_end_value(chain[-1], stream, step)
+                continue
+            made = list(chain[-1])
+            made[start_at] = unit_value(kind, delta.at)
+            made[end_at] = open_value
+            _set_version_values(made, pair, delta)
+            chain.append(made)
+
+
+def _set_end_value(row: List[Any], stream: Any, step: Any) -> None:
+    """Set the value the end entry gives its column on *row*, when *step* is the close the end makes."""
+    end = stream.cont.entry.end
+    if step.kind != END_CLOSE or end is None or not end.column or not end.value:
+        return
+    if end.column in stream.position:
+        row[stream.position[end.column]] = end.value
+
+
+def _set_version_values(row: List[Any], pair: _Pair, delta: Any) -> None:
+    """Set the tracked levels and the values *delta* opens a version with on *row*."""
+    position = pair.stream.position
+    for column, level in zip(pair.tracked, delta.levels or (), strict=True):
+        row[position[column]] = level
+    for column, value in delta.set_values:
+        row[position[column]] = value
+
+
 def _versions_table(pair: _Pair) -> List[List[Any]]:
     """The history's versions table as of the clone's last tick, in the generator's cell values.
 
@@ -230,43 +281,15 @@ def _versions_table(pair: _Pair) -> List[List[Any]]:
     last version's end, an open copies the last version and sets its start, its open end, its tracked
     levels and the values the end entry sets.
     """
-    stream = pair.stream
-    base = genesis_rows(stream)
-    offsets, counts = stream.chain.versions.offsets, stream.chain.versions.counts
-    expected = 0
-    for index in range(len(offsets)):
-        if int(offsets[index]) != expected:
-            raise _not_laid_out(pair.history_id)
-        expected += int(counts[index])
-    if expected != len(base):
-        raise _not_laid_out(pair.history_id)
-    entry, kind = stream.cont.entry, pair.kind
-    position = stream.position
-    start_at, end_at = position[pair.versions.start], position[str(pair.versions.end)]
-    unit = open_end_unit(entry, kind)
-    open_value = None if unit is None else unit_value(kind, unit)
-    end = entry.end
+    base = genesis_rows(pair.stream)
+    offsets, counts = pair.stream.chain.versions.offsets, pair.stream.chain.versions.counts
+    _check_laid_out(pair, len(base))
     steps = pair.applied or {}
     table: List[List[Any]] = []
     for entity in range(len(offsets)):
         first = int(offsets[entity])
         chain = base[first : first + int(counts[entity])]
-        for step in steps.get(entity, ()):
-            for delta in version_deltas(entry, step):
-                if delta.action == CLOSE:
-                    chain[-1][end_at] = unit_value(kind, delta.at)
-                    if step.kind == END_CLOSE and end is not None and end.column and end.value:
-                        if end.column in position:
-                            chain[-1][position[end.column]] = end.value
-                    continue
-                made = list(chain[-1])
-                made[start_at] = unit_value(kind, delta.at)
-                made[end_at] = open_value
-                for column, level in zip(pair.tracked, delta.levels or (), strict=True):
-                    made[position[column]] = level
-                for column, value in delta.set_values:
-                    made[position[column]] = value
-                chain.append(made)
+        _replay_entity(pair, chain, steps.get(entity, ()))
         table.extend(chain)
     return table
 
@@ -312,6 +335,31 @@ def _history_emits(held: Regenerated, recorded: RunLayout) -> Dict[str, bytes]:
 # -- the events' rows ------------------------------------------------------------------------------
 
 
+def _check_clone_unchanged(directory: CloneDirectory, held: Regenerated) -> None:
+    """Refuse a clone that is not the one verified: another id, fewer committed ticks, or another head."""
+    last = held.report.through
+    if directory.clone_id != held.report.clone_id or directory.committed_tick() < last:
+        raise _changed()
+    if leaf_mod.head(directory.leaves()[: last + 1]) != held.report.head:
+        raise _changed()
+
+
+def _stored_ticks(directory: CloneDirectory, pair: _Pair, last: int) -> List[bytes]:
+    """The stored ticks ``1..last`` of *pair*'s events, each equal to the regenerated one."""
+    parts: List[bytes] = []
+    for tick in range(1, last + 1):
+        expected, size = pair.regenerated[tick - 1]
+        stored = directory.read_stream_tick(pair.events_id, tick, limit=size)
+        try:
+            same = stored is not None and StreamTick.of(stored) == expected
+        except LeafError:
+            same = False
+        if stored is None or not same:
+            raise _changed()
+        parts.append(stored)
+    return parts
+
+
 def _events_emits(
     held: Regenerated, recorded: RunLayout, clone_dir: Path, components: Mapping[str, Any]
 ) -> Dict[str, bytes]:
@@ -325,26 +373,13 @@ def _events_emits(
     last = held.report.through
     emits: Dict[str, bytes] = {}
     with CloneDirectory.open(clone_dir) as directory:
-        if directory.clone_id != held.report.clone_id or directory.committed_tick() < last:
-            raise _changed()
-        if leaf_mod.head(directory.leaves()[: last + 1]) != held.report.head:
-            raise _changed()
+        _check_clone_unchanged(directory, held)
         for pair in held.pairs:
             name = pair.events_id
             if len(pair.regenerated) != last:
                 raise _changed()
-            parts = [_recorded_emit(recorded, components, name)]
-            for tick in range(1, last + 1):
-                expected, size = pair.regenerated[tick - 1]
-                stored = directory.read_stream_tick(name, tick, limit=size)
-                try:
-                    same = stored is not None and StreamTick.of(stored) == expected
-                except LeafError:
-                    same = False
-                if stored is None or not same:
-                    raise _changed()
-                parts.append(stored)
-            emits[name] = b"".join(parts)
+            first = _recorded_emit(recorded, components, name)
+            emits[name] = b"".join([first, *_stored_ticks(directory, pair, last)])
     return emits
 
 
@@ -433,6 +468,61 @@ def _is_rewritten(name: str, changed: Sequence[str]) -> bool:
     return found is not None and found.group("id") in changed
 
 
+def _copy_run_files(
+    recorded: RunLayout, staged: RunLayout, changed: Sequence[str], left_out: List[str]
+) -> None:
+    """Copy the recorded run's plain files the export keeps into *staged*; the others go in *left_out*."""
+    for entry in _entries(recorded.run_dir):
+        name = entry.name
+        regular = entry.is_file(follow_symlinks=False)
+        if name == "emits" and entry.is_dir(follow_symlinks=False):
+            continue
+        if name in _WRITTEN or _is_rewritten(name, changed):
+            continue
+        if regular and _is_copied(name):
+            write_bytes_atomic(staged.run_dir / name, read_bytes_nofollow(Path(entry.path)))
+        else:
+            left_out.append(name)
+
+
+def _copy_emit_files(
+    recorded: RunLayout, staged: RunLayout, emits: Mapping[str, bytes], left_out: List[str]
+) -> None:
+    """Copy the recorded run's emit files the export does not rewrite into *staged*; the others go in *left_out*."""
+    for entry in _entries(recorded.emits_dir):
+        found = _STREAM.fullmatch(entry.name)
+        if found is not None and found.group("id") in emits:
+            continue
+        if (
+            found is not None
+            and entry.is_file(follow_symlinks=False)
+            and not _SHARD.search(found.group("id"))
+        ):
+            write_bytes_atomic(staged.emits_dir / entry.name, read_bytes_nofollow(Path(entry.path)))
+        else:
+            left_out.append(f"emits/{entry.name}")
+
+
+def _write_emit(recorded: RunLayout, staged: RunLayout, name: str, data: bytes) -> Tuple[int, str]:
+    """Write one rewritten emit and its attestation into *staged*; its row count and output digest."""
+    count = len(block_lines(data))
+    attestation = read_json_object(
+        recorded.seam_attestation_path(name), code=FLX_2110, remedy=RUN_FILE_REMEDY
+    )
+    header = {
+        "exposeId": name,
+        "columns": list(attestation["columns"]),
+        "types": list(attestation["types"]),
+        "contractDigest": attestation["reference"]["contractDigest"],
+    }
+    digest = output_digest(header, [data], subject=f"outputDigest:{name}").value
+    attestation["synthetic"]["rows"] = count
+    attestation["synthetic"]["outputDigest"] = digest
+    write_bytes_atomic(staged.emit_path(name), data)
+    write_text_atomic(staged.seam_attestation_path(name), _dump(attestation))
+    return count, digest
+
+
 def _stage_run(
     held: Regenerated,
     recorded: RunLayout,
@@ -449,29 +539,8 @@ def _stage_run(
     plan["planDigest"] = digested.ref.value
     write_text_atomic(staged.plan_path, _dump(plan))
 
-    for entry in _entries(recorded.run_dir):
-        name = entry.name
-        regular = entry.is_file(follow_symlinks=False)
-        if name == "emits" and entry.is_dir(follow_symlinks=False):
-            continue
-        if name in _WRITTEN or _is_rewritten(name, changed):
-            continue
-        if regular and _is_copied(name):
-            write_bytes_atomic(staged.run_dir / name, read_bytes_nofollow(Path(entry.path)))
-        else:
-            left_out.append(name)
-    for entry in _entries(recorded.emits_dir):
-        found = _STREAM.fullmatch(entry.name)
-        if found is not None and found.group("id") in emits:
-            continue
-        if (
-            found is not None
-            and entry.is_file(follow_symlinks=False)
-            and not _SHARD.search(found.group("id"))
-        ):
-            write_bytes_atomic(staged.emits_dir / entry.name, read_bytes_nofollow(Path(entry.path)))
-        else:
-            left_out.append(f"emits/{entry.name}")
+    _copy_run_files(recorded, staged, changed, left_out)
+    _copy_emit_files(recorded, staged, emits, left_out)
 
     old_receipt, old_digest = files.receipt, files.run_digest
     rows: Dict[str, int] = {}
@@ -479,22 +548,7 @@ def _stage_run(
     components = dict(old_digest["components"])
     component_emits = dict(components["emits"])
     for name in changed:
-        data = emits[name]
-        count = len(block_lines(data))
-        attestation = read_json_object(
-            recorded.seam_attestation_path(name), code=FLX_2110, remedy=RUN_FILE_REMEDY
-        )
-        header = {
-            "exposeId": name,
-            "columns": list(attestation["columns"]),
-            "types": list(attestation["types"]),
-            "contractDigest": attestation["reference"]["contractDigest"],
-        }
-        digest = output_digest(header, [data], subject=f"outputDigest:{name}").value
-        attestation["synthetic"]["rows"] = count
-        attestation["synthetic"]["outputDigest"] = digest
-        write_bytes_atomic(staged.emit_path(name), data)
-        write_text_atomic(staged.seam_attestation_path(name), _dump(attestation))
+        count, digest = _write_emit(recorded, staged, name, emits[name])
         receipt_emits[name]["rows"] = count
         receipt_emits[name]["outputDigest"] = digest
         component_emits[name] = digest
@@ -587,6 +641,52 @@ def _refuse_inside(target: Path, base: Path, what: str) -> None:
         )
 
 
+def _exists_error(layout: RunLayout) -> CloneExportError:
+    return CloneExportError(
+        f"{printable(str(layout.run_dir))} exists; an export does not replace a run"
+    )
+
+
+def _check_target(target: Path, layout: RunLayout) -> None:
+    """Refuse, before anything is made, a target path with a link in it, an untrusted folder or a run already there."""
+    for directory in (target, layout.runs_dir, layout.run_dir):
+        require_real_directory(directory)
+    for directory in (target, layout.runs_dir):
+        _require_trusted(directory)
+    if os.path.lexists(layout.run_dir):
+        raise _exists_error(layout)
+
+
+def _write_export(
+    held: Regenerated,
+    recorded: RunLayout,
+    files: _RecordedFiles,
+    emits: Mapping[str, bytes],
+    target: Path,
+    layout: RunLayout,
+    staging: Path,
+    made: List[Path],
+) -> Tuple[Dict[str, Any], Dict[str, int], List[str]]:
+    """Make the folders above the run, stage it in *staging* and rename it into place; the folders made go in *made*."""
+    # Each folder is made here, for the owner alone, and one that is there by now (another
+    # user got to it first) is held to the same rule as one that was there before.
+    for folder in reversed(_missing_ancestors(layout.runs_dir)):
+        if make_private_folder(folder):
+            made.append(folder)
+        require_real_directory(folder)
+    for directory in (target, layout.runs_dir):
+        _require_trusted(directory)
+    os.mkdir(staging, 0o700)
+    staged = RunLayout.for_state_dir(staging, layout.run_id).ensure()
+    os.chmod(staged.run_dir, stat.S_IRWXU)
+    os.chmod(staged.emits_dir, stat.S_IRWXU)
+    staged_run = _stage_run(held, recorded, files, staged, emits)
+    if os.path.lexists(layout.run_dir):
+        raise _exists_error(layout)
+    os.rename(staged.run_dir, layout.run_dir)
+    return staged_run
+
+
 def export_clone(
     clone_dir: Union[str, Path],
     *,
@@ -627,36 +727,14 @@ def export_clone(
     emits.update(_history_emits(held, recorded))
 
     layout = RunLayout.for_state_dir(target, _planned_run_id(files, held))
-    for directory in (target, layout.runs_dir, layout.run_dir):
-        require_real_directory(directory)
-    for directory in (target, layout.runs_dir):
-        _require_trusted(directory)
-    if os.path.lexists(layout.run_dir):
-        raise CloneExportError(
-            f"{printable(str(layout.run_dir))} exists; an export does not replace a run"
-        )
+    _check_target(target, layout)
 
     made: List[Path] = []
     staging = target / f".export-{secrets.token_hex(8)}"
     try:
-        # Each folder is made here, for the owner alone, and one that is there by now (another
-        # user got to it first) is held to the same rule as one that was there before.
-        for folder in reversed(_missing_ancestors(layout.runs_dir)):
-            if make_private_folder(folder):
-                made.append(folder)
-            require_real_directory(folder)
-        for directory in (target, layout.runs_dir):
-            _require_trusted(directory)
-        os.mkdir(staging, 0o700)
-        staged = RunLayout.for_state_dir(staging, layout.run_id).ensure()
-        os.chmod(staged.run_dir, stat.S_IRWXU)
-        os.chmod(staged.emits_dir, stat.S_IRWXU)
-        digests, rows, left_out = _stage_run(held, recorded, files, staged, emits)
-        if os.path.lexists(layout.run_dir):
-            raise CloneExportError(
-                f"{printable(str(layout.run_dir))} exists; an export does not replace a run"
-            )
-        os.rename(staged.run_dir, layout.run_dir)
+        digests, rows, left_out = _write_export(
+            held, recorded, files, emits, target, layout, staging, made
+        )
     except BaseException as error:
         shutil.rmtree(staging, ignore_errors=True)
         _remove_made(list(reversed(made)))

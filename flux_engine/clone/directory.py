@@ -832,6 +832,52 @@ def committed_head_through(path: "os.PathLike[str] | str", tick: int) -> Optiona
     return leaf_mod.head(lines[: tick + 1])
 
 
+def _encode_start(
+    manifest: Mapping[str, Any], source: Mapping[str, Any]
+) -> Tuple[bytes, bytes, bytes]:
+    """Check *manifest* and *source* and encode the genesis leaf, ``clone.json`` and ``source.json``.
+
+    Runs before the first write, so a document that cannot be written leaves the path as it was.
+    """
+    _check_manifest(manifest)
+    checked = _check_source(source)
+    try:
+        genesis = leaf_mod.genesis_leaf(manifest["genesis"])
+        manifest_bytes = canonical_bytes(dict(manifest)) + b"\n"
+        source_bytes = canonical_bytes(checked) + b"\n"
+    except CloneDirectoryError:
+        raise
+    except (FluxError, LeafError, UnicodeError) as error:
+        raise CloneDirectoryError(f"the clone cannot be written: {error}") from error
+    return genesis, manifest_bytes, source_bytes
+
+
+def _make_root(target: Path) -> Tuple[Path, List[Path]]:
+    """Make *target* and its missing folders, owner-only; returns the directory and the folders made.
+
+    The folders above the clone are made for their owner alone and the clone's own directory is set
+    private. On a refusal only a folder this call made is removed, so the path is left as it was.
+    """
+    missing = _missing_ancestors(target)
+    made: List[Path] = []
+    try:
+        with _no_links():
+            for ancestor in reversed(missing[1:]):
+                if make_private_folder(ancestor):
+                    made.append(ancestor)
+                safeio.require_real_directory(ancestor)
+            if missing and missing[0] == target and make_private_folder(target):
+                made.append(target)
+            root = safeio.require_real_directory(target, create=True)
+        _make_private(root, made=bool(made) and made[-1] == target)
+    except BaseException:
+        # A refusal after the directories were made (a link planted at the path in between)
+        # leaves the path as it was.
+        _remove_made(list(reversed(made)))
+        raise
+    return root, made
+
+
 class CloneDirectory:
     """A clone directory, open for reading, or for writing when it holds the lock.
 
@@ -874,40 +920,8 @@ class CloneDirectory:
         made, files and directories it created itself under *path*, and nothing else; a link is
         never followed.
         """
-        _check_manifest(manifest)
-        checked = _check_source(source)
-        try:
-            genesis = leaf_mod.genesis_leaf(manifest["genesis"])
-            manifest_bytes = canonical_bytes(dict(manifest)) + b"\n"
-            source_bytes = canonical_bytes(checked) + b"\n"
-        except CloneDirectoryError:
-            raise
-        except (FluxError, LeafError, UnicodeError) as error:
-            raise CloneDirectoryError(f"the clone cannot be written: {error}") from error
-        target = Path(path)
-        missing = _missing_ancestors(target)
-        made: List[Path] = []
-        try:
-            with _no_links():
-                # The folders above the clone are made for their owner alone; the clone's own
-                # directory is set private below. Only a folder this call made is rolled back.
-                for ancestor in reversed(missing[1:]):
-                    if make_private_folder(ancestor):
-                        made.append(ancestor)
-                    safeio.require_real_directory(ancestor)
-                if missing and missing[0] == target and make_private_folder(target):
-                    made.append(target)
-                root = safeio.require_real_directory(target, create=True)
-        except BaseException:
-            # A refusal after the directories were made (a link planted at the path in between)
-            # leaves the path as it was.
-            _remove_made(list(reversed(made)))
-            raise
-        try:
-            _make_private(root, made=bool(made) and made[-1] == target)
-        except BaseException:
-            _remove_made(list(reversed(made)))
-            raise
+        genesis, manifest_bytes, source_bytes = _encode_start(manifest, source)
+        root, made = _make_root(Path(path))
         lock: Optional[_Lock] = None
         started = False
         try:
