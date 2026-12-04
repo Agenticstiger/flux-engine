@@ -148,6 +148,10 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   now says it is the stored head and not the bundle's, and `--json` gives `head` as null with the stored one in
   `storedHead`. A bundle that is not a directory now exits 2, since nothing was checked, and the report gives the
   clone's tick length (`tickMs`, a decimal string as in `clone status`), which the head depends on.
+- `init` now keeps a DATE column that only a periodic table declares, such as a billing date, inside its row's period
+  and inside the validity of the row's version. It used to fall anywhere in the window, so most rows held a date
+  outside their own period. The bundle lists such columns in a new `dates` member of the `periods` entry, and
+  `verify` reports `period:dates_within` for it. A bundle without `dates` is read, hashed and generated as before.
 
 ### Security
 

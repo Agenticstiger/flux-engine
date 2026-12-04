@@ -708,3 +708,32 @@ from the versions the run draws.
 - **What moves.** A bundle `init` writes from a contract with a table it projects as periods whose profile counts its
   rows per entity or publishes the levels of a column of its own. Every other bundle keeps its bytes, and no plan of
   an existing bundle or recorded plan changes.
+
+## Amendment of 2026-12-02: a periodic row's own dates
+
+A periodic emit's cells that name no column of the history are drawn from the emit's own statistics with no tie to
+the row's period, so a DATE column only the periodic table declares (a billing date, say) fell anywhere in the
+window, and most rows held a date outside their own month.
+
+- **The member.** A `periods` entry may carry `dates`, a non-empty list of distinct column names of the emit. Each is
+  a DATE column, not the entry's `column`, not a column of the history's emit (the row carries that from its version),
+  not a column a kind overrides and not a column that declares a range (its own draw keeps to the range); any other
+  name is `FLX-3403`, naming `periods (<emit>).dates`. A listed column is a cell the entry sets, as its period column
+  is, so plan refuses a rule that sets it and a column drawn given it, as it does for the period column, and a
+  lifetime or `within` entry that sets it is a second source (`FLX-6203`).
+- **What `init` lists.** Every DATE column of the emit that is not the period column, not a column of the history,
+  declares no range, is no column another is drawn given, and that no key, derive (a guarded or aggregate one
+  included), dependency, copy or clique sets, in the emit's column order. A column a lifetime, `within` or `rates`
+  entry places (an order the contract declares between two dates, a date inside a parent's lifetime, a calendar)
+  keeps that entry, as before, and is not listed. An emit with no column left writes no `dates`.
+- **Order.** The move happens before the emit's rules run, so a rule that reads a listed column reads the moved day.
+- **The mapping.** After a row's period, its version's columns and its kind's overrides are set, each listed cell that
+  is not NULL is moved into the days of the row's pair: the period `[b, e)` cut by the version's validity
+  `[from, to)`, `lo` its first day and `hi` its last, with `hi` at least `lo`. A day `d` inside `[lo, hi]` is
+  unchanged; any other becomes `lo + (d - lo) mod (hi - lo + 1)`. A NULL stays NULL, and the mapping makes no draw and
+  opens no seed path.
+- **The check.** `verify` reports `period:dates_within` for an entry with `dates`: the rows whose every listed date
+  lies in the days of some held version's validity cut to the row's period. A NULL date counts as inside.
+- **What moves.** Only a bundle whose `periods` entry carries `dates`. An entry without it is written, hashed and
+  generated as before, so no recorded plan or golden moves; a bundle `init` writes from a contract with a periodic
+  table that has its own DATE column gains the member.

@@ -778,6 +778,13 @@ from 0 while it starts before `timeBounds.end`, the window's end excluded. Each 
 the window's start, never from the period before, and a month added to a day the month lacks lands on the month's
 last day, as `ADD_MONTHS` does (EXPR-SPEC-3).
 
+**The dates.** An entry's optional `dates` is a non-empty list of distinct DATE columns of the emit, not the period
+column, a column of the history's emit, a column a kind overrides or a column that declares a range. Each is a cell
+the entry sets, so a rule that sets it, or a column drawn given it, is refused as for the period column. Each row's cell in such a column is moved into
+the days of its pair: the period `[b, e)` cut by the version's validity, `lo` its first day and `hi` its last, at
+least `lo`. A day `d` inside stays, and any other becomes `lo + (d - lo) mod (hi - lo + 1)`; a NULL stays NULL, and no
+draw is made. An entry without `dates` is read, hashed and generated as before.
+
 **The pairs.** `match` says which versions a period holds: `overlap`, the default, every version valid at some instant
 of the period; `end`, the version valid at the period's last instant inside the window; `start`, the version valid
 at its first instant. An open version is valid up to the window's end, and an entity holds no period before its first

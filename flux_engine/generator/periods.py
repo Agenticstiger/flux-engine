@@ -462,7 +462,9 @@ class PeriodLayout:
 
     ``first`` and ``last`` are per version row (a run is empty where ``first > last``); ``offsets``
     holds ``P + 1`` entries, the rows before each period. ``kinds`` are the entry's kinds, or the
-    one kind of a row per pair.
+    one kind of a row per pair. ``begins`` and ``ends`` are each period's first instant and end in
+    milliseconds, and ``valid`` is each version row's validity ``(from, to)``, which hold a date
+    column of the entry's ``dates`` inside its row's pair.
     """
 
     days: Tuple[date, ...]
@@ -475,6 +477,9 @@ class PeriodLayout:
     root: SeedTreeRoot
     sim_id: str
     expose_id: str
+    begins: Optional["np.ndarray"] = None
+    ends: Optional["np.ndarray"] = None
+    valid: Optional[Tuple["np.ndarray", "np.ndarray"]] = None
 
     @property
     def count(self) -> int:
@@ -579,6 +584,9 @@ def _build(chain: HistoryPlan, projection: "ProjectionPlan") -> PeriodLayout:
         projection.root,
         projection.history.sim_id,
         entry.emit,
+        begins,
+        ends,
+        (valid_from, valid_to),
     )
 
     def dynamic(index: int) -> "np.ndarray":
@@ -717,8 +725,31 @@ def periods_rows(
         cells[position] = unit_value(kind, layout.days[period].toordinal() - _EPOCH_ORDINAL)
         for index, value in overrides[which].items():
             cells[index] = value
+        for name in entry.dates:
+            _hold_date(cells, names.index(name), layout, period, version)
         found.append(tuple(cells))
     return tuple(found)
+
+
+def _hold_date(
+    cells: List[Any], position: int, layout: PeriodLayout, period: int, version: int
+) -> None:
+    """Move the date at *position* of *cells* into the days of the row's pair, in place.
+
+    The pair's interval is the period cut by the version's validity, in whole days. A day already
+    inside is unchanged; one outside wraps into the interval by its distance from the first day.
+    A null stays null, and no draw is made.
+    """
+    value = cells[position]
+    if value is None:
+        return
+    assert layout.begins is not None and layout.ends is not None and layout.valid is not None
+    low_ms = max(int(layout.begins[period]), int(layout.valid[0][version]))
+    high_ms = min(int(layout.ends[period]), int(layout.valid[1][version]))
+    low = low_ms // DAY_MS
+    high = max(-(-high_ms // DAY_MS) - 1, low)
+    day = value.toordinal() - _EPOCH_ORDINAL
+    cells[position] = unit_value(LogicalKind.DATE, low + (day - low) % (high - low + 1))
 
 
 def _held_cells(

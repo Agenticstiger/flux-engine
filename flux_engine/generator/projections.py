@@ -414,9 +414,10 @@ def projected_cells(
 ) -> Dict[str, str]:
     """The columns an events or a periods entry sets on its emit's rows, each with the role it sets it in.
 
-    Periods set the period column, each kind's overrides and every column that names a column of the
-    history's emit; events set ``op``, ``at``, ``date``, the ``type`` column, the before and after
-    images and every column that names a column of the history's emit (ADR 0027 sections 4 and 5).
+    Periods set the period column, its dates, each kind's overrides and every column that names a
+    column of the history's emit; events set ``op``, ``at``, ``date``, the ``type`` column, the
+    before and after images and every column that names a column of the history's emit (ADR 0027
+    sections 4 and 5).
     """
     return projected_cell_names(
         key,
@@ -444,6 +445,8 @@ def projected_cell_names(
 def _period_cells(entry: Any) -> Tuple[Dict[str, str], str]:
     """The columns a periods entry sets besides the history's own, and what the others are."""
     found = {entry.column: "its period column"}
+    for name in entry.dates:
+        found.setdefault(name, "one of its dates")
     for index, kind in enumerate(entry.kinds):
         for name, _ in kind.overrides:
             found.setdefault(name, f"an override of kinds[{index}]")
@@ -555,7 +558,7 @@ def held_givens(
     own, _ = _period_cells(entry) if key == PERIODS_KEY else _event_cells(entry)
     kinds = bounds.overrides and key == PERIODS_KEY
     if kinds:
-        own = {entry.column: own[entry.column]}
+        own = {name: own[name] for name in (entry.column, *entry.dates)}
     drawn = _drawn_in_some_kind(entry, history) if kinds else frozenset()
     held: Dict[str, None] = {}
     fallback: Dict[str, None] = {}

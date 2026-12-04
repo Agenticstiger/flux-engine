@@ -3189,11 +3189,38 @@ def _with_projection(
         time_bounds=simulation.get("spec", {}).get("timeBounds"),
     )
     entry = _checked_projection(key, entry, target)
+    if isinstance(entry, PeriodsEntry) and entry.dates:
+        _refuse_placed_dates(entry, simulation, simulation_id)
     return {
         **(extension or {}),
         key: entry.as_member(),
         PROJECTS_KEY: projects_member(entry.of, projected.extension),
     }
+
+
+def _refuse_placed_dates(
+    entry: PeriodsEntry, simulation: Mapping[str, Any], simulation_id: str
+) -> None:
+    """Refuse (``FLX-6203``) a ``dates`` column of *entry* that a lifetime or ``within`` entry also sets.
+
+    Such an entry sets the column itself, so the periods entry would be a second source for it
+    (ADR 0027, the amendment of 2026-12-02).
+    """
+    listed = set(entry.dates)
+    placed: List[Tuple[str, str]] = []
+    for lifetime in declared_lifetimes(simulation, where=simulation_id):
+        if lifetime.emit == entry.emit:
+            placed.extend((name, "lifetimes") for name in (lifetime.start, lifetime.end) if name)
+    for within in declared_within(simulation, where=simulation_id):
+        if within.emit == entry.emit and within.date is not None:
+            placed.append((within.date, "within"))
+    for name, source in placed:
+        if name in listed:
+            raise FluxError(
+                _two_sources_refusal(),
+                f"column {name!r} has more than one source: the periods entry ({entry.emit}) "
+                f"lists it in its dates, and a {source} entry sets it too",
+            )
 
 
 def other_sourced_columns(
