@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+from contextlib import nullcontext
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from pathlib import Path
@@ -541,6 +542,33 @@ def _add_timings(parser: argparse.ArgumentParser) -> None:
             "numbers are wall-clock seconds, reported and recorded nowhere in a run's files"
         ),
     )
+
+
+def _add_events(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--events",
+        default=None,
+        metavar="PATH",
+        help=(
+            "write the stage's progress as events, one JSON object per line (CloudEvents 1.0, "
+            "docs/reference/events.md), to a new file PATH, or to standard error when PATH is -; "
+            "a name already taken, a link as the last path component and a directory are refused "
+            "before any work (FLX-3421); "
+            "outside every digest, so the run's files are the same with and without it"
+        ),
+    )
+
+
+def _event_log(args: argparse.Namespace) -> Any:
+    """The ``on_event`` sink ``--events`` asks for as a context manager, ``None`` without it.
+
+    The module that writes the events is imported only when the flag is given.
+    """
+    if args.events is None:
+        return nullcontext(None)
+    from flux_engine.cli._events import event_log
+
+    return event_log(args)
 
 
 def _add_strict_coverage(parser: argparse.ArgumentParser) -> None:

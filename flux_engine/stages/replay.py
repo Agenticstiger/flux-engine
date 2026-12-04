@@ -38,6 +38,7 @@ from flux_engine.stages.apply import load_recorded_plan, plan_kernel
 from flux_engine.stages.errors import ReplayDigestMismatch
 from flux_engine.stages.layout import RunLayout
 from flux_engine.stages.plan import GENERATORS_PLAN_KEY
+from flux_engine.stages.progress import EventSink, staged
 from flux_engine.stages.stored import declared_for_run, require_record
 
 __all__ = ["replay"]
@@ -56,8 +57,13 @@ def replay(
     jobs: int = 1,
     allow_generators: Sequence[str] = (),
     generator_path: Optional[Path] = None,
+    on_event: Optional[EventSink] = None,
 ) -> StageResult:
     """Re-apply the plan at *run_id* and check the resulting ``runDigest``.
+
+    *on_event* is called with each progress event of the replay, in order, from this thread
+    (:mod:`flux_engine.stages.progress`); the apply inside it reports to it too. It is outside
+    every digest, and an exception it raises stops the replay.
 
     A replay generates the rows again, so a bundle that declares a generator plugin needs
     *allow_generators* to name it (``--allow-generator``, ADR 0032 section 3).
@@ -78,6 +84,36 @@ def replay(
     plugin generates the engine's own rows, a pure function of the plan, and is replayed over its
     own run directory as before.
     """
+    return staged(
+        on_event,
+        "replay",
+        lambda: _replay(
+            bundle_directory,
+            run_id=run_id,
+            assert_digest=assert_digest,
+            simulation_id=simulation_id,
+            state_dir=state_dir,
+            zone=zone,
+            jobs=jobs,
+            allow_generators=allow_generators,
+            generator_path=generator_path,
+        ),
+        subject=simulation_id,
+    )
+
+
+def _replay(
+    bundle_directory: Union[str, Path],
+    *,
+    run_id: str,
+    assert_digest: str,
+    simulation_id: Optional[str],
+    state_dir: Union[str, Path, None],
+    zone: Optional[str],
+    jobs: int,
+    allow_generators: Sequence[str],
+    generator_path: Optional[Path],
+) -> StageResult:
     refused, stored = _refuse_stored(
         bundle_directory,
         run_id=run_id,

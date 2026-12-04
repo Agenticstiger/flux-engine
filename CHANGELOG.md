@@ -135,6 +135,19 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   too. A key a merge key (`<<`) copies still gives way to the mapping's own, and a mapping that writes the merge key
   twice is refused: one merge key names several mappings as a sequence. The skills check names a repeated key in
   the reader's words, with both places.
+- A clone command killed while genesis regenerated the recorded run (`kill -9`, or a `SIGTERM` Python does not turn
+  into an exception) left its `flux-clone-*` scratch directory in the temporary directory, holding a whole run. The
+  scratch directory is now held by a `flock` on itself while its owner lives and marked as a scratch directory of
+  this host, and every clone command first removes each one whose lock it takes: only a name `mkdtemp` makes, a real
+  directory of mode `0700` the user owns, never a link, and never one a living process holds. One with no marker
+  (an older engine's), a marker cut short, or a marker naming another host is removed only once it is a day old. Nothing is swept from a temporary directory another user could rename
+  entries in, one sweep looks at no more than 256 names, and on a file system with no `flock`, or one that keeps no
+  mode or owner, the directory is used unlocked and nothing is swept. Windows keeps the old behaviour. A tick length that is not whole seconds is now
+  written with a fraction of a second in a clone's messages, never dropped.
+- `fluxsim clone verify` printed the stored head unlabelled when a stored tick was not the one the bundle gives; it
+  now says it is the stored head and not the bundle's, and `--json` gives `head` as null with the stored one in
+  `storedHead`. A bundle that is not a directory now exits 2, since nothing was checked, and the report gives the
+  clone's tick length (`tickMs`, a decimal string as in `clone status`), which the head depends on.
 - `init` now keeps a DATE column that only a periodic table declares, such as a billing date, inside its row's period
   and inside the validity of the row's version. It used to fall anywhere in the window, so most rows held a date
   outside their own period. The bundle lists such columns in a new `dates` member of the `periods` entry, and
@@ -390,6 +403,119 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `https` (`FLX-4106`); a bad port list is `FLX-4107`. When no server answers it prints the steps that would start one
   and exits 0. It downloads nothing, imports the standard library and the engine only, and its tests record every
   connection it opens.
+- `fluxsim sample --view protected` (`view="protected"` in `engine.sample`) shows a sample's rows as each output
+  port's policy and its columns' `sensitivity` let a reader see them, and `--principal TEXT` (`principal=`) names
+  the reader. The rows are made exactly as before, so a seed gives the same base rows in both views, and the view
+  draws nothing from the seed tree's streams; then `privacy.rowLevelPolicy` and `authz.rowFilters` choose the rows
+  (with no principal a row stays only when every filter selects it), and `privacy.masking` (`mask`, `hash`,
+  `tokenize`, `encrypt`), `authz.columnRestrictions` (`allow`, `deny`, and `mask` as `last_four`, `first_four` or
+  `nullify`) and a `confidential`, `restricted`, `pii`, `phi` or `cleartext` column withhold or treat the columns. A
+  withheld column stays in `columns` and is absent from every row. A hash, token or encrypt value is made with a salt
+  and keys derived from the seed, never from the contract's `saltEnv` or `keyEnv`, has the shape the strategy makes,
+  and is labelled illustrative; `encrypt` is a keyed transformation, not encryption. The view checks the whole policy
+  of every port it samples before any row is made, and refuses a policy it cannot apply (`FLX-3415`: a `k_anonymity`
+  or unknown strategy, a column the port lacks, a text treatment on a column that is not text, two filters for one
+  principal, a predicate that is not FLUID SQL/1 over the port's scalar columns, an unknown `sensitivity`, a policy
+  key FLUID does not define), naming
+  the port and the rule and never a value. Who may read the port at all, `classification`, `maskAtIngest` and identifier formats are
+  not modelled. The result is format 1.2: `view`, `principal` and `protection` at the top, a `change` on a changed
+  column, a `protection` on a port, `rowCount` that may be 0, and the options in `reproducibility`. Four bounds are
+  published under `sample.bounds`: `maxKeepCharacters` (64), `maxPolicyEntries` (1,000), `maxPredicateText`
+  (200,000) and `maxPredicateWork` (10,000,000). A predicate is parsed once per port however many rules carry it; a predicate
+  that holds a negation or a boolean used as a value is refused when it also holds a CASE, a NULL literal, a division
+  or a function (the view cannot match SQL's handling of NULL for it), and otherwise drops a row in which a column it
+  reads is null, so it never keeps a row SQL's three-valued rule drops; every row filter
+  is checked whichever principal is asked for; a column has one masking rule; a principal that has white space around it or holds a character no name shows (a format, filler, unassigned or private-use character, or a variation selector) is refused, as is one
+  that equals a declared principal only after compatibility normalisation and case folding; and the text output names the view and the withheld
+  columns.
+- `fluxsim plan`, `apply`, `run` and `replay` report their progress as events, so a job can follow a long stage
+  without parsing its text. `--events PATH` writes one event per line (JSON lines) to a new file, and `--events -`
+  writes them to standard error, leaving standard output for the result and for `--json`. The library stages and
+  `flux_engine.engine` take `on_event`, a function of one mapping called in order from the stage's own thread. The
+  events are CloudEvents 1.0 objects, built with the standard library: `flux.stage.started`, `flux.phase.finished`,
+  `flux.stage.finished` (with the `FLX` code of a failure) and `flux.port.emitted` (the synthetic rows an output
+  port made). They carry no message, path, value or input count, and `progress-event-1.schema.json` closes their
+  keys. The file is created new, mode `0600`, its last path component never a link, and a name already
+  taken, a link or a directory is refused before any work with `FLX-3421`, as is a line that cannot be written. A callback that raises
+  stops the stage. A run's files and digests are the same bytes with and without events, at any `--jobs`. See
+  `docs/reference/events.md`; `fluxsim describe --self` names the schema under `progress_events`.
+- `fluxsim clone try` runs a bundle's genesis and the first ticks of a clone of it, prints each tick with its
+  rows per stream and a few of its rows, and removes the run and the clone: nothing is sent anywhere and nothing is
+  left behind. With no bundle it runs a built-in demo world, a lending library whose memberships change plan and
+  end, which needs no data, no model, no network and no container; `--save DIR` writes that bundle out, and
+  `--watch` tries a bundle again each time one of its documents or its `flux.lock` changes. `--ticks` runs 1 to 1000
+  ticks (default 10), `--rows` prints 0 to 100 rows of each stream per tick (default 3), `--tick` sets a tick's
+  length (default `P1D`), and `--json` names the world, each stream's columns in order and every tick's row counts.
+  The demo world's genesis run digest and its head after ten ticks are pinned by a test.
+- A running clone is steered through one file in its directory. A requester takes `control.lock`, writes
+  `control.json` (RFC 8785 JSON: a sequence number, the state asked for, `run`, `pause` or `stop`, a pace and the
+  surface that asked) only when the last request written has been acknowledged, and waits a bounded time for the
+  writer's answer in `live.json`, which also holds the writer's pace, ticks per second and lag. The writer reads
+  the file at each tick boundary and, while it waits for a paced tick or is paused, every 200 ms at most. A pause
+  commits the tick in hand, writes a checkpoint and waits with the directory's lock held; a resume and a new pace
+  start the pace again from now, so the ticks that follow are not late and `--behind fail` does not fire on them; a
+  stop commits the tick in hand, writes a checkpoint and ends the run (`stopped`), and is acknowledged only once that
+  checkpoint is written. Each writer start has an identity in `live.json` (with its process id), published before its
+  first tick; a request names the writer it read, and one written for another writer is acknowledged as ignored and
+  changes nothing, so a request from before a restart never acts on the clone after it. The file is refused, by name
+  and in the log, when it is not a regular file, is above 4 KiB, has more than one name, is not owned by the user
+  running the clone or grants a group or other permission, and the writer runs on. A requester, the writer's channel
+  and a resume refuse a clone directory another user owns or one that grants a group or other write permission, and a
+  clone directory is made `0700`, an empty one a clone starts in included whatever its mode. A clone directory made
+  earlier with group write (umask 002) must be `chmod go-w` before pause, speed, stop or resume. Neither file is in a leaf, a manifest, a checkpoint or a receipt, so a
+  clone paused, resumed and sped up has the head of one that was not, and `replay` and `verify` read neither.
+  Whether a clone is running is told by the directory's writer lock alone, which a probe asks for without blocking
+  and drops at once; a writer that starts retries the lock for a second, so a probe never makes it fail.
+- `flux_engine.api` gains the records of a living clone (`CloneView`, `CloneTick`, `CloneBadge`, `CloneReach`,
+  `StreamRows` and `CloneControlResult`, with the closed `CloneState`) and `__api_version__` moves from `"0.1"` to
+  `"0.2"`. `flux_engine.engine` gains `clone_try` (with `profile`), `clone_up`, `clone_status`, `clone_pause`, `clone_resume`,
+  `clone_speed` and `clone_stop`. `clone_up` without `detach` runs to `ticks` or `until`, and is refused without
+  either, since a clone that runs on is never run inside a call. `clone_status` reads the badge from one function
+  over the clone's recorded evidence: `declared numbers only` for a bundle that pins no profile,
+  `unverified: no privacy receipt` for a pinned profile, since a run records no privacy receipt yet, and
+  `unverified: not checked` when the run's plan cannot be read. A clone record has one camelCase JSON form, so the
+  envelope of a result holds what the command line prints: `envelope(await clone_status(d))` is what `fluxsim clone
+  status d --json` prints.
+- `fluxsim clone up [BUNDLE]` runs the bundle's genesis itself (the built-in demo world when there is no bundle, and
+  `--profile FILE` for a bundle that pins a profile), records the run in the clone, starts the clone and
+  keeps it running until `clone stop`, a signal, `--ticks N` or `--until T`; with neither of the last two it needs a pace other than `max`
+  (`--pace x3600`) and is refused before the genesis run without one. The default clone directory is named from the
+  Simulation, under `clones/` in the state directory. `--to` names where rows go besides the
+  clone directory: `-` for standard output or a file path (a `kafka:` target is refused with a usage error until it
+  is built). A target receives a tick only after the tick's manifest is committed, one JSON line per row,
+  `{"stream": NAME, "tick": K, "row": {COLUMN: VALUE, ...}}`, with the columns in the stream's order and the line
+  written as `clone try` writes a row; a file is owner-only and ends with a progress line naming its last tick and the head
+  through it, and `clone resume --to FILE` refuses a file whose progress line the clone's leaves do not match, and
+  catches a file up that is behind its clone. A file target must be new (made `0600`) or a regular file with one name,
+  owned by the user running the clone, with no group or other permission. `--to -` with `--json` is a usage error. A
+  clone directory that holds anything, or that another user owns, an `--until` at or before the demo world's G and a
+  `--profile` with no bundle are refused before the genesis run. Two processes that write the demo world at once both
+  get it. `clone_up(detach=True)` now starts a real
+  `fluxsim clone up` from the install beside the running Python (a bundle named after `--`) and returns once the
+  child has written its own first acknowledgement, naming its process id; a child that ends first is reported with
+  its exit code and the end of its standard error.
+- `fluxsim clone pause`, `speed` and `stop` write one request to a running clone through its control file as the
+  `cli` surface and report the state the clone acknowledged, or exit 1 when none came within `--wait SECONDS`;
+  `stop` also waits for the clone directory to be released. `--wait` is a number of seconds above 0 and at most 600. `fluxsim clone resume` is told apart by the directory's writer lock: a
+  clone whose process holds it is asked to run on (a paused clone runs on, a running one says so), and a clone no
+  process runs is resumed from its latest checkpoint or from genesis as before. `fluxsim clone status` adds the
+  clone's state from the liveness probe, its pace, ticks per second and lag, the sequence number and surface of
+  the last request it acknowledged and its badge, and `--watch` reads again every second until interrupted, after one full reading, from the writer's report and the
+  newest committed tick alone, and prints a line with the head through that tick when the tick, the state or the pace
+  changes (a stopped clone is said once). A run's summary says why it stopped in words (`stopped after 3 ticks: the --ticks
+  count`), and an `--until` at or before the clone's start is a usage error naming it.
+- The stop at a date is `--until T` on `clone start`, `step`, `resume` and `up`; `--to` names a target. The date
+  flag of the first three was `--to T` and never shipped in a release, so there is no alias.
+- `fluxsim init --clone` writes the clone's `continuation` block into the Simulation it writes, from the contract and
+  the profile. Each history that an events emit reads gets an entry: its `dwell` is the profile's version lengths and
+  its `end.hazardPerYear` is the history's end share turned into a constant hazard over the span an entity is watched
+  for (the rows the profile counts per entity times the mean version length); a history with no end share, or one of 0
+  or 1, is written with no `end` and the output says so. Each history it cannot continue is left out and named with its
+  reason (`FLX-3403`: no events emit reads it, or the plan refuses the block, such as an INT key spread over a range);
+  when none can be continued nothing is written and the exit code is 1. The engine's own plan accepts the block before
+  anything is written. Without the flag every file is the bytes it was. The Simulation is read back after the
+  block is written and must be the original plus the block. The next block ends with `clone try` and `clone up` hints, and `--json` gains `artifacts.clone` with `histories`, `streams`, `refusals` and `next`. `fluxsim clone try`
+  gains `--profile FILE` for a bundle whose Simulation pins a profile, which every bundle `init` writes from a profile does.
 
 ## 0.14.0 - 2026-11-29
 

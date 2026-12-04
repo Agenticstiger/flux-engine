@@ -32,20 +32,24 @@ the cold path of every command stays as it was.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from typing import Any, Dict, Tuple
 
 __all__ = [
     "FORMAT_VERSION",
+    "PROGRESS_EVENT_VERSION",
     "SCHEMA_STAGES",
     "envelope",
+    "progress_event_schema",
+    "progress_event_schema_id",
     "result_schema",
     "schema_id",
     "schema_ids",
 ]
 
 #: The version of the ``--json`` result document. See the module docstring.
-FORMAT_VERSION = "1.1"
+FORMAT_VERSION = "1.2"
 
 #: The stages the facade :mod:`flux_engine.engine` exposes, each with a schema of its own.
 #: Every other command prints the same envelope, with artifacts of its own that no schema
@@ -104,8 +108,40 @@ def result_schema(stage: str) -> Dict[str, Any]:
     return document
 
 
+#: The version of the progress event (``--events``, ``on_event``), a document of its own: it is not
+#: a result, so it does not move :data:`FORMAT_VERSION`. Its schema is
+#: ``progress-event-<version>.schema.json``.
+PROGRESS_EVENT_VERSION = "1"
+
+
+def progress_event_schema_id() -> str:
+    """The ``$id`` of the JSON Schema of one progress event."""
+    return (
+        "https://agenticstiger.github.io/flux/engine/spec/progress-event/"
+        f"{PROGRESS_EVENT_VERSION}/FluxProgressEvent.json"
+    )
+
+
+def progress_event_schema() -> Dict[str, Any]:
+    """The JSON Schema of one progress event, read from the installed package (a fresh object)."""
+    from importlib.resources import files
+
+    name = f"progress-event-{PROGRESS_EVENT_VERSION}.schema.json"
+    text = files(__name__).joinpath("schemas", name).read_text(encoding="utf-8")
+    document: Dict[str, Any] = json.loads(text)
+    return document
+
+
 def _json_safe(value: Any) -> Any:
-    """Drop the one artifact value that is not data: a live ``PipelineResult``."""
+    """Drop the one artifact value that is not data (a live ``PipelineResult``).
+
+    A governed clone record (:mod:`flux_engine.api.clone`) is data too, in the one camelCase form
+    :func:`flux_engine.clone.documents.clone_document` gives it, for every surface.
+    """
+    if dataclasses.is_dataclass(value) and type(value).__module__ == "flux_engine.api.clone":
+        from flux_engine.clone.documents import clone_document
+
+        return _json_safe(clone_document(value))
     if isinstance(value, dict):
         return {k: _json_safe(v) for k, v in value.items() if k != "pipeline"}
     if isinstance(value, (list, tuple)):

@@ -113,11 +113,13 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 | [FLX-3412](./FLX-3412.md) | a column's type is one fluxsim sample does not make values for |
 | [FLX-3413](./FLX-3413.md) | a column declares a constraint fluxsim sample cannot honour |
 | [FLX-3414](./FLX-3414.md) | a sample request is past a published bound |
+| [FLX-3415](./FLX-3415.md) | the protected view cannot be computed |
 | [FLX-3416](./FLX-3416.md) | the contract holds a $ref, which fluxsim sample does not follow |
 | [FLX-3417](./FLX-3417.md) | the sample's deadline passed |
 | [FLX-3418](./FLX-3418.md) | the contract has no port to sample |
 | [FLX-3419](./FLX-3419.md) | an option of the sample request is not usable |
 | [FLX-3420](./FLX-3420.md) | a regex rule costs more steps per value than fluxsim sample spends |
+| [FLX-3421](./FLX-3421.md) | --events names a file that cannot be written as a progress log |
 | [FLX-3501](./FLX-3501.md) | a sink needs an optional extra that is not installed |
 | [FLX-3502](./FLX-3502.md) | a value has no exact representation in the sink's format |
 | [FLX-3503](./FLX-3503.md) | the data read back is not the stream it is read as |

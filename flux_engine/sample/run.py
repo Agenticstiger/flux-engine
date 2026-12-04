@@ -5,10 +5,14 @@
 """Make one sample: check the options, read the contract, make every port's rows in chunks.
 
 The order is fixed, and no row is made before the last check: the options, the contract text
-and its read (with its columns bound), the ports, the port asked for, the cells bound, every
-column's own constraints against the rows asked for, then the bytes the rows can take. Only
-then are rows made: a port's columns one at a time, each a chunk of rows at a time, with the
-deadline checked between chunks. A column's streams are let go once it is made, so the memory a sample holds grows with its values, not with its columns.
+and its read (with its columns bound), the ports, the port asked for, the protected view's
+policy for each port sampled (when that view is asked for), the cells bound, every column's own
+constraints against the rows asked for, then the bytes the rows can take. Only then are rows
+made: a port's columns one at a time, each a chunk of rows at a time, with the deadline checked
+between chunks. A column's streams are let go once it is made, so the memory a sample holds
+grows with its values, not with its columns. The protected view is applied to the finished rows
+and draws nothing from the seed tree's streams, so the same seed gives the same base rows in
+both views.
 """
 
 from __future__ import annotations
@@ -41,6 +45,15 @@ from flux_engine.sample.model import (
     contract_bytes,
     read_contract,
     safe_text,
+)
+from flux_engine.sample.protect import (
+    AS_PRODUCED,
+    NOTE,
+    PROTECTED,
+    PortView,
+    StandIns,
+    plan_ports,
+    require_view,
 )
 from flux_engine.sample.values import (
     Draws,
@@ -214,6 +227,9 @@ class _PortMaker:
         self.rows: List[Dict[str, Any]] = []
         self.keys_made: List[Dict[str, Any]] = []
         self.headers_made: List[Dict[str, str]] = []
+        #: The protected view's treated columns, by name: the most JSON bytes a treated value
+        #: takes, given the most its source takes (a hash is longer than a short text).
+        self.growth: Dict[str, Callable[[int], int]] = {}
 
     def most_bytes(self) -> int:
         """The most bytes one row (or record) of this port takes as JSON, in the compact rows
@@ -226,9 +242,14 @@ class _PortMaker:
         headers = 2 + BOUNDS.collection_max * _HEADER_BYTES if self.headers is not None else 2
         return line_bytes(10) + _ENVELOPE_BYTES + row + key + headers
 
-    @staticmethod
-    def _named(makers: List[Tuple[Field, Maker]]) -> List[Tuple[str, Maker]]:
-        return [(field.name, maker) for field, maker in makers]
+    def _named(self, makers: List[Tuple[Field, Maker]]) -> List[Tuple[str, Maker]]:
+        return [
+            (
+                field.name,
+                _Grown(maker, self.growth[field.name]) if field.name in self.growth else maker,
+            )
+            for field, maker in makers
+        ]
 
     def make(self, rows: int, check_deadline: Callable[[], None]) -> None:
         """Every row: a column at a time, a chunk of rows at a time, the deadline checked
@@ -281,6 +302,19 @@ class _PortMaker:
                 )
 
 
+class _Grown(Maker):
+    """A column's maker, sized for the protected view: its values after treatment, at most."""
+
+    def __init__(self, inner: Maker, bound: Callable[[int], int]) -> None:
+        self.field = inner.field
+        self._nulls = None
+        self._inner = inner
+        self._bound = bound
+
+    def most_bytes(self, level: int) -> int:
+        return self._bound(self._inner.most_bytes(level))
+
+
 def _instant_ms(text: Any) -> Optional[int]:
     """Epoch milliseconds of a timestamp this module rendered (UTC, with or without ``Z``)."""
     if not isinstance(text, str):
@@ -294,6 +328,42 @@ def _ms_text(ms: int) -> str:
     return moment.replace(tzinfo=None).isoformat(timespec="milliseconds") + "Z"
 
 
+def _stamps(maker: _PortMaker, as_of_ms: int) -> List[int]:
+    """Each record's timestamp in epoch milliseconds: the event-time column's value when the
+    row holds one, else a second per record back from the as-of day, kept within the calendar
+    (at its first day the records count forward from its first instant)."""
+    port = maker.port
+    first = max(as_of_ms - len(maker.rows) * 1000, _FIRST_MS)
+    stamps: List[int] = []
+    for i, row in enumerate(maker.rows):
+        stamp = _instant_ms(row.get(port.event_time)) if port.event_time else None
+        stamps.append(stamp if stamp is not None else first + i * 1000)
+    return stamps
+
+
+def _record_key(maker: _PortMaker, index: int) -> Any:
+    """Record *index*'s key: the one value of a raw key, the object of the key's fields, or
+    ``None`` when the stream has no key or every key column was withheld."""
+    if not maker.keys_made:
+        return None
+    port = maker.port
+    made = maker.keys_made[index]
+    prefix_free = {_strip_prefix(port, name): value for name, value in made.items()}
+    if not prefix_free:
+        return None
+    return next(iter(prefix_free.values())) if port.key_format == "raw" else prefix_free
+
+
+def _offsets(stamps: List[int], partition: List[int]) -> List[int]:
+    """Each record's offset: counted up per partition in timestamp order, ties in record order."""
+    offsets = [0] * len(stamps)
+    next_offset = [0] * BOUNDS.stream_partitions
+    for i in sorted(range(len(stamps)), key=lambda i: (stamps[i], i)):
+        offsets[i] = next_offset[partition[i]]
+        next_offset[partition[i]] += 1
+    return offsets
+
+
 def _records(maker: _PortMaker, as_of_ms: int) -> List[Dict[str, Any]]:
     """An input stream's records, with an illustrative envelope.
 
@@ -304,35 +374,16 @@ def _records(maker: _PortMaker, as_of_ms: int) -> List[Dict[str, Any]]:
     the counted-back timestamps are computed over the whole sample, so they are the one part of
     a record that depends on how many records were asked for.
     """
-    port = maker.port
     rows = maker.rows
     n = len(rows)
-    stamps: List[int] = []
-    # A second per record back from the as-of day, kept within the calendar: at its first
-    # day the records count forward from its first instant.
-    first = max(as_of_ms - n * 1000, _FIRST_MS)
-    for i, row in enumerate(rows):
-        stamp = _instant_ms(row.get(port.event_time)) if port.event_time else None
-        stamps.append(stamp if stamp is not None else first + i * 1000)
-    partitions = BOUNDS.stream_partitions
-    keys: List[Any] = []
-    for i in range(n):
-        key: Any = None
-        if maker.keys_made:
-            made = maker.keys_made[i]
-            prefix_free = {_strip_prefix(port, name): value for name, value in made.items()}
-            key = next(iter(prefix_free.values())) if port.key_format == "raw" else prefix_free
-        keys.append(key)
+    stamps = _stamps(maker, as_of_ms)
+    keys = [_record_key(maker, i) for i in range(n)]
     partition = [
         zlib.crc32(canonical_bytes(keys[i]) if keys[i] is not None else str(i).encode("ascii"))
-        % partitions
+        % BOUNDS.stream_partitions
         for i in range(n)
     ]
-    offsets = [0] * n
-    next_offset = [0] * partitions
-    for i in sorted(range(n), key=lambda i: (stamps[i], i)):
-        offsets[i] = next_offset[partition[i]]
-        next_offset[partition[i]] += 1
+    offsets = _offsets(stamps, partition)
     return [
         {
             "key": keys[i],
@@ -354,15 +405,18 @@ def _strip_prefix(port: Port, name: str) -> str:
     )
 
 
-def _describe(field: Field) -> Dict[str, Any]:
+def _describe(field: Field, change: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """The column's description; *change* is what the protected view did to a top-level one."""
     from flux_engine.sample.model import Array, Empty, MapOf, Struct
 
     out: Dict[str, Any] = {
         "name": field.name,
         "type": field.declared,
         "nullable": field.nullable and not field.unique,
-        "changed": False,
+        "changed": change is not None,
     }
+    if change is not None:
+        out["change"] = change
     if field.unique:
         out["unique"] = True
     if field.unchecked:
@@ -378,6 +432,10 @@ def _describe(field: Field) -> Dict[str, Any]:
         out["key"] = _describe(node.key)
         out["value"] = _describe(node.value)
     return out
+
+
+def _described(fields: Sequence[Field], view: Optional[PortView]) -> List[Dict[str, Any]]:
+    return [_describe(c, None if view is None else view.treatment(c.name)) for c in fields]
 
 
 def _jcs_bytes(value: Any) -> bytes:
@@ -411,6 +469,8 @@ def sample_contract(
     seed: str = "0",
     as_of: Union[date, str, None] = None,
     input_streams: bool = True,
+    view: str = AS_PRODUCED,
+    principal: Optional[str] = None,
     deadline: Union[int, float, Decimal, None] = None,
     engine_version: str = "",
     clock: Callable[[], float] = time.monotonic,
@@ -422,8 +482,10 @@ def sample_contract(
     id (an ``exposeId``, or ``<build id>/stream``); *rows* is the rows of each port; *seed* is
     one to 64 printable ASCII characters; *as_of* is the day dates and timestamps count back
     from (the start of the current UTC day when left out, and recorded either way);
-    *input_streams* includes the builds' input streams; *deadline* is seconds, checked between
-    chunks of rows.
+    *input_streams* includes the builds' input streams; *view* is ``"as-produced"`` (the rows as
+    made) or ``"protected"`` (the rows as each output port's policy and the columns' sensitivity
+    let a reader see them); *principal* names the reader of the protected view, and is accepted
+    with that view only; *deadline* is seconds, checked between chunks of rows.
     """
     try:
         return _sample(
@@ -433,6 +495,8 @@ def sample_contract(
             seed=seed,
             as_of=as_of,
             input_streams=input_streams,
+            view=view,
+            principal=principal,
             deadline=deadline,
             engine_version=engine_version,
             clock=clock,
@@ -450,6 +514,128 @@ def sample_contract(
         raise FluxError(error.code, safe) from None
 
 
+def _deadline_check(
+    limit: Optional[Decimal], started: float, clock: Callable[[], float]
+) -> Callable[[], None]:
+    """The check that raises ``FLX-3417`` once *limit* seconds have passed since *started*."""
+    seconds = None if limit is None else float(limit)
+
+    def check_deadline() -> None:
+        if seconds is not None and clock() - started > seconds:
+            raise FluxError(
+                FLX_3417, f"the deadline of {limit} seconds passed before the sample was made"
+            )
+
+    return check_deadline
+
+
+def _check_cells(ports: Sequence[Port], rows: int) -> int:
+    """The cells this sample holds, or ``FLX-3414`` past the cells bound."""
+    cells = _cells(ports, rows)
+    if cells > BOUNDS.max_cells:
+        raise FluxError(
+            FLX_3414,
+            f"this sample holds up to {cells} cells, above the {BOUNDS.max_cells} a sample makes; "
+            "ask for fewer rows or one port",
+        )
+    return cells
+
+
+def _check_work(ports: Sequence[Port], rows: int, views: Optional[List[PortView]]) -> None:
+    """The regex steps, then the protected view's predicate work, against their bounds."""
+    work = rows * sum(pattern_steps_of(c) for p in ports for c in p.columns + p.key_columns)
+    if work > BOUNDS.max_pattern_work:
+        raise FluxError(
+            FLX_3420,
+            f"this sample's regex values take up to {work} steps, above the "
+            f"{BOUNDS.max_pattern_work} a sample spends; ask for fewer rows or one port",
+        )
+    if views is None:
+        return
+    predicates = rows * sum(v.predicate_size() for v in views)
+    if predicates > BOUNDS.max_predicate_work:
+        raise FluxError(
+            FLX_3414,
+            f"this sample's row policy takes up to {predicates} code points of predicate work, "
+            f"above the {BOUNDS.max_predicate_work} a sample spends; ask for fewer rows or "
+            "one port",
+        )
+
+
+def _make_makers(
+    ports: Sequence[Port],
+    views: Optional[List[PortView]],
+    root: Any,
+    rows: int,
+    as_of_day: int,
+) -> List[_PortMaker]:
+    """One maker per port, each told how far the protected view grows its treated columns."""
+    makers = [_PortMaker(p, root, rows, as_of_day) for p in ports]
+    if views is not None:
+        for maker, planned in zip(makers, views, strict=True):
+            maker.growth = {name: c.bound for name, c in planned.columns.items()}
+    return makers
+
+
+def _check_bytes(makers: Sequence[_PortMaker], views: Optional[List[PortView]], rows: int) -> None:
+    """The most bytes the rows can take as JSON, or ``FLX-3414`` past the output bound."""
+    most = rows * sum(m.most_bytes() for m in makers)
+    if views is not None:
+        most += sum(v.report_bytes() for v in views)
+    if most > BOUNDS.max_output_bytes:
+        raise FluxError(
+            FLX_3414,
+            f"this sample's rows can take up to {most} bytes as JSON, above the "
+            f"{BOUNDS.max_output_bytes} bytes a sample makes; ask for fewer rows or one port",
+        )
+
+
+def _generate(
+    makers: Sequence[_PortMaker],
+    views: Optional[List[PortView]],
+    rows: int,
+    check_deadline: Callable[[], None],
+) -> None:
+    """Make every port's rows, then show them through the protected view when it is asked for."""
+    check_deadline()
+    for maker in makers:
+        maker.make(rows, check_deadline)
+    check_deadline()
+    if views is None:
+        return
+    for maker, shown in zip(makers, views, strict=True):
+        maker.rows = shown.apply(maker.rows, check_deadline)
+        if maker.keys_made:
+            maker.keys_made = shown.treat(maker.keys_made)
+
+
+def _port_entry(maker: _PortMaker, treated: Optional[PortView], as_of_ms: int) -> Dict[str, Any]:
+    """One port's entry of the result: its columns, its rows or records, and their digest."""
+    p = maker.port
+    entry: Dict[str, Any] = {
+        "id": p.id,
+        "kind": p.kind,
+        "columns": _described(p.columns, treated),
+        "rowCount": len(maker.rows),
+    }
+    if treated is not None:
+        entry["protection"] = treated.protection()
+    if p.kind != "input-stream":
+        entry["rows"] = maker.rows
+        entry["digest"] = _digest(maker.rows)
+        return entry
+    records = _records(maker, as_of_ms)
+    entry["keyColumns"] = _described(p.key_columns, treated)
+    entry["envelope"] = {
+        "illustrative": True,
+        "note": "partition, offset and timestamp are deterministic, not read from a broker",
+        "partitions": BOUNDS.stream_partitions,
+    }
+    entry["records"] = records
+    entry["digest"] = _digest(records)
+    return entry
+
+
 def _sample(
     contract: Union[str, bytes],
     *,
@@ -458,6 +644,8 @@ def _sample(
     seed: str = "0",
     as_of: Union[date, str, None] = None,
     input_streams: bool = True,
+    view: str = AS_PRODUCED,
+    principal: Optional[str] = None,
     deadline: Union[int, float, Decimal, None] = None,
     engine_version: str = "",
     clock: Callable[[], float] = time.monotonic,
@@ -468,77 +656,33 @@ def _sample(
     seed = _require_seed(seed)
     day = _require_as_of(as_of, today)
     limit = _require_deadline(deadline)
+    view, principal = require_view(view, principal)
     if port is not None and not isinstance(port, str):
         raise FluxError(FLX_3419, "port is a port's id, as text")
     raw = contract_bytes(contract)
     read = read_contract(raw, input_streams=input_streams)
     ports = _select(read, port)
-    cells = _cells(ports, rows)
-    if cells > BOUNDS.max_cells:
-        raise FluxError(
-            FLX_3414,
-            f"this sample holds up to {cells} cells, above the {BOUNDS.max_cells} a sample makes; "
-            "ask for fewer rows or one port",
-        )
+    check_deadline = _deadline_check(limit, started, clock)
+
+    views: Optional[List[PortView]] = None
+    if view == PROTECTED:
+        views = plan_ports(ports, principal, StandIns(_seed_integer(seed)), check_deadline)
+    cells = _check_cells(ports, rows)
     as_of_day = (datetime(day.year, day.month, day.day, tzinfo=timezone.utc) - _EPOCH).days
     root = derive_root(_DOMAIN, _seed_integer(seed))
-    work = rows * sum(pattern_steps_of(c) for p in ports for c in p.columns + p.key_columns)
-    if work > BOUNDS.max_pattern_work:
-        raise FluxError(
-            FLX_3420,
-            f"this sample's regex values take up to {work} steps, above the "
-            f"{BOUNDS.max_pattern_work} a sample spends; ask for fewer rows or one port",
-        )
-    makers = [_PortMaker(p, root, rows, as_of_day) for p in ports]
-    most = rows * sum(m.most_bytes() for m in makers)
-    if most > BOUNDS.max_output_bytes:
-        raise FluxError(
-            FLX_3414,
-            f"this sample's rows can take up to {most} bytes as JSON, above the "
-            f"{BOUNDS.max_output_bytes} bytes a sample makes; ask for fewer rows or one port",
-        )
-    seconds = None if limit is None else float(limit)
-
-    def check_deadline() -> None:
-        if seconds is not None and clock() - started > seconds:
-            raise FluxError(
-                FLX_3417, f"the deadline of {limit} seconds passed before the sample was made"
-            )
-
-    check_deadline()
-
-    for maker in makers:
-        maker.make(rows, check_deadline)
-    check_deadline()
+    _check_work(ports, rows, views)
+    makers = _make_makers(ports, views, root, rows, as_of_day)
+    _check_bytes(makers, views, rows)
+    _generate(makers, views, rows, check_deadline)
 
     as_of_ms = as_of_day * _DAY_MS
-    out_ports: List[Dict[str, Any]] = []
-    for maker in makers:
-        p = maker.port
-        entry: Dict[str, Any] = {
-            "id": p.id,
-            "kind": p.kind,
-            "columns": [_describe(c) for c in p.columns],
-            "rowCount": rows,
-        }
-        if p.kind == "input-stream":
-            records = _records(maker, as_of_ms)
-            entry["keyColumns"] = [_describe(c) for c in p.key_columns]
-            entry["envelope"] = {
-                "illustrative": True,
-                "note": "partition, offset and timestamp are deterministic, not read from a broker",
-                "partitions": BOUNDS.stream_partitions,
-            }
-            entry["records"] = records
-            entry["digest"] = _digest(records)
-        else:
-            entry["rows"] = maker.rows
-            entry["digest"] = _digest(maker.rows)
-        out_ports.append(entry)
-
-    return {
+    out_ports = [
+        _port_entry(maker, None if views is None else views[index], as_of_ms)
+        for index, maker in enumerate(makers)
+    ]
+    document: Dict[str, Any] = {
         "sampleModeVersion": SAMPLE_MODE_VERSION,
-        "view": "as-produced",
+        "view": view,
         "scope": SCOPE,
         "reproducibility": {
             "seed": seed,
@@ -547,7 +691,13 @@ def _sample(
             "sampleModeVersion": SAMPLE_MODE_VERSION,
             "fluidVersion": read.fluid_version,
             "contractDigest": "sha256:" + sha256_hex(raw),
-            "options": {"port": port, "inputStreams": input_streams, "rows": rows},
+            "options": {
+                "port": port,
+                "inputStreams": input_streams,
+                "rows": rows,
+                "view": view,
+                "principal": principal,
+            },
         },
         "parameters": {
             "rows": rows,
@@ -558,3 +708,7 @@ def _sample(
         },
         "ports": out_ports,
     }
+    if view == PROTECTED:
+        document["principal"] = principal
+        document["protection"] = {"illustrative": True, "note": NOTE}
+    return document

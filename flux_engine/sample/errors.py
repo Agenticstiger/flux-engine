@@ -6,8 +6,8 @@
 
 One code for each reason a sample is refused, so a host can branch on the code and a person
 can read ``fluxsim explain`` for it. Each message names what it refuses (a column, a type, a
-port, a bound and its limit) and never a value drawn from anywhere. The protected view
-registers its own code in this block when it lands.
+port, a bound and its limit) and never a value drawn from anywhere. The protected view's one
+refusal, ``FLX-3415``, is raised by :mod:`flux_engine.sample.protect` before any row is made.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ __all__ = [
     "FLX_3412",
     "FLX_3413",
     "FLX_3414",
+    "FLX_3415",
     "FLX_3416",
     "FLX_3417",
     "FLX_3418",
@@ -78,10 +79,39 @@ FLX_3414: ErrorCode = register(
     "every port's leaf columns, a collection counted at its largest size), the columns read "
     "(every struct member, element, key and value counted), the bytes the rows may take "
     "as JSON (estimated from the declared types, names and allowed values), the nesting depth "
-    "of a type, the length of a column name, a port id, a fixed-length text type and the seed, "
-    "and the size of the contract text. The message states the value and the limit. Ask for "
+    "of a type, the length of a column name, a port id, a principal, a fixed-length text type "
+    "and the seed, the entries of a policy list, the predicate text of the policies and the "
+    "predicate work of the rows (the published `maxPredicateText` and `maxPredicateWork`), and "
+    "the size of the contract text. The message states the value and the limit. Ask for "
     "fewer rows; `--port` lowers the cells, output and regex work of a request, while every "
     "port is still read and counted against the columns bound.",
+)
+
+FLX_3415: ErrorCode = register(
+    "FLX-3415",
+    "the protected view cannot be computed",
+    "The protected view (`--view protected`) applies an output port's `policy` to the rows it "
+    "made: `privacy.masking`, `privacy.rowLevelPolicy`, `authz.columnRestrictions` and "
+    "`authz.rowFilters`, and the `sensitivity` of its columns. It checks the whole policy of "
+    "every port it samples before any row is made, and refuses rather than show a view that "
+    "could be less protected than the contract says. The message names the port and the rule, "
+    "never a value. A policy is refused when a masking `strategy` is unknown or is "
+    "`k_anonymity` (a property of a whole table, not of one value); a masking `params` key is "
+    "not `saltEnv`, `keyEnv`, `keepFirst` or `keepLast`, or `keepFirst` or `keepLast` is not "
+    "a whole number from 0 to the published `maxKeepCharacters`; a masking rule or a "
+    "restriction names a column the port does not have; `mask`, `hash`, `tokenize`, "
+    "`encrypt`, `last_four` or `first_four` is applied to a column that is not a text scalar; "
+    "a restriction's `access` or `mask` is unknown, `access: mask` has no `mask`, or a `mask` is "
+    "given with `allow` or `deny`; two masking rules name one column (a platform resolves one "
+    "mask per column); two row filters name one principal, or the principal asked for differs "
+    "from a declared one only in case or compatibility form; any row filter of the port is not a predicate, "
+    "whichever principal is asked for; a `where` or a `rowLevelPolicy.expression` is not a FLUID "
+    "SQL/1 predicate over the port's top-level scalar columns (a relationship, an aggregate, "
+    "a window or an unknown column is refused); a `sensitivity` is not one of the FLUID "
+    "levels; a predicate with a negation, or a boolean used as a value, also holds a CASE, a NULL "
+    "literal, a division or a function, a source of NULL besides a column that the view cannot "
+    "match to SQL; or a list or entry of the policy has the wrong shape. A policy list longer than the "
+    "published `maxPolicyEntries` is `FLX-3414`. Fix the policy, or sample the as-produced view.",
 )
 
 FLX_3416: ErrorCode = register(
@@ -114,7 +144,11 @@ FLX_3419: ErrorCode = register(
     "an option of the sample request is not usable",
     "`--rows` is a whole number, `--seed` is printable ASCII characters with no space (its "
     "length is a published bound, `FLX-3414`), `--as-of` is an ISO date such as `2026-01-31`, "
-    "and `--deadline` is a finite number of seconds above zero. The message names the option.",
+    "`--deadline` is a finite number of seconds above zero, `--view` is `as-produced` or "
+    "`protected`, and `--principal` is text with no white space around it and no character a name does not "
+    "show (a control, format, filler, unassigned or private-use character, or a variation "
+    "selector), given only with `--view protected` (its length is a published bound, `FLX-3414`). The message names "
+    "the option.",
 )
 
 FLX_3420: ErrorCode = register(

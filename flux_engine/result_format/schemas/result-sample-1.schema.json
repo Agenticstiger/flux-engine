@@ -76,7 +76,25 @@
         },
         "changed": {
           "type": "boolean",
-          "description": "Whether masking or a restriction changed the column in this view. Always false in the as-produced view."
+          "description": "Whether the protected view changed the column: masked it, treated it by a restriction, or withheld it. Always false in the as-produced view and for a nested column."
+        },
+        "change": {
+          "type": "object",
+          "description": "What the protected view did to a top-level column. Present exactly when `changed` is true.",
+          "required": [
+            "by",
+            "as"
+          ],
+          "properties": {
+            "by": {
+              "type": "string",
+              "description": "The rule that changed the column: `masking` (a `privacy.masking` rule), `restriction` (an `authz.columnRestrictions` entry) or `sensitivity` (the column's `sensitivity`)."
+            },
+            "as": {
+              "type": "string",
+              "description": "The change: `mask`, `hash`, `tokenize` or `encrypt` (a masking strategy), `last_four`, `first_four` or `nullify` (a restriction's mask), or `withheld`, which leaves the column in `columns` and out of every row."
+            }
+          }
         },
         "unique": {
           "type": "boolean",
@@ -148,7 +166,29 @@
         },
         "rowCount": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 0,
+          "description": "The rows the port shows: the rows asked for in the as-produced view, and the rows the row policy keeps in the protected view (which may be none)."
+        },
+        "protection": {
+          "type": "object",
+          "description": "The row policy the protected view applied. Present in the protected view only.",
+          "required": [
+            "rowFilters",
+            "rowLevelPolicy"
+          ],
+          "properties": {
+            "rowFilters": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The row filters applied, each by its position in `authz.rowFilters` (`rowFilters[3]`), followed by a colon and its name when the name has FLUID's form (`rowFilters[3]:gold_rows`); never a principal's text. Every filter when no principal was named, otherwise the named principal's filter, if it has one."
+            },
+            "rowLevelPolicy": {
+              "type": "boolean",
+              "description": "Whether the port's `privacy.rowLevelPolicy` was applied."
+            }
+          }
         },
         "rows": {
           "type": "array",
@@ -186,7 +226,7 @@
         },
         "digest": {
           "$ref": "#/$defs/digest",
-          "description": "sha256 over the RFC 8785 canonical JSON of the port's rows, or of its records."
+          "description": "sha256 over the RFC 8785 canonical JSON of the rows or records the port shows."
         }
       }
     },
@@ -246,11 +286,34 @@
         },
         "view": {
           "type": "string",
-          "description": "The view sampled: as-produced."
+          "description": "The view sampled: `as-produced`, the rows as they were made, or `protected`, the same rows as each output port's policy (`privacy.masking`, `privacy.rowLevelPolicy`, `authz.columnRestrictions`, `authz.rowFilters`) and its columns' `sensitivity` let a reader see them."
+        },
+        "principal": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The reader the protected view was made for, or null for none (least privilege). Present in the protected view only."
         },
         "scope": {
           "type": "string",
           "description": "What a sample is and is not: shape only, not realistic data, not evidence about the real world, not a privacy tool."
+        },
+        "protection": {
+          "type": "object",
+          "description": "Says that the protected view's hash, token and encrypt values are illustrative. Present in the protected view only.",
+          "required": [
+            "illustrative",
+            "note"
+          ],
+          "properties": {
+            "illustrative": {
+              "const": true
+            },
+            "note": {
+              "type": "string"
+            }
+          }
         },
         "reproducibility": {
           "type": "object",
@@ -305,6 +368,17 @@
                 "rows": {
                   "type": "integer",
                   "minimum": 1
+                },
+                "view": {
+                  "type": "string",
+                  "description": "The view asked for."
+                },
+                "principal": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The principal asked for; null when none was."
                 }
               }
             }

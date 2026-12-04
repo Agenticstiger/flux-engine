@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import os
-from typing import Any, Callable, Dict, List, Tuple
+import shlex
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from flux_engine.cli._args import (
     _BUNDLE_HELP,
@@ -23,15 +25,43 @@ from flux_engine.cli._parser import Example
 EXAMPLES: Dict[str, Tuple[Example, ...]] = {
     "clone": (
         Example(
+            "fluxsim clone up ./library --clone-dir ./clone --tick PT1H --pace x3600",
+            "run a bundle's genesis and keep a clone going until `clone stop`",
+        ),
+        Example(
             "fluxsim clone start ./bundle --run-id de72fa4b22711c52 --clone-dir ./clone --ticks 30",
             "start a clone of a recorded run and step it 30 ticks",
         ),
         Example("fluxsim clone status ./clone", "where a clone stands, and its head"),
     ),
+    "clone up": (
+        Example(
+            "fluxsim clone up ./library --clone-dir ./clone --tick PT1H --pace x3600",
+            "run the genesis, then keep a clone going: one world hour per wall second",
+        ),
+        Example(
+            "fluxsim clone up ./library --clone-dir ./clone --ticks 30 --to -",
+            "run 30 ticks and print the committed rows, one JSON line each",
+        ),
+        Example(
+            "fluxsim clone up ./library --clone-dir ./clone --ticks 30 --to ./rows.ndjson",
+            "the same into a file, which ends in a line naming the last tick and its head",
+        ),
+    ),
+    "clone pause": (
+        Example("fluxsim clone pause ./clone", "stop after the tick in hand, checkpoint and wait"),
+    ),
+    "clone speed": (
+        Example("fluxsim clone speed ./clone x60", "the running clone takes a new pace"),
+        Example("fluxsim clone speed ./clone max --wait 10", "wait up to ten seconds for it"),
+    ),
+    "clone stop": (
+        Example("fluxsim clone stop ./clone", "stop after the tick in hand, checkpoint and exit"),
+    ),
     "clone start": (
         Example(
             "fluxsim clone start ./bundle --run-id de72fa4b22711c52 --clone-dir ./clone "
-            "--tick PT6H --to 2026-03-01",
+            "--tick PT6H --until 2026-03-01",
             "step a clone in six-hour ticks up to a date",
         ),
     ),
@@ -42,6 +72,7 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
         ),
     ),
     "clone resume": (
+        Example("fluxsim clone resume ./clone", "run a paused clone on, or resume a stopped one"),
         Example(
             "fluxsim clone resume ./clone --ticks 7",
             "resume from the latest checkpoint and step seven more ticks",
@@ -51,7 +82,10 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
             "read no checkpoint: regenerate every tick from the bundle and check each leaf",
         ),
     ),
-    "clone status": (Example("fluxsim clone status ./clone --json", "the same, as JSON"),),
+    "clone status": (
+        Example("fluxsim clone status ./clone --json", "the same, as JSON"),
+        Example("fluxsim clone status ./clone --watch", "ticks per second and lag, every second"),
+    ),
     "clone verify": (
         Example(
             "fluxsim clone verify ./clone",
@@ -60,6 +94,14 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
         Example(
             "fluxsim clone verify ./clone --through 14 --json",
             "the same through tick 14, as JSON",
+        ),
+    ),
+    "clone try": (
+        Example("fluxsim clone try", "ten days of the built-in demo world, in seconds"),
+        Example("fluxsim clone try --save ./library", "write the demo world out as a bundle"),
+        Example(
+            "fluxsim clone try ./library --watch",
+            "try a bundle again each time one of its files changes",
         ),
     ),
     "clone replay": (
@@ -75,6 +117,15 @@ _PACE_HELP = (
     "how world time maps to wall time, outside every digest: max (no wait), realtime, xN "
     "(N world seconds per wall second) or live (catch up, then follow the wall clock)"
 )
+_TO_HELP = (
+    "where rows go besides the clone directory: - for standard output or a file path; each "
+    "tick is relayed once it is committed, one JSON line per row naming its stream, tick and "
+    "columns (a Kafka target is not built yet)"
+)
+_PROFILE_HELP = (
+    "the profile document the bundle's Simulation pins, as fluxsim run --profile takes it: a "
+    "bundle that fluxsim init wrote from a profile needs it"
+)
 _BEHIND_HELP = (
     "when a paced run falls a whole tick behind: wait (catch up, the default) or fail "
     "(stop with a refusal); a tick is never skipped or reordered"
@@ -87,32 +138,55 @@ def _add_stop(parser: argparse.ArgumentParser) -> None:
         "--ticks", type=int, default=None, metavar="N", help="stop after N more ticks"
     )
     group.add_argument(
-        "--to",
+        "--until",
         default=None,
         metavar="T",
         help="stop at the last tick that ends by T, an ISO 8601 date or UTC instant",
     )
 
 
-def _add_pace(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--pace", default="max", help=_PACE_HELP)
-    parser.add_argument("--behind", choices=("wait", "fail"), default="wait", help=_BEHIND_HELP)
+def _add_pace(parser: argparse.ArgumentParser, default: Optional[str] = "max") -> None:
+    parser.add_argument("--pace", default=default, help=_PACE_HELP)
+    parser.add_argument(
+        "--behind",
+        choices=("wait", "fail"),
+        default="wait" if default is not None else None,
+        help=_BEHIND_HELP,
+    )
 
 
-def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Add ``fluxsim clone`` to *sub*, the commands of the ``fluxsim`` parser."""
-    clone_p = sub.add_parser(
-        "clone",
-        help="run a recorded world forward on a clock: start, step, resume, status, replay, verify",
-        description=(
-            "A living clone runs the world of a recorded run on past the end of its history, "
-            "one tick at a time, and keeps a record any tool can verify: one leaf per tick and a "
-            "Merkle tree head over them. Nothing about the pace or where a run paused is in a "
-            "digest. No row depends on the tick size, but the head does."
+def _wait_type(value: str) -> float:
+    """A ``--wait``: a finite number of seconds above 0 and at most 600, or a usage error."""
+    from flux_engine.clone.control import MAX_WAIT_SECONDS
+
+    try:
+        seconds = float(value)
+    except ValueError:
+        seconds = float("nan")
+    if not 0 < seconds <= MAX_WAIT_SECONDS:
+        raise argparse.ArgumentTypeError(
+            f"--wait is a number of seconds above 0 and at most {MAX_WAIT_SECONDS:g}"
+        )
+    return seconds
+
+
+def _add_wait(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--wait",
+        type=_wait_type,
+        default=5.0,
+        metavar="SECONDS",
+        help=(
+            "how long to wait for the running clone to acknowledge the request: above 0 and at "
+            "most 600 (default 5)"
         ),
     )
-    clone_sub = clone_p.add_subparsers(dest="clone_command", title="commands", metavar="<command>")
 
+
+def _add_start_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone start`` to *clone_sub*."""
     start_p = clone_sub.add_parser(
         "start",
         help="start a clone of a recorded run",
@@ -135,7 +209,13 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     start_p.add_argument("--simulation-id", default=None, help="the Simulation to clone")
     _add_state_dir(start_p)
     _add_json_flag(start_p)
+    start_p.set_defaults(stage_name="clone-start")
 
+
+def _add_step_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone step`` to *clone_sub*."""
     step_p = clone_sub.add_parser(
         "step",
         help="step a clone on",
@@ -153,16 +233,25 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     _add_stop(step_p)
     _add_state_dir(step_p)
     _add_json_flag(step_p)
+    step_p.set_defaults(stage_name="clone-step")
 
+
+def _add_resume_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone resume`` to *clone_sub*."""
     resume_p = clone_sub.add_parser(
         "resume",
-        help="resume a clone from its latest checkpoint, or from genesis",
+        help="run a paused clone on, or resume a stopped one from its latest checkpoint",
         description=(
-            "Resume a clone after a stop or a crash. The latest checkpoint the clone keeps is "
+            "Two cases, told apart by the clone directory's writer lock. A clone whose process "
+            "holds the lock is asked to run on: a paused clone runs on, and one that is running "
+            "says so; the flags that step a clone are refused for it. A clone no process runs is "
+            "resumed after a stop or a crash: the latest checkpoint the clone keeps is "
             "checked against the recorded leaves, the kernel and the clone, the ticks after it are "
             "regenerated and checked, and the clone steps on. A checkpoint is a cache, trusted only "
             "as far as the clone directory is: with --from genesis no checkpoint is read and every "
-            "tick is regenerated from the bundle."
+            "tick is regenerated from the bundle. The pace defaults to max."
         ),
     )
     resume_p.add_argument("clone", help="the clone directory")
@@ -176,22 +265,213 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     resume_p.add_argument(
         "--bundle", default=None, help="the bundle (default: the one it started from)"
     )
-    _add_pace(resume_p)
+    _add_pace(resume_p, default=None)
     _add_stop(resume_p)
+    resume_p.add_argument("--to", default=None, metavar="TARGET", help=_TO_HELP)
+    _add_wait(resume_p)
     _add_state_dir(resume_p)
     _add_json_flag(resume_p)
+    resume_p.set_defaults(stage_name="clone-resume")
 
+
+def _add_try_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone try`` to *clone_sub*."""
+    try_p = clone_sub.add_parser(
+        "try",
+        help="the first ticks of a clone, printed: a built-in demo world, or a bundle",
+        description=(
+            "Run a bundle's genesis and the first ticks of a clone of it, print each tick, and "
+            "remove everything: the run, the clone and the directory they lived in. With no "
+            "bundle it runs the built-in demo world, a lending library, which needs no data, no "
+            "model, no network and no container. Nothing is sent anywhere."
+        ),
+    )
+    try_p.add_argument(
+        "bundle",
+        nargs="?",
+        default=None,
+        help="a bundle directory with a continuation block (default: the built-in demo world)",
+    )
+    try_p.add_argument(
+        "--ticks", type=int, default=None, metavar="N", help="how many ticks to run (default 10)"
+    )
+    try_p.add_argument(
+        "--rows",
+        type=int,
+        default=None,
+        metavar="N",
+        help="how many rows of each stream to print per tick (default 3)",
+    )
+    try_p.add_argument(
+        "--tick",
+        default=None,
+        metavar="DURATION",
+        help="the length of a tick: whole days, hours, minutes or seconds (default P1D)",
+    )
+    try_p.add_argument(
+        "--profile",
+        default=None,
+        metavar="FILE",
+        help=_PROFILE_HELP,
+    )
+    try_p.add_argument(
+        "--watch",
+        action="store_true",
+        help=(
+            "try the bundle again each time one of its .flux.yml or .fluid.yml documents (or "
+            ".yaml) or its flux.lock changes, until interrupted"
+        ),
+    )
+    try_p.add_argument(
+        "--save",
+        default=None,
+        metavar="DIR",
+        help="write the demo world's bundle into DIR, a new or empty directory, and run nothing",
+    )
+    _add_json_flag(try_p)
+    try_p.set_defaults(stage_name="clone-try")
+
+
+def _add_status_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone status`` to *clone_sub*."""
     status_p = clone_sub.add_parser(
         "status",
         help="show where a clone stands",
         description=(
             "Show a clone's committed tick, head, G, tick, reach, rows per stream and the ticks of "
-            "the checkpoints it keeps."
+            "the checkpoints it keeps, its state (running, paused or stopped, told by the "
+            "directory's writer lock alone), its pace, ticks per second and lag, the sequence "
+            "number and surface of the last request it acknowledged, and its privacy badge."
         ),
     )
     status_p.add_argument("clone", help="the clone directory")
+    status_p.add_argument(
+        "--watch",
+        action="store_true",
+        help="read again every second until interrupted, showing ticks per second and lag",
+    )
     _add_json_flag(status_p)
+    status_p.set_defaults(stage_name="clone-status")
 
+
+def _add_up_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone up`` to *clone_sub*."""
+    up_p = clone_sub.add_parser(
+        "up",
+        help="run a bundle's genesis and keep a clone of it going until stopped",
+        description=(
+            "Run the bundle's genesis itself (the built-in demo world when there is no bundle), "
+            "record its run in the clone, start the clone and "
+            "keep it running until `fluxsim clone stop`, a signal, --ticks or --until; with "
+            "neither of the last two it needs a --pace other than max. A target "
+            "(--to) receives each tick only after the tick is committed in the clone directory, "
+            "one JSON line per row, naming its stream, tick and columns; a file ends with a progress "
+            "line naming its last tick and the "
+            "head through it, and `clone resume --to FILE` refuses a file the clone's leaves do "
+            "not match."
+        ),
+    )
+    up_p.add_argument(
+        "bundle",
+        nargs="?",
+        default=None,
+        help="a bundle directory with a continuation block (default: the built-in demo world)",
+    )
+    up_p.add_argument(
+        "--profile",
+        default=None,
+        metavar="FILE",
+        help=_PROFILE_HELP,
+    )
+    up_p.add_argument("--to", default=None, metavar="TARGET", help=_TO_HELP)
+    up_p.add_argument(
+        "--clone-dir",
+        default=None,
+        help=(
+            "the new directory the clone lives in (default: clones/<simulation name> in the "
+            "state directory)"
+        ),
+    )
+    up_p.add_argument(
+        "--tick",
+        default="P1D",
+        metavar="DURATION",
+        help="the length of a tick: whole days, hours, minutes or seconds (default P1D)",
+    )
+    _add_pace(up_p)
+    _add_stop(up_p)
+    _add_state_dir(up_p)
+    _add_json_flag(up_p)
+    up_p.set_defaults(stage_name="clone-up")
+
+
+def _add_pause_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone pause`` to *clone_sub*."""
+    pause_p = clone_sub.add_parser(
+        "pause",
+        help="ask a running clone to pause",
+        description=(
+            "Ask the running clone to stop after the tick in hand, commit it, write a checkpoint "
+            "and wait. The request goes through the clone's control file, and the command reports "
+            "the state the clone acknowledged, or exits 1 when none came."
+        ),
+    )
+    pause_p.add_argument("clone", help="the clone directory")
+    _add_wait(pause_p)
+    _add_json_flag(pause_p)
+    pause_p.set_defaults(stage_name="clone-pause")
+
+
+def _add_speed_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone speed`` to *clone_sub*."""
+    speed_p = clone_sub.add_parser(
+        "speed",
+        help="give a running clone a new pace",
+        description=(
+            "The running clone takes a new pace within 200 ms, from a new anchor, so the ticks "
+            "that follow are not counted late. The pace is outside every digest."
+        ),
+    )
+    speed_p.add_argument("clone", help="the clone directory")
+    speed_p.add_argument("pace", help=_PACE_HELP)
+    _add_wait(speed_p)
+    _add_json_flag(speed_p)
+    speed_p.set_defaults(stage_name="clone-speed")
+
+
+def _add_stop_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone stop`` to *clone_sub*."""
+    stop_p = clone_sub.add_parser(
+        "stop",
+        help="ask a running clone to stop",
+        description=(
+            "Ask the running clone to stop after the tick in hand, commit it, write a checkpoint "
+            "and exit. The command waits for the clone to release its directory, up to --wait "
+            "seconds."
+        ),
+    )
+    stop_p.add_argument("clone", help="the clone directory")
+    _add_wait(stop_p)
+    _add_json_flag(stop_p)
+    stop_p.set_defaults(stage_name="clone-stop")
+
+
+def _add_replay_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone replay`` to *clone_sub*."""
     replay_p = clone_sub.add_parser(
         "replay",
         help="recompute a clone's head from the bundle and the run alone",
@@ -216,7 +496,13 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     replay_p.add_argument("--simulation-id", default=None, help="the Simulation to clone")
     _add_state_dir(replay_p)
     _add_json_flag(replay_p)
+    replay_p.set_defaults(stage_name="clone-replay")
 
+
+def _add_verify_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone verify`` to *clone_sub*."""
     verify_p = clone_sub.add_parser(
         "verify",
         help="read a clone back and check its record, its row order and its windows",
@@ -224,7 +510,9 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
             "Read a clone directory without writing to it and check it. The record: every stored "
             "stream file is digested again, the head is rebuilt, and the world is regenerated from "
             "the bundle and the recorded run, so each tick's stored bytes and leaf must equal what the "
-            "bundle gives, and the head the report prints is the bundle's. The order: the stored rows of a tick are in record order and record times do "
+            "bundle gives, and the head the report prints is the bundle's; when a tick is not, the "
+            "report prints the stored head and says it is not the bundle's. The report gives the "
+            "tick length, which the head depends on. The order: the stored rows of a tick are in record order and record times do "
             "not go back. Each window of seven days from G: the history's lines (ADR 0017 section "
             "14) and the events' lines (ADR 0027 section 10) on the versions table as the "
             "continuation made it, one violating entity failing the line. The directory's own "
@@ -238,8 +526,8 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
             "statistical lines are not yet checked. Exit 0 when the record, the order and every "
             "window hold; exit 1 when one does not, and for a directory that does not hold "
             "(FLX-3408), a recorded run that does not generate again (FLX-3407) or whose files do "
-            "not give its run digest (FLX-2110); exit 2 for a --through outside the committed ticks "
-            "and for a clone with no committed tick."
+            "not give its run digest (FLX-2110); exit 2 for a --through outside the committed ticks, "
+            "a bundle that is not a directory and a clone with no committed tick."
         ),
     )
     verify_p.add_argument("clone", help="the clone directory")
@@ -264,13 +552,37 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         ),
     )
     _add_json_flag(verify_p)
-
-    start_p.set_defaults(stage_name="clone-start")
-    step_p.set_defaults(stage_name="clone-step")
-    resume_p.set_defaults(stage_name="clone-resume")
-    status_p.set_defaults(stage_name="clone-status")
-    replay_p.set_defaults(stage_name="clone-replay")
     verify_p.set_defaults(stage_name="clone-verify")
+
+
+def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Add ``fluxsim clone`` to *sub*, the commands of the ``fluxsim`` parser."""
+    clone_p = sub.add_parser(
+        "clone",
+        help=(
+            "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, "
+            "start, step, replay, verify, try"
+        ),
+        description=(
+            "A living clone runs the world of a recorded run on past the end of its history, "
+            "one tick at a time, and keeps a record any tool can verify: one leaf per tick and a "
+            "Merkle tree head over them. Nothing about the pace or where a run paused is in a "
+            "digest. No row depends on the tick size, but the head does."
+        ),
+    )
+    clone_sub = clone_p.add_subparsers(dest="clone_command", title="commands", metavar="<command>")
+
+    _add_start_parser(clone_sub)
+    _add_step_parser(clone_sub)
+    _add_resume_parser(clone_sub)
+    _add_try_parser(clone_sub)
+    _add_status_parser(clone_sub)
+    _add_up_parser(clone_sub)
+    _add_pause_parser(clone_sub)
+    _add_speed_parser(clone_sub)
+    _add_stop_parser(clone_sub)
+    _add_replay_parser(clone_sub)
+    _add_verify_parser(clone_sub)
 
 
 def _head_type(value: str) -> str:
@@ -283,6 +595,18 @@ def _head_type(value: str) -> str:
         ) from None
 
 
+def _instant(ms: int) -> str:
+    """*ms* since the epoch as a UTC instant, as ``clone try`` prints G; the number when it has none."""
+    from flux_engine.clone.run import _utc_text
+
+    return _utc_text(ms)
+
+
+def _ticks(count: int) -> str:
+    """A count of ticks as a phrase: ``1 tick``, ``2 ticks``."""
+    return f"{count} tick" if count == 1 else f"{count} ticks"
+
+
 def _rows_text(rows: Any) -> str:
     """The per-stream row counts, each name as the engine writes a name into a diagnostic."""
     from flux_engine.seam.coverage import printable
@@ -290,20 +614,36 @@ def _rows_text(rows: Any) -> str:
     return ", ".join(f"{printable(name)}={count}" for name, count in rows.items()) or "no stream"
 
 
-def _report_text(report: Any) -> str:
-    rows = _rows_text(report.rows)
-    text = (
-        f"clone {report.clone_id}\n"
-        f"tick {report.tick}, head {report.head}\n"
-        f"stopped at {report.stopped} after {report.stepped} ticks; rows: {rows}"
+def _report_text(report: Any, *, until: bool = False) -> str:
+    return _document_text(report.as_document(), until=until)
+
+
+def _stop_words(reason: str, *, until: bool = False) -> str:
+    """Why a run stopped, in words: *reason* is the report's ``stopped``, *until* says the run was
+    given a date and not a count."""
+    if reason == "ticks":
+        return "the --until date" if until else "the --ticks count"
+    return {"stopped": "a stop request", "reach": "the reach", "signal": "a signal"}.get(
+        reason, reason
     )
-    start = getattr(report, "resumed_from", None)
-    regenerated = getattr(report, "regenerated", 0)
+
+
+def _document_text(document: Dict[str, Any], *, until: bool = False) -> str:
+    """The text of a start, step, resume or up: from the report's document, so every route agrees."""
+    rows = _rows_text(document["rows"])
+    why = _stop_words(document["stopped"], until=until)
+    text = (
+        f"clone {document['cloneId']}\n"
+        f"tick {document['tick']}, head {document['head']}\n"
+        f"stopped after {_ticks(document['stepped'])}: {why}; rows: {rows}"
+    )
+    start = document.get("resumedFrom")
+    regenerated = document.get("regenerated", 0)
     if start is not None:
-        text += f"\nresumed from the checkpoint of tick {start}, {regenerated} ticks regenerated"
+        text += f"\nresumed from the checkpoint of tick {start}, {_ticks(regenerated)} regenerated"
     elif regenerated:
-        text += f"\nresumed from genesis, {regenerated} ticks regenerated"
-    for note in getattr(report, "notes", ()):
+        text += f"\nresumed from genesis, {_ticks(regenerated)} regenerated"
+    for note in document.get("notes", ()):
         text += f"\n{note}"
     return text
 
@@ -318,7 +658,11 @@ def _in_clone_dir(error: OSError, where: Any) -> bool:
 
 
 def _guarded(
-    args: argparse.Namespace, stage: str, work: Callable[[], Tuple[Any, ...]], where: Any = None
+    args: argparse.Namespace,
+    stage: str,
+    work: Callable[[], Tuple[Any, ...]],
+    where: Any = None,
+    next_steps: Sequence[str] = (),
 ) -> int:
     """Run *work*, which returns ``(artifacts, stdout)``, ``(artifacts, stdout, exit code)`` or ``(artifacts, stdout, exit code, stderr)``; a refusal becomes the stage's result.
 
@@ -360,7 +704,7 @@ def _guarded(
         result = StageResult(
             stage=stage, exit_code=code, _artifacts=artifacts, stdout=stdout, stderr=message
         )
-    return _print_result(result, as_json=args.json)
+    return _print_result(result, as_json=args.json, next_steps=next_steps)
 
 
 def _cmd_clone_start(args: argparse.Namespace) -> int:
@@ -376,11 +720,11 @@ def _cmd_clone_start(args: argparse.Namespace) -> int:
             tick_ms=parse_tick(args.tick),
             pace=args.pace,
             ticks=args.ticks,
-            to=None if args.to is None else parse_instant(args.to),
+            to=None if args.until is None else parse_instant(args.until),
             behind=args.behind,
             simulation_id=args.simulation_id,
         )
-        return report.as_document(), _report_text(report)
+        return report.as_document(), _report_text(report, until=args.until is not None)
 
     return _guarded(args, "clone-start", work, args.clone_dir)
 
@@ -392,13 +736,13 @@ def _cmd_clone_step(args: argparse.Namespace) -> int:
         report = step_clone(
             args.clone,
             ticks=args.ticks,
-            to=None if args.to is None else parse_instant(args.to),
+            to=None if args.until is None else parse_instant(args.until),
             pace=args.pace,
             behind=args.behind,
             bundle_dir=args.bundle,
             state_dir=args.state_dir,
         )
-        return report.as_document(), _report_text(report)
+        return report.as_document(), _report_text(report, until=args.until is not None)
 
     return _guarded(args, "clone-step", work, args.clone)
 
@@ -412,48 +756,320 @@ def _checkpoints_text(held: Any) -> str:
 
 
 def _cmd_clone_resume(args: argparse.Namespace) -> int:
-    def work() -> Tuple[Dict[str, Any], str]:
-        from flux_engine.clone.run import parse_instant, resume_clone
+    if args.to == "-" and args.json:
+        return _usage("clone-resume", _TO_JSON_REFUSAL)
+    from flux_engine.clone.control import liveness
+    from flux_engine.clone.stages import resume_stage
 
-        report = resume_clone(
+    before = "stopped"
+    if _alive(args.clone):
+        before = liveness(args.clone)
+    result = _stage_call(
+        "clone-resume",
+        args.clone,
+        lambda: resume_stage(
             args.clone,
             from_genesis=args.from_ == "genesis",
             ticks=args.ticks,
-            to=None if args.to is None else parse_instant(args.to),
+            until=args.until,
             pace=args.pace,
             behind=args.behind,
-            bundle_dir=args.bundle,
+            surface="cli",
+            wait=args.wait,
+            bundle=args.bundle,
             state_dir=args.state_dir,
+            to=args.to,
+            foreground=True,
+        ),
+    )
+    hints: List[str] = []
+    if result.success and "control" in result.artifacts:
+        control = result.artifacts["control"]
+        said = (
+            "the clone is running"
+            if before == "running"
+            else f"the clone runs on: {_acknowledged(control)}"
         )
-        return report.as_document(), _report_text(report)
+        result = dataclasses.replace(result, stdout=said)
+        hints = [f"fluxsim clone status {_arg(args.clone)}   where it stands"]
+    elif result.success:
+        text = _document_text(dict(result.artifacts), until=args.until is not None)
+        if args.to == "-":
+            # Standard output holds the rows, so the summary goes to standard error.
+            result = dataclasses.replace(result, stdout="", stderr=text)
+        else:
+            result = dataclasses.replace(result, stdout=text)
+    return _print_result(result, as_json=args.json, next_steps=hints)
 
-    return _guarded(args, "clone-resume", work, args.clone)
+
+def _stage_call(stage: str, where: Any, call: Callable[[], Any]) -> Any:
+    """The result of *call*, a stage; an ``OSError`` inside the clone directory is ``FLX-3408``."""
+    from flux_engine.api.stages import StageResult
+    from flux_engine.clone.directory import CloneDirectoryError
+    from flux_engine.core.errors import FluxError
+
+    try:
+        try:
+            return call()
+        except OSError as error:
+            if isinstance(error, FluxError) or not _in_clone_dir(error, where):
+                raise
+            raise CloneDirectoryError(
+                f"the clone directory cannot be used: {error.strerror or error}: {error.filename}"
+            ) from error
+    except FluxError as error:
+        return StageResult(
+            stage=stage,
+            exit_code=1,
+            _artifacts={"code": error.code.code},
+            stderr=str(error),
+            error_code=error.code.code,
+        )
+
+
+def _alive(clone: str) -> bool:
+    """Whether a process holds the clone's writer lock; a clone that cannot be probed is not."""
+    from flux_engine.clone.control import liveness
+    from flux_engine.core.errors import FluxError
+
+    try:
+        return liveness(clone) != "stopped"
+    except (FluxError, OSError):
+        return False
+
+
+def _arg(path: str) -> str:
+    from flux_engine.seam.coverage import printable
+
+    return printable(shlex.quote(str(path)))
+
+
+def _acknowledged(control: Any) -> str:
+    """What the writer acknowledged, in a clause."""
+    text = f"{control.state_now}"
+    if control.pace_now is not None:
+        text += f", pace {control.pace_now}"
+    return f"{text} (request {control.sequence} from {control.surface})"
+
+
+def _control(args: argparse.Namespace, verb: str, hints: Sequence[str]) -> int:
+    """``pause``, ``speed`` or ``stop``: one request through the control file, as the ``cli`` surface."""
+    from flux_engine.clone.stages import control_stage
+
+    result = control_stage(
+        verb, args.clone, pace=getattr(args, "pace", None), surface="cli", wait=args.wait
+    )
+    if result.success:
+        said = f"the clone is {_acknowledged(result.artifacts['control'])}"
+        if verb == "stop":
+            said = _after_stop(args.clone, args.wait, said)
+        result = dataclasses.replace(result, stdout=said)
+    return _print_result(result, as_json=args.json, next_steps=hints)
+
+
+def _after_stop(clone: str, wait: float, said: str) -> str:
+    """Wait for the clone's writer to release the directory (up to *wait* seconds) and say whether it has.
+
+    A stop is acknowledged once its checkpoint is written, so this only says whether the directory's
+    lock is free yet; it says nothing of the process.
+    """
+    import time
+
+    deadline = time.monotonic() + wait
+    while _alive(clone):
+        if time.monotonic() >= deadline:
+            return f"{said}; the clone directory is not released yet"
+        time.sleep(0.05)
+    return f"{said}; the clone directory is released"
+
+
+def _cmd_clone_pause(args: argparse.Namespace) -> int:
+    where = _arg(args.clone)
+    return _control(
+        args,
+        "pause",
+        [
+            f"fluxsim clone resume {where}   run it on",
+            f"fluxsim clone status {where}   where it stands",
+        ],
+    )
+
+
+def _cmd_clone_speed(args: argparse.Namespace) -> int:
+    return _control(
+        args, "speed", [f"fluxsim clone status {_arg(args.clone)} --watch   ticks per second"]
+    )
+
+
+def _cmd_clone_stop(args: argparse.Namespace) -> int:
+    where = _arg(args.clone)
+    return _control(
+        args,
+        "stop",
+        [
+            f"fluxsim clone resume {where} --ticks 10   step it on from its checkpoint",
+            f"fluxsim clone verify {where}   check its record",
+        ],
+    )
+
+
+_TO_JSON_REFUSAL = "--to - and --json cannot be used together: both write standard output"
+
+
+def _cmd_clone_up(args: argparse.Namespace) -> int:
+    if args.to == "-" and args.json:
+        return _usage("clone-up", _TO_JSON_REFUSAL)
+    result = _stage_call("clone-up", args.clone_dir, lambda: _up(args))
+    return _print_result(result, as_json=args.json, next_steps=_up_hints(args, result))
+
+
+def _up(args: argparse.Namespace) -> Any:
+    from flux_engine.clone.stages import up_stage
+
+    result = up_stage(
+        args.bundle,
+        ticks=args.ticks,
+        until=args.until,
+        clone_dir=args.clone_dir,
+        tick=args.tick,
+        pace=args.pace,
+        behind=args.behind,
+        state_dir=args.state_dir,
+        to=args.to,
+        profile=args.profile,
+        foreground=True,
+    )
+    if not result.success:
+        return result
+    text = _document_text(dict(result.artifacts), until=args.until is not None)
+    text = f"genesis run {result.artifacts['runId']}\n{text}"
+    if args.to == "-":
+        # Standard output holds the rows, so the summary goes to standard error.
+        return dataclasses.replace(result, stdout="", stderr=text)
+    return dataclasses.replace(result, stdout=text)
+
+
+def _up_hints(args: argparse.Namespace, result: Any) -> List[str]:
+    if not result.success:
+        return []
+    where = _arg(str(result.artifacts["cloneDir"]))
+    return [
+        f"fluxsim clone resume {where} --ticks 10   step it on from its checkpoint",
+        f"fluxsim clone status {where}   where it stands",
+    ]
+
+
+def _status_reading(clone: str) -> Tuple[Dict[str, Any], str]:
+    """One reading of *clone*: its JSON document and its text."""
+    from flux_engine.clone.stages import reading_of, status_artifacts
+    from flux_engine.seam.coverage import printable
+
+    reading = reading_of(clone)
+    held, view = reading.held, reading.view
+    rows = _rows_text(held.rows)
+    reach = held.reach
+    reach_text = (
+        "none (key room)"
+        if reach is None
+        else f"{printable(reach['until'])} ms "
+        f"({printable(reach['emit'])}.{printable(reach['column'])})"
+    )
+    live = (
+        f"{view.pace}, {view.ticks_per_second} ticks per second, lag {view.lag_ms} ms"
+        if view.pace is not None
+        else "no process runs it"
+    )
+    request = reading.request
+    asked = (
+        "none"
+        if request is None
+        else f"number {request.sequence} from {request.surface or 'no surface'}"
+    )
+    badge = view.badge
+    text = (
+        f"clone {held.clone_id}\n"
+        f"state {view.state}: {live}\n"
+        f"last request: {asked}\n"
+        f"tick {held.tick}, head {held.head}\n"
+        f"G {_instant(held.g_ms)}, tick {held.tick_ms} ms, reach {reach_text}\n"
+        f"rows: {rows}\n"
+        f"checkpoints: {_checkpoints_text(held)}\n"
+        f"badge: {badge.text} ({badge.reason})"
+    )
+    return status_artifacts(reading), text
 
 
 def _cmd_clone_status(args: argparse.Namespace) -> int:
-    def work() -> Tuple[Dict[str, Any], str]:
-        from flux_engine.clone.run import clone_status
-        from flux_engine.seam.coverage import printable
+    if args.watch and args.json:
+        return _usage(
+            "clone-status",
+            "--watch and --json cannot be used together: a watch prints until interrupted",
+        )
+    if args.watch:
+        return _watch_status(args)
 
-        held = clone_status(args.clone)
-        rows = _rows_text(held.rows)
-        reach = held.reach
-        reach_text = (
-            "none (key room)"
-            if reach is None
-            else f"{printable(reach['until'])} ms "
-            f"({printable(reach['emit'])}.{printable(reach['column'])})"
-        )
-        text = (
-            f"clone {held.clone_id}\n"
-            f"tick {held.tick}, head {held.head}\n"
-            f"G {held.g_ms} ms, tick {held.tick_ms} ms, reach {reach_text}\n"
-            f"rows: {rows}\n"
-            f"checkpoints: {_checkpoints_text(held)}"
-        )
-        return held.as_document(), text
+    def work() -> Tuple[Dict[str, Any], str]:
+        return _status_reading(args.clone)
 
     return _guarded(args, "clone-status", work, args.clone)
+
+
+def _usage(stage: str, message: str, *, as_json: bool = False) -> int:
+    from flux_engine.api.stages import StageResult
+
+    result = StageResult(stage=stage, exit_code=2, stderr=f"clone: {message}")
+    return _print_result(result, as_json=as_json)
+
+
+def _pause_between_readings() -> None:
+    import time
+
+    time.sleep(1.0)
+
+
+def _watch_line(glance: Any) -> str:
+    """One line of a watch: the tick, the head through it (its first 12 hex), the state, the writer's report."""
+    from flux_engine.seam.coverage import printable
+
+    head = printable(glance.head[: len("sha256:") + 12])
+    if glance.pace is None:
+        return f"tick {glance.tick}  head {head}  {glance.state}"
+    return (
+        f"tick {glance.tick}  head {head}  {glance.state}  pace {glance.pace}  "
+        f"{glance.ticks_per_second} ticks per second  lag {glance.lag_ms} ms"
+    )
+
+
+def _watch_status(args: argparse.Namespace) -> int:
+    """One full reading, then a cheap look every second (:func:`~flux_engine.clone.stages.glance_at`).
+
+    A line is printed when the tick, the state or the pace is not what the last line said, so a
+    clone that is stopped, or that no one steers, is said once.
+    """
+    import sys
+
+    from flux_engine.clone.stages import Glance, glance_at, reading_of
+    from flux_engine.core.errors import FluxError
+
+    try:
+        view = reading_of(args.clone).view
+        print(f"clone {view.clone_id}, head {view.head}", flush=True)
+        glance = Glance(
+            view.tick, view.state, view.pace, view.ticks_per_second, view.lag_ms, view.head
+        )
+        shown = None
+        while True:
+            now = (glance.tick, glance.state, glance.pace)
+            if now != shown:
+                print(_watch_line(glance), flush=True)
+                shown = now
+            _pause_between_readings()
+            glance = glance_at(args.clone, glance.tick, glance.head)
+    except KeyboardInterrupt:
+        return 0
+    except FluxError as error:
+        print(str(error), file=sys.stderr)
+        return 1
 
 
 def _cmd_clone_replay(args: argparse.Namespace) -> int:
@@ -492,11 +1108,16 @@ def _source_text(origin: str) -> str:
 
 def _sources_lines(report: Any) -> List[str]:
     """The lines that say what the clone was checked against: its id, head, bundle, state directory and run."""
+    from flux_engine.clone.run import _tick_text
     from flux_engine.seam.coverage import printable
 
+    if report.bundle_head is None:
+        head = f"stored head {report.head}, not the bundle's: the record does not hold"
+    else:
+        head = f"head {report.bundle_head}"
     return [
         f"clone {report.clone_id}",
-        f"through tick {report.through}, head {report.head}",
+        f"through tick {report.through} of {_tick_text(report.tick_ms)}, {head}",
         f"bundle {printable(report.bundle[0])} ({_source_text(report.bundle[1])})",
         f"state dir {printable(report.state_dir[0])} ({_source_text(report.state_dir[1])})",
         f"run {printable(report.run_id)}, input digest {printable(report.input_digest)}, "
@@ -509,7 +1130,7 @@ def _record_line(report: Any) -> str:
 
     record = report.record
     if record.failing is None:
-        return f"record: pass, {record.verified_through} ticks equal to the bundle's"
+        return f"record: pass, {_ticks(record.verified_through)} equal to the bundle's"
     tick, stream = record.failing
     what = "the leaf" if stream is None else f"stream {printable(stream)}"
     return f"record: FAIL, tick {tick}, {what}, is not what the bundle gives"
@@ -586,3 +1207,168 @@ def _cmd_clone_verify(args: argparse.Namespace) -> int:
         return report.as_document(), _verify_text(report), 1, "the clone does not hold"
 
     return _guarded(args, "clone-verify", work, args.clone)
+
+
+def _row_text(row: Any) -> str:
+    from flux_engine.clone.targets import row_text
+
+    return row_text(row)
+
+
+def _try_text(report: Any) -> str:
+    from flux_engine.seam.coverage import printable
+
+    world = (
+        "the demo world, a lending library: declared numbers only"
+        if report.bundle is None
+        else f"bundle {printable(report.bundle)}"
+    )
+    lines = [f"{world}; genesis {report.genesis}, G {report.g}"]
+    for tick in report.ticks:
+        counts = "  ".join(f"{printable(name)} +{count}" for name, count in tick.counts.items())
+        midnight = "T00:00:00Z"
+        when = (
+            tick.end[:10]
+            if tick.start.endswith(midnight) and tick.end.endswith(midnight)
+            else f"{tick.start} to {tick.end}"
+        )
+        lines.append(f"tick {tick.tick:<4} {when}  {counts}")
+        named = len(tick.sample) > 1
+        for name, rows in tick.sample.items():
+            if named and rows:
+                lines.append(f"  {printable(name)}")
+            lines.extend(f"    {_row_text(row)}" for row in rows)
+    count = len(report.ticks)
+    lines.append(
+        f"{count} tick{'' if count == 1 else 's'}, head {report.head}; the run and the clone "
+        "were in a temporary directory, now removed"
+    )
+    return "\n".join(lines)
+
+
+def _try_usage(args: argparse.Namespace) -> Optional[str]:
+    """The refusal of an argument a try cannot run with, before anything is written or run."""
+    if args.bundle == "":
+        return "the bundle is an empty path; give a bundle directory, or none for the demo world"
+    if args.save == "":
+        return "--save is an empty path; give a new or empty directory"
+    if args.save is not None and args.bundle is not None:
+        return "--save writes the demo world; give it no bundle"
+    if args.profile is not None and args.bundle is None:
+        return "--profile is the profile a bundle pins; the demo world pins none"
+    if args.save is not None and args.watch:
+        return "--save writes the demo world and runs nothing; watch the saved bundle afterwards"
+    if args.save is not None and (
+        args.ticks is not None or args.rows is not None or args.tick is not None
+    ):
+        return (
+            "--save writes the demo world and runs nothing, so --ticks, --rows and --tick do "
+            "not apply to it"
+        )
+    if args.watch and args.bundle is None:
+        return "--watch needs a bundle to watch; write the demo out first with --save DIR"
+    if args.watch and args.json:
+        return "--watch and --json cannot be used together: a watch prints until interrupted"
+    return None
+
+
+#: What ``clone try`` runs and shows when ``--ticks``, ``--rows`` and ``--tick`` are not given.
+_TRY_TICKS, _TRY_ROWS, _TRY_TICK = 10, 3, "P1D"
+
+
+def _cmd_clone_try(args: argparse.Namespace) -> int:
+    from flux_engine.api.stages import StageResult
+    from flux_engine.seam.coverage import printable
+
+    refusal = _try_usage(args)
+    if refusal is not None:
+        result = StageResult(stage="clone-try", exit_code=2, stderr=f"clone: {refusal}")
+        return _print_result(result, as_json=args.json)
+    if args.save is not None:
+        return _guarded(args, "clone-try", lambda: _save(args))
+    if args.watch:
+        return _watch(args)
+
+    def work() -> Tuple[Dict[str, Any], str]:
+        from flux_engine.clone.demo.sample import try_clone
+        from flux_engine.clone.ticks import parse_tick
+
+        report = try_clone(
+            args.bundle,
+            ticks=_TRY_TICKS if args.ticks is None else args.ticks,
+            rows=_TRY_ROWS if args.rows is None else args.rows,
+            tick_ms=parse_tick(_TRY_TICK if args.tick is None else args.tick),
+            profile=args.profile,
+        )
+        return report.as_document(), _try_text(report)
+
+    hints = (
+        ["fluxsim clone try --save ./library   write the demo world out, to edit and watch"]
+        if args.bundle is None
+        else [
+            f"fluxsim clone try {printable(shlex.quote(str(args.bundle)))} --watch   "
+            "try it again each time a file changes"
+        ]
+    )
+    try:
+        return _guarded(args, "clone-try", work, next_steps=hints)
+    except KeyboardInterrupt:
+        import sys
+
+        # A signal while the clone steps: the try ran fewer ticks than asked, so it reports none.
+        print("clone: interrupted; the try's temporary directory is removed", file=sys.stderr)
+        return 130
+
+
+def _save(args: argparse.Namespace) -> Tuple[Dict[str, Any], str]:
+    from flux_engine.clone.demo import save_demo
+    from flux_engine.clone.run import CloneUsageError
+    from flux_engine.seam.coverage import printable
+    from flux_engine.starter import ScaffoldError
+
+    try:
+        names = save_demo(args.save)
+    except ScaffoldError as error:
+        raise CloneUsageError(printable(str(error))) from error
+    return {"kind": "save", "saved": str(args.save), "files": list(names)}, (
+        f"wrote the demo world to {printable(str(args.save))}: " + ", ".join(names)
+    )
+
+
+def _watch(args: argparse.Namespace) -> int:
+    import sys
+
+    from flux_engine.clone.demo.sample import watch_clone
+    from flux_engine.clone.run import CloneUsageError
+    from flux_engine.clone.ticks import TickError, parse_tick
+    from flux_engine.core.errors import FluxError
+    from flux_engine.seam.coverage import printable
+
+    def show(report: Any) -> None:
+        print(_try_text(report), flush=True)
+
+    def refused(error: Exception) -> None:
+        print(
+            f"{error}\nwatching {printable(str(args.bundle))} for the next change",
+            file=sys.stderr,
+            flush=True,
+        )
+
+    try:
+        tick_ms = parse_tick(_TRY_TICK if args.tick is None else args.tick)
+        watch_clone(
+            args.bundle,
+            ticks=_TRY_TICKS if args.ticks is None else args.ticks,
+            rows=_TRY_ROWS if args.rows is None else args.rows,
+            tick_ms=tick_ms,
+            profile=args.profile,
+            show=show,
+            refused=refused,
+        )
+    except (CloneUsageError, TickError) as error:
+        print(f"clone: {error}", file=sys.stderr)
+        return 2
+    except FluxError as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    return 0

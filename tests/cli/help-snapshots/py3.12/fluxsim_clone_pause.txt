@@ -1,0 +1,21 @@
+usage: fluxsim clone pause [-h] [--wait SECONDS] [-j] clone
+
+Ask the running clone to stop after the tick in hand, commit it, write a
+checkpoint and wait. The request goes through the clone's control file, and
+the command reports the state the clone acknowledged, or exits 1 when none
+came.
+
+examples:
+  # stop after the tick in hand, checkpoint and wait
+  fluxsim clone pause ./clone
+
+arguments:
+  clone           the clone directory
+
+options:
+  -h, --help      show this help message and exit
+  --wait SECONDS  how long to wait for the running clone to acknowledge the
+                  request: above 0 and at most 600 (default 5)
+  -j, --json      emit machine-readable JSON
+
+docs: https://agenticstiger.github.io/flux/engine/reference/cli/clone.html

@@ -141,7 +141,7 @@
           },
           {
             "name": "clone",
-            "help": "run a recorded world forward on a clock: start, step, resume, status, replay, verify"
+            "help": "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, start, step, replay, verify, try"
           },
           {
             "name": "story",
@@ -213,6 +213,10 @@
       {
         "command": "fluxsim init bundles --contract contract.orders.fluid.yaml \\\n    --profile orders.profile.json --overlay double-orders.yml",
         "note": "write one bundle for each profile overlay, such as what if the table doubles"
+      },
+      {
+        "command": "fluxsim init bundle --contract contract.plans.fluid.yaml \\\n    --profile plans.profile.json --clone",
+        "note": "also write the block a living clone runs the versioned tables on with"
       },
       {
         "command": "fluxsim init bundle --contract contract.orders.fluid.yaml \\\n    --profile orders.profile.json --consumers consumers.yml",
@@ -387,6 +391,21 @@
         "required": false,
         "help": "with --contract and --profile: a YAML file of a declared history and its projections (the namespace's history, snapshots, events, periods and asOf, and an optional timeBounds), merged into the bundle in place of the ones init would infer; counted layouts, exact allotments and the ended status's weight are written to fit it",
         "metavar": "FILE",
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "--clone"
+        ],
+        "dest": "clone",
+        "nargs": 0,
+        "const": "True",
+        "default": "False",
+        "type": null,
+        "required": false,
+        "help": "with --contract and --profile: also write the clone's continuation block (docs/adr/0043), one entry for each history that an events emit reads: its dwell is the profile's version lengths and its hazard of ending comes from the profile's end share. A history that cannot be continued is left out and named with its reason; when none can be, nothing is written and the exit code is 1. Without the flag the files are the same as ever",
+        "metavar": null,
         "choices": null
       },
       {
@@ -776,6 +795,21 @@
         "choices": null
       },
       {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--events"
+        ],
+        "dest": "events",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "write the stage's progress as events, one JSON object per line (CloudEvents 1.0, docs/reference/events.md), to a new file PATH, or to standard error when PATH is -; a name already taken, a link as the last path component and a directory are refused before any work (FLX-3421); outside every digest, so the run's files are the same with and without it",
+        "metavar": "PATH",
+        "choices": null
+      },
+      {
         "class": "_StoreTrueAction",
         "option_strings": [
           "-j",
@@ -1093,6 +1127,21 @@
         "required": false,
         "help": "run-state directory (default: ./.flux)",
         "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--events"
+        ],
+        "dest": "events",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "write the stage's progress as events, one JSON object per line (CloudEvents 1.0, docs/reference/events.md), to a new file PATH, or to standard error when PATH is -; a name already taken, a link as the last path component and a directory are refused before any work (FLX-3421); outside every digest, so the run's files are the same with and without it",
+        "metavar": "PATH",
         "choices": null
       },
       {
@@ -1527,6 +1576,21 @@
         "required": false,
         "help": "run-state directory (default: ./.flux)",
         "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--events"
+        ],
+        "dest": "events",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "write the stage's progress as events, one JSON object per line (CloudEvents 1.0, docs/reference/events.md), to a new file PATH, or to standard error when PATH is -; a name already taken, a link as the last path component and a directory are refused before any work (FLX-3421); outside every digest, so the run's files are the same with and without it",
+        "metavar": "PATH",
         "choices": null
       },
       {
@@ -2279,6 +2343,21 @@
         "choices": null
       },
       {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--events"
+        ],
+        "dest": "events",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "write the stage's progress as events, one JSON object per line (CloudEvents 1.0, docs/reference/events.md), to a new file PATH, or to standard error when PATH is -; a name already taken, a link as the last path component and a directory are refused before any work (FLX-3421); outside every digest, so the run's files are the same with and without it",
+        "metavar": "PATH",
+        "choices": null
+      },
+      {
         "class": "_StoreTrueAction",
         "option_strings": [
           "-j",
@@ -2314,6 +2393,10 @@
       {
         "command": "fluxsim sample contract.fluid.yaml --port orders --rows 1000 --seed demo --json",
         "note": "1,000 rows of one port, as the versioned result document"
+      },
+      {
+        "command": "fluxsim sample contract.fluid.yaml --view protected --principal group:analysts",
+        "note": "the rows as the contract's policy lets one reader see them"
       },
       {
         "command": "fluxsim sample contract.fluid.yaml --as-of 2026-01-31",
@@ -2430,6 +2513,36 @@
       {
         "class": "_StoreAction",
         "option_strings": [
+          "--view"
+        ],
+        "dest": "view",
+        "nargs": null,
+        "const": "None",
+        "default": "'as-produced'",
+        "type": null,
+        "required": false,
+        "help": "as-produced (default), or protected: the rows as the ports' policy and the columns' sensitivity let a reader see them, refused when a policy cannot be applied; the text output names the view and the columns it withheld",
+        "metavar": "VIEW",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--principal"
+        ],
+        "dest": "principal",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the reader of the protected view, as the contract's policy names it (with --view protected only)",
+        "metavar": "TEXT",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
           "--deadline"
         ],
         "dest": "deadline",
@@ -2469,6 +2582,10 @@
     "formatter_class": "_HelpFormatter",
     "defaults": {},
     "examples": [
+      {
+        "command": "fluxsim clone up ./library --clone-dir ./clone --tick PT1H --pace x3600",
+        "note": "run a bundle's genesis and keep a clone going until `clone stop`"
+      },
       {
         "command": "fluxsim clone start ./bundle --run-id de72fa4b22711c52 --clone-dir ./clone --ticks 30",
         "note": "start a clone of a recorded run and step it 30 ticks"
@@ -2512,7 +2629,12 @@
           "start",
           "step",
           "resume",
+          "try",
           "status",
+          "up",
+          "pause",
+          "speed",
+          "stop",
           "replay",
           "verify"
         ],
@@ -2527,11 +2649,31 @@
           },
           {
             "name": "resume",
-            "help": "resume a clone from its latest checkpoint, or from genesis"
+            "help": "run a paused clone on, or resume a stopped one from its latest checkpoint"
+          },
+          {
+            "name": "try",
+            "help": "the first ticks of a clone, printed: a built-in demo world, or a bundle"
           },
           {
             "name": "status",
             "help": "show where a clone stands"
+          },
+          {
+            "name": "up",
+            "help": "run a bundle's genesis and keep a clone of it going until stopped"
+          },
+          {
+            "name": "pause",
+            "help": "ask a running clone to pause"
+          },
+          {
+            "name": "speed",
+            "help": "give a running clone a new pace"
+          },
+          {
+            "name": "stop",
+            "help": "ask a running clone to stop"
           },
           {
             "name": "replay",
@@ -2557,7 +2699,7 @@
     },
     "examples": [
       {
-        "command": "fluxsim clone start ./bundle --run-id de72fa4b22711c52 --clone-dir ./clone --tick PT6H --to 2026-03-01",
+        "command": "fluxsim clone start ./bundle --run-id de72fa4b22711c52 --clone-dir ./clone --tick PT6H --until 2026-03-01",
         "note": "step a clone in six-hour ticks up to a date"
       }
     ],
@@ -2689,9 +2831,9 @@
       {
         "class": "_StoreAction",
         "option_strings": [
-          "--to"
+          "--until"
         ],
-        "dest": "to",
+        "dest": "until",
         "nargs": null,
         "const": "None",
         "default": "None",
@@ -2863,9 +3005,9 @@
       {
         "class": "_StoreAction",
         "option_strings": [
-          "--to"
+          "--until"
         ],
-        "dest": "to",
+        "dest": "until",
         "nargs": null,
         "const": "None",
         "default": "None",
@@ -2912,13 +3054,17 @@
     "class": "_FluxArgumentParser",
     "prog": "fluxsim clone resume",
     "usage": null,
-    "description": "Resume a clone after a stop or a crash. The latest checkpoint the clone keeps is checked against the recorded leaves, the kernel and the clone, the ticks after it are regenerated and checked, and the clone steps on. A checkpoint is a cache, trusted only as far as the clone directory is: with --from genesis no checkpoint is read and every tick is regenerated from the bundle.",
+    "description": "Two cases, told apart by the clone directory's writer lock. A clone whose process holds the lock is asked to run on: a paused clone runs on, and one that is running says so; the flags that step a clone are refused for it. A clone no process runs is resumed after a stop or a crash: the latest checkpoint the clone keeps is checked against the recorded leaves, the kernel and the clone, the ticks after it are regenerated and checked, and the clone steps on. A checkpoint is a cache, trusted only as far as the clone directory is: with --from genesis no checkpoint is read and every tick is regenerated from the bundle. The pace defaults to max.",
     "epilog": null,
     "formatter_class": "_HelpFormatter",
     "defaults": {
       "stage_name": "'clone-resume'"
     },
     "examples": [
+      {
+        "command": "fluxsim clone resume ./clone",
+        "note": "run a paused clone on, or resume a stopped one"
+      },
       {
         "command": "fluxsim clone resume ./clone --ticks 7",
         "note": "resume from the latest checkpoint and step seven more ticks"
@@ -3000,6 +3146,497 @@
         "dest": "pace",
         "nargs": null,
         "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "how world time maps to wall time, outside every digest: max (no wait), realtime, xN (N world seconds per wall second) or live (catch up, then follow the wall clock)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--behind"
+        ],
+        "dest": "behind",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "when a paced run falls a whole tick behind: wait (catch up, the default) or fail (stop with a refusal); a tick is never skipped or reordered",
+        "metavar": null,
+        "choices": [
+          "wait",
+          "fail"
+        ]
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--ticks"
+        ],
+        "dest": "ticks",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "int",
+        "required": false,
+        "help": "stop after N more ticks",
+        "metavar": "N",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--until"
+        ],
+        "dest": "until",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "stop at the last tick that ends by T, an ISO 8601 date or UTC instant",
+        "metavar": "T",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--to"
+        ],
+        "dest": "to",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "where rows go besides the clone directory: - for standard output or a file path; each tick is relayed once it is committed, one JSON line per row naming its stream, tick and columns (a Kafka target is not built yet)",
+        "metavar": "TARGET",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--wait"
+        ],
+        "dest": "wait",
+        "nargs": null,
+        "const": "None",
+        "default": "5.0",
+        "type": "_wait_type",
+        "required": false,
+        "help": "how long to wait for the running clone to acknowledge the request: above 0 and at most 600 (default 5)",
+        "metavar": "SECONDS",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--state-dir"
+        ],
+        "dest": "state_dir",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "run-state directory (default: ./.flux)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "-j",
+          "--json"
+        ],
+        "dest": "json",
+        "nargs": 0,
+        "const": "True",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
+  "fluxsim clone try": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim clone try",
+    "usage": null,
+    "description": "Run a bundle's genesis and the first ticks of a clone of it, print each tick, and remove everything: the run, the clone and the directory they lived in. With no bundle it runs the built-in demo world, a lending library, which needs no data, no model, no network and no container. Nothing is sent anywhere.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'clone-try'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim clone try",
+        "note": "ten days of the built-in demo world, in seconds"
+      },
+      {
+        "command": "fluxsim clone try --save ./library",
+        "note": "write the demo world out as a bundle"
+      },
+      {
+        "command": "fluxsim clone try ./library --watch",
+        "note": "try a bundle again each time one of its files changes"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [],
+        "dest": "bundle",
+        "nargs": "?",
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "a bundle directory with a continuation block (default: the built-in demo world)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--ticks"
+        ],
+        "dest": "ticks",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "int",
+        "required": false,
+        "help": "how many ticks to run (default 10)",
+        "metavar": "N",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--rows"
+        ],
+        "dest": "rows",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "int",
+        "required": false,
+        "help": "how many rows of each stream to print per tick (default 3)",
+        "metavar": "N",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--tick"
+        ],
+        "dest": "tick",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the length of a tick: whole days, hours, minutes or seconds (default P1D)",
+        "metavar": "DURATION",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--profile"
+        ],
+        "dest": "profile",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the profile document the bundle's Simulation pins, as fluxsim run --profile takes it: a bundle that fluxsim init wrote from a profile needs it",
+        "metavar": "FILE",
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "--watch"
+        ],
+        "dest": "watch",
+        "nargs": 0,
+        "const": "True",
+        "default": "False",
+        "type": null,
+        "required": false,
+        "help": "try the bundle again each time one of its .flux.yml or .fluid.yml documents (or .yaml) or its flux.lock changes, until interrupted",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--save"
+        ],
+        "dest": "save",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "write the demo world's bundle into DIR, a new or empty directory, and run nothing",
+        "metavar": "DIR",
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "-j",
+          "--json"
+        ],
+        "dest": "json",
+        "nargs": 0,
+        "const": "True",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
+  "fluxsim clone status": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim clone status",
+    "usage": null,
+    "description": "Show a clone's committed tick, head, G, tick, reach, rows per stream and the ticks of the checkpoints it keeps, its state (running, paused or stopped, told by the directory's writer lock alone), its pace, ticks per second and lag, the sequence number and surface of the last request it acknowledged, and its privacy badge.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'clone-status'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim clone status ./clone --json",
+        "note": "the same, as JSON"
+      },
+      {
+        "command": "fluxsim clone status ./clone --watch",
+        "note": "ticks per second and lag, every second"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [],
+        "dest": "clone",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "the clone directory",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "--watch"
+        ],
+        "dest": "watch",
+        "nargs": 0,
+        "const": "True",
+        "default": "False",
+        "type": null,
+        "required": false,
+        "help": "read again every second until interrupted, showing ticks per second and lag",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "-j",
+          "--json"
+        ],
+        "dest": "json",
+        "nargs": 0,
+        "const": "True",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
+  "fluxsim clone up": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim clone up",
+    "usage": null,
+    "description": "Run the bundle's genesis itself (the built-in demo world when there is no bundle), record its run in the clone, start the clone and keep it running until `fluxsim clone stop`, a signal, --ticks or --until; with neither of the last two it needs a --pace other than max. A target (--to) receives each tick only after the tick is committed in the clone directory, one JSON line per row, naming its stream, tick and columns; a file ends with a progress line naming its last tick and the head through it, and `clone resume --to FILE` refuses a file the clone's leaves do not match.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'clone-up'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim clone up ./library --clone-dir ./clone --tick PT1H --pace x3600",
+        "note": "run the genesis, then keep a clone going: one world hour per wall second"
+      },
+      {
+        "command": "fluxsim clone up ./library --clone-dir ./clone --ticks 30 --to -",
+        "note": "run 30 ticks and print the committed rows, one JSON line each"
+      },
+      {
+        "command": "fluxsim clone up ./library --clone-dir ./clone --ticks 30 --to ./rows.ndjson",
+        "note": "the same into a file, which ends in a line naming the last tick and its head"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [],
+        "dest": "bundle",
+        "nargs": "?",
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "a bundle directory with a continuation block (default: the built-in demo world)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--profile"
+        ],
+        "dest": "profile",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the profile document the bundle's Simulation pins, as fluxsim run --profile takes it: a bundle that fluxsim init wrote from a profile needs it",
+        "metavar": "FILE",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--to"
+        ],
+        "dest": "to",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "where rows go besides the clone directory: - for standard output or a file path; each tick is relayed once it is committed, one JSON line per row naming its stream, tick and columns (a Kafka target is not built yet)",
+        "metavar": "TARGET",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--clone-dir"
+        ],
+        "dest": "clone_dir",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the new directory the clone lives in (default: clones/<simulation name> in the state directory)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--tick"
+        ],
+        "dest": "tick",
+        "nargs": null,
+        "const": "None",
+        "default": "'P1D'",
+        "type": null,
+        "required": false,
+        "help": "the length of a tick: whole days, hours, minutes or seconds (default P1D)",
+        "metavar": "DURATION",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--pace"
+        ],
+        "dest": "pace",
+        "nargs": null,
+        "const": "None",
         "default": "'max'",
         "type": null,
         "required": false,
@@ -3043,9 +3680,9 @@
       {
         "class": "_StoreAction",
         "option_strings": [
-          "--to"
+          "--until"
         ],
-        "dest": "to",
+        "dest": "until",
         "nargs": null,
         "const": "None",
         "default": "None",
@@ -3088,20 +3725,20 @@
       }
     ]
   },
-  "fluxsim clone status": {
+  "fluxsim clone pause": {
     "class": "_FluxArgumentParser",
-    "prog": "fluxsim clone status",
+    "prog": "fluxsim clone pause",
     "usage": null,
-    "description": "Show a clone's committed tick, head, G, tick, reach, rows per stream and the ticks of the checkpoints it keeps.",
+    "description": "Ask the running clone to stop after the tick in hand, commit it, write a checkpoint and wait. The request goes through the clone's control file, and the command reports the state the clone acknowledged, or exits 1 when none came.",
     "epilog": null,
     "formatter_class": "_HelpFormatter",
     "defaults": {
-      "stage_name": "'clone-status'"
+      "stage_name": "'clone-pause'"
     },
     "examples": [
       {
-        "command": "fluxsim clone status ./clone --json",
-        "note": "the same, as JSON"
+        "command": "fluxsim clone pause ./clone",
+        "note": "stop after the tick in hand, checkpoint and wait"
       }
     ],
     "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
@@ -3134,6 +3771,200 @@
         "required": true,
         "help": "the clone directory",
         "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--wait"
+        ],
+        "dest": "wait",
+        "nargs": null,
+        "const": "None",
+        "default": "5.0",
+        "type": "_wait_type",
+        "required": false,
+        "help": "how long to wait for the running clone to acknowledge the request: above 0 and at most 600 (default 5)",
+        "metavar": "SECONDS",
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "-j",
+          "--json"
+        ],
+        "dest": "json",
+        "nargs": 0,
+        "const": "True",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
+  "fluxsim clone speed": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim clone speed",
+    "usage": null,
+    "description": "The running clone takes a new pace within 200 ms, from a new anchor, so the ticks that follow are not counted late. The pace is outside every digest.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'clone-speed'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim clone speed ./clone x60",
+        "note": "the running clone takes a new pace"
+      },
+      {
+        "command": "fluxsim clone speed ./clone max --wait 10",
+        "note": "wait up to ten seconds for it"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [],
+        "dest": "clone",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "the clone directory",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [],
+        "dest": "pace",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "how world time maps to wall time, outside every digest: max (no wait), realtime, xN (N world seconds per wall second) or live (catch up, then follow the wall clock)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--wait"
+        ],
+        "dest": "wait",
+        "nargs": null,
+        "const": "None",
+        "default": "5.0",
+        "type": "_wait_type",
+        "required": false,
+        "help": "how long to wait for the running clone to acknowledge the request: above 0 and at most 600 (default 5)",
+        "metavar": "SECONDS",
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "-j",
+          "--json"
+        ],
+        "dest": "json",
+        "nargs": 0,
+        "const": "True",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
+  "fluxsim clone stop": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim clone stop",
+    "usage": null,
+    "description": "Ask the running clone to stop after the tick in hand, commit it, write a checkpoint and exit. The command waits for the clone to release its directory, up to --wait seconds.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'clone-stop'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim clone stop ./clone",
+        "note": "stop after the tick in hand, checkpoint and exit"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [],
+        "dest": "clone",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "the clone directory",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--wait"
+        ],
+        "dest": "wait",
+        "nargs": null,
+        "const": "None",
+        "default": "5.0",
+        "type": "_wait_type",
+        "required": false,
+        "help": "how long to wait for the running clone to acknowledge the request: above 0 and at most 600 (default 5)",
+        "metavar": "SECONDS",
         "choices": null
       },
       {
@@ -3314,7 +4145,7 @@
     "class": "_FluxArgumentParser",
     "prog": "fluxsim clone verify",
     "usage": null,
-    "description": "Read a clone directory without writing to it and check it. The record: every stored stream file is digested again, the head is rebuilt, and the world is regenerated from the bundle and the recorded run, so each tick's stored bytes and leaf must equal what the bundle gives, and the head the report prints is the bundle's. The order: the stored rows of a tick are in record order and record times do not go back. Each window of seven days from G: the history's lines (ADR 0017 section 14) and the events' lines (ADR 0027 section 10) on the versions table as the continuation made it, one violating entity failing the line. The directory's own check also covers every committed tick's stored file, its manifest and the head, whatever --through says, and a directory that does not hold is refused (FLX-3408); the regeneration, the order and the windows run through --through. When a tick is not what the bundle gives, later ticks are not checked, and the report names them. The report names the bundle and the state directory it used, each with where it came from, and the run id, the input digest and the run digest it checked; a failing entity is named by its ordinal, never by its key. The privacy receipt (none recorded: never a pass), the entries and the statistical lines are not yet checked. Exit 0 when the record, the order and every window hold; exit 1 when one does not, and for a directory that does not hold (FLX-3408), a recorded run that does not generate again (FLX-3407) or whose files do not give its run digest (FLX-2110); exit 2 for a --through outside the committed ticks and for a clone with no committed tick.",
+    "description": "Read a clone directory without writing to it and check it. The record: every stored stream file is digested again, the head is rebuilt, and the world is regenerated from the bundle and the recorded run, so each tick's stored bytes and leaf must equal what the bundle gives, and the head the report prints is the bundle's; when a tick is not, the report prints the stored head and says it is not the bundle's. The report gives the tick length, which the head depends on. The order: the stored rows of a tick are in record order and record times do not go back. Each window of seven days from G: the history's lines (ADR 0017 section 14) and the events' lines (ADR 0027 section 10) on the versions table as the continuation made it, one violating entity failing the line. The directory's own check also covers every committed tick's stored file, its manifest and the head, whatever --through says, and a directory that does not hold is refused (FLX-3408); the regeneration, the order and the windows run through --through. When a tick is not what the bundle gives, later ticks are not checked, and the report names them. The report names the bundle and the state directory it used, each with where it came from, and the run id, the input digest and the run digest it checked; a failing entity is named by its ordinal, never by its key. The privacy receipt (none recorded: never a pass), the entries and the statistical lines are not yet checked. Exit 0 when the record, the order and every window hold; exit 1 when one does not, and for a directory that does not hold (FLX-3408), a recorded run that does not generate again (FLX-3407) or whose files do not give its run digest (FLX-2110); exit 2 for a --through outside the committed ticks, a bundle that is not a directory and a clone with no committed tick.",
     "epilog": null,
     "formatter_class": "_HelpFormatter",
     "defaults": {
