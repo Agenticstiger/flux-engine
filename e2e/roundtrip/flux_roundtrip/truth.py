@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Sequence
 
-from flux_engine.core.digest import digest_of_document
+from flux_engine.core.digest import digest_of_contract
 from flux_engine.seam.resolve import load_documents_exact
 
 TRUTH_DIR = Path(__file__).resolve().parents[1] / "truth"
@@ -36,7 +36,7 @@ def contract_digest(bundle: Path) -> str:
     """The digest the Simulation must pin for the contract in *bundle*."""
     documents = load_documents_exact(bundle / CONTRACT)
     (document,) = [doc for doc in documents if doc.get("id") == PRODUCT]
-    return digest_of_document(document, subject=f"contractDigest:{PRODUCT}").value
+    return digest_of_contract(document, subject=f"contractDigest:{PRODUCT}").value
 
 
 def pinned_digests(bundle: Path) -> List[str]:

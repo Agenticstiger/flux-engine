@@ -207,6 +207,25 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   plain numbers. A move that leaves the others nothing, a list whose other elements are all 0, or a rescale that
   would write a share below 0 is refused with `FLX-7101`, naming the list. A list another of whose elements is not an
   assumption or default number is refused with `FLX-3705` before the first run, since the fit would rewrite it.
+- `fluxsim init` refused its own bundle with `FLX-3105` ("provenance.contractDigest mismatch") for a contract that
+  holds a number with a fraction or an exponent, such as `completenessTarget: 0.95` under an expose's `qos`. The
+  engine digested such a number as a string, and the specification's validator digests it as a number, so the two
+  named the contract by different values. A contract is now digested as the specification digests it
+  (`flux_spec.validate.canonical_digest`), each decimal written as the RFC 8785 number it is (`0.50` is `0.5` and
+  `1.0` is `1`), by the writer in `init`, the seam, `ship` and the profile request. A decimal that has no such
+  number (past what a double holds) is refused with `FLX-1003`. A contract without a decimal keeps its digest, and
+  so does every bundle and recorded plan made from one. 0.14.0 and earlier have the same fault. `ship` reads the
+  bundle's own contract exactly for its checks, so a contract with a decimal is no longer withheld, and a bundle
+  whose contract file is not the one the seam attestation recorded (`0.95` respelled `0.950`) is withheld by
+  `contract.inBundle`. An unpinned contract with a decimal beyond what a double holds still resolves, and is
+  refused with `FLX-1003` where its digest is wanted. A profiler that checks the digest a request names, or that
+  recomputes a recorded private release against a new request, must digest the contract the same way:
+  `flux_stats.canonical.canonicalise(contract, decimals_as_numbers=True)`, then RFC 8785. A release recorded with
+  the old form of a contract that holds a decimal no longer matches a new request.
+  An unpinned emit whose contract holds a decimal now writes the specification's `contractDigest` in its header, so
+  its output and run digests differ from 0.14.0, and a run recorded earlier does not replay to its digest.
+  `ship`'s `contract.inBundle` check compares the bundle contract's bytes with the attested file digest, so any
+  byte change between run and ship, such as rewritten line endings, is withheld.
 
 ### Security
 
@@ -651,6 +670,23 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   against the bundle's `inputDigest`, the plan's digest and the pinned profile, and the statement's ledger against the
   run's privacy receipt. Any rule broken, or any check that could not be made, is refused (`FLX-4011`) by its name; a
   keyless bundle is refused as unverifiable here. A statement that passes is reported with its notes.
+- `fluxsim verify` fails a run whose output leaves a parent with fewer children than a relationship's `minChildren`
+  in the contract (FLUID 0.7.7, a whole number of 0 or more, default 0), with `FLX-2124`. Under `--update-golden` a failing run reports the same code as without it, a fidelity refusal ranking above `FLX-2124`. It reads the contract's
+  declared minimum, not the bundle's `counts` entry, so a layout that cannot carry a minimum, such as the foreign
+  key's spread, is held to it too. For each relationship of an emitted child table whose parent is emitted, it
+  counts the child rows of every parent key in the output over the key columns, a parent with no child as none and
+  a child row with a NULL key as belonging to no parent. The line names the child expose, the relationship and the
+  contract's minimum and holds no count of parents, keys or rows; `--json` carries the code and a
+  `minChildrenConformance` key with the problems, present only on a failure. A relationship whose parent the run
+  does not emit is skipped, and one whose parent repeats its key by version, or whose rows cannot be read, gets a
+  `minChildren ... not checked` line and a `minChildrenNotChecked` key in `--json`, and fails nothing. A parent row
+  whose key is NULL is no parent of any child, so it is not held to the minimum. A run below the minimum is not
+  met: the scorecard's `met` is false and `fluxsim ship` withholds it. A contract with no `minChildren`, or 0,
+  gives the `verify` output it gave before. The contract's minimum is read with the relationship's keys: a value
+  that is not a whole number of 0 or more written without a fraction (`2.0` is refused, as the run directory's copy of
+  a contract writes every decimal as a string), is above 2^62, or is above 1 on a `one_to_one` relationship is refused
+  with `FLX-3005`, naming the relationship. A `one_to_one` relationship with `minChildren` above 1 is refused by
+  `plan` and `run`, so a plan recorded from such a contract no longer applies.
 
 ## 0.14.0 - 2026-11-29
 

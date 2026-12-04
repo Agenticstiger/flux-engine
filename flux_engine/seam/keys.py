@@ -67,6 +67,7 @@ from typing import (
 from flux_engine.core.canonical import nfc
 from flux_engine.core.errors import ErrorCode, FluxError, register
 from flux_engine.seam.contract import CompiledExpose, LogicalKind
+from flux_engine.seam.counts import _MOST_MINIMUM
 
 __all__ = [
     "FLX_3005",
@@ -175,6 +176,9 @@ class Relationship:
     to_columns: Key
     cardinality: str
     join_type: str
+    #: ``minChildren``: the least number of rows of *source* every row of *target* has, ``0`` when
+    #: the contract declares none (or declares it in a FLUID version before 0.7.7).
+    min_children: int = 0
 
 
 @dataclass(frozen=True)
@@ -294,7 +298,7 @@ def keys_for_emit(
     *,
     expose_id: str,
     pinned: bool,
-    contract_digest: str,
+    contract_digest: Callable[[], str],
     contract_name: str,
     fidelity: Optional[Mapping[str, Any]],
     where: str,
@@ -305,7 +309,7 @@ def keys_for_emit(
     ``None`` for a contract whose FLUID version carries no keys the engine
     reads. Raises ``FLX-3005`` when a key does not resolve, ``FLX-3112`` when
     the contract declares keys and the emit pins no contract digest (the
-    message names *contract_digest*, the one to pin, and ends with
+    message names what *contract_digest* returns, the one to pin, and ends with
     *pin_note*), and ``FLX-3111`` when the emit's fidelity block declares
     ``unique`` against a key.
     """
@@ -316,7 +320,7 @@ def keys_for_emit(
         raise FluxError(
             FLX_3112,
             f"{where}: {contract_name} declares keys; pin provenance.contractDigest: "
-            f"{contract_digest!r}{pin_note()}",
+            f"{contract_digest()!r}{pin_note()}",
         )
     keys = contract_keys.expose(expose_id)
     check_unique_declarations(keys, fidelity, where=where)
@@ -544,7 +548,34 @@ def _relationship(
         to_columns=to_columns,
         cardinality=str(cardinality),
         join_type=str(join_type),
+        min_children=_min_children(entry, where, str(cardinality)),
     )
+
+
+def _min_children(entry: Mapping[str, Any], where: str, cardinality: str) -> int:
+    """A relationship's ``minChildren``: a whole number of 0 or more, ``0`` when it declares none.
+
+    As the schema reads it: an integer written without a fraction or an exponent. A decimal, ``2.0``
+    included, is refused: the run directory's copy of a contract is canonical JSON, which writes
+    every decimal as a string, so a minimum read from it as a decimal could not be read twice. A
+    bool, a string and a number with a fraction are not one either. It is at most what a ``counts``
+    entry takes, and at most 1 on a ``one_to_one`` relationship, whose parent has no more than one
+    child. The refusal names the relationship and never quotes the value.
+    """
+    if "minChildren" not in entry:
+        return 0
+    raw = entry["minChildren"]
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        raise FluxError(
+            FLX_3005,
+            f"{where}: minChildren is a whole number of 0 or more written without a fraction, "
+            "such as 1",
+        )
+    if raw > _MOST_MINIMUM:
+        raise FluxError(FLX_3005, f"{where}: minChildren is more than a counts entry takes")
+    if raw > 1 and cardinality == "one_to_one":
+        raise FluxError(FLX_3005, f"{where}: minChildren is at most 1 on a one_to_one relationship")
+    return raw
 
 
 def _key_columns(value: Any, where: str, code: ErrorCode = FLX_3005) -> Key:

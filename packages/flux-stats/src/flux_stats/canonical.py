@@ -23,6 +23,7 @@ no environment.
 
 from __future__ import annotations
 
+import math
 from decimal import Decimal
 from typing import Any, Dict, Mapping, Sequence
 
@@ -39,6 +40,7 @@ __all__ = [
     "JCS_MAX_SAFE_INTEGER",
     "canonicalise",
     "coerce_key",
+    "decimal_number",
     "render_decimal",
 ]
 
@@ -57,7 +59,11 @@ FLX_1003 = register(
     "RFC 8785 serialises JSON numbers through the IEEE 754 double domain, so "
     "an integer with magnitude above 2^53-1 has no canonical spelling. Carry "
     "a value this large as a decimal.Decimal (serialised as a string) or as "
-    "its hex or base64 encoding.",
+    "its hex or base64 encoding. A contract is digested with its decimals "
+    "written as numbers, so a decimal in a contract beyond what a double "
+    "holds (above about 1.8e+308 in magnitude) has no canonical spelling "
+    "either: it is refused where the contract is digested, and the contract "
+    "must hold a smaller number.",
 )
 
 FLX_1004 = register(
@@ -146,7 +152,28 @@ def coerce_key(key: Any) -> str:
     raise FluxError(FLX_1004, f"mapping key class {type(key).__name__!r}")
 
 
-def canonicalise(value: Any) -> Any:
+def decimal_number(value: Decimal) -> float:
+    """The number a contract's own reader gives for the decimal *value* read exactly.
+
+    A contract is also read by the specification's reference validator, whose YAML load
+    gives a number with a fraction or an exponent as a ``float``. This is that float: the
+    nearest double to the decimal, so ``Decimal("0.95")`` is ``0.95`` and RFC 8785 then
+    spells it as it spells the validator's. A decimal with no such number (a NaN or an
+    infinity, or one past what a double holds) has no RFC 8785 spelling and is refused.
+    """
+    if not value.is_finite():
+        raise FluxError(FLX_1006, f"Decimal is {value.to_eng_string()}")
+    number = float(value)
+    if not math.isfinite(number):
+        raise FluxError(
+            FLX_1003,
+            "a decimal beyond the range of a double has no RFC 8785 spelling "
+            "(RFC 8785 writes every number as a double)",
+        )
+    return number
+
+
+def canonicalise(value: Any, *, decimals_as_numbers: bool = False) -> Any:
     """Return *value* as JSON-ready Python, per KERNEL-SPEC §2.1.
 
     The result contains only ``str``, ``int``, ``bool``, ``None``,
@@ -155,6 +182,13 @@ def canonicalise(value: Any) -> Any:
     every ``Decimal`` has become its string spelling. The function is
     idempotent: canonicalising a canonical structure returns an equal
     structure.
+
+    With *decimals_as_numbers* each ``Decimal`` value becomes the ``float`` the
+    specification's own reader gives for it (:func:`decimal_number`) and RFC 8785 then
+    writes it as a number, as it does in a digest of a contract the validator takes
+    (``flux_spec.validate.canonical_digest``). The default is the form every other
+    document is hashed in, and the result of the option is for RFC 8785 to write and
+    nothing else.
 
     It writes the structure out in full: a value reached twice is written
     twice. :mod:`flux_stats.exact_yaml` bounds what a document read from
@@ -173,13 +207,13 @@ def canonicalise(value: Any) -> Any:
             )
         return value
     if isinstance(value, Decimal):
-        return render_decimal(value)
+        return decimal_number(value) if decimals_as_numbers else render_decimal(value)
     if isinstance(value, str):
         return nfc(value)
     if value is None:
         return None
     if isinstance(value, Mapping):
-        return _canonicalise_mapping(value)
+        return _canonicalise_mapping(value, decimals_as_numbers)
     if isinstance(value, (bytes, bytearray)):
         # Explicitly ahead of the Sequence branch: bytes are a sequence of
         # ints, and silently hashing them as one would be a rendering
@@ -187,17 +221,19 @@ def canonicalise(value: Any) -> Any:
         # renders BYTES as base64 at the seam).
         raise FluxError(FLX_1005, f"value class {type(value).__name__!r}")
     if isinstance(value, Sequence):
-        return [canonicalise(item) for item in value]
+        return [canonicalise(item, decimals_as_numbers=decimals_as_numbers) for item in value]
     raise FluxError(FLX_1005, f"value class {type(value).__name__!r}")
 
 
-def _canonicalise_mapping(mapping: Mapping[Any, Any]) -> Dict[str, Any]:
+def _canonicalise_mapping(
+    mapping: Mapping[Any, Any], decimals_as_numbers: bool = False
+) -> Dict[str, Any]:
     canonical: Dict[str, Any] = {}
     for raw_key, raw_value in mapping.items():
         key = coerce_key(raw_key)
         if key in canonical:
             raise FluxError(FLX_1007, f"canonical key {key!r} is produced by two source keys")
-        canonical[key] = canonicalise(raw_value)
+        canonical[key] = canonicalise(raw_value, decimals_as_numbers=decimals_as_numbers)
     # Sorted-key iteration order (KERNEL-SPEC §7's "iteration over any
     # mapping is by sorted key"). JCS re-sorts by UTF-16 code unit when it
     # serialises, so this does not decide the bytes -- it decides what a

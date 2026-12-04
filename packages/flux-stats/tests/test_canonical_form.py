@@ -11,7 +11,13 @@ from typing import Any
 
 import pytest
 
-from flux_stats.canonical import JCS_MAX_SAFE_INTEGER, canonicalise, coerce_key, render_decimal
+from flux_stats.canonical import (
+    JCS_MAX_SAFE_INTEGER,
+    canonicalise,
+    coerce_key,
+    decimal_number,
+    render_decimal,
+)
 from flux_stats.errors import FluxError
 
 pytestmark = pytest.mark.unit
@@ -59,3 +65,35 @@ def test_canonicalising_twice_changes_nothing() -> None:
     once = canonicalise({"a": [Decimal("1.0"), {"b": None}], "c": True, "d": (1, 2)})
     assert canonicalise(once) == once
     assert once["d"] == [1, 2]
+
+
+def test_a_decimal_is_the_number_a_contract_s_own_reader_gives_when_asked() -> None:
+    value = {"a": [Decimal("0.95"), {"b": Decimal("1.0")}], "c": Decimal("-0.0"), "d": 3}
+    assert canonicalise(value, decimals_as_numbers=True) == {
+        "a": [0.95, {"b": 1.0}],
+        "c": 0.0,
+        "d": 3,
+    }
+    assert canonicalise(value)["a"] == ["0.95", {"b": "1.0"}]  # the default is the string
+    assert decimal_number(Decimal("12345678901234567890.5")) == float("12345678901234567890.5")
+
+
+@pytest.mark.parametrize(
+    "value, code",
+    [
+        pytest.param(Decimal("NaN"), "FLX-1006", id="nan"),
+        pytest.param(Decimal("Infinity"), "FLX-1006", id="infinity"),
+        pytest.param(Decimal("1.0E+400"), "FLX-1003", id="past-the-doubles"),
+        pytest.param([{"x": Decimal("-1E+999")}], "FLX-1003", id="nested-past-the-doubles"),
+    ],
+)
+def test_a_decimal_with_no_number_is_refused_when_asked_for_numbers(value: Any, code: str) -> None:
+    with pytest.raises(FluxError) as refused:
+        canonicalise(value, decimals_as_numbers=True)
+    assert refused.value.code.code == code
+
+
+def test_a_float_is_still_refused_when_decimals_are_asked_for_as_numbers() -> None:
+    with pytest.raises(FluxError) as refused:
+        canonicalise([1.5], decimals_as_numbers=True)
+    assert refused.value.code.code == "FLX-1001"

@@ -184,7 +184,7 @@ from flux_engine.author.window import (
 )
 from flux_engine.core.canonical import JCS_MAX_SAFE_INTEGER, nfc
 from flux_engine.core.clock import format_rfc3339_ms
-from flux_engine.core.digest import digest_of_document
+from flux_engine.core.digest import digest_of_contract
 from flux_engine.core.errors import FluxError
 from flux_engine.expr2.errors import FLX_6204
 from flux_engine.generator.dates import DAY_MS as _DAY_MS
@@ -4640,7 +4640,7 @@ def _namespace_block(
 
 def _contract_digest(contract: Mapping[str, Any]) -> str:
     """The digest the Simulation's provenance and the profile request name the contract by."""
-    return digest_of_document(contract, subject=f"contractDigest:{contract['id']}").value
+    return digest_of_contract(contract, subject=f"contractDigest:{contract['id']}").value
 
 
 def _simulation_document(
