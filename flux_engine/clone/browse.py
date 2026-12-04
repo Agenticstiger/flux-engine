@@ -198,103 +198,111 @@ def _hides_directory(path: Path, budget: _Budget) -> bool:
     return any(_is_directory(entry) for entry in taken)
 
 
-def find_clones(
-    root: Union[str, Path],
-    *,
-    max_depth: int = LIST_MAX_DEPTH,
-    max_entries: int = LIST_MAX_ENTRIES,
-    max_clones: int = LIST_MAX_CLONES,
-    seconds: float = LIST_SECONDS,
-    clock: Callable[[], float] = time.monotonic,
-    include_root: bool = False,
-) -> Found:
-    """The directories under *root* that look like clones (:func:`looks_like_clone`), by name order.
+@dataclass(frozen=True)
+class Bounds:
+    """What a walk may spend: the limits :func:`find_clones` takes as keywords."""
 
-    No link is followed and a clone directory is not entered. The walk is bounded in what it
-    does, not only in what it returns: at most *max_depth* levels below *root*, *max_entries*
-    directory entries in all (counted as they are read, so a directory is stopped at the cap
-    rather than read whole), *max_clones* clones and *seconds* seconds on *clock*. When any of them,
-    or the depth limit, kept something unread, the result is ``truncated`` and says which in
-    ``reasons``. With *include_root*, the root itself counts when it is a clone.
-    """
-    base = Path(root)
-    if include_root and looks_like_clone(base):
-        return Found(clones=(Path("."),), truncated=False)
-    budget = _Budget(max_entries, seconds, clock)
-    found: List[Path] = []
-    if max_depth < 1:
-        return Found(clones=(), truncated=False)
-    pending: List[Tuple[Path, int]] = [(base, 0)]
-    stopped = False
-    while pending and not stopped:
-        current, depth = pending.pop()
-        if budget.out_of_time():
-            break
-        children, _ = budget.take(current)
+    max_depth: int = LIST_MAX_DEPTH
+    max_entries: int = LIST_MAX_ENTRIES
+    max_clones: int = LIST_MAX_CLONES
+    seconds: float = LIST_SECONDS
+    clock: Callable[[], float] = time.monotonic
+
+
+class _Walk:
+    """One walk of a root for clone directories, within its bounds."""
+
+    def __init__(self, base: Path, bounds: Bounds) -> None:
+        self.base = base
+        self.bounds = bounds
+        self.budget = _Budget(bounds.max_entries, bounds.seconds, bounds.clock)
+        self.found: List[Path] = []
+
+    def run(self) -> Found:
+        if self.bounds.max_depth < 1:
+            return Found(clones=(), truncated=False)
+        pending: List[Tuple[Path, int]] = [(self.base, 0)]
+        stopped = False
+        while pending and not stopped:
+            current, depth = pending.pop()
+            if self.budget.out_of_time():
+                break
+            subdirectories, stopped = self._visit(current, depth)
+            pending.extend(reversed(subdirectories))
+            if pending and self.budget.entries <= 0:
+                self.budget.note(f"the entry limit ({self.bounds.max_entries}) was reached")
+                break
+        self.found.sort()
+        reasons = self.budget.reasons
+        return Found(clones=tuple(self.found), truncated=bool(reasons), reasons=tuple(reasons))
+
+    def _visit(self, current: Path, depth: int) -> Tuple[List[Tuple[Path, int]], bool]:
+        """Look at the children of *current*; the directories to walk next and whether the walk is over."""
+        children, _ = self.budget.take(current)
         children.sort(key=lambda entry: entry.name)
         subdirectories: List[Tuple[Path, int]] = []
         for entry in children:
-            if budget.out_of_time():
-                stopped = True
-                break
+            if self.budget.out_of_time():
+                return subdirectories, True
             if not _is_directory(entry):
                 continue
-            path = Path(entry.path)
-            if looks_like_clone(path):
-                if len(found) >= max_clones:
-                    budget.note(f"the clone limit ({max_clones}) was reached")
-                    stopped = True
-                    break
-                found.append(path.relative_to(base))
-            elif depth + 1 < max_depth:
-                subdirectories.append((path, depth + 1))
-            elif _hides_directory(path, budget):
-                budget.note(f"the depth limit ({max_depth}) kept the directories below it unread")
-        pending.extend(reversed(subdirectories))
-        if pending and budget.entries <= 0:
-            budget.note(f"the entry limit ({max_entries}) was reached")
-            break
-    found.sort()
-    return Found(clones=tuple(found), truncated=bool(budget.reasons), reasons=tuple(budget.reasons))
+            if self._consider(Path(entry.path), depth, subdirectories):
+                return subdirectories, True
+        return subdirectories, False
+
+    def _consider(self, path: Path, depth: int, subdirectories: List[Tuple[Path, int]]) -> bool:
+        """Take *path* as a clone, or queue it, or note what the depth limit hides; true at the clone limit."""
+        if looks_like_clone(path):
+            if len(self.found) >= self.bounds.max_clones:
+                self.budget.note(f"the clone limit ({self.bounds.max_clones}) was reached")
+                return True
+            self.found.append(path.relative_to(self.base))
+        elif depth + 1 < self.bounds.max_depth:
+            subdirectories.append((path, depth + 1))
+        elif _hides_directory(path, self.budget):
+            self.budget.note(
+                f"the depth limit ({self.bounds.max_depth}) kept the directories below it unread"
+            )
+        return False
 
 
-def list_clones(
-    root: Union[str, Path],
-    *,
-    max_depth: int = LIST_MAX_DEPTH,
-    max_entries: int = LIST_MAX_ENTRIES,
-    max_clones: int = LIST_MAX_CLONES,
-    seconds: float = LIST_SECONDS,
-    clock: Callable[[], float] = time.monotonic,
-    include_root: bool = False,
-) -> Listing:
+def find_clones(root: Union[str, Path], *, include_root: bool = False, **limits: Any) -> Found:
+    """The directories under *root* that look like clones (:func:`looks_like_clone`), by name order.
+
+    No link is followed and a clone directory is not entered. The walk is bounded in what it
+    does, not only in what it returns, by the keywords of :class:`Bounds`: at most *max_depth*
+    levels below *root*, *max_entries* directory entries in all (counted as they are read, so a
+    directory is stopped at the cap rather than read whole), *max_clones* clones and *seconds*
+    seconds on *clock*. When any bound, or the depth limit, kept something unread, the result is ``truncated`` and
+    says which in ``reasons``. With *include_root*, the root itself counts when it is a clone.
+    """
+    bounds = Bounds(**limits)
+    base = Path(root)
+    if include_root and looks_like_clone(base):
+        return Found(clones=(Path("."),), truncated=False)
+    return _Walk(base, bounds).run()
+
+
+def list_clones(root: Union[str, Path], *, include_root: bool = False, **limits: Any) -> Listing:
     """The clones under *root*, each read once (:func:`read_clone`): what every surface lists.
 
-    It is :func:`find_clones` and one full open per clone it found, inside the same time budget.
-    A clone that looks like one and cannot be read just now is left out, and a clone the budget
-    left no time to read is too, with the reason in ``reasons``.
+    It is :func:`find_clones` (which takes the same keywords) and one full open per clone it found,
+    inside the same time budget. A clone that looks like one and cannot be read just now is left
+    out, and a clone the budget left no time to read is too, with the reason in ``reasons``.
     """
-    start = clock()
-    found = find_clones(
-        root,
-        max_depth=max_depth,
-        max_entries=max_entries,
-        max_clones=max_clones,
-        seconds=seconds,
-        clock=clock,
-        include_root=include_root,
-    )
+    bounds = Bounds(**limits)
+    start = bounds.clock()
+    found = find_clones(root, include_root=include_root, **limits)
     reasons = list(found.reasons)
     listed: List[Listed] = []
     for relative in found.clones:
-        if clock() - start >= seconds:
-            reason = f"the time budget ({seconds:g} s) ran out"
+        if bounds.clock() - start >= bounds.seconds:
+            reason = f"the time budget ({bounds.seconds:g} s) ran out"
             if reason not in reasons:
                 reasons.append(reason)
             break
-        where = Path(root) / relative
         try:
-            listed.append(Listed(path=relative, reading=read_clone(where)))
+            listed.append(Listed(path=relative, reading=read_clone(Path(root) / relative)))
         except _UNREADABLE:
             continue
     return Listing(clones=tuple(listed), truncated=bool(reasons), reasons=tuple(reasons))
@@ -340,6 +348,84 @@ def _columns_of(directory: CloneDirectory, streams: List[str]) -> Dict[str, List
     return named
 
 
+class _Spend:
+    """The byte budget of one peek, and the reasons any bound gave for keeping something back."""
+
+    def __init__(self, max_bytes: int) -> None:
+        self.max_bytes = max_bytes
+        self.used = 0
+        self.reasons: List[str] = []
+
+    def cut(self, reason: str) -> None:
+        if reason not in self.reasons:
+            self.reasons.append(reason)
+
+    def fits(self, size: int) -> bool:
+        """Whether *size* more bytes fit; the byte limit is a reason when they do not."""
+        if self.used + size > self.max_bytes:
+            self.cut(f"the byte limit ({self.max_bytes}) was reached")
+            return False
+        return True
+
+    def spend(self, size: int) -> bool:
+        """Take *size* bytes of the budget if they fit."""
+        if not self.fits(size):
+            return False
+        self.used += size
+        return True
+
+
+def _asked_streams(names: List[str], stream: Optional[str], spend: _Spend) -> List[str]:
+    """The streams a peek looks at: the one asked for, or the first :data:`PEEK_MAX_STREAMS`."""
+    if stream is not None and stream not in names:
+        raise CloneUsageError(f"the clone has no stream {stream!r}; its streams are {names}")
+    asked = names if stream is None else [stream]
+    if len(asked) > PEEK_MAX_STREAMS:
+        spend.cut(f"only the first {PEEK_MAX_STREAMS} streams are looked at")
+    return asked[:PEEK_MAX_STREAMS]
+
+
+def _streams_that_fit(wanted: List[str], columns: Dict[str, List[str]], spend: _Spend) -> List[str]:
+    """The *wanted* streams whose columns fit in the byte budget, in order, until one does not."""
+    peeked: List[str] = []
+    for name in wanted:
+        if not spend.spend(_size({name: columns[name]}) + 1):
+            break
+        peeked.append(name)
+    return peeked
+
+
+@dataclass(frozen=True)
+class _Look:
+    """What a peek reads: the streams, their columns and the most rows of one stream and tick."""
+
+    streams: List[str]
+    columns: Dict[str, List[str]]
+    rows: int
+
+
+def _entries_of_tick(
+    directory: CloneDirectory, tick: int, look: _Look, spend: _Spend
+) -> Tuple[List[Dict[str, Any]], bool]:
+    """The entries of one *tick*, one for each stream, and whether the byte budget is spent."""
+    segment = directory.segment_manifest(tick)
+    entries: List[Dict[str, Any]] = []
+    for name in look.streams:
+        entry: Dict[str, Any] = {
+            "tick": tick,
+            "stream": name,
+            "rowCount": segment["streams"][name].rows,
+            "rows": [],
+            "tooLarge": False,
+        }
+        if not spend.spend(_size(entry) + 1):
+            return entries, True
+        entries.append(entry)
+        if entry["rowCount"] and _fill(directory, entry, look.columns[name], look.rows, spend):
+            return entries, True
+    return entries, False
+
+
 def peek_clone(
     clone_dir: Union[str, Path],
     *,
@@ -365,56 +451,18 @@ def peek_clone(
     _check_bound("max_bytes", max_bytes, PEEK_MAX_BYTES)
     with CloneDirectory.open(clone_dir) as directory:
         names: List[str] = sorted(directory.manifest["streams"])
-        if stream is not None and stream not in names:
-            raise CloneUsageError(f"the clone has no stream {stream!r}; its streams are {names}")
-        asked = names if stream is None else [stream]
-        reasons: List[str] = []
-
-        def cut(reason: str) -> None:
-            if reason not in reasons:
-                reasons.append(reason)
-
-        wanted = asked[:PEEK_MAX_STREAMS]
-        if len(asked) > len(wanted):
-            cut(f"only the first {PEEK_MAX_STREAMS} streams are looked at")
+        spend = _Spend(max_bytes)
+        wanted = _asked_streams(names, stream, spend)
         columns = _columns_of(directory, wanted)
-        used = 0
-        peeked: List[str] = []
-        for name in wanted:
-            held = _size({name: columns[name]}) + 1
-            if used + held > max_bytes:
-                cut(f"the byte limit ({max_bytes}) was reached")
-                break
-            used += held
-            peeked.append(name)
+        peeked = _streams_that_fit(wanted, columns, spend)
+        look = _Look(peeked, columns, rows)
         committed = directory.committed_tick()
-        first = max(1, committed - ticks + 1)
         entries: List[Dict[str, Any]] = []
-        spent = False
-        for tick in range(committed, first - 1, -1):
+        for tick in range(committed, max(1, committed - ticks + 1) - 1, -1):
+            found, spent = _entries_of_tick(directory, tick, look, spend)
+            entries.extend(found)
             if spent:
                 break
-            segment = directory.segment_manifest(tick)
-            for name in peeked:
-                entry: Dict[str, Any] = {
-                    "tick": tick,
-                    "stream": name,
-                    "rowCount": segment["streams"][name].rows,
-                    "rows": [],
-                    "tooLarge": False,
-                }
-                frame = _size(entry) + 1
-                if used + frame > max_bytes:
-                    cut(f"the byte limit ({max_bytes}) was reached")
-                    spent = True
-                    break
-                used += frame
-                entries.append(entry)
-                if entry["rowCount"] == 0:
-                    continue
-                used, spent = _fill(directory, entry, columns[name], rows, used, max_bytes, cut)
-                if spent:
-                    break
         order = {name: index for index, name in enumerate(peeked)}
         entries.sort(key=lambda item: (item["tick"], order[item["stream"]]))
         return {
@@ -425,8 +473,8 @@ def peek_clone(
             "streamCount": len(names),
             "columns": {name: columns[name] for name in peeked},
             "peek": entries,
-            "truncated": bool(reasons),
-            "reasons": reasons,
+            "truncated": bool(spend.reasons),
+            "reasons": spend.reasons,
             "bounds": {
                 "ticks": ticks,
                 "rows": rows,
@@ -437,29 +485,22 @@ def peek_clone(
 
 
 def _fill(
-    directory: CloneDirectory,
-    entry: Dict[str, Any],
-    names: List[str],
-    rows: int,
-    used: int,
-    max_bytes: int,
-    cut: Callable[[str], None],
-) -> Tuple[int, bool]:
-    """Read the first *rows* rows of *entry*'s stream file as named rows; the bytes used and whether the budget is spent."""
+    directory: CloneDirectory, entry: Dict[str, Any], names: List[str], rows: int, spend: _Spend
+) -> bool:
+    """Read the first *rows* rows of *entry*'s stream file as named rows; true when the budget is spent."""
     data = directory.read_stream_tick(entry["stream"], entry["tick"], limit=_PEEK_FILE_LIMIT)
     if data is None:
         entry["tooLarge"] = True
-        return used, False
+        return False
     for line in data.split(b"\n"):
         if not line:
             continue
         if len(entry["rows"]) >= rows:
-            cut(f"only the first {rows} rows of a stream and tick are returned")
+            spend.cut(f"only the first {rows} rows of a stream and tick are returned")
             break
         # A named row is never smaller than the stored row, so a line that cannot fit is not parsed.
-        if used + len(line) + 1 > max_bytes:
-            cut(f"the byte limit ({max_bytes}) was reached")
-            return used, True
+        if not spend.fits(len(line) + 1):
+            return True
         try:
             values = json.loads(line)
             named = dict(zip(names, values, strict=True))
@@ -467,10 +508,7 @@ def _fill(
             raise CloneError(
                 "a stream file of the clone does not match the run's columns"
             ) from error
-        held = _size(named) + 1
-        if used + held > max_bytes:
-            cut(f"the byte limit ({max_bytes}) was reached")
-            return used, True
-        used += held
+        if not spend.spend(_size(named) + 1):
+            return True
         entry["rows"].append(named)
-    return used, False
+    return False

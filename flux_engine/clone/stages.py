@@ -43,6 +43,7 @@ from flux_engine.core.errors import FluxError
 __all__ = [
     "Glance",
     "Reading",
+    "UpOptions",
     "control_stage",
     "glance_at",
     "head_stage",
@@ -994,35 +995,53 @@ def _bundle_facts(bundle: Union[str, Path, None], profile: Union[str, Path, None
     return input_digest_of(loaded, kernel=DEFAULT_KERNEL).ref.value, badge_of_pin(pinned)
 
 
+@dataclass(frozen=True)
+class UpOptions:
+    """The arguments of a start besides its bundle, as :func:`up_plan_stage` takes them."""
+
+    ticks: Optional[int] = None
+    until: Optional[str] = None
+    clone_dir: Union[str, Path, None] = None
+    tick: Optional[str] = None
+    pace: Optional[str] = None
+    state_dir: Union[str, Path, None] = None
+    profile: Union[str, Path, None] = None
+
+
 def up_plan_stage(
-    bundle: Union[str, Path, None] = None,
-    *,
-    ticks: Optional[int] = None,
-    until: Optional[str] = None,
-    clone_dir: Union[str, Path, None] = None,
-    tick: Optional[str] = None,
-    pace: Optional[str] = None,
-    state_dir: Union[str, Path, None] = None,
-    profile: Union[str, Path, None] = None,
+    bundle: Union[str, Path, None] = None, options: Optional[UpOptions] = None
 ) -> StageResult:
     """What ``up`` with ``detach=True`` and the same arguments would start, and nothing written.
 
-    It refuses what the start would refuse before it does any work (:func:`_check_up`: the stop
-    condition, the pace, the tick, an ``until``, a clone directory that holds anything; and that a
-    detached start is possible here), and that *bundle* opens or is the demo world. The artifacts
-    name the clone directory and state directory, the tick length, the world (``demo`` or
-    ``bundle``), the digest of what the clone would be made of (``bundleDigest``) and its
-    ``badge``. A surface that shows a plan before it starts one calls this.
+    *options* holds the rest of the arguments of the start (:class:`UpOptions`). It refuses what
+    the start would refuse before it does any work (:func:`_check_up`: the stop condition, the
+    pace, the tick, an ``until``, a clone directory that holds anything; and that a detached start
+    is possible here), and that *bundle* opens or is the demo world. The artifacts name the clone
+    directory and state directory, the tick length, the world (``demo`` or ``bundle``), the digest
+    of what the clone would be made of (``bundleDigest``) and its ``badge``. A surface that shows
+    a plan before it starts one calls this.
     """
+    chosen = options or UpOptions()
 
     def work() -> StageResult:
         request = _UpRequest(
-            bundle, ticks, until, clone_dir, tick, pace, None, True, state_dir, None, profile, False
+            bundle,
+            chosen.ticks,
+            chosen.until,
+            chosen.clone_dir,
+            chosen.tick,
+            chosen.pace,
+            None,
+            True,
+            chosen.state_dir,
+            None,
+            chosen.profile,
+            False,
         )
         plan = _check_up(request)
         _require_detach_possible()
         _fluxsim()
-        digest, badge = _bundle_facts(bundle, profile)
+        digest, badge = _bundle_facts(bundle, chosen.profile)
         return StageResult(
             stage="clone-up-plan",
             exit_code=0,

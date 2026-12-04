@@ -385,12 +385,14 @@ class ToolSet:
             await asyncio.to_thread(
                 stages.up_plan_stage,
                 bundle_path,
-                ticks=ticks,
-                until=until,
-                clone_dir=target,
-                tick=tick,
-                pace=pace,
-                state_dir=self.root.path / STATE_DIRECTORY,
+                stages.UpOptions(
+                    ticks=ticks,
+                    until=until,
+                    clone_dir=target,
+                    tick=tick,
+                    pace=pace,
+                    state_dir=self.root.path / STATE_DIRECTORY,
+                ),
             )
         )
         return dict(result.artifacts)
