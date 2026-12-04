@@ -226,6 +226,13 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   its output and run digests differ from 0.14.0, and a run recorded earlier does not replay to its digest.
   `ship`'s `contract.inBundle` check compares the bundle contract's bytes with the attested file digest, so any
   byte change between run and ship, such as rewritten line endings, is withheld.
+- `fluxsim init --history` refused a history file that tracks a foreign key into a table the profile releases whole
+  (`references`), such as a lease's plant key into a public plant catalogue, with `FLX-3403` ("declares no
+  levels"), though `init` declares the table's keys as the column's levels when it infers the history itself. The
+  declared history now does the same: such a column with no levels of its own declares the table's keys at equal
+  weights, and the file's `initial` and `transitions` are read against them, so every key a run writes is a
+  catalogue key. A key into a table not published whole, and a column that keeps the levels its profile counts, are
+  written as before, and every other bundle keeps its bytes.
 
 ### Security
 

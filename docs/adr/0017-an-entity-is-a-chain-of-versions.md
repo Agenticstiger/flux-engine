@@ -1284,3 +1284,21 @@ release says the column moves.
   nothing of any move. The `untracked` share is still not written where a group it sums is withheld. A profile that
   withholds no cell of a tracked column writes the bundle it wrote before, and no recorded plan moves: the reading is
   `init`'s alone.
+
+## Amendment of 2026-12-05: a declared history tracks a foreign key into a reference table
+
+The amendment of 2026-11-24 declared a reference table's keys as the levels of a foreign key the history `init`
+infers tracks. A history file (`init --history`) that tracks the same column got no such declaration, so the column
+declared no levels and plan refused the bundle (`FLX-3403`, "declares no levels"), though the profile publishes
+every key. A private release meets this first: it publishes a catalogue whole and counts no levels for the key.
+
+- **The levels.** A column a declared history's `tracked` names that is a to-one, one-column foreign key into an
+  expose the profile releases whole, and that declares no levels of its own, declares that table's keys as its
+  levels, at equal weights, with the same reason as an inferred history's. Its `initial` and `transitions` are the
+  file's, and plan refuses a level that is no key.
+- **What stays.** A key into a table whose keys are not all published, or a column that keeps the levels its profile
+  counts (each a key), is written as before. Counted levels a key cannot keep are set aside for a uniform draw, as
+  before, so such a column takes the table's keys. The file's numbers stay "declared by --history" and the profile's
+  history stays unused.
+- **What moves.** A bundle written with a history file that tracks such a foreign key, which plan refused before.
+  Every other bundle keeps its bytes, and the generator is unchanged.
