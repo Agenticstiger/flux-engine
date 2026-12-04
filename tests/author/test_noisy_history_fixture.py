@@ -31,8 +31,9 @@ FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "noisy-history"
 
 _SHARED = {
     "persona.flux.yml": "87c142930f93df2049f288ddc27d4c3154bdacb5d7f709dcac0008a82c44bd10",
+    # A private release's request asks the history with init's default weights (request format 1-4-0).
     "requests/assumptions.profile-request.yml": (
-        "1de03aecd29e85f54dd82f12abc9778c6a3e8c1c4e77904f511f6612257b3e9b"
+        "3ba692f06ed4b90f2896fc46c2b48d142e3a127481fb1072c6e9631232e4bcc8"
     ),
     "tiers.fluid.yaml": "07e205aea1a33be4635a58caa632e3924d5ca72c2d6ae873af423383de794f6f",
     "world.flux.yml": "24d3a3ccbfa14f76aed0ba614366a82c0d563d36e0ba7751b431a822bd3a5a2e",

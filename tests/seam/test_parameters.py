@@ -581,7 +581,7 @@ _KEY_SETS = [
     (
         projections._PERIODS_KEYS,
         ("periods", "#"),
-        {"emit", "of", "column", "grain", "match", "from", "through"},
+        {"emit", "of", "column", "grain", "match", "from", "through", "dates"},
     ),
     (projections._KIND_KEYS, ("periods", "#", "kinds", "#"), {"when", "overrides"}),
     (projections._LEVEL_KEYS, ("periods", "#", "kinds", "#", "count"), set()),

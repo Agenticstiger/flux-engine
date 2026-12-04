@@ -5,9 +5,10 @@
 """The request ``init`` writes for a private release asks for the noisy history and null counts.
 
 A profile released under differential privacy cannot state a table's history or a column's null
-count exactly, so the request written beside its bundle names request format 1-3-0 and asks for
-``history`` where the contract declares a validity window and ``nullCount/2`` for each column the
-contract allows to be NULL. A release that is not private keeps the format and the bytes it had.
+count exactly, so the request written beside its bundle asks for ``history`` where the contract
+declares a validity window, with the default weights of request format 1-4-0, and ``nullCount/2``
+for each column the contract allows to be NULL (format 1-3-0 when it asks no history). A release
+that is not private asks no null count.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from flux_stats.request import (
     NULL_COUNT,
     REQUEST_SCHEMA_URL,
     REQUEST_SCHEMA_URL_1_3_0,
+    REQUEST_SCHEMA_URL_1_4_0,
     ProfileRequest,
     RequestColumn,
     RequestHistory,
@@ -118,5 +120,5 @@ def test_a_table_with_a_validity_window_asks_for_its_history() -> None:
     ended = {column.name: column for column in by_name["subscription_version"].columns}
     assert ended["valid_to"].statistics == (NULL_COUNT,)  # the one column that may be NULL
     assert ended["plan"].statistics == ("levelHistogram/1",)
-    assert REQUEST_SCHEMA_URL_1_3_0 in render_request(asked)
+    assert REQUEST_SCHEMA_URL_1_4_0 in render_request(asked)  # a history ask holds the weights
     assert load_request_text(render_request(asked)) == asked

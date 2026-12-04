@@ -73,6 +73,32 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   adds the clock and clone schemas and an enforcement window; the engine reads none of it yet and answers the same
   under both. An audited decision is checked against the newest enforcement schema the installed release carries,
   so a decision with a `windowRemaining` is accepted under 0.6.x.
+- `fluxsim init` asks the history of every table whose contract declares a validity window: exactly one natural
+  entity, and a start and an end of one `DATE` or `TIMESTAMP` type, the test a history is written by. A first
+  request written from a contract alone asks `history: {}` of each such table; a request beside a bundle asks it of
+  the tables it holds, for an exact release where the profile publishes no history and for a private release of
+  every such table. A request that asks a history for a private release, and every first request that asks one,
+  holds the default weights of request format 1-4-0: 1 for each other class it asks and, for `history`, the number
+  of those classes, so the history members get at least half of the owner's total. A request beside an exact
+  release names 1-3-0 and holds no weights. A request beside a private release now asks the history only of tables
+  with one natural entity and a start and an end of one type, where it asked any table with both window ends
+  before. Requests for contracts with no validity window keep their bytes (PROFILE-REQUEST-SPEC.md sections 8 and 9).
+- `fluxsim init --history` gives a declared history entry the contract's lifecycle where the file sets none: the
+  natural entity's `lifecycle.activation` as its `activation`, and its `lifecycle.endMarker` as a `finalVersion`
+  end whose share is the rows the marker's column holds on its value over the entry's entities, as init's own
+  history writer does. A member the file sets keeps the file's value, and each member given says so in the notes.
+- `fluxsim init` holds a history it writes inside its parents' lifetimes (`parent.lifetime: true`) where the bundle
+  gives the parent expose a `lifetimes` entry and the parent is not itself a history, so a version never starts
+  before its parent row or outlives it. The key is written only where the declared numbers prove that no parent row
+  can leave an entity no room for a version, at any scale: the parent's start range and lifetime (a duration
+  histogram or the end's range), the contract's range rules on the history's validity columns, and the history's
+  own window and `until`. A parent
+  that is itself a period (the child of a `within` lifetime) and a history a projection copies prove nothing. Where
+  they do not, init writes no key and says so in its notes. The authoring check now reads the parent's lifetime as
+  `plan` does.
+- The parameter register lists a history declared with `fluxsim init --history` one member at a time, as it lists
+  a history init writes (`entities`, `versions`, `start`, `length`, `reasons`, `parent/minChildren`, `end/share`
+  and each tracked column's `initial` and `transitions`), so `fluxsim fit` can move one member of it.
 
 ### Fixed
 
@@ -148,6 +174,18 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   now says it is the stored head and not the bundle's, and `--json` gives `head` as null with the stored one in
   `storedHead`. A bundle that is not a directory now exits 2, since nothing was checked, and the report gives the
   clone's tick length (`tickMs`, a decimal string as in `clone status`), which the head depends on.
+- `init` now keeps a DATE column that only a periodic table declares, such as a billing date, inside its row's period
+  and inside the validity of the row's version. It used to fall anywhere in the window, so most rows held a date
+  outside their own period. The bundle lists such columns in a new `dates` member of the `periods` entry, and
+  `verify` reports `period:dates_within` for it. A bundle without `dates` is read, hashed and generated as before.
+- `fluxsim fit` stopped with `FLX-7101` when a candidate moved one share of a list of shares (`levelWeights`,
+  `binWeights`, `weights`, a `*WeightsGiven` row), since the list no longer summed to its total. The other elements
+  of that list are now scaled by one factor so the list keeps the total it had (1 for shares, the sum of the weights
+  for relative weights), in the candidate that is run and in the patch and calibrated bundle written, as plain
+  `replace` operations registered as calibrated; every other list keeps its bytes, and so does a list that is not
+  plain numbers. A move that leaves the others nothing, a list whose other elements are all 0, or a rescale that
+  would write a share below 0 is refused with `FLX-7101`, naming the list. A list another of whose elements is not an
+  assumption or default number is refused with `FLX-3705` before the first run, since the fit would rewrite it.
 
 ### Security
 
@@ -512,6 +550,26 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   anything is written. Without the flag every file is the bytes it was. The Simulation is read back after the
   block is written and must be the original plus the block. The next block ends with `clone try` and `clone up` hints, and `--json` gains `artifacts.clone` with `histories`, `streams`, `refusals` and `next`. `fluxsim clone try`
   gains `--profile FILE` for a bundle whose Simulation pins a profile, which every bundle `init` writes from a profile does.
+- `flux_stats.request` reads profile request format 1-4-0 (PROFILE-REQUEST-SPEC.md section 9): a top-level
+  `weights` that weighs the classes of statistics a request asks against each other, each a whole number from 1 to
+  1 000 000. It names every asked class and no other; an unknown class, a class the request asks nothing of, an asked
+  class it does not weigh, a weight out of range, and `weights` in a document that names an earlier format are each
+  refused with `FLX-5038`, naming the class. `ProfileRequest.weights` holds them in class name order,
+  `asked_classes` says which classes a request asks, and the writer names 1-4-0 only for a request that holds
+  weights, so every other request keeps its format and its bytes.
+- A `Perfbench` workflow runs `tools/perfbench` on a Linux runner, on demand and on a pull request that changes the
+  harness: the ceiling probe over the job-count ladder, the per-PR comparison against a base revision (the latest `v*`
+  tag by default) and the ladder sweep judged by `tools/perfbench/targets.json`, whose shares of the runner's own ceiling
+  judge a hosted runner and a larger one alike. A `runner` input picks a larger runner. Results go to the job summary and
+  an artifact; only a measurement not taken, bytes that differ across job counts or a usage error fail the job.
+- A history file (`fluxsim init --history`) may carry `lifetimes` entries, spelled as the bundle's own. Each is checked
+  with the bundle's lifetime checks and refused (exit 1) in these cases: an unknown key, an emit init does not write,
+  two entries for one emit, a start equal to its end, a column that is not DATE or TIMESTAMP or ends of two types, and
+  a lifetime on a history's own emit. Refusals name `lifetimes[i]`; a malformed duration histogram is refused by the
+  bundle's own reader, which names the column. A file lifetime replaces the
+  one init would write for that emit, and every entry that reads a lifetime (`within`, exposures, rates, the end
+  column's range, a history's `parent.lifetime`) is written against the lifetime in force. A file with no
+  `lifetimes` writes the bundle it wrote before.
 - Planned, and in no release: `fluxsim models lock` and `fluxsim models check`, two commands of the hidden `models`
   command in `flux-engine-agentic`, which is not published. `models lock FILE... --name NAME` hashes model files below
   the lock's directory, opening each without following a link at any step, and adds an entry to a model lock

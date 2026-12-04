@@ -529,7 +529,7 @@ def test_a_fit_that_moves_nothing_writes_no_bundle_and_says_so(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
 ) -> None:
     bundle = make(tmp_path)
-    monkeypatch.setattr(fit_module, "_operations", lambda parameters, values: ())
+    monkeypatch.setattr(fit_module, "_operations", lambda parameters, values, share_lists: ((), ()))
     outcome = run_fit(request(bundle, tmp_path))
     assert not outcome.calibrated and outcome.bundle is None
     assert not (tmp_path / "calibrated").exists()

@@ -1,0 +1,174 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: Perfbench
+
+# tools/perfbench on a Linux runner: the ceiling probe, the per-PR comparison
+# against a base revision (the latest release tag by default), and a job-count
+# ladder judged by tools/perfbench/targets.json. Every speed target there is a
+# share of the ceiling the runner itself measures, so the same file judges a
+# 4-CPU hosted runner and a larger one. It measures and reports; it runs on
+# demand, and on a pull request that changes the harness, so the harness is
+# exercised on Linux before it merges. The results are kept as an artifact and
+# written to the job summary.
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner label (a larger runner needs its runner group first)"
+        type: string
+        default: ubuntu-latest
+      base_rev:
+        description: "Base revision for the per-PR comparison (empty: the latest v* tag)"
+        type: string
+        default: ""
+      cases:
+        description: "perfbench --cases for the ladder sweep"
+        type: string
+        default: "links-xl,links,large,counts,temporal,history,chain"
+  pull_request:
+    paths:
+      - "tools/perfbench/**"
+      - ".github/workflows/perfbench.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perfbench-${{ github.ref }}-${{ inputs.runner || 'ubuntu-latest' }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    # Naming bash is what turns on `-o pipefail` (see ci.yml).
+    shell: bash
+    working-directory: flux-engine
+
+env:
+  PYTHONUNBUFFERED: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  VECLIB_MAXIMUM_THREADS: "1"
+  NUMEXPR_NUM_THREADS: "1"
+
+jobs:
+  perfbench:
+    name: Perfbench (${{ inputs.runner || 'ubuntu-latest' }})
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: flux-engine
+          persist-credentials: false
+          # --base-rev reads the base with git archive, so the tags and their
+          # history have to be here.
+          fetch-depth: 0
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            flux-engine/pyproject.toml
+            flux-engine/packages/flux-stats/pyproject.toml
+
+      - name: Install flux_engine and flux-stats
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e packages/flux-stats -e ".[dev]"
+          mkdir -p out
+          # perfbench returns 2 (a byte changed against the base) before 1 (bytes differ across job
+          # counts) and 5 (a measurement not taken), so a run that exits 2 or 4 is read again here:
+          # it fails when its saved results hold either of the other two.
+          cat > out/clean.py <<'PY'
+          import json, sys
+          saved = json.load(open(sys.argv[1]))
+          bad = {k: saved.get(k) for k in ("problems", "unmeasured") if saved.get(k)}
+          print(json.dumps(bad, indent=1) if bad else "no problems, every cell measured")
+          sys.exit(1 if bad else 0)
+          PY
+          # the findings perfbench prints to stderr (a changed byte, bytes differing across job
+          # counts, a cell not measured, a slower world), copied into the job summary
+          cat > out/findings.sh <<'SH'
+          lines=$(grep -E 'MISMATCH|NOT BIT-EXACT|UNMEASURED|SLOWER' "$1" | head -n 60)
+          if [ -n "$lines" ]; then printf '\nFindings:\n\n```\n%s\n```\n\n' "$lines"; fi
+          SH
+
+      - name: Choose the base revision
+        id: base
+        env:
+          BASE_REV: ${{ inputs.base_rev }}
+        run: |
+          if [ -z "$BASE_REV" ]; then
+            BASE_REV=$(git describe --tags --abbrev=0 --match 'v*' HEAD)
+          fi
+          git rev-parse --verify --quiet "$BASE_REV^{commit}" > /dev/null
+          echo "rev=$BASE_REV" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Perfbench on $(nproc) CPUs"
+            echo
+            echo "Base revision: \`$BASE_REV\`; head: \`$(git rev-parse --short HEAD)\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Each step keeps its exit code in the summary. A measurement that was
+      # not taken (5), bytes that differ across job counts (1) or a usage
+      # error fail the job; a slower world (4), a byte change against the base
+      # (2) or a missed milestone target (3) are reported, since this
+      # workflow measures and does not gate.
+      - name: Ceiling probe (job-count ladder)
+        run: |
+          rc=0
+          python tools/perfbench/perfbench.py --idle-wait 600 --ceiling --cases none --jobs ladder \
+            --ceiling-repeats 7 --save out/ceiling.json --md out/ceiling.md 2> out/ceiling.err || rc=$?
+          cat out/ceiling.err >&2
+          { echo "### Ceiling (exit $rc)"; echo; cat out/ceiling.md || true; } >> "$GITHUB_STEP_SUMMARY"
+          bash out/findings.sh out/ceiling.err >> "$GITHUB_STEP_SUMMARY"
+          [ "$rc" -eq 0 ]
+
+      - name: Per-PR comparison against the base revision
+        env:
+          BASE_REV: ${{ steps.base.outputs.rev }}
+        run: |
+          rc=0
+          python tools/perfbench/perfbench.py --idle-wait 600 --per-pr --base-rev "$BASE_REV" --probe \
+            --save out/per-pr.json --md out/per-pr.md 2> out/per-pr.err || rc=$?
+          cat out/per-pr.err >&2
+          { echo "### Per-PR against $BASE_REV (exit $rc)"; echo; cat out/per-pr.md || true; } >> "$GITHUB_STEP_SUMMARY"
+          bash out/findings.sh out/per-pr.err >> "$GITHUB_STEP_SUMMARY"
+          case "$rc" in 0|2|4) python out/clean.py out/per-pr.json ;; *) exit "$rc" ;; esac
+
+      - name: Ladder sweep and milestone targets
+        env:
+          CASES: ${{ inputs.cases || 'links-xl,links,large,counts,temporal,history,chain' }}
+        run: |
+          rc=0
+          # the targets are judged on this file's ceiling, so it gets the probe step's repeats
+          python tools/perfbench/perfbench.py --idle-wait 600 --cases "$CASES" --jobs ladder --probe --ceiling \
+            --ceiling-repeats 7 --save out/ladder.json --md out/ladder.md 2> out/ladder.err || rc=$?
+          cat out/ladder.err >&2
+          { echo "### Ladder (exit $rc)"; echo; cat out/ladder.md || true; } >> "$GITHUB_STEP_SUMMARY"
+          bash out/findings.sh out/ladder.err >> "$GITHUB_STEP_SUMMARY"
+          case "$rc" in 0) python out/clean.py out/ladder.json ;; *) exit "$rc" ;; esac
+          rc=0
+          python tools/perfbench/perfbench.py --check-targets tools/perfbench/targets.json \
+            --from out/ladder.json > out/targets.txt 2>&1 || rc=$?
+          {
+            echo "### Targets (exit $rc)"
+            echo
+            echo "summed-memory reads nothing here: it compares with a baseline given with --against."
+            echo
+            echo '```'; cat out/targets.txt; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          case "$rc" in 0|3) ;; *) exit "$rc" ;; esac
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: perfbench-${{ github.run_id }}-${{ github.run_attempt }}
+          path: flux-engine/out/
+          if-no-files-found: warn
+          retention-days: 30

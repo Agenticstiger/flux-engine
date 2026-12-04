@@ -100,7 +100,7 @@ from flux_engine.author.columns import (
     weighted_span,
     widen_key_span,
 )
-from flux_engine.author.copula import CopulaPlan, declare_copula
+from flux_engine.author.copula import CopulaPlan, _given_parents, declare_copula
 from flux_engine.author.date_spread import DateSpread, declared_spread
 from flux_engine.author.date_spread import bin_edge_ms as _milliseconds
 from flux_engine.author.dates import (
@@ -145,6 +145,7 @@ from flux_engine.author.history import (
     Published,
     declare_date_ranges,
     declared_end,
+    declared_lifecycle_members,
     decline_history,
     restate_assumptions,
     write_history,
@@ -168,7 +169,11 @@ from flux_engine.author.projection import (
     span_primary_key,
 )
 from flux_engine.author.ranges import column_range
-from flux_engine.author.replace import ask_for_private_release, replacements_for
+from flux_engine.author.replace import (
+    ask_for_history,
+    ask_for_private_release,
+    replacements_for,
+)
 from flux_engine.author.stored import STORE_MIN_CELLS, externalise_tables, write_scratch_files
 from flux_engine.author.window import (
     WINDOW_END_LIMIT_MS,
@@ -182,6 +187,7 @@ from flux_engine.core.clock import format_rfc3339_ms
 from flux_engine.core.digest import digest_of_document
 from flux_engine.core.errors import FluxError
 from flux_engine.expr2.errors import FLX_6204
+from flux_engine.generator.dates import DAY_MS as _DAY_MS
 from flux_engine.generator.relations import filled_key_bins
 from flux_engine.generator.statistics import FLX_3402
 from flux_engine.governance.privacy import effective_floors, sensitivities_of
@@ -1991,6 +1997,8 @@ def _cite_and_replace(
     ledger.replacements = replaceable
     if asked is not None and "privacy" in pinned:
         asked = ask_for_private_release(asked, document, column_domains(document))
+    elif asked is not None:
+        asked = ask_for_history(asked, document, pinned)
     return cited, asked
 
 
@@ -3009,6 +3017,14 @@ def _projections(
             table=tables.get(expose.expose_id),
             window=window,
             spans=_date_spans(expose, contract),
+            blocked=frozenset(expose.derives)
+            | frozenset(expose.dependents)
+            | frozenset(expose.copies)
+            | frozenset(plan.name for plan in expose.columns if plan.fixed)
+            | frozenset(expose.drawn_by_cliques)
+            | frozenset(expose.aggregated)
+            | frozenset(expose.guarded)
+            | _given_parents(expose.columns),
         )
         for expose in exposes
         if not expose.reference
@@ -3500,7 +3516,8 @@ def _declared_exempt(
         exempt.update(key)
     if isinstance(entry.get("activation"), str):
         exempt.add(str(entry["activation"]))
-    for tracked in entry.get("tracked") or ():
+    listed = entry.get("tracked")
+    for tracked in listed if isinstance(listed, list) else ():
         if isinstance(tracked, Mapping) and isinstance(tracked.get("column"), str):
             exempt.add(str(tracked["column"]))
     end = entry.get("end")
@@ -3530,8 +3547,11 @@ def _ended_status(expose: AuthoredExpose, entry: Mapping[str, Any]) -> None:
     column, value = end.get("column"), end.get("value")
     if not isinstance(column, str) or not isinstance(value, str):
         return
+    listed = entry.get("tracked")
     tracked = {
-        str(item.get("column")) for item in entry.get("tracked") or () if isinstance(item, Mapping)
+        str(item.get("column"))
+        for item in (listed if isinstance(listed, list) else ())
+        if isinstance(item, Mapping)
     }
     plan = next((item for item in expose.columns if item.name == column), None)
     levels = plan.declaration.get("levels") if plan is not None else None
@@ -3621,12 +3641,49 @@ def _declared_histories(
     for entry in entries:
         expose = by_emit[str(entry["emit"])]
         plans = {plan.name: plan for plan in expose.columns}
+        _lifecycle_of_declared(expose, entry, keys, contract, window, result)
         declare_date_ranges(
             plans, expose.kinds, window, _declared_exempt(expose, entry, keys, contract)
         )
         _ended_status(expose, entry)
         _parent_key(expose, entry, keys)
     return result
+
+
+#: Why the ``end.share`` of a declared entry that init filled in from the contract is assumed.
+_END_SHARE_DERIVED = (
+    "init derived it from the contract's lifecycle.endMarker: the rows its column holds on the "
+    "marker's value, over the entities; the history file sets no end."
+)
+
+
+def _lifecycle_of_declared(
+    expose: AuthoredExpose,
+    entry: Dict[str, Any],
+    keys: ContractKeys,
+    contract: Mapping[str, Any],
+    window: Tuple[str, str],
+    result: _Histories,
+) -> None:
+    """Give a declared entry the ``activation`` and the ``end`` of the contract's lifecycle that it sets none of."""
+    source = HistorySource(
+        expose_id=expose.expose_id,
+        table={},
+        rows=expose.rows,
+        plans={plan.name: plan for plan in expose.columns},
+        kinds=expose.kinds,
+        contract_expose=contract["exposes"][expose.index],
+        keys=keys.expose(expose.expose_id),
+        window=window,
+        minimum_cell=0,
+        fractional_bits=0,
+        set_by_rules=frozenset(expose.derives) | frozenset(expose.copies) | expose.dependents,
+    )
+    members, notes = declared_lifecycle_members(source, entry)
+    entry.update(members)
+    result.notes.extend((f"{expose.expose_id}: {subject}", text) for subject, text in notes)
+    if "end" in members:
+        result.derived.setdefault(expose.expose_id, {})[("end", "share")] = _END_SHARE_DERIVED
 
 
 def _declared_projections(
@@ -4744,6 +4801,11 @@ def _namespace_labels(
         # The numbers under the keys the file declares are its own, not statistics of the
         # profile's history: every counted position under them is assumed, one entry for each.
         found.extend(_declared_labels(namespace, profile))
+        for at, entry in enumerate(namespace.get(HISTORY_KEY) or ()):
+            for member, reason in (derived or {}).get(str(entry["emit"]), {}).items():
+                place_at = (HISTORY_KEY, str(at)) + member
+                found[:] = [item for item in found if item[0] != place_at]
+                found.append((place_at, assumed(reason)))
     else:
         for entry in namespace.get(HISTORY_KEY) or ():
             place(
@@ -4773,13 +4835,36 @@ def _namespace_labels(
 _DECLARED_KEYS = frozenset({HISTORY_KEY, SNAPSHOTS_KEY, EVENTS_KEY, PERIODS_KEY, ASOF_KEY})
 
 
+def _history_member_depth(path: Tuple[str, ...]) -> int:
+    """How many tokens of *path*, a counted number of a ``history`` entry, name its member.
+
+    The key and the entry's index come first. A tracked column's member is below its index
+    (``tracked``, the index, ``initial`` or ``transitions``), a ``parent`` or ``end`` member is one
+    key down, and every other statistic is the one key.
+    """
+    member = path[2:3]
+    if member == ("tracked",):
+        return min(len(path), 5)
+    if member in (("parent",), ("end",)):
+        return min(len(path), 4)
+    return min(len(path), 3)
+
+
 def _declared_labels(
     namespace: Mapping[str, Any], profile: Mapping[str, Any]
 ) -> List[Tuple[Tuple[str, ...], Basis]]:
-    """One assumed label for each entry (or key) of the declared keys that holds a counted number."""
+    """One assumed label for each entry (or key) of the declared keys that holds a counted number.
+
+    A ``history`` entry is labelled one member at a time, as init's own history is: each of its
+    statistics (``versions``, ``start``, ``length``, ``reasons``, a member of ``parent`` or of
+    ``end``) and each ``initial`` and ``transitions`` of a tracked column is a place of its own, so
+    a fit can address one of them. Every other key is labelled by entry.
+    """
     places: List[Tuple[str, ...]] = []
     for path in counted_positions(namespace, _DECLARED_KEYS):
         at = path[:2] if isinstance(namespace.get(path[0]), list) else path[:1]
+        if at[:1] == (HISTORY_KEY,) and len(at) == 2:
+            at = path[: _history_member_depth(path)]
         if at not in places:
             places.append(at)
     return [(at, _basis_of(profile, None, _DECLARED_BY_HISTORY)) for at in places]
@@ -4913,14 +4998,19 @@ def _author_bundle(
         [expose for expose in planned.drawn if expose.skipped is None],
         _follows_the_entity(planned.authored, histories),
     )
-    dated = _dated_columns(planned, window, fallbacks, histories, projections)
+    dated = _dated_columns(planned, window, fallbacks, histories, projections, declared)
+    if inputs.history is None:
+        # A history file's own periods entries are read as written; plan refuses a bad one.
+        _keep_dated_out_of_periods(projections, dated)
     _release_dated_columns(planned.authored, dated)
     _trade_fitted_ends(planned.authored, histories, dated)
+    if declared is None:
+        _keep_within_parent_lives(planned, histories, dated, window, projections)
     _declare_copulas(planned.authored, planned.reading, dated, histories)
-    drafted = _draft_documents(
-        planned, inputs, _Layers(window, histories, projections, dated), team
-    )
+    layers = _Layers(window, histories, projections, dated)
     contract_path = planned.contract_path
+
+    drafted = _draft_documents(planned, inputs, layers, team)
     files = _starter_files(
         contract_path,
         planned.contract_bytes,
@@ -5480,8 +5570,12 @@ def _dated_columns(
     fallbacks: _Fallbacks,
     histories: _Histories,
     projections: Projected,
+    declared_history: Optional[DeclaredHistory] = None,
 ) -> Any:
     """Declare the dates of the written exposes: ``within`` entries, exposures and ``rates``.
+
+    A history file's ``lifetimes`` entries are the lifetimes of their emits, and each entry that
+    reads a lifetime is written against them.
 
     A column a written history, or a projection entry of it, sets is dated by no lifetime and no
     ``within`` entry, and a snapshot whose history sets both dates of a pair takes no lifetime
@@ -5489,53 +5583,59 @@ def _dated_columns(
     """
     history_columns = _history_columns(planned, histories, projections)
     snapshots = {str(entry["emit"]) for entry in projections.snapshots}
-    declared = declare_dates(
-        planned.reading.profile,
-        {
-            expose.expose_id: DatedExpose(
-                kinds={name: kind for name, kind in expose.kinds.items() if kind in DATE_KINDS},
-                blocked=frozenset(expose.derives)
-                | frozenset(expose.dependents)
-                | frozenset(expose.copies)
-                | frozenset(plan.name for plan in expose.columns if plan.fixed),
-                columns=frozenset(expose.kinds),
-                history={
-                    name: f"{label} sets {name!r}"
-                    for name, label in _setters(expose, history_columns)
-                },
-                projected_keys={
-                    name: f"{label} sets its foreign key {name!r}"
-                    for name, label in _setters(expose, history_columns)
-                    if label != _HISTORY_LABEL
-                },
-                carried=_carried_by_snapshot(expose, projections, snapshots),
-                orders=tuple(contract_date_orders(planned.contract["exposes"][expose.index])),
-                required=frozenset(
-                    name
-                    for name, context in expose.contexts.items()
-                    if name in expose.kinds and context.column.required
-                ),
-                bounds=_date_bounds(expose),
-                declared=_declared_spans(expose, planned.contract),
-                spreads=_date_spreads(expose),
-                rows=expose.rows,
-                window=_validity_window(expose, planned.contract["exposes"][expose.index]),
-            )
-            for expose in planned.authored
-            if not expose.reference
-        },
-        planned.keys,
-        window_end=window_end_ms(window[1]),
-        window_start=window_start_ms(window[0]),
-        minimum_cell=planned.reading.minimum_cell,
-        declined_exposures={
-            **fallbacks.declined,
-            **_drawn_exposures(planned.authored, planned.keys),
-            **_copied_exposures(_copied_picks(planned.contract)),
-        },
-        declined_within=fallbacks.undated,
-        declined_rates=fallbacks.unrated,
-    )
+    given = declared_history.lifetime_entries() if declared_history is not None else []
+    try:
+        declared = declare_dates(
+            planned.reading.profile,
+            {
+                expose.expose_id: DatedExpose(
+                    kinds={name: kind for name, kind in expose.kinds.items() if kind in DATE_KINDS},
+                    blocked=frozenset(expose.derives)
+                    | frozenset(expose.dependents)
+                    | frozenset(expose.copies)
+                    | frozenset(plan.name for plan in expose.columns if plan.fixed),
+                    columns=frozenset(expose.kinds),
+                    history={
+                        name: f"{label} sets {name!r}"
+                        for name, label in _setters(expose, history_columns)
+                    },
+                    projected_keys={
+                        name: f"{label} sets its foreign key {name!r}"
+                        for name, label in _setters(expose, history_columns)
+                        if label != _HISTORY_LABEL
+                    },
+                    carried=_carried_by_snapshot(expose, projections, snapshots),
+                    orders=tuple(contract_date_orders(planned.contract["exposes"][expose.index])),
+                    required=frozenset(
+                        name
+                        for name, context in expose.contexts.items()
+                        if name in expose.kinds and context.column.required
+                    ),
+                    bounds=_date_bounds(expose),
+                    declared=_declared_spans(expose, planned.contract),
+                    spreads=_date_spreads(expose),
+                    rows=expose.rows,
+                    window=_validity_window(expose, planned.contract["exposes"][expose.index]),
+                )
+                for expose in planned.authored
+                if not expose.reference
+            },
+            planned.keys,
+            window_end=window_end_ms(window[1]),
+            window_start=window_start_ms(window[0]),
+            minimum_cell=planned.reading.minimum_cell,
+            declined_exposures={
+                **fallbacks.declined,
+                **_drawn_exposures(planned.authored, planned.keys),
+                **_copied_exposures(_copied_picks(planned.contract)),
+            },
+            declined_within=fallbacks.undated,
+            declined_rates=fallbacks.unrated,
+            given_lifetimes=given,
+            given_by=declared_history.name if declared_history is not None else "",
+        )
+    except DeclaredHistoryError as error:
+        raise AuthorError(str(error)) from None
     _declare_end_ranges(planned.authored, declared.end_ranges)
     return declared
 
@@ -6871,6 +6971,190 @@ def _simulation_of(files: Sequence[StarterFile]) -> Mapping[str, Any]:
     return {}
 
 
+_NO_ROOM_FOR_VERSION = (
+    "the parents' declared lifetimes could leave an entity no room for a version, so the history "
+    "is not held inside them (no parent.lifetime is written)."
+)
+
+
+def _keep_within_parent_lives(
+    planned: _Planned,
+    histories: _Histories,
+    dated: Any,
+    window: Tuple[str, str],
+    projections: Projected,
+) -> None:
+    """Hold each entity of a written history inside the lifetime of its parent, where the declared numbers prove the plan can place it.
+
+    KERNEL-SPEC-2 section 8.4 (the parent bound): ``parent.lifetime: true`` keeps an entity's
+    versions between the start and the end of its parent row. It is written only for a parent
+    expose the bundle declares a ``lifetimes`` entry for, which says when the parent rows begin
+    and end, and only when :func:`_parents_leave_room` shows that no parent row the declarations
+    allow can leave an entity without the room for one version (``FLX-3403``), whatever the scale.
+    A parent whose lifetime leaves that open gets a note and no key.
+    """
+    keys = planned.keys
+    if keys is None:
+        return
+    lives = {nfc(str(entry["emit"])): entry for entry in dated.lifetimes}
+    held = {str(entry["emit"]) for entry in histories.entries}
+    for entry in histories.entries:
+        parent = entry.get("parent")
+        if not isinstance(parent, dict) or "relationship" not in parent:
+            continue
+        target = next(
+            (
+                item.target
+                for item in keys.expose(str(entry["emit"])).relationships
+                if item.name == parent["relationship"]
+            ),
+            None,
+        )
+        if target is None or nfc(target) not in lives or target in held:
+            continue
+        if _parents_leave_room(
+            planned, entry, lives[nfc(target)], target, (window, dated.within, projections)
+        ):
+            parent["lifetime"] = True
+        else:
+            histories.notes.append(
+                (f"{entry['emit']}: history parent {parent['relationship']}", _NO_ROOM_FOR_VERSION)
+            )
+
+
+def _declared_units(expose: AuthoredExpose, name: str, divisor: int) -> Optional[Tuple[int, int]]:
+    """The declared range of column *name* in the chain's units, or ``None`` when it declares none."""
+    plan = next((item for item in expose.columns if item.name == name), None)
+    _, _, declared = _declared_range_of(expose, plan, name)
+    if declared is None:
+        return None
+    try:
+        return _milliseconds(declared["min"]) // divisor, _milliseconds(declared["max"]) // divisor
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _validity_cut(
+    expose: AuthoredExpose,
+    validity: Tuple[str, str],
+    contract: Mapping[str, Any],
+    divisor: int,
+) -> Tuple[int, int]:
+    """The first unit and the limit the contract's range rules on *validity*'s columns allow, in the chain's units.
+
+    Read as the plan reads them: each validity column's ``declared_range`` of the compiled expose
+    (the contract's ``range`` rules; each end alone, a high end in the year 9999 no end, a strict
+    end moved one millisecond inward), and nothing of the bundle's own fidelity ranges, which the
+    plan never cuts by. The intersection is taken inward: the low end rounded up to a unit, and the
+    limit the unit of the last instant, one less than the layout's own (``validity_bound``).
+    """
+    low, limit = -(10**18), 10**18
+    compiled = compile_expose(contract["exposes"][expose.index])
+    for column in compiled.columns:
+        if nfc(column.name) in {nfc(name) for name in validity} and column.declared_range:
+            first, last = column.declared_range
+            if first is not None:
+                low = max(low, -(-first // divisor))
+            if last is not None:
+                limit = min(limit, last // divisor)
+    return low, limit
+
+
+def _parents_leave_room(
+    planned: _Planned,
+    entry: Mapping[str, Any],
+    life: Mapping[str, Any],
+    target: str,
+    context: Tuple[Tuple[str, str], Sequence[Mapping[str, Any]], Projected],
+) -> bool:
+    """Whether every parent row the declarations allow leaves an entity of *entry* the room for one version.
+
+    KERNEL-SPEC-2 section 8.4: the plan refuses ``FLX-3403`` when, for some entity,
+    ``[max(first, ps), limit - z - 2]`` is empty, with ``limit = min(until, pe)``. ``ps`` is the
+    parent's start cell (absent for NULL) and ``pe`` its last day (absent for no end, a NULL end or
+    an end before ``ps``), both in the chain's unit, and an absent bound cuts nothing. ``z`` is 1 when
+    an ended entity's last version is closed (``closeLast``, or no ``end``), else 0, and ``first`` the
+    window's first unit. KERNEL-SPEC-2 section 8.4 (the range the contract's rules declare on the
+    validity columns) also raises ``first`` to the range's low end and caps ``until`` at its limit,
+    as the layout does (``validity_bound``): ``first'`` and ``until'`` below. The range is the intersection of the
+    contract's ``range`` rules on the history's validity start and end (:func:`_validity_cut`),
+    taken inward; a history that a projection copies, whose copies' ranges join it,
+    settles nothing, and neither does a parent that is itself a period (a ``within`` entry with
+    ``lifetime: true`` names its emit), whose end the grandparent's end cuts to its start. With
+    ``need = z + 2``, the interval is never empty when
+
+    - ``first'`` and the parent start's declared maximum are each at most ``until' - need``, and
+    - a lifetime with an end keeps ``pe - max(first, ps)`` at least ``need``: with a duration
+      histogram, the lowest bin edge ``d`` and the declared start minimum ``s`` give
+      ``min(s + d - first', d)``; with the end's own declared range, its minimum less
+      ``max(first', start maximum)``.
+
+    A lifetime with no end has no ``pe``. Anything the declarations do not settle (a range, a
+    duration that is no histogram, a parent start and a chain of different kinds) settles nothing.
+    """
+    from flux_engine.generator.history import unit_of
+
+    window, withins, projections = context
+    contract = planned.contract
+    if any(
+        nfc(str(item["emit"])) == nfc(target) and item.get("lifetime") is True for item in withins
+    ):
+        return False
+    if any(
+        nfc(str(item.get("of"))) == nfc(str(entry["emit"]))
+        for item in (*projections.snapshots, *projections.events, *projections.periods)
+    ):
+        return False
+    expose = next((item for item in planned.authored if item.expose_id == entry["emit"]), None)
+    parent = next((item for item in planned.authored if nfc(item.expose_id) == nfc(target)), None)
+    if expose is None or parent is None or contract is None:
+        return False
+    validity = _validity_window(expose, contract["exposes"][expose.index])
+    start, end = life.get("start"), life.get("end")
+    if validity is None or not isinstance(start, str):
+        return False
+    kind = expose.kinds[validity[0]]
+    if parent.kinds.get(start) is not kind or (
+        end is not None and parent.kinds.get(end) is not kind
+    ):
+        return False
+    day = 1 if kind is LogicalKind.DATE else _DAY_MS
+    divisor = _DAY_MS if kind is LogicalKind.DATE else 1
+    first_ms = instant_ms(window[0])
+    try:
+        until = unit_of(str(entry["until"]), kind)
+    except (FluxError, KeyError):
+        return False
+    closing = entry.get("end")
+    need = 2 + (
+        1
+        if closing is None or (isinstance(closing, Mapping) and closing.get("mode") == "closeLast")
+        else 0
+    )
+    starts = _declared_units(parent, start, divisor)
+    if first_ms is None or starts is None:
+        return False
+    first = first_ms // divisor
+    cut = _validity_cut(expose, validity, contract, divisor)
+    first, until = max(first, cut[0]), min(until, cut[1])
+    if first > until - need or starts[1] > until - need:
+        return False
+    if end is None:
+        return True
+    duration = life.get("duration")
+    if isinstance(duration, Mapping):
+        edges = duration.get("bins")
+        try:
+            shortest = int(str(edges[0])) * day  # type: ignore[index]
+        except (TypeError, ValueError, IndexError, KeyError):
+            return False
+        return min(starts[0] + shortest - first, shortest) >= need
+    if duration is not None:
+        return False
+    ends = _declared_units(parent, str(end), divisor)
+    return ends is not None and ends[0] - max(first, starts[1]) >= need
+
+
 def _trade_fitted_ends(
     exposes: Sequence[AuthoredExpose], histories: _Histories, dated: Any
 ) -> None:
@@ -6917,6 +7201,30 @@ def _trade_one_histogram(expose: AuthoredExpose, plan: ColumnPlan, distance: Fra
             if fallback is not None:
                 expose.properties = [fallback]
                 break
+
+
+def _keep_dated_out_of_periods(projections: Projected, dated: Any) -> None:
+    """Drop from each periods entry's ``dates`` a column a lifetime, ``within`` or ``rates`` entry sets.
+
+    Such a column keeps the entry the profile or the contract gives it (an order between two dates,
+    a date inside a parent's lifetime, a calendar), as it did before ``dates`` existed; only a date
+    nothing else places is held inside its row's pair (ADR 0027, the amendment of 2026-12-02).
+    """
+    placed: Dict[str, Set[str]] = {}
+    for entry in (*dated.lifetimes, *dated.within, *dated.rates):
+        for key in ("start", "end", "date", "column"):
+            if isinstance(entry.get(key), str):
+                placed.setdefault(str(entry["emit"]), set()).add(nfc(str(entry[key])))
+    for entry in projections.periods:
+        held = [
+            name
+            for name in entry.get("dates") or ()
+            if nfc(name) not in placed.get(str(entry["emit"]), set())
+        ]
+        if held:
+            entry["dates"] = held
+        else:
+            entry.pop("dates", None)
 
 
 def _release_dated_columns(exposes: Sequence[AuthoredExpose], dated: Any) -> None:
@@ -7245,6 +7553,30 @@ def _given_across_link(resolved: Any) -> bool:
     )
 
 
+def _parent_lifetime(
+    resolved: Any, entry: Any, planned: Sequence[Tuple[Any, Any]]
+) -> Optional[Tuple[str, Optional[str]]]:
+    """The start and the end of the ``lifetimes`` entry on the emit a history's ``parent`` reaches.
+
+    Read only for an entry that declares ``parent.lifetime``, as the plan stage reads it, so the
+    check here meets the entry the way ``plan`` does.
+    """
+    from flux_engine.seam.dates import lifetime_entries_of
+
+    parent = entry.parent
+    if parent is None or not parent.lifetime:
+        return None
+    reached = next(
+        (item.target for item in resolved.keys.relationships if item.name == parent.relationship),
+        None,
+    )
+    for other, _ in planned:
+        if reached is not None and nfc(other.expose_id) == nfc(reached):
+            held = lifetime_entries_of(other.extension, other.expose_id)[:1]
+            return (held[0].start, held[0].end) if held else None
+    return None
+
+
 def _relate(planned: Sequence[Tuple[Any, Any]]) -> None:
     """Relate each contract's generator plans as ``plan`` relates them, refusing with ``FLX-3403``.
 
@@ -7278,7 +7610,12 @@ def _relate(planned: Sequence[Tuple[Any, Any]]) -> None:
             if start is not None:
                 histories.setdefault(str(resolved.contract_path), {})[
                     nfc(plan.expose.expose_id)
-                ] = HistoryBinding(entry=declared[0], entities=declared[0].entities, start=start)
+                ] = HistoryBinding(
+                    entry=declared[0],
+                    entities=declared[0].entities,
+                    start=start,
+                    parent_lifetime=_parent_lifetime(resolved, declared[0], planned),
+                )
     for path, (document, plans) in contracts.items():
         keys = compile_keys(document)
         if keys is not None and keys.declares_keys:

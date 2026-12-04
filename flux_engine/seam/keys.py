@@ -49,11 +49,24 @@ that disagrees with the first, so that check is this module's own.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    FrozenSet,
+    List,
+    Mapping,
+    NamedTuple,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+    Union,
+)
 
 from flux_engine.core.canonical import nfc
-from flux_engine.core.errors import FluxError, register
-from flux_engine.seam.contract import CompiledExpose
+from flux_engine.core.errors import ErrorCode, FluxError, register
+from flux_engine.seam.contract import CompiledExpose, LogicalKind
 
 __all__ = [
     "FLX_3005",
@@ -73,6 +86,10 @@ __all__ = [
     "keys_for_emit",
     "mark_key_columns",
     "window_ends",
+    "validity_window",
+    "ValidityWindow",
+    "NO_VALIDITY_WINDOW",
+    "WINDOW_NOT_DATES",
 ]
 
 FLX_3005 = register(
@@ -530,17 +547,17 @@ def _relationship(
     )
 
 
-def _key_columns(value: Any, where: str) -> Key:
+def _key_columns(value: Any, where: str, code: ErrorCode = FLX_3005) -> Key:
     if (
         not isinstance(value, Sequence)
         or isinstance(value, (str, bytes))
         or not value
         or not all(isinstance(item, str) for item in value)
     ):
-        raise FluxError(FLX_3005, f"{where} is not a non-empty list of column names")
+        raise FluxError(code, f"{where} is not a non-empty list of column names")
     key = tuple(nfc(item) for item in value)
     if len(set(key)) != len(key):
-        raise FluxError(FLX_3005, f"{where} names a column twice: {list(key)}")
+        raise FluxError(code, f"{where} names a column twice: {list(key)}")
     return key
 
 
@@ -569,6 +586,47 @@ def window_ends(semantics: Any) -> Dict[str, str]:
             if isinstance(window, Mapping) and window.get(flag):
                 ends.setdefault(side, nfc(dimension["name"]))
     return ends
+
+
+class ValidityWindow(NamedTuple):
+    """The window a history is read over: the type of its ends, the natural entity, start and end."""
+
+    kind: LogicalKind
+    natural: Tuple[str, ...]
+    start: str
+    end: str
+
+
+#: Why an expose has no :class:`ValidityWindow`: what :func:`validity_window` returns instead.
+NO_VALIDITY_WINDOW = "the contract declares no validity window for the expose"
+WINDOW_NOT_DATES = "the validity window is not two columns of one DATE or TIMESTAMP type"
+
+_WINDOW_KINDS = (LogicalKind.DATE, LogicalKind.TIMESTAMP)
+
+
+def validity_window(
+    semantics: Any, keys: Optional[ExposeKeys], kinds: Mapping[str, LogicalKind]
+) -> Union[ValidityWindow, str]:
+    """The expose's validity window, or why it has none (PROFILE-REQUEST-SPEC.md section 8).
+
+    An expose declares one when it has exactly one natural entity (in *keys*, its compiled keys)
+    and a start and an end of its window (in *semantics*) that are two columns of one ``DATE`` or
+    ``TIMESTAMP`` type (*kinds*, each column's logical kind). This is the one test of a table a
+    history is read over: ``init`` writes a history and asks one of exactly these tables.
+    """
+    ends = window_ends(semantics)
+    natural = tuple(
+        entity.column
+        for entity in (keys.entities if keys is not None else ())
+        if entity.kind == "natural"
+    )
+    start, end = ends.get("start"), ends.get("end")
+    if len(natural) != 1 or start is None or end is None:
+        return NO_VALIDITY_WINDOW
+    kind = kinds.get(start)
+    if not isinstance(kind, LogicalKind) or kind not in _WINDOW_KINDS or kind is not kinds.get(end):
+        return WINDOW_NOT_DATES
+    return ValidityWindow(kind, natural, start, end)
 
 
 def _has_validity_window(semantics: Mapping[str, Any]) -> bool:
