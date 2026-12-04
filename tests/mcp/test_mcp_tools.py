@@ -144,6 +144,7 @@ def test_a_write_handler_refuses_when_the_person_did_not_allow_writes(project: P
 def test_list_names_each_clone_by_its_relative_path(project: Path) -> None:
     document = _payload(_call(project, "clone_list", {}))
     assert document["root"] == "." and document["truncated"] is False
+    assert document["reasons"] == []
     (item,) = document["clones"]
     assert item["path"] == "one" and item["tick"] == 3 and item["state"] == "stopped"
     assert set(item) == {"path", "cloneId", "tick", "state", "badge"}

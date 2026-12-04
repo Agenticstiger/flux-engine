@@ -4,8 +4,10 @@
 
 """What the terminal view shows and does, with no Textual in it (ADR 0045 section 5).
 
-The view is a thin client. It reads a clone only through the stage functions of
-:mod:`flux_engine.clone.stages` (:func:`~flux_engine.clone.stages.reading_of` once, and the cheap
+The view is a thin client. It finds clones with the finder every surface uses
+(:func:`~flux_engine.clone.browse.find_clones`), reads one through the stage functions of
+:mod:`flux_engine.clone.stages` (:func:`~flux_engine.clone.browse.read_clone`, which is
+:func:`~flux_engine.clone.stages.reading_of` after a cheap check, and the cheap
 :func:`~flux_engine.clone.stages.glance_at` after it) and steers it only through
 :func:`~flux_engine.clone.stages.control_stage` with the surface ``tui``. It opens no clone
 directory and makes no digest or badge: the head and the badge shown are the ones a reading holds.
@@ -16,14 +18,13 @@ so a clone or a stream named with a control or a bidirectional character is show
 
 from __future__ import annotations
 
-import os
 import sys
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from flux_engine.clone import stages
+from flux_engine.clone import browse, stages
 from flux_engine.clone.run import CloneError
 from flux_engine.core.errors import FluxError
 from flux_engine.seam.coverage import printable
@@ -43,8 +44,6 @@ __all__ = [
     "shown",
 ]
 
-#: How many directories under the root are looked at, so a root holding a great many is not walked whole.
-MAX_CANDIDATES = 200
 #: A clone's full reading is taken again after this many seconds even when its glance shows nothing new.
 FULL_READING_SECONDS = 5.0
 #: How many refreshes pass between two looks at the root for clones that came or went.
@@ -127,46 +126,39 @@ def _entry(path: Path, label: str, reading: Any, now: float) -> Entry:
 class ClonesModel:
     """The clones under *root* and how they are kept current.
 
-    A clone is a directory under the root, one level down (or the root itself), that opens as a
-    clone directory. A link is not crossed. The first sight of a clone is a full reading; after it a
-    glance each refresh, and a full reading again when the tick moved, the state changed or
+    The clones are the ones every surface lists (:func:`~flux_engine.clone.browse.find_clones`,
+    the root itself included): ``.flux/clones/<name>`` and any other place a clone directory is,
+    within the walk's bounds. A link is not crossed. The first sight of a clone is a full reading
+    (:func:`~flux_engine.clone.browse.read_clone`, one bounded open); after it a glance each
+    refresh, and a full reading again when the tick moved, the state changed or
     :data:`FULL_READING_SECONDS` have passed.
     """
 
     def __init__(self, root: Path) -> None:
         self.root = root
         self.entries: Dict[Path, Entry] = {}
+        #: Why the last scan left something unread, if it did.
+        self.reasons: Tuple[str, ...] = ()
         self._refreshes = 0
 
     # -- finding clones ------------------------------------------------------------------------
 
-    def _candidates(self) -> List[Tuple[Path, str]]:
-        found: List[Tuple[Path, str]] = [(self.root, ".")]
-        try:
-            with os.scandir(self.root) as children:
-                named = sorted(children, key=lambda item: item.name)
-        except OSError:
-            return found
-        for child in named[:MAX_CANDIDATES]:
-            try:
-                if child.is_symlink() or not child.is_dir(follow_symlinks=False):
-                    continue
-            except OSError:
-                continue
-            found.append((Path(child.path), shown(child.name)))
-        return found
-
     def scan(self) -> None:
         """Look for clones again: new ones are read, ones that no longer open are dropped."""
+        found = browse.find_clones(self.root, include_root=True)
+        self.reasons = found.reasons
         now = time.monotonic()
         kept: Dict[Path, Entry] = {}
-        for path, label in self._candidates():
+        for relative in found.clones:
+            here = relative == Path(".")
+            path = self.root if here else self.root / relative
+            label = "." if here else shown(relative.as_posix())
             held = self.entries.get(path)
             if held is not None and not held.error:
                 kept[path] = held
                 continue
             try:
-                kept[path] = _entry(path, label, stages.reading_of(path), now)
+                kept[path] = _entry(path, label, browse.read_clone(path), now)
             except _UNREADABLE:
                 continue
         self.entries = kept
@@ -195,7 +187,7 @@ class ClonesModel:
                 or now - entry.read_at >= FULL_READING_SECONDS
             )
             if stale:
-                return _entry(entry.path, entry.label, stages.reading_of(entry.path), now)
+                return _entry(entry.path, entry.label, browse.read_clone(entry.path), now)
         except _UNREADABLE as error:
             return replace(entry, error=shown(error))
         return replace(

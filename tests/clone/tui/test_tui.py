@@ -137,6 +137,48 @@ def test_the_root_may_itself_be_a_clone(root: Path) -> None:
     assert [entry.label for entry in model.ordered()] == ["."]
 
 
+def test_a_clone_in_the_default_directory_of_up_is_listed(tmp_path: Path) -> None:
+    result = stages.up_stage(None, ticks=1, state_dir=tmp_path / ".flux")
+    assert result.success, result.stderr
+    model = _model.ClonesModel(tmp_path)
+    model.scan()
+    (entry,) = model.ordered()
+    assert entry.label.startswith(".flux/clones/") and entry.tick == 1
+
+
+def test_the_list_holds_the_clones_every_other_surface_lists(root: Path) -> None:
+    for name in ("deep/er/one", "x/two"):
+        shutil.copytree(root / "library", root / name)
+    for number in range(300):
+        (root / f"file-{number:03d}").write_text("not a clone")
+    (root / "zzz").mkdir()
+    shutil.copytree(root / "library", root / "zzz" / "last")
+    model = _model.ClonesModel(root)
+    model.scan()
+    listed = stages.list_stage(root).artifacts["clones"]
+    assert sorted(entry.label for entry in model.ordered()) == sorted(
+        item["path"].as_posix() for item in listed
+    )
+    assert "zzz/last" in [entry.label for entry in model.ordered()]
+
+
+def test_a_scan_that_a_bound_cut_short_says_so(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from flux_engine.clone import browse
+
+    real = browse.find_clones
+    monkeypatch.setattr(browse, "find_clones", lambda where, **kw: real(where, max_entries=1, **kw))
+    shutil.copytree(root / "library", root / "other")
+    app = CloneApp(root)
+    seen: List[str] = []
+
+    async def script(pilot: Any) -> None:
+        await _settle(pilot)
+        seen.append(app.last_message)
+
+    _drive(app, script)
+    assert "the list is cut short" in seen[0] and "entry limit (1)" in seen[0]
+
+
 def test_a_refresh_glances_and_reads_in_full_only_when_something_moved(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

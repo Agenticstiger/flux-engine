@@ -137,6 +137,8 @@ class CloneApp(App[None]):
         with self._reading:
             self.model.scan()
         self.call_from_thread(self.redraw)
+        if self.model.reasons:
+            self._said("the list is cut short: " + "; ".join(self.model.reasons))
 
     def _tick(self) -> None:
         # One reading at a time: a tick that finds the last one still running waits for the next.

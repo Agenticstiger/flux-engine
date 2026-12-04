@@ -227,7 +227,12 @@ class ToolSet:
                     "badge": view["badge"],
                 }
             )
-        return {"root": ".", "clones": clones, "truncated": bool(result.artifacts["truncated"])}
+        return {
+            "root": ".",
+            "clones": clones,
+            "truncated": bool(result.artifacts["truncated"]),
+            "reasons": list(result.artifacts["reasons"]),
+        }
 
     async def clone_status(self, clone_dir: str) -> Dict[str, Any]:
         from flux_engine import engine

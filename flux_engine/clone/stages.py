@@ -155,15 +155,14 @@ def reading_of(clone_dir: Union[str, Path]) -> Reading:
     """
     from flux_engine.clone.badge import badge_for
     from flux_engine.clone.control import liveness, read_live
-    from flux_engine.clone.directory import CloneDirectory
     from flux_engine.clone.run import clone_status
 
+    # One full open of the directory: the status. The badge reads only what the source names.
     held = clone_status(clone_dir)
     state = liveness(clone_dir)
     recorded = read_live(clone_dir)
     live = None if state == "stopped" else recorded
-    with CloneDirectory.open(clone_dir) as directory:
-        badge = badge_for(directory)
+    badge = badge_for(clone_dir)
     reach = held.reach
     view = CloneView(
         clone_id=held.clone_id,
@@ -280,30 +279,41 @@ def status_stage(clone_dir: Union[str, Path]) -> StageResult:
     )
 
 
-def list_stage(root: Union[str, Path]) -> StageResult:
+def list_stage(
+    root: Union[str, Path],
+    *,
+    include_root: bool = False,
+    seconds: Optional[float] = None,
+    clock: Optional[Callable[[], float]] = None,
+) -> StageResult:
     """The clones under *root*: ``artifacts["clones"]`` holds one ``{"path", "view"}`` each.
 
     ``path`` is relative to *root* and ``view`` is the clone's :class:`~flux_engine.api.clone.CloneView`.
-    ``artifacts["truncated"]`` says the walk stopped at one of its bounds
-    (:mod:`flux_engine.clone.browse`). A directory that opens as a clone but cannot be read just
-    now is left out.
+    Each clone is opened once in full (:func:`~flux_engine.clone.browse.list_clones`). The walk is
+    bounded in depth, entries, clones and time; ``artifacts["truncated"]`` says a bound kept
+    something unread and ``artifacts["reasons"]`` says which. A directory that looks like a clone
+    but cannot be read just now is left out. *seconds* and *clock* replace the time budget and its
+    clock, for a caller that needs another.
     """
 
     def work() -> StageResult:
-        from flux_engine.clone.browse import list_clones
+        from flux_engine.clone import browse
 
-        listing = list_clones(root)
-        clones: List[Dict[str, Any]] = []
-        for relative in listing.clones:
-            try:
-                view = view_of(Path(root) / relative)
-            except (FluxError, CloneError, OSError, ValueError):
-                continue
-            clones.append({"path": relative, "view": view})
+        options: Dict[str, Any] = {"include_root": include_root}
+        if seconds is not None:
+            options["seconds"] = seconds
+        if clock is not None:
+            options["clock"] = clock
+        listing = browse.list_clones(root, **options)
+        clones = tuple({"path": item.path, "view": item.reading.view} for item in listing.clones)
         return StageResult(
             stage="clone-list",
             exit_code=0,
-            _artifacts={"clones": tuple(clones), "truncated": listing.truncated},
+            _artifacts={
+                "clones": clones,
+                "truncated": listing.truncated,
+                "reasons": list(listing.reasons),
+            },
         )
 
     return _guarded("clone-list", work)

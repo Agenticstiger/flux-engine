@@ -121,6 +121,7 @@ def test_a_stdio_session_lists_the_tools_and_keeps_standard_output_for_the_proto
             "root": ".",
             "clones": [],
             "truncated": False,
+            "reasons": [],
         }
         refused = await client.call_tool("clone_status", {"clone_dir": "/etc"})
         assert refused.is_error and "leaves the project root" in refused.content[0].text
