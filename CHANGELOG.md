@@ -746,6 +746,16 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   that takes the token. Every path resolves inside `--root` with no link crossed, and an error names no path
   outside it. Writes are not offered on Windows. A ninth skill, `flux-living-clone`, covers the clone commands and
   the tools. ADR 0045 section 6.
+- `fluxsim clone tui` is a terminal view of the clones under `--root DIR` (default the working directory), built on
+  Textual in a new `[tui]` extra (`pip install 'flux-sim-engine[tui]'`); without the extra the command is a usage error
+  that names that line, and `fluxsim --help` and `import flux_engine.cli` load none of Textual. It lists each clone with
+  its state, tick, ticks per second, rows per stream, lag and privacy badge, refreshed about once a second with the
+  cheap glance `clone status --watch` uses, and `enter` opens a clone's detail: its view, the last request it
+  acknowledged, its badge and the receipt digest when there is one. `:` opens a command line for `pause`, `resume`,
+  `speed PACE` and `stop`, each sent through the control file as the `tui` surface; `?` shows the keys in force and a
+  footer keeps the main ones visible. `--read-only` (also `--readonly`) hides every action and refuses them, and on
+  Windows actions are refused and the view runs read-only. Every name, path and value is escaped when it holds a control
+  or bidirectional character.
 
 ## 0.14.0 - 2026-11-29
 

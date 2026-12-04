@@ -1,6 +1,6 @@
 ---
 title: "fluxsim clone"
-description: "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, start, step, replay, verify, try"
+description: "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, start, step, replay, verify, try, tui"
 editLink: false
 ---
 
@@ -23,6 +23,7 @@ A living clone runs the world of a recorded run on past the end of its history, 
 | [`fluxsim clone pause`](#fluxsim-clone-pause) | ask a running clone to pause |
 | [`fluxsim clone speed`](#fluxsim-clone-speed) | give a running clone a new pace |
 | [`fluxsim clone stop`](#fluxsim-clone-stop) | ask a running clone to stop |
+| [`fluxsim clone tui`](#fluxsim-clone-tui) | a terminal view of the clones under a directory |
 | [`fluxsim clone replay`](#fluxsim-clone-replay) | recompute a clone's head from the bundle and the run alone |
 | [`fluxsim clone verify`](#fluxsim-clone-verify) | read a clone back and check its record, its row order and its windows |
 
@@ -354,6 +355,33 @@ fluxsim clone stop ./clone
 |---|---|---|
 | `--wait` | `SECONDS` | how long to wait for the running clone to acknowledge the request: above 0 and at most 600 (default 5) |
 | `-j, --json` |  | emit machine-readable JSON |
+
+## `fluxsim clone tui`
+
+A terminal view of the clones under a root: each one's state, tick, ticks per second, rows per stream, lag and privacy badge, refreshed every second, and a detail for the one you open (enter). Press : for a command line (pause, resume, speed PACE, stop), which asks the running clone through its control file as the tui surface, and ? for the keys. It needs the [tui] extra: pip install 'flux-sim-engine[tui]'. On Windows it runs read-only.
+
+### Synopsis
+
+```text
+fluxsim clone tui [options]
+```
+
+### Examples
+
+```bash
+# list the clones under the working directory
+fluxsim clone tui
+
+# look, and change nothing
+fluxsim clone tui --root ./clones --read-only
+```
+
+### Options
+
+| Option | Value | Description |
+|---|---|---|
+| `--root` | `DIR` | the directory whose clones are listed (default: the working directory) |
+| `--read-only, --readonly` |  | hide every action and refuse them |
 
 ## `fluxsim clone replay`
 

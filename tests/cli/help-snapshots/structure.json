@@ -143,7 +143,7 @@
           },
           {
             "name": "clone",
-            "help": "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, start, step, replay, verify, try"
+            "help": "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, start, step, replay, verify, try, tui"
           },
           {
             "name": "mcp",
@@ -2671,6 +2671,7 @@
           "pause",
           "speed",
           "stop",
+          "tui",
           "replay",
           "verify"
         ],
@@ -2710,6 +2711,10 @@
           {
             "name": "stop",
             "help": "ask a running clone to stop"
+          },
+          {
+            "name": "tui",
+            "help": "a terminal view of the clones under a directory"
           },
           {
             "name": "replay",
@@ -4016,6 +4021,79 @@
         "type": null,
         "required": false,
         "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
+  "fluxsim clone tui": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim clone tui",
+    "usage": null,
+    "description": "A terminal view of the clones under a root: each one's state, tick, ticks per second, rows per stream, lag and privacy badge, refreshed every second, and a detail for the one you open (enter). Press : for a command line (pause, resume, speed PACE, stop), which asks the running clone through its control file as the tui surface, and ? for the keys. It needs the [tui] extra: pip install 'flux-sim-engine[tui]'. On Windows it runs read-only.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "json": "False",
+      "stage_name": "'clone-tui'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim clone tui",
+        "note": "list the clones under the working directory"
+      },
+      {
+        "command": "fluxsim clone tui --root ./clones --read-only",
+        "note": "look, and change nothing"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--root"
+        ],
+        "dest": "root",
+        "nargs": null,
+        "const": "None",
+        "default": "'.'",
+        "type": null,
+        "required": false,
+        "help": "the directory whose clones are listed (default: the working directory)",
+        "metavar": "DIR",
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "--read-only",
+          "--readonly"
+        ],
+        "dest": "read_only",
+        "nargs": 0,
+        "const": "True",
+        "default": "False",
+        "type": null,
+        "required": false,
+        "help": "hide every action and refuse them",
         "metavar": null,
         "choices": null
       }

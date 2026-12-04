@@ -16,12 +16,14 @@ would reach a clone through the same surfaces and add none of its own.
 (with `--watch`), `clone pause`, `clone resume`, `clone speed` and `clone stop`; the control file with its
 liveness probe; the clone records of `flux_engine.api` and the facade callables `clone_try`, `clone_up` (with
 `detach`), `clone_status`, `clone_pause`, `clone_resume`, `clone_speed` and `clone_stop`; the built-in demo world; the
-badge's "declared numbers only" and "unverified" readings; and `fluxsim mcp` (section 6), with its read tools (list,
+badge's "declared numbers only" and "unverified" readings; `fluxsim mcp` (section 6), with its read tools (list,
 status, peek, try), its prepare and complete tools for start (detached), pause, resume, speed and stop, the clone
-skill, and the `[mcp]` extra. The server has no tool for fork, export or collect, which are not built, and none for
-`verify` yet.
+skill, and the `[mcp]` extra; and the terminal view, `clone tui`, in the `[tui]` extra (a list of the clones under a
+root, a clone's detail, the `:` palette for pause, resume, speed and stop as the `tui` surface, `?` and a footer for
+the keys, and `--read-only`, also spelled `--readonly`). The server has no tool for fork, export or collect, which are
+not built, and none for `verify` yet; fork joins the palette once `clone fork` is built.
 
-**Not built:** `clone fork`, `clone export` and `clone gc`; the Kafka target and `--local`; the terminal view; and the badge's "verified", which waits for a run that records a privacy receipt.
+**Not built:** `clone fork`, `clone export` and `clone gc`; the Kafka target and `--local`; and the badge's "verified", which waits for a run that records a privacy receipt.
 
 ## Context
 

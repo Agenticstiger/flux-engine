@@ -164,6 +164,13 @@ calibrate = [
 mcp = [
   "mcp>=2.3,<3",
 ]
+# The terminal view (`fluxsim clone tui`, flux_engine.clone.tui). MIT. Imported only
+# by the function that starts the app, never on the CLI's cold path
+# (tests/test_startup_budget.py). A floor at the version checked, below the next
+# major version.
+tui = [
+  "textual>=8.2.8,<9",
+]
 # Dev / QA. Pin style copied verbatim from forge-cli's own [dev] extra
 # (forge-cli/pyproject.toml) so both engines run the identical linter
 # versions in CI -- no "passes in forge-cli, fails in flux-engine" drift.

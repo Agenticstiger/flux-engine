@@ -1098,6 +1098,9 @@ sql = [
     { name = "pyarrow" },
     { name = "sqlglot" },
 ]
+tui = [
+    { name = "textual" },
+]
 
 [package.dev-dependencies]
 accuracy = [
@@ -1156,8 +1159,9 @@ requires-dist = [
     { name = "sqlglot", marker = "extra == 'dev'", specifier = "==30.33.0" },
     { name = "sqlglot", marker = "extra == 'sql'", specifier = "==30.33.0" },
     { name = "sybil", marker = "extra == 'dev'", specifier = "==10.2.0" },
+    { name = "textual", marker = "extra == 'tui'", specifier = ">=8.2.8,<9" },
 ]
-provides-extras = ["lineage", "arrow", "adbc", "publish", "kafka", "sql", "calibrate", "mcp", "dev"]
+provides-extras = ["lineage", "arrow", "adbc", "publish", "kafka", "sql", "calibrate", "mcp", "tui", "dev"]
 
 [package.metadata.requires-dev]
 accuracy = [
