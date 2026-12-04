@@ -167,7 +167,10 @@ def test_peek_returns_the_last_rows_within_its_bounds(project: Path) -> None:
     assert document["path"] == "one" and document["tick"] == 3
     assert [item["tick"] for item in document["peek"]] == [2, 3]
     assert all(0 < len(item["rows"]) <= 2 for item in document["peek"])
-    assert document["bounds"]["rows"] == 2 and document["truncated"] is False
+    assert document["bounds"]["rows"] == 2 and document["truncated"] is True
+    assert document["reasons"] and document["streamCount"] == 1
+    columns = document["columns"]["membership_change"]
+    assert all(list(row) == columns for item in document["peek"] for row in item["rows"])
 
 
 @pytest.mark.parametrize(

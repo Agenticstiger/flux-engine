@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
-from flux_engine.clone._capped import read_capped
+from flux_engine.clone._capped import TooLarge, read_capped
 from flux_engine.clone.directory import CloneDirectory
 from flux_engine.clone.run import CloneError, CloneUsageError
 from flux_engine.core.errors import FluxError
@@ -63,8 +63,6 @@ PEEK_MAX_STREAMS = 20
 PEEK_MAX_BYTES = 64 * 1024
 #: The largest stream file of one tick a peek reads; a larger one is reported, not read.
 _PEEK_FILE_LIMIT = 1024 * 1024
-#: The most bytes of the run's attestation a peek reads to name a stream's columns.
-_ATTESTATION_LIMIT = 16 * 1024 * 1024
 #: How many directory levels below the root a clone is looked for (``.flux/clones/<name>`` is 3).
 LIST_MAX_DEPTH = 4
 #: How many directory entries, files included, a listing looks at before it stops and says so.
@@ -307,6 +305,41 @@ def _check_bound(name: str, value: int, most: int) -> None:
         raise CloneUsageError(f"{name} is a whole number from 1 to {most}")
 
 
+def _size(value: Any) -> int:
+    """The bytes *value* takes as compact JSON with every character past ASCII escaped.
+
+    The unit of a peek's byte budget: what the document costs on the wire, never more.
+    """
+    return len(json.dumps(value, separators=(",", ":"), ensure_ascii=True).encode("ascii"))
+
+
+def _columns_of(directory: CloneDirectory, streams: List[str]) -> Dict[str, List[str]]:
+    """The columns of each of *streams*, in order, from the run the clone was made from.
+
+    It is the source ``clone up --to`` names a row's values with
+    (:func:`~flux_engine.clone.targets.stream_columns`, the run's seam attestation). The state
+    directory is the one the clone's ``source.json`` names, so each attestation is read as a file a
+    clone points to is: no link, and no more than a cap.
+    """
+    from flux_engine.clone.targets import stream_columns
+
+    source = directory.read_source()
+    state, run_id = source.get("stateDir"), source.get("runId")
+    if not isinstance(state, str) or not isinstance(run_id, str):
+        raise CloneError("the clone does not name its run, so its columns cannot be named")
+    named: Dict[str, List[str]] = {}
+    for name in streams:
+        try:
+            named[name] = stream_columns(state, run_id, name)
+        except TooLarge:
+            raise CloneError("the run's record of a stream is too large to read") from None
+        except (OSError, ValueError, KeyError, TypeError, FluxError):
+            raise CloneError(
+                "the run the clone was made from is not there, so its columns cannot be named"
+            ) from None
+    return named
+
+
 def peek_clone(
     clone_dir: Union[str, Path],
     *,
@@ -317,12 +350,15 @@ def peek_clone(
 ) -> Dict[str, Any]:
     """The first *rows* rows of each stream of the last *ticks* committed ticks of a clone.
 
-    A tick's rows are those its stream file stores, in order, each as the list of values the
-    file holds. At most :data:`PEEK_MAX_TICKS` ticks, :data:`PEEK_MAX_ROWS` rows per stream and
-    tick and *max_bytes* bytes (:data:`PEEK_MAX_BYTES` at most) of rows are returned; the document
-    says ``truncated`` when the byte bound cut the rows short, and ``tooLarge`` for a stream file
-    above the size a peek reads. The clone is opened as a reader: no lock is taken and nothing is
-    written.
+    A row is a mapping of column to value, the columns in the stream's order, as ``clone try``
+    gives a row; ``columns`` holds each stream's columns. The look is bounded: at most
+    :data:`PEEK_MAX_TICKS` ticks, :data:`PEEK_MAX_ROWS` rows per stream and tick,
+    :data:`PEEK_MAX_STREAMS` streams, and *max_bytes* (:data:`PEEK_MAX_BYTES` at most) bytes of JSON
+    in all, the frame of each entry and the columns included. The budget is spent on the newest
+    tick first and the ticks are returned oldest to newest. A stream file of a tick above 1 MiB is
+    reported ``tooLarge`` and not read. ``truncated`` is true whenever any bound kept something
+    back, and ``reasons`` says which. The clone is opened as a reader: no lock is taken and nothing
+    is written.
     """
     _check_bound("ticks", ticks, PEEK_MAX_TICKS)
     _check_bound("rows", rows, PEEK_MAX_ROWS)
@@ -331,49 +367,110 @@ def peek_clone(
         names: List[str] = sorted(directory.manifest["streams"])
         if stream is not None and stream not in names:
             raise CloneUsageError(f"the clone has no stream {stream!r}; its streams are {names}")
-        wanted = names if stream is None else [stream]
+        asked = names if stream is None else [stream]
+        reasons: List[str] = []
+
+        def cut(reason: str) -> None:
+            if reason not in reasons:
+                reasons.append(reason)
+
+        wanted = asked[:PEEK_MAX_STREAMS]
+        if len(asked) > len(wanted):
+            cut(f"only the first {PEEK_MAX_STREAMS} streams are looked at")
+        columns = _columns_of(directory, wanted)
+        used = 0
+        peeked: List[str] = []
+        for name in wanted:
+            held = _size({name: columns[name]}) + 1
+            if used + held > max_bytes:
+                cut(f"the byte limit ({max_bytes}) was reached")
+                break
+            used += held
+            peeked.append(name)
         committed = directory.committed_tick()
         first = max(1, committed - ticks + 1)
         entries: List[Dict[str, Any]] = []
-        used = 0
-        truncated = False
-        for tick in range(first, committed + 1):
+        spent = False
+        for tick in range(committed, first - 1, -1):
+            if spent:
+                break
             segment = directory.segment_manifest(tick)
-            for name in wanted:
-                held = segment["streams"][name].rows
+            for name in peeked:
                 entry: Dict[str, Any] = {
                     "tick": tick,
                     "stream": name,
-                    "rowCount": held,
+                    "rowCount": segment["streams"][name].rows,
                     "rows": [],
                     "tooLarge": False,
                 }
+                frame = _size(entry) + 1
+                if used + frame > max_bytes:
+                    cut(f"the byte limit ({max_bytes}) was reached")
+                    spent = True
+                    break
+                used += frame
                 entries.append(entry)
-                if truncated or held == 0:
+                if entry["rowCount"] == 0:
                     continue
-                data = directory.read_stream_tick(name, tick, limit=_PEEK_FILE_LIMIT)
-                if data is None:
-                    entry["tooLarge"] = True
-                    continue
-                for line in data.split(b"\n"):
-                    if not line:
-                        continue
-                    if len(entry["rows"]) >= rows:
-                        break
-                    if used + len(line) + 1 > max_bytes:
-                        truncated = True
-                        break
-                    try:
-                        entry["rows"].append(json.loads(line))
-                    except ValueError as error:
-                        raise CloneError("a stream file of the clone does not hold rows") from error
-                    used += len(line) + 1
+                used, spent = _fill(directory, entry, columns[name], rows, used, max_bytes, cut)
+                if spent:
+                    break
+        order = {name: index for index, name in enumerate(peeked)}
+        entries.sort(key=lambda item: (item["tick"], order[item["stream"]]))
         return {
             "cloneId": directory.clone_id,
             "tick": committed,
             "head": directory.head(),
-            "streams": names,
+            "streams": peeked,
+            "streamCount": len(names),
+            "columns": {name: columns[name] for name in peeked},
             "peek": entries,
-            "truncated": truncated,
-            "bounds": {"ticks": ticks, "rows": rows, "bytes": max_bytes},
+            "truncated": bool(reasons),
+            "reasons": reasons,
+            "bounds": {
+                "ticks": ticks,
+                "rows": rows,
+                "bytes": max_bytes,
+                "streams": PEEK_MAX_STREAMS,
+            },
         }
+
+
+def _fill(
+    directory: CloneDirectory,
+    entry: Dict[str, Any],
+    names: List[str],
+    rows: int,
+    used: int,
+    max_bytes: int,
+    cut: Callable[[str], None],
+) -> Tuple[int, bool]:
+    """Read the first *rows* rows of *entry*'s stream file as named rows; the bytes used and whether the budget is spent."""
+    data = directory.read_stream_tick(entry["stream"], entry["tick"], limit=_PEEK_FILE_LIMIT)
+    if data is None:
+        entry["tooLarge"] = True
+        return used, False
+    for line in data.split(b"\n"):
+        if not line:
+            continue
+        if len(entry["rows"]) >= rows:
+            cut(f"only the first {rows} rows of a stream and tick are returned")
+            break
+        # A named row is never smaller than the stored row, so a line that cannot fit is not parsed.
+        if used + len(line) + 1 > max_bytes:
+            cut(f"the byte limit ({max_bytes}) was reached")
+            return used, True
+        try:
+            values = json.loads(line)
+            named = dict(zip(names, values, strict=True))
+        except (ValueError, TypeError) as error:
+            raise CloneError(
+                "a stream file of the clone does not match the run's columns"
+            ) from error
+        held = _size(named) + 1
+        if used + held > max_bytes:
+            cut(f"the byte limit ({max_bytes}) was reached")
+            return used, True
+        used += held
+        entry["rows"].append(named)
+    return used, False

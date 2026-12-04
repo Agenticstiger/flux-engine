@@ -18,7 +18,7 @@ from typing import Any, List
 import pytest
 
 from flux_engine.clone import browse, stages
-from flux_engine.clone.run import CloneUsageError
+from flux_engine.clone.run import CloneError, CloneUsageError
 
 pytestmark = pytest.mark.integration
 
@@ -45,9 +45,13 @@ def test_a_peek_returns_the_last_ticks_and_the_first_rows_of_each(project: Path)
         assert item["stream"] == _stream(project)
         assert 0 < len(item["rows"]) <= 3
         assert item["rowCount"] >= len(item["rows"])
-        assert all(isinstance(row, list) for row in item["rows"])
-    assert document["truncated"] is False
-    assert document["bounds"] == {"ticks": 2, "rows": 3, "bytes": browse.PEEK_MAX_BYTES}
+        assert all(isinstance(row, dict) for row in item["rows"])
+    assert document["bounds"] == {
+        "ticks": 2,
+        "rows": 3,
+        "bytes": browse.PEEK_MAX_BYTES,
+        "streams": browse.PEEK_MAX_STREAMS,
+    }
 
 
 def test_a_peek_never_goes_below_the_first_tick(project: Path) -> None:
@@ -71,11 +75,145 @@ def test_a_peek_past_its_bounds_is_refused(project: Path, arguments: Any) -> Non
         browse.peek_clone(project / "one", **arguments)
 
 
-def test_the_byte_bound_cuts_the_rows_short_and_says_so(project: Path) -> None:
-    document = browse.peek_clone(project / "one", ticks=1, rows=50, max_bytes=40)
+def _json_bytes(document: Any) -> int:
+    import json
+
+    return len(json.dumps(document, separators=(",", ":"), ensure_ascii=True).encode("ascii"))
+
+
+def test_the_rows_are_named_like_the_rows_of_a_try_in_the_order_of_the_columns(
+    project: Path,
+) -> None:
+    tried = stages.try_stage(None, ticks=TICKS, rows=2).artifacts
+    document = browse.peek_clone(project / "one", ticks=TICKS, rows=2)
+    assert document["columns"] == tried["columns"]
+    columns = document["columns"][_stream(project)]
+    first = [item for item in document["peek"] if item["tick"] == 1][0]
+    assert first["rows"] and all(list(row) == columns for row in first["rows"])
+    assert first["rows"] == [dict(row) for row in tried["ticks"][0].sample[_stream(project)]]
+    assert document["streams"] == [_stream(project)] and document["streamCount"] == 1
+
+
+def test_the_byte_bound_counts_json_bytes_and_says_so(project: Path) -> None:
+    document = browse.peek_clone(project / "one", ticks=1, rows=50, max_bytes=500)
     assert document["truncated"] is True
-    held = sum(len(str(row)) for item in document["peek"] for row in item["rows"])
-    assert held <= 80
+    assert any("byte limit (500)" in reason for reason in document["reasons"])
+    assert _json_bytes({"columns": document["columns"], "peek": document["peek"]}) <= 500
+    wide = browse.peek_clone(project / "one", ticks=5, rows=50)
+    assert _json_bytes({"columns": wide["columns"], "peek": wide["peek"]}) <= browse.PEEK_MAX_BYTES
+
+
+def test_the_budget_is_spent_on_the_newest_tick_first_and_ticks_come_back_oldest_first(
+    project: Path,
+) -> None:
+    roomy = browse.peek_clone(project / "one", ticks=3, rows=1)
+    assert [item["tick"] for item in roomy["peek"]] == [TICKS - 2, TICKS - 1, TICKS]
+    newest = [item for item in roomy["peek"] if item["tick"] == TICKS]
+    room = _json_bytes(roomy["columns"]) + _json_bytes(newest) + 8
+    tight = browse.peek_clone(project / "one", ticks=3, rows=1, max_bytes=room)
+    assert [item["tick"] for item in tight["peek"]] == [TICKS]
+    assert tight["peek"][0]["rows"] and tight["truncated"] is True
+
+
+def test_a_row_count_cut_is_truncated_too(project: Path) -> None:
+    document = browse.peek_clone(project / "one", ticks=1, rows=1)
+    (item,) = document["peek"]
+    assert item["rowCount"] > 1 and len(item["rows"]) == 1
+    assert document["truncated"] is True
+    assert any("first 1 rows" in reason for reason in document["reasons"])
+    whole = browse.peek_clone(project / "one", ticks=1, rows=browse.PEEK_MAX_ROWS)
+    assert whole["truncated"] is False and whole["reasons"] == []
+
+
+def test_a_peek_names_no_column_when_the_run_is_not_there_and_names_no_path(
+    project: Path, tmp_path: Path
+) -> None:
+    import json
+
+    copy = tmp_path / "copy"
+    shutil.copytree(project / "one", copy)
+    source = json.loads((copy / "source.json").read_text("utf-8"))
+    source["stateDir"] = str(tmp_path / "no-such-state")
+    (copy / "source.json").write_text(json.dumps(source), "utf-8")
+    with pytest.raises(CloneError, match="columns cannot be named") as caught:
+        browse.peek_clone(copy)
+    assert str(tmp_path) not in str(caught.value)
+
+
+def test_an_attestation_above_its_cap_is_refused_unread(project: Path, tmp_path: Path) -> None:
+    import json
+
+    state = tmp_path / "state"
+    shutil.copytree(project / ".flux", state)
+    copy = tmp_path / "copy"
+    shutil.copytree(project / "one", copy)
+    source = json.loads((copy / "source.json").read_text("utf-8"))
+    source["stateDir"] = str(state)
+    (copy / "source.json").write_text(json.dumps(source), "utf-8")
+    attestation = next(state.rglob(f"seam-attestation-{_stream(project)}.json"))
+    os.truncate(attestation, 17 * 1024 * 1024)
+    with pytest.raises(CloneError, match="too large"):
+        browse.peek_clone(copy)
+
+
+class _Streams:
+    """A clone directory of many streams and big rows, in place of a real one."""
+
+    reads = 0
+
+    def __init__(self, streams: int, row_bytes: int) -> None:
+        self.names = [f"stream_{number:03d}" for number in range(streams)]
+        self.row = ('["' + "x" * row_bytes + '"]\n').encode()
+        type(self).reads = 0
+
+    def __enter__(self) -> "_Streams":
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        return None
+
+    clone_id = "sha256:" + "0" * 64
+
+    @property
+    def manifest(self) -> Any:
+        return {"streams": list(self.names)}
+
+    def committed_tick(self) -> int:
+        return 9
+
+    def head(self) -> str:
+        return "sha256:" + "1" * 64
+
+    def read_source(self) -> Any:
+        return {"stateDir": "/state", "runId": "0" * 16}
+
+    def segment_manifest(self, tick: int) -> Any:
+        from types import SimpleNamespace
+
+        return {"streams": {name: SimpleNamespace(rows=40) for name in self.names}}
+
+    def read_stream_tick(self, name: str, tick: int, *, limit: int) -> Any:
+        type(self).reads += 1
+        return self.row * 40
+
+
+def test_a_peek_of_many_streams_with_big_rows_stays_inside_its_bounds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from flux_engine.clone import targets
+    from flux_engine.clone.directory import CloneDirectory
+
+    fake = _Streams(streams=400, row_bytes=3000)
+    monkeypatch.setattr(CloneDirectory, "open", classmethod(lambda cls, path, **kw: fake))
+    monkeypatch.setattr(targets, "stream_columns", lambda state, run, name: ["value"])
+    document = browse.peek_clone("/anywhere", ticks=5, rows=50)
+    assert len(document["streams"]) == browse.PEEK_MAX_STREAMS and document["streamCount"] == 400
+    assert len(document["peek"]) <= browse.PEEK_MAX_TICKS * browse.PEEK_MAX_STREAMS
+    assert document["truncated"] is True
+    assert _json_bytes({"columns": document["columns"], "peek": document["peek"]}) <= (
+        browse.PEEK_MAX_BYTES
+    )
+    assert _Streams.reads <= browse.PEEK_MAX_TICKS * browse.PEEK_MAX_STREAMS
 
 
 def test_an_unknown_stream_is_refused_and_a_known_one_is_read(project: Path) -> None:
