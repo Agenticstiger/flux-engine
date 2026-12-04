@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict
@@ -23,10 +24,9 @@ from flux_engine.clone import export as export_module
 from flux_engine.clone import gc as gc_module
 from flux_engine.clone import start_clone
 from flux_engine.clone.export import CloneExportError, ExportReport, export_clone
-from flux_engine.clone.run import CloneError
 from flux_engine.clone.verify import regenerate
 from flux_engine.concordance.rule_shares import stored_rows
-from flux_engine.core.digest import build_plan_digest
+from flux_engine.core.digest import build_plan_digest, digest_of_document
 from flux_engine.core.errors import FluxError
 from flux_engine.safeio import json_lines
 from flux_engine.stages.layout import RunLayout, run_id_for
@@ -158,6 +158,10 @@ def test_the_run_id_is_the_new_plans_and_is_stable(
         "through": TICKS,
         "head": exported.head,
         "leaf": "flux-clone-leaf/1",
+        "genesis": digest_of_document(
+            _document(RunLayout.for_state_dir(recorded.state, recorded.run_id).run_digest_path),
+            subject="runDigest",
+        ).value,
     }
     again = export_clone(clone, to=tmp_path / "again", state_dir=recorded.state)
     assert again.run_id == exported.run_id
@@ -216,9 +220,9 @@ def test_a_stored_tick_the_bundle_does_not_give_is_refused_and_nothing_is_writte
     assert changed != original
     _restamp(held, tick, changed)
     target = tmp_path / "out"
-    with pytest.raises(CloneExportError) as caught:
+    with pytest.raises(FluxError) as caught:
         export_clone(held, to=target, state_dir=recorded.state)
-    assert isinstance(caught.value, CloneError)
+    assert caught.value.code.code == "FLX-3407"
     assert f"tick {tick}" in str(caught.value) and "zzzz" not in str(caught.value)
     assert not target.exists() or not any(target.rglob("*"))
 
@@ -279,9 +283,8 @@ def test_what_ship_wrote_and_a_fidelity_record_are_left_out_and_named(
     assert result.exit_code == 0, result.stderr
 
 
-def test_the_golden_leg_says_it_is_not_this_runs_and_is_not_a_failure(
-    recorded: Recorded, clone: Path, tmp_path: Path
-) -> None:
+def _with_golden(recorded: Recorded, tmp_path: Path) -> Path:
+    """A copy of the recorded run's state directory with the recorded run as its golden baseline."""
     state = tmp_path / "state"
     shutil.copytree(recorded.state, state)
     baseline = verify(
@@ -292,17 +295,83 @@ def test_the_golden_leg_says_it_is_not_this_runs_and_is_not_a_failure(
         reason="a clone export is checked against this",
     )
     assert baseline.exit_code == 0, baseline.stderr
-    report = export_clone(clone, to=state, state_dir=state)
-    result = verify(recorded.bundle, run_id=report.run_id, state_dir=state)
+    return state
+
+
+def test_the_golden_leg_without_a_record_says_it_is_not_this_runs_and_is_not_a_failure(
+    recorded: Recorded, exported: ExportReport
+) -> None:
+    result = _verify(recorded, exported)
     assert result.exit_code == 0, result.stderr
-    assert result.artifacts["golden"]["reason"] == "not this run's: a clone export"
+    assert result.artifacts["golden"]["reason"].startswith("not this run's: a clone export")
     assert result.artifacts["declaredBaselineDrift"] is False
     assert "golden: not this run's: a clone export" in result.stdout
     refused = verify(
-        recorded.bundle, run_id=report.run_id, state_dir=state, update_golden=True, reason="no"
+        recorded.bundle,
+        run_id=exported.run_id,
+        state_dir=_run_dir(exported).parent.parent,
+        update_golden=True,
+        reason="no",
     )
     assert refused.exit_code == 1
     assert "a clone export" in refused.stderr
+
+
+def test_an_export_is_held_to_the_golden_record_of_the_run_it_continues(
+    recorded: Recorded, clone: Path, tmp_path: Path
+) -> None:
+    state = _with_golden(recorded, tmp_path)
+    report = export_clone(clone, to=state, state_dir=state)
+    result = verify(recorded.bundle, run_id=report.run_id, state_dir=state)
+    assert result.exit_code == 0, result.stderr
+    golden = result.artifacts["golden"]
+    assert golden["reproducibility"] == "reproducible"
+    assert set(golden["movedComponents"]) == {f"emits.{name}" for name in report.rows}
+    assert report.run_digest != recorded.run_id
+    plan = _document(_run_dir(report) / "plan.json")
+    assert (
+        plan["clone"]["genesis"]
+        == digest_of_document(
+            _document(RunLayout.for_state_dir(state, recorded.run_id).run_digest_path),
+            subject="runDigest",
+        ).value
+    )
+
+
+def test_an_export_whose_golden_record_is_another_runs_is_not_reproducible(
+    recorded: Recorded, clone: Path, tmp_path: Path
+) -> None:
+    state = _with_golden(recorded, tmp_path)
+    golden = (
+        state
+        / "golden"
+        / f"{_document(RunLayout.for_state_dir(state, recorded.run_id).receipt_path)['simulationId']}.json"
+    )
+    held = _document(golden)
+    held["baselineDigest"] = "sha256:" + "00" * 32
+    golden.write_text(json.dumps(held), "utf-8")
+    report = export_clone(clone, to=state, state_dir=state)
+    result = verify(recorded.bundle, run_id=report.run_id, state_dir=state)
+    assert result.exit_code == 1
+    assert result.artifacts["golden"]["reproducibility"] == "not-reproducible"
+
+
+def test_an_export_that_moved_an_emit_its_bundle_does_not_continue_is_not_reproducible(
+    recorded: Recorded, clone: Path, tmp_path: Path
+) -> None:
+    state = _with_golden(recorded, tmp_path)
+    report = export_clone(clone, to=state, state_dir=state)
+    path = _run_dir(report) / "run-digest.json"
+    document = _document(path)
+    still = sorted(set(document["components"]["emits"]) - set(report.rows))
+    assert still, "the recorded run has an emit the bundle does not continue"
+    document["components"]["emits"][still[0]] = "sha256:" + "04" * 32
+    path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", "utf-8")
+    result = verify(recorded.bundle, run_id=report.run_id, state_dir=state)
+    assert result.exit_code == 1
+    golden = result.artifacts["golden"]
+    assert golden["reproducibility"] == "not-reproducible"
+    assert golden["movedComponents"] == [f"emits.{still[0]}"]
 
 
 def test_the_document_has_its_shape(clone: Path, exported: ExportReport) -> None:
@@ -434,3 +503,127 @@ def test_streams_that_disagree_on_one_history_are_not_exported() -> None:
     held = SimpleNamespace(pairs=(first, second))
     with pytest.raises(CloneExportError, match="do not agree"):
         export_module._history_emits(held, None)  # type: ignore[arg-type]
+
+
+# -- the folders an export makes, whatever the umask --------------------------------------------------
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(os.lstat(path).st_mode)
+
+
+def test_the_folders_an_export_makes_are_owner_only_whatever_the_umask(
+    recorded: Recorded, clone: Path, tmp_path: Path
+) -> None:
+    before = os.umask(0o002)
+    try:
+        first = export_clone(clone, to=tmp_path / "a" / "out", state_dir=recorded.state)
+        second = export_clone(clone, to=tmp_path / "a" / "out", through=4, state_dir=recorded.state)
+    finally:
+        os.umask(before)
+    assert first.run_id != second.run_id
+    for folder in (tmp_path / "a", tmp_path / "a" / "out", tmp_path / "a" / "out" / "runs"):
+        assert _mode(folder) & 0o077 == 0, folder
+    assert _mode(Path(first.run_dir)) == 0o700
+
+
+# -- a target inside what the export reads -----------------------------------------------------------
+
+
+def test_a_target_equal_to_or_inside_the_clone_directory_is_refused(
+    recorded: Recorded, clone: Path, tmp_path: Path
+) -> None:
+    held = tmp_path / "held"
+    shutil.copytree(clone, held)
+    before = _tree(held)
+    for target in (held, held / "segments", held / "new" / "deeper"):
+        with pytest.raises(CloneExportError, match="inside the clone directory"):
+            export_clone(held, to=target, state_dir=recorded.state)
+    assert _tree(held) == before
+    assert not (held / "new").exists()
+
+
+def test_a_target_equal_to_or_inside_the_recorded_run_is_refused(
+    recorded: Recorded, clone: Path, tmp_path: Path
+) -> None:
+    state = tmp_path / "state"
+    shutil.copytree(recorded.state, state)
+    run = RunLayout.for_state_dir(state, recorded.run_id).run_dir
+    before = _tree(run)
+    for target in (run, run / "emits", run / "inner"):
+        with pytest.raises(CloneExportError, match="inside the recorded run"):
+            export_clone(clone, to=target, state_dir=state)
+    assert _tree(run) == before
+
+
+def test_a_target_the_user_cannot_write_is_a_named_refusal(
+    recorded: Recorded, clone: Path, tmp_path: Path
+) -> None:
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root can write anywhere")
+    shut = tmp_path / "shut"
+    shut.mkdir()
+    shut.chmod(0o500)
+    try:
+        with pytest.raises(CloneExportError, match="cannot be written") as caught:
+            export_clone(clone, to=shut / "out", state_dir=recorded.state)
+    finally:
+        shut.chmod(0o700)
+    assert not isinstance(caught.value, OSError)
+    assert list(shut.iterdir()) == []
+
+
+# -- a folder that appears at the create step ---------------------------------------------------------
+
+
+def test_a_target_another_user_makes_while_the_export_runs_is_refused(
+    recorded: Recorded, clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "out"
+    real = os.mkdir
+
+    def other_user_wins(path: Any, mode: int = 0o777, *args: Any, **kwargs: Any) -> None:
+        if Path(path) == target:
+            real(path, 0o777)
+            os.chmod(path, 0o777)
+            raise FileExistsError(path)
+        real(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(os, "mkdir", other_user_wins)
+    try:
+        with pytest.raises(CloneExportError, match="not yours alone"):
+            export_clone(clone, to=target, state_dir=recorded.state)
+    finally:
+        os.chmod(target, 0o700)
+    assert list(target.iterdir()) == []
+
+
+# -- the recorded run is the one that was verified ---------------------------------------------------
+
+
+@pytest.mark.parametrize("which", ["run-digest.json", "plan.json"])
+def test_a_recorded_file_swapped_after_the_verification_is_refused(
+    recorded: Recorded,
+    clone: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    which: str,
+) -> None:
+    state = tmp_path / "state"
+    shutil.copytree(recorded.state, state)
+    layout = RunLayout.for_state_dir(state, recorded.run_id)
+    real = export_module.regenerate
+
+    def regenerate_then_swap(*args: Any, **kwargs: Any) -> Any:
+        found = real(*args, **kwargs)
+        path = layout.run_dir / which
+        document = json.loads(path.read_text("utf-8"))
+        document["swapped"] = True
+        path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", "utf-8")
+        return found
+
+    monkeypatch.setattr(export_module, "regenerate", regenerate_then_swap)
+    target = tmp_path / "out"
+    with pytest.raises(CloneExportError, match="changed while it was exported"):
+        export_clone(clone, to=target, state_dir=state)
+    assert not target.exists() or not any(target.rglob("*"))

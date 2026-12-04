@@ -6,8 +6,12 @@
 
 A run directory written by ``clone export`` has a top-level ``clone`` member in its plan. Verify
 leaves the golden leg out for that run, so a member that only looks like one must not be enough:
-anything that is not the closed shape (``cloneId`` and ``head`` digests, ``through`` a whole number
-from 1 and the leaf format) is a plan that does not hold (``FLX-2102``), never a skipped golden leg.
+anything that is not the closed shape (``cloneId``, ``head`` and ``genesis`` digests, ``through`` a
+whole number from 1 and the leaf format) is a plan that does not hold (``FLX-2102``), never a skipped
+golden leg.
+
+When a golden record exists for the simulation, an export is held to it as the run it continues: its
+``genesis`` is the record's run digest, and only the emits the bundle continues may differ.
 """
 
 from __future__ import annotations
@@ -15,7 +19,7 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, Optional
 
 import pytest
 
@@ -35,6 +39,7 @@ GOOD: Dict[str, Any] = {
     "through": 3,
     "head": "sha256:" + "cd" * 32,
     "leaf": "flux-clone-leaf/1",
+    "genesis": "sha256:" + "ef" * 32,
 }
 
 
@@ -49,9 +54,18 @@ def recorded(tmp_path_factory: pytest.TempPathFactory) -> Dict[str, Any]:
 
 
 def _with_member(
-    recorded: Dict[str, Any], tmp_path: Path, change: Callable[[Dict[str, Any]], None]
+    recorded: Dict[str, Any],
+    tmp_path: Path,
+    change: Callable[[Dict[str, Any]], None],
+    *,
+    components: Optional[Callable[[Dict[str, Any]], None]] = None,
+    golden: bool = False,
 ) -> Any:
-    """Verify a copy of the recorded run whose plan was changed by *change*, every binding made again."""
+    """Verify a copy of the recorded run whose plan was changed by *change*, every binding made again.
+
+    *components* changes the run digest's components too; *golden* records the recorded run as the
+    golden baseline first.
+    """
     state = tmp_path / ".flux"
     old: RunLayout = recorded["layout"]
     plan = json.loads(old.plan_path.read_text("utf-8"))
@@ -60,9 +74,22 @@ def _with_member(
     plan["planDigest"] = digest
     layout = RunLayout.for_state_dir(state, run_id_for(digest))
     shutil.copytree(old.run_dir, layout.run_dir)
+    if golden:
+        first = RunLayout.for_state_dir(state, old.run_id)
+        shutil.copytree(old.run_dir, first.run_dir)
+        made = verify(
+            SMALL_BUNDLE,
+            run_id=old.run_id,
+            state_dir=state,
+            update_golden=True,
+            reason="a clone export is checked against this",
+        )
+        assert made.exit_code == 0, made.stderr
     layout.plan_path.write_text(json.dumps(plan, indent=2, sort_keys=True) + "\n", "utf-8")
     run_digest_document = json.loads(layout.run_digest_path.read_text("utf-8"))
     run_digest_document["planDigest"] = digest
+    if components is not None:
+        components(run_digest_document["components"])
     layout.run_digest_path.write_text(
         json.dumps(run_digest_document, indent=2, sort_keys=True) + "\n", "utf-8"
     )
@@ -101,6 +128,10 @@ BAD: Dict[str, Any] = {
     "no head": _drop("head"),
     "no through": _drop("through"),
     "no leaf": _drop("leaf"),
+    "no genesis": _drop("genesis"),
+    "genesis not a digest": _set("genesis", "nope"),
+    "genesis upper case": _set("genesis", "sha256:" + "EF" * 32),
+    "genesis not a string": _set("genesis", 5),
     "an extra key": _set("extra", "x"),
     "cloneId not a digest": _set("cloneId", "nope"),
     "cloneId upper case": _set("cloneId", "sha256:" + "AB" * 32),
@@ -142,3 +173,83 @@ def verify_with(
     recorded: Dict[str, Any], tmp_path: Path, change: Callable[[Dict[str, Any]], None]
 ) -> Any:
     return _with_member(recorded, tmp_path, change)
+
+
+# -- an export is held to the golden record of the run it continues ----------------------------------
+
+
+def _genesis(recorded: Dict[str, Any]) -> str:
+    layout: RunLayout = recorded["layout"]
+    document = json.loads(layout.run_digest_path.read_text("utf-8"))
+    return digest_of_document(document, subject="runDigest").value
+
+
+def _member_of(recorded: Dict[str, Any], **changes: Any) -> Callable[[Dict[str, Any]], None]:
+    def change(plan: Dict[str, Any]) -> None:
+        plan["clone"] = {**GOOD, "genesis": _genesis(recorded), **changes}
+
+    return change
+
+
+def _first_emit(components: Dict[str, Any]) -> str:
+    return str(sorted(components["emits"])[0])
+
+
+def test_an_export_of_the_golden_run_with_nothing_moved_holds(
+    recorded: Dict[str, Any], tmp_path: Path
+) -> None:
+    result = _with_member(recorded, tmp_path, _member_of(recorded), golden=True)
+    assert result.exit_code == 0, result.stderr
+    golden = result.artifacts["golden"]
+    assert golden["reproducibility"] == "reproducible"
+    assert "clone export" in golden["reason"]
+
+
+def test_an_export_without_a_golden_record_says_so_and_is_not_a_failure(
+    recorded: Dict[str, Any], tmp_path: Path
+) -> None:
+    result = _with_member(recorded, tmp_path, _member_of(recorded))
+    assert result.exit_code == 0, result.stderr
+    assert result.artifacts["golden"]["reproducibility"] == "not-checked"
+    assert "not this run's: a clone export" in result.stdout
+
+
+def test_a_genesis_that_is_not_the_golden_records_run_is_not_reproducible(
+    recorded: Dict[str, Any], tmp_path: Path
+) -> None:
+    other = _member_of(recorded, genesis="sha256:" + "01" * 32)
+    result = _with_member(recorded, tmp_path, other, golden=True)
+    assert result.exit_code == 1
+    golden = result.artifacts["golden"]
+    assert golden["reproducibility"] == "not-reproducible"
+    assert golden["movedComponents"] == ["clone.genesis"]
+
+
+def test_a_moved_emit_the_bundle_does_not_continue_is_not_reproducible(
+    recorded: Dict[str, Any], tmp_path: Path
+) -> None:
+    def move(components: Dict[str, Any]) -> None:
+        components["emits"][_first_emit(components)] = "sha256:" + "02" * 32
+
+    result = _with_member(recorded, tmp_path, _member_of(recorded), components=move, golden=True)
+    assert result.exit_code == 1
+    golden = result.artifacts["golden"]
+    assert golden["reproducibility"] == "not-reproducible"
+    assert any(name.startswith("emits.") for name in golden["movedComponents"])
+
+
+@pytest.mark.parametrize("name", ["population", "events", "delivery", "assignment", "decisions"])
+def test_a_moved_component_that_is_not_an_emit_is_not_reproducible(
+    recorded: Dict[str, Any], tmp_path: Path, name: str
+) -> None:
+    layout: RunLayout = recorded["layout"]
+    held = json.loads(layout.run_digest_path.read_text("utf-8"))["components"]
+    if name not in held:
+        pytest.skip(f"the run digest has no {name} component")
+
+    def move(components: Dict[str, Any]) -> None:
+        components[name] = "sha256:" + "03" * 32
+
+    result = _with_member(recorded, tmp_path, _member_of(recorded), components=move, golden=True)
+    assert result.exit_code == 1
+    assert name in result.artifacts["golden"]["movedComponents"]

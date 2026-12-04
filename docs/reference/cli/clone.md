@@ -431,7 +431,7 @@ fluxsim clone verify ./clone --through 14 --json
 
 ## `fluxsim clone export`
 
-Write the clone as of a tick as a run directory, DIR/runs/&lt;run id&gt;, that fluxsim verify reads like any other run. The clone is checked first, as clone verify checks it, and one that does not hold is not exported. The events and the history are the ones the clone made through that tick; the plan carries a clone member that names the clone, the tick and its head, and the run id is the one its new plan gives. What fluxsim ship wrote for the recorded run (the scorecard, the evidence report, the accuracy and calibration records, the sink receipts and the fidelity records) is not copied, and the report names what was left out; ship the export again for its own evidence. The export is checked by fluxsim verify, whose golden leg says a clone export has no golden baseline of its own. Nothing is written until the clone, the history and the target have all held. Exit 0 when the run is written; exit 1 for a clone that does not hold, a run directory that already exists or a link in the way; exit 2 for a --through outside the committed ticks.
+Write the clone as of a tick as a run directory, DIR/runs/&lt;run id&gt;, that fluxsim verify reads like any other run. The clone is checked first, as clone verify checks it, and one that does not hold is not exported. The events and the history are the ones the clone made through that tick; the plan carries a clone member that names the clone, the tick and its head, and the run id is the one its new plan gives. What fluxsim ship wrote for the recorded run (the scorecard, the evidence report, the accuracy and calibration records, the sink receipts and the fidelity records) is not copied, and the report names what was left out; ship the export again for its own evidence. The export is checked by fluxsim verify. Where the state directory holds a golden baseline of the recorded run, verify holds the export to it: only the emits the bundle continues may differ from it; with no baseline the golden leg says so. fluxsim replay does not apply to an export, which is not a recorded run: replay the clone with fluxsim clone replay. Nothing is written until the clone, the history and the target have all held; the folders it makes are for you alone. Exit 0 when the run is written; exit 1 for a clone that does not hold (FLX-3407), a run directory DIR/runs/&lt;run id&gt; that already exists, a DIR or DIR/runs that another user owns or could change, a DIR that is, or lies under, the clone or the recorded run, a link in the way, or a target that cannot be written; exit 2 for a --through outside the committed ticks and a clone with no committed tick.
 
 ### Synopsis
 
@@ -456,7 +456,7 @@ fluxsim clone export ./clone --to ./exported
 
 | Option | Value | Description |
 |---|---|---|
-| `--to` | `DIR` | the state directory to write the run under: DIR/runs/&lt;run id&gt; (new, empty or missing) **(required)** |
+| `--to` | `DIR` | the state directory to write the run under: DIR/runs/&lt;run id&gt;; DIR may exist or be missing, and only DIR/runs/&lt;run id&gt; must not exist **(required)** |
 | `--through` | `N` | the last tick to export, from 1 to the committed tick (default: the committed tick) |
 | `--bundle` | `BUNDLE` | the bundle (default: the one the clone started from, in its source.json) |
 | `--state-dir` | `STATE_DIR` | the run-state directory of the recorded run (default: the one the clone started from, in its source.json) |
@@ -464,7 +464,7 @@ fluxsim clone export ./clone --to ./exported
 
 ## `fluxsim clone fork`
 
-Make a new clone from a clone's first K ticks. The clone is checked through tick K first, as clone verify checks it, and one that does not hold is not forked. The new clone has a new id and the same history, genesis, tick size and recorded run, so it has the same privacy receipt and budget; nothing is refreshed. Its leaves and ticks 1 to K are copies of the parent's, it holds a checkpoint at tick K, and its clone.json names its parent, the tick and the head through it. fluxsim clone resume carries it on. --ttl only marks when the fork may be collected: nothing removes it but fluxsim clone gc. Exit 0 when the fork is made; exit 1 for a clone that does not hold, a target that exists or a link in the way; exit 2 for an --at outside the committed ticks, a --ttl that is not a fixed duration, and a clone with no committed tick.
+Make a new clone from a clone's first K ticks. The clone is checked through tick K first, as clone verify checks it, and one that does not hold is not forked. The new clone has a new id and the same history, genesis, tick size and recorded run, so it has the same privacy receipt and budget; nothing is refreshed. Its leaves and ticks 1 to K are copies of the parent's, it holds a checkpoint at tick K, and its clone.json names its parent, the tick and the head through it. fluxsim clone resume carries it on. --ttl only marks when the fork may be collected: nothing removes it but fluxsim clone gc. Exit 0 when the fork is made; exit 1 for a clone that does not hold (FLX-3407), a --clone-dir that holds anything, that you do not own, or that is, or lies under, the clone being forked, or a link in the way; exit 2 for an --at outside the committed ticks, a --ttl that is not a fixed duration above zero, and a clone with no committed tick.
 
 ### Synopsis
 
@@ -489,16 +489,16 @@ fluxsim clone fork ./clone --clone-dir ./what-if --at 14 --ttl P7D
 
 | Option | Value | Description |
 |---|---|---|
-| `--clone-dir` | `NEW` | the directory of the new clone (it must not exist) **(required)** |
+| `--clone-dir` | `NEW` | the directory of the new clone: missing, or an empty directory you own; not the clone being forked and not inside it **(required)** |
 | `--at` | `K` | the tick to fork at, from 1 to the committed tick (default: the committed tick) |
-| `--ttl` | `DURATION` | mark the fork to expire this long from now, a fixed ISO 8601 duration of days, hours, minutes or seconds such as P7D or PT6H; only clone gc removes it (default: no expiry) |
+| `--ttl` | `DURATION` | mark the fork to expire this long from now, a fixed ISO 8601 duration above zero of days, hours, minutes or seconds such as P7D or PT6H; only clone gc removes it (default: no expiry) |
 | `--bundle` | `BUNDLE` | the bundle (default: the one the clone started from, in its source.json) |
 | `--state-dir` | `STATE_DIR` | the run-state directory of the recorded run (default: the one the clone started from, in its source.json) |
 | `-j, --json` |  | emit machine-readable JSON |
 
 ## `fluxsim clone gc`
 
-Remove the forks whose expiry (set by clone fork --ttl) has passed. Each PATH is a clone directory or a folder whose immediate children are clone directories; nothing is searched below that. A clone is removed only when its expiry has passed, no process holds its writer lock, it belongs to this user, and nothing in it is a link or other than a regular file or directory. A clone with no expiry is never removed. Only the names a clone directory makes are removed; a clone that holds anything else stays, and is reported kept with the reason. --dry-run lists what would be removed and removes nothing. The report lists what was removed, what was kept and why, and what has not expired. Exit 0 when the sweep ran, whether or not it removed anything; exit 1 for a refusal that names the path; exit 2 for a PATH that does not exist.
+Remove the forks whose expiry (set by clone fork --ttl) has passed. Each PATH is a clone directory or a folder whose immediate children are clone directories; nothing is searched below that. A clone is removed only when its expiry has passed, no process holds its writer lock, it belongs to this user, neither it nor the folder that holds it grants group or other write permission, and nothing in it is a link or other than a regular file or directory. A clone with no expiry is never removed. Only the names a clone directory makes are removed; a clone that holds anything else stays, and is reported kept with the reason. --dry-run lists what would be removed and removes nothing. The report lists what was removed, what was kept and why, and what has not expired. Exit 0 when the sweep ran, whether or not it removed anything: a clone it keeps is reported with the reason and is not a failure; exit 2 for a PATH that does not exist.
 
 ### Synopsis
 

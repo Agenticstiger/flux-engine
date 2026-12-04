@@ -10,9 +10,11 @@ refreshed. Its leaves and ticks 1 to K are copies of the parent's, it holds a
 checkpoint at tick K, and its clone.json names its parent, the tick and the
 head through it. fluxsim clone resume carries it on. --ttl only marks when the
 fork may be collected: nothing removes it but fluxsim clone gc. Exit 0 when
-the fork is made; exit 1 for a clone that does not hold, a target that exists
-or a link in the way; exit 2 for an --at outside the committed ticks, a --ttl
-that is not a fixed duration, and a clone with no committed tick.
+the fork is made; exit 1 for a clone that does not hold (FLX-3407), a --clone-
+dir that holds anything, that you do not own, or that is, or lies under, the
+clone being forked, or a link in the way; exit 2 for an --at outside the
+committed ticks, a --ttl that is not a fixed duration above zero, and a clone
+with no committed tick.
 
 examples:
   # a new clone from tick 14, marked to expire in seven days
@@ -23,13 +25,15 @@ arguments:
 
 options:
   -h, --help            show this help message and exit
-  --clone-dir NEW       the directory of the new clone (it must not exist)
+  --clone-dir NEW       the directory of the new clone: missing, or an empty
+                        directory you own; not the clone being forked and not
+                        inside it
   --at K                the tick to fork at, from 1 to the committed tick
                         (default: the committed tick)
   --ttl DURATION        mark the fork to expire this long from now, a fixed
-                        ISO 8601 duration of days, hours, minutes or seconds
-                        such as P7D or PT6H; only clone gc removes it
-                        (default: no expiry)
+                        ISO 8601 duration above zero of days, hours, minutes
+                        or seconds such as P7D or PT6H; only clone gc removes
+                        it (default: no expiry)
   --bundle BUNDLE       the bundle (default: the one the clone started from,
                         in its source.json)
   --state-dir STATE_DIR

@@ -322,6 +322,20 @@ def _missing_ancestors(path: Path) -> List[Path]:
     return missing
 
 
+def make_private_folder(path: Path) -> bool:
+    """Make the folder *path* for its owner alone, whatever the umask; ``False`` when it was already there.
+
+    It is made with ``mkdir`` that fails on a name that exists, so a folder another user made
+    first is never taken as this one, and set to ``0700`` on the way.
+    """
+    try:
+        os.mkdir(path, 0o700)
+    except FileExistsError:
+        return False
+    os.chmod(path, stat.S_IRWXU)
+    return True
+
+
 def _remove_file(path: Path) -> None:
     """Unlink the plain file at *path*, if one is there; never a link target, never a directory."""
     try:
@@ -839,6 +853,11 @@ class CloneDirectory:
         missing = _missing_ancestors(target)
         try:
             with _no_links():
+                # The folders above the clone are made for their owner alone; the clone's own
+                # directory is set private below.
+                for ancestor in reversed(missing[1:]):
+                    make_private_folder(ancestor)
+                    safeio.require_real_directory(ancestor)
                 root = safeio.require_real_directory(target, create=True)
         except BaseException:
             # A refusal after the directories were made (a link planted at the path in between)

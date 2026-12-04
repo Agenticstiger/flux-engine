@@ -296,6 +296,25 @@ def test_a_clone_json_that_does_not_read_is_kept(tmp_path: Path) -> None:
     assert (tmp_path / "bad" / "clone.json").is_file()
 
 
+@pytest.mark.parametrize("shape", ["deep", "unhashable-streams"])
+def test_a_clone_json_that_cannot_be_checked_is_kept_and_the_sweep_goes_on(
+    tmp_path: Path, shape: str
+) -> None:
+    _make(tmp_path / "a-bad", expires=5)
+    _make(tmp_path / "b-good", expires=5)
+    if shape == "deep":
+        crafted = "[" * 200_000 + "]" * 200_000
+    else:
+        document = json.loads((tmp_path / "a-bad" / "clone.json").read_text("utf-8"))
+        document["streams"] = [[]]
+        crafted = json.dumps(document)
+    (tmp_path / "a-bad" / "clone.json").write_text(crafted, "utf-8")
+    report = collect([tmp_path], clock=_clock())
+    assert _names(report.removed) == ["b-good"]
+    assert _names(report.kept) == ["a-bad"]
+    assert (tmp_path / "a-bad" / "clone.json").is_file()
+
+
 def test_a_missing_path_is_a_usage_error(tmp_path: Path) -> None:
     with pytest.raises(CloneUsageError):
         collect([tmp_path / "nowhere"], clock=_clock())

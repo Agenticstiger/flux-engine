@@ -11,7 +11,9 @@ applied once for the module. The clone has nine one-day ticks.
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import stat
 from pathlib import Path
 from typing import Any, Dict
 
@@ -344,3 +346,37 @@ def test_a_fork_of_each_kind_of_history_resumes_to_the_parents_leaves(
     assert verify_clone(tmp_path / "fork", state_dir=held.state).ok
     resume_clone(tmp_path / "fork", ticks=12 - at, state_dir=held.state)
     assert CloneDirectory.open(tmp_path / "fork").leaves() == CloneDirectory.open(parent).leaves()
+
+
+def test_the_folders_a_fork_makes_above_it_are_owner_only_whatever_the_umask(
+    recorded: Recorded, clone: Path, tmp_path: Path
+) -> None:
+    before = os.umask(0o002)
+    try:
+        _fork(recorded, clone, tmp_path / "a" / "b" / "fork", at=2)
+    finally:
+        os.umask(before)
+    for folder in (tmp_path / "a", tmp_path / "a" / "b", tmp_path / "a" / "b" / "fork"):
+        assert stat.S_IMODE(os.lstat(folder).st_mode) & 0o077 == 0, folder
+
+
+@pytest.mark.parametrize("below", [".", "segments", "new/deeper"])
+def test_a_fork_directory_equal_to_or_inside_the_parent_is_refused(
+    recorded: Recorded, clone: Path, tmp_path: Path, below: str
+) -> None:
+    held = tmp_path / "held"
+    shutil.copytree(clone, held)
+    before = _tree(held)
+    with pytest.raises(CloneDirectoryError, match="inside the clone"):
+        _fork(recorded, held, held / below, at=2)
+    assert _tree(held) == before
+    assert not (held / "new").exists()
+
+
+def test_a_zero_ttl_says_a_ttl_must_be_above_zero(
+    recorded: Recorded, clone: Path, tmp_path: Path
+) -> None:
+    with pytest.raises(CloneUsageError, match="above zero"):
+        _fork(recorded, clone, tmp_path / "fork", at=1, ttl="P0D")
+    with pytest.raises(CloneUsageError, match="fixed ISO 8601 duration"):
+        _fork(recorded, clone, tmp_path / "fork", at=1, ttl="P1M")

@@ -11,11 +11,18 @@ the one its new plan gives. What fluxsim ship wrote for the recorded run (the
 scorecard, the evidence report, the accuracy and calibration records, the sink
 receipts and the fidelity records) is not copied, and the report names what
 was left out; ship the export again for its own evidence. The export is
-checked by fluxsim verify, whose golden leg says a clone export has no golden
-baseline of its own. Nothing is written until the clone, the history and the
-target have all held. Exit 0 when the run is written; exit 1 for a clone that
-does not hold, a run directory that already exists or a link in the way; exit
-2 for a --through outside the committed ticks.
+checked by fluxsim verify. Where the state directory holds a golden baseline
+of the recorded run, verify holds the export to it: only the emits the bundle
+continues may differ from it; with no baseline the golden leg says so. fluxsim
+replay does not apply to an export, which is not a recorded run: replay the
+clone with fluxsim clone replay. Nothing is written until the clone, the
+history and the target have all held; the folders it makes are for you alone.
+Exit 0 when the run is written; exit 1 for a clone that does not hold
+(FLX-3407), a run directory DIR/runs/<run id> that already exists, a DIR or
+DIR/runs that another user owns or could change, a DIR that is, or lies under,
+the clone or the recorded run, a link in the way, or a target that cannot be
+written; exit 2 for a --through outside the committed ticks and a clone with
+no committed tick.
 
 examples:
   # write the clone as a run that fluxsim verify takes
@@ -27,7 +34,8 @@ arguments:
 options:
   -h, --help            show this help message and exit
   --to DIR              the state directory to write the run under:
-                        DIR/runs/<run id> (new, empty or missing)
+                        DIR/runs/<run id>; DIR may exist or be missing, and
+                        only DIR/runs/<run id> must not exist
   --through N           the last tick to export, from 1 to the committed tick
                         (default: the committed tick)
   --bundle BUNDLE       the bundle (default: the one the clone started from,

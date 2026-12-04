@@ -83,7 +83,7 @@ performed). The receipts, with versions and licences, are in the change that add
 | `clone resume CLONE` | two cases, told apart by the directory's writer lock: a clone whose process holds the lock is asked to run on, which un-pauses a paused clone and leaves a running one as it is, saying it is running; a clone no process runs is resumed from its latest checkpoint, or from genesis with `--from genesis`, as today |
 | `clone speed CLONE PACE` | the running clone takes a new pace within 200 ms, from a new anchor (section 4) |
 | `clone stop CLONE` | the running clone stops after the tick in hand, commits it, writes a checkpoint and exits |
-| `clone fork`, `clone export`, `clone gc` | ADR 0043's export, and a fork from a checkpoint under a new clone id with a time to live that only marks expiry; deletion only by `gc` |
+| `clone fork`, `clone export`, `clone gc` | ADR 0043's export, and a fork under a new clone id with a time to live that only marks expiry (it verifies the parent through K, copies ticks 1 to K and writes its own checkpoint at K); deletion only by `gc` |
 | `clone tui`, `fluxsim mcp` | the terminal view (section 5) and the MCP server (section 6) |
 
 - **One meaning per flag.** `--to` names a target on every clone verb, so a stop at a date is `--until T` on `up`,

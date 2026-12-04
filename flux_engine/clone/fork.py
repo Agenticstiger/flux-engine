@@ -48,10 +48,11 @@ from flux_engine.clone.directory import (
 )
 from flux_engine.clone.gc import remove_layout, remove_layout_at
 from flux_engine.clone.run import CloneUsageError, WallClock, _Checkpoints, _genesis
-from flux_engine.clone.ticks import TickError, parse_tick
+from flux_engine.clone.ticks import NotAboveZero, TickError, parse_tick
 from flux_engine.clone.verify import Regenerated, VerifyReport, regenerate
 from flux_engine.core.clonecodes import FLX_3407
 from flux_engine.core.errors import FluxError
+from flux_engine.seam.coverage import printable
 
 __all__ = ["ForkReport", "fork_clone"]
 
@@ -93,6 +94,8 @@ def _expires_at(ttl: Optional[str], now_ms: int) -> Optional[int]:
         return None
     try:
         length = parse_tick(ttl) if isinstance(ttl, str) else None
+    except NotAboveZero:
+        raise CloneUsageError(f"--ttl is a duration above zero: {ttl!r}") from None
     except TickError:
         length = None
     if length is None:
@@ -138,6 +141,16 @@ def _failing_line(report: VerifyReport) -> str:
     return "a line of the report does not hold"
 
 
+def _refuse_inside(target: Path, parent: Path) -> None:
+    """Refuse a *target* that is the parent clone's directory, or lies under it, once both are resolved."""
+    resolved, held = target.resolve(), parent.resolve()
+    if resolved == held or held in resolved.parents:
+        raise CloneDirectoryError(
+            f"{printable(str(target))} is the same as or inside the clone being forked; "
+            "give a directory of its own"
+        )
+
+
 def fork_clone(
     clone_dir: Union[str, Path],
     *,
@@ -158,6 +171,7 @@ def fork_clone(
     """
     wall = clock or WallClock()
     _expires_at(ttl, wall.now_ms())
+    _refuse_inside(Path(clone_dir_new), Path(clone_dir))
     with CloneDirectory.open(clone_dir) as parent:
         tick = _tick_to_fork_at(at, parent.committed_tick())
         check_start_directory(clone_dir_new)

@@ -742,10 +742,13 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   tick, as the run `DIR/runs/<run id>`, which `fluxsim verify BUNDLE --run-id <id> --state-dir DIR` takes. The clone is
   checked first, as `clone verify` checks it, and one that does not hold is refused. The events are the recorded run's
   and the clone's stored ticks, the history is the versions table as of that tick, and the plan gains a `clone` member
-  naming the clone, the tick and its head. What `ship` wrote for the recorded run is not copied, and the report names
+  naming the clone, the tick, its head and the run digest of the recorded run it continues. Where the state directory
+  holds a golden baseline of that run, `fluxsim verify` holds the export to it: only the emits the bundle continues
+  may differ. The folders the export makes are for the owner alone, and a target that is, or lies under, the clone or
+  the recorded run is refused. What `ship` wrote for the recorded run is not copied, and the report names
   it. `fluxsim clone fork CLONE --clone-dir NEW [--at K] [--ttl DURATION] [--bundle B] [--state-dir S] [--json]` makes a
   new clone with a new id from a clone's first K ticks, on the same recorded run, so on the same privacy receipt and
-  budget; `fluxsim clone resume NEW` carries it on. `--ttl` only marks when the fork may be collected.
+  budget; `fluxsim clone resume NEW` carries it on. `--ttl`, a duration above zero, only marks when the fork may be collected.
   `fluxsim clone gc PATH [PATH ...] [--dry-run] [--json]` removes the forks whose expiry has passed and nothing else:
   a clone with no expiry, one a process holds, one with a link or a name a clone does not make is kept, with the
   reason. The Python facade gains `clone_export`, `clone_fork` and `clone_gc`.

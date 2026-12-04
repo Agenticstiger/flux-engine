@@ -4,13 +4,15 @@ Remove the forks whose expiry (set by clone fork --ttl) has passed. Each PATH
 is a clone directory or a folder whose immediate children are clone
 directories; nothing is searched below that. A clone is removed only when its
 expiry has passed, no process holds its writer lock, it belongs to this user,
-and nothing in it is a link or other than a regular file or directory. A clone
-with no expiry is never removed. Only the names a clone directory makes are
-removed; a clone that holds anything else stays, and is reported kept with the
-reason. --dry-run lists what would be removed and removes nothing. The report
-lists what was removed, what was kept and why, and what has not expired. Exit
-0 when the sweep ran, whether or not it removed anything; exit 1 for a refusal
-that names the path; exit 2 for a PATH that does not exist.
+neither it nor the folder that holds it grants group or other write
+permission, and nothing in it is a link or other than a regular file or
+directory. A clone with no expiry is never removed. Only the names a clone
+directory makes are removed; a clone that holds anything else stays, and is
+reported kept with the reason. --dry-run lists what would be removed and
+removes nothing. The report lists what was removed, what was kept and why, and
+what has not expired. Exit 0 when the sweep ran, whether or not it removed
+anything: a clone it keeps is reported with the reason and is not a failure;
+exit 2 for a PATH that does not exist.
 
 examples:
   # list the forks whose expiry has passed

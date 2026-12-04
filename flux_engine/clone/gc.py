@@ -54,7 +54,6 @@ from flux_engine.api.accuracy import IDENTIFIER_PATTERN
 from flux_engine.clone.directory import (
     CONTROL_FILES,
     MAX_FILE_BYTES,
-    CloneDirectoryError,
     _check_manifest,
     _is_staged,
 )
@@ -279,7 +278,9 @@ def _read_manifest(fd: int) -> Tuple[str, Any]:
     try:
         manifest = json.loads(data.decode("utf-8"))
         _check_manifest(manifest)
-    except (UnicodeDecodeError, ValueError, CloneDirectoryError):
+    except (
+        Exception
+    ):  # noqa: BLE001 - any crafted document is a clone that is kept, never a sweep that stops
         return "bad", "clone.json does not read as a clone manifest"
     return "ok", manifest
 

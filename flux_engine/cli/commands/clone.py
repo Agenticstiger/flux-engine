@@ -1411,11 +1411,17 @@ def _add_export_parser(
             "What fluxsim ship wrote for the recorded run (the scorecard, the evidence report, the "
             "accuracy and calibration records, the sink receipts and the fidelity records) is not "
             "copied, and the report names what was left out; ship the export again for its own "
-            "evidence. The export is checked by fluxsim verify, whose golden leg says a clone "
-            "export has no golden baseline of its own. Nothing is written until the clone, the "
-            "history and the target have all held. Exit 0 when the run is written; exit 1 for a "
-            "clone that does not hold, a run directory that already exists or a link in the way; "
-            "exit 2 for a --through outside the committed ticks."
+            "evidence. The export is checked by fluxsim verify. Where the state directory holds a "
+            "golden baseline of the recorded run, verify holds the export to it: only the emits "
+            "the bundle continues may differ from it; with no baseline the golden leg says so. "
+            "fluxsim replay does not apply to an export, which is not a recorded run: replay the "
+            "clone with fluxsim clone replay. Nothing is written until the clone, the history "
+            "and the target have all held; the folders it makes are for you alone. Exit 0 when "
+            "the run is written; exit 1 for a clone that does not hold (FLX-3407), a run "
+            "directory DIR/runs/<run id> that already exists, a DIR or DIR/runs that another "
+            "user owns or could change, a DIR that is, or lies under, the clone or the recorded "
+            "run, a link in the way, or a target that cannot be written; exit 2 for a --through "
+            "outside the committed ticks and a clone with no committed tick."
         ),
     )
     export_p.add_argument("clone", help="the clone directory")
@@ -1423,7 +1429,10 @@ def _add_export_parser(
         "--to",
         required=True,
         metavar="DIR",
-        help="the state directory to write the run under: DIR/runs/<run id> (new, empty or missing)",
+        help=(
+            "the state directory to write the run under: DIR/runs/<run id>; DIR may exist or be "
+            "missing, and only DIR/runs/<run id> must not exist"
+        ),
     )
     export_p.add_argument(
         "--through",
@@ -1465,9 +1474,9 @@ def _add_fork_parser(
             "clone.json names its parent, the tick and the head through it. fluxsim clone resume "
             "carries it on. --ttl only marks when the fork may be collected: nothing removes it "
             "but fluxsim clone gc. Exit 0 when the fork is made; exit 1 for a clone that does not "
-            "hold, a target that exists or a link in the way; exit 2 for an --at outside the "
-            "committed ticks, a --ttl that is not a fixed duration, and a clone with no committed "
-            "tick."
+            "hold (FLX-3407), a --clone-dir that holds anything, that you do not own, or that "
+            "is, or lies under, the clone being forked, or a link in the way; exit 2 for an --at outside the committed ticks, a --ttl that is not a fixed "
+            "duration above zero, and a clone with no committed tick."
         ),
     )
     fork_p.add_argument("clone", help="the clone directory to fork")
@@ -1475,7 +1484,10 @@ def _add_fork_parser(
         "--clone-dir",
         required=True,
         metavar="NEW",
-        help="the directory of the new clone (it must not exist)",
+        help=(
+            "the directory of the new clone: missing, or an empty directory you own; not the "
+            "clone being forked and not inside it"
+        ),
     )
     fork_p.add_argument(
         "--at",
@@ -1489,8 +1501,9 @@ def _add_fork_parser(
         default=None,
         metavar="DURATION",
         help=(
-            "mark the fork to expire this long from now, a fixed ISO 8601 duration of days, hours, "
-            "minutes or seconds such as P7D or PT6H; only clone gc removes it (default: no expiry)"
+            "mark the fork to expire this long from now, a fixed ISO 8601 duration above zero of "
+            "days, hours, minutes or seconds such as P7D or PT6H; only clone gc removes it "
+            "(default: no expiry)"
         ),
     )
     fork_p.add_argument(
@@ -1521,13 +1534,15 @@ def _add_gc_parser(
             "Remove the forks whose expiry (set by clone fork --ttl) has passed. Each PATH is a "
             "clone directory or a folder whose immediate children are clone directories; nothing "
             "is searched below that. A clone is removed only when its expiry has passed, no "
-            "process holds its writer lock, it belongs to this user, and nothing in it is a link "
+            "process holds its writer lock, it belongs to this user, neither it nor the folder "
+            "that holds it grants group or other write permission, and nothing in it is a link "
             "or other than a regular file or directory. A clone with no expiry is never removed. "
             "Only the names a clone directory makes are removed; a clone that holds anything else "
             "stays, and is reported kept with the reason. --dry-run lists what would be removed "
             "and removes nothing. The report lists what was removed, what was kept and why, and "
-            "what has not expired. Exit 0 when the sweep ran, whether or not it removed anything; "
-            "exit 1 for a refusal that names the path; exit 2 for a PATH that does not exist."
+            "what has not expired. Exit 0 when the sweep ran, whether or not it removed anything: "
+            "a clone it keeps is reported with the reason and is not a failure; exit 2 for a PATH "
+            "that does not exist."
         ),
     )
     gc_p.add_argument(
