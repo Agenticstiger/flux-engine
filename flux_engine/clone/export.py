@@ -59,7 +59,12 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 from flux_engine.clone import leaf as leaf_mod
 from flux_engine.clone.continuation import END_CLOSE
 from flux_engine.clone.deltas import CLOSE, version_deltas
-from flux_engine.clone.directory import CloneDirectory, _missing_ancestors, make_private_folder
+from flux_engine.clone.directory import (
+    CloneDirectory,
+    _missing_ancestors,
+    is_same_or_inside,
+    make_private_folder,
+)
 from flux_engine.clone.gc import safe_folder
 from flux_engine.clone.leaf import LEAF_FORMAT, LeafError, StreamTick
 from flux_engine.clone.run import CloneError, _Stream
@@ -575,8 +580,7 @@ def _remove_made(paths: Sequence[Path]) -> None:
 
 def _refuse_inside(target: Path, base: Path, what: str) -> None:
     """Refuse a *target* that is *base*, or lies under it, once both are resolved: an export has a folder of its own."""
-    resolved, held = target.resolve(), base.resolve()
-    if resolved == held or held in resolved.parents:
+    if is_same_or_inside(target, base):
         raise CloneExportError(
             f"{printable(str(target))} is the same as or inside {what}; write the export to a "
             "folder of its own"

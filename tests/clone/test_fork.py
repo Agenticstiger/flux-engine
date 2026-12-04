@@ -380,3 +380,51 @@ def test_a_zero_ttl_says_a_ttl_must_be_above_zero(
         _fork(recorded, clone, tmp_path / "fork", at=1, ttl="P0D")
     with pytest.raises(CloneUsageError, match="fixed ISO 8601 duration"):
         _fork(recorded, clone, tmp_path / "fork", at=1, ttl="P1M")
+
+
+def test_a_fork_directory_spelled_in_another_letter_case_is_still_inside_the_parent(
+    recorded: Recorded, clone: Path, tmp_path: Path
+) -> None:
+    probe = tmp_path / "CaseProbe"
+    probe.mkdir()
+    if not (tmp_path / "caseprobe").exists():
+        pytest.skip("this volume tells letter cases apart")
+    held = tmp_path / "Held"
+    shutil.copytree(clone, held)
+    before = _tree(held)
+    with pytest.raises(CloneDirectoryError, match="inside the clone"):
+        _fork(recorded, held, tmp_path / "hELD" / "new", at=2)
+    assert _tree(held) == before
+    assert not (held / "new").exists()
+
+
+def _another_user_makes_first(monkeypatch: pytest.MonkeyPatch, name: Path) -> None:
+    """Make *name* just before the clone code gets to it, as another user would in the race."""
+    from flux_engine.clone import directory as directory_module
+
+    real = directory_module.make_private_folder
+
+    def racing(path: Path) -> bool:
+        if path == name:
+            os.mkdir(path, 0o700)
+        return real(path)
+
+    monkeypatch.setattr(directory_module, "make_private_folder", racing)
+
+
+def test_a_failed_fork_leaves_a_folder_another_user_made_first(
+    recorded: Recorded, clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _another_user_makes_first(monkeypatch, tmp_path / "a")
+    real = CloneDirectory.write_tick
+
+    def broken(self: CloneDirectory, k: int, streams: Any, leaf: bytes) -> None:
+        if k == 3:
+            raise CloneDirectoryError("the disk is full")
+        real(self, k, streams, leaf)
+
+    monkeypatch.setattr(CloneDirectory, "write_tick", broken)
+    with pytest.raises(CloneDirectoryError, match="the disk is full"):
+        _fork(recorded, clone, tmp_path / "a" / "b" / "fork", at=4)
+    assert (tmp_path / "a").is_dir()
+    assert not (tmp_path / "a" / "b").exists()

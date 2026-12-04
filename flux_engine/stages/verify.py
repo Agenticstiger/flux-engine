@@ -924,11 +924,23 @@ def _clone_export_golden(
             "movedComponents": list(refused),
             "detail": "a clone export may change only the emits its bundle continues",
         }
+    if held:
+        # The continued emits are what the clone's own history made; this stage does not
+        # regenerate them, so it cannot say they are what the golden run would give.
+        return {
+            **base,
+            "reproducibility": Reproducibility.NOT_CHECKED,
+            "reason": (
+                f"{CLONE_EXPORT_NOTE}; every component but the continued emits matches the "
+                "recorded baseline, and the continued emits are not regenerated here"
+            ),
+            "movedComponents": list(held),
+        }
     return {
         **base,
         "reproducibility": Reproducibility.REPRODUCIBLE,
-        "reason": f"{CLONE_EXPORT_NOTE}; it matches the recorded baseline but for the continued emits",
-        "movedComponents": list(held),
+        "reason": f"{CLONE_EXPORT_NOTE}; it matches the recorded baseline",
+        "movedComponents": [],
     }
 
 

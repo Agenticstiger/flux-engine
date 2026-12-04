@@ -11,7 +11,7 @@ import json
 import os
 import tracemalloc
 from pathlib import Path
-from typing import Dict, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional
 
 import pytest
 
@@ -876,3 +876,48 @@ def test_the_watchers_reader_refuses_a_segments_directory_that_is_a_link(tmp_pat
     os.symlink(elsewhere, tmp_path / "c" / "segments")
     with pytest.raises(CloneDirectoryError):
         committed_tick_from(tmp_path / "c", 0)
+
+
+def test_a_failed_create_leaves_a_folder_another_user_made_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.clone import directory as directory_module
+
+    real = directory_module.make_private_folder
+
+    def racing(path: Path) -> bool:
+        if path == tmp_path / "a":
+            os.mkdir(path, 0o700)
+        return real(path)
+
+    def broken(root: Path, *, made: bool) -> None:
+        raise CloneDirectoryError("the directory cannot be used")
+
+    monkeypatch.setattr(directory_module, "make_private_folder", racing)
+    monkeypatch.setattr(directory_module, "_make_private", broken)
+    with pytest.raises(CloneDirectoryError, match="cannot be used"):
+        make(tmp_path / "a" / "b" / "clone")
+    assert (tmp_path / "a").is_dir()
+    assert not (tmp_path / "a" / "b").exists()
+
+
+def test_a_private_folder_is_not_made_private_through_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.clone.directory import make_private_folder
+
+    aside = tmp_path / "aside"
+    aside.mkdir()
+    aside.chmod(0o755)
+    real = os.mkdir
+
+    def swapped(path: Any, mode: int = 0o777) -> None:
+        real(path, mode)
+        os.rmdir(path)
+        os.symlink(aside, path)
+
+    monkeypatch.setattr(os, "mkdir", swapped)
+    with pytest.raises(OSError):
+        make_private_folder(tmp_path / "folder")
+    monkeypatch.undo()
+    assert os.lstat(aside).st_mode & 0o777 == 0o755

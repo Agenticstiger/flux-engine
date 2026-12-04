@@ -41,9 +41,9 @@ from flux_engine.clone import leaf as leaf_mod
 from flux_engine.clone.directory import (
     CloneDirectory,
     CloneDirectoryError,
-    _missing_ancestors,
     _remove_made,
     check_start_directory,
+    is_same_or_inside,
     new_manifest,
 )
 from flux_engine.clone.gc import remove_layout, remove_layout_at
@@ -143,8 +143,7 @@ def _failing_line(report: VerifyReport) -> str:
 
 def _refuse_inside(target: Path, parent: Path) -> None:
     """Refuse a *target* that is the parent clone's directory, or lies under it, once both are resolved."""
-    resolved, held = target.resolve(), parent.resolve()
-    if resolved == held or held in resolved.parents:
+    if is_same_or_inside(target, parent):
         raise CloneDirectoryError(
             f"{printable(str(target))} is the same as or inside the clone being forked; "
             "give a directory of its own"
@@ -213,7 +212,6 @@ def fork_clone(
             },
         )
         target = Path(clone_dir_new)
-        missing = _missing_ancestors(target)
         child = CloneDirectory.create(target, manifest, source)
         try:
             with child:
@@ -234,7 +232,7 @@ def fork_clone(
                         remove_layout(target)
                     raise
         except BaseException:
-            _remove_made(missing)
+            _remove_made(list(reversed(child.made_folders)))
             raise
         return ForkReport(
             parent=parent.clone_id,

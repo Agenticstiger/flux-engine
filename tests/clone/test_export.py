@@ -325,7 +325,8 @@ def test_an_export_is_held_to_the_golden_record_of_the_run_it_continues(
     result = verify(recorded.bundle, run_id=report.run_id, state_dir=state)
     assert result.exit_code == 0, result.stderr
     golden = result.artifacts["golden"]
-    assert golden["reproducibility"] == "reproducible"
+    assert golden["reproducibility"] == "not-checked"
+    assert "continued emits" in golden["reason"]
     assert set(golden["movedComponents"]) == {f"emits.{name}" for name in report.rows}
     assert report.run_digest != recorded.run_id
     plan = _document(_run_dir(report) / "plan.json")
@@ -627,3 +628,27 @@ def test_a_recorded_file_swapped_after_the_verification_is_refused(
     with pytest.raises(CloneExportError, match="changed while it was exported"):
         export_clone(clone, to=target, state_dir=state)
     assert not target.exists() or not any(target.rglob("*"))
+
+
+def _on_a_case_insensitive_volume(path: Path) -> bool:
+    probe = path / "CaseProbe"
+    probe.mkdir()
+    try:
+        return (path / "caseprobe").exists()
+    finally:
+        probe.rmdir()
+
+
+def test_a_target_spelled_in_another_letter_case_is_still_inside_the_clone(
+    recorded: Recorded, clone: Path, tmp_path: Path
+) -> None:
+    if not _on_a_case_insensitive_volume(tmp_path):
+        pytest.skip("this volume tells letter cases apart")
+    held = tmp_path / "Held"
+    shutil.copytree(clone, held)
+    before = _tree(held)
+    spelled = tmp_path / "hELD" / "out"
+    with pytest.raises(CloneExportError, match="inside the clone directory"):
+        export_clone(held, to=spelled, state_dir=recorded.state)
+    assert _tree(held) == before
+    assert not (held / "out").exists()

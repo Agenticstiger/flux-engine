@@ -422,7 +422,8 @@ are in no leaf, manifest, checkpoint or receipt.
   the member's `genesis`, every component that is not an emit (population, events, journeys, delivery, assignment,
   decisions and the rest) must equal the record's, and only the emits the bundle's `continuation` block continues
   (its histories and the events emits that read them) may differ; anything else that moved is not reproducible
-  (exit 1) and the report names it. `--update-golden` on an export is refused. `fluxsim replay --assert-digest` on an
+  (exit 1) and the report names it. When the continued emits moved, the leg is not checked (`verify` does not
+  regenerate them) and says so; it is reproducible only when nothing moved. `--update-golden` on an export is refused. `fluxsim replay --assert-digest` on an
   export reports `FLX-2106`: an export is not a recorded run, and the way to replay a clone is `fluxsim clone replay`. What `ship` wrote for the recorded run (the scorecard, the evidence report,
   the accuracy and calibration records, the sink receipts and any `fidelity-record-*.json`) is left out, because a
   record of a committed slice of the recorded run is not one of the export; the report names what was left out, and
@@ -431,9 +432,9 @@ are in no leaf, manifest, checkpoint or receipt.
   `DIR` may exist or be missing. No link is followed. The folders the export makes (`DIR`, `DIR/runs` and any above
   them that were missing) are made with `mkdir` for the owner alone (`0700`, whatever the umask), and one that is
   there by the time the export creates it is held to the rule below, not taken. `DIR` and `DIR/runs`, when they
-  already exist, must be owned by the user and closed to group and other write (the rule `clone gc` holds a folder
-  to): another user could change what is in them. A `DIR` that is, or lies under, the clone directory or the
-  recorded run's directory is refused, as is a target that cannot be written, each naming the path and no data.
+  already exist, must be owned by the user and closed to group and other write, or be sticky and owned by the user
+  or root, as `/tmp` is (the rule `clone gc` holds a folder to): another user could change what is in them. A `DIR` that is, or lies under, the clone directory or the
+  recorded run's directory, however its letters are cased, is refused, as is a target that cannot be written, each naming the path and no data.
   Exit codes: 0 when the run is written; 1 for a clone that does not hold (`FLX-3407`, as for `fork`), a target
   run directory that exists, an untrusted `DIR` or `DIR/runs`, a `DIR` inside the clone or the recorded run, a
   link in the way (`FLX-2118`) and a target that cannot be written; 2 for a `--through` outside the committed
@@ -465,3 +466,9 @@ are in no leaf, manifest, checkpoint or receipt.
 - **What this replaces.** The status lines of the amendments above that said the exports come later (the amendments of
   2026-12-01 on what is built and on checkpoints and resume, and the line in the section on `verify` that says
   `export` comes later) are replaced by this one: export is built.
+
+## Amendment of 2026-12-04: folders above a clone
+
+- `clone start` and `clone fork` make the folders above the clone's directory that are missing
+  for the owner alone (`0700`, whatever the umask), as the export does, and on a failure remove only the folders they
+  made themselves.

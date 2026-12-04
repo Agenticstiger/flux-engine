@@ -332,8 +332,42 @@ def make_private_folder(path: Path) -> bool:
         os.mkdir(path, 0o700)
     except FileExistsError:
         return False
-    os.chmod(path, stat.S_IRWXU)
+    if not hasattr(os, "fchmod"):  # pragma: no cover - Windows has no descriptor to change
+        os.chmod(path, stat.S_IRWXU)
+        return True
+    # Set on the descriptor of the folder just made, never on whatever the name is by now: a
+    # link put there in between is refused, not followed.
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(path, flags)
+    try:
+        os.fchmod(descriptor, stat.S_IRWXU)
+    finally:
+        os.close(descriptor)
     return True
+
+
+def is_same_or_inside(target: Path, base: Path) -> bool:
+    """Whether *target* is the directory *base*, or lies under it, whatever the spelling of either.
+
+    Resolved paths are compared, and so is the identity (device and inode) of *base* with that
+    of *target* and each of its existing ancestors: a volume that keeps letter case but does not
+    tell cases apart names one directory by more than one spelling.
+    """
+    resolved, held = target.resolve(), base.resolve()
+    if resolved == held or held in resolved.parents:
+        return True
+    try:
+        base_info = os.stat(base)
+    except OSError:
+        return False
+    for current in (resolved, *resolved.parents):
+        try:
+            info = os.stat(current)
+        except OSError:
+            continue
+        if (info.st_dev, info.st_ino) == (base_info.st_dev, base_info.st_ino):
+            return True
+    return False
 
 
 def _remove_file(path: Path) -> None:
@@ -817,6 +851,7 @@ class CloneDirectory:
         self._leaves = leaves
         self._lock = lock
         self._broken = False
+        self._made: Tuple[Path, ...] = ()
 
     # -- opening --------------------------------------------------------------------------
 
@@ -851,23 +886,27 @@ class CloneDirectory:
             raise CloneDirectoryError(f"the clone cannot be written: {error}") from error
         target = Path(path)
         missing = _missing_ancestors(target)
+        made: List[Path] = []
         try:
             with _no_links():
                 # The folders above the clone are made for their owner alone; the clone's own
-                # directory is set private below.
+                # directory is set private below. Only a folder this call made is rolled back.
                 for ancestor in reversed(missing[1:]):
-                    make_private_folder(ancestor)
+                    if make_private_folder(ancestor):
+                        made.append(ancestor)
                     safeio.require_real_directory(ancestor)
+                if missing and missing[0] == target and make_private_folder(target):
+                    made.append(target)
                 root = safeio.require_real_directory(target, create=True)
         except BaseException:
             # A refusal after the directories were made (a link planted at the path in between)
             # leaves the path as it was.
-            _remove_made(missing)
+            _remove_made(list(reversed(made)))
             raise
         try:
-            _make_private(root, made=bool(missing) and missing[0] == target)
+            _make_private(root, made=bool(made) and made[-1] == target)
         except BaseException:
-            _remove_made(missing)
+            _remove_made(list(reversed(made)))
             raise
         lock: Optional[_Lock] = None
         started = False
@@ -892,12 +931,19 @@ class CloneDirectory:
             try:
                 if started:
                     _unmake(root)
-                _remove_made(missing)
+                _remove_made(list(reversed(made)))
             finally:
                 if lock is not None:
                     lock.release()
             raise
-        return cls(root, dict(manifest), [genesis], lock)
+        created = cls(root, dict(manifest), [genesis], lock)
+        created._made = tuple(made)
+        return created
+
+    @property
+    def made_folders(self) -> Tuple[Path, ...]:
+        """The folders :meth:`create` made for this clone, shallowest first (its own last when it made it)."""
+        return self._made
 
     @classmethod
     @_guarded_io
