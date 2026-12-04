@@ -1203,6 +1203,8 @@ _MOVED = (
     "the emit is projected from a history, which refuses a counts entry over its relationship, so "
     "its children per parent are the history's parent's: {why}"
 )
+#: Why a history's parent keeps its own children, though a snapshot's statistic would give others.
+_OWN_CHILDREN = "the history's own children per parent are written and are kept"
 _KEPT = (
     "the emit is projected from a history, which refuses a counts entry over its relationship, so "
     "none is written, and the history's parent does not take this statistic: {why}"
@@ -1302,8 +1304,8 @@ def _history_parent(
             f"whose own key into {declared_target} holds the keys of {declared_target}"
         )
     if "children" in parent:
-        return None, "the history's own children per parent are written and are kept"
-    if "children" not in counts:
+        return None, _OWN_CHILDREN
+    if "children" not in counts and "minChildren" not in counts:
         return None, "the statistic gives no children per parent"
     return parent, ""
 
@@ -1320,7 +1322,7 @@ def release_counts(
     stays a projection and the entry is dropped. When the history of the emit has a ``parent``
     under the same parent expose and no ``children`` of its own, and the emit is a snapshot (one
     row per entity, so its children per parent are entities per parent), the entry's ``children``
-    (and ``minChildren``, when the parent has none) become the parent's; otherwise the entry is
+    (and ``minChildren``, the larger of the two when the parent has one) become the parent's; otherwise the entry is
     given to no one, with why. An events or periodic emit counts events or periods per parent, so
     its statistic is never given to the parent. A count given to no parent is still read: its
     histogram is what has the emit's foreign key follow the history, so it is listed as used, and
@@ -1343,12 +1345,17 @@ def release_counts(
         else:
             parent, why = None, _NOT_ENTITIES
         if parent is not None:
+            taken = (
+                ("its children and minChildren" if "minChildren" in counts else "its children")
+                if "children" in counts
+                else "its minChildren, the contract's, which the statistic holds alone"
+            )
             sentence = _MOVED.format(
-                why=f"{history_id}'s parent {parent['relationship']} takes it as its children"
+                why=f"{history_id}'s parent {parent['relationship']} takes it as {taken}"
             )
             _give_children(parent, counts)
         else:
-            sentence = _KEPT.format(why=why)
+            sentence = _KEPT.format(why=_keep_minimum(history, why, declared.min_children))
         _drop_counts(lists, emit, name)
         found_entry, tokens = profile_relationship(sources, emit, declared)
         if tokens is not None and found_entry is not None:
@@ -1358,11 +1365,25 @@ def release_counts(
     return freed
 
 
+def _keep_minimum(history: Optional[Dict[str, Any]], why: str, minimum: int) -> str:
+    """*why*, after a parent that keeps its own children takes the contract's *minimum* too.
+
+    The parent's children stay; its ``minChildren`` becomes the larger of its own and the
+    contract's, which the layout holds over the weights, so the contract's minimum is not lost.
+    """
+    if why != _OWN_CHILDREN or minimum < 1 or history is None:
+        return why
+    parent = history["parent"]
+    parent["minChildren"] = max(minimum, int(parent.get("minChildren", 0)))
+    return f"{why}, with the contract's minChildren {minimum} as the least children of each"
+
+
 def _give_children(parent: Dict[str, Any], counts: Mapping[str, Any]) -> None:
-    """Give a history's *parent* the children per parent of a ``counts`` entry, and its minimum when it has none."""
-    parent["children"] = dict(counts["children"])
-    if "minChildren" in counts and "minChildren" not in parent:
-        parent["minChildren"] = counts["minChildren"]
+    """Give a history's *parent* the children per parent of a ``counts`` entry, if it has them, and the larger of the two minima."""
+    if "children" in counts:
+        parent["children"] = dict(counts["children"])
+    if "minChildren" in counts:
+        parent["minChildren"] = max(int(counts["minChildren"]), int(parent.get("minChildren", 0)))
 
 
 def _drop_counts(

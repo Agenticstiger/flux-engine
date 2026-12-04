@@ -253,6 +253,44 @@ def test_a_one_to_one_relationship_takes_no_minimum_above_one() -> None:
     assert "order_to_customer" in str(caught.value)
 
 
+@pytest.mark.parametrize(
+    "declared",
+    [
+        10**5000,
+        -(10**5000),
+        (1 << 62) + 1,
+        1e300,
+        float("inf"),
+        float("nan"),
+        -2.0,
+        Decimal("1E+100000000"),
+        Decimal("NaN"),
+        Decimal("2.5"),
+    ],
+    ids=[
+        "5001-digits",
+        "negative-5001-digits",
+        "above-2-62",
+        "1e300",
+        "inf",
+        "nan",
+        "-2.0",
+        "decimal-exponent",
+        "decimal-nan",
+        "decimal-2.5",
+    ],
+)
+@pytest.mark.parametrize("cardinality", ["many_to_one", "one_to_one"])
+def test_a_minChildren_out_of_range_is_refused_without_its_digits(
+    declared: Any, cardinality: str
+) -> None:
+    relationship = {**COMPOSITE, "cardinality": cardinality, "minChildren": declared}
+    with pytest.raises(FluxError) as caught:
+        compile_keys(_orders_and_customers(relationship))
+    assert caught.value.code.code == "FLX-3005"
+    assert "minChildren" in str(caught.value) and len(str(caught.value)) < 400
+
+
 def test_a_relationship_name_is_unique_within_its_expose() -> None:
     contract = _orders_and_customers()
     contract["exposes"][0]["semantics"]["relationships"].append(dict(COMPOSITE))

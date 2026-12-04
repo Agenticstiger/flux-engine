@@ -57,6 +57,7 @@ from flux_stats.definitions import LEVEL_HISTOGRAM, MARGINAL_HISTOGRAM
 __all__ = [
     "catalogue_foreign_keys",
     "count_whole_number_keys",
+    "keeps_catalogue_levels",
     "link_givens",
     "published_levels",
     "reference_table",
@@ -502,25 +503,11 @@ def catalogue_foreign_keys(
             target = by_id.get(relationship.target)
             if target is None or not target.reference:
                 continue
-            table = references.get(target.expose_id)
-            published = (
-                published_levels(table, relationship.to_columns[0])
-                if isinstance(table, Mapping) and len(relationship.to_columns) == 1
-                else None
-            )
             for column_name in relationship.from_columns:
                 plan = plans.get(column_name)
                 if plan is None:
                     continue
-                levels = plan.declaration.get("levels")
-                held = (
-                    len(relationship.from_columns) == 1
-                    and published is not None
-                    and (expose.kinds[column_name] is LogicalKind.STRING or plan.int_levels)
-                    and isinstance(levels, Mapping)
-                    and set(map(str, levels)) <= set(published)
-                )
-                if held:
+                if keeps_catalogue_levels(expose, relationship, plan, references):
                     plan.how = (
                         f"a foreign key to {printable(target.expose_id)}, drawn over the levels "
                         "the profile counts: the child rows of each catalogue row"
@@ -528,6 +515,33 @@ def catalogue_foreign_keys(
                     continue
                 why = (declined or {}).get((expose.expose_id, column_name), _NO_KEYS)
                 _uniform(plan, expose, target.expose_id, column_name, profile, why)
+
+
+def keeps_catalogue_levels(
+    expose: Written,
+    relationship: Relationship,
+    plan: ColumnPlan,
+    references: Mapping[str, Any],
+) -> bool:
+    """Whether *plan*, a foreign key of *relationship* into a reference expose, keeps its levels.
+
+    It does when it is the relationship's one column, of text or whole-number levels, and each
+    level it declares is a key the catalogue publishes. Any other is stripped to a uniform pick.
+    """
+    table = references.get(relationship.target)
+    published = (
+        published_levels(table, relationship.to_columns[0])
+        if isinstance(table, Mapping) and len(relationship.to_columns) == 1
+        else None
+    )
+    levels = plan.declaration.get("levels")
+    return (
+        len(relationship.from_columns) == 1
+        and published is not None
+        and (expose.kinds[plan.name] is LogicalKind.STRING or plan.int_levels)
+        and isinstance(levels, Mapping)
+        and set(map(str, levels)) <= set(published)
+    )
 
 
 #: Why a foreign key into a catalogue declares no levels, when its values are no catalogue keys.
