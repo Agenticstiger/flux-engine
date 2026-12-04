@@ -271,6 +271,8 @@ def detail_lines(entry: Entry) -> List[str]:
     ]
     if badge.receipt_digest is not None:
         lines.append(f"receipt digest: {shown(badge.receipt_digest)}")
+    if entry.reading.note is not None:
+        lines.append(f"note: {shown(entry.reading.note)}")
     if entry.error:
         lines.append(f"unreadable now: {entry.error}")
     return lines

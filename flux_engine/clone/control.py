@@ -60,7 +60,7 @@ import sys
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Set, Union
+from typing import Any, Callable, Dict, Optional, Set, Tuple, Union
 
 from flux_engine.api.clone import CloneControlResult
 from flux_engine.clone.directory import CONTROL_FILES, writer_lock_held
@@ -88,6 +88,7 @@ __all__ = [
     "IGNORED_FOR_OTHER_WRITER",
     "LiveRecord",
     "liveness",
+    "observed_liveness",
     "open_channel",
     "parse_live",
     "parse_request",
@@ -459,6 +460,29 @@ def liveness(clone_dir: Union[str, Path]) -> str:
         return "stopped"
     held = read_live(clone_dir)
     return "paused" if held is not None and held.state == "paused" else "running"
+
+
+#: What a read surface says when the writer lock is not probed.
+NOT_PROBED = (
+    "the writer lock is not probed on this platform, so the state is the one the writer last "
+    "reported (live.json)"
+)
+
+
+def observed_liveness(clone_dir: Union[str, Path]) -> Tuple[str, Optional[str]]:
+    """The state a surface that only reads reports, and a note when it was not told by the lock.
+
+    :func:`liveness` asks for the writer lock, and on Windows the lock is a file the probe
+    creates (``.lock``). A read tool never creates a file, so there the state is told from
+    ``live.json`` alone (``running`` or ``paused`` as the writer last said, ``stopped`` when it
+    reported nothing or said it stopped), and the note says the probe was not run. Elsewhere the
+    lock is taken on the directory itself and the note is ``None``.
+    """
+    if sys.platform != "win32":
+        return liveness(clone_dir), None
+    held = read_live(clone_dir)
+    state = held.state if held is not None and held.state in ("running", "paused") else "stopped"
+    return state, NOT_PROBED
 
 
 # -- the writer's side ----------------------------------------------------------------------------

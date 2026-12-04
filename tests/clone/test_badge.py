@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -86,3 +87,36 @@ def test_evidence_that_cannot_be_read_is_never_a_better_badge(
     with CloneDirectory.open(clone) as directory:
         badge = badge_for(directory)
     assert badge.text == "unverified: not checked" and "cannot be read" in badge.reason
+
+
+def test_a_plan_above_its_cap_reads_not_checked_with_its_reason(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    from flux_engine.clone.badge import PLAN_LIMIT
+
+    clone = _with_plan(recorded, tmp_path)
+    layout = RunLayout.for_state_dir(tmp_path / "state", recorded.run_id)
+    os.truncate(layout.plan_path, PLAN_LIMIT + 1)
+    badge = badge_for(clone)
+    assert badge.text == "unverified: not checked"
+    assert "above 16 MiB" in badge.reason
+
+
+def test_a_plan_that_is_a_link_is_not_followed(recorded: Recorded, tmp_path: Path) -> None:
+    clone = _with_plan(recorded, tmp_path, **{PROFILE_PIN_KEY: DIGEST})
+    layout = RunLayout.for_state_dir(tmp_path / "state", recorded.run_id)
+    held = layout.plan_path.read_bytes()
+    elsewhere = tmp_path / "elsewhere.json"
+    elsewhere.write_bytes(held)
+    layout.plan_path.unlink()
+    layout.plan_path.symlink_to(elsewhere)
+    badge = badge_for(clone)
+    assert badge.text == "unverified: not checked" and "cannot be read" in badge.reason
+
+
+def test_the_badge_of_a_path_is_the_badge_of_the_open_directory(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    clone = _with_plan(recorded, tmp_path, **{PROFILE_PIN_KEY: DIGEST})
+    with CloneDirectory.open(clone) as directory:
+        assert badge_for(clone) == badge_for(directory)

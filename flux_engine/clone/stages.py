@@ -147,21 +147,24 @@ class Reading:
     held: Any
     view: CloneView
     request: Optional[Any]
+    #: Says how the state was told, when it was not told by the writer lock (Windows, which has no probe a reader may run).
+    note: Optional[str] = None
 
 
 def reading_of(clone_dir: Union[str, Path]) -> Reading:
     """One reading of the clone in *clone_dir*: its directory, its writer's lock and its badge.
 
-    The state is told by the directory's writer lock alone. The pace, rate and lag are the
-    writer's last acknowledgement, and are ``None`` for a clone nobody runs.
+    The state is told by the directory's writer lock alone, except where a reader may not probe it
+    (Windows): there it is the writer's last report and :attr:`Reading.note` says so. The pace, rate
+    and lag are the writer's last acknowledgement, and are ``None`` for a clone nobody runs.
     """
     from flux_engine.clone.badge import badge_for
-    from flux_engine.clone.control import liveness, read_live
+    from flux_engine.clone.control import observed_liveness, read_live
     from flux_engine.clone.run import clone_status
 
     # One full open of the directory: the status. The badge reads only what the source names.
     held = clone_status(clone_dir)
-    state = liveness(clone_dir)
+    state, note = observed_liveness(clone_dir)
     recorded = read_live(clone_dir)
     live = None if state == "stopped" else recorded
     badge = badge_for(clone_dir)
@@ -188,7 +191,7 @@ def reading_of(clone_dir: Union[str, Path]) -> Reading:
         lag_ms=None if live is None else live.lag_ms,
     )
     request = recorded if recorded is not None and recorded.sequence > 0 else None
-    return Reading(held=held, view=view, request=request)
+    return Reading(held=held, view=view, request=request, note=note)
 
 
 def status_artifacts(reading: Reading) -> Dict[str, Any]:
@@ -221,6 +224,8 @@ def status_artifacts(reading: Reading) -> Dict[str, Any]:
             "view": view,
         }
     )
+    if reading.note is not None:
+        document["livenessNote"] = reading.note
     return document
 
 
@@ -245,10 +250,10 @@ def glance_at(clone_dir: Union[str, Path], known: int, head: str) -> Glance:
     leaves (:func:`~flux_engine.clone.directory.committed_head_through`). A watcher takes one full
     reading (:func:`reading_of`) at the start and this one every second after it.
     """
-    from flux_engine.clone.control import liveness, read_live
+    from flux_engine.clone.control import observed_liveness, read_live
     from flux_engine.clone.directory import committed_head_through, committed_tick_from
 
-    state = liveness(clone_dir)
+    state, _ = observed_liveness(clone_dir)
     live = None if state == "stopped" else read_live(clone_dir)
     tick = committed_tick_from(clone_dir, known)
     if tick != known:
@@ -966,15 +971,14 @@ def _bundle_facts(bundle: Union[str, Path, None], profile: Union[str, Path, None
     ``fluxsim run`` for a directory that is no bundle, and for a pin the run is not given the
     profile of), and its digest is the engine's input digest over it.
     """
-    import hashlib
-
     from flux_engine.clone.badge import badge_of_pin
+    from flux_engine.core.canonical import sha256_hex
     from flux_engine.core.digest import digest_of_document
 
     if bundle is None:
         from flux_engine.clone.demo import demo_files
 
-        shipped = {entry.name: hashlib.sha256(entry.data).hexdigest() for entry in demo_files()}
+        shipped = {entry.name: sha256_hex(entry.data) for entry in demo_files()}
         return digest_of_document(shipped, subject="demo world").value, badge_of_pin(False)
     from flux_engine.core.kernels import DEFAULT_KERNEL
     from flux_engine.seam.profile import require_profile
@@ -1050,32 +1054,32 @@ def _require_new_directory(target: Path) -> None:
 
 
 def _detached_argv(request: _UpRequest, plan: _UpPlan) -> List[str]:
-    """The arguments of the ``fluxsim clone up`` a detached start runs."""
+    """The arguments of the ``fluxsim clone up`` a detached start runs.
+
+    Every flag that takes a value is one argument, ``--flag=value``, so a value that starts with a
+    dash (an ``until`` or a path) is a value, never another flag. The bundle comes after ``--``.
+    """
     argv: List[str] = [
         _fluxsim(),
         "clone",
         "up",
-        "--clone-dir",
-        str(plan.target),
-        "--state-dir",
-        str(plan.state),
+        f"--clone-dir={plan.target}",
+        f"--state-dir={plan.state}",
     ]
     for flag, value in (
         ("--tick", request.tick),
         ("--pace", request.pace),
         ("--behind", request.behind),
         ("--profile", None if request.profile is None else str(request.profile)),
+        ("--ticks", None if request.ticks is None else str(request.ticks)),
+        ("--until", request.until),
     ):
         if value is not None:
-            argv += [flag, value]
-    if request.ticks is not None:
-        argv += ["--ticks", str(request.ticks)]
-    if request.until is not None:
-        argv += ["--until", request.until]
+            argv.append(f"{flag}={value}")
     if request.to is not None:
         if request.to == "-":
             raise CloneUsageError("a detached clone has no standard output to relay rows to")
-        argv += ["--to", request.to]
+        argv.append(f"--to={request.to}")
     if request.bundle is not None:
         # After `--`, so a bundle named like a flag is a path, never a flag.
         argv += ["--", str(request.bundle)]

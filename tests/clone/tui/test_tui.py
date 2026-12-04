@@ -211,6 +211,28 @@ def test_a_clone_that_moved_is_read_in_full_again(
     assert readings == [1]
 
 
+def test_the_periodic_full_reading_takes_the_cheap_look_before_it_opens(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.clone.directory import CloneDirectory
+
+    model = _model.ClonesModel(root)
+    model.scan()
+    monkeypatch.setattr(_model, "FULL_READING_SECONDS", 0.0)
+    (root / "library" / "clone.json").write_text(" " * (64 * 1024 + 1))
+    opened: List[Any] = []
+    real = CloneDirectory.open.__func__  # type: ignore[attr-defined]
+
+    def counting(cls: Any, path: Any, **options: Any) -> Any:
+        opened.append(path)
+        return real(cls, path, **options)
+
+    monkeypatch.setattr(CloneDirectory, "open", classmethod(counting))
+    model.refresh()
+    assert opened == []
+    assert next(iter(model.entries.values())).error
+
+
 def test_the_timer_redraws_the_list_about_once_a_second(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -254,6 +276,21 @@ def test_enter_opens_the_detail_with_the_view_the_last_request_and_the_badge(roo
     assert "badge: declared numbers only" in text
     assert "bundle pins no profile" in text
     assert "receipt digest" not in text
+
+
+def test_the_detail_says_when_the_lock_was_not_probed(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from flux_engine.clone import control
+
+    monkeypatch.setattr(control, "sys", SimpleNamespace(platform="win32"))
+    model = _model.ClonesModel(root)
+    model.scan()
+    entry = next(iter(model.entries.values()))
+    assert f"note: {control.NOT_PROBED}" in _model.detail_lines(entry)
+    assert not (root / "library" / ".lock").exists()
 
 
 def test_a_receipt_digest_is_shown_as_the_reading_holds_it(root: Path) -> None:

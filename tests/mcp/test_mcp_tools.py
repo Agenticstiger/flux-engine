@@ -189,7 +189,28 @@ def test_try_runs_a_few_ticks_of_the_demo_world(project: Path) -> None:
         set(item) == {"tick", "from", "to", "counts", "sample"} for item in document["ticks"]
     )
     assert document["head"].startswith("sha256:") and document["genesis"].startswith("sha256:")
-    assert not any(project.glob("clone-try*"))
+
+
+def test_a_try_leaves_nothing_in_the_temporary_directory(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tempfile
+
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    made: List[str] = []
+    real = tempfile.mkdtemp
+
+    def recording(*args: Any, **kwargs: Any) -> str:
+        made.append(real(*args, **kwargs))
+        return made[-1]
+
+    monkeypatch.setattr(tempfile, "mkdtemp", recording)
+    document = _payload(_call(project, "clone_try", {"ticks": 1, "rows": 1}))
+    assert document["kind"] == "try"
+    assert made and all(Path(path).parent == scratch for path in made)
+    assert list(scratch.iterdir()) == []
 
 
 @pytest.mark.parametrize("arguments", [{"ticks": 31}, {"ticks": 0}, {"rows": 11}, {"rows": 0}])
@@ -496,6 +517,7 @@ def test_up_prepare_refuses_what_the_start_would_refuse_and_issues_no_token(
 @POSIX
 def test_a_prepared_start_shows_the_bundle_digest_and_the_badge(scratch: Path) -> None:
     writer = _writer(scratch)
+    before = sorted(str(path) for path in scratch.rglob("*"))
     plan = _run(writer.clone_up_prepare(bundle="world", pace="x60"))["plan"]
     assert plan["bundleDigest"].startswith("sha256:") and plan["badge"] == "declared numbers only"
     demo = _run(writer.clone_up_prepare(pace="x60"))["plan"]
@@ -503,6 +525,7 @@ def test_a_prepared_start_shows_the_bundle_digest_and_the_badge(scratch: Path) -
         demo["bundleDigest"].startswith("sha256:") and demo["bundleDigest"] != plan["bundleDigest"]
     )
     assert demo["cloneDir"].startswith(".flux/clones/")
+    assert sorted(str(path) for path in scratch.rglob("*")) == before
 
 
 @POSIX
