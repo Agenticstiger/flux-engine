@@ -523,6 +523,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   refused with `FLX-5038`, naming the class. `ProfileRequest.weights` holds them in class name order,
   `asked_classes` says which classes a request asks, and the writer names 1-4-0 only for a request that holds
   weights, so every other request keeps its format and its bytes.
+- A `Perfbench` workflow runs `tools/perfbench` on a Linux runner, on demand and on a pull request that changes the
+  harness: the ceiling probe over the job-count ladder, the per-PR comparison against a base revision (the latest `v*`
+  tag by default) and the ladder sweep judged by `tools/perfbench/targets.json`, whose shares of the runner's own ceiling
+  judge a hosted runner and a larger one alike. A `runner` input picks a larger runner. Results go to the job summary and
+  an artifact; only a measurement not taken, bytes that differ across job counts or a usage error fail the job.
 
 ## 0.14.0 - 2026-11-29
 
