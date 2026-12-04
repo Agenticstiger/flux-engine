@@ -99,9 +99,14 @@ SELF_REFERENTIAL_FIELDS: FrozenSet[str] = frozenset(
 )
 
 
-def canonical_bytes(value: Any) -> bytes:
-    """Return the RFC 8785 canonical bytes of *value* (KERNEL-SPEC §2.1)."""
-    canonical = canonicalise(value)
+def canonical_bytes(value: Any, *, decimals_as_numbers: bool = False) -> bytes:
+    """Return the RFC 8785 canonical bytes of *value* (KERNEL-SPEC §2.1).
+
+    *decimals_as_numbers* writes each ``Decimal`` as the JSON number the specification's own
+    reader gives for it, instead of as a string: the form a contract is digested in
+    (:func:`flux_engine.core.digest.digest_of_contract`).
+    """
+    canonical = canonicalise(value, decimals_as_numbers=decimals_as_numbers)
     try:
         return rfc8785.dumps(canonical)
     except rfc8785.FloatDomainError as exc:  # pragma: no cover - canonicalise rejects floats

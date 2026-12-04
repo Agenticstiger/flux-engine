@@ -100,6 +100,16 @@ def test_the_new_members_are_bound_into_h_only_when_declared() -> None:
         {"event": EVENT, "privacyUnit": UNIT, "ledger": [PROFILE, PROFILE]},
         {"event": EVENT, "privacyUnit": {"expose": "members", "extra": 1}},
         {"event": EVENT, "privacyUnit": UNIT, "groupSize": 0},
+        # a table is the child of one followed relationship only, as the profile reader holds it
+        {
+            "event": EVENT,
+            "privacyUnit": {"expose": "members", "follows": ["members/visits", "staff/visits"]},
+        },
+        # a parent the unit does not reach, and a cycle, reach nothing from the unit
+        {"event": EVENT, "privacyUnit": {"expose": "members", "follows": ["staff/visits"]}},
+        {"event": EVENT, "privacyUnit": {"expose": "members", "follows": ["a/b", "b/a"]}},
+        # the unit's own expose is never a followed child
+        {"event": EVENT, "privacyUnit": {"expose": "members", "follows": ["visits/members"]}},
     ],
 )
 def test_a_malformed_ledger_member_is_refused(privacy: Dict[str, Any]) -> None:

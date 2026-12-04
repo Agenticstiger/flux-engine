@@ -33,6 +33,11 @@ that names a different kernel from its plan's is refused (`FLX-2113`).
    - coercion of non-`str` mapping keys to `str` (`True`→`"true"`, `1`→`"1"`), because PyYAML yields bool/int keys;
    - rejection (`FLX-1001`) of any `float` anywhere in the object: values that carry numbers are `int` or
      `Decimal`; `Decimal` is serialised as a **string** with its declared scale (`"42.0000"`), never as a JSON number.
+     The one exception is a contract's own digest (`contractDigest`): the specification's reference validator reads a
+     contract with a YAML load that gives a number with a fraction or an exponent as a float, and digests it with RFC 8785,
+     and the two must name one value. So each `Decimal` of a contract is written as the number that load gives (the
+     nearest double: `0.95` is `0.95`, `1.0` and `0.50` are `1` and `0.5`), and a decimal that has no such number is
+     refused (`FLX-1006` for a NaN or infinity, `FLX-1003` for one beyond the range of a double).
 2. **Digest** = `"sha256:" + hex(sha256(canonical_bytes))`.
 3. **Digest domains**: a digest is always a `DigestRef(value, domain, subject)`; comparing two refs of different
    domains raises `FLX-1002`:
@@ -196,9 +201,9 @@ before, entities and all.
 - An emit of a contract that declares keys pins the contract digest in `provenance.contractDigest`
   (`FLX-3112`; the message carries the digest of the contract in the bundle). A moved key then stops the seam:
   the reference validator reports the stale pin (`FLX-3105`), and the engine's own check is `FLX-3101`. The
-  reference validator and section 2 canonicalise a YAML float, and text not in Unicode NFC, differently, so a
-  contract that declares keys cannot carry either until the two agree; the `FLX-3112` message says so when it
-  does.
+  reference validator and section 2 canonicalise text not in Unicode NFC differently, so a contract that
+  declares keys cannot carry any until the two agree; the `FLX-3112` message says so when it does. A YAML float
+  is digested the same way by both (section 2.1).
 - The Simulation does not restate a key (`FLX-3111`), whatever FLUID version its contracts declare. Its
   extensions namespace and an emit's block carry no `keys`, `primaryKey`, `primaryKeys`, `foreignKey`,
   `foreignKeys`, `uniqueKeys`, `relationships` or `entities` (refused as `FLX-3105` before keys came from the contract). A fidelity `unique: false` on a column the contract makes a key is refused, and so is

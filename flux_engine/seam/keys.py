@@ -48,9 +48,7 @@ that disagrees with the first, so that check is this module's own.
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, replace
-from decimal import Decimal
 from typing import (
     Any,
     Callable,
@@ -69,6 +67,7 @@ from typing import (
 from flux_engine.core.canonical import nfc
 from flux_engine.core.errors import ErrorCode, FluxError, register
 from flux_engine.seam.contract import CompiledExpose, LogicalKind
+from flux_engine.seam.counts import _MOST_MINIMUM
 
 __all__ = [
     "FLX_3005",
@@ -159,8 +158,6 @@ _JOIN_TYPES: FrozenSet[str] = frozenset({"left", "inner"})
 #: unhashable value from a malformed document is refused instead of raising.
 _CARDINALITIES_LIST: List[str] = sorted(_CARDINALITIES)
 _JOIN_TYPES_LIST: List[str] = sorted(_JOIN_TYPES)
-#: The most ``minChildren`` a relationship takes: the most a ``counts`` entry reads (``seam/counts.py``).
-_MOST_MIN_CHILDREN = 1 << 62
 _ENTITY_TYPES: FrozenSet[str] = frozenset({"primary", "foreign", "unique", "natural"})
 #: Entity types that are keys of their own expose.
 _KEY_ENTITY_TYPES: FrozenSet[str] = frozenset({"primary", "unique", "natural"})
@@ -179,8 +176,8 @@ class Relationship:
     to_columns: Key
     cardinality: str
     join_type: str
-    #: ``minChildren``: the least rows of *source* every row of *target* has through this
-    #: relationship; 0 when the contract declares none.
+    #: ``minChildren``: the least number of rows of *source* every row of *target* has, ``0`` when
+    #: the contract declares none (or declares it in a FLUID version before 0.7.7).
     min_children: int = 0
 
 
@@ -301,7 +298,7 @@ def keys_for_emit(
     *,
     expose_id: str,
     pinned: bool,
-    contract_digest: str,
+    contract_digest: Callable[[], str],
     contract_name: str,
     fidelity: Optional[Mapping[str, Any]],
     where: str,
@@ -312,7 +309,7 @@ def keys_for_emit(
     ``None`` for a contract whose FLUID version carries no keys the engine
     reads. Raises ``FLX-3005`` when a key does not resolve, ``FLX-3112`` when
     the contract declares keys and the emit pins no contract digest (the
-    message names *contract_digest*, the one to pin, and ends with
+    message names what *contract_digest* returns, the one to pin, and ends with
     *pin_note*), and ``FLX-3111`` when the emit's fidelity block declares
     ``unique`` against a key.
     """
@@ -323,7 +320,7 @@ def keys_for_emit(
         raise FluxError(
             FLX_3112,
             f"{where}: {contract_name} declares keys; pin provenance.contractDigest: "
-            f"{contract_digest!r}{pin_note()}",
+            f"{contract_digest()!r}{pin_note()}",
         )
     keys = contract_keys.expose(expose_id)
     check_unique_declarations(keys, fidelity, where=where)
@@ -543,7 +540,6 @@ def _relationship(
             f"{where}: cardinality {cardinality!r} and joinType {join_type!r} must be one of "
             f"{sorted(_CARDINALITIES)} and {sorted(_JOIN_TYPES)}",
         )
-    minimum = _min_children(entry, where, str(cardinality))
     return Relationship(
         name=name,
         source=expose_id,
@@ -552,48 +548,34 @@ def _relationship(
         to_columns=to_columns,
         cardinality=str(cardinality),
         join_type=str(join_type),
-        min_children=minimum,
+        min_children=_min_children(entry, where, str(cardinality)),
     )
 
 
 def _min_children(entry: Mapping[str, Any], where: str, cardinality: str) -> int:
-    """``minChildren``: a whole number from 0 to the most a ``counts`` entry takes, 0 when absent.
+    """A relationship's ``minChildren``: a whole number of 0 or more, ``0`` when it declares none.
 
-    A whole number written as a decimal (``2.0``) is read as its integer, as JSON Schema's ``integer``
-    allows. At most 1 on a ``one_to_one``. A refusal never repeats the value, which may be too long
-    to print.
+    As the schema reads it: an integer written without a fraction or an exponent. A decimal, ``2.0``
+    included, is refused: the run directory's copy of a contract is canonical JSON, which writes
+    every decimal as a string, so a minimum read from it as a decimal could not be read twice. A
+    bool, a string and a number with a fraction are not one either. It is at most what a ``counts``
+    entry takes, and at most 1 on a ``one_to_one`` relationship, whose parent has no more than one
+    child. The refusal names the relationship and never quotes the value.
     """
     if "minChildren" not in entry:
         return 0
-    value = _whole_number(entry["minChildren"])
-    if value is None:
+    raw = entry["minChildren"]
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
         raise FluxError(
             FLX_3005,
-            f"{where}: minChildren is not a whole number from 0 to {_MOST_MIN_CHILDREN}; "
-            "it is the least child rows every parent row has",
+            f"{where}: minChildren is a whole number of 0 or more written without a fraction, "
+            "such as 1",
         )
-    if cardinality == "one_to_one" and value > 1:
-        raise FluxError(
-            FLX_3005,
-            f"{where}: minChildren is above 1 on a one_to_one relationship, "
-            "which gives no parent a second child",
-        )
-    return value
-
-
-def _whole_number(raw: Any) -> Optional[int]:
-    """*raw* as an integer from 0 to ``_MOST_MIN_CHILDREN``, or ``None``; bounded before any conversion."""
-    if isinstance(raw, bool):
-        return None
-    if isinstance(raw, int):
-        return raw if 0 <= raw <= _MOST_MIN_CHILDREN else None
-    if isinstance(raw, float):
-        whole = math.isfinite(raw) and raw.is_integer() and 0 <= raw <= _MOST_MIN_CHILDREN
-        return int(raw) if whole else None
-    if isinstance(raw, Decimal):
-        whole = raw.is_finite() and 0 <= raw <= _MOST_MIN_CHILDREN
-        return int(raw) if whole and raw == raw.to_integral_value() else None
-    return None
+    if raw > _MOST_MINIMUM:
+        raise FluxError(FLX_3005, f"{where}: minChildren is more than a counts entry takes")
+    if raw > 1 and cardinality == "one_to_one":
+        raise FluxError(FLX_3005, f"{where}: minChildren is at most 1 on a one_to_one relationship")
+    return raw
 
 
 def _key_columns(value: Any, where: str, code: ErrorCode = FLX_3005) -> Key:

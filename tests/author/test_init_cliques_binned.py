@@ -29,7 +29,7 @@ from flux_engine.stages.apply import apply
 from flux_engine.stages.verify import verify
 from tests.author import rank_profile as rp
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("beyond_the_lifetime_budget")]
 
 NAMESPACE = "com.agentics.flux/1"
 ROWS = 20000

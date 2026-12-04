@@ -55,7 +55,7 @@ from tests.author import rank_profile as rp
 from tests.author.test_init_children_given import _metric
 from tests.author.test_init_unwritten_child import _NOISE
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("beyond_the_lifetime_budget")]
 
 #: The message of init's own check of the bundle it wrote: the refusal this family exists to rule out.
 SELF_REFUSAL = "the bundle written from these inputs"
@@ -134,12 +134,13 @@ worlds = st.builds(
 # ---------------------------------------------------------------------------
 
 
-def _expose(name: str, columns: List[str], semantics: str = "") -> str:
+def _expose(name: str, columns: List[str], semantics: str = "", public: bool = False) -> str:
     schema = "\n".join(f"        - {column}" for column in columns)
     return (
         f"  - exposeId: {name}\n"
         "    kind: table\n"
-        "    binding:\n"
+        + ("    policy: { classification: Public }\n" if public else "")
+        + "    binding:\n"
         "      platform: local\n"
         "      format: parquet\n"
         f"      location: {{ path: ./out/{name}.parquet }}\n"
@@ -182,6 +183,7 @@ def _contract(world: World) -> str:
             "{ name: zone, type: STRING, required: true }",
         ],
         _entity("area", "area_id"),
+        public=True,
     )
     text += _expose(
         "branch",

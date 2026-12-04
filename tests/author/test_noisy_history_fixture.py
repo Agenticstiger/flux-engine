@@ -25,7 +25,7 @@ import pytest
 from flux_engine.cli._init import run_init
 from flux_engine.stages.plan import plan
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("beyond_the_lifetime_budget")]
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "noisy-history"
 

@@ -39,6 +39,7 @@ __all__ = [
     "FLX_2121",
     "FLX_2122",
     "FLX_2123",
+    "FLX_2124",
     "FLX_4103",
     "FLX_4104",
     "ColumnProvenanceMoved",
@@ -234,6 +235,26 @@ FLX_2123: ErrorCode = register(
     "`calibration-provenance.json` are carried as the run directory holds them: nothing "
     "the run digest, the receipt or the plan binds says whether the run wrote them, so they "
     "are not covered by the run digest.",
+)
+
+FLX_2124: ErrorCode = register(
+    "FLX-2124",
+    "the run's output leaves a parent with fewer children than the contract's minChildren",
+    "A relationship in the FLUID contract may declare `minChildren`: the least number of rows "
+    "of the child expose every row of the parent expose has. `fluxsim verify` reads the "
+    "minimum from the contract, not from the bundle, and counts the child rows of the run's "
+    "output for each parent key (a child row whose foreign key is NULL belongs to no parent), "
+    "so a layout `fluxsim init` could not write the minimum into is held to it as well. The "
+    "run fails when any parent of the output, one with no child included, has fewer. The "
+    "failure names the child expose, the relationship and the contract's minimum, and no "
+    "count of parents or rows. A relationship whose parent the run does not emit is not "
+    "checked, nor one whose parent repeats its key by version. Lay the relationship out with a "
+    "profile that publishes its children per parent (`fluxsim init` then writes the minimum "
+    "into the bundle's `counts` entry and the run gives every parent that many children), or "
+    "lower the contract's `minChildren`. When the bundle's `counts` entry for the relationship "
+    "has `parentWhen`, the parents outside it get no children by design: the contract asks "
+    "more than the layout gives, so widen `parentWhen` or lower the contract's `minChildren`. "
+    "A parent row whose key is NULL is no parent of any child and is not held to the minimum.",
 )
 
 

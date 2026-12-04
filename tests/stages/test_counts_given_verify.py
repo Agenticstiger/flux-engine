@@ -49,7 +49,7 @@ from .test_counts_given_run import CLASSES, _per_account, _table, given_bundle
 from .test_counts_run import bundle_with
 from .test_counts_scorecard import NAMESPACE, SCHEMA_1_3, SCHEMA_1_4
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("beyond_the_lifetime_budget")]
 
 SPEC = Path(__file__).resolve().parents[2] / "docs" / "spec"
 SCHEMA_1_5 = json.loads((SPEC / "scorecard-1-5.schema.json").read_text(encoding="utf-8"))

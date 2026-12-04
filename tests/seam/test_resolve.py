@@ -30,6 +30,7 @@ sees a document.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, List, Mapping
@@ -37,7 +38,7 @@ from typing import Any, Dict, List, Mapping
 import pytest
 import yaml
 
-from flux_engine.core.digest import DigestDomain
+from flux_engine.core.digest import DigestDomain, digest_of_contract
 from flux_engine.core.errors import FluxError
 from flux_engine.seam import resolve as resolve_module
 from flux_engine.seam.resolve import (
@@ -105,7 +106,7 @@ def test_the_recomputed_contract_digest_matches_the_declared_one(
 def test_the_engine_and_the_reference_validator_agree_on_the_shipped_contract(
     telco_emit: ResolvedEmit,
 ) -> None:
-    """Two canonicalisers, one digest -- on a document with no YAML float."""
+    """Two canonicalisers, one digest."""
     reference = "sha256:" + canonical_digest(telco_emit.contract_document)
     assert reference == telco_emit.contract_digest.value
 
@@ -354,6 +355,43 @@ def test_a_bundle_declaring_the_block_in_the_extension_namespace_resolves(
     assert resolved.fidelity == block
     assert resolved.declared_row_count == 50
     assert resolved.column_mapping is None
+
+
+def _loaded_with_a_ratio_beyond_a_double(root: Path) -> Any:
+    """The bundle as loaded, its contract holding a decimal no double holds.
+
+    The specification's own load refuses such a number in a file, so a bundle assembled in
+    process is the one way a contract reaches the seam with it.
+    """
+    loaded = load_bundle(root)
+    ((product, (path, contract)),) = loaded.fluid_documents.items()
+    held = {**contract, "ratio": Decimal("2.0e+308")}
+    return replace(loaded, fluid_documents={product: (path, held)})
+
+
+def test_an_unpinned_contract_with_a_decimal_beyond_a_double_still_resolves(
+    write_bundle: Any,
+) -> None:
+    """The digest is wanted only where the emit pins it or a header carries it."""
+    loaded = _loaded_with_a_ratio_beyond_a_double(write_bundle())
+    resolved = resolve_emit(loaded, simulation_id="sim-widget")
+    assert resolved.declared_contract_digest is None
+    assert resolved.expose_id == "widget_stream"
+    with pytest.raises(FluxError) as refused:
+        _ = resolved.contract_digest
+    assert refused.value.code.code == "FLX-1003"
+
+
+def test_a_pinned_contract_with_a_decimal_beyond_a_double_is_refused(write_bundle: Any) -> None:
+    root = write_bundle()
+    ((_, (_, contract)),) = load_bundle(root).fluid_documents.items()
+    pin = digest_of_contract(contract, subject="contract").value
+    write_bundle(
+        flux_documents=minimal_simulation(emits=[minimal_emit(provenance={"contractDigest": pin})])
+    )
+    with pytest.raises(FluxError) as refused:
+        resolve_emit(_loaded_with_a_ratio_beyond_a_double(root), simulation_id="sim-widget")
+    assert refused.value.code.code == "FLX-1003"
 
 
 def test_the_block_has_exactly_one_spelling(write_bundle: Any) -> None:
@@ -638,19 +676,16 @@ def test_resolve_reports_flx_3101_when_the_contract_moves_after_validation(
 def test_the_diagnostic_says_when_a_mismatch_is_a_canonicalisation_difference(
     write_bundle: Any, tmp_path: Path
 ) -> None:
-    """A digest taken by the reference validator over a float-carrying document.
+    """A digest taken by the reference validator over a document whose text is not in NFC.
 
-    The two canonicalisers agree on every document with no YAML float and
-    differ on every document with one. When the declared digest is the
-    reference validator's, the diagnostic says so -- because "re-run plan"
-    and "the two implementations disagree" are different problems.
+    The two canonicalisers agree on every document whose text is in Unicode NFC, a YAML
+    float included, and differ on one that is not. When the declared digest is the
+    reference validator's, the diagnostic says so -- because "re-run plan" and "the two
+    implementations disagree" are different problems.
     """
     contract = minimal_contract()
-    # ``exposeQoS.errorBudget`` is a genuine ``{"type": "number"}`` field of
-    # the FLUID schema, so this contract is legal FLUID *and* carries a YAML
-    # float -- which is exactly the situation the two canonicalisers differ on.
-    contract["exposes"][0]["qos"] = {"errorBudget": 0.5}
-    directory = tmp_path / "float-bundle"
+    contract["name"] = "Cafe\u0301"
+    directory = tmp_path / "text-bundle"
     reference_digest = "sha256:" + canonical_digest(contract)
     root = write_bundle(
         flux_documents=minimal_simulation(
@@ -665,6 +700,27 @@ def test_the_diagnostic_says_when_a_mismatch_is_a_canonicalisation_difference(
     message = str(error.value)
     assert error.value.code.code == "FLX-3101"
     assert "reference validator's canonicalisation" in message
+
+
+def test_a_contract_with_a_yaml_float_is_digested_as_the_reference_validator_does(
+    write_bundle: Any, tmp_path: Path
+) -> None:
+    """The digest the reference validator takes over a float-carrying document is the engine's."""
+    contract = minimal_contract()
+    # ``exposeQoS.errorBudget`` is a genuine ``{"type": "number"}`` field of
+    # the FLUID schema, so this contract is legal FLUID and carries a YAML float.
+    contract["exposes"][0]["qos"] = {"errorBudget": 0.5}
+    reference_digest = "sha256:" + canonical_digest(contract)
+    root = write_bundle(
+        flux_documents=minimal_simulation(
+            emits=[minimal_emit(provenance={"contractDigest": reference_digest})]
+        ),
+        fluid_documents=[contract],
+        directory=tmp_path / "float-bundle",
+    )
+    resolved = resolve_emit(load_bundle(root), simulation_id="sim-widget")
+    assert resolved.contract_digest.value == reference_digest
+    assert resolved.declared_contract_digest == reference_digest
 
 
 @pytest.mark.parametrize("index", [-1, 1, 99])

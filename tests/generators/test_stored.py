@@ -598,8 +598,8 @@ def test_the_plan_records_a_p4_account_and_the_model_digest(
     model = "sha256:" + "ab" * 32
     account = {
         "unit": "one data subject with all of its records",
-        "epsilon": "3",
-        "delta": "0.00001",
+        "epsilon": "1",
+        "delta": "0",
         "accounting": "a Renyi accountant over the training steps",
     }
     # The test plugin states P5, so P4 is declared on the plan's record through a plugin that says it.

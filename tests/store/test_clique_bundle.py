@@ -31,7 +31,7 @@ from flux_engine.store import CLIQUE_TABLE, decode_clique_table, encode_clique_t
 from flux_engine.store.weights import decimal_text, flatten, rebuild, shape_of
 from tests.author import rank_profile as rp
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("beyond_the_lifetime_budget")]
 
 NAMESPACE = "com.agentics.flux/1"
 ROWS = 2000

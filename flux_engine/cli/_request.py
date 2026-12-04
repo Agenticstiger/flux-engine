@@ -273,7 +273,7 @@ def run_request(
     """
     from flux_engine.author import AuthorError
     from flux_engine.author.bundle import _read_contract
-    from flux_engine.core.digest import digest_of_document
+    from flux_engine.core.digest import digest_of_contract
     from flux_engine.core.errors import FluxError
     from flux_engine.seam.coverage import printable
     from flux_engine.seam.profile_request import request_for_contract
@@ -283,7 +283,7 @@ def run_request(
     held_out_target = default_held_out_path(directory, request)
     try:
         document, _ = _read_contract(Path(contract))
-        digest = digest_of_document(document, subject="contract").value
+        digest = digest_of_contract(document, subject="contract").value
         plan, ask = _consumer_ask(document, consumers)
         asked = request_for_contract(
             document,

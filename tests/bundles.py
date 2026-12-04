@@ -21,7 +21,7 @@ from typing import Any, Callable, Dict, Mapping, Sequence, Tuple, Union
 
 import yaml
 
-from flux_engine.core.digest import digest_of_document
+from flux_engine.core.digest import digest_of_contract
 from flux_engine.seam.resolve import load_documents_exact
 
 #: The product the starter bundle's contract declares.
@@ -145,7 +145,7 @@ def bundle_with_text(fixture: Path, target: Path, file_name: str, old: str, new:
 def repin_contract(contract: Path, simulation: Path, product_id: str) -> None:
     """Pin *simulation* to *contract*'s digest again, as an author does after editing the contract."""
     (document,) = [doc for doc in load_documents_exact(contract) if doc.get("id") == product_id]
-    digest = digest_of_document(document, subject=f"contractDigest:{product_id}").value
+    digest = digest_of_contract(document, subject=f"contractDigest:{product_id}").value
     text = simulation.read_text("utf-8")
     pinned = set(re.findall(r'contractDigest: "(sha256:[0-9a-f]{64})"', text))
     assert len(pinned) == 1, "the simulation pins one contract digest"
@@ -214,7 +214,7 @@ def add_second_expose(
     (document,) = [
         doc for doc in load_documents_exact(contract) if doc.get("id") == _STARTER_PRODUCT
     ]
-    digest = digest_of_document(document, subject=f"contractDigest:{_STARTER_PRODUCT}").value
+    digest = digest_of_contract(document, subject=f"contractDigest:{_STARTER_PRODUCT}").value
     simulation = bundle / _SIMULATION
     text = simulation.read_text("utf-8")
     pinned = re.findall(r'contractDigest: "(sha256:[0-9a-f]{64})"', text)

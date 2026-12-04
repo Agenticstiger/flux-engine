@@ -101,6 +101,9 @@ class LinkIntegrity:
     #: The same parents kept apart by a column of the parent, for a relationship laid out given
     #: that column (:func:`grouped_spread`); ``None`` when it was not asked for.
     parents_by_group: Optional[ParentGroups] = None
+    #: The contract's ``minChildren`` for the relationship (``0`` when it declares none). Not part of
+    #: the relationship's document: ``verify`` reads it to hold the run to the contract's minimum.
+    min_children: int = 0
 
     @property
     def checks(self) -> Tuple[Tuple[str, Holds], ...]:
@@ -206,6 +209,7 @@ def link_integrity(
         cardinality=link.cardinality,
         join_type=link.join_type,
         parents_by_children=spread,
+        min_children=link.min_children,
         found=Holds(found, covered),
         unique=None if parent_versioned else Holds(len(parent_keys), keyed_parents),
         nulls=Holds(null_free, len(child_rows)) if link.join_type != "left" else None,
@@ -412,6 +416,7 @@ def link_integrity_columns(
     return LinkIntegrity(
         name=link.name,
         parents_by_children=spread,
+        min_children=link.min_children,
         child=link.source,
         parent=link.target,
         from_columns=tuple(link.from_columns),

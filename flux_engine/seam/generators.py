@@ -297,6 +297,43 @@ def _read_privacy(block: Any, where: str, code: ErrorCode) -> PrivacyAccount:
     )
 
 
+def _read_follows(unit: Mapping[str, Any], expose: str, where: str, code: Any) -> List[str]:
+    """A generator unit's ``follows``: distinct ``<parent>/<child>`` names, each table the child of
+    one relationship only, never the expose, and every parent reached from it, as the profile
+    reader holds a profile's (``flux_stats.noise.reach_of``)."""
+    follows = unit.get("follows", [])
+    if (
+        not isinstance(follows, list)
+        or len(follows) > _MOST_ENTRIES
+        or not all(isinstance(item, str) and _FOLLOWED.fullmatch(item) for item in follows)
+        or len(set(follows)) != len(follows)
+    ):
+        raise FluxError(
+            code,
+            f"{where}.privacyUnit.follows is a list of distinct '<parent table>/<child table>' "
+            "names",
+        )
+    pairs = [tuple(item.split("/", 1)) for item in follows]
+    children = [child for _, child in pairs]
+    reached = {expose}
+    grew = True
+    while grew:
+        grew = False
+        for parent, child in pairs:
+            if parent in reached and child not in reached:
+                reached.add(child)
+                grew = True
+    if len(set(children)) != len(children) or expose in children or not set(children) <= reached:
+        raise FluxError(
+            code,
+            f"{where}.privacyUnit.follows names each table as the child of one followed "
+            "relationship only, never the unit's own expose, and each parent the unit reaches: "
+            "a second path into a table would understate what one unit changes, and a parent "
+            "the unit does not reach moves rows the unit does not hold",
+        )
+    return list(follows)
+
+
 def _read_ledger(block: Mapping[str, Any], where: str, code: ErrorCode) -> Dict[str, Any]:
     """The ledger members of an account (ADR 0041 section 9), or refuse them with *code*.
 
@@ -324,18 +361,7 @@ def _read_ledger(block: Mapping[str, Any], where: str, code: ErrorCode) -> Dict[
     if not isinstance(unit, Mapping) or not set(map(str, unit)) <= {"expose", "follows"}:
         raise FluxError(code, f"{where}.privacyUnit is a mapping holding expose and follows")
     expose = _text(unit.get("expose"), f"{where}.privacyUnit.expose", code)
-    follows = unit.get("follows", [])
-    if (
-        not isinstance(follows, list)
-        or len(follows) > _MOST_ENTRIES
-        or not all(isinstance(item, str) and _FOLLOWED.fullmatch(item) for item in follows)
-        or len(set(follows)) != len(follows)
-    ):
-        raise FluxError(
-            code,
-            f"{where}.privacyUnit.follows is a list of distinct '<parent table>/<child table>' "
-            "names",
-        )
+    follows = _read_follows(unit, expose, where, code)
     found: Dict[str, Any] = {
         "event": _copy(block["event"]),
         "unit_expose": expose,

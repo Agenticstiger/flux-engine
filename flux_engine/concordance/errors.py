@@ -47,6 +47,7 @@ __all__ = [
     "FLX_5037",
     "FLX_8001",
     "FLX_8002",
+    "FLX_8003",
     "OWNED_CODES",
 ]
 
@@ -131,6 +132,19 @@ FLX_8001: ErrorCode = register(
     "reads, or apply the run again and ship the new run.",
 )
 
+FLX_8003: ErrorCode = register(
+    "FLX-8003",
+    "the committed slice's records would travel in the evidence pack",
+    "The committed slice holds the owner's real records, and the evidence pack is made to be "
+    "shared, so ship refuses before it packs anything when the pack would carry them: a slice "
+    "file inside the bundle or the run directory, or a file of either with the same bytes as a "
+    "slice, a state directory that is the bundle directory itself, or a bundle directory an "
+    "earlier run used as its state directory. Ship leaves the state "
+    "directory out of the pack. The message names the expose and the file, never a record or a count. Keep "
+    "the slice outside the bundle and the run directory, and remove any copy of it from them. "
+    "Nothing was written.",
+)
+
 FLX_8002: ErrorCode = register(
     "FLX-8002",
     "the fidelity record is malformed or its signature does not verify",
@@ -161,4 +175,5 @@ OWNED_CODES: tuple[ErrorCode, ...] = (
     FLX_5037,
     FLX_8001,
     FLX_8002,
+    FLX_8003,
 )

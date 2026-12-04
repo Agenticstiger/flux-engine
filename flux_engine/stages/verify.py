@@ -152,6 +152,7 @@ from flux_engine.stages.errors import (
     FLX_2109,
     FLX_2110,
     FLX_2114,
+    FLX_2124,
     InputDigestMoved,
     NoAppliedRun,
     RunArtifactsMoved,
@@ -2168,6 +2169,46 @@ def _range_lines(range_problems: Sequence[str], not_checked: Sequence[str] = ())
     return [f"  ranges: {problem}" for problem in [*range_problems, *not_checked]]
 
 
+def _min_children_problems(module: "ModuleChecks") -> List[str]:
+    """A sentence for each relationship whose parents the output leaves short of the contract's ``minChildren``.
+
+    The sentence names the child expose, the relationship and the contract's minimum, and holds no
+    count: not the parents short of it, not a key, not a row. A run whose contract declares no
+    minimum, or whose parents all have enough children, has none.
+    """
+    from flux_engine.stages._module_checks import min_children_line
+
+    return [min_children_line(link) for link in module.below_minimum()]
+
+
+def _min_children_lines(problems: Sequence[str], not_checked: Sequence[str] = ()) -> List[str]:
+    """A line for each relationship with a parent short of the contract's ``minChildren``, and each left unchecked."""
+    return [f"  minChildren: {problem}" for problem in [*problems, *not_checked]]
+
+
+def _min_children_artifact(
+    problems: Sequence[str], not_checked: Sequence[str] = ()
+) -> Dict[str, Any]:
+    """The ``minChildrenConformance`` artifact key, present only when a parent is short of the minimum.
+
+    ``minChildrenNotChecked`` lists the relationships whose minimum was not checked, only when there is one.
+    """
+    return {
+        **(
+            {
+                "minChildrenConformance": {
+                    "ok": False,
+                    "code": FLX_2124.code,
+                    "problems": list(problems),
+                }
+            }
+            if problems
+            else {}
+        ),
+        **({"minChildrenNotChecked": list(not_checked)} if not_checked else {}),
+    }
+
+
 def _shortfall_lines(
     shortfalls: Optional[Mapping[str, Mapping[str, int]]],
 ) -> List[str]:
@@ -2301,8 +2342,14 @@ def verify(
     held_out: Union[str, Path, None] = None,
     max_query_seconds: Optional[int] = None,
     max_query_memory: Optional[int] = None,
+    statement: Union[str, Path, None] = None,
+    statement_key: Union[str, Path, None] = None,
 ) -> StageResult:
     """Verify the run recorded at ``<state_dir>/runs/<run_id>/``.
+
+    *statement* is a privacy statement signed in a DSSE envelope or a Sigstore bundle, checked
+    offline with the public key at *statement_key* and against this run and its pinned *profile*
+    (:func:`_require_statement`, ``FLX-4011``).
 
     *trust_key* is the 32-byte raw ed25519 **public** key any fidelity
     record this run already holds is checked against, and *signing_key* is
@@ -2372,6 +2419,11 @@ def verify(
     paired, refused = _pair_profile(loaded, profile, sample)
     if refused is not None:
         return refused
+    # Leg 0c'. A privacy statement given with the run, checked against it before anything is read.
+    statement_notes: List[str] = []
+    refused = _require_statement(loaded, statement, statement_key, profile, statement_notes)
+    if refused is not None:
+        return refused
     # Leg 0d. The consumers' queries: the registry, and the profile the held-out targets come from.
     queries_plan, refused = _prepare_queries(bundle_directory, loaded, paired, held_out, ceilings)
     if refused is not None:
@@ -2391,12 +2443,16 @@ def verify(
     )
     if update_golden:
         return _update_golden_baseline(loaded, legs, reason=reason)
-    return _verdict(
+    result = _verdict(
         loaded,
         legs,
         reason=reason,
         allow_declared_baseline_drift=allow_declared_baseline_drift,
     )
+    if statement is not None:
+        # The statement passed every rule; a reader still says what limits it (section 5).
+        result._artifacts["statement"] = {"verified": True, "notes": statement_notes}
+    return result
 
 
 def _refused(error: FluxError, *, exit_code: int = 1) -> StageResult:
@@ -2458,6 +2514,82 @@ def _load_run(layout: RunLayout) -> Union[_Loaded, StageResult]:
     return _Loaded(
         layout, receipt, recorded_plan, kernel, run_digest_document, run_digest, register
     )
+
+
+def _require_statement(
+    loaded: _Loaded,
+    statement: Union[str, Path, None],
+    statement_key: Union[str, Path, None],
+    profile: Union[str, Path, None],
+    notes: List[str],
+) -> Optional[StageResult]:
+    """Leg 0c': a privacy statement is signed by the key the reader trusts and holds for this run.
+
+    The signature is checked offline (:func:`~flux_engine.governance.statement_verify.open_signed`),
+    then every rule of PRIVACY-STATEMENT-SPEC.md section 5 against the run's ``inputDigest``, the
+    plan's digest, the profile the plan pins and the run's privacy receipt
+    (:func:`~flux_engine.governance.statement_verify.check_statement`). Any rule broken, a check that
+    could not be made included, refuses the run (``FLX-4011``) by the rules' names. The receipt is
+    read once more here and held to the digest the plan names, so it is the one the run was loaded
+    with. A statement that passes adds its notes (flux-stats's ``notes``: what limits it, such as a
+    partial cover) to *notes*, as ``name: detail``.
+    """
+    if statement is None:
+        return None
+    from flux_engine.governance.ledger_errors import FLX_4011
+    from flux_engine.governance.ledger_receipt import RECEIPT_KEY, receipt_digest
+    from flux_engine.governance.statement_verify import (
+        MOST_KEY_BYTES,
+        MOST_SIGNED_BYTES,
+        check_statement,
+        open_signed,
+    )
+
+    try:
+        if statement_key is None:
+            raise FluxError(
+                FLX_4011,
+                "a statement is checked against the key it was signed with: give --statement-key",
+            )
+        payload = open_signed(
+            read_bytes_nofollow(Path(statement), limit=MOST_SIGNED_BYTES + 1),
+            read_bytes_nofollow(Path(statement_key), limit=MOST_KEY_BYTES + 1),
+        )
+        plan = loaded.recorded_plan
+        receipt: Optional[Dict[str, Any]] = None
+        if plan.get(RECEIPT_KEY) is not None:
+            held = json.loads(
+                read_bytes_nofollow(loaded.layout.privacy_receipt_path).decode("utf-8")
+            )
+            if not isinstance(held, dict) or receipt_digest(held) != plan[RECEIPT_KEY]:
+                raise FluxError(FLX_4011, "the run's privacy receipt changed while it was read")
+            receipt = held
+        names = check_statement(
+            payload,
+            profile=read_bytes_nofollow(Path(profile)) if profile is not None else None,
+            bundle_digest=str(plan["inputDigest"]),
+            plan_digest=str(plan["planDigest"]),
+            pinned_profile_digest=plan.get("profileDigest"),
+            receipt=receipt,
+        )
+        if names:
+            raise FluxError(
+                FLX_4011,
+                "the statement breaks "
+                + ", ".join(names)
+                + " (PRIVACY-STATEMENT-SPEC.md section 5)",
+            )
+        from flux_stats.privacy_statement import notes as statement_notes
+
+        notes.extend(f"{note.name}: {note.detail}" for note in statement_notes(payload))
+    except FluxError as error:
+        return _refused(error)
+    except (OSError, ValueError) as error:
+        detail = getattr(error, "strerror", None) or "it is not what it should be"
+        return _refused(
+            FluxError(FLX_4011, f"a statement, key or receipt could not be read: {detail}")
+        )
+    return None
 
 
 def _require_known_slices(
@@ -2581,6 +2713,13 @@ class _Legs:
     range_problems: List[str]
     #: The declared ranges left unchecked, a sentence each (advice only); empty for most runs.
     ranges_not_checked: Tuple[str, ...]
+    #: The relationships whose contract ``minChildren`` a parent of the output falls short of, a
+    #: sentence each (no count); empty for a run whose contract declares none, or whose parents all
+    #: have as many children as it asks.
+    min_children_problems: List[str]
+    #: The relationships whose contract ``minChildren`` was not checked, a sentence each (advice
+    #: only, it never fails the run); empty for most runs.
+    min_children_not_checked: Tuple[str, ...]
     vector_failures: int
     vector_messages: List[str]
     against: "ProfileLegs"
@@ -2597,6 +2736,10 @@ class _Legs:
     #: reproduces its own digest makes every other leg a statement about bytes nothing in the
     #: run produced.
     error_code: Optional[str]
+    #: ``FLX-2124`` when a parent of the output has fewer children than the contract's minimum and
+    #: no other leg fails but, at most, a fidelity refusal; :func:`_verdict_code` ranks it below a
+    #: golden regression and a refusal, so a run reports the code it reported before the check.
+    min_children_code: Optional[str]
     #: The first refusal's code when refusals are the only failure of every leg here
     #: (:func:`_refusal_code`); :func:`_verdict_code` ranks it below a golden regression.
     refusal_code: Optional[str]
@@ -2711,9 +2854,14 @@ def _run_legs(
     scorecard_failures = against.failures()
     if queries is not None and queries.failure:
         scorecard_failures = [*scorecard_failures, queries.failure]
+    min_children_problems = _min_children_problems(module)
+    # The below-minimum lines fail the scorecard like any rule line, and are printed there; the
+    # codes are read from what else failed.
+    other_failures = [line for line in scorecard_failures if line not in min_children_problems]
     legs_ok = (
         not artifact_mismatches
         and not row_findings
+        and not min_children_problems
         and vector_failures == 0
         and not fidelity_failed
         and not scorecard_failures
@@ -2725,6 +2873,8 @@ def _run_legs(
         row_problems=row_problems,
         range_problems=range_problems,
         ranges_not_checked=range_checks.not_checked,
+        min_children_problems=min_children_problems,
+        min_children_not_checked=module.min_children_unchecked,
         vector_failures=vector_failures,
         vector_messages=vector_messages,
         against=against,
@@ -2735,9 +2885,19 @@ def _run_legs(
         queries=queries,
         legs_ok=legs_ok,
         error_code=RunArtifactsMoved(components=()).code.code if artifact_mismatches else None,
+        min_children_code=(
+            FLX_2124.code
+            if min_children_problems
+            and not (artifact_mismatches or row_findings or vector_failures or other_failures)
+            # A fidelity leg that fails is another failing leg, unless it refused, whose code ranks above.
+            and (
+                not fidelity_failed or _refusal_code(fidelity_outcomes, fidelity_failed) is not None
+            )
+            else None
+        ),
         refusal_code=(
             _refusal_code(fidelity_outcomes, fidelity_failed)
-            if not (artifact_mismatches or row_findings or vector_failures or scorecard_failures)
+            if not (artifact_mismatches or row_findings or vector_failures or other_failures)
             else (queries.error_code if queries is not None and queries.failure else None)
         ),
     )
@@ -2881,19 +3041,25 @@ def _hidden_columns_of(plan_document: Mapping[str, Any]) -> Mapping[str, Tuple[s
     return hidden_in_plan(plan_document)[1]
 
 
-def _verdict_code(moved: Optional[str], regressed: bool, refused: Optional[str]) -> Optional[str]:
-    """The one code a failing verify reports: moved artifacts, then a golden regression, then a refusal.
+def _verdict_code(
+    moved: Optional[str],
+    regressed: bool,
+    refused: Optional[str],
+    short: Optional[str] = None,
+) -> Optional[str]:
+    """The one code a failing verify reports: moved artifacts, a golden regression, a refusal, then a parent short of its minimum.
 
     FLX-2110 outranks the rest, as :class:`_Legs` says. A golden regression comes next: it is a
     catalogued failure with its own remedy (``--update-golden --reason``), whatever else failed. A
     refusal's code is reported only when nothing else is, since it names what the profile lacks
-    and nothing about the run.
+    and nothing about the run. A parent short of the contract's minimum is reported only when no
+    other leg but a refusal fails (:class:`_Legs`), and a refusal keeps the code it had before.
     """
     if moved is not None:
         return moved
     if regressed:
         return FLX_2114.code
-    return refused
+    return refused or short
 
 
 def _refusal_code(outcomes: Mapping[str, Any], failed: Sequence[str]) -> Optional[str]:
@@ -2954,12 +3120,15 @@ def _update_golden_baseline(loaded: _Loaded, legs: _Legs, *, reason: Optional[st
                 "artifactComponents": legs.artifacts_leg,
                 "rowConformance": {"ok": not legs.row_problems, "problems": legs.row_problems},
                 **_range_artifact(legs.range_problems, legs.ranges_not_checked),
+                **_min_children_artifact(legs.min_children_problems, legs.min_children_not_checked),
                 "rfc04": {"failures": legs.vector_failures, "messages": legs.vector_messages},
                 "fidelity": legs.fidelity_outcomes,
                 **scorecard_extra,
             },
             stderr="refusing to update the golden baseline -- a leg failed: " + "; ".join(problems),
-            error_code=legs.error_code,
+            error_code=_verdict_code(
+                legs.error_code, False, legs.refusal_code, legs.min_children_code
+            ),
         )
     golden = _golden(
         loaded.layout,
@@ -3157,7 +3326,10 @@ def _verdict(
     # reproduces its own digest makes the baseline comparison a statement
     # about bytes nothing in the run produced.
     error_code = _verdict_code(
-        leg_error_code, reproducibility is Reproducibility.NOT_REPRODUCIBLE, legs.refusal_code
+        leg_error_code,
+        reproducibility is Reproducibility.NOT_REPRODUCIBLE,
+        legs.refusal_code,
+        legs.min_children_code,
     )
 
     return StageResult(
@@ -3176,6 +3348,7 @@ def _verdict(
             "artifactComponents": artifacts_leg,
             "rowConformance": {"ok": not row_problems, "problems": row_problems},
             **_range_artifact(range_problems, legs.ranges_not_checked),
+            **_min_children_artifact(legs.min_children_problems, legs.min_children_not_checked),
             **_shortfall_artifact(shortfalls),
             "rfc04": {"failures": vector_failures, "messages": vector_messages},
             "fidelity": fidelity_outcomes,
@@ -3198,6 +3371,9 @@ def _verdict(
                     fidelity_outcomes=fidelity_outcomes,
                     extra_lines=[
                         *_range_lines(range_problems, legs.ranges_not_checked),
+                        *_min_children_lines(
+                            legs.min_children_problems, legs.min_children_not_checked
+                        ),
                         *_shortfall_lines(shortfalls),
                     ],
                 ),

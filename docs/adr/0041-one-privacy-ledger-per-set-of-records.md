@@ -181,7 +181,11 @@ ledger pins none. An entry whose unit is neither the ledger's nor a finer one of
 A unit is named by its expose and the child table of each relationship it follows, in the order its `follows` lists
 them, never sorted, as a privacy statement names it (PRIVACY-STATEMENT-SPEC.md section 3.4). A finer unit is one that
 stops earlier on the same chain, so its relationships are a prefix of the ledger's: a unit that skips a step, or lists
-the steps in another order, is not finer.
+the steps in another order, is not finer. The child table alone names a step because a unit reaches each table by one
+followed relationship only: the profile reader refuses a second path into a table, or a followed relationship into the
+unit's own expose (`FLX-5036`), and a generator's account is refused the same (`FLX-3105`), since a table reached from
+two parents would count one unit's rows there once where it changes them twice, and so understate the loss. A
+generator's `follows` must also reach each parent from the unit's expose, with no cycle, as the profile reader's must.
 
 ### 6. What an entry covers
 
@@ -326,6 +330,70 @@ privacy claim it prints is read against this record before it merges.
   in a new ledger version, with new vectors, and recorded ledgers would keep theirs.
 - A public bound on group privacy for a subsampled curve: section 5 would convert such an entry instead of refusing it.
 - Records whose identity the engine can check without reading them: section 1 would stop resting on the owner's word.
+
+## Amendment of 2026-12-02: one lifetime budget, and a receipt
+
+**The budget.** Every release of one set of records shares one lifetime budget, rho 1 under zero-concentrated DP,
+and no option raises it. It is held in rho, release by release. A release counts by the rho its loss bounds: its
+stated rho; a pure-DP epsilon (a Laplace of multiplier `m` has epsilon `1/m`, and `EpsilonDeltaDpEvent` at delta 0)
+as `epsilon^2 / 2` (Bun and Steinke 2016, Proposition 1.4); a Gaussian of multiplier `m` as `1/(2 m^2)`; a discrete
+Gaussian as `D^2/(2 s^2)` (Canonne, Kamath and Steinke 2020); a Poisson-subsampled Gaussian as its inner Gaussian,
+since subsampling never raises a Renyi divergence; compositions add, and an entry at a finer unit of group `k` counts
+`k^2` times. The pinned release counts by its stated loss's bound, which the profile reader has shown
+bounds its parts, and by its parts' where the stated loss has none (an approximate-DP profile). A partial entry
+counts too: its event bounds at least what it covers, so a set that holds one states its spend as a lower bound. A
+`P4` generator whose account states a loss and no event enters no total a floor reads, yet spends its stated loss,
+at the pinned profile's unit; a generator whose model digest is the pinned profile's is refused (`FLX-4006`). The
+releases of one set of records may spend at most rho 1,
+whatever floor the run must meet (`FLX-4010`, named by the rho spent). A release with no rho bound, an
+approximate-DP event at a delta above 0, cannot be held to the budget and is
+refused: the budget fails closed. So is a set of records the ledger cannot compose, with or without a floor, rather
+than leaving its other releases unchecked. Measured as an epsilon at a delta instead, a Laplace release of epsilon 9.5
+would pass under the ceiling at `1e-9` while spending rho 45; held in rho it is refused.
+
+The built-in ceiling of section 7 becomes the smaller of epsilon 10 and the ledger's own conversion of rho 1 (section
+3), at the same delta: about 9.52 at `1e-9` and 7.77 at `1e-6`; epsilon 10 binds only at a delta below about
+`1.17e-10`. A `maximumLoss` may only tighten it: an epsilon above the built-in ceiling's, at the built-in delta or at
+its own, is refused (`FLX-3105`), so a smaller delta buys no larger epsilon. A ledger past a ceiling a bundle tightens
+is refused too (`FLX-4010`), and a run that must meet a floor of `P3` or `P4` is still refused a partial ledger or a
+total outside the ceiling by the floor gate (`FLX-4005`). A release whose stated loss alone is past the budget is
+refused when `plan` or `ship` reads it, before any row is made: a rho above 1, a pure-DP epsilon above `sqrt 2`, an
+approximate-DP epsilon above the ceiling at its own delta, or a delta above `1e-6`; a `P4` generator's stated loss is
+read the same way. The ledger's 30-digit noise multipliers may raise an exact rho by less than `1e-25` (a Gaussian
+of scale 1 at squared sensitivity 2 has the irrational multiplier `1/sqrt 2`), and a spend within that of rho 1 is
+within the budget. The fixed bound, set once and never raised, follows OpenDP's privacy filter and diffprivlib's
+`BudgetAccountant`. `init` still authors a bundle from such a profile, since reading a release spends nothing; the
+bundle cannot be planned.
+
+**The receipt.** A plan whose run rests on a release with an account writes `privacy-receipt.json` beside `plan.json`:
+the budget, the mechanisms the entries name, and per set of records what it spends in rho and its ledger as a privacy
+statement carries it (PRIVACY-STATEMENT-SPEC.md section 3.4): unit, entries with their events in dp-accounting's
+names, the pinned release entered with the event its stated loss defines, and the full-cover total, its epsilon
+rounded up to six places and its deltas exact. A set of records with no entry that covers in full has no full-cover
+total, so it is written under `uncovered`, its entries and no total. `plan.json` names the receipt's `jcs-document`
+digest under `privacyReceipt`, and the run digest carries the same key, so the receipt is bound to the plan digest and
+the run digest and travels with the run in the evidence pack. Both keys are present only for such a run, so every
+plan of a run with no account, and every recorded plan, keeps its bytes; a new plan of a run that rests on a private
+release gains the key, so its digest and run id differ from a plan made before it. `apply` refuses a run whose
+receipt is missing, does not hash to the plan's key, writes a key twice or holds a value the canonical form cannot
+hold, and a receipt
+beside a plan that names none (`FLX-2102`); a replay and a clone copy the receipt into their scratch run with the
+plan. The accountant is named by the arithmetic's version, `flux-ledger/1`, not the engine's, so an engine release
+that keeps the arithmetic keeps the receipt's bytes.
+
+## Amendment of 2026-12-03: a statement is checked against its run
+
+`fluxsim verify --statement` reads a privacy statement (PRIVACY-STATEMENT-SPEC.md) signed in a DSSE envelope, bare or
+in a Sigstore bundle of format v0.3, and verifies its one signature offline with the public key the reader gives
+(Ed25519, or ECDSA over P-256 or P-384, the key cosign makes), over DSSE's pre-authentication encoding, never reading
+the envelope again after it verified. A bundle that carries a certificate is a keyless signature, which needs a trust
+root and a transparency log an offline reader does not hold, so it is refused as unverifiable here. The statement is
+then held to every rule of section 5 by flux-stats's checker, the one implementation of them, with this record's
+reader and composition as its ledger hooks, against the run: the bundle's `inputDigest`, the plan's digest, the
+profile the plan pins. Its ledger must also be, after
+canonicalisation, the ledger the run's privacy receipt holds for the same release (`receipt-ledger`): section 5 lets a
+statement overstate its total, the receipt does not. Every rule broken, and every check that could not be made, is
+named and refused (`FLX-4011`).
 
 ## Amendment notes elsewhere
 

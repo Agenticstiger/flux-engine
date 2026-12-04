@@ -94,6 +94,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -111,13 +112,20 @@ from typing import (
     Tuple,
     Union,
 )
+from urllib.parse import unquote, urlparse
 
 from flux_engine.api.stages import StageResult
 from flux_engine.api.verdict import Reproducibility
-from flux_engine.concordance.errors import FLX_8001
+from flux_engine.concordance.errors import FLX_8001, FLX_8003
 from flux_engine.concordance.gate import GateAction, GateCheck, GateDecision, run_gate
 from flux_engine.core import kernel2
-from flux_engine.core.digest import DigestRef, digest_of_document
+from flux_engine.core.canonical import sha256_hex_chunks
+from flux_engine.core.digest import (
+    DigestRef,
+    digest_of_bytes,
+    digest_of_contract,
+    digest_of_document,
+)
 from flux_engine.core.errors import FluxError
 from flux_engine.core.grades import Pattern
 from flux_engine.core.kernels import Kernel
@@ -128,7 +136,7 @@ from flux_engine.evidence.forecast_accuracy import (
     forecast_accuracy_bytes,
 )
 from flux_engine.evidence.grades import RunGrade
-from flux_engine.evidence.pack import pack_evidence
+from flux_engine.evidence.pack import laid_out_as_state, left_out_directory, pack_evidence
 from flux_engine.evidence.population import (
     PopulationCell,
     PopulationGroup,
@@ -153,7 +161,7 @@ from flux_engine.safeio import (
     require_real_directory,
     write_text_atomic,
 )
-from flux_engine.seam.coverage import ExposeCoverage
+from flux_engine.seam.coverage import ExposeCoverage, printable
 from flux_engine.seam.declared import NotGenerated
 from flux_engine.stages.apply import (
     load_recorded_plan,
@@ -224,8 +232,8 @@ def _plain(value: Any) -> Any:
     return value
 
 
-def _bundle_contract_digest(directory: Path, product_ref: str) -> Optional[str]:
-    """Digest the bundle's own ``.fluid.yml`` for *product_ref*, or ``None``.
+def _bundle_contract(directory: Path, product_ref: str) -> Optional[Tuple[Any, bytes]]:
+    """The bundle's own ``.fluid.yml`` for *product_ref* and its bytes, or ``None``.
 
     The one operand in the whole binding chain that does not come out of
     the run directory. ``plan.json``, ``fidelity-input-<id>.json`` and
@@ -237,19 +245,31 @@ def _bundle_contract_digest(directory: Path, product_ref: str) -> Optional[str]:
 
     Loaded with the seam's own exact loader -- the read every
     ``contractDigest`` in this engine is taken over (KERNEL-SPEC section 8)
-    -- so the value compared here is the same quantity and not a second
-    spelling of it.
+    -- so the document compared here is the same quantity and not a second
+    spelling of it. A decimal in it stays a ``Decimal``: it is never read
+    back from the canonical JSON of the run directory's copy, which writes
+    it as a string.
     """
-    from flux_engine.seam.resolve import load_documents_exact
+    from flux_engine.seam.resolve import read_documents_exact
     from flux_stats.exact_yaml import ReadBudget
 
     paths = sorted(directory.glob("*.fluid.yml")) + sorted(directory.glob("*.fluid.yaml"))
     budget = ReadBudget()  # one for every contract read, as a bundle's read has
     for path in paths:
-        for document in load_documents_exact(path, budget=budget):
+        # One read: the document and the bytes are of the same version of the file.
+        documents, data = read_documents_exact(path, budget=budget)
+        for document in documents:
             if document.get("id") == product_ref:
-                return digest_of_document(document, subject="contractDigest").value
+                return document, data
     return None
+
+
+def _bundle_contract_digest(directory: Path, product_ref: str) -> Optional[str]:
+    """Digest the bundle's own ``.fluid.yml`` for *product_ref* as the specification does, or ``None``."""
+    found = _bundle_contract(directory, product_ref)
+    if found is None:
+        return None
+    return digest_of_contract(found[0], subject="contractDigest").value
 
 
 def _planned_g(
@@ -301,8 +321,6 @@ def _binding_checks(
     attestation recorded for it. Anything the run directory's copy of the
     contract has picked up since is a difference against all three.
     """
-    from flux_engine.core.digest import digest_of_document
-
     checks: List[GateCheck] = []
     planned_h = str(planned.get("H"))
     planned_g = str(planned.get("G"))
@@ -333,9 +351,23 @@ def _binding_checks(
             ),
         )
     )
-    declared_digest = str(attestation.get("reference", {}).get("contractDigest"))
-    recomputed_digest = digest_of_document(contract_document, subject="contractDigest").value
-    digest_matches = recomputed_digest == declared_digest
+    reference = attestation.get("reference", {})
+    declared_digest = str(reference.get("contractDigest"))
+    product_ref = str(reference.get("productRef", ""))
+    # The contract as it stands in the bundle being packed, read exactly. The run
+    # directory's copy writes a decimal as a string, so its digest is not the one the
+    # seam attestation records; the copy is bound to the bundle's by its canonical
+    # form, the same function on both sides, and the declared digest is taken over
+    # the bundle's own.
+    found = _bundle_contract(directory, product_ref)
+    recomputed_digest = (
+        None if found is None else digest_of_contract(found[0], subject="contractDigest").value
+    )
+    copy_is_bundles = found is not None and (
+        digest_of_document(contract_document, subject="contractDigest").value
+        == digest_of_document(found[0], subject="contractDigest").value
+    )
+    digest_matches = copy_is_bundles and recomputed_digest == declared_digest
     checks.append(
         GateCheck(
             "contract.digest",
@@ -343,28 +375,46 @@ def _binding_checks(
             (
                 "the contract digests to the value the seam attestation recorded"
                 if digest_matches
-                else f"the contract digests to {recomputed_digest}; the seam attestation "
-                f"records {declared_digest}"
+                else (
+                    f"the bundle declares no FLUID document {product_ref!r}"
+                    if found is None
+                    else (
+                        "the contract in the run directory is not the bundle's own"
+                        if not copy_is_bundles
+                        else f"the contract digests to {recomputed_digest}; the seam attestation "
+                        f"records {declared_digest}"
+                    )
+                )
             ),
         )
     )
     # The one comparison whose operands do not both come out of the run
     # directory: the contract as it stands in the bundle being packed,
-    # against the digest the seam attestation recorded for it.
-    product_ref = str(attestation.get("reference", {}).get("productRef", ""))
-    in_bundle = _bundle_contract_digest(directory, product_ref)
+    # against the digest and the file digest the seam attestation recorded
+    # for it. The digest of a contract names the number a double holds, so
+    # it cannot tell 0.95 from 0.950 or 1.0 from 1; the bytes can.
+    declared_file = reference.get("contractFileDigest")
+    file_matches = found is not None and (
+        digest_of_bytes(found[1], subject="contract").value == declared_file
+    )
+    in_bundle_matches = recomputed_digest == declared_digest and file_matches
     checks.append(
         GateCheck(
             "contract.inBundle",
-            in_bundle == declared_digest,
+            in_bundle_matches,
             (
                 "the bundle's own contract digests to the value the seam attestation recorded"
-                if in_bundle == declared_digest
+                if in_bundle_matches
                 else (
                     f"the bundle declares no FLUID document {product_ref!r}"
-                    if in_bundle is None
-                    else f"the bundle's contract digests to {in_bundle}; the seam "
-                    f"attestation records {declared_digest}"
+                    if found is None
+                    else (
+                        f"the bundle's contract digests to {recomputed_digest}; the seam "
+                        f"attestation records {declared_digest}"
+                        if recomputed_digest != declared_digest
+                        else "the bundle's contract file is not the file the seam attestation "
+                        "recorded"
+                    )
                 )
             ),
         )
@@ -1897,6 +1947,110 @@ def _require_bundle_is_the_runs(
         raise InputDigestMoved(planned=planned, current=current)
 
 
+def _slice_path(uri: str) -> Optional[Path]:
+    parsed = urlparse(uri)
+    return Path(unquote(parsed.path)) if parsed.scheme == "file" else None
+
+
+def _sha256_of(path: Path) -> str:
+    with path.open("rb") as handle:
+        return sha256_hex_chunks(iter(lambda: handle.read(1 << 20), b""))
+
+
+def _inside(path: Path, root: Path) -> bool:
+    """Whether *path* is *root* or lies under it, by the file system's own identity of a directory
+    (``samefile``), so a spelling the file system folds (case on macOS) is the same directory."""
+    for here in (path, *path.parents):
+        try:
+            if here == root or os.path.samefile(here, root):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _refuse_packed_records(slices: Mapping[str, str], bundle_dir: Path, layout: RunLayout) -> None:
+    """Refuse (``FLX-8003``) a pack that would carry a committed slice's records.
+
+    The slice is the owner's real records; the pack is made to be shared. A slice inside the bundle
+    or the run directory, or a file there with a slice's bytes, would travel with it; so would a
+    state directory that is the bundle itself, or one an earlier run kept at the bundle's root,
+    which the pack cannot leave out. Names the
+    expose and the place, never a record or a count. A copy of part of a slice is not recognised:
+    the check is of whole files, as the owner committed them.
+    """
+    bundle = bundle_dir.resolve()
+    run = layout.run_dir.resolve()
+    state = layout.state_dir
+    if _inside(bundle, state.resolve()) and _inside(state.resolve(), bundle):
+        raise FluxError(
+            FLX_8003,
+            f"the state directory {state} is the bundle directory, so ship would pack it; keep "
+            "the state directory apart from the bundle",
+        )
+    if laid_out_as_state(bundle):
+        raise FluxError(
+            FLX_8003,
+            f"the bundle directory {bundle} holds an earlier run's state (runs/ or boundary/), "
+            "so ship would pack it; move it out of the bundle",
+        )
+    if not slices:
+        return
+
+    def packed(path: Path) -> bool:
+        if _inside(path, run):
+            return True
+        if not _inside(path, bundle):
+            return False
+        return not any(
+            left_out_directory(above, state)
+            for above in path.parents
+            if above != bundle and _inside(above, bundle)
+        )
+
+    sizes: Dict[int, List[Tuple[str, str]]] = {}
+    for expose_id, uri in sorted(slices.items()):
+        path = _slice_path(uri)
+        if path is None or not path.is_file():
+            continue
+        resolved = path.resolve()
+        if packed(resolved):
+            raise FluxError(
+                FLX_8003,
+                f"the committed slice of {printable(expose_id)} is at {resolved}, which ship "
+                "packs; keep the slice outside the bundle and the run directory",
+            )
+        size = resolved.stat().st_size
+        if size == 0:
+            continue  # an empty slice holds no records (the slice reader refuses it, FLX-5035)
+        sizes.setdefault(size, []).append((expose_id, _sha256_of(resolved)))
+    if not sizes:
+        return
+    for root in (bundle, run):
+        for folder, directories, names in os.walk(root, followlinks=False):
+            here = Path(folder)
+            directories[:] = [
+                name
+                for name in directories
+                if _inside(here / name, run) or not left_out_directory(here / name, state)
+            ]
+            for name in names:
+                candidate = here / name
+                if candidate.is_symlink() or not candidate.is_file():
+                    continue
+                same = sizes.get(candidate.stat().st_size)
+                if not same:
+                    continue
+                digest = _sha256_of(candidate)
+                for expose_id, held_digest in same:
+                    if digest == held_digest:
+                        raise FluxError(
+                            FLX_8003,
+                            f"{candidate} has the bytes of the committed slice of "
+                            f"{printable(expose_id)}, and ship would pack it; remove the copy",
+                        )
+
+
 def ship(
     bundle_directory: Union[str, Path],
     *,
@@ -1973,6 +2127,18 @@ def ship(
     # linked output directory (FLX-2118) must leave the run exactly as it was.
     require_real_directory(Path(out_dir))
     slices = committed_slice or {}
+    # Before the gate commits a slice to the boundary store and before anything is packed: a
+    # pack that would carry the owner's records is refused while nothing has been written.
+    try:
+        _refuse_packed_records(slices, directory, layout)
+    except FluxError as error:
+        return StageResult(
+            stage="ship",
+            exit_code=1,
+            _artifacts={"code": error.code.code},
+            stderr=str(error),
+            error_code=error.code.code,
+        )
 
     # Both artifacts, not just the receipt: this stage re-derives every
     # component of `run-digest.json` before it packs anything, so a run
@@ -2311,6 +2477,7 @@ def ship(
             kernel_version=kernel.version,
             generated_at=generated_at,
             verified_run_files=verified_files,
+            state_dir=layout.state_dir,
         )
     if not result.ok:
         # `result.problems` on this path is deliberately generic ("see the

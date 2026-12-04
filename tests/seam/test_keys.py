@@ -29,9 +29,7 @@ from flux_engine.core.errors import FluxError
 from flux_engine.generator.families import ColumnType, classify_column, is_identifier
 from flux_engine.generator.statistics import ColumnStatistics
 from flux_engine.seam.contract import CompiledColumn, parse_logical_type
-from flux_engine.seam.counts import _MOST_MINIMUM
 from flux_engine.seam.keys import (
-    _MOST_MIN_CHILDREN,
     ExposeKeys,
     check_no_key_blocks,
     check_unique_declarations,
@@ -186,38 +184,73 @@ def test_a_relationship_that_does_not_resolve_is_refused(
     assert fragment in str(caught.value)
 
 
-def test_a_relationship_without_minChildren_has_a_minimum_of_none() -> None:
-    keys = compile_keys(_orders_and_customers())
-    assert keys is not None
-    assert keys.expose("orders").relationships[0].min_children == 0
+# ---- what a minChildren may be --------------------------------------------------------
 
 
-@pytest.mark.parametrize("declared", [0, 1, 3])
-def test_minChildren_is_read_as_the_relationship_s_minimum(declared: int) -> None:
-    keys = compile_keys(_orders_and_customers({**COMPOSITE, "minChildren": declared}))
-    assert keys is not None
-    assert keys.expose("orders").relationships[0].min_children == declared
+def _minimum_of(**change: Any) -> int:
+    (relationship,) = (
+        compile_keys(_orders_and_customers({**COMPOSITE, **change})).expose("orders").relationships
+    )
+    return relationship.min_children
 
 
-@pytest.mark.parametrize("declared", [True, False, -1, 1.5, "2", None, [2]])
-def test_a_minChildren_that_is_not_a_whole_number_of_zero_or_more_is_refused(
-    declared: Any,
+@pytest.mark.parametrize(
+    "value, expected",
+    [(0, 0), (1, 1), (12, 12), (1 << 62, 1 << 62)],
+)
+def test_a_whole_number_is_a_minimum(value: Any, expected: int) -> None:
+    assert _minimum_of(minChildren=value) == expected
+
+
+def test_a_minimum_read_from_a_run_directorys_copy_of_the_contract_compiles(
+    tmp_path: Path,
 ) -> None:
+    """The copy is canonical JSON, which writes a decimal as a string: ``qos`` must not stop it."""
+    import json
+
+    from flux_engine.core.canonical import canonicalise
+    from flux_engine.seam.resolve import load_documents_exact
+
+    source = tmp_path / "contract.yml"
+    document = _orders_and_customers({**COMPOSITE, "minChildren": 2})
+    document["exposes"][0]["qos"] = {"completenessTarget": 0.95}
+    source.write_text(yaml.safe_dump(document), "utf-8")
+    (exact,) = load_documents_exact(source)
+    assert isinstance(exact["exposes"][0]["qos"]["completenessTarget"], Decimal)
+    copy_text = json.dumps(canonicalise(exact), sort_keys=True, ensure_ascii=False)
+    assert '"0.95"' in copy_text
+    (relationship,) = compile_keys(json.loads(copy_text)).expose("orders").relationships
+    assert relationship.min_children == 2
+
+
+def test_a_relationship_that_declares_no_minimum_has_none() -> None:
+    assert _minimum_of() == 0
+
+
+@pytest.mark.parametrize(
+    "value",
+    [-1, Decimal("-1"), Decimal("2.5"), 1.5, True, "1", None, Decimal("NaN"), Decimal("Infinity")]
+    + [Decimal("2"), Decimal("2.0"), 2.0, (1 << 62) + 1, Decimal("1e400")],
+)
+def test_a_minimum_that_is_not_a_whole_number_of_0_or_more_is_refused(value: Any) -> None:
     with pytest.raises(FluxError) as caught:
-        compile_keys(_orders_and_customers({**COMPOSITE, "minChildren": declared}))
+        compile_keys(_orders_and_customers({**COMPOSITE, "minChildren": value}))
     assert caught.value.code.code == "FLX-3005"
-    assert "expose 'orders' relationship 'order_to_customer'" in str(caught.value)
+    assert "order_to_customer" in str(caught.value)
     assert "minChildren" in str(caught.value)
+    # The refusal names where, not what: the value is never quoted back.
+    for quoted in ("2.5", "1.5", "-1", "NaN", "Infinity", "4611686018427387905", "1E+400"):
+        assert quoted not in str(caught.value)
 
 
-def test_a_one_to_one_relationship_takes_a_minChildren_of_one_and_no_more() -> None:
-    relationship = {**COMPOSITE, "cardinality": "one_to_one"}
-    keys = compile_keys(_orders_and_customers({**relationship, "minChildren": 1}))
-    assert keys is not None and keys.expose("orders").relationships[0].min_children == 1
+def test_a_one_to_one_relationship_takes_no_minimum_above_one() -> None:
+    assert _minimum_of(cardinality="one_to_one", minChildren=1) == 1
     with pytest.raises(FluxError, match="one_to_one") as caught:
-        compile_keys(_orders_and_customers({**relationship, "minChildren": 2}))
+        compile_keys(
+            _orders_and_customers({**COMPOSITE, "cardinality": "one_to_one", "minChildren": 2})
+        )
     assert caught.value.code.code == "FLX-3005"
-    assert "above 1" in str(caught.value)
+    assert "order_to_customer" in str(caught.value)
 
 
 @pytest.mark.parametrize(
@@ -256,25 +289,6 @@ def test_a_minChildren_out_of_range_is_refused_without_its_digits(
         compile_keys(_orders_and_customers(relationship))
     assert caught.value.code.code == "FLX-3005"
     assert "minChildren" in str(caught.value) and len(str(caught.value)) < 400
-
-
-def test_the_largest_minChildren_the_counts_entry_takes_is_read() -> None:
-    assert _MOST_MIN_CHILDREN == _MOST_MINIMUM
-    keys = compile_keys(_orders_and_customers({**COMPOSITE, "minChildren": 1 << 62}))
-    assert keys is not None
-    assert keys.expose("orders").relationships[0].min_children == 1 << 62
-
-
-@pytest.mark.parametrize(
-    "declared, read", [(2.0, 2), (0.0, 0), (Decimal("2.0"), 2), (Decimal("3"), 3)]
-)
-def test_a_whole_minChildren_written_as_a_float_is_read_as_its_integer(
-    declared: Any, read: int
-) -> None:
-    keys = compile_keys(_orders_and_customers({**COMPOSITE, "minChildren": declared}))
-    assert keys is not None
-    found = keys.expose("orders").relationships[0].min_children
-    assert found == read and type(found) is int
 
 
 def test_a_relationship_name_is_unique_within_its_expose() -> None:
@@ -475,16 +489,38 @@ def test_an_emit_of_a_keyed_contract_pins_its_digest(tmp_path: Path) -> None:
 
 
 @needs_fluid_0_7_7
-def test_an_unpinned_keyed_contract_with_a_float_says_no_one_pin_fits_both(tmp_path: Path) -> None:
-    # The reference validator digests a YAML float as RFC 8785 does, this engine
-    # as an exact decimal (KERNEL-SPEC section 2.1): no one pin satisfies both.
+def test_an_unpinned_keyed_contract_with_text_not_in_nfc_says_no_one_pin_fits_both(
+    tmp_path: Path,
+) -> None:
+    # The reference validator digests text as it stands, this engine in Unicode NFC
+    # (KERNEL-SPEC section 2): no one pin satisfies both.
+    bundle = _keyed_bundle(tmp_path, pin=False)
+    contract = yaml.safe_load((bundle / CONTRACT).read_text(encoding="utf-8"))
+    contract["name"] = "Cafe\u0301"
+    (bundle / CONTRACT).write_text(yaml.safe_dump(contract, sort_keys=False), encoding="utf-8")
+    with pytest.raises(FluxError, match="text not in Unicode NFC") as caught:
+        resolve_emit(load_bundle(bundle), simulation_id=SIMULATION_ID)
+    assert caught.value.code.code == "FLX-3112"
+
+
+@needs_fluid_0_7_7
+def test_a_keyed_contract_with_a_float_pins_the_validator_s_digest_and_resolves(
+    tmp_path: Path,
+) -> None:
+    # A YAML float is a decimal to the engine and a number to the reference validator;
+    # both digest it as RFC 8785 writes the number, so one pin satisfies both.
     bundle = _keyed_bundle(tmp_path, pin=False)
     contract = yaml.safe_load((bundle / CONTRACT).read_text(encoding="utf-8"))
     contract["exposes"][0]["qos"] = {"completenessTarget": 0.95}
     (bundle / CONTRACT).write_text(yaml.safe_dump(contract, sort_keys=False), encoding="utf-8")
-    with pytest.raises(FluxError, match="a YAML float, or text not in Unicode NFC") as caught:
-        resolve_emit(load_bundle(bundle), simulation_id=SIMULATION_ID)
-    assert caught.value.code.code == "FLX-3112"
+    document = yaml.safe_load((bundle / SIMULATION).read_text(encoding="utf-8"))
+    document["spec"]["emits"][0]["provenance"] = {
+        "contractDigest": "sha256:" + canonical_digest(contract)
+    }
+    (bundle / SIMULATION).write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    resolved = resolve_emit(load_bundle(bundle), simulation_id=SIMULATION_ID)
+    assert resolved.contract_digest.value == "sha256:" + canonical_digest(contract)
+    assert resolved.declared_contract_digest == resolved.contract_digest.value
 
 
 @needs_fluid_0_7_7

@@ -47,6 +47,7 @@ __all__ = [
     "build_input_digest",
     "build_plan_digest",
     "digest_of_bytes",
+    "digest_of_contract",
     "digest_of_document",
     "digest_of_stream",
     "digest_of_stream_chunks",
@@ -186,6 +187,30 @@ def digest_of_bytes(data: bytes, *, subject: str) -> DigestRef:
 def digest_of_document(document: Any, *, subject: str) -> DigestRef:
     """Digest the canonical JSON of *document* in the ``jcs-document`` domain."""
     return _ref(canonical_bytes(document), DigestDomain.JCS_DOCUMENT, subject)
+
+
+def digest_of_contract(contract: Any, *, subject: str) -> DigestRef:
+    """Digest a FLUID contract as the specification digests it, in the ``jcs-document`` domain.
+
+    The bundle validator reads the contract with its own YAML load, where ``0.95`` is a
+    number, and digests it with RFC 8785 (``flux_spec.validate.canonical_digest``); a
+    Simulation's ``provenance.contractDigest`` must equal that value. The engine reads a
+    contract exactly, where ``0.95`` is a ``Decimal``, and :func:`digest_of_document` spells
+    a ``Decimal`` as a string. Here each ``Decimal`` is written as the number the validator's
+    load gives, so the two agree, and a contract without a decimal digests as
+    :func:`digest_of_document` does. A decimal RFC 8785 cannot write is refused
+    (``FLX-1003``, ``FLX-1006``).
+
+    Every contract digest in the engine (the one ``init`` writes, the one the seam and
+    ``ship`` check and the one a profile request names) is taken here, and a profiler that
+    reads a request takes it with :func:`flux_stats.canonical.canonicalise` and
+    ``decimals_as_numbers=True``.
+    """
+    return _ref(
+        canonical_bytes(contract, decimals_as_numbers=True),
+        DigestDomain.JCS_DOCUMENT,
+        subject,
+    )
 
 
 def digest_of_stream(data: bytes, *, subject: str) -> DigestRef:
