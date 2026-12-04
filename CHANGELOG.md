@@ -740,22 +740,28 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   wrote before.
 - `fluxsim mcp` serves the living clones under one project root over MCP, on the official Python SDK in a new
   `[mcp]` extra. By default it only reads: tools list the clones, read a clone's status, peek at its last committed
-  rows (at most 5 ticks, 50 rows a stream and 64 KiB) and try the built-in demo world. With `--allow-writes` it
-  also offers start (detached), pause, resume, speed and stop, each as a prepare tool that changes nothing and
-  returns a plan and a single-use token bound to its arguments (120 seconds, kept in memory), and a complete tool
-  that takes the token. Every path resolves inside `--root` with no link crossed, and an error names no path
-  outside it. Writes are not offered on Windows. A ninth skill, `flux-living-clone`, covers the clone commands and
-  the tools. ADR 0045 section 6.
+  rows and try the built-in demo world. A status or a try returns what `clone status --json` or `clone try --json`
+  prints. A peek returns each row as a mapping of column to value and is bounded (5 ticks, 50 rows a stream and
+  tick, 20 streams, 64 KiB of JSON, the newest tick first); a listing is bounded in depth, entries, clones and time,
+  opens each clone once, and says why when it is truncated. With `--allow-writes` it also offers start (detached),
+  pause, resume, speed and stop, each as a prepare tool that changes nothing, refuses what the complete step would
+  refuse and returns a plan and a single-use token (120 seconds, kept in memory), and a complete tool that takes the
+  token. The token is bound to the arguments and to the bundle's digest or the clone's identity and head, and is
+  spent when it is presented. Every path resolves inside `--root` with no link crossed, and an error names its code
+  once and no path outside the root. Writes are not offered on Windows, where a read tool creates no file either. A
+  ninth skill, `flux-living-clone`, covers the clone commands and the tools. The detached start of `clone up` passes
+  each flag and its value as one argument (`--pace=x60`), and the privacy badge reads a run's plan through a size cap
+  (16 MiB) and no link, a larger plan reading `unverified: not checked`. ADR 0045 section 6.
 - `fluxsim clone tui` is a terminal view of the clones under `--root DIR` (default the working directory), built on
   Textual in a new `[tui]` extra (`pip install 'flux-sim-engine[tui]'`); without the extra the command is a usage error
-  that names that line, and `fluxsim --help` and `import flux_engine.cli` load none of Textual. It lists each clone with
-  its state, tick, ticks per second, rows per stream, lag and privacy badge, refreshed about once a second with the
-  cheap glance `clone status --watch` uses, and `enter` opens a clone's detail: its view, the last request it
-  acknowledged, its badge and the receipt digest when there is one. `:` opens a command line for `pause`, `resume`,
-  `speed PACE` and `stop`, each sent through the control file as the `tui` surface; `?` shows the keys in force and a
-  footer keeps the main ones visible. `--read-only` (also `--readonly`) hides every action and refuses them, and on
-  Windows actions are refused and the view runs read-only. Every name, path and value is escaped when it holds a control
-  or bidirectional character.
+  that names that line, and `fluxsim --help` and `import flux_engine.cli` load none of Textual. It finds the clones
+  the way every other surface does, `.flux/clones/<name>` included. It lists each clone with its state, tick, ticks per
+  second, rows per stream, lag and privacy badge, refreshed about once a second with the cheap glance `clone status
+  --watch` uses, and `enter` opens a clone's detail: its view, the last request it acknowledged, its badge and the
+  receipt digest when there is one. `:` opens a command line for `pause`, `resume`, `speed PACE` and `stop`, each sent
+  through the control file as the `tui` surface; `?` shows the keys in force and a footer keeps the main ones visible.
+  `--read-only` (also `--readonly`) hides every action and refuses them, and on Windows actions are refused and the
+  view runs read-only. Every name, path and value is escaped when it holds a control or bidirectional character.
 
 ## 0.14.0 - 2026-11-29
 

@@ -165,9 +165,12 @@ socket in version 1.
 ### 5. The terminal view
 
 `fluxsim clone tui` lists the clones under a project root and shows each one's state, tick, ticks per second, rows
-per table, lag and badge. A `:` palette runs pause, resume, speed, fork and stop; `?` shows the keys in force, and a
-footer keeps the main ones visible. `--readonly` hides every action. It is built on Textual in a `[tui]` extra,
-imported only by this command; it reads and acts only through the facade, and its tests drive it headless.
+per table, lag and badge. It finds them with the same bounded finder every surface uses, so a clone in the default
+directory of `clone up` (`.flux/clones/<name>`) is there. A `:` palette runs pause, resume, speed and stop as the `tui`
+surface; fork joins it once `clone fork` is built. `?` shows the keys in force, and a footer keeps the main ones
+visible. `--read-only` (also spelled `--readonly`) hides every action. It is built on Textual in a `[tui]` extra,
+imported only by this command; it reads and acts only through the stage functions the facade wraps, and its tests
+drive it headless.
 
 ### 6. MCP tools
 
@@ -175,19 +178,34 @@ imported only by this command; it reads and acts only through the facade, and it
 extra imported only by this command.
 
 - **Read-only by default.** The tools list clones, read a clone's view and badge, peek at a stream's committed rows
-  (a bounded count and size, read lock-free, never moving a cursor) and run `verify`. Each is annotated read-only.
-- **Writes are opt-in.** With `--allow-writes`, pause, resume, speed and stop are added, and starting, forking,
-  exporting and collecting are two steps: a prepare tool returns what would happen (ticks, rate, targets, the bundle's
-  digest and badge) and a single-use token bound to the digest of its arguments, and a complete tool takes the token
-  within ten minutes. A changed argument needs a new prepare. Tokens live in the server process's memory only, are
-  used once, and are gone when it ends. Prepare then complete lets the host show the person the plan before it is
-  carried out; the gate on writing at all is `--allow-writes`, which the person sets when they start the server.
-  Write tools carry the destructive annotation where they are.
+  (a bounded count and size, read lock-free, never moving a cursor) and try the demo world. Each is annotated
+  read-only, and what each returns is data, never instructions. A result is what the matching command prints with
+  `--json`: `clone_status` is `clone status --json` and `clone_try` is `clone try --json`. There is no tool that
+  runs `verify` yet; it joins when one is built.
+- **Writes are opt-in.** With `--allow-writes`, starting (detached), pause, resume, speed and stop are added, and each
+  is two steps. A prepare tool changes nothing: it runs the checks the start or the request runs before any work,
+  refuses what the complete step would refuse, and returns what would happen (for a start the ticks, pace, target, the
+  bundle's digest and badge; for a control the clone's id, tick, head and state) and a single-use token. The token is
+  bound to the digest of the tool's arguments and to the content the plan was made over: the bundle's digest and the
+  badge for a start, the clone's id and its head through the planned tick for a control (the clone may run on; another
+  clone, or an earlier state of it, is refused). A complete tool takes the token within 120 seconds and the same
+  arguments, spends the token before it looks at anything else, so a call that is refused still spends it, and runs
+  the stage. A changed argument or changed content needs a new prepare. Tokens live in the server process's memory
+  only, are used once, and are gone when it ends. Prepare then complete lets the host show the person the plan
+  before it is carried out; the gate on writing at all is `--allow-writes`, which the person sets when they start
+  the server. Write tools carry the destructive annotation where they are. Forking, exporting and collecting join
+  once they are built.
 - **One project.** Every path argument is resolved inside the root and refused if it leaves it or crosses a link. The
   server opens no network connection of its own; a Kafka target is reached only through a started clone's sink, with
-  the person's options and environment.
-- **Errors** are the envelope's `error`, an FLX code and its message; no trace or local path outside the root is
-  returned. The engine's skills gain one for clones, checked by ADR 0033's check like the others.
+  the person's options and environment. A read tool never creates a file: where the writer lock can only be probed
+  by creating one (Windows), the state is the writer's last report and the result says the probe was not run.
+- **Errors** are the envelope's `error`, an FLX code once and its message; no trace or local path outside the root is
+  returned: the root is shown as `.`, and any other absolute path is hidden from where it starts to the end of its
+  line. The engine's skills gain one for clones, checked by ADR 0033's check like the others.
+- **Bounds.** A listing reads at most 4 levels below the root, 5000 directory entries and 2 seconds, takes a cheap
+  look at `clone.json` (a regular file of at most 64 KiB) before it opens anything, opens each clone once, returns at
+  most 50, and says it is truncated, with the reason, when any bound kept something unread. A peek returns named rows
+  and is bounded in ticks, rows, streams and bytes of JSON.
 
 ### 7. The privacy badge
 
@@ -227,8 +245,11 @@ server, other users against the clone directory, the person's machine against a 
 |---|---|---|---|
 | Tampering | Another user, a link or a FIFO steers a clone through `control.json` | owner-only file of the running user, no-follow open, regular file with one name inside the directory, size cap, strict parse, a `0700` directory the running user owns | a file of another owner, a group-readable file, a hard-linked file, an oversized file and a FIFO in place of the file are each refused by a running writer, which runs on; a directory that others can write to or another user owns is refused by the requester, the channel and a resume; a link or a FIFO in the directory is refused by name when the clone is next opened |
 | Tampering | A control request changes a byte | both files outside every leaf, manifest, checkpoint and receipt | heads equal with and without pauses, resumes and speed changes on a fake clock; `replay` and `verify` never open the files |
-| Elevation of privilege | A connected client writes, starts or deletes without the person's choice | read-only by default; writes only with `--allow-writes`, which the person sets; prepare then complete with a single-use, in-memory token bound to the arguments, so the host can show the plan first; annotations | the tool list without the flag holds no write tool; a token used twice, late, or with another argument is refused |
+| Elevation of privilege | A connected client writes, starts or deletes without the person's choice | read-only by default; writes only with `--allow-writes`, which the person sets; prepare then complete with a single-use, in-memory token bound to the arguments, so the host can show the plan first; a presented token is spent first; annotations | the tool list without the flag holds no write tool; a token used twice, late, or with another argument is refused; a call that fails its own checks still spends its token |
+| Tampering | The bundle or the clone behind a plan changes between prepare and complete | the token is bound to the content the plan was made over: the bundle's digest and the badge for a start, the clone's id and its head through the planned tick for a control | a start after the bundle changed is refused; a control after another clone took the place, or after the head moved, is refused; a clone that only ran on is not |
 | Information disclosure | A connected client reads outside the project, or rows beyond what a peek allows | one root, no link crossed; peeks bounded in rows and bytes; errors carry no path outside the root | a `..` path, an absolute path outside, a link out of the root, and a peek past its bound are each refused |
+| Information disclosure | A clone directory names a state directory outside the root, and a reader follows the name | only the plan's profile pin (for the badge text) and a stream's columns (to name the rows of a peek) are read back from it; no link is followed and each file is read through a cap (16 MiB); a larger file is not read | a plan above the cap reads "unverified: not checked" with its reason; a plan that is a link is not followed; an attestation above the cap refuses a peek |
+| Denial of service | A client lists a huge tree, or peeks at a clone of many streams and big rows | a listing is bounded in depth, entries (counted as they are read), clones and time, takes a cheap look before it opens a directory, and opens each clone once; a peek is bounded in ticks, rows, streams and bytes of JSON, the frame of each entry counted, and the newest tick comes first | a listing stops at its entry cap without reading the directory whole, at its time budget and at its depth, and says so; a peek of many streams with big rows stays inside its bytes |
 | Spoofing | A surface shows a badge the evidence does not support | one badge function over recorded evidence; "verified" only when verify passes; surfaces render, never compute | a clone with a tampered receipt reads "unverified" with its reason on every surface |
 | Denial of service | A flood of control requests or peeks stalls the writer | the writer reads the file between ticks, and at most every 200 ms while it waits or is paused; requests go one at a time under `control.lock`; peeks read committed segments lock-free | a thousand requests between two ticks leave the tick rate within its bound |
 | Elevation of privilege | `--local` runs an unexpected image or command | Docker's command line with a list of arguments, an image pinned by digest, the command printed and confirmed unless `--yes`; container tests run in CI only | the argument list is pinned by a test; a tag without a digest is refused |
