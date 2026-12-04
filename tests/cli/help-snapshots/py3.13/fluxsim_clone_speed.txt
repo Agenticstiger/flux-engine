@@ -1,0 +1,25 @@
+usage: fluxsim clone speed [-h] [--wait SECONDS] [-j] clone pace
+
+The running clone takes a new pace within 200 ms, from a new anchor, so the
+ticks that follow are not counted late. The pace is outside every digest.
+
+examples:
+  # the running clone takes a new pace
+  fluxsim clone speed ./clone x60
+
+  # wait up to ten seconds for it
+  fluxsim clone speed ./clone max --wait 10
+
+arguments:
+  clone           the clone directory
+  pace            how world time maps to wall time, outside every digest: max
+                  (no wait), realtime, xN (N world seconds per wall second) or
+                  live (catch up, then follow the wall clock)
+
+options:
+  -h, --help      show this help message and exit
+  --wait SECONDS  how long to wait for the running clone to acknowledge the
+                  request: above 0 and at most 600 (default 5)
+  -j, --json      emit machine-readable JSON
+
+docs: https://agenticstiger.github.io/flux/engine/reference/cli/clone.html

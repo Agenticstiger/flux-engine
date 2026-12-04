@@ -57,8 +57,8 @@ precedence = "override"
 SPDX-FileCopyrightText = "Copyright The Contributor Covenant authors"
 SPDX-License-Identifier = "CC-BY-SA-4.0"
 
-# Data whose bytes are pinned. The bundles under tests/fixtures and
-# flux_engine/starter feed `inputDigest`, the files under tests/golden are the
+# Data whose bytes are pinned. The bundles under tests/fixtures, flux_engine/starter and
+# flux_engine/clone/demo/bundle feed `inputDigest`, the files under tests/golden are the
 # pinned digests and the bundles frozen beside them, the help snapshots under tests/cli are compared with what
 # `--help` prints, and uv.lock is written by uv. A header in any of them would
 # move a digest, fail a comparison or be overwritten.
@@ -70,6 +70,7 @@ path = [
   "e2e/roundtrip/history.jsonl",
   "**/*.json",
   "flux_engine/starter/**",
+  "flux_engine/clone/demo/bundle/**",
   "tests/cli/help-snapshots/**",
   "tests/fixtures/**",
   "tests/golden/temporal/**",

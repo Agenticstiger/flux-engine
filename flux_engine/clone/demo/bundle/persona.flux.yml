@@ -1,0 +1,9 @@
+fluxVersion: "0.5.0"
+kind: Persona
+id: persona-library
+name: Persona for the lending library
+metadata:
+  owner:
+    team: library
+spec:
+  traits: { digitalFluency: 0.5 }

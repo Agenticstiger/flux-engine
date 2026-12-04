@@ -22,6 +22,7 @@ from flux_engine.concordance.history_checks import chain_ended
 from flux_engine.concordance.projection_checks import (
     EVENT_MATCHES_TRANSITION,
     EVENT_TRANSITION_MATCHES,
+    PERIOD_DATES_WITHIN,
     PERIOD_MATCHES_VALID_VERSION,
     PERIOD_WITHIN_VALIDITY,
     SNAPSHOT_EQUALS_LAST_VERSION,
@@ -1120,3 +1121,17 @@ def test_a_history_whose_rows_the_run_wrote_is_read(tmp_path: Path) -> None:
     emitted = {"subscription_current": {}, "subscription_version": {}}
     _note_unwritten_history(_Emit(extension), emitted, _Layout(tmp_path), needed, notes)
     assert needed == {"subscription_current", "subscription_version"} and notes == []
+
+
+def test_the_dates_line_holds_a_date_in_the_pair_and_only_with_dates() -> None:
+    # sub 1 holds February as basic (to 15 February) and as pro (from 15 February).
+    rows = [
+        {**periodic(1, FEB), "billed": date(2024, 2, 20)},
+        {**periodic(1, FEB), "billed": date(2024, 2, 3)},
+        {**periodic(1, FEB), "billed": date(2024, 3, 2)},
+        {**periodic(1, FEB), "billed": date(2024, 1, 31)},
+        {**periodic(1, FEB), "billed": None},
+    ]
+    assert PERIOD_DATES_WITHIN not in periods(rows)
+    found = periods(rows, entry=periods_entry(dates=("billed",)))
+    assert found[PERIOD_DATES_WITHIN] == Holds(3, 5)

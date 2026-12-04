@@ -68,6 +68,7 @@ from flux_engine.seam.projections import (
 __all__ = [
     "EVENT_MATCHES_TRANSITION",
     "EVENT_TRANSITION_MATCHES",
+    "PERIOD_DATES_WITHIN",
     "PERIOD_MATCHES_VALID_VERSION",
     "PERIOD_WITHIN_VALIDITY",
     "SNAPSHOT_EQUALS_LAST_VERSION",
@@ -87,6 +88,7 @@ EVENT_MATCHES_TRANSITION = "event:matches_transition"
 EVENT_TRANSITION_MATCHES = "event:transition_matches"
 PERIOD_WITHIN_VALIDITY = "period:within_validity"
 PERIOD_MATCHES_VALID_VERSION = "period:matches_valid_version"
+PERIOD_DATES_WITHIN = "period:dates_within"
 
 ProjectionEntry = Union[SnapshotEntry, EventsEntry, PeriodsEntry]
 
@@ -785,6 +787,27 @@ class _Held:
             for version, _, _ in held
         )
 
+    def dates_within(self, row: _Row, held: Sequence[_Interval]) -> bool:
+        """Whether each of the entry's ``dates`` in *row* lies in a held version's days of its period.
+
+        A day is inside when it overlaps the held version's validity cut to the row's period; a null
+        date is inside.
+        """
+        begins = _moment(row.get(self.entry.column))
+        for name in self.entry.dates:
+            day = _moment(row.get(name))
+            if day is None:
+                continue
+            if begins is None or begins not in self.grid:
+                return False
+            if not any(
+                day < min(self.grid[begins], valid_to)
+                and day > max(begins, valid_from) - timedelta(days=1)
+                for _, valid_from, valid_to in held
+            ):
+                return False
+        return True
+
 
 def periods_shares(
     entry: PeriodsEntry,
@@ -803,12 +826,16 @@ def periods_shares(
     if entry.grain is None or window is None or len(entity) != len(versions.entity):
         return ()
     reader = _Held(entry, history, history_rows, versions, entity, window)
-    inside = matching = 0
+    inside = matching = dated = 0
     for row in rows:
         held = reader.of(row)
         inside += bool(held)
         matching += reader.equals_one(row, held)
-    return (
+        dated += bool(entry.dates) and reader.dates_within(row, held)
+    lines = [
         (PERIOD_WITHIN_VALIDITY, Holds(inside, len(rows))),
         (PERIOD_MATCHES_VALID_VERSION, Holds(matching, len(rows))),
-    )
+    ]
+    if entry.dates:
+        lines.append((PERIOD_DATES_WITHIN, Holds(dated, len(rows))))
+    return tuple(lines)

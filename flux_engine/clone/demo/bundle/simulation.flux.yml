@@ -1,0 +1,276 @@
+# A lending library run forward on a clock: 1,000 members whose memberships change plan about twice a
+# year and end at 15 percent a year, so `fluxsim clone try` shows ten days of changes in seconds.
+# Its numbers are declared here, not measured from any records.
+fluxVersion: 0.5.0
+kind: Simulation
+id: sim-library
+name: Lending library
+metadata:
+  owner:
+    team: library
+spec:
+  worldRef: world-library
+  fidelity: deterministic
+  seed: 42
+  timeBounds:
+    start: '2023-01-01T00:00:00Z'
+    end: '2026-01-01T00:00:00Z'
+  personaRefs:
+  - persona-library
+  emits:
+  - productRef: library.memberships
+    exposeId: branch
+    fluidVersion: 0.7.7
+    provenance:
+      contractDigest: sha256:d8455ae44bb82ce374646a7f3989ab8ebac69f763b7da64da541adce971e3c4c
+  - productRef: library.memberships
+    exposeId: membership_version
+    fluidVersion: 0.7.7
+    provenance:
+      contractDigest: sha256:d8455ae44bb82ce374646a7f3989ab8ebac69f763b7da64da541adce971e3c4c
+  - productRef: library.memberships
+    exposeId: loan
+    fluidVersion: 0.7.7
+    provenance:
+      contractDigest: sha256:d8455ae44bb82ce374646a7f3989ab8ebac69f763b7da64da541adce971e3c4c
+  - productRef: library.memberships
+    exposeId: membership_change
+    fluidVersion: 0.7.7
+    provenance:
+      contractDigest: sha256:d8455ae44bb82ce374646a7f3989ab8ebac69f763b7da64da541adce971e3c4c
+extensions:
+  com.agentics.flux/1:
+    history:
+    - emit: membership_version
+      entities: 1000
+      parent:
+        relationship: branch
+        minChildren: 1
+      versions:
+        bins:
+        - '3'
+        - '6'
+        - '10'
+        - '16'
+        binWeights:
+        - '0.4'
+        - '0.4'
+        - '0.2'
+      start:
+        bins:
+        - '2023-01-01'
+        - '2024-01-01'
+        - '2025-07-01'
+        binWeights:
+        - '0.55'
+        - '0.45'
+      length:
+        bins:
+        - '30'
+        - '90'
+        - '365'
+        - '1096'
+        binWeights:
+        - '0.30'
+        - '0.45'
+        - '0.25'
+        closed: lower
+      until: '2025-12-31'
+      chain: nextStart
+      tracked:
+      - column: plan
+        transitions:
+          basic:
+            plus: '0.5'
+            family: '0.5'
+          plus:
+            basic: '0.5'
+            family: '0.5'
+          family:
+            basic: '0.5'
+            plus: '0.5'
+      end:
+        mode: finalVersion
+        share: '0.2'
+        column: status
+        value: cancelled
+    events:
+    - emit: membership_change
+      of: membership_version
+      at: changed_at
+      date: recorded_at
+      op: op
+      before:
+        before_plan: plan
+      after:
+        after_plan: plan
+    emits:
+      branch:
+        rows: 50
+        fidelity:
+          encoding:
+            fractionalBits: 16
+            rounding: floor
+          records:
+            min: 1
+            max: 1000000
+          columns:
+            branch_id:
+              range:
+                min: '1'
+                max: '50'
+            city:
+              levels:
+                north: '0.6'
+                south: '0.4'
+            opened_on:
+              range:
+                min: '2023-01-01'
+                max: '2025-12-31'
+            closed_on:
+              range:
+                min: '2023-01-01'
+                max: '2025-12-31'
+          properties:
+          - property: mean
+            column: branch_id
+            tolerance:
+              type: absolute
+              value: '1000'
+          budget:
+            maxChecksPerState: 20
+            maxStateAge: P30D
+          failureAction: withholdBundle
+      membership_version:
+        rows: 7000
+        fidelity:
+          encoding:
+            fractionalBits: 16
+            rounding: floor
+          records:
+            min: 1
+            max: 1000000
+          columns:
+            member_id:
+              range:
+                min: '1'
+                max: '1000'
+            valid_from:
+              range:
+                min: '2023-01-01'
+                max: '2025-12-31'
+            valid_to:
+              range:
+                min: '2023-01-01'
+                max: '2025-12-31'
+            plan:
+              levels:
+                basic: '0.5'
+                plus: '0.3'
+                family: '0.2'
+            status:
+              levels:
+                active: '1'
+                cancelled: '0'
+            joined_on:
+              range:
+                min: '2023-01-01'
+                max: '2025-12-31'
+          properties:
+          - property: mean
+            column: member_id
+            tolerance:
+              type: absolute
+              value: '1000'
+          budget:
+            maxChecksPerState: 20
+            maxStateAge: P30D
+          failureAction: withholdBundle
+      loan:
+        rows: 600
+        fidelity:
+          encoding:
+            fractionalBits: 16
+            rounding: floor
+          records:
+            min: 1
+            max: 1000000
+          columns:
+            loan_id:
+              range:
+                min: '1'
+                max: '600'
+            member_id:
+              range:
+                min: '1'
+                max: '1000'
+            borrowed_on:
+              range:
+                min: '2023-01-01'
+                max: '2025-12-31'
+            late_fee:
+              range:
+                min: '5'
+                max: '500'
+          properties:
+          - property: mean
+            column: late_fee
+            tolerance:
+              type: absolute
+              value: '1000'
+          budget:
+            maxChecksPerState: 20
+            maxStateAge: P30D
+          failureAction: withholdBundle
+      membership_change:
+        fidelity:
+          encoding:
+            fractionalBits: 16
+            rounding: floor
+          records:
+            min: 1
+            max: 1000000
+          columns:
+            member_id:
+              range:
+                min: '1'
+                max: '1000'
+            op:
+              levels:
+                c: '1'
+            changed_at:
+              range:
+                min: '2023-01-01'
+                max: '2025-12-31'
+            recorded_at:
+              range:
+                min: '2023-01-01'
+                max: '2025-12-31'
+            before_plan:
+              levels:
+                basic: '0.5'
+                plus: '0.3'
+                family: '0.2'
+            after_plan:
+              levels:
+                basic: '0.5'
+                plus: '0.3'
+                family: '0.2'
+          properties:
+          - property: mean
+            column: member_id
+            tolerance:
+              type: absolute
+              value: '1000000000'
+          budget:
+            maxChecksPerState: 20
+            maxStateAge: P30D
+          failureAction: withholdBundle
+    continuation:
+      histories:
+      - emit: membership_version
+        dwell:
+          mean: '180'
+          open: '0.1'
+        end:
+          hazardPerYear: '0.15'

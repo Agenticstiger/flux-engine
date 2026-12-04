@@ -879,3 +879,67 @@ def test_a_window_or_a_through_near_year_9999_ends_the_periods_at_the_calendar(
         grain, (datetime(9998, 6, 1), datetime(9999, 12, 31, 23, 59, 59)), None, through
     )
     assert [begins.date() for begins in found] == list(days)
+
+
+# --- a date column held inside its row's pair -------------------------------------------------
+
+
+def _pair_layout() -> Any:
+    """A layout of one period, March 2026, and one version valid from 10 March to 20 March."""
+    from types import SimpleNamespace
+
+    day = 86_400_000
+    epoch = date(1970, 1, 1).toordinal()
+    march = (date(2026, 3, 1).toordinal() - epoch) * day
+    april = (date(2026, 4, 1).toordinal() - epoch) * day
+    valid = (
+        np.array([march + 9 * day], dtype=np.int64),
+        np.array([march + 19 * day], dtype=np.int64),
+    )
+    return SimpleNamespace(
+        begins=np.array([march], dtype=np.int64),
+        ends=np.array([april], dtype=np.int64),
+        valid=valid,
+    )
+
+
+@pytest.mark.parametrize(
+    ("given", "held"),
+    [
+        (date(2026, 3, 12), date(2026, 3, 12)),
+        (date(2026, 3, 10), date(2026, 3, 10)),
+        (date(2026, 3, 19), date(2026, 3, 19)),
+        (
+            date(2025, 1, 5),
+            date(2026, 3, 10) + timedelta(days=(date(2025, 1, 5) - date(2026, 3, 10)).days % 10),
+        ),
+        (
+            date(2026, 8, 30),
+            date(2026, 3, 10) + timedelta(days=(date(2026, 8, 30) - date(2026, 3, 10)).days % 10),
+        ),
+        (None, None),
+    ],
+    ids=["inside", "first-day", "last-day", "before", "after", "null"],
+)
+def test_a_listed_date_is_held_inside_the_days_of_its_pair(
+    given: Optional[date], held: Optional[date]
+) -> None:
+    from flux_engine.generator.periods import _hold_date
+
+    cells: List[Any] = ["x", given]
+    _hold_date(cells, 1, _pair_layout(), 0, 0)
+    assert cells == ["x", held]
+    if held is not None:
+        assert date(2026, 3, 10) <= held <= date(2026, 3, 19)
+
+
+def test_the_listed_dates_are_cells_the_entry_sets() -> None:
+    # A rule that sets a listed date, or a column drawn given one, is refused as for the period
+    # column: the entry moves the day after the emit's own draw.
+    entry = PeriodsEntry(emit="fee", of="tier", column="month", grain="month", dates=("billed_on",))
+    found = projections.projected_cell_names(PERIODS_KEY, entry, ["tier"], ["month", "billed_on"])
+    assert found["billed_on"] == "one of its dates"
+    plain = PeriodsEntry(emit="fee", of="tier", column="month", grain="month")
+    assert "billed_on" not in projections.projected_cell_names(
+        PERIODS_KEY, plain, ["tier"], ["month", "billed_on"]
+    )

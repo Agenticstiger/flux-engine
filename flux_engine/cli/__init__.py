@@ -73,11 +73,16 @@ from flux_engine.cli.commands.accuracy import _require_rfc3339 as _require_rfc33
 from flux_engine.cli.commands.apply import _cmd_apply
 from flux_engine.cli.commands.calibrate import _cmd_calibrate, check_fit_options
 from flux_engine.cli.commands.clone import (
+    _cmd_clone_pause,
     _cmd_clone_replay,
     _cmd_clone_resume,
+    _cmd_clone_speed,
     _cmd_clone_start,
     _cmd_clone_status,
     _cmd_clone_step,
+    _cmd_clone_stop,
+    _cmd_clone_try,
+    _cmd_clone_up,
     _cmd_clone_verify,
 )
 from flux_engine.cli.commands.describe import _cmd_describe
@@ -353,11 +358,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "status": _cmd_clone_status,
             "replay": _cmd_clone_replay,
             "verify": _cmd_clone_verify,
+            "try": _cmd_clone_try,
+            "up": _cmd_clone_up,
+            "pause": _cmd_clone_pause,
+            "speed": _cmd_clone_speed,
+            "stop": _cmd_clone_stop,
         }
         if args.clone_command in clone_dispatch:
             return _run_command(clone_dispatch[args.clone_command], args)
         _children(parser)["clone"].error(
-            "clone requires a subcommand: start, step, resume, status, replay, verify"
+            "clone requires a subcommand: start, step, resume, status, replay, verify, try, up, "
+            "pause, speed, stop"
         )
 
     if args.command == "accuracy":

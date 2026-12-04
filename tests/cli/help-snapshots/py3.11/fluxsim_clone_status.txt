@@ -1,17 +1,25 @@
-usage: fluxsim clone status [-h] [-j] clone
+usage: fluxsim clone status [-h] [--watch] [-j] clone
 
 Show a clone's committed tick, head, G, tick, reach, rows per stream and the
-ticks of the checkpoints it keeps.
+ticks of the checkpoints it keeps, its state (running, paused or stopped, told
+by the directory's writer lock alone), its pace, ticks per second and lag, the
+sequence number and surface of the last request it acknowledged, and its
+privacy badge.
 
 examples:
   # the same, as JSON
   fluxsim clone status ./clone --json
+
+  # ticks per second and lag, every second
+  fluxsim clone status ./clone --watch
 
 arguments:
   clone       the clone directory
 
 options:
   -h, --help  show this help message and exit
+  --watch     read again every second until interrupted, showing ticks per
+              second and lag
   -j, --json  emit machine-readable JSON
 
 docs: https://agenticstiger.github.io/flux/engine/reference/cli/clone.html

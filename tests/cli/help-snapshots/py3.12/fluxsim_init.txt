@@ -1,7 +1,7 @@
 usage: fluxsim init [-h] [--contract FILE] [--profile FILE] [--request FILE]
                     [--overlay FILE] [--consumers FILE] [--strict]
                     [--allow POINTER] [--window START END] [--history FILE]
-                    [-j]
+                    [--clone] [-j]
                     directory
 
 Write a small FLUX bundle and its FLUID contract into a directory, so a first
@@ -36,6 +36,10 @@ examples:
   # write one bundle for each profile overlay, such as what if the table doubles
   fluxsim init bundles --contract contract.orders.fluid.yaml \
       --profile orders.profile.json --overlay double-orders.yml
+
+  # also write the block a living clone runs the versioned tables on with
+  fluxsim init bundle --contract contract.plans.fluid.yaml \
+      --profile plans.profile.json --clone
 
   # declare what your consumers' SQL needs: its levels, and report the rest
   fluxsim init bundle --contract contract.orders.fluid.yaml \
@@ -98,6 +102,14 @@ options:
                       timeBounds), merged into the bundle in place of the ones
                       init would infer; counted layouts, exact allotments and
                       the ended status's weight are written to fit it
+  --clone             with --contract and --profile: also write the clone's
+                      continuation block (docs/adr/0043), one entry for each
+                      history that an events emit reads: its dwell is the
+                      profile's version lengths and its hazard of ending comes
+                      from the profile's end share. A history that cannot be
+                      continued is left out and named with its reason; when
+                      none can be, nothing is written and the exit code is 1.
+                      Without the flag the files are the same as ever
   -j, --json          emit machine-readable JSON
 
 docs: https://agenticstiger.github.io/flux/engine/reference/cli/init.html
