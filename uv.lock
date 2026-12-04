@@ -1076,6 +1076,7 @@ dev = [
     { name = "ruff" },
     { name = "sqlglot" },
     { name = "sybil" },
+    { name = "textual" },
 ]
 kafka = [
     { name = "confluent-kafka", extra = ["avro", "json"] },
@@ -1159,6 +1160,7 @@ requires-dist = [
     { name = "sqlglot", marker = "extra == 'dev'", specifier = "==30.33.0" },
     { name = "sqlglot", marker = "extra == 'sql'", specifier = "==30.33.0" },
     { name = "sybil", marker = "extra == 'dev'", specifier = "==10.2.0" },
+    { name = "textual", marker = "extra == 'dev'", specifier = ">=8.2.8,<9" },
     { name = "textual", marker = "extra == 'tui'", specifier = ">=8.2.8,<9" },
 ]
 provides-extras = ["lineage", "arrow", "adbc", "publish", "kafka", "sql", "calibrate", "mcp", "tui", "dev"]

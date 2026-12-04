@@ -263,6 +263,8 @@ dev = [
   "cma==4.6.0",
   # The MCP server's tests (tests/mcp/) run the SDK's in-memory client against it.
   "mcp>=2.3,<3",
+  # The terminal view's tests (tests/clone/tui/) drive the app headless, so CI must run them.
+  "textual>=8.2.8,<9",
 ]
 
 [project.scripts]
