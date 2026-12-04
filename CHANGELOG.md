@@ -746,9 +746,14 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   opens each clone once, and says why when it is truncated. With `--allow-writes` it also offers start (detached),
   pause, resume, speed and stop, each as a prepare tool that changes nothing, refuses what the complete step would
   refuse and returns a plan and a single-use token (120 seconds, kept in memory), and a complete tool that takes the
-  token. The token is bound to the arguments and to the bundle's digest or the clone's identity and head, and is
-  spent when it is presented. Every path resolves inside `--root` with no link crossed, and an error names its code
-  once and no path outside the root. Writes are not offered on Windows, where a read tool creates no file either. A
+  token. A start takes a `profile` argument for a bundle that pins one, a file inside the root. The token is bound to
+  the arguments and to the bundle's and the profile's digests or the clone's identity and head, and is spent when it
+  is presented, a call that fails a tool's argument checks included. A start's complete call waits up to 150 seconds.
+  Every path resolves inside `--root` with no link crossed, `--root` refuses the top of a file system and the home
+  directory, a listing does not walk the runs in a state directory, a peek of a clone whose run is gone gives rows as
+  lists of values with `columns` null and a reason, and an error names its code once and no path outside the root.
+  Writes are not offered on Windows, where a read tool creates no file either and a clone whose writer is gone or has
+  not refreshed its report for 10 seconds reads as stopped. A
   ninth skill, `flux-living-clone`, covers the clone commands and the tools. The detached start of `clone up` passes
   each flag and its value as one argument (`--pace=x60`), and the privacy badge reads a run's plan through a size cap
   (16 MiB) and no link, a larger plan reading `unverified: not checked`. ADR 0045 section 6.
@@ -761,7 +766,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   receipt digest when there is one. `:` opens a command line for `pause`, `resume`, `speed PACE` and `stop`, each sent
   through the control file as the `tui` surface; `?` shows the keys in force and a footer keeps the main ones visible.
   `--read-only` (also `--readonly`) hides every action and refuses them, and on Windows actions are refused and the
-  view runs read-only. Every name, path and value is escaped when it holds a control or bidirectional character.
+  view runs read-only. A rescan that a bound cut short keeps the clones the view knew, and every scan that left
+  something unread says so. Every name, path and value is escaped when it holds a control or bidirectional character.
 
 ## 0.14.0 - 2026-11-29
 

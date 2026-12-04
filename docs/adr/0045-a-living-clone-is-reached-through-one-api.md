@@ -68,10 +68,10 @@ performed). The receipts, with versions and licences, are in the change that add
   inside a call. `clone_up` with `ticks` or `until` runs to its stop as any stage does; with `detach=True` it starts
   `fluxsim clone up` as a child process (a list of arguments, never a shell), returns once that process has
   written its first acknowledgement to `live.json`, and from then on the clone is steered only through the control
-  file. The terminal view and the MCP server start clones this way.
+  file. The MCP server starts clones this way.
 - **Every surface reaches the same stage functions.** The terminal view, the MCP server, a later local daemon and a
-  host application call the facade callables. The command line calls the stage functions
-  (`flux_engine.clone.stages`) that those callables wrap, so both render the same records. No surface reads a clone
+  host application call the facade callables and the stage functions they wrap
+  (`flux_engine.clone.stages`). The command line calls the stage functions, so all of them render the same records. No surface reads a clone
   directory, computes a digest or a badge, or starts a clone by any other route, so one genesis call and one badge
   function serve all of them.
 
@@ -185,27 +185,33 @@ extra imported only by this command.
 - **Writes are opt-in.** With `--allow-writes`, starting (detached), pause, resume, speed and stop are added, and each
   is two steps. A prepare tool changes nothing: it runs the checks the start or the request runs before any work,
   refuses what the complete step would refuse, and returns what would happen (for a start the ticks, pace, target, the
-  bundle's digest and badge; for a control the clone's id, tick, head and state) and a single-use token. The token is
-  bound to the digest of the tool's arguments and to the content the plan was made over: the bundle's digest and the
-  badge for a start, the clone's id and its head through the planned tick for a control (the clone may run on; another
+  bundle's and the profile's digests and the badge; for a control the clone's id, tick, head and state) and a
+  single-use token. A start of a bundle that pins a profile takes it as the `profile` argument, a file inside the root. The token is
+  bound to the digest of the tool's arguments and to the content the plan was made over: the bundle's digest, the
+  profile's digest and the badge for a start, the clone's id and its head through the planned tick for a control (the clone may run on; another
   clone, or an earlier state of it, is refused). A complete tool takes the token within 120 seconds and the same
   arguments, spends the token before it looks at anything else, so a call that is refused still spends it, and runs
-  the stage. A changed argument or changed content needs a new prepare. Tokens live in the server process's memory
+  the stage. The complete tools take every argument but the token as any value and check each after the token is
+  spent, so a call the SDK would have refused on its schema spends the token too. A start's complete call waits up to
+  150 seconds for the clone to come up. A changed argument or changed content needs a new prepare. Tokens live in the server process's memory
   only, are used once, and are gone when it ends. Prepare then complete lets the host show the person the plan
   before it is carried out; the gate on writing at all is `--allow-writes`, which the person sets when they start
   the server. Write tools carry the destructive annotation where they are. Forking, exporting and collecting join
   once they are built.
-- **One project.** Every path argument is resolved inside the root and refused if it leaves it or crosses a link. The
+- **One project.** Every path argument is resolved inside the root and refused if it leaves it or crosses a link. The root is the
+  project directory: the top of a file system and the user's home directory are refused as a root. The
   server opens no network connection of its own; a Kafka target is reached only through a started clone's sink, with
-  the person's options and environment. A read tool never creates a file: where the writer lock can only be probed
+  the person's options and environment. A read tool never creates a file in the project or a clone directory: where the writer lock can only be probed
   by creating one (Windows), the state is the writer's last report and the result says the probe was not run.
 - **Errors** are the envelope's `error`, an FLX code once and its message; no trace or local path outside the root is
   returned: the root is shown as `.`, and any other absolute path is hidden from where it starts to the end of its
   line. The engine's skills gain one for clones, checked by ADR 0033's check like the others.
-- **Bounds.** A listing reads at most 4 levels below the root, 5000 directory entries and 2 seconds, takes a cheap
+- **Bounds.** A listing reads at most 4 levels below the root, 5000 directory entries and 2 seconds (the children of a state
+  directory other than `clones`, its runs among them, are not walked), takes a cheap
   look at `clone.json` (a regular file of at most 64 KiB) before it opens anything, opens each clone once, returns at
   most 50, and says it is truncated, with the reason, when any bound kept something unread. A peek returns named rows
-  and is bounded in ticks, rows, streams and bytes of JSON.
+  and is bounded in ticks, rows, streams and bytes of JSON; when the run the columns come from is gone, its rows are
+  lists of values, `columns` is null and a reason says why.
 
 ### 7. The privacy badge
 

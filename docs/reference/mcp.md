@@ -11,6 +11,23 @@ The server is a client of the engine like any other: it reaches a clone through 
 
 What a tool returns is data about a clone, never instructions to follow. A host that passes a result to a model should say so.
 
+## Registering the server with a host
+
+A host starts the server as a process of its own, usually from a configuration file with an `mcpServers` block. Give the absolute path of the `fluxsim` command and an absolute `--root`: the host does not start the server in your project directory, and its search path may not hold the environment you installed the engine in.
+
+```json
+{
+  "mcpServers": {
+    "fluxsim": {
+      "command": "/opt/flux/bin/fluxsim",
+      "args": ["mcp", "--root", "/srv/library", "--allow-writes"]
+    }
+  }
+}
+```
+
+Leave out `--allow-writes` for a server that only reads. A start's complete call (`clone_up_complete`) and `clone_try` each wait up to 150 seconds, so set the host's tool timeout to at least 150 seconds, or the host may give up on a start that goes ahead. After 150 seconds a start returns a timeout, and a clone that did start is left running: look for it with `clone_list`.
+
 ## The read tools
 
 These are always served. Each is annotated read-only.
@@ -56,7 +73,7 @@ A listing is bounded in the work it does, not only in what it returns:
 - before it opens a directory it takes a cheap look: `clone.json` and `source.json` must be regular files, and `clone.json` at most 64 KiB, read without following a link;
 - it opens each clone once.
 
-A clone in the default directory of `clone up`, `.flux/clones/NAME`, is found. No link is followed and a clone directory is not entered. When a limit, the depth limit or the time budget kept anything unread, `truncated` is true and `reasons` names each one. A directory that looks like a clone and cannot be read just now is left out.
+A clone in the default directory of `clone up`, `.flux/clones/NAME`, is found. A state directory (one that holds a `runs` directory, `.flux` among them) is entered only through its `clones` directory, so run files cannot use up the entry cap. No link is followed and a clone directory is not entered. When a limit, the depth limit or the time budget kept anything unread, `truncated` is true and `reasons` names each one. A directory that looks like a clone and cannot be read just now is left out.
 
 ### `clone_status`
 
@@ -93,6 +110,7 @@ The `artifacts` of `fluxsim clone status DIR --json`: the clone's id, committed 
       "tooLarge": false
     }
   ],
+  "columnsReason": null,
   "truncated": true,
   "reasons": ["only the first 1 rows of a stream and tick are returned"],
   "bounds": {"ticks": 1, "rows": 1, "bytes": 65536, "streams": 20},
@@ -107,7 +125,7 @@ A row is a mapping of column to value, the columns in the order of the stream, n
 - the byte budget is spent on the newest tick first, and the ticks come back from the oldest to the newest;
 - a stream file of a tick above 1 MiB is reported as `tooLarge` and not read.
 
-`truncated` is true whenever a bound kept anything back, rows cut by the row count included, and `reasons` says which. `streams` names the streams looked at and `streamCount` how many the clone has. A peek reads the committed files without a lock and moves nothing. It refuses when the run the clone was made from is gone, because the columns cannot then be named.
+`truncated` is true whenever a bound kept anything back, rows cut by the row count included, and `reasons` says which. `streams` names the streams looked at and `streamCount` how many the clone has. A peek reads the committed files without a lock and moves nothing. When the run the clone was made from is gone, the columns cannot be named: `columns` is `null`, `columnsReason` says why (it is `null` otherwise) and each row is the list of its values in the order of the stream. A record of a stream above 16 MiB is refused.
 
 ### `clone_try`
 
@@ -121,7 +139,7 @@ Each write is two tools, and every control is a prepare and a complete, with no 
 
 | Prepare tool | Complete tool | What it does |
 |---|---|---|
-| `clone_up_prepare` | `clone_up_complete` | starts a clone of a bundle under the root, or of the demo world, as a process of its own; needs `ticks`, `until` or a pace other than `max` |
+| `clone_up_prepare` | `clone_up_complete` | starts a clone of a bundle under the root, or of the demo world, as a process of its own; needs `ticks`, `until` or a pace other than `max`, and the `profile` argument (a file under the root) when the bundle pins a profile |
 | `clone_pause_prepare` | `clone_pause_complete` | pauses a running clone after the tick in hand |
 | `clone_resume_prepare` | `clone_resume_complete` | runs a paused clone on at once |
 | `clone_speed_prepare` | `clone_speed_complete` | gives a running or paused clone a new pace within 200 ms |
@@ -139,6 +157,8 @@ A prepare tool returns:
     "action": "start a clone as a detached process of its own",
     "world": "the built-in demo world",
     "bundleDigest": "sha256:f5a805f36bd43579b410c8caa62fff638c7fa29dae6e364758a5a757d54792b6",
+    "profile": null,
+    "profileDigest": null,
     "badge": "declared numbers only",
     "cloneDir": ".flux/clones/Lending-library",
     "stateDir": ".flux",
@@ -157,8 +177,8 @@ The plan of a control names the clone (`clone`, `cloneId`, `state`, `tick`, `hea
 A token:
 
 - is bound to the tool and its arguments, so a complete call with another argument is refused;
-- is bound to what the plan was made over. For a start it is the bundle's digest (the engine's input digest of the bundle, or the files of the demo world as shipped) and the privacy badge, so a bundle edited after the plan is refused. For a control it is the clone's id and its head through the planned tick, so another clone put in its place, or an earlier state of this one, is refused; a clone that has only run on since is the same clone;
-- is used once, and is spent when it is presented, before the arguments are looked at: a call that is refused for a bad argument, a changed bundle or a late token has still used it, so a changed argument needs a new prepare;
+- is bound to what the plan was made over. For a start it is the bundle's digest (the engine's input digest of the bundle, or the files of the demo world as shipped), the profile's digest (the engine's digest of the profile, which the bundle's pin must equal) and the privacy badge, so a bundle edited after the plan is refused. For a control it is the clone's id and its head through the planned tick, so another clone put in its place, or an earlier state of this one, is refused; a clone that has only run on since is the same clone;
+- is used once, and is spent when it is presented, before the arguments are looked at: a call that is refused for a bad argument (a value of the wrong type included, since a complete tool takes every argument but the token as any value and checks it after the token is spent), a changed bundle or a late token has still used it, so a changed argument needs a new prepare;
 - lasts 120 seconds;
 - lives in the server's memory only, and is gone when the server ends.
 
@@ -166,11 +186,11 @@ Prepare and complete let the host show the plan to the person before it runs. Th
 
 ## One project
 
-Every path a client gives is relative to the root, or an absolute path that names a place inside it. A `..` that leaves the root, an absolute path outside it and a link anywhere on the way are refused. The server opens no network connection.
+The root is the project directory. `--root` refuses the top of a file system (`/` or a drive root) and the user's home directory, with a usage error that says to pass the project directory. Every path a client gives is relative to the root, or an absolute path that names a place inside it. A `..` that leaves the root, an absolute path outside it and a link anywhere on the way are refused. The server opens no network connection.
 
 A read tool never creates a file in a clone directory. Where the writer lock can only be probed by creating a file (Windows), a reading reports the state from `live.json` alone and says the probe was not run.
 
-A clone directory names the state directory of the run it was made from, which may be anywhere. Two things are read back from it, each through a cap and without following a link: the run's plan, for the privacy badge (a plan above 16 MiB reads `unverified: not checked`), and the run's record of a stream, for the column names of a peek (above 16 MiB the peek is refused). Nothing else of it is returned.
+A clone directory names the state directory of the run it was made from, which may be anywhere. Two things are read back from it, each through a cap and without following a link: the run's plan, for the privacy badge (a plan above 16 MiB reads `unverified: not checked`), and the run's record of a stream, for the column names of a peek (above 16 MiB the peek is refused; a run that is gone gives positional rows). Nothing else of it is returned.
 
 ## Errors
 
