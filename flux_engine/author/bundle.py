@@ -66,6 +66,7 @@ from flux_engine.author.catalogue import (
     reference_table,
 )
 from flux_engine.author.children import (
+    CLASSES_DROPPED,
     MINIMUM_HOW,
     MINIMUM_REASON,
     MINIMUM_SETS,
@@ -2439,7 +2440,7 @@ def _lay_out_children(
             notes.append(
                 (
                     f"{child_table}.{declared.name}",
-                    _CLASSES_DROPPED.format(minimum=counts["minChildren"]),
+                    CLASSES_DROPPED.format(minimum=counts["minChildren"]),
                 )
             )
         # Its given column is chosen by `_settle_given`, after the columns drawn given a linked
@@ -2490,12 +2491,6 @@ def _lay_out_children(
     laid = held or "the histogram of children per parent is not one the layout can read"
     return _Placed(list(spread.used), list(spread.unused), None, notes, False, laid)
 
-
-#: What is said of an entry whose minimum took the weight of a class the profile shows populated.
-_CLASSES_DROPPED = (
-    "minChildren {minimum} is written: the classes of children per parent below it are dropped "
-    "from the profile's histogram, and the classes left take their weight."
-)
 
 #: Why a statistic of a relationship the contract's ``minChildren`` lays out adds no bound.
 _MINIMUM_LAYS_OUT = (
@@ -2636,7 +2631,7 @@ def _settle_given(
         )
     if lost and not counted.dropped:
         minimum = placed.entry["minChildren"]
-        notes.append((pending.name, _CLASSES_DROPPED.format(minimum=minimum)))
+        notes.append((pending.name, CLASSES_DROPPED.format(minimum=minimum)))
     return placed._replace(
         used=[*placed.used, *given.used],
         unused=[*placed.unused, *given.unused],
@@ -5116,6 +5111,10 @@ def _history_cited(
         ):
             if key in tracked:
                 found.append((("tracked", str(index), key), where + (key,), how))
+    # The weights of the parent's children the contract's minimum rewrote rest on no statistic.
+    found += [
+        (place, None, reason) for place, reason in (derived or {}).items() if place[0] == "parent"
+    ]
     return found + _tracked_rows_assumed(derived)
 
 

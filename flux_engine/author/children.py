@@ -61,6 +61,7 @@ from flux_stats.definitions import MARGINAL_HISTOGRAM, MEAN
 
 __all__ = [
     "CHILDREN_REASON",
+    "CLASSES_DROPPED",
     "COUNTED_REASON",
     "MINIMUM_HOW",
     "MINIMUM_REASON",
@@ -567,7 +568,6 @@ COUNTED_REASON = (
     "(ADR 0016)."
 )
 
-#: Why a foreign key whose relationship the contract gives a ``minChildren`` declares no draw of its own.
 #: Why the weights of a counts entry that the contract's ``minChildren`` changed are not the profile's.
 WEIGHTS_UNDER_MINIMUM = (
     "A class of children per parent below the contract's minChildren takes no weight, and the "
@@ -580,6 +580,13 @@ WEIGHTS_OF_NO_PARENT = (
     "minChildren, so the group takes the weights of the whole entry."
 )
 
+#: What is said of an entry whose minimum took the weight of a class the profile shows populated.
+CLASSES_DROPPED = (
+    "minChildren {minimum} is written: the classes of children per parent below it are dropped "
+    "from the profile's histogram, and the classes left take their weight."
+)
+
+#: Why a foreign key whose relationship the contract gives a ``minChildren`` declares no draw of its own.
 MINIMUM_REASON = (
     "The contract's minChildren gives every parent row at least that many child rows through "
     "this relationship, and the counted layout places them, so the foreign key declares no draw "

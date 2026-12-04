@@ -276,8 +276,12 @@ def test_a_group_that_lost_a_class_the_whole_entry_did_not_is_assumed_and_says_s
     assert "takes the weights of the whole entry" in register[base + "business"]["reason"]
     assert "classes of children per parent below it are dropped" in result.stdout
     # The entry's own weights lost nothing, so they keep the profile's citation.
-    whole = register.get("/extensions/com.agentics.flux~11/counts/0/children/binWeights")
-    assert whole is None or whole["source"] != "assumption"
+    whole = "/extensions/com.agentics.flux~11/counts/0/children/binWeights"
+    assert not [
+        pointer
+        for pointer, item in register.items()
+        if pointer.startswith(whole) and item["source"] == "assumption"
+    ]
 
 
 def test_the_weights_the_minimum_rewrote_are_assumed_and_not_the_profile_s(tmp_path: Path) -> None:
@@ -344,3 +348,37 @@ def test_a_link_table_with_a_reference_side_takes_no_minimum_on_either_side(
     assert "membership.membership_to_member: minChildren 1 is not laid out" in result.stdout
     assert "no column of its own" in result.stdout
     _planned(tmp_path, CLUB_NAMES[1])
+
+
+def test_a_history_parent_that_drops_a_populated_class_says_so_and_cites_its_weights(
+    tmp_path: Path,
+) -> None:
+    from .test_history_init import CONTRACT as PLANS
+    from .test_history_init import _bins as history_bins
+    from .test_history_init import _entries as history_entries
+    from .test_history_init import _init as history_init
+    from .test_history_parent import _with_accounts
+
+    relationship = "          cardinality: many_to_one\n"
+    text = PLANS.read_text(encoding="utf-8").replace(
+        relationship, f"{relationship}          minChildren: 1\n", 1
+    )
+    profile = _with_accounts()
+    # 50 of the 400 accounts have no plan, and the contract asks for one each.
+    profile["relationships"][0]["statistics"][0] = history_bins(
+        ["0", "1", "2", "3", "6"], [50, 150, 120, 80], 400
+    )
+    result = history_init(tmp_path, profile, text)
+    (entry,) = history_entries(tmp_path)
+    parent = entry["parent"]
+    assert parent["minChildren"] == 1 and parent["children"]["binWeights"][0] == "0"
+    assert "the classes of children per parent below it are dropped" in result.stdout
+    simulation = (tmp_path / "bundle" / "simulation.flux.yml").read_text(encoding="utf-8")
+    register = yaml.safe_load(simulation)["extensions"][NAMESPACE]["parameters"]
+    found = {item["pointer"]: item for item in register}
+    weights = found["/extensions/com.agentics.flux~11/history/0/parent/children/binWeights"]
+    assert weights["source"] == "assumption"
+    # Weights the minimum leaves as they were rest on the profile.
+    assert "/extensions/com.agentics.flux~11/history/0/parent/children/bins" not in {
+        pointer for pointer, item in found.items() if item["source"] == "assumption"
+    }

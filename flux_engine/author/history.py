@@ -51,7 +51,13 @@ from typing import Any, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Se
 
 from flux_engine.author.basis import Label, assumed
 from flux_engine.author.catalogue import published_levels
-from flux_engine.author.children import check_child_rows, count_children, declare_counted
+from flux_engine.author.children import (
+    CLASSES_DROPPED,
+    WEIGHTS_UNDER_MINIMUM,
+    check_child_rows,
+    count_children,
+    declare_counted,
+)
 from flux_engine.author.columns import ColumnPlan, cell_weights, count_cells, share_texts
 from flux_engine.author.date_spread import DateSpread, declared_spread
 from flux_engine.author.gap_fit import GAP_FIT_ITERATIONS, GapFit, Interval, fit_gap
@@ -1477,6 +1483,13 @@ def _parent(
         (pointer, "the classes of the history parent's children, read as entities per parent")
         for pointer, _ in counted.used
     ]
+    if counted.dropped:
+        # The minimum took the weight of a class the profile shows populated: the weights left
+        # are no longer the profile's.
+        shape = parent.get("children", {})
+        weights = "binWeights" if "binWeights" in shape else "levelWeights"
+        written.derived[("parent", "children", weights)] = WEIGHTS_UNDER_MINIMUM
+        written.notes.append((subject, CLASSES_DROPPED.format(minimum=parent["minChildren"])))
     written.unused += list(counted.unused)
     written.notes.append((subject, _PARENT_ROWS))
     if counted.assumption:
