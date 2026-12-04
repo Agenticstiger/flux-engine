@@ -177,7 +177,7 @@ The plan of a control names the clone (`clone`, `cloneId`, `state`, `tick`, `hea
 A token:
 
 - is bound to the tool and its arguments, so a complete call with another argument is refused;
-- is bound to what the plan was made over. For a start it is the bundle's digest (the engine's input digest of the bundle, or the files of the demo world as shipped), the profile's digest (the engine's digest of the profile, which the bundle's pin must equal) and the privacy badge, so a bundle edited after the plan is refused. For a control it is the clone's id and its head through the planned tick, so another clone put in its place, or an earlier state of this one, is refused; a clone that has only run on since is the same clone;
+- is bound to what the plan was made over. For a start it is the bundle's digest (taken over every file of the bundle the engine reads, or over the files of the demo world as shipped), the profile's digest (the engine's digest of the profile, which the bundle's pin must equal) and the privacy badge, so a bundle edited after the plan is refused. For a control it is the clone's id and its head through the planned tick, so another clone put in its place, or an earlier state of this one, is refused; a clone that has only run on since is the same clone;
 - is used once, and is spent when it is presented, before the arguments are looked at: a call that is refused for a bad argument (a value of the wrong type included, since a complete tool takes every argument but the token as any value and checks it after the token is spent), a changed bundle or a late token has still used it, so a changed argument needs a new prepare;
 - lasts 120 seconds;
 - lives in the server's memory only, and is gone when the server ends.

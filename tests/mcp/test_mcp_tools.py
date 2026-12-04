@@ -521,11 +521,13 @@ def test_a_prepared_start_shows_the_bundle_digest_and_the_badge(scratch: Path) -
     plan = _run(writer.clone_up_prepare(bundle="world", pace="x60"))["plan"]
     assert plan["bundleDigest"].startswith("sha256:") and plan["badge"] == "declared numbers only"
     demo = _run(writer.clone_up_prepare(pace="x60"))["plan"]
-    assert (
-        demo["bundleDigest"].startswith("sha256:") and demo["bundleDigest"] != plan["bundleDigest"]
-    )
+    assert demo["bundleDigest"] == plan["bundleDigest"], "the same files give the same digest"
     assert demo["cloneDir"].startswith(".flux/clones/")
     assert sorted(str(path) for path in scratch.rglob("*")) == before
+    edited = next(path for path in sorted((scratch / "world").iterdir()) if path.is_file())
+    edited.write_bytes(edited.read_bytes() + b"\n")
+    moved = _run(writer.clone_up_prepare(bundle="world", pace="x60"))["plan"]
+    assert moved["bundleDigest"] != plan["bundleDigest"]
 
 
 @POSIX

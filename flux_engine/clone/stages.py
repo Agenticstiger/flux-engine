@@ -975,7 +975,8 @@ def _bundle_facts(bundle: Union[str, Path, None], profile: Union[str, Path, None
 
     The demo world is the files the engine ships, as shipped. A bundle is opened (the refusals of
     ``fluxsim run`` for a directory that is no bundle, and for a pin the run is not given the
-    profile of), and its digest is the engine's input digest over it.
+    profile of), and its digest is taken over every file the loader read, so any edit to the
+    bundle moves it.
     """
     from flux_engine.clone.badge import badge_of_pin
     from flux_engine.core.canonical import sha256_hex
@@ -986,10 +987,8 @@ def _bundle_facts(bundle: Union[str, Path, None], profile: Union[str, Path, None
 
         shipped = {entry.name: sha256_hex(entry.data) for entry in demo_files()}
         return digest_of_document(shipped, subject="demo world").value, badge_of_pin(False), None
-    from flux_engine.core.kernels import DEFAULT_KERNEL
     from flux_engine.seam.profile import require_profile
     from flux_engine.seam.resolve import load_bundle, profile_reference
-    from flux_engine.stages.pipeline import input_digest_of
 
     loaded = load_bundle(Path(bundle))
     pinned = False
@@ -1003,7 +1002,10 @@ def _bundle_facts(bundle: Union[str, Path, None], profile: Union[str, Path, None
         if held is not None:
             profile_digest = held.digest.value
     return (
-        input_digest_of(loaded, kernel=DEFAULT_KERNEL).ref.value,
+        digest_of_document(
+            {name: sha256_hex(data) for name, data in loaded.file_bytes.items()},
+            subject="bundle",
+        ).value,
         badge_of_pin(pinned),
         profile_digest,
     )
