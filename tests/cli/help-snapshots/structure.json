@@ -91,6 +91,7 @@
           "replay",
           "sample",
           "clone",
+          "mcp",
           "models",
           "offline-kit",
           "story",
@@ -143,6 +144,10 @@
           {
             "name": "clone",
             "help": "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, start, step, replay, verify, try"
+          },
+          {
+            "name": "mcp",
+            "help": "serve the living clones under a project to an MCP client"
           },
           {
             "name": "story",
@@ -4282,6 +4287,77 @@
         "type": null,
         "required": false,
         "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
+  "fluxsim mcp": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim mcp",
+    "usage": null,
+    "description": "Serve MCP tools over standard input and output for the clones under one project root. By default the tools only read: they list the clones, read a clone's status, peek at its last committed rows and try the built-in demo world. With --allow-writes the tools that start a detached clone, pause, resume, speed up and stop one are added; each takes two steps, a prepare tool that changes nothing and returns the plan and a single-use token, and a complete tool that takes the token. Every path a client gives is resolved inside the root and refused if it leaves it or crosses a link. The server opens no network connection. Needs the [mcp] extra: pip install 'flux-sim-engine[mcp]'. Writes are not offered on Windows.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'mcp'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim mcp --root .",
+        "note": "serve read-only tools for the clones under this directory, over standard input and output"
+      },
+      {
+        "command": "fluxsim mcp --root ./library --allow-writes",
+        "note": "add the tools that start, pause, resume, speed up and stop a clone, each in two steps"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/mcp.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--root"
+        ],
+        "dest": "root",
+        "nargs": null,
+        "const": "None",
+        "default": "'.'",
+        "type": null,
+        "required": false,
+        "help": "the project root every path is resolved in (default: the working directory)",
+        "metavar": "DIR",
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "--allow-writes"
+        ],
+        "dest": "allow_writes",
+        "nargs": 0,
+        "const": "True",
+        "default": "False",
+        "type": null,
+        "required": false,
+        "help": "also offer the tools that start, pause, resume, speed up and stop a clone",
         "metavar": null,
         "choices": null
       }

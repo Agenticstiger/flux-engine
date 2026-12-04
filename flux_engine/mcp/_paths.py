@@ -1,0 +1,76 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""One project root, and every path a client gives resolved inside it (ADR 0045 section 6).
+
+A path is taken as relative to the root. An absolute path is accepted only when it names a place
+inside the root. A ``..`` that leaves the root, an absolute path outside it and a link anywhere
+on the way are refused, and no refusal names a path outside the root.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+from typing import Union
+
+from flux_engine import safeio
+from flux_engine.core.errors import FluxError
+from flux_engine.mcp._errors import ToolFailure
+
+__all__ = ["ProjectRoot"]
+
+#: The longest path text a client may give.
+_MAX_PATH = 1024
+#: A POSIX or Windows absolute path inside a message, not preceded by a word character or a dot.
+_ABSOLUTE = re.compile(r"(?<![\w.])(?:[A-Za-z]:[\\/]|/)[^\s'\",;:)\]]+")
+
+
+class ProjectRoot:
+    """The directory a server serves, as the real directory it is."""
+
+    def __init__(self, path: Union[str, "os.PathLike[str]"]) -> None:
+        resolved = Path(os.path.realpath(path))
+        if not resolved.is_dir():
+            raise ToolFailure("the project root is not a directory")
+        self._root = resolved
+
+    @property
+    def path(self) -> Path:
+        """The root, resolved once when the server starts."""
+        return self._root
+
+    def resolve(self, text: object) -> Path:
+        """The path *text* names inside the root; a refusal if it leaves the root or crosses a link."""
+        if not isinstance(text, str) or not text or "\x00" in text or len(text) > _MAX_PATH:
+            raise ToolFailure("a path is a short, non-empty text")
+        joined = os.path.normpath(text if os.path.isabs(text) else os.path.join(self._root, text))
+        try:
+            relative = Path(joined).relative_to(self._root)
+        except ValueError:
+            raise ToolFailure("the path leaves the project root") from None
+        current = self._root
+        for part in relative.parts:
+            current = current / part
+            if not os.path.lexists(current):
+                break
+            try:
+                safeio.require_real_directory(current)
+            except FluxError:
+                raise ToolFailure("the path crosses a link or is not a directory") from None
+        return self._root / relative
+
+    def relative(self, path: Union[str, "os.PathLike[str]"]) -> str:
+        """*path* as text relative to the root, with forward slashes; ``.`` for the root itself."""
+        try:
+            relative = Path(path).relative_to(self._root)
+        except ValueError:
+            return "<outside the project root>"
+        return relative.as_posix()
+
+    def scrub(self, text: str) -> str:
+        """*text* with the root shown as ``.`` and every other absolute path hidden."""
+        shown = text.replace(str(self._root), ".")
+        return _ABSOLUTE.sub("<path>", shown)

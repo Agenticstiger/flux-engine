@@ -119,8 +119,10 @@ _NOT_ON_A_PLAIN_RUN = (
 #: of the `fluxsim models` command, which every CLI start imports as it does each command's; the
 #: work of that command is in a distribution the core does not import until the command runs.
 #: One more, 237, for ``stages.progress``: the progress events' sink is read by every span, so a
-#: run that asks for none still loads the module that holds the lookup.
-_MOST_ENGINE_MODULES_ON_A_RUN = 237
+#: run that asks for none still loads the module that holds the lookup. One more, 238, for the module
+#: of the `fluxsim mcp` command, imported by every CLI start like each command's; the server is in
+#: `flux_engine.mcp`, which the command imports only when it runs.
+_MOST_ENGINE_MODULES_ON_A_RUN = 238
 
 _RUN_PROBE = """
 import json, sys

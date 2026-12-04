@@ -157,6 +157,13 @@ calibrate = [
   "flux-sim-engine[sql]",
   "cma==4.6.0",
 ]
+# The MCP server (flux_engine.mcp, `fluxsim mcp`): the official Python SDK, MIT. Imported only
+# inside the function that starts the server, so importing the engine or its CLI loads none of it
+# (tests/test_startup_budget.py). The server reaches a living clone through the engine facade
+# alone (ADR 0045 section 6).
+mcp = [
+  "mcp>=2.3,<3",
+]
 # Dev / QA. Pin style copied verbatim from forge-cli's own [dev] extra
 # (forge-cli/pyproject.toml) so both engines run the identical linter
 # versions in CI -- no "passes in forge-cli, fails in flux-engine" drift.
@@ -247,6 +254,8 @@ dev = [
   "duckdb>=2.0.1,<2.1",
   "sqlglot==30.33.0",
   "cma==4.6.0",
+  # The MCP server's tests (tests/mcp/) run the SDK's in-memory client against it.
+  "mcp>=2.3,<3",
 ]
 
 [project.scripts]
@@ -550,6 +559,17 @@ ignore_imports = [
   "flux_engine.sinks._kafka_broker -> confluent_kafka",
   "flux_engine.sinks._kafka_serdes -> confluent_kafka",
 ]
+allow_indirect_imports = true
+as_packages = true
+
+[[tool.importlinter.contracts]]
+name = "only the MCP server module may import the MCP SDK"
+type = "forbidden"
+source_modules = ["flux_engine"]
+forbidden_modules = ["mcp"]
+# The server module imports the SDK inside the function that starts the server, so a run
+# without the extra, and the CLI's cold path, load none of it.
+ignore_imports = ["flux_engine.mcp.server -> mcp"]
 allow_indirect_imports = true
 as_packages = true
 

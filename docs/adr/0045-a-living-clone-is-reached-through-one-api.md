@@ -15,10 +15,13 @@ would reach a clone through the same surfaces and add none of its own.
 **Built:** the verbs `clone try`, `clone up` (targets `-` and a file, with `--ticks` or `--until`, `--profile`, and the demo world when there is no bundle), `clone status`
 (with `--watch`), `clone pause`, `clone resume`, `clone speed` and `clone stop`; the control file with its
 liveness probe; the clone records of `flux_engine.api` and the facade callables `clone_try`, `clone_up` (with
-`detach`), `clone_status`, `clone_pause`, `clone_resume`, `clone_speed` and `clone_stop`; the built-in demo world; and
-the badge's "declared numbers only" and "unverified" readings.
-**Not built:** `clone fork`, `clone export` and `clone gc`; the Kafka target and `--local`; the terminal view; the
-MCP tools; and the badge's "verified", which waits for a run that records a privacy receipt.
+`detach`), `clone_status`, `clone_pause`, `clone_resume`, `clone_speed` and `clone_stop`; the built-in demo world; the
+badge's "declared numbers only" and "unverified" readings; and `fluxsim mcp` (section 6), with its read tools (list,
+status, peek, try), its prepare and complete tools for start (detached), pause, resume, speed and stop, the clone
+skill, and the `[mcp]` extra. The server has no tool for fork, export or collect, which are not built, and none for
+`verify` yet.
+
+**Not built:** `clone fork`, `clone export` and `clone gc`; the Kafka target and `--local`; the terminal view; and the badge's "verified", which waits for a run that records a privacy receipt.
 
 ## Context
 

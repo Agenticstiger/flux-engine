@@ -738,6 +738,14 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   onto a zero cell. The privacy section of the evidence states, as not checked, that the profiler refuses a release
   when a move it declares structural occurs in the records. A profile with no `structural` pairs writes the bundle it
   wrote before.
+- `fluxsim mcp` serves the living clones under one project root over MCP, on the official Python SDK in a new
+  `[mcp]` extra. By default it only reads: tools list the clones, read a clone's status, peek at its last committed
+  rows (at most 5 ticks, 50 rows a stream and 64 KiB) and try the built-in demo world. With `--allow-writes` it
+  also offers start (detached), pause, resume, speed and stop, each as a prepare tool that changes nothing and
+  returns a plan and a single-use token bound to its arguments (120 seconds, kept in memory), and a complete tool
+  that takes the token. Every path resolves inside `--root` with no link crossed, and an error names no path
+  outside it. Writes are not offered on Windows. A ninth skill, `flux-living-clone`, covers the clone commands and
+  the tools. ADR 0045 section 6.
 
 ## 0.14.0 - 2026-11-29
 

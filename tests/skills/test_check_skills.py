@@ -50,11 +50,11 @@ def test_the_real_tree_passes() -> None:
     assert findings == [], "\n".join(str(f) for f in findings)
 
 
-def test_missing_skills_lists_the_eight_minus_those_present() -> None:
+def test_missing_skills_lists_the_expected_minus_those_present() -> None:
     present = [n for n in check_skills.EXPECTED_SKILLS if (REPO_ROOT / "skills" / n).is_dir()]
     expected = [n for n in check_skills.EXPECTED_SKILLS if n not in present]
     assert check_skills.missing_skills(REPO_ROOT) == expected
-    assert len(check_skills.EXPECTED_SKILLS) == 8
+    assert len(check_skills.EXPECTED_SKILLS) == 9
 
 
 def test_the_tested_pages_are_pages_the_docs_tests_run() -> None:
@@ -66,7 +66,7 @@ def test_a_minimal_tree_is_clean(tmp_path: Path) -> None:
     assert check_skills.check(make_tree(tmp_path)) == []
 
 
-def test_release_requires_all_eight(tmp_path: Path) -> None:
+def test_release_requires_every_expected_skill(tmp_path: Path) -> None:
     root = make_tree(tmp_path)
     assert "skills" in rules(root, release=True)
     assert "skills" not in rules(root)
@@ -378,7 +378,7 @@ def test_the_skill_list_loads_where_nothing_is_installed(tmp_path: Path) -> None
     )
     done = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "7"
+    assert done.stdout.strip() == "8"
 
 
 def test_the_engine_expr_eval_command_is_not_the_shell_eval(tmp_path: Path) -> None:
@@ -519,7 +519,7 @@ def test_a_skill_named_in_the_text_must_exist(tmp_path: Path) -> None:
     assert body_rules(tmp_path / "b", f"The `{SKILL}` skill does it.\n") == []
 
 
-def test_a_folder_that_is_not_one_of_the_eight_is_refused(tmp_path: Path) -> None:
+def test_a_folder_that_is_not_an_expected_skill_is_refused(tmp_path: Path) -> None:
     root = make_tree(tmp_path)
     (root / "skills" / "flux-ghost").mkdir()
     assert "skills" in rules(root)

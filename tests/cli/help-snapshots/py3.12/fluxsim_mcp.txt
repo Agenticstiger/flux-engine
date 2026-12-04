@@ -1,0 +1,28 @@
+usage: fluxsim mcp [-h] [--root DIR] [--allow-writes]
+
+Serve MCP tools over standard input and output for the clones under one
+project root. By default the tools only read: they list the clones, read a
+clone's status, peek at its last committed rows and try the built-in demo
+world. With --allow-writes the tools that start a detached clone, pause,
+resume, speed up and stop one are added; each takes two steps, a prepare tool
+that changes nothing and returns the plan and a single-use token, and a
+complete tool that takes the token. Every path a client gives is resolved
+inside the root and refused if it leaves it or crosses a link. The server
+opens no network connection. Needs the [mcp] extra: pip install 'flux-sim-
+engine[mcp]'. Writes are not offered on Windows.
+
+examples:
+  # serve read-only tools for the clones under this directory, over standard input and output
+  fluxsim mcp --root .
+
+  # add the tools that start, pause, resume, speed up and stop a clone, each in two steps
+  fluxsim mcp --root ./library --allow-writes
+
+options:
+  -h, --help      show this help message and exit
+  --root DIR      the project root every path is resolved in (default: the
+                  working directory)
+  --allow-writes  also offer the tools that start, pause, resume, speed up and
+                  stop a clone
+
+docs: https://agenticstiger.github.io/flux/engine/reference/cli/mcp.html

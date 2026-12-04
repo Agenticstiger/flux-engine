@@ -45,6 +45,8 @@ __all__ = [
     "Reading",
     "control_stage",
     "glance_at",
+    "list_stage",
+    "peek_stage",
     "reading_of",
     "resume_stage",
     "status_artifacts",
@@ -274,6 +276,58 @@ def status_stage(clone_dir: Union[str, Path]) -> StageResult:
             stage="clone-status",
             exit_code=0,
             _artifacts=status_artifacts(reading_of(clone_dir)),
+        ),
+    )
+
+
+def list_stage(root: Union[str, Path]) -> StageResult:
+    """The clones under *root*: ``artifacts["clones"]`` holds one ``{"path", "view"}`` each.
+
+    ``path`` is relative to *root* and ``view`` is the clone's :class:`~flux_engine.api.clone.CloneView`.
+    ``artifacts["truncated"]`` says the walk stopped at one of its bounds
+    (:mod:`flux_engine.clone.browse`). A directory that opens as a clone but cannot be read just
+    now is left out.
+    """
+
+    def work() -> StageResult:
+        from flux_engine.clone.browse import list_clones
+
+        listing = list_clones(root)
+        clones: List[Dict[str, Any]] = []
+        for relative in listing.clones:
+            try:
+                view = view_of(Path(root) / relative)
+            except (FluxError, CloneError, OSError, ValueError):
+                continue
+            clones.append({"path": relative, "view": view})
+        return StageResult(
+            stage="clone-list",
+            exit_code=0,
+            _artifacts={"clones": tuple(clones), "truncated": listing.truncated},
+        )
+
+    return _guarded("clone-list", work)
+
+
+def peek_stage(
+    clone_dir: Union[str, Path],
+    *,
+    ticks: int = 1,
+    rows: int = 5,
+    stream: Optional[str] = None,
+) -> StageResult:
+    """A bounded look at the rows of a clone's last committed ticks (:func:`~flux_engine.clone.browse.peek_clone`).
+
+    The artifacts are the peek's document. The reading is lock-free and moves nothing.
+    """
+    from flux_engine.clone.browse import peek_clone
+
+    return _guarded(
+        "clone-peek",
+        lambda: StageResult(
+            stage="clone-peek",
+            exit_code=0,
+            _artifacts=peek_clone(clone_dir, ticks=ticks, rows=rows, stream=stream),
         ),
     )
 

@@ -114,6 +114,7 @@ TESTED = (
     "docs/reference/how-init-reads-a-profile.md",
     "docs/reference/sample.md",
     "docs/reference/events.md",
+    "docs/reference/mcp.md",
 )
 
 #: Why each other page or folder is not run.
