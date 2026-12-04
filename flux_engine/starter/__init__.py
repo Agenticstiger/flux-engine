@@ -27,12 +27,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
-from typing import Callable, Dict, List, Sequence, Tuple
+from typing import Callable, Dict, List, Mapping, Sequence, Tuple
 
 __all__ = [
     "PURPOSES",
     "ScaffoldError",
     "StarterFile",
+    "packaged_files",
     "scaffold",
     "starter_files",
     "write_project",
@@ -75,22 +76,27 @@ class StarterFile:
     data: bytes
 
 
-def starter_files() -> Tuple[StarterFile, ...]:
-    """Every file of the starter bundle, in the order of :data:`PURPOSES`.
+def packaged_files(package: str, purposes: Mapping[str, str]) -> Tuple[StarterFile, ...]:
+    """Every file of the ``bundle`` directory of *package*, in the order of *purposes*.
 
     That is the order a reader meets them in. A file with no entry there sorts
-    after the rest, by name.
+    after the rest, by name, with an empty purpose.
     """
-    root = resources.files(_PACKAGE).joinpath(_BUNDLE_DIR)
-    rank = {name: position for position, name in enumerate(PURPOSES)}
+    root = resources.files(package).joinpath(_BUNDLE_DIR)
+    rank = {name: position for position, name in enumerate(purposes)}
     entries = sorted(
         (entry for entry in root.iterdir() if entry.is_file()),
         key=lambda e: (rank.get(e.name, len(rank)), e.name),
     )
     return tuple(
-        StarterFile(name=e.name, purpose=PURPOSES.get(e.name, ""), data=e.read_bytes())
+        StarterFile(name=e.name, purpose=purposes.get(e.name, ""), data=e.read_bytes())
         for e in entries
     )
+
+
+def starter_files() -> Tuple[StarterFile, ...]:
+    """Every file of the starter bundle, in the order of :data:`PURPOSES`."""
+    return packaged_files(_PACKAGE, PURPOSES)
 
 
 def _check_usable(target: Path) -> List[Path]:
@@ -110,8 +116,8 @@ def _check_usable(target: Path) -> List[Path]:
                 ", ..." if len(held) > _LISTED_ENTRIES else ""
             )
             raise ScaffoldError(
-                f"{target} is not empty (it holds {shown}), and `fluxsim init` never overwrites "
-                "anything; give it a directory that does not exist yet, or an empty one"
+                f"{target} is not empty (it holds {shown}), and a new project never "
+                "overwrites anything; give it a directory that does not exist yet, or an empty one"
             )
         return []
     missing: List[Path] = []
