@@ -1505,7 +1505,9 @@ def _carry_minimum(
         (
             f"history parent {candidate.name}",
             f"The contract's minChildren, {candidate.minimum}, is written on the history's parent: "
-            "every parent row has at least that many entities.",
+            "every parent row has at least that many entities, not versions. Each entity keeps "
+            "its own versions, so this asks more than that many versions would, and init refuses "
+            "a minimum the entities cannot give every parent row.",
         )
     )
 

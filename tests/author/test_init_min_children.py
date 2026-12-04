@@ -333,10 +333,12 @@ def test_a_history_s_parent_carries_the_minimum(tmp_path: Path) -> None:
         "          cardinality: many_to_one\n          minChildren: 1\n",
         1,
     )
-    init_plans(tmp_path, plans_profile(), text)
+    result = init_plans(tmp_path, plans_profile(), text)
     (entry,) = history_entries(tmp_path)
     assert entry["parent"]["minChildren"] == 1
     assert entry["parent"]["relationship"] == "account"
+    # The minimum counts entities, each with its own versions: more than versions alone need.
+    assert "at least that many entities, not versions" in result.stdout
 
 
 def test_a_history_s_entities_too_few_for_the_minimum_are_refused(tmp_path: Path) -> None:
