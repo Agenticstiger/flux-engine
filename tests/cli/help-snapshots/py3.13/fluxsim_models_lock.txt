@@ -1,0 +1,64 @@
+usage: fluxsim models lock [-h] [--lock PATH] --name NAME
+                           [--format {gguf,safetensors}] --source-uri URI
+                           (--revision REV | --no-revision) --provider TEXT
+                           --licence {open,custom} [--spdx ID]
+                           [--licence-uri URI]
+                           --disclosure {full,partial,none}
+                           [--training-data-uri URI]
+                           [--not-trained-on-records] [--parameters TEXT]
+                           [--quantization TEXT] [--replace]
+                           FILE [FILE ...]
+
+Planned, and in no release, like the model-assisted mode it belongs to. The
+command needs the flux-engine-agentic distribution, which is not published;
+from a checkout of the repository it is installed with pip install
+./packages/flux-engine-agentic. Hash model files and add them to a model lock,
+a JSON file that pins each file by its sha256 and size, with where it came
+from, its licence and what its publisher discloses about the training data.
+Every FILE must lie below the lock's directory and is opened without following
+a link. The command cannot know the source, the revision, the licence or the
+disclosure, so you give them, and --not-trained-on-records is your own
+declaration that the model was not trained or tuned on the records a profile
+was made from, which the engine cannot check. Nothing is fetched. It prints
+the entry's name and digest.
+
+examples:
+  # hash one GGUF file below this directory and add it to ./flux-model-lock.json
+  fluxsim models lock models/olmo-2-0425-1b-instruct-q4_k_m.gguf --name olmo-2-1b-instruct --source-uri https://huggingface.co/allenai/OLMo-2-0425-1B-Instruct-GGUF --revision 9d2c4e6f8a0b1c3d5e7f9a1b3c5d7e9f0a2b4c6d --provider 'Allen Institute for AI' --licence open --spdx Apache-2.0 --disclosure full --not-trained-on-records
+
+arguments:
+  FILE                  a model file below the lock's directory
+
+options:
+  -h, --help            show this help message and exit
+  --lock PATH           the lock to write, or to add to (default ./flux-model-
+                        lock.json)
+  --name NAME           the model's name in the lock
+  --format {gguf,safetensors}
+                        how the weights are stored; one .gguf file infers
+                        gguf, anything else needs it
+  --source-uri URI      where the files were published (https)
+  --revision REV        the commit or tag the files were taken at
+  --no-revision         the publisher gives no commit or tag
+  --provider TEXT       who published the weights
+  --licence {open,custom}
+                        open: Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause or
+                        ISC, named by --spdx; custom: any other terms, named
+                        by --licence-uri, labelled so and never the default
+  --spdx ID             the licence's SPDX identifier
+  --licence-uri URI     where the licence text is published
+  --disclosure {full,partial,none}
+                        what the publisher discloses about the training data:
+                        full when every dataset is published, partial when
+                        some are, none otherwise
+  --training-data-uri URI
+                        where the publisher describes the training data
+  --not-trained-on-records
+                        your declaration that the model was not trained or
+                        tuned on the records a profile was made from;
+                        required, and not checked by the engine
+  --parameters TEXT     the parameter count as stated, such as 1B
+  --quantization TEXT   the quantization, such as Q4_K_M
+  --replace             replace a model of the same name already in the lock
+
+docs: https://agenticstiger.github.io/flux/engine/reference/cli/models.html

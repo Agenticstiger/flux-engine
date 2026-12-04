@@ -1,0 +1,25 @@
+usage: fluxsim offline-kit [-h] <command> ...
+
+Planned, and in no release: build and check an offline kit, one directory that
+carries the engine, flux-engine-agentic and their dependencies as hashed
+wheels, and the model and server files a model lock names, to a machine with
+no network. The command needs the flux-engine-agentic distribution, which is
+not published; from a checkout of the repository it is installed with pip
+install ./packages/flux-engine-agentic. It downloads no model and no server.
+
+examples:
+  # pack the wheels, and the model files a lock names, into a new directory
+  fluxsim offline-kit build kit --requirements requirements.txt --python-version 3.12 --platform manylinux2014_x86_64 --lock flux-model-lock.json
+
+  # check a kit with the installed engine
+  fluxsim offline-kit verify kit
+
+options:
+  -h, --help  show this help message and exit
+
+commands:
+  build       planned, and in no release: build an offline kit
+  verify      planned, and in no release: check an offline kit with the
+              installed engine
+
+docs: https://agenticstiger.github.io/flux/engine/reference/cli/offline-kit.html

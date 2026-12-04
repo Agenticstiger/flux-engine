@@ -308,3 +308,78 @@ def test_the_page_assigns_what_a_schema_cannot_state_to_the_reader() -> None:
         "be listed in that distribution's `RECORD`",
     ):
         assert phrase in text, phrase
+
+
+CLAIM_SCHEMA = "model-training-claim-1-0.schema.json"
+CLAIM_EXAMPLE = "model-training-claim-1-0-example.json"
+
+
+def test_the_training_claim_schema_is_valid_and_its_example_validates() -> None:
+    claim = _load(CLAIM_EXAMPLE)
+    _validator(CLAIM_SCHEMA).validate(claim)
+    schema = _load(CLAIM_SCHEMA)
+    assert schema["$id"].endswith("/spec/model-training-claim/1-0-0/FluxModelTrainingClaim.json")
+    assert schema["properties"]["predicateType"]["const"] == claim["predicateType"]
+    assert claim["predicateType"].endswith("/model-training-claim/1-0-0")
+
+
+def test_the_claim_example_covers_models_of_the_lock_example_by_their_digests() -> None:
+    claim = _load(CLAIM_EXAMPLE)
+    names = [subject["name"] for subject in claim["subject"]]
+    assert names == sorted(set(names))
+    digests = {f"local/{model['name']}": model["digest"] for model in _lock()["models"]}
+    for subject in claim["subject"]:
+        assert "sha256:" + subject["digest"]["sha256"] == digests[subject["name"]]
+
+
+def test_a_claim_that_the_models_were_trained_on_the_records_is_refused_by_the_schema() -> None:
+    claim = copy.deepcopy(_load(CLAIM_EXAMPLE))
+    claim["predicate"]["trainedOnRecords"] = True
+    assert _errors(CLAIM_SCHEMA, claim)
+    del claim["predicate"]["trainedOnRecords"]
+    assert _errors(CLAIM_SCHEMA, claim)
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        (("predicate", "statedAt"), "2026-12-03T09:00:00+01:00"),
+        (("predicate", "statedAt"), "2026-12-03T09:00:00.5Z"),
+        (("predicate", "owner"), ""),
+        (("predicate", "records"), "   "),
+        (("predicate", "owner"), "line\nbreak"),
+        (("_type",), "https://in-toto.io/Statement/v0.1"),
+        (
+            ("predicateType",),
+            "https://agenticstiger.github.io/flux/engine/spec/model-training-claim/1-1-0",
+        ),
+        (("subject", 0, "name"), "granite-4.0-micro"),
+        (("subject", 0, "digest", "sha256"), "ABC"),
+    ],
+)
+def test_a_claim_out_of_shape_is_refused_by_the_schema(path: tuple[Any, ...], value: Any) -> None:
+    claim = copy.deepcopy(_load(CLAIM_EXAMPLE))
+    target = claim
+    for step in path[:-1]:
+        target = target[step]
+    target[path[-1]] = value
+    assert _errors(CLAIM_SCHEMA, claim)
+
+
+def test_a_claim_with_a_member_the_schema_does_not_define_is_refused() -> None:
+    claim = copy.deepcopy(_load(CLAIM_EXAMPLE))
+    claim["predicate"]["rows"] = 12
+    assert _errors(CLAIM_SCHEMA, claim)
+    claim = copy.deepcopy(_load(CLAIM_EXAMPLE))
+    claim["subject"][0]["annotations"] = {}
+    assert _errors(CLAIM_SCHEMA, claim)
+    claim = copy.deepcopy(_load(CLAIM_EXAMPLE))
+    claim["subject"] = []
+    assert _errors(CLAIM_SCHEMA, claim)
+
+
+def test_the_specification_states_the_dsse_worked_example_of_the_encoding() -> None:
+    text = (SPEC / "MODEL-LOCK-SPEC.md").read_text(encoding="utf-8")
+    assert "DSSEv1 29 http://example.com/HelloWorld 11\nhello world" in text or (
+        "DSSEv1 29 http://example.com/HelloWorld 11 hello world" in " ".join(text.split())
+    )
