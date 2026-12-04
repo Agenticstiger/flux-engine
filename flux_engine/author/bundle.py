@@ -67,10 +67,13 @@ from flux_engine.author.children import (
     MINIMUM_HOW,
     MINIMUM_REASON,
     MINIMUM_SETS,
+    WEIGHTS_OF_NO_PARENT,
+    WEIGHTS_UNDER_MINIMUM,
     check_child_rows,
     count_children,
     declare_counted,
     draws_itself,
+    floor_given,
     spread_children,
 )
 from flux_engine.author.children_given import (
@@ -2430,6 +2433,13 @@ def _lay_out_children(
             child_expose.counted_reads.append((counted.pointer, _COUNTED_DECIDES))
         counts = {"emit": child_table, "relationship": declared.name, **counted.members}
         decides = declared.min_children >= 1 and counts.get("minChildren") == declared.min_children
+        if counted.dropped:
+            notes.append(
+                (
+                    f"{child_table}.{declared.name}",
+                    _CLASSES_DROPPED.format(minimum=counts["minChildren"]),
+                )
+            )
         # Its given column is chosen by `_settle_given`, after the columns drawn given a linked
         # row are known: the generator refuses a given column that is one.
         pending = _Pending(
@@ -2478,6 +2488,12 @@ def _lay_out_children(
     laid = held or "the histogram of children per parent is not one the layout can read"
     return _Placed(list(spread.used), list(spread.unused), None, notes, False, laid)
 
+
+#: What is said of an entry whose minimum took the weight of a class the profile shows populated.
+_CLASSES_DROPPED = (
+    "minChildren {minimum} is written: the classes of children per parent below it are dropped "
+    "from the profile's histogram, and the classes left take their weight."
+)
 
 #: Why a statistic of a relationship the contract's ``minChildren`` lays out adds no bound.
 _MINIMUM_LAYS_OUT = (
@@ -2604,11 +2620,26 @@ def _settle_given(
     placed.entry.update(given.members)
     notes = list(placed.notes)
     _take_given(given, pending.child_plan, pending.parent_expose, (notes, pending.name))
+    counted = pending.counted
+    fallen, lost = floor_given(placed.entry, counted.emptied)
+    floored: Tuple[_Cited, ...] = ()
+    if counted.dropped or lost:
+        floored = tuple(
+            (
+                ("childrenGiven", str(group)),
+                None,
+                WEIGHTS_OF_NO_PARENT if str(group) in fallen else WEIGHTS_UNDER_MINIMUM,
+            )
+            for group in placed.entry["childrenGiven"]
+        )
+    if lost and not counted.dropped:
+        minimum = placed.entry["minChildren"]
+        notes.append((pending.name, _CLASSES_DROPPED.format(minimum=minimum)))
     return placed._replace(
         used=[*placed.used, *given.used],
         unused=[*placed.unused, *given.unused],
         notes=notes,
-        cited=_counts_cited(pending.counted, given, pending.contract_minimum),
+        cited=_counts_cited(counted, given, pending.contract_minimum) + floored,
     )
 
 
@@ -2658,6 +2689,9 @@ def _counts_cited(
     if given is not None and given.members:
         grouped, how = given.used[-1]
         found.append((("childrenGiven",), grouped, how))
+    if counted.dropped:
+        weights = "levelWeights" if "levels" in shape else "binWeights"
+        found.append((("children", weights), None, WEIGHTS_UNDER_MINIMUM))
     return tuple(found)
 
 

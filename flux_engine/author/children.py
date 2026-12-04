@@ -65,10 +65,13 @@ __all__ = [
     "MINIMUM_HOW",
     "MINIMUM_REASON",
     "MINIMUM_SETS",
+    "WEIGHTS_OF_NO_PARENT",
+    "WEIGHTS_UNDER_MINIMUM",
     "Counted",
     "Spread",
     "check_child_rows",
     "count_children",
+    "floor_given",
     "spread_children",
 ]
 
@@ -565,6 +568,18 @@ COUNTED_REASON = (
 )
 
 #: Why a foreign key whose relationship the contract gives a ``minChildren`` declares no draw of its own.
+#: Why the weights of a counts entry that the contract's ``minChildren`` changed are not the profile's.
+WEIGHTS_UNDER_MINIMUM = (
+    "A class of children per parent below the contract's minChildren takes no weight, and the "
+    "weights of the classes left are made to add up to one."
+)
+
+#: Why a group of a given column takes the weights of the whole entry, once the minimum empties it.
+WEIGHTS_OF_NO_PARENT = (
+    "No parent of this group, in the profile, has as many children as the contract's "
+    "minChildren, so the group takes the weights of the whole entry."
+)
+
 MINIMUM_REASON = (
     "The contract's minChildren gives every parent row at least that many child rows through "
     "this relationship, and the counted layout places them, so the foreign key declares no draw "
@@ -620,6 +635,10 @@ class Counted:
     why_not: Optional[str] = None
     #: The pointer of the histogram the entry's presence rests on, empty when none was read.
     pointer: Tuple[str, ...] = ()
+    #: The classes the contract's ``minChildren`` took the weight of, by position.
+    emptied: Tuple[int, ...] = ()
+    #: Whether one of them held parents in the profile, so the weights are no longer the profile's.
+    dropped: bool = False
 
 
 def children_histogram_pointer(
@@ -754,6 +773,7 @@ def count_children(
         _HISTOGRAM,
         total=_whole(group.get("k")),
     )
+    published = list(parents)
     if contract_minimum:
         # The parents of a published class the contract's minimum empties are still among the
         # `k` the profile counted, so they are not left over for a withheld class to take: the
@@ -781,14 +801,51 @@ def count_children(
         for position in range(len(parents))
     ]
     if one_to_one:
-        return _count_one_to_one(
+        counted = _count_one_to_one(
             parents, classes, withheld, none_class, minimum, pointer, mean, others,
             child_rows, parent_rows, (contract_minimum, name),
         )  # fmt: skip
-    return _count_open_classes(
-        classes, edges, means, shares, withheld, minimum, pointer, tokens, mean, others,
-        child_rows, parent_rows, (contract_minimum, name),
-    )  # fmt: skip
+    else:
+        counted = _count_open_classes(
+            classes, edges, means, shares, withheld, minimum, pointer, tokens, mean, others,
+            child_rows, parent_rows, (contract_minimum, name),
+        )  # fmt: skip
+    if counted is None or counted.why_not is not None or not contract_minimum or not emptied:
+        return counted
+    return replace(
+        counted,
+        emptied=tuple(emptied),
+        dropped=any(published[position] > 0 for position in emptied),
+    )
+
+
+def floor_given(members: Mapping[str, Any], emptied: Sequence[int]) -> Tuple[List[str], bool]:
+    """Take the weight of the classes at *emptied* from each group of ``childrenGiven``.
+
+    The contract's ``minChildren`` gives every parent at least that many children, so a class
+    below it holds no parent in any group either. The weights left in each group are made to add
+    up to one; a group with none left takes the weights of the whole entry. Returns the groups that
+    did, and whether a group lost a class the profile shows populated. *members* is changed in place.
+    """
+    given = members.get("childrenGiven")
+    shape = members.get("children")
+    if not emptied or not isinstance(given, dict) or not isinstance(shape, Mapping):
+        return [], False
+    whole = shape["levelWeights" if "levels" in shape else "binWeights"]
+    fallen: List[str] = []
+    lost = False
+    for group, weights in list(given.items()):
+        shares = [Fraction(Decimal(str(text))) for text in weights]
+        lost = lost or any(shares[position] > 0 for position in emptied if position < len(shares))
+        kept = [
+            Fraction(0) if position in emptied else share for position, share in enumerate(shares)
+        ]
+        if sum(kept, Fraction(0)) > 0:
+            given[group] = share_texts(kept)
+        else:
+            given[group] = list(whole)
+            fallen.append(str(group))
+    return fallen, lost
 
 
 def refuse_minimum(name: str, detail: str) -> FluxError:
