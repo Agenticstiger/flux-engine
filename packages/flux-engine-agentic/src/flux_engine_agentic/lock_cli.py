@@ -164,7 +164,7 @@ def _claim_lines(claim: training_claim.VerifiedClaim) -> List[str]:
         f"  records {printable(claim.records)}",
         f"  stated at {claim.stated_at}, with the key id {printable(claim.key_id)}, as its signer "
         "states it",
-        f"  verified with the trusted key {claim.trusted_key}",
+        f"  verified with the trusted key {claim.verifier_fingerprint}",
         "  covers:",
     ]
     lines.extend(f"    local/{name}@{digest}" for name, digest in claim.models)
@@ -310,7 +310,7 @@ def _check_artifacts(
                 "records": claim.records,
                 "statedAt": claim.stated_at,
                 "keyIdAsStated": claim.key_id,
-                "trustedKey": claim.trusted_key,
+                "trustedKey": claim.verifier_fingerprint,
                 "models": [f"local/{name}@{digest}" for name, digest in claim.models],
                 "trainedOnRecords": False,
                 "declaredBy": "the owner; not checkable by the engine",

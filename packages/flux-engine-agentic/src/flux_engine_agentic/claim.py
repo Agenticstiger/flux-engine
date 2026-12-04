@@ -81,7 +81,7 @@ class VerifiedClaim:
     records: str
     stated_at: str
     key_id: str  #: the id the signer wrote beside its signature; not covered by it
-    trusted_key: str  #: ``sha256:`` of the raw bytes of the trusted key that verified
+    verifier_fingerprint: str  #: ``sha256:`` of the raw bytes of the trusted key that verified
     models: Tuple[
         Tuple[str, str], ...
     ]  #: each covered model's name and digest, in the claim's order
@@ -310,6 +310,6 @@ def read_claim(path: "str | Path", lock: ModelLock, trusted_keys: Sequence[bytes
         records=predicate["records"],
         stated_at=predicate["statedAt"],
         key_id=verified[0],
-        trusted_key=verified[1],
+        verifier_fingerprint=verified[1],
         models=tuple(covered),
     )

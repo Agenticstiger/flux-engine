@@ -649,7 +649,7 @@ def copy_below(
         raise
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW | _O_BINARY | _O_CLOEXEC
     try:
-        target = os.open(destination, flags, 0o644)
+        target = os.open(destination, flags, 0o600)
     except OSError as error:
         os.close(source)
         raise ValueError(f"cannot be copied to {destination}: {error.strerror or error}") from error

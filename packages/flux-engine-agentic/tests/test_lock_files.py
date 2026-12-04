@@ -295,3 +295,19 @@ def test_signature_is_reported_and_never_verified(tmp_path: Path) -> None:
         "signed-one": "signed, signature not checked",
         "unsigned-one": "unsigned",
     }
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_a_copied_file_is_readable_by_its_owner_alone(tmp_path: Path) -> None:
+    source = tmp_path / "garden"
+    (source / "models").mkdir(parents=True)
+    (source / "models" / "weights.gguf").write_bytes(b"roses and tulips")
+    destination = tmp_path / "copy.gguf"
+    previous = os.umask(0)
+    try:
+        digest, size = model_lock.copy_below(source, "models/weights.gguf", destination)
+    finally:
+        os.umask(previous)
+    assert size == len(b"roses and tulips")
+    assert digest == hashlib.sha256(b"roses and tulips").hexdigest()
+    assert destination.stat().st_mode & 0o077 == 0
