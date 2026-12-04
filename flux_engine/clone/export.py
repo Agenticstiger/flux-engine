@@ -34,7 +34,9 @@ committed slice of the recorded run is not one of the export. The report names w
 
 **Safety.** The run is staged in a hidden directory beside the target and renamed into
 ``DIR/runs/<run id>`` in one step, so a failure leaves nothing. The target run directory must not
-exist and no link is followed, in the clone, the recorded run or the target. The staged run is
+exist, the target and its ``runs`` folder must be ones no other user can change the entries of
+(the rule ``clone gc`` holds a folder to), and no link is followed, in the clone, the recorded run
+or the target. The staged run is
 owner-only. The whole of each changed emit is held in memory while it is built.
 """
 
@@ -50,10 +52,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
+from flux_engine.clone import leaf as leaf_mod
 from flux_engine.clone.continuation import END_CLOSE
 from flux_engine.clone.deltas import CLOSE, version_deltas
 from flux_engine.clone.directory import CloneDirectory
-from flux_engine.clone.leaf import LEAF_FORMAT, StreamTick
+from flux_engine.clone.gc import safe_folder
+from flux_engine.clone.leaf import LEAF_FORMAT, LeafError, StreamTick
 from flux_engine.clone.run import CloneError, _Stream
 from flux_engine.clone.verify import (
     _DEFAULT_STATE,
@@ -122,6 +126,10 @@ _SHARD = re.compile(r"\.shard-[0-9]{1,9}-of-[0-9]{1,9}$")
 
 class CloneExportError(CloneError):
     """A clone that cannot be exported: it does not hold, or the target is taken."""
+
+
+def _changed() -> CloneExportError:
+    return CloneExportError("the clone changed while it was exported")
 
 
 @dataclass(frozen=True)
@@ -294,21 +302,35 @@ def _history_emits(held: Regenerated, recorded: RunLayout) -> Dict[str, bytes]:
 
 
 def _events_emits(held: Regenerated, recorded: RunLayout, clone_dir: Path) -> Dict[str, bytes]:
-    """Each events emit: the recorded run's, then the stored ticks ``1..N``, each read against its manifest."""
+    """Each events emit: the recorded run's, then the stored ticks ``1..N``, each read against what was verified.
+
+    The clone is opened again to read the ticks, so each is held to what the verification saw: a
+    read is no longer than the regenerated tick, and its digest and rows are the regenerated
+    one's, so a file replaced since (with its manifest and leaf made to agree) is refused. The
+    leaves read again must also give the verified head.
+    """
     components = _read_components(recorded)
     last = held.report.through
     emits: Dict[str, bytes] = {}
     with CloneDirectory.open(clone_dir) as directory:
         if directory.clone_id != held.report.clone_id or directory.committed_tick() < last:
-            raise CloneExportError("the clone changed while it was exported")
+            raise _changed()
+        if leaf_mod.head(directory.leaves()[: last + 1]) != held.report.head:
+            raise _changed()
         for pair in held.pairs:
             name = pair.events_id
+            if len(pair.regenerated) != last:
+                raise _changed()
             parts = [_recorded_emit(recorded, components, name)]
             for tick in range(1, last + 1):
-                stored = directory.read_stream_tick(name, tick, limit=1 << 40)
-                declared = directory.segment_manifest(tick)["streams"][name]
-                if stored is None or StreamTick.of(stored) != declared:
-                    raise CloneExportError("the clone changed while it was exported")
+                expected, size = pair.regenerated[tick - 1]
+                stored = directory.read_stream_tick(name, tick, limit=size)
+                try:
+                    same = stored is not None and StreamTick.of(stored) == expected
+                except LeafError:
+                    same = False
+                if stored is None or not same:
+                    raise _changed()
                 parts.append(stored)
             emits[name] = b"".join(parts)
     return emits
@@ -493,6 +515,21 @@ def _planned_run_id(recorded: RunLayout, report: VerifyReport) -> str:
     return run_id_for(build_plan_digest(plan).ref.value)
 
 
+def _require_trusted(directory: Path) -> None:
+    """Refuse an existing *directory* another user owns or could change the entries of (gc's rule for a folder)."""
+    if not hasattr(os, "geteuid"):  # pragma: no cover - the CI matrix runs Linux and macOS
+        return
+    try:
+        info = os.lstat(directory)
+    except FileNotFoundError:
+        return
+    if stat.S_ISDIR(info.st_mode) and not safe_folder(info):
+        raise CloneExportError(
+            f"{printable(str(directory))} is not yours alone: another user could change what is "
+            "in it, so a run is not written there"
+        )
+
+
 def _remove_made(paths: Sequence[Path]) -> None:
     for path in paths:
         try:
@@ -539,6 +576,8 @@ def export_clone(
     layout = RunLayout.for_state_dir(target, _planned_run_id(recorded, report))
     for directory in (target, layout.runs_dir, layout.run_dir):
         require_real_directory(directory)
+    for directory in (target, layout.runs_dir):
+        _require_trusted(directory)
     if os.path.lexists(layout.run_dir):
         raise CloneExportError(
             f"{printable(str(layout.run_dir))} exists; an export does not replace a run"

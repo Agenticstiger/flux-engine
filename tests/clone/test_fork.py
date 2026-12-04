@@ -24,6 +24,7 @@ from flux_engine.clone import (
     start_clone,
     verify_clone,
 )
+from flux_engine.clone import fork as fork_module
 from flux_engine.clone import leaf as leaf_mod
 from flux_engine.clone.directory import (
     CloneDirectory,
@@ -36,6 +37,7 @@ from flux_engine.core.errors import FluxError
 from tests.clone._recorded import EVENTS, Recorded, build
 from tests.clone._stamp import restamp as _restamp
 from tests.clone._stamp import stream_file as _stream
+from tests.clone.test_verify import VARIANTS
 
 pytestmark = pytest.mark.integration
 
@@ -286,3 +288,59 @@ def test_a_fork_member_with_a_key_missing_is_refused(missing: str) -> None:
         _manifest(member)
     with pytest.raises(CloneDirectoryError):
         _manifest("not an object")
+
+
+def test_a_failure_after_the_target_path_was_swapped_removes_only_what_the_fork_made(
+    recorded: Recorded, clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "fork"
+
+    def swap_then_fail(*args: Any, **kwargs: Any) -> None:
+        target.rename(tmp_path / "moved")
+        target.mkdir()
+        (target / "clone.json").write_text("someone else's", "utf-8")
+        raise CloneDirectoryError("the disk is full")
+
+    monkeypatch.setattr(fork_module, "_write_checkpoints", swap_then_fail)
+    with pytest.raises(CloneDirectoryError, match="the disk is full"):
+        _fork(recorded, clone, target, at=2)
+    assert (target / "clone.json").read_text("utf-8") == "someone else's"
+    assert not (tmp_path / "moved" / "clone.json").exists()
+
+
+def test_the_expiry_counts_from_the_clock_after_the_parent_was_verified(
+    recorded: Recorded, clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = [NOW_MS]
+    real = fork_module.regenerate
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        found = real(*args, **kwargs)
+        now[0] += 7 * 60_000
+        return found
+
+    monkeypatch.setattr(fork_module, "regenerate", slow)
+    clock = WallClock(lambda: 0.0, lambda _: None, lambda: now[0])
+    report = _fork(recorded, clone, tmp_path / "fork", at=2, ttl="PT1H", clock=clock)
+    assert report.expires_ms == NOW_MS + 7 * 60_000 + 3_600_000
+
+
+@pytest.mark.parametrize("digits", [21, 5000])
+def test_an_expiry_of_more_than_twenty_digits_is_not_a_fork_member(digits: int) -> None:
+    with pytest.raises(CloneDirectoryError):
+        _manifest(_fork_member(expires="1" * digits))
+    _manifest(_fork_member(expires="9" * 20))
+
+
+@pytest.mark.parametrize("name", sorted(VARIANTS))
+@pytest.mark.parametrize("at", [2, 5, 9])
+def test_a_fork_of_each_kind_of_history_resumes_to_the_parents_leaves(
+    name: str, at: int, tmp_path: Path
+) -> None:
+    held = build(tmp_path, name="variant", **VARIANTS[name])
+    parent = tmp_path / "parent"
+    start_clone(held.bundle, run_id=held.run_id, state_dir=held.state, clone_dir=parent, ticks=12)
+    fork_clone(parent, clone_dir_new=tmp_path / "fork", at=at, state_dir=held.state)
+    assert verify_clone(tmp_path / "fork", state_dir=held.state).ok
+    resume_clone(tmp_path / "fork", ticks=12 - at, state_dir=held.state)
+    assert CloneDirectory.open(tmp_path / "fork").leaves() == CloneDirectory.open(parent).leaves()

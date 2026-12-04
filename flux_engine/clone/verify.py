@@ -434,6 +434,8 @@ class _Pair:
         self._cells: Dict[Tuple[str, str], Any] = {}
         self._covers: Optional[Any] = None
         self.placed = 0
+        #: The digest and byte length of each regenerated tick of this stream, ticks 1.. in order, that the stored file matched.
+        self.regenerated: List[Tuple[leaf_mod.StreamTick, int]] = []
         #: With *keep_steps*, the steps put in the table, by entity ordinal, in the order they went in.
         self.applied: Optional[Dict[int, List[Step]]] = {} if keep_steps else None
         stream.observe = self.observe
@@ -1012,6 +1014,7 @@ def _check_pair_tick(
         if state.record_failure is None:
             state.record_failure = (k, pair.events_id)
         return None
+    pair.regenerated.append((leaf_mod.StreamTick.of(expected), len(expected)))
     rows = _stored_rows_of(pair, stored)
     if rows is None:
         if state.order_failure is None:

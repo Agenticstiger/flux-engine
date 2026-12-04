@@ -358,3 +358,115 @@ def test_a_fork_made_by_fork_clone_is_collected_when_its_time_comes(tmp_path: Pa
     assert _names(late.not_expired) == ["long", "open"]
     assert (parent / "clone.json").is_file()
     assert isinstance(late, GcReport)
+
+
+def _set_expires(path: Path, text: str) -> None:
+    """Write *text* as the fork's expiry in the clone's ``clone.json``, whatever a manifest would allow."""
+    document = json.loads((path / "clone.json").read_text("utf-8"))
+    document["fork"]["expires"] = text
+    (path / "clone.json").write_text(json.dumps(document), "utf-8")
+
+
+@pytest.mark.parametrize("digits", [21, 5000])
+def test_an_expiry_of_a_great_many_digits_keeps_that_clone_and_the_sweep_goes_on(
+    tmp_path: Path, digits: int
+) -> None:
+    _make(tmp_path / "a-odd", expires=5)
+    _set_expires(tmp_path / "a-odd", "9" * digits)
+    _make(tmp_path / "b-gone", expires=5)
+    report = collect([tmp_path], clock=_clock())
+    assert _names(report.removed) == ["b-gone"]
+    assert _names(report.kept) == ["a-odd"]
+    assert report.kept[0].reason is not None
+    assert (tmp_path / "a-odd" / "clone.json").is_file()
+
+
+def test_a_clone_that_cannot_be_decided_is_kept_with_a_reason_and_the_sweep_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make(tmp_path / "a-first", expires=5)
+    _make(tmp_path / "b-second", expires=5)
+    real = gc_module._Sweep._decide
+
+    def decide(self: Any, folder: int, descriptor: int, info: Any, name: str, *rest: Any) -> None:
+        if name == "a-first":
+            raise ValueError("a value of the clone")
+        real(self, folder, descriptor, info, name, *rest)
+
+    monkeypatch.setattr(gc_module._Sweep, "_decide", decide)
+    report = collect([tmp_path], clock=_clock())
+    assert _names(report.removed) == ["b-second"]
+    assert _names(report.kept) == ["a-first"]
+    assert "a value of the clone" not in str(report.kept[0].reason)
+
+
+def test_a_clone_another_user_owns_is_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make(tmp_path / "theirs", expires=5)
+    read: List[int] = []
+    real_read = gc_module._read_manifest
+    monkeypatch.setattr(gc_module, "_read_manifest", lambda fd: read.append(fd) or real_read(fd))
+    monkeypatch.setattr(gc_module, "safe_folder", lambda info: True)
+    monkeypatch.setattr(gc_module, "_user", lambda: os.geteuid() + 1)
+    report = collect([tmp_path], clock=_clock())
+    assert report.removed == () and _names(report.kept) == ["theirs"]
+    assert read == [], "clone.json of a directory another user owns is not parsed"
+
+
+def test_a_clone_others_can_write_to_is_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make(tmp_path / "open", expires=5)
+    (tmp_path / "open").chmod(0o777)
+    read: List[int] = []
+    real_read = gc_module._read_manifest
+    monkeypatch.setattr(gc_module, "_read_manifest", lambda fd: read.append(fd) or real_read(fd))
+    try:
+        report = collect([tmp_path], clock=_clock())
+    finally:
+        (tmp_path / "open").chmod(0o700)
+    assert report.removed == () and _names(report.kept) == ["open"]
+    assert read == []
+
+
+def test_a_directory_that_is_not_a_clone_and_not_yours_is_skipped_quietly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "notes").mkdir()
+    monkeypatch.setattr(gc_module, "safe_folder", lambda info: True)
+    monkeypatch.setattr(gc_module, "_user", lambda: os.geteuid() + 1)
+    report = collect([tmp_path], clock=_clock())
+    assert report.removed == () and report.kept == () and report.not_expired == ()
+
+
+def test_a_missing_path_later_in_the_list_is_a_usage_error_before_anything_is_removed(
+    tmp_path: Path,
+) -> None:
+    _make(tmp_path / "gone", expires=5)
+    with pytest.raises(CloneUsageError):
+        collect([tmp_path / "gone", tmp_path / "missing"], clock=_clock())
+    assert (tmp_path / "gone" / "clone.json").is_file()
+
+
+def test_a_path_that_vanishes_during_the_sweep_is_recorded_and_the_report_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make(tmp_path / "gone", expires=5)
+    (tmp_path / "later").mkdir()
+    later = str(tmp_path / "later")
+    seen: List[str] = []
+    real = os.lstat
+
+    def lstat(path: Any, *args: Any, **kwargs: Any) -> Any:
+        if str(path) == later:
+            seen.append(later)
+            if len(seen) > 1:
+                raise FileNotFoundError(later)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    report = collect([tmp_path / "gone", tmp_path / "later"], clock=_clock())
+    assert _names(report.removed) == ["gone"]
+    assert _names(report.kept) == ["later"]
+    assert not (tmp_path / "gone").exists()

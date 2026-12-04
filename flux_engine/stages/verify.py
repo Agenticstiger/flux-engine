@@ -94,6 +94,7 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import (
@@ -149,6 +150,7 @@ from flux_engine.stages.apply import (
     require_run_digest_binds_plan,
 )
 from flux_engine.stages.errors import (
+    FLX_2102,
     FLX_2109,
     FLX_2110,
     FLX_2114,
@@ -790,6 +792,45 @@ def _row_conformance(
 
 #: What the golden leg says of a run that ``clone export`` wrote: its plan carries a ``clone`` member.
 CLONE_EXPORT_NOTE = "not this run's: a clone export"
+
+
+_CLONE_MEMBER_KEYS = frozenset({"cloneId", "through", "head", "leaf"})
+_CLONE_DIGEST = re.compile(r"\Asha256:[0-9a-f]{64}\Z")
+
+
+def _require_clone_member(plan_document: Mapping[str, Any]) -> None:
+    """Refuse (``FLX-2102``) a plan whose ``clone`` member is not the closed shape ``clone export`` writes.
+
+    The member is ``cloneId`` and ``head`` (digests), ``through`` (a whole number from 1) and
+    ``leaf`` (the clone leaf format). A plan with no ``clone`` member is an ordinary run's. Anything
+    else is a plan that does not hold: the member leaves the golden leg out, so one that only looks
+    like it must not.
+    """
+    if "clone" not in plan_document:
+        return
+    from flux_engine.clone.leaf import LEAF_FORMAT
+
+    member = plan_document["clone"]
+    through = member.get("through") if isinstance(member, Mapping) else None
+    held = (
+        isinstance(member, Mapping)
+        and frozenset(member) == _CLONE_MEMBER_KEYS
+        and all(
+            isinstance(member[key], str) and _CLONE_DIGEST.match(member[key]) is not None
+            for key in ("cloneId", "head")
+        )
+        and isinstance(through, int)
+        and not isinstance(through, bool)
+        and through >= 1
+        and member["leaf"] == LEAF_FORMAT
+    )
+    if not held:
+        raise FluxError(
+            FLX_2102,
+            "the recorded plan's `clone` member is not the closed shape a clone export writes "
+            f"(cloneId and head digests, through a whole number from 1, leaf {LEAF_FORMAT!r}); "
+            "re-export the clone rather than editing the plan",
+        )
 
 
 def _is_clone_export(plan_document: Mapping[str, Any]) -> bool:
@@ -2522,6 +2563,7 @@ def _load_run(layout: RunLayout) -> Union[_Loaded, StageResult]:
     try:
         receipt = read_json_object(layout.receipt_path, code=FLX_2109, remedy=RUN_FILE_REMEDY)
         recorded_plan = load_recorded_plan(layout)
+        _require_clone_member(recorded_plan)
         kernel = plan_kernel(recorded_plan)
         run_digest_document = read_json_object(
             layout.run_digest_path, code=FLX_2110, remedy=RUN_FILE_REMEDY

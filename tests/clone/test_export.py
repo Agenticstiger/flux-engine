@@ -14,11 +14,13 @@ import json
 import os
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict
 
 import pytest
 
 from flux_engine.clone import export as export_module
+from flux_engine.clone import gc as gc_module
 from flux_engine.clone import start_clone
 from flux_engine.clone.export import CloneExportError, ExportReport, export_clone
 from flux_engine.clone.run import CloneError
@@ -32,6 +34,7 @@ from flux_engine.stages.verify import verify
 from tests.clone._recorded import EVENTS, Recorded, build, tracked_model
 from tests.clone._stamp import restamp as _restamp
 from tests.clone._stamp import stream_file as _stream
+from tests.clone.test_verify import VARIANTS
 from tests.stages._fleet import HISTORY
 
 pytestmark = pytest.mark.integration
@@ -317,3 +320,117 @@ def test_the_document_has_its_shape(clone: Path, exported: ExportReport) -> None
     }
     assert document["rows"] == exported.rows
     json.dumps(document)
+
+
+# -- a stored tick that moves after it was verified -------------------------------------------------
+
+
+def _swap_after_regenerate(
+    monkeypatch: pytest.MonkeyPatch, held: Path, tick: int, data: bytes
+) -> None:
+    """Make the clone's tick *tick* another, self-consistent one right after the verification returns."""
+    real = export_module.regenerate
+
+    def regenerate_then_swap(*args: Any, **kwargs: Any) -> Any:
+        found = real(*args, **kwargs)
+        _restamp(held, tick, data)
+        return found
+
+    monkeypatch.setattr(export_module, "regenerate", regenerate_then_swap)
+
+
+@pytest.mark.parametrize("bigger", [False, True])
+def test_a_tick_swapped_with_its_manifest_after_the_verification_is_refused(
+    recorded: Recorded,
+    clone: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bigger: bool,
+) -> None:
+    held = tmp_path / "held"
+    shutil.copytree(clone, held)
+    tick = next(k for k in range(1, TICKS + 1) if _stream(held, k).read_bytes())
+    original = _stream(held, tick).read_bytes()
+    first = original.splitlines(keepends=True)[0]
+    changed = original + first if bigger else original.replace(b'"', b"'", 1)
+    assert changed != original
+    _swap_after_regenerate(monkeypatch, held, tick, changed)
+    target = tmp_path / "out"
+    with pytest.raises(CloneExportError, match="changed while it was exported"):
+        export_clone(held, to=target, state_dir=recorded.state)
+    assert not target.exists() or not any(target.rglob("*"))
+
+
+# -- a target another user could change -------------------------------------------------------------
+
+
+def test_a_target_others_can_write_to_is_refused_and_nothing_is_written(
+    recorded: Recorded, clone: Path, tmp_path: Path
+) -> None:
+    target = tmp_path / "open"
+    target.mkdir()
+    target.chmod(0o777)
+    try:
+        with pytest.raises(CloneExportError, match="not yours alone"):
+            export_clone(clone, to=target, state_dir=recorded.state)
+    finally:
+        target.chmod(0o700)
+    assert list(target.iterdir()) == []
+
+
+def test_a_runs_folder_others_can_write_to_is_refused(
+    recorded: Recorded, clone: Path, tmp_path: Path
+) -> None:
+    target = tmp_path / "out"
+    (target / "runs").mkdir(parents=True)
+    (target / "runs").chmod(0o777)
+    try:
+        with pytest.raises(CloneExportError, match="not yours alone"):
+            export_clone(clone, to=target, state_dir=recorded.state)
+    finally:
+        (target / "runs").chmod(0o700)
+    assert list((target / "runs").iterdir()) == []
+    assert [p.name for p in target.iterdir()] == ["runs"]
+
+
+def test_a_target_another_user_owns_is_refused(
+    recorded: Recorded, clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "theirs"
+    target.mkdir()
+    monkeypatch.setattr(gc_module, "_user", lambda: os.geteuid() + 1)
+    with pytest.raises(CloneExportError, match="not yours alone"):
+        export_clone(clone, to=target, state_dir=recorded.state)
+    assert list(target.iterdir()) == []
+
+
+# -- every kind of history, and a tick below the committed one --------------------------------------
+
+
+@pytest.mark.parametrize("name", sorted(VARIANTS))
+def test_the_export_of_each_kind_of_history_verifies_at_each_tick(
+    name: str, tmp_path: Path
+) -> None:
+    held = build(tmp_path, name="variant", **VARIANTS[name])
+    where = tmp_path / "clone"
+    start_clone(held.bundle, run_id=held.run_id, state_dir=held.state, clone_dir=where, ticks=16)
+    for through in (3, 9, 16):
+        report = export_clone(
+            where, to=tmp_path / f"out-{through}", through=through, state_dir=held.state
+        )
+        assert report.through == through
+        result = verify(
+            held.bundle, run_id=report.run_id, state_dir=Path(report.run_dir).parent.parent
+        )
+        assert result.exit_code == 0, (name, through, result.stderr)
+
+
+# -- two events streams on one history ------------------------------------------------------------
+
+
+def test_streams_that_disagree_on_one_history_are_not_exported() -> None:
+    first = SimpleNamespace(history_id="h", chains={("a",): [{"v": 1}]})
+    second = SimpleNamespace(history_id="h", chains={("a",): [{"v": 2}]})
+    held = SimpleNamespace(pairs=(first, second))
+    with pytest.raises(CloneExportError, match="do not agree"):
+        export_module._history_emits(held, None)  # type: ignore[arg-type]

@@ -60,7 +60,7 @@ from flux_engine.clone.directory import (
 )
 from flux_engine.clone.run import CloneUsageError, WallClock
 
-__all__ = ["GcEntry", "GcReport", "collect", "remove_layout"]
+__all__ = ["GcEntry", "GcReport", "collect", "remove_layout", "remove_layout_at", "safe_folder"]
 
 #: The name a clone is renamed to before its layout is removed: a hidden name, and one only a sweep makes.
 _STAGED = re.compile(r"\A\.flux-gc-[0-9a-f]{16}\Z")
@@ -131,6 +131,10 @@ class GcReport:
         }
 
 
+def _errno_name(error: OSError) -> str:
+    return errno.errorcode.get(error.errno or 0, "OSError")
+
+
 def _user() -> int:
     return os.geteuid()
 
@@ -139,7 +143,7 @@ def _same(first: os.stat_result, second: os.stat_result) -> bool:
     return (first.st_dev, first.st_ino) == (second.st_dev, second.st_ino)
 
 
-def _safe_folder(info: os.stat_result) -> bool:
+def safe_folder(info: os.stat_result) -> bool:
     """Whether no other user can rename an entry of the folder *info*: ours and closed to group and other, or sticky."""
     if info.st_mode & stat.S_ISVTX:
         return info.st_uid in (0, _user())
@@ -244,11 +248,16 @@ def remove_layout(root: Union[str, Path]) -> List[str]:
     """
     descriptor = os.open(root, _DIRECTORY_FLAGS)
     try:
-        found = _Found()
-        _walk(descriptor, "root", "", remove=True, found=found)
-        return found.left()
+        return remove_layout_at(descriptor)
     finally:
         os.close(descriptor)
+
+
+def remove_layout_at(descriptor: int) -> List[str]:
+    """:func:`remove_layout` for a directory already open as *descriptor*, so no path is looked up again."""
+    found = _Found()
+    _walk(descriptor, "root", "", remove=True, found=found)
+    return found.left()
 
 
 def _read_manifest(fd: int) -> Tuple[str, Any]:
@@ -288,6 +297,24 @@ def _lock(fd: int) -> bool:
     return True
 
 
+def _has_manifest(descriptor: int) -> bool:
+    """Whether the directory *descriptor* has a ``clone.json`` entry, read by name only."""
+    try:
+        os.stat("clone.json", dir_fd=descriptor, follow_symlinks=False)
+    except OSError:
+        return False
+    return True
+
+
+def _distrust(info: os.stat_result) -> Optional[str]:
+    """Why the clone directory *info* is not one this user may remove, or ``None``."""
+    if info.st_uid != _user():
+        return "it is not owned by you"
+    if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        return "it grants group or other write permission"
+    return None
+
+
 def _clip(names: Sequence[str]) -> str:
     shown = ", ".join(names[:5])
     return shown if len(names) <= 5 else f"{shown} and {len(names) - 5} more"
@@ -311,14 +338,29 @@ class _Sweep:
 
     # -- one path ---------------------------------------------------------------------------
 
+    def require(self, raw: Union[str, Path]) -> None:
+        """Look at *raw* once, before any sweep removes anything: a path that cannot be looked at is a usage error."""
+        path = Path(os.path.abspath(raw))
+        try:
+            os.lstat(path)
+        except OSError as error:
+            raise CloneUsageError(
+                f"{path} cannot be looked at ({errno.errorcode.get(error.errno or 0, 'OSError')})"
+            ) from None
+
     def path(self, raw: Union[str, Path]) -> None:
         path = Path(os.path.abspath(raw))
         try:
             info = os.lstat(path)
         except OSError as error:
-            raise CloneUsageError(
-                f"{path} cannot be looked at ({errno.errorcode.get(error.errno or 0, 'OSError')})"
-            ) from None
+            # It was there when the sweep began and an earlier removal or another process took it.
+            self.kept.append(
+                GcEntry(
+                    str(path),
+                    reason=f"it could not be looked at when its turn came ({_errno_name(error)})",
+                )
+            )
+            return
         if stat.S_ISLNK(info.st_mode):
             self.kept.append(
                 GcEntry(str(path), reason="it is a link, which a sweep does not follow")
@@ -363,7 +405,7 @@ class _Sweep:
         except OSError:
             self.kept.append(GcEntry(shown, reason="its folder cannot be opened"))
             return None
-        if not _safe_folder(os.fstat(descriptor)):
+        if not safe_folder(os.fstat(descriptor)):
             os.close(descriptor)
             self.kept.append(
                 GcEntry(
@@ -401,6 +443,15 @@ class _Sweep:
             return
         descriptor, info = opened
         try:
+            distrust = _distrust(info)
+            if distrust is not None:
+                # Another user's directory, or one others can write to: its clone.json is not parsed.
+                if not _has_manifest(descriptor):
+                    if not quiet:
+                        self.kept.append(GcEntry(shown, reason="it is not a clone directory"))
+                    return
+                self.kept.append(GcEntry(shown, reason=distrust))
+                return
             state, content = _read_manifest(descriptor)
             if state == "absent":
                 if not quiet:
@@ -409,7 +460,17 @@ class _Sweep:
             if state == "bad":
                 self.kept.append(GcEntry(shown, reason=str(content)))
                 return
-            self._decide(folder, descriptor, info, name, shown, content)
+            try:
+                self._decide(folder, descriptor, info, name, shown, content)
+            except (OSError, ValueError, KeyError, TypeError, OverflowError) as error:
+                # One entry that cannot be decided is kept, with a reason that names no value of it.
+                self.kept.append(
+                    GcEntry(
+                        shown,
+                        str(content.get("cloneId")),
+                        f"it could not be swept ({type(error).__name__}); it is left as it is",
+                    )
+                )
         finally:
             os.close(descriptor)
 
@@ -505,12 +566,12 @@ class _Sweep:
             if (info.st_dev, info.st_ino) in self.seen:
                 return
             self.seen.add((info.st_dev, info.st_ino))
+            if _distrust(info) is not None:
+                self.kept.append(GcEntry(shown, None, "it is not yours alone"))
+                return
             state, content = _read_manifest(descriptor)
             clone_id = str(content["cloneId"]) if state == "ok" else None
             entry = GcEntry(shown, clone_id)
-            if info.st_uid != _user() or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
-                self.kept.append(GcEntry(shown, clone_id, "it is not yours alone"))
-                return
             if not _lock(descriptor):
                 self.kept.append(GcEntry(shown, clone_id, "running: another sweep holds its lock"))
                 return
@@ -547,13 +608,15 @@ def collect(
     """Remove the forks under *paths* whose expiry has passed; see the module docstring for what is never removed.
 
     Each path is a clone directory or a folder of them. With *dry_run* nothing is removed and the
-    report lists what would be. A path that does not exist is a usage error.
+    report lists what would be. Every path is looked at before the first sweep, so a path that does not exist is a usage error and nothing is removed; one that is gone by its turn is kept in the report.
     """
     if not paths:
         raise CloneUsageError("give a clone directory, or a folder of clone directories")
     if sys.platform == "win32":  # pragma: no cover - the CI matrix runs Linux and macOS
         raise CloneUsageError("clone gc needs a platform that opens a directory by descriptor")
     sweep = _Sweep((clock or WallClock()).now_ms(), dry_run)
+    for raw in paths:
+        sweep.require(raw)
     for raw in paths:
         sweep.path(raw)
     return sweep.report()

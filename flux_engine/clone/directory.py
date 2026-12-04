@@ -147,6 +147,8 @@ _DIGEST = re.compile(r"\Asha256:[0-9a-f]{64}\Z")
 _NONCE = re.compile(r"\A[0-9a-f]{64}\Z")
 _POSITIVE = re.compile(r"\A[1-9][0-9]*\Z")
 _WHOLE = re.compile(r"\A(?:0|[1-9][0-9]*)\Z")
+#: A count of milliseconds in a manifest: whole, and short enough to read without a cost.
+_MILLISECONDS = re.compile(r"\A(?:0|[1-9][0-9]{0,19})\Z")
 _DECIMAL = re.compile(r"\A(?:0|-?[1-9][0-9]*)\Z")
 _MANIFEST_NAME = re.compile(r"\A([0-9]{12})\.manifest\.json\Z")
 _SEGMENT_NAME = re.compile(r"\A([0-9]{12})\.ndjson\Z")
@@ -262,8 +264,10 @@ def _check_fork(fork: object) -> None:
     if not isinstance(fork["tick"], str) or not _POSITIVE.match(fork["tick"]):
         raise CloneDirectoryError("fork.tick is a decimal string above zero")
     expires = fork["expires"]
-    if expires is not None and not (isinstance(expires, str) and _WHOLE.match(expires)):
-        raise CloneDirectoryError("fork.expires is a decimal string of milliseconds, or null")
+    if expires is not None and not (isinstance(expires, str) and _MILLISECONDS.match(expires)):
+        raise CloneDirectoryError(
+            "fork.expires is a decimal string of milliseconds of at most 20 digits, or null"
+        )
 
 
 def _check_manifest(manifest: Mapping[str, Any]) -> None:
@@ -918,6 +922,12 @@ class CloneDirectory:
             raise CloneDirectoryError(f"clone.json is JSON: {error}") from error
         _check_manifest(manifest)
         return dict(manifest)
+
+    def lock_descriptor(self) -> Optional[int]:
+        """The descriptor of the directory the writer lock is held on; ``None`` for a reader (or on Windows, where the lock is a file)."""
+        if self._lock is None or sys.platform == "win32":
+            return None
+        return self._lock._descriptor
 
     def close(self) -> None:
         """Release the writer lock; a reader has none."""

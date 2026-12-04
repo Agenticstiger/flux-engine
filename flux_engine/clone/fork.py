@@ -20,7 +20,7 @@ regenerate, and reaches the leaves the parent has for the same ticks, because th
 the genesis are the same.
 
 ``ttl`` is an ISO 8601 duration (the shape of a tick, ``PT6H``, ``P7D``): the expiry stamped on the
-fork is the clock's now plus ``ttl``. The stamp only marks the fork as collectable. Nothing deletes
+fork is the clock's now plus ``ttl``, read once the parent has verified. The stamp only marks the fork as collectable. Nothing deletes
 it but :mod:`flux_engine.clone.gc`, run on purpose.
 
 A fork that fails part way removes what it made, as :meth:`CloneDirectory.create` does, and leaves an
@@ -46,7 +46,7 @@ from flux_engine.clone.directory import (
     check_start_directory,
     new_manifest,
 )
-from flux_engine.clone.gc import remove_layout
+from flux_engine.clone.gc import remove_layout, remove_layout_at
 from flux_engine.clone.run import CloneUsageError, WallClock, _Checkpoints, _genesis
 from flux_engine.clone.ticks import TickError, parse_tick
 from flux_engine.clone.verify import Regenerated, VerifyReport, regenerate
@@ -157,7 +157,7 @@ def fork_clone(
     ``source.json`` does not say, or says it somewhere else; the fork records them.
     """
     wall = clock or WallClock()
-    expires = _expires_at(ttl, wall.now_ms())
+    _expires_at(ttl, wall.now_ms())
     with CloneDirectory.open(clone_dir) as parent:
         tick = _tick_to_fork_at(at, parent.committed_tick())
         check_start_directory(clone_dir_new)
@@ -171,6 +171,8 @@ def fork_clone(
                 f"the clone does not verify through tick {tick}, so it is not forked: "
                 f"{_failing_line(report)}",
             )
+        # The expiry counts from after the parent was verified, which can take a while.
+        expires = _expires_at(ttl, wall.now_ms())
         head = leaf_mod.head(parent.leaves()[: tick + 1])
         if head != report.head:
             raise CloneDirectoryError("the clone changed while it was being forked")
@@ -209,8 +211,13 @@ def fork_clone(
                         )
                     _write_checkpoints(regenerated, source, manifest, child, wall, tick)
                 except BaseException:
-                    # Removed while the lock is still held, as a failed create does.
-                    remove_layout(target)
+                    # Removed while the lock is still held, as a failed create does, through
+                    # the descriptor the lock is on: the path may name another directory by now.
+                    held = child.lock_descriptor()
+                    if held is not None:
+                        remove_layout_at(held)
+                    else:  # pragma: no cover - Windows has no descriptor to walk
+                        remove_layout(target)
                     raise
         except BaseException:
             _remove_made(missing)
