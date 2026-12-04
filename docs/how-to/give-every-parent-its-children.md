@@ -213,7 +213,7 @@ Five things hold, whatever the seed:
 |---|---|
 | `emit` | The child expose, the table that holds the foreign key. Required. |
 | `relationship` | The name of a relationship that expose declares in its contract, `semantics.relationships[].name`. Required, and at most one entry per relationship. |
-| `minChildren` | A whole number, default `0`. Every parent the condition admits has at least that many children. |
+| `minChildren` | A whole number written without a fraction (`2`, not `2.0`), default `0`. Every parent the condition admits has at least that many children. |
 | `parentWhen` | A FLUID SQL/1 predicate over the parent expose's own columns. Only a parent whose final row makes it true has children, and every other parent has none. With no condition every parent is eligible. |
 | `children` | The shape of the number of children per parent, in the spelling of a fidelity column: `levels` with `levelWeights`, or `bins` with `binWeights`, over whole counts. Each level is one count. Each bin is the whole counts from its lower edge up to the next edge, and the last bin holds its upper edge. A bin spreads its parents evenly over its counts. With no `children` the children are spread as evenly as whole counts allow. |
 | `tolerance` | A decimal, default `0.10`: the largest total variation distance a check of children per parent allows against a profile. |

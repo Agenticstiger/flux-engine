@@ -671,7 +671,7 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   run's privacy receipt. Any rule broken, or any check that could not be made, is refused (`FLX-4011`) by its name; a
   keyless bundle is refused as unverifiable here. A statement that passes is reported with its notes.
 - `fluxsim verify` fails a run whose output leaves a parent with fewer children than a relationship's `minChildren`
-  in the contract (FLUID 0.7.7, a whole number of 0 or more, default 0), with `FLX-2124`. It reads the contract's
+  in the contract (FLUID 0.7.7, a whole number of 0 or more, default 0), with `FLX-2124`. Under `--update-golden` a failing run reports the same code as without it, a fidelity refusal ranking above `FLX-2124`. It reads the contract's
   declared minimum, not the bundle's `counts` entry, so a layout that cannot carry a minimum, such as the foreign
   key's spread, is held to it too. For each relationship of an emitted child table whose parent is emitted, it
   counts the child rows of every parent key in the output over the key columns, a parent with no child as none and
@@ -683,7 +683,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   whose key is NULL is no parent of any child, so it is not held to the minimum. A run below the minimum is not
   met: the scorecard's `met` is false and `fluxsim ship` withholds it. A contract with no `minChildren`, or 0,
   gives the `verify` output it gave before. The contract's minimum is read with the relationship's keys: a value
-  that is not a whole number of 0 or more, is above 2^62, or is above 1 on a `one_to_one` relationship is refused
+  that is not a whole number of 0 or more written without a fraction (`2.0` is refused, as the run directory's copy of
+  a contract writes every decimal as a string), is above 2^62, or is above 1 on a `one_to_one` relationship is refused
   with `FLX-3005`, naming the relationship. A `one_to_one` relationship with `minChildren` above 1 is refused by
   `plan` and `run`, so a plan recorded from such a contract no longer applies.
 

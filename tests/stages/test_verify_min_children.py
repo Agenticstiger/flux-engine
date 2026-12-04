@@ -106,13 +106,14 @@ def _ran(
     return tmp_path / "bundle", str(outcome.artifacts["plan"]["run_id"])
 
 
-def _verified(tmp_path: Path, bundle: Path, run_id: str) -> Any:
+def _verified(tmp_path: Path, bundle: Path, run_id: str, **more: Any) -> Any:
     return verify(
         bundle,
         run_id=run_id,
         state_dir=tmp_path / "state",
         allow_declared_baseline_drift=True,
         profile=tmp_path / SHOP[1],
+        **more,
     )
 
 
@@ -428,6 +429,19 @@ def test_a_fidelity_refusal_keeps_its_code_when_a_parent_is_short_too(
     bundle, run_id = _spread_run(tmp_path)
     monkeypatch.setattr(verify_module, "_refusal_code", lambda *_a, **_k: "FLX-5037")
     result = _verified(tmp_path, bundle, run_id)
+    assert result.exit_code == 1
+    assert result.artifacts["minChildrenConformance"]["code"] == CODE
+    assert result.error_code == "FLX-5037"
+
+
+def test_the_golden_path_ranks_a_refusal_above_a_short_parent_as_verify_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    verify_module = importlib.import_module("flux_engine.stages.verify")
+
+    bundle, run_id = _spread_run(tmp_path)
+    monkeypatch.setattr(verify_module, "_refusal_code", lambda *_a, **_k: "FLX-5037")
+    result = _verified(tmp_path, bundle, run_id, update_golden=True, reason="intended")
     assert result.exit_code == 1
     assert result.artifacts["minChildrenConformance"]["code"] == CODE
     assert result.error_code == "FLX-5037"

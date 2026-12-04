@@ -49,7 +49,6 @@ that disagrees with the first, so that check is this module's own.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from decimal import Decimal
 from typing import (
     Any,
     Callable,
@@ -556,26 +555,27 @@ def _relationship(
 def _min_children(entry: Mapping[str, Any], where: str, cardinality: str) -> int:
     """A relationship's ``minChildren``: a whole number of 0 or more, ``0`` when it declares none.
 
-    As the schema reads it: an integer (the exact loader reads ``2.0`` as an integral decimal, as
-    ``counts`` does), so a bool, a string and a number with a fraction are not one. It is at most
-    what a ``counts`` entry takes, and at most 1 on a ``one_to_one`` relationship, whose parent has
-    no more than one child. The refusal names the relationship and never quotes the value.
+    As the schema reads it: an integer written without a fraction or an exponent. A decimal, ``2.0``
+    included, is refused: the run directory's copy of a contract is canonical JSON, which writes
+    every decimal as a string, so a minimum read from it as a decimal could not be read twice. A
+    bool, a string and a number with a fraction are not one either. It is at most what a ``counts``
+    entry takes, and at most 1 on a ``one_to_one`` relationship, whose parent has no more than one
+    child. The refusal names the relationship and never quotes the value.
     """
     if "minChildren" not in entry:
         return 0
     raw = entry["minChildren"]
-    whole: Optional[int] = None
-    if isinstance(raw, int) and not isinstance(raw, bool):
-        whole = raw
-    elif isinstance(raw, Decimal) and raw.is_finite() and raw == raw.to_integral_value():
-        whole = int(raw)
-    if whole is None or whole < 0:
-        raise FluxError(FLX_3005, f"{where}: minChildren is a whole number of 0 or more, such as 1")
-    if whole > _MOST_MINIMUM:
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        raise FluxError(
+            FLX_3005,
+            f"{where}: minChildren is a whole number of 0 or more written without a fraction, "
+            "such as 1",
+        )
+    if raw > _MOST_MINIMUM:
         raise FluxError(FLX_3005, f"{where}: minChildren is more than a counts entry takes")
-    if whole > 1 and cardinality == "one_to_one":
+    if raw > 1 and cardinality == "one_to_one":
         raise FluxError(FLX_3005, f"{where}: minChildren is at most 1 on a one_to_one relationship")
-    return whole
+    return raw
 
 
 def _key_columns(value: Any, where: str, code: ErrorCode = FLX_3005) -> Key:

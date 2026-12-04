@@ -3126,7 +3126,9 @@ def _update_golden_baseline(loaded: _Loaded, legs: _Legs, *, reason: Optional[st
                 **scorecard_extra,
             },
             stderr="refusing to update the golden baseline -- a leg failed: " + "; ".join(problems),
-            error_code=legs.error_code or legs.min_children_code,
+            error_code=_verdict_code(
+                legs.error_code, False, legs.refusal_code, legs.min_children_code
+            ),
         )
     golden = _golden(
         loaded.layout,

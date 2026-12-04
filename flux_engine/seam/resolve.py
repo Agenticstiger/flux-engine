@@ -2395,7 +2395,8 @@ def resolve_emit(loaded: LoadedBundle, *, simulation_id: str, emit_index: int = 
             raise
         contract_digest = None
     if isinstance(declared_digest, str):
-        assert contract_digest is not None  # a pinned emit's digest was taken, or refused
+        if contract_digest is None:
+            raise FluxError(FLX_1003, f"{where}: the contract's digest could not be taken")
         if declared_digest != contract_digest.value:
             raise FluxError(
                 FLX_3101,

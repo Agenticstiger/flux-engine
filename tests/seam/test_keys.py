@@ -196,10 +196,31 @@ def _minimum_of(**change: Any) -> int:
 
 @pytest.mark.parametrize(
     "value, expected",
-    [(0, 0), (1, 1), (12, 12), (Decimal("2"), 2), (Decimal("2.0"), 2), (1 << 62, 1 << 62)],
+    [(0, 0), (1, 1), (12, 12), (1 << 62, 1 << 62)],
 )
 def test_a_whole_number_is_a_minimum(value: Any, expected: int) -> None:
     assert _minimum_of(minChildren=value) == expected
+
+
+def test_a_minimum_read_from_a_run_directorys_copy_of_the_contract_compiles(
+    tmp_path: Path,
+) -> None:
+    """The copy is canonical JSON, which writes a decimal as a string: ``qos`` must not stop it."""
+    import json
+
+    from flux_engine.core.canonical import canonicalise
+    from flux_engine.seam.resolve import load_documents_exact
+
+    source = tmp_path / "contract.yml"
+    document = _orders_and_customers({**COMPOSITE, "minChildren": 2})
+    document["exposes"][0]["qos"] = {"completenessTarget": 0.95}
+    source.write_text(yaml.safe_dump(document), "utf-8")
+    (exact,) = load_documents_exact(source)
+    assert isinstance(exact["exposes"][0]["qos"]["completenessTarget"], Decimal)
+    copy_text = json.dumps(canonicalise(exact), sort_keys=True, ensure_ascii=False)
+    assert '"0.95"' in copy_text
+    (relationship,) = compile_keys(json.loads(copy_text)).expose("orders").relationships
+    assert relationship.min_children == 2
 
 
 def test_a_relationship_that_declares_no_minimum_has_none() -> None:
@@ -209,7 +230,7 @@ def test_a_relationship_that_declares_no_minimum_has_none() -> None:
 @pytest.mark.parametrize(
     "value",
     [-1, Decimal("-1"), Decimal("2.5"), 1.5, True, "1", None, Decimal("NaN"), Decimal("Infinity")]
-    + [(1 << 62) + 1, Decimal("1e400")],
+    + [Decimal("2"), Decimal("2.0"), 2.0, (1 << 62) + 1, Decimal("1e400")],
 )
 def test_a_minimum_that_is_not_a_whole_number_of_0_or_more_is_refused(value: Any) -> None:
     with pytest.raises(FluxError) as caught:
