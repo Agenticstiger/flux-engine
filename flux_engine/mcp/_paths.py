@@ -31,12 +31,22 @@ _ABSOLUTE = re.compile(r"(?<![\w.])(?:[A-Za-z]:[\\/]|\\+(?=\S)|/(?=\S)|~(?=[/\\A
 
 
 class ProjectRoot:
-    """The directory a server serves, as the real directory it is."""
+    """The directory a server serves, as the real directory it is.
+
+    The top of a file system (``/`` or a drive root) and the user's home directory are refused:
+    a root that wide is not one project.
+    """
 
     def __init__(self, path: Union[str, "os.PathLike[str]"]) -> None:
         resolved = Path(os.path.realpath(path))
         if not resolved.is_dir():
             raise ToolFailure("the project root is not a directory")
+        home = Path(os.path.realpath(os.path.expanduser("~")))
+        if resolved == Path(resolved.anchor) or resolved == home:
+            raise ToolFailure(
+                "the project root is the top of the file system or the home directory: "
+                "pass the project directory with --root"
+            )
         self._root = resolved
 
     @property
@@ -44,8 +54,12 @@ class ProjectRoot:
         """The root, resolved once when the server starts."""
         return self._root
 
-    def resolve(self, text: object) -> Path:
-        """The path *text* names inside the root; a refusal if it leaves the root or crosses a link."""
+    def resolve(self, text: object, *, file: bool = False) -> Path:
+        """The path *text* names inside the root; a refusal if it leaves the root or crosses a link.
+
+        With *file* the last part may be a regular file (never a link), and every part before it a
+        directory.
+        """
         if not isinstance(text, str) or not text or "\x00" in text or len(text) > _MAX_PATH:
             raise ToolFailure("a path is a short, non-empty text")
         joined = os.path.normpath(text if os.path.isabs(text) else os.path.join(self._root, text))
@@ -54,9 +68,11 @@ class ProjectRoot:
         except ValueError:
             raise ToolFailure("the path leaves the project root") from None
         current = self._root
-        for part in relative.parts:
+        for index, part in enumerate(relative.parts):
             current = current / part
             if not os.path.lexists(current):
+                break
+            if file and index == len(relative.parts) - 1 and safeio.is_regular_file(current):
                 break
             try:
                 safeio.require_real_directory(current)

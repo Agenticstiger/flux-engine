@@ -171,7 +171,7 @@ def test_a_plain_run_loads_no_stage_it_does_not_call_and_stays_within_its_module
 #: Optional libraries that only one command each may import: a terminal user interface (`[tui]`),
 #: an MCP server (`[mcp]`) and the separately installed ``flux-engine-agentic`` distribution, whose
 #: import name is ``flux_engine_agentic``. None of them may load when the help is printed.
-_COMMAND_ONLY_LIBRARIES = ("textual", "mcp", "flux_engine_agentic")
+_COMMAND_ONLY_LIBRARIES = ("textual", "mcp", "mcp_types", "flux_engine_agentic")
 
 _HELP_PROBE = (
     "import contextlib, io, sys\n"

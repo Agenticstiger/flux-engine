@@ -37,10 +37,13 @@ from flux_engine.api.clone import (
 )
 from flux_engine.api.stages import StageResult, failure_result
 from flux_engine.clone.control import MAX_WAIT_SECONDS
-from flux_engine.clone.run import CloneError, CloneUsageError
+from flux_engine.clone.run import CloneError, CloneUsageError, parse_pace
+from flux_engine.clone.run import _utc_text as utc_text
 from flux_engine.core.errors import FluxError
 
 __all__ = [
+    "CloneError",
+    "CloneUsageError",
     "Glance",
     "Reading",
     "UpOptions",
@@ -48,6 +51,7 @@ __all__ = [
     "glance_at",
     "head_stage",
     "list_stage",
+    "parse_pace",
     "peek_stage",
     "reading_of",
     "resume_stage",
@@ -56,6 +60,7 @@ __all__ = [
     "try_stage",
     "up_plan_stage",
     "up_stage",
+    "utc_text",
     "view_of",
 ]
 
@@ -966,7 +971,7 @@ def _up(request: _UpRequest) -> StageResult:
 
 
 def _bundle_facts(bundle: Union[str, Path, None], profile: Union[str, Path, None]) -> Any:
-    """The digest of what a clone would be made of, and the badge it would carry.
+    """The digest of what a clone would be made of, the badge it would carry, and its profile's digest.
 
     The demo world is the files the engine ships, as shipped. A bundle is opened (the refusals of
     ``fluxsim run`` for a directory that is no bundle, and for a pin the run is not given the
@@ -980,7 +985,7 @@ def _bundle_facts(bundle: Union[str, Path, None], profile: Union[str, Path, None
         from flux_engine.clone.demo import demo_files
 
         shipped = {entry.name: sha256_hex(entry.data) for entry in demo_files()}
-        return digest_of_document(shipped, subject="demo world").value, badge_of_pin(False)
+        return digest_of_document(shipped, subject="demo world").value, badge_of_pin(False), None
     from flux_engine.core.kernels import DEFAULT_KERNEL
     from flux_engine.seam.profile import require_profile
     from flux_engine.seam.resolve import load_bundle, profile_reference
@@ -988,11 +993,20 @@ def _bundle_facts(bundle: Union[str, Path, None], profile: Union[str, Path, None
 
     loaded = load_bundle(Path(bundle))
     pinned = False
+    profile_digest: Optional[str] = None
     for simulation_id in loaded.simulation_ids():
         pin = profile_reference(loaded.simulation(simulation_id), where=simulation_id)
-        require_profile(pin, Path(profile) if profile is not None else None, where=simulation_id)
+        held = require_profile(
+            pin, Path(profile) if profile is not None else None, where=simulation_id
+        )
         pinned = pinned or pin is not None
-    return input_digest_of(loaded, kernel=DEFAULT_KERNEL).ref.value, badge_of_pin(pinned)
+        if held is not None:
+            profile_digest = held.digest.value
+    return (
+        input_digest_of(loaded, kernel=DEFAULT_KERNEL).ref.value,
+        badge_of_pin(pinned),
+        profile_digest,
+    )
 
 
 @dataclass(frozen=True)
@@ -1018,8 +1032,9 @@ def up_plan_stage(
     pace, the tick, an ``until``, a clone directory that holds anything; and that a detached start
     is possible here), and that *bundle* opens or is the demo world. The artifacts name the clone
     directory and state directory, the tick length, the world (``demo`` or ``bundle``), the digest
-    of what the clone would be made of (``bundleDigest``) and its ``badge``. A surface that shows
-    a plan before it starts one calls this.
+    of what the clone would be made of (``bundleDigest``), its ``badge`` and the digest of the
+    profile it is made with (``profileDigest``, ``None`` when the bundle pins none). A surface
+    that shows a plan before it starts one calls this.
     """
     chosen = options or UpOptions()
 
@@ -1041,7 +1056,7 @@ def up_plan_stage(
         plan = _check_up(request)
         _require_detach_possible()
         _fluxsim()
-        digest, badge = _bundle_facts(bundle, chosen.profile)
+        digest, badge, profile_digest = _bundle_facts(bundle, chosen.profile)
         return StageResult(
             stage="clone-up-plan",
             exit_code=0,
@@ -1052,6 +1067,7 @@ def up_plan_stage(
                 "world": "demo" if bundle is None else "bundle",
                 "bundleDigest": digest,
                 "badge": badge,
+                "profileDigest": profile_digest,
             },
         )
 

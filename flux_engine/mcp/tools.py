@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from flux_engine.mcp._errors import ToolFailure
@@ -102,9 +103,10 @@ _WRITE: Tuple[ToolSpec, ...] = (
     ToolSpec(
         "clone_up_prepare",
         "Plan starting a clone as a detached process: a bundle under the root, or the built-in "
-        "demo world. Needs ticks, until or a pace other than max. Changes nothing; refuses what "
-        "the start would refuse, and returns the plan (with the bundle's digest and the privacy "
-        "badge) and a single-use token for clone_up_complete. "
+        "demo world. A bundle that pins a profile needs the profile argument, a file under the "
+        "root. Needs ticks, until or a pace other than max. Changes nothing; refuses what the "
+        "start would refuse, and returns the plan (with the bundle's and the profile's digests "
+        "and the privacy badge) and a single-use token for clone_up_complete. "
         + _ROOT
         + " "
         + _WRITE_RULE
@@ -114,7 +116,8 @@ _WRITE: Tuple[ToolSpec, ...] = (
     ToolSpec(
         "clone_up_complete",
         "Start the clone that clone_up_prepare planned. Takes its token and the same arguments; "
-        "refused if the bundle changed since the plan. " + _WRITE_RULE,
+        "refused if the bundle or the profile changed since the plan. It waits up to "
+        f"{_UP_TIMEOUT:g} seconds for the clone to start. " + _WRITE_RULE,
         write=True,
         read_only=False,
         idempotent=False,
@@ -205,6 +208,42 @@ def _clamp_text(text: str) -> str:
     return text if len(text) <= _MESSAGE_LIMIT else text[:_MESSAGE_LIMIT] + "..."
 
 
+def _optional_text(value: object, name: str) -> Optional[str]:
+    """*value* when it is text, ``None`` when it is absent; a failure for anything else."""
+    if value is None or isinstance(value, str):
+        return value
+    raise ToolFailure(f"{name} is text")
+
+
+def _optional_whole(value: object, name: str) -> Optional[int]:
+    """*value* when it is a whole number, ``None`` when it is absent; a failure for anything else."""
+    if value is None or (isinstance(value, int) and not isinstance(value, bool)):
+        return value
+    raise ToolFailure(f"{name} is a whole number")
+
+
+@dataclass(frozen=True)
+class _Start:
+    """The arguments of a start as a client gave them, whatever their type."""
+
+    bundle: object
+    clone_dir: object
+    tick: object
+    pace: object
+    ticks: object
+    until: object
+    profile: object
+
+
+@dataclass(frozen=True)
+class _Resolved:
+    """The paths of a start, resolved inside the root."""
+
+    bundle: Optional[Path]
+    clone_dir: Optional[Path]
+    profile: Optional[Path]
+
+
 class ToolSet:
     """The handlers of the tools, for one project *root*.
 
@@ -230,7 +269,7 @@ class ToolSet:
         text = self.root.scrub((stage.stderr or "").strip()) or f"{stage.stage} failed"
         if code and not text.startswith(code):
             text = f"{code}: {text}"
-        return ToolFailure(_clamp_text(text))
+        return ToolFailure(_clamp_text(text.replace("with --profile", "as the profile argument")))
 
     def _require(self, result: Any) -> Any:
         if not result.success:
@@ -341,57 +380,61 @@ class ToolSet:
 
     # up
 
-    def _up_arguments(
-        self,
-        bundle: Optional[str],
-        clone_dir: Optional[str],
-        tick: Optional[str],
-        pace: Optional[str],
-        ticks: Optional[int],
-        until: Optional[str],
-    ) -> Tuple[Dict[str, Any], Any, Any]:
-        bundle_path = None if bundle is None else self.root.resolve(bundle)
+    def _start_paths(self, start: "_Start") -> "_Resolved":
+        """The arguments of a start checked and resolved inside the root, before anything is planned."""
+        bundle_path = None if start.bundle is None else self.root.resolve(start.bundle)
         if bundle_path is not None and not bundle_path.is_dir():
             raise ToolFailure("the bundle is not a directory under the project root")
-        target = None if clone_dir is None else self.root.resolve(clone_dir)
+        target = None if start.clone_dir is None else self.root.resolve(start.clone_dir)
+        profile_path = (
+            None if start.profile is None else self.root.resolve(start.profile, file=True)
+        )
+        if profile_path is not None and not profile_path.is_file():
+            raise ToolFailure("the profile is not a file under the project root")
         self.root.resolve(STATE_DIRECTORY)
+        return _Resolved(bundle_path, target, profile_path)
+
+    def _up_arguments(self, start: "_Start") -> Tuple[Dict[str, Any], "_Resolved"]:
+        """What the token is bound to, and the paths the start uses."""
+        text = _optional_text
+        pace, tick, until = (
+            text(start.pace, "pace"),
+            text(start.tick, "tick"),
+            text(start.until, "until"),
+        )
+        ticks = _optional_whole(start.ticks, "ticks")
+        paths = self._start_paths(start)
         if ticks is None and until is None and (pace is None or pace.strip() == "max"):
             raise ToolFailure(
                 "give ticks or until, or a pace other than max: a clone would never stop"
             )
         arguments = {
-            "bundle": None if bundle_path is None else self.root.relative(bundle_path),
-            "clone_dir": None if target is None else self.root.relative(target),
+            "bundle": None if paths.bundle is None else self.root.relative(paths.bundle),
+            "clone_dir": None if paths.clone_dir is None else self.root.relative(paths.clone_dir),
             "tick": tick,
             "pace": pace,
             "ticks": ticks,
             "until": until,
+            "profile": None if paths.profile is None else self.root.relative(paths.profile),
         }
-        return arguments, bundle_path, target
+        return arguments, paths
 
-    async def _up_facts(
-        self,
-        bundle_path: Any,
-        target: Any,
-        tick: Optional[str],
-        pace: Optional[str],
-        ticks: Optional[int],
-        until: Optional[str],
-    ) -> Dict[str, Any]:
+    async def _up_facts(self, arguments: Dict[str, Any], paths: "_Resolved") -> Dict[str, Any]:
         """What a detached start of these arguments would do, after the checks the start runs first."""
         from flux_engine.clone import stages
 
         result = self._require(
             await asyncio.to_thread(
                 stages.up_plan_stage,
-                bundle_path,
+                paths.bundle,
                 stages.UpOptions(
-                    ticks=ticks,
-                    until=until,
-                    clone_dir=target,
-                    tick=tick,
-                    pace=pace,
+                    ticks=arguments["ticks"],
+                    until=arguments["until"],
+                    clone_dir=paths.clone_dir,
+                    tick=arguments["tick"],
+                    pace=arguments["pace"],
                     state_dir=self.root.path / STATE_DIRECTORY,
+                    profile=paths.profile,
                 ),
             )
         )
@@ -399,8 +442,12 @@ class ToolSet:
 
     @staticmethod
     def _up_content(facts: Dict[str, Any]) -> Dict[str, Any]:
-        """What the plan of a start is made over: the bundle's digest and the badge the clone gets."""
-        return {"bundle digest": facts["bundleDigest"], "badge": facts["badge"].text}
+        """What the plan of a start is made over: the bundle's and the profile's digests and the badge."""
+        return {
+            "bundle digest": facts["bundleDigest"],
+            "profile digest": facts["profileDigest"],
+            "badge": facts["badge"].text,
+        }
 
     async def clone_up_prepare(
         self,
@@ -410,26 +457,32 @@ class ToolSet:
         pace: Optional[str] = None,
         ticks: Optional[int] = None,
         until: Optional[str] = None,
+        profile: Optional[str] = None,
     ) -> Dict[str, Any]:
         self._writes()
-        arguments, bundle_path, target = self._up_arguments(
-            bundle, clone_dir, tick, pace, ticks, until
-        )
-        facts = await self._up_facts(bundle_path, target, tick, pace, ticks, until)
+        start = _Start(bundle, clone_dir, tick, pace, ticks, until, profile)
+        arguments, paths = self._up_arguments(start)
+        facts = await self._up_facts(arguments, paths)
         stop = (
-            f"after {ticks} ticks"
-            if ticks is not None
-            else f"at {until}" if until is not None else "until clone_stop_complete stops it"
+            f"after {arguments['ticks']} ticks"
+            if arguments["ticks"] is not None
+            else (
+                f"at {arguments['until']}"
+                if arguments["until"] is not None
+                else "until clone_stop_complete stops it"
+            )
         )
         plan = {
             "action": "start a clone as a detached process of its own",
             "world": arguments["bundle"] or "the built-in demo world",
             "bundleDigest": facts["bundleDigest"],
+            "profile": arguments["profile"],
+            "profileDigest": facts["profileDigest"],
             "badge": facts["badge"].text,
             "cloneDir": self.root.relative(facts["cloneDir"]),
             "stateDir": STATE_DIRECTORY,
-            "tick": tick or "P1D",
-            "pace": pace or "max",
+            "tick": arguments["tick"] or "P1D",
+            "pace": arguments["pace"] or "max",
             "stops": stop,
         }
         return self._plan("clone_up_prepare", arguments, plan, self._up_content(facts))
@@ -437,30 +490,31 @@ class ToolSet:
     async def clone_up_complete(
         self,
         token: str,
-        bundle: Optional[str] = None,
-        clone_dir: Optional[str] = None,
-        tick: Optional[str] = None,
-        pace: Optional[str] = None,
-        ticks: Optional[int] = None,
-        until: Optional[str] = None,
+        bundle: Any = None,
+        clone_dir: Any = None,
+        tick: Any = None,
+        pace: Any = None,
+        ticks: Any = None,
+        until: Any = None,
+        profile: Any = None,
     ) -> Dict[str, Any]:
         from flux_engine import engine
 
         self._writes()
         spent = self.tokens.spend(token)
-        arguments, bundle_path, target = self._up_arguments(
-            bundle, clone_dir, tick, pace, ticks, until
-        )
-        facts = await self._up_facts(bundle_path, target, tick, pace, ticks, until)
+        start = _Start(bundle, clone_dir, tick, pace, ticks, until, profile)
+        arguments, paths = self._up_arguments(start)
+        facts = await self._up_facts(arguments, paths)
         spent.verify("clone_up_prepare", arguments, self._up_content(facts))
         result = self._require(
             await engine.clone_up(
-                bundle_path,
-                ticks=ticks,
-                until=until,
-                clone_dir=target,
-                tick=tick,
-                pace=pace,
+                paths.bundle,
+                ticks=arguments["ticks"],
+                until=arguments["until"],
+                clone_dir=paths.clone_dir,
+                tick=arguments["tick"],
+                pace=arguments["pace"],
+                profile=paths.profile,
                 detach=True,
                 state_dir=self.root.path / STATE_DIRECTORY,
                 timeout=_UP_TIMEOUT,
@@ -556,32 +610,36 @@ class ToolSet:
     async def clone_pause_prepare(self, clone_dir: str) -> Dict[str, Any]:
         return await self._prepare_control("pause", clone_dir, ("running",))
 
-    async def clone_pause_complete(self, token: str, clone_dir: str) -> Dict[str, Any]:
+    async def clone_pause_complete(self, token: str, clone_dir: Any = None) -> Dict[str, Any]:
         self._writes()
         return await self._complete_control("pause", self.tokens.spend(token), clone_dir)
 
     async def clone_resume_prepare(self, clone_dir: str) -> Dict[str, Any]:
         return await self._prepare_control("resume", clone_dir, ("paused",))
 
-    async def clone_resume_complete(self, token: str, clone_dir: str) -> Dict[str, Any]:
+    async def clone_resume_complete(self, token: str, clone_dir: Any = None) -> Dict[str, Any]:
         self._writes()
         return await self._complete_control("resume", self.tokens.spend(token), clone_dir)
 
     async def clone_stop_prepare(self, clone_dir: str) -> Dict[str, Any]:
         return await self._prepare_control("stop", clone_dir, ("running", "paused"))
 
-    async def clone_stop_complete(self, token: str, clone_dir: str) -> Dict[str, Any]:
+    async def clone_stop_complete(self, token: str, clone_dir: Any = None) -> Dict[str, Any]:
         self._writes()
         return await self._complete_control("stop", self.tokens.spend(token), clone_dir)
 
     @staticmethod
-    def _check_pace(pace: str) -> None:
-        from flux_engine.clone.run import CloneUsageError, parse_pace
+    def _check_pace(pace: object) -> str:
+        """*pace* when it is a pace the clone takes; a failure for anything else."""
+        from flux_engine.clone import stages
 
+        if not isinstance(pace, str):
+            raise ToolFailure("pace is text: max, realtime, xN or live")
         try:
-            parse_pace(pace)
-        except CloneUsageError as error:
+            stages.parse_pace(pace)
+        except stages.CloneUsageError as error:
             raise ToolFailure(str(error)) from None
+        return pace
 
     async def clone_speed_prepare(self, clone_dir: str, pace: str) -> Dict[str, Any]:
         self._writes()
@@ -590,11 +648,14 @@ class ToolSet:
             "speed", clone_dir, ("running", "paused"), {"pace": pace}
         )
 
-    async def clone_speed_complete(self, token: str, clone_dir: str, pace: str) -> Dict[str, Any]:
+    async def clone_speed_complete(
+        self, token: str, clone_dir: Any = None, pace: Any = None
+    ) -> Dict[str, Any]:
         self._writes()
         spent = self.tokens.spend(token)
-        self._check_pace(pace)
-        return await self._complete_control("speed", spent, clone_dir, {"pace": pace})
+        return await self._complete_control(
+            "speed", spent, clone_dir, {"pace": self._check_pace(pace)}
+        )
 
     def handler(self, name: str) -> Callable[..., Any]:
         """The handler of tool *name*."""

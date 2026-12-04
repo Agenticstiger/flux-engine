@@ -645,6 +645,92 @@ def test_a_token_that_is_late_is_spent_too(scratch: Path, fake: FakeEngine) -> N
         _run(writer.clone_pause_complete(token, "one"))
 
 
+@pytest.fixture()
+def pinned(scratch: Path) -> Path:
+    """The project of ``scratch`` with a bundle that pins a profile, and that profile, in it."""
+    import shutil
+
+    from tests.overlays import ORDERS_PROFILE, init_orders
+
+    init_orders(scratch / "orders")
+    shutil.copy(ORDERS_PROFILE, scratch / "profile.json")
+    return scratch
+
+
+@POSIX
+def test_a_start_takes_a_profile_and_binds_its_digest(pinned: Path, fake: FakeEngine) -> None:
+    writer = _writer(pinned)
+    arguments = {
+        "bundle": "orders",
+        "pace": "x60",
+        "clone_dir": "fresh",
+        "profile": "profile.json",
+    }
+    prepared = _run(writer.clone_up_prepare(**arguments))
+    plan = prepared["plan"]
+    assert plan["profile"] == "profile.json" and plan["profileDigest"].startswith("sha256:")
+    assert writer.tokens._entries[prepared["token"]].content["profile digest"] == (
+        plan["profileDigest"]
+    )
+    assert str(pinned) not in str(prepared)
+    _run(writer.clone_up_complete(prepared["token"], **arguments))
+    (call,) = [arguments for verb, arguments in fake.calls if verb == "up"]
+    assert Path(call["profile"]) == (pinned / "profile.json").resolve()
+    other = _run(writer.clone_up_prepare(**arguments))
+    with pytest.raises(ToolFailure, match="other arguments"):
+        _run(writer.clone_up_complete(other["token"], **{**arguments, "pace": "x61"}))
+    third = _run(writer.clone_up_prepare(**arguments))
+    with pytest.raises(ToolFailure, match="profile argument"):
+        _run(writer.clone_up_complete(third["token"], bundle="orders", pace="x60"))
+
+
+@POSIX
+def test_a_start_that_needs_a_profile_names_the_profile_argument(pinned: Path) -> None:
+    writer = _writer(pinned)
+    with pytest.raises(ToolFailure, match="FLX-3109") as caught:
+        _run(writer.clone_up_prepare(bundle="orders", pace="x60"))
+    assert "profile argument" in str(caught.value) and "--profile" not in str(caught.value)
+
+
+@POSIX
+def test_a_profile_is_resolved_inside_the_root_like_every_path(pinned: Path) -> None:
+    writer = _writer(pinned)
+    with pytest.raises(ToolFailure, match="leaves the project root"):
+        _run(writer.clone_up_prepare(bundle="orders", pace="x60", profile="../profile.json"))
+    with pytest.raises(ToolFailure, match="profile is not a file"):
+        _run(writer.clone_up_prepare(bundle="orders", pace="x60", profile="world"))
+    with pytest.raises(ToolFailure, match="demo world pins none"):
+        _run(writer.clone_up_prepare(pace="x60", profile="profile.json"))
+
+
+@POSIX
+def test_a_complete_call_that_fails_the_schema_still_spends_its_token(
+    scratch: Path, fake: FakeEngine
+) -> None:
+    async def work(client: Client) -> None:
+        async def token_of(tool: str, arguments: Dict[str, Any]) -> str:
+            return str(_payload(await client.call_tool(f"{tool}_prepare", arguments))["token"])
+
+        async def refused_then_spent(tool: str, bad: Dict[str, Any], good: Dict[str, Any]) -> None:
+            token = await token_of(tool, good)
+            first = await client.call_tool(f"{tool}_complete", {"token": token, **bad})
+            assert first.is_error, tool
+            second = await client.call_tool(f"{tool}_complete", {"token": token, **good})
+            assert second.is_error and "unknown or was already used" in _text(second), tool
+
+        await refused_then_spent("clone_stop", {"clone_dir": 5}, {"clone_dir": "one"})
+        await refused_then_spent("clone_pause", {}, {"clone_dir": "one"})
+        speed = {"clone_dir": "one", "pace": "x60"}
+        await refused_then_spent("clone_speed", {"clone_dir": "one", "pace": 5}, speed)
+        await refused_then_spent("clone_speed", {"clone_dir": "one"}, speed)
+        start = {"pace": "x60", "clone_dir": "fresh"}
+        await refused_then_spent("clone_up", {"pace": "x60", "ticks": "three"}, start)
+        await refused_then_spent("clone_up", {"pace": ["x60"]}, start)
+
+    _with_client(scratch, work, allow_writes=True)
+    assert fake.calls == []
+
+
 # -- a result is what the command line prints with --json -----------------------------------------
 
 

@@ -10,7 +10,9 @@ import asyncio
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
+from typing import List
 
 import pytest
 
@@ -94,6 +96,17 @@ def test_a_root_that_is_not_a_directory_is_a_usage_error(
     assert "not a directory" in captured.err and captured.out == ""
 
 
+def test_a_root_that_is_the_top_of_the_file_system_is_a_usage_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pytest.importorskip("mcp")
+    from flux_engine.cli import main
+
+    assert main(["mcp", "--root", tmp_path.anchor]) == 2
+    captured = capsys.readouterr()
+    assert "pass the project directory" in captured.err and captured.out == ""
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="the control file is POSIX only")
 def test_a_stdio_session_lists_the_tools_and_keeps_standard_output_for_the_protocol(
     tmp_path: Path,
@@ -125,5 +138,68 @@ def test_a_stdio_session_lists_the_tools_and_keeps_standard_output_for_the_proto
         }
         refused = await client.call_tool("clone_status", {"clone_dir": "/etc"})
         assert refused.is_error and "leaves the project root" in refused.content[0].text
+        tried = await client.call_tool("clone_try", {"ticks": 1, "rows": 1})
+        assert not tried.is_error and tried.structured_content["result"]["kind"] == "try"
 
     asyncio.run(go())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the control file is POSIX only")
+def test_a_try_over_stdio_writes_nothing_but_protocol_lines_to_standard_output(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    pytest.importorskip("mcp")
+    fluxsim = Path(sys.executable).parent / "fluxsim"
+    requests = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "probe", "version": "0"},
+            },
+        },
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "clone_try", "arguments": {"ticks": 1, "rows": 1}},
+        },
+    ]
+    server = subprocess.Popen(
+        [str(fluxsim), "mcp", "--root", str(tmp_path)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    watchdog = threading.Timer(120, server.kill)
+    watchdog.start()
+    lines: List[str] = []
+    try:
+        assert server.stdin is not None and server.stdout is not None
+        server.stdin.write("".join(json.dumps(request) + "\n" for request in requests))
+        server.stdin.flush()
+        while True:
+            line = server.stdout.readline()
+            if not line:
+                break
+            lines.append(line)
+            if json.loads(line).get("id") == 2:
+                break
+        server.stdin.close()
+        server.wait(timeout=30)
+    finally:
+        watchdog.cancel()
+        server.kill()
+        server.wait()
+    messages = [json.loads(line) for line in lines]
+    assert all(message.get("jsonrpc") == "2.0" for message in messages), lines
+    answered = {message["id"]: message for message in messages if "id" in message}
+    assert set(answered) == {1, 2} and "error" not in answered[2], lines
+    assert answered[2]["result"]["isError"] is False

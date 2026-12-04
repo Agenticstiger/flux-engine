@@ -219,7 +219,47 @@ def test_scrub_hides_a_path_that_only_starts_like_the_root(root: ProjectRoot) ->
     assert root.scrub(f"in {root.path}") == "in ."
 
 
+def test_the_top_of_the_file_system_and_the_home_directory_are_refused_as_a_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(ToolFailure, match="pass the project directory"):
+        ProjectRoot(Path(tmp_path.anchor))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    with pytest.raises(ToolFailure, match="pass the project directory") as caught:
+        ProjectRoot(tmp_path)
+    assert str(tmp_path) not in str(caught.value)
+    (tmp_path / "project").mkdir()
+    assert ProjectRoot(tmp_path / "project").path == (tmp_path / "project").resolve()
+
+
 def test_a_root_that_is_not_a_directory_is_refused(tmp_path: Path) -> None:
     (tmp_path / "file").write_text("x")
     with pytest.raises(ToolFailure):
         ProjectRoot(tmp_path / "file")
+
+
+def test_no_surface_imports_the_clone_run_module() -> None:
+    """The MCP server and the terminal view reach a clone through the stage functions alone."""
+    import ast
+
+    root = Path(__file__).resolve().parents[2] / "flux_engine"
+    offenders: List[str] = []
+    for path in [*(root / "mcp").glob("*.py"), *(root / "clone" / "tui").glob("*.py")]:
+        for node in ast.walk(ast.parse(path.read_text("utf-8"))):
+            names: List[str] = []
+            if isinstance(node, ast.ImportFrom) and node.module is not None:
+                names = [node.module] + [f"{node.module}.{alias.name}" for alias in node.names]
+            elif isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            if any(name == "flux_engine.clone.run" for name in names):
+                offenders.append(str(path.relative_to(root)))
+    assert offenders == []
+
+
+def test_the_stage_functions_give_a_surface_the_pace_and_the_date_text() -> None:
+    from flux_engine.clone import stages
+
+    assert stages.parse_pace("x60").kind == "scaled"
+    assert stages.utc_text(0) == "1970-01-01T00:00:00Z"
+    assert issubclass(stages.CloneUsageError, Exception) and stages.CloneError is not None

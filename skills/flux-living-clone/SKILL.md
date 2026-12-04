@@ -1,6 +1,6 @@
 ---
 name: flux-living-clone
-description: "Tries, starts and steers a living clone of a FLUX world: a clone that runs forward on a clock and writes a record of each tick. Runs the built-in demo world with fluxsim clone try; starts a clone with fluxsim clone up; reads it with fluxsim clone status; and pauses, resumes, speeds up or stops it. Explains the privacy badge and the MCP tools of fluxsim mcp (read-only by default, writes only with --allow-writes, each write a prepare step and a complete step). Use when the user asks to try, start, watch, pause, speed up or stop a living clone, or to let an agent look at one."
+description: "Tries, starts and steers a living clone of a FLUX world: a clone that runs forward on a clock and writes a record of each tick. Runs the built-in demo world with fluxsim clone try; starts a clone with fluxsim clone up; reads it with fluxsim clone status; and pauses, resumes, speeds up or stops it. Explains the privacy badge and the MCP tools of fluxsim mcp (read-only by default, writes only with --allow-writes, each write a prepare step and a complete step). Use when the user asks to try, start, watch, pause, speed up or stop a living clone, or to let an MCP client read one."
 license: Apache-2.0
 compatibility: "Needs the fluxsim command line (the flux-sim-engine package) on PATH. Steering a running clone needs a POSIX system. Runs locally and needs no network."
 ---
@@ -75,9 +75,9 @@ fluxsim clone speed ./clone x60
 fluxsim clone stop ./clone
 ```
 
-A clone nobody runs cannot be paused or sped up. `fluxsim clone resume` on a stopped clone resumes it from its latest checkpoint. At pace max, which is the default, it needs `--ticks` or `--until` to know where to stop; at another pace, such as `--pace x3600`, it runs on until it is stopped.
+A clone nobody runs cannot be paused or sped up. `fluxsim clone resume` on a stopped clone resumes it from its latest checkpoint. At pace max, which is the default, a clone with no reach needs `--ticks` or `--until` to know where to stop, and one with a reach runs to it; at another pace, such as `--pace x3600`, it runs on until it is stopped.
 
-## 5. Let an agent look: the MCP tools
+## 5. Let an MCP client read one: the MCP tools
 
 `fluxsim mcp` serves tools over standard input and output for the clones under one project root. The person starts it and sets what it may do; you do not.
 
@@ -86,7 +86,7 @@ fluxsim mcp --root .
 ```
 
 - Read-only by default: list the clones, read one's status, peek at its last committed rows (each row a mapping of column to value, bounded in ticks, rows, streams and bytes) and try the demo world. Every path is relative to the root and may not leave it or cross a link.
-- With `--allow-writes`, which only the person sets on the command line, a start (detached), pause, resume, speed and stop are added. Writing needs that flag and a plan shown to the person. Each is two tools. The prepare tool changes nothing: it refuses what the complete tool would refuse and returns the plan and a single-use token that lasts two minutes. Show the plan to the user and wait for a yes. Then call the complete tool with the token and the same arguments. A token is spent when it is presented: one used twice, used late, used with other arguments, or used after the bundle or the clone changed is refused, and then you prepare again.
+- With `--allow-writes`, which only the person sets on the command line, a start (detached, and with the profile a bundle pins, when it pins one), pause, resume, speed and stop are added. Writing needs that flag and a plan shown to the person. Each is two tools. The prepare tool changes nothing: it refuses what the complete tool would refuse and returns the plan and a single-use token that lasts two minutes. Show the plan to the user and wait for a yes. Then call the complete tool with the token and the same arguments. A token is spent when it is presented: one used twice, used late, used with other arguments, or used after the bundle or the clone changed is refused, and then you prepare again.
 - If the tools are not there, the server was started without the extra or without `--allow-writes`. Say so; do not look for another way.
 
 ## More

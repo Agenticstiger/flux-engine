@@ -25,7 +25,6 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from flux_engine.clone import browse, stages
-from flux_engine.clone.run import CloneError
 from flux_engine.core.errors import FluxError
 from flux_engine.seam.coverage import printable
 
@@ -56,7 +55,7 @@ HEADINGS = ("clone", "state", "tick", "ticks/s", "lag", "rows", "badge")
 _VERBS = ("pause", "resume", "speed", "stop")
 _USAGE = "commands: pause, resume, speed PACE, stop"
 #: What a reading or a glance may refuse with: the clone is not (or no longer) one that opens.
-_UNREADABLE = (FluxError, CloneError, OSError, ValueError)
+_UNREADABLE = (FluxError, stages.CloneError, OSError, ValueError)
 #: What a control request may raise besides a refusal it reports: shown, never a trace.
 READ_ERRORS = _UNREADABLE
 
@@ -244,9 +243,7 @@ def list_cells(entry: Entry) -> Tuple[str, ...]:
 
 
 def _instant(ms: int) -> str:
-    from flux_engine.clone.run import _utc_text
-
-    return _utc_text(ms)
+    return stages.utc_text(ms)
 
 
 def detail_lines(entry: Entry) -> List[str]:
