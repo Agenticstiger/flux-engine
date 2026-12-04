@@ -1049,3 +1049,79 @@ def test_a_ticks_sample_and_its_rows_are_read_only_views_and_its_counts_a_tuple(
     document = envelope(result)["artifacts"]["ticks"][0]
     assert isinstance(document["sample"], dict)
     assert all(isinstance(row, dict) for held in document["sample"].values() for row in held)
+
+
+# -- export, fork and gc ----------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("verb", ("export", "fork", "gc"))
+def test_export_fork_and_gc_are_coroutines_with_a_soft_timeout(verb: str) -> None:
+    function = getattr(engine, f"clone_{verb}")
+    assert asyncio.iscoroutinefunction(function)
+    timeout = inspect.signature(function).parameters["timeout"]
+    assert timeout.kind is inspect.Parameter.KEYWORD_ONLY and timeout.default is None
+
+
+def test_clone_export_writes_a_run_and_names_it_in_its_artifacts(
+    clone: Path, tmp_path: Path
+) -> None:
+    result = _run(engine.clone_export(clone, to=tmp_path / "out", state_dir=tmp_path / "state"))
+    assert result.success, result.stderr
+    assert result.stage == "clone-export"
+    artifacts = result.artifacts
+    assert artifacts["through"] == 3
+    assert Path(artifacts["runDir"]) == tmp_path / "out" / "runs" / artifacts["runId"]
+    assert envelope(result)["artifacts"]["runId"] == artifacts["runId"]
+
+
+def test_clone_export_refuses_a_target_that_exists_as_a_failed_result(
+    clone: Path, tmp_path: Path
+) -> None:
+    first = _run(engine.clone_export(clone, to=tmp_path / "out", state_dir=tmp_path / "state"))
+    assert first.success, first.stderr
+    again = _run(engine.clone_export(clone, to=tmp_path / "out", state_dir=tmp_path / "state"))
+    assert again.exit_code == 1 and not again.success
+    outside = _run(
+        engine.clone_export(clone, to=tmp_path / "x", through=9, state_dir=tmp_path / "state")
+    )
+    assert outside.exit_code == 2
+
+
+def test_clone_fork_makes_a_clone_that_resumes(clone: Path, tmp_path: Path) -> None:
+    result = _run(
+        engine.clone_fork(
+            clone,
+            clone_dir_new=tmp_path / "fork",
+            at=2,
+            ttl="PT6H",
+            state_dir=tmp_path / "state",
+        )
+    )
+    assert result.success, result.stderr
+    assert result.stage == "clone-fork"
+    assert result.artifacts["tick"] == 2 and result.artifacts["expires"] is not None
+    resumed = _run(engine.clone_resume(tmp_path / "fork", ticks=1))
+    assert resumed.success, resumed.stderr
+    bad = _run(engine.clone_fork(clone, clone_dir_new=tmp_path / "other", ttl="P1M"))
+    assert bad.exit_code == 2
+
+
+def test_clone_gc_lists_a_fork_that_has_not_expired_and_refuses_a_missing_path(
+    clone: Path, tmp_path: Path
+) -> None:
+    folder = tmp_path / "forks"
+    folder.mkdir()
+    made = _run(
+        engine.clone_fork(
+            clone, clone_dir_new=folder / "a", ttl="P30D", state_dir=tmp_path / "state"
+        )
+    )
+    assert made.success, made.stderr
+    result = _run(engine.clone_gc([folder], dry_run=True))
+    assert result.success, result.stderr
+    assert result.stage == "clone-gc"
+    assert result.artifacts["dryRun"] is True and result.artifacts["removed"] == []
+    assert [Path(e["path"]).name for e in result.artifacts["notExpired"]] == ["a"]
+    missing = _run(engine.clone_gc([tmp_path / "nowhere"]))
+    assert missing.exit_code == 2

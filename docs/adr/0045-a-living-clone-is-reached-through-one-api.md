@@ -15,9 +15,11 @@ would reach a clone through the same surfaces and add none of its own.
 **Built:** the verbs `clone try`, `clone up` (targets `-` and a file, with `--ticks` or `--until`, `--profile`, and the demo world when there is no bundle), `clone status`
 (with `--watch`), `clone pause`, `clone resume`, `clone speed` and `clone stop`; the control file with its
 liveness probe; the clone records of `flux_engine.api` and the facade callables `clone_try`, `clone_up` (with
-`detach`), `clone_status`, `clone_pause`, `clone_resume`, `clone_speed` and `clone_stop`; the built-in demo world; and
+`detach`), `clone_status`, `clone_pause`, `clone_resume`, `clone_speed` and `clone_stop`; the built-in demo world; `clone export`,
+`clone fork` and `clone gc`, with the facade callables `clone_export`, `clone_fork` and `clone_gc` (the amendment of
+2026-12-03 in ADR 0043 says what each does); and
 the badge's "declared numbers only" and "unverified" readings.
-**Not built:** `clone fork`, `clone export` and `clone gc`; the Kafka target and `--local`; the terminal view; the
+**Not built:** the Kafka target and `--local`; the terminal view; the
 MCP tools; and the badge's "verified", which waits for a run that records a privacy receipt.
 
 ## Context

@@ -397,3 +397,44 @@ are in no leaf, manifest, checkpoint or receipt.
   says "none recorded" and is never a pass; it lands with the genesis gate that adds the digest and compares it with
   the bundle's signed statement. The entries and the divergence line: no entries log exists, so the line says "no
   entries". The statistical lines of this section. None of the three decides the exit code yet.
+
+## Amendment of 2026-12-03: export, fork and gc
+
+- **Status.** `fluxsim clone export`, `clone fork` and `clone gc` are built (`export_clone`, `fork_clone` and
+  `collect` in `flux_engine.clone`, the facade callables `clone_export`, `clone_fork` and `clone_gc`).
+  [ADR 0045](./0045-a-living-clone-is-reached-through-one-api.md) lists them as built.
+- **Export.** `fluxsim clone export CLONE --to DIR [--through N] [--bundle B] [--state-dir S] [--json]` writes the
+  clone as of tick `N` (default the committed tick) as a run, `DIR/runs/<run id>/`, that `fluxsim verify` takes as it
+  takes any run. The clone is verified through `N` first, as `clone verify` checks it, and one that does not hold is
+  refused, naming the line that fails (exit 1). The recorded run's files are copied as they are, except the ones the
+  clone changed: each events emit is the recorded emit followed by the clone's stored ticks 1 to `N`; each continued
+  history's emit is its versions table as of tick `N`, built by replaying the clone's closes and opens on the
+  recorded rows. Two checks run before anything is written: the unchanged rows render to the recorded history emit
+  byte for byte, and the rendered table decodes to the versions table the verification used. The seam attestations
+  of the changed emits, `plan.json`, `run-digest.json`, `lineage.ndjson` and `receipt.json` are written again.
+  `plan.json` gains a top-level `clone` member (`cloneId`, `through`, `head` and the leaf format), so the plan digest,
+  and the run id derived from it, are the export's own. The receipt declares no golden baseline: the baseline a bundle
+  declares is the recorded run's, not an export's, so the golden leg of `fluxsim verify` says a clone export has none
+  of its own, and that is not a failure. What `ship` wrote for the recorded run (the scorecard, the evidence report,
+  the accuracy and calibration records, the sink receipts and any `fidelity-record-*.json`) is left out, because a
+  record of a committed slice of the recorded run is not one of the export; the report names what was left out, and
+  `ship` run on the export gives it its own evidence. The run is staged beside the target and renamed into place in
+  one step, so a failure leaves nothing, the target run directory must not exist, and no link is followed.
+- **Fork.** `fluxsim clone fork CLONE --clone-dir NEW [--at K] [--ttl DURATION] [--bundle B] [--state-dir S] [--json]`
+  verifies the clone through `K` first (default the committed tick), and a clone that does not hold is not forked. The
+  new clone has a new clone id and the parent's history, genesis, input digest, kernel, tick size and recorded run, so
+  it has the same privacy receipt and the same budget; nothing is refreshed. Its leaves and stream files for ticks 1
+  to `K` are copies of the parent's, checked equal, so its head through `K` is the parent's. It holds a checkpoint at
+  `K`, written from the regenerated world, and its genesis checkpoint: a parent's checkpoint binds the parent's clone
+  id, so none is copied. `clone.json` gains an optional `fork` member: `parent` (the parent's clone id), `tick`,
+  `head` and `expires`. `clone resume NEW` carries it on from `K`. `--ttl` is a fixed ISO 8601 duration of days,
+  hours, minutes or seconds, as a tick is; it stamps the expiry and only marks the fork as collectable.
+- **Gc.** `fluxsim clone gc PATH [PATH ...] [--dry-run] [--json]` is the only thing that removes a fork. Each path is a
+  clone directory or a folder whose immediate children are clone directories; nothing is searched below that. A clone
+  is removed only when its `fork.expires` has passed, no writer holds its lock (the lock is taken without waiting), the
+  user running the sweep owns it, and nothing in it is a link or an entry other than a plain file or directory. A
+  clone with no expiry is never removed. The clone is renamed to a hidden name in its folder, then only the names a
+  clone directory writes are removed, each through the descriptor of the directory that holds it, so no link is
+  followed; a clone that holds anything else stays, and the report says why. A removal a sweep left half done is
+  finished by the next sweep of its folder. `--dry-run` lists what would be removed and removes nothing. The report
+  lists what was removed, what was kept with the reason, and what has not expired.

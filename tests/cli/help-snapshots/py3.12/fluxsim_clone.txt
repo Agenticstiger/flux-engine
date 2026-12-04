@@ -34,5 +34,9 @@ commands:
   replay      recompute a clone's head from the bundle and the run alone
   verify      read a clone back and check its record, its row order and its
               windows
+  export      write a clone, as of a tick, as a run that fluxsim verify takes
+  fork        make a new clone that holds a clone's first ticks and carries on
+              from them
+  gc          remove the forks whose expiry has passed
 
 docs: https://agenticstiger.github.io/flux/engine/reference/cli/clone.html
