@@ -255,7 +255,11 @@ def test_child_rows_too_few_for_the_minimum_are_refused(tmp_path: Path) -> None:
         result = _init(folder, profile, _contract(6))  # 5,000 visits cannot give 1,000 members 6
         assert result.exit_code == 1
         assert result.error_code == "FLX-3403"
-        assert "visit_to_member" in result.stderr and "minChildren" in result.stderr
+        assert "visit_to_member" in result.stderr and "minChildren: 6" in result.stderr
+        assert "the child rows cannot give every parent that many" in result.stderr
+        # The refusal names the relationship and the minimum, and no row count of the profile.
+        for count in ("5000", "5,000", "1000", "1,000"):
+            assert count not in result.stderr
 
 
 @pytest.mark.parametrize("published", [True, False])
@@ -281,7 +285,8 @@ def test_a_histogram_whose_top_count_is_below_the_minimum_is_refused(tmp_path: P
     assert result.exit_code == 1 and result.error_code == "FLX-3403"
     assert "visit_to_member" in result.stderr
     assert "minChildren: 4" in result.stderr
-    assert "above the most children the histogram allows (3)" in result.stderr
+    assert "above the most children the profile's histogram allows" in result.stderr
+    assert "(3)" not in result.stderr
 
 
 def test_a_contract_without_a_minimum_writes_what_it_always_did(tmp_path: Path) -> None:
@@ -351,7 +356,8 @@ def test_a_history_s_entities_too_few_for_the_minimum_are_refused(tmp_path: Path
         profile=str(tmp_path / "plans.profile.json"),
     )
     assert result.exit_code == 1 and result.error_code == "FLX-3403"
-    assert "relationship 'account'" in result.stderr
+    assert "relationship 'account'" in result.stderr and "minChildren: 2" in result.stderr
+    assert "N =" not in result.stderr and "e =" not in result.stderr
 
 
 def test_a_minimum_only_side_of_an_association_table_lists_the_other_side_s_grouping_unused(

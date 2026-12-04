@@ -848,11 +848,18 @@ def floor_given(members: Mapping[str, Any], emptied: Sequence[int]) -> Tuple[Lis
     return fallen, lost
 
 
-def refuse_minimum(name: str, detail: str) -> FluxError:
-    """``FLX-3403`` for relationship *name*, whose ``minChildren`` the layout cannot meet."""
+#: Why child rows too few for a minimum refuse it: no count of the profile is named.
+_TOO_FEW_ROWS = "the child rows cannot give every parent that many"
+
+
+def refuse_minimum(name: str, minimum: int, why: str) -> FluxError:
+    """``FLX-3403`` for relationship *name*, whose ``minChildren`` *minimum* the layout cannot meet.
+
+    The message names the relationship, the minimum and *why*, and no row count of the profile.
+    """
     from flux_engine.generator.relations import FLX_3403
 
-    return FluxError(FLX_3403, f"relationship {name!r} declares minChildren: {detail}")
+    return FluxError(FLX_3403, f"relationship {name!r} declares minChildren: {minimum}, but {why}")
 
 
 def check_child_rows(name: str, child_rows: int, parent_rows: int, minimum: int) -> None:
@@ -860,7 +867,7 @@ def check_child_rows(name: str, child_rows: int, parent_rows: int, minimum: int)
     try:
         check_minimum(child_rows, parent_rows, minimum)
     except FluxError as error:
-        raise refuse_minimum(name, str(error.detail)) from error
+        raise refuse_minimum(name, minimum, _TOO_FEW_ROWS) from error
 
 
 def _holds_minimum(
@@ -879,15 +886,16 @@ def _holds_minimum(
             return False
         raise refuse_minimum(
             name,
-            f"{minimum}, above the most children the histogram allows ({top}); lower "
-            "minChildren or raise the histogram's top count",
+            minimum,
+            "it is above the most children the profile's histogram allows; lower minChildren or "
+            "raise the histogram's top count",
         )
     try:
         check_minimum(child_rows, parent_rows, minimum)
     except FluxError as error:
         if contract_minimum < 1:
             return False
-        raise refuse_minimum(name, str(error.detail)) from error
+        raise refuse_minimum(name, minimum, _TOO_FEW_ROWS) from error
     return True
 
 
