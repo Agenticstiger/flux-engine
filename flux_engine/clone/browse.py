@@ -198,14 +198,16 @@ def _hides_directory(path: Path, budget: _Budget) -> bool:
     return any(_is_directory(entry) for entry in taken)
 
 
-def _in_state_directory(children: List["os.DirEntry[str]"]) -> List["os.DirEntry[str]"]:
-    """*children*, narrowed to ``clones`` when they are the children of a state directory.
+def _in_state_directory(name: str, children: List["os.DirEntry[str]"]) -> List["os.DirEntry[str]"]:
+    """*children* of the directory *name*, narrowed to ``clones`` when it is a state directory.
 
-    A state directory is where ``clone up`` keeps what it makes, and it holds a ``runs`` directory.
-    Its runs are run files and nothing in them is a clone, so they are not walked and cannot use
-    up the entry cap.
+    A state directory is where ``clone up`` keeps what it makes: one named ``.flux``, or one that
+    holds both a ``runs`` and a ``clones`` directory. Its runs are run files and nothing in them is
+    a clone, so they are not walked and cannot use up the entry cap. A project directory that
+    happens to hold a ``runs`` directory of its own is walked as any other.
     """
-    if any(entry.name == "runs" and _is_directory(entry) for entry in children):
+    names = {entry.name for entry in children if _is_directory(entry)}
+    if "runs" in names and (name == ".flux" or "clones" in names):
         return [entry for entry in children if entry.name == "clones"]
     return children
 
@@ -251,7 +253,7 @@ class _Walk:
     def _visit(self, current: Path, depth: int) -> Tuple[List[Tuple[Path, int]], bool]:
         """Look at the children of *current*; the directories to walk next and whether the walk is over."""
         children, _ = self.budget.take(current)
-        children = _in_state_directory(children)
+        children = _in_state_directory(current.name, children)
         children.sort(key=lambda entry: entry.name)
         subdirectories: List[Tuple[Path, int]] = []
         for entry in children:

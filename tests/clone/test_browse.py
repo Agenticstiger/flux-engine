@@ -446,6 +446,18 @@ def test_the_list_stage_names_the_reasons_it_stopped(project: Path, tmp_path: Pa
     assert deep.artifacts["reasons"] and "depth limit" in deep.artifacts["reasons"][0]
 
 
+def test_a_project_root_with_its_own_runs_directory_keeps_its_clones(
+    project: Path, tmp_path: Path
+) -> None:
+    root = tmp_path / "root"
+    (root / "runs" / "x").mkdir(parents=True)
+    shutil.copytree(project / "one", root / "c2")
+    shutil.copytree(project / "one", root / ".flux" / "clones" / "k")
+    found = browse.find_clones(root)
+    assert set(found.clones) == {Path("c2"), Path(".flux/clones/k")}
+    assert found.truncated is False
+
+
 def test_a_listing_does_not_walk_the_runs_of_a_state_directory(
     project: Path, tmp_path: Path
 ) -> None:

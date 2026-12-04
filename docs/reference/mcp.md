@@ -73,7 +73,7 @@ A listing is bounded in the work it does, not only in what it returns:
 - before it opens a directory it takes a cheap look: `clone.json` and `source.json` must be regular files, and `clone.json` at most 64 KiB, read without following a link;
 - it opens each clone once.
 
-A clone in the default directory of `clone up`, `.flux/clones/NAME`, is found. A state directory (one that holds a `runs` directory, `.flux` among them) is entered only through its `clones` directory, so run files cannot use up the entry cap. No link is followed and a clone directory is not entered. When a limit, the depth limit or the time budget kept anything unread, `truncated` is true and `reasons` names each one. A directory that looks like a clone and cannot be read just now is left out.
+A clone in the default directory of `clone up`, `.flux/clones/NAME`, is found. A state directory (`.flux`, or one that holds both a `runs` and a `clones` directory) is entered only through its `clones` directory, so run files cannot use up the entry cap. No link is followed and a clone directory is not entered. When a limit, the depth limit or the time budget kept anything unread, `truncated` is true and `reasons` names each one. A directory that looks like a clone and cannot be read just now is left out.
 
 ### `clone_status`
 
