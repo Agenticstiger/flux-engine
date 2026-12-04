@@ -69,6 +69,40 @@ def test_a_token_is_refused_for_another_tool() -> None:
         store.redeem(token, "two", {})
 
 
+def test_a_token_is_spent_before_its_arguments_are_looked_at() -> None:
+    store = TokenStore(Clock())
+    token = store.issue("tool", {"a": 1}, {"bundle digest": "sha256:1"})
+    spent = store.spend(token)
+    with pytest.raises(ToolFailure, match="unknown or was already used"):
+        store.spend(token)
+    assert spent.content == {"bundle digest": "sha256:1"}
+    with pytest.raises(ToolFailure, match="other arguments"):
+        spent.verify("tool", {"a": 2}, {"bundle digest": "sha256:1"})
+    spent.verify("tool", {"a": 1}, {"bundle digest": "sha256:1"})
+
+
+def test_a_token_is_refused_when_the_content_it_was_issued_over_moved() -> None:
+    store = TokenStore(Clock())
+    token = store.issue("tool", {}, {"cloneId": "a", "head": "h"})
+    with pytest.raises(ToolFailure, match="^head changed since the plan was made") as caught:
+        store.redeem(token, "tool", {}, {"cloneId": "a", "head": "other"})
+    assert "other" not in str(caught.value)
+    again = store.issue("tool", {}, {"cloneId": "a"})
+    with pytest.raises(ToolFailure, match="^cloneId, head changed since the plan was made"):
+        store.redeem(again, "tool", {}, {"head": "h"})
+
+
+def test_a_late_token_is_spent_by_the_attempt() -> None:
+    clock = Clock()
+    store = TokenStore(clock)
+    token = store.issue("tool", {})
+    clock.now += TOKEN_SECONDS + 1
+    with pytest.raises(ToolFailure, match="expired"):
+        store.spend(token)
+    with pytest.raises(ToolFailure, match="unknown or was already used"):
+        store.spend(token)
+
+
 def test_an_invented_token_is_refused() -> None:
     store = TokenStore(Clock())
     for text in ("", "x" * 40):
@@ -154,12 +188,35 @@ def test_relative_shows_the_root_as_a_dot_and_hides_what_is_outside(root: Projec
 def test_scrub_keeps_the_root_as_a_dot_and_hides_every_other_absolute_path(
     root: ProjectRoot,
 ) -> None:
-    text = f"{root.path}/inside has no clone.json; saw /var/other/place and C:\\Users\\x\\y (2026/01/02)"
-    shown = root.scrub(text)
-    assert shown.startswith("./inside has no clone.json")
+    text = f"{root.path}/inside has no clone.json; saw /var/other/place and C:\\Users\\x\\y"
+    shown = root.scrub(text + "\non 2026/01/02 at tick 3/5, and/or not")
+    assert shown.startswith("./inside has no clone.json; saw <path>")
     assert "/var/other/place" not in shown and "Users" not in shown
-    assert "2026/01/02" in shown
+    assert "2026/01/02 at tick 3/5, and/or not" in shown
     assert str(root.path) not in shown
+
+
+@pytest.mark.parametrize(
+    "line, hidden",
+    [
+        ("cannot read /Users/some one/My Documents/file.json: no such file", "My Documents"),
+        ("cannot read \\\\server\\share\\a b\\file", "share"),
+        ("cannot read C:\\Program Files\\x y\\z", "Program Files"),
+        ("cannot read ~/.aws/x and more", "aws"),
+        ("cannot read ~alice/secret dir/x", "secret"),
+    ],
+)
+def test_scrub_hides_an_absolute_path_to_the_end_of_its_line(
+    root: ProjectRoot, line: str, hidden: str
+) -> None:
+    shown = root.scrub(f"first line\n{line}\nlast line")
+    assert hidden not in shown
+    assert shown == "first line\ncannot read <path>\nlast line"
+
+
+def test_scrub_hides_a_path_that_only_starts_like_the_root(root: ProjectRoot) -> None:
+    assert root.scrub(f"{root.path}-other/x {root.path}") == "<path>"
+    assert root.scrub(f"in {root.path}") == "in ."
 
 
 def test_a_root_that_is_not_a_directory_is_refused(tmp_path: Path) -> None:

@@ -16,8 +16,8 @@ import os
 import signal
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, Awaitable, Callable, Dict, List, Tuple
 
 import pytest
@@ -154,9 +154,8 @@ def test_list_names_each_clone_by_its_relative_path(project: Path) -> None:
 
 def test_status_returns_the_clone_view(project: Path) -> None:
     document = _payload(_call(project, "clone_status", {"clone_dir": "one"}))
-    assert document["path"] == "one"
     view = document["view"]
-    assert view["tick"] == 3 and view["state"] == "stopped"
+    assert view["tick"] == 3 and view["state"] == "stopped" and document["state"] == "stopped"
     assert set(view) >= {"cloneId", "head", "g", "tickMs", "rows", "checkpoints", "badge", "pace"}
     assert document["lastRequest"] is None
     assert str(project) not in str(document)
@@ -252,7 +251,7 @@ class FakeEngine:
         self.calls: List[Tuple[str, Dict[str, Any]]] = []
 
     async def clone_status(self, clone_dir: Any, **_: Any) -> StageResult:
-        view = SimpleNamespace(state=self.state, tick=7, pace="x60")
+        view = replace(stages.view_of(clone_dir), state=self.state, pace="x60")
         return StageResult(stage="clone-status", exit_code=0, _artifacts={"view": view})
 
     def _control(self, verb: str) -> Callable[..., Awaitable[StageResult]]:
@@ -269,6 +268,11 @@ class FakeEngine:
 
         return call
 
+    async def clone_up(self, bundle: Any, **arguments: Any) -> StageResult:
+        self.calls.append(("up", {"bundle": bundle, **arguments}))
+        document = {"cloneDir": str(arguments["clone_dir"]), "pid": 1, "detached": True}
+        return StageResult(stage="clone-up", exit_code=0, _artifacts=document)
+
     def __getattr__(self, name: str) -> Any:
         if name.startswith("clone_"):
             return self._control(name[len("clone_") :])
@@ -280,7 +284,14 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeEngine:
     from flux_engine import engine
 
     fake_engine = FakeEngine()
-    for name in ("clone_status", "clone_pause", "clone_resume", "clone_speed", "clone_stop"):
+    for name in (
+        "clone_status",
+        "clone_pause",
+        "clone_resume",
+        "clone_speed",
+        "clone_stop",
+        "clone_up",
+    ):
         monkeypatch.setattr(engine, name, getattr(fake_engine, name))
     return fake_engine
 
@@ -315,6 +326,8 @@ def test_prepare_changes_nothing_and_complete_runs_what_was_planned(
     assert fake.calls == []
     assert plan["completeWith"] == "clone_stop_complete"
     assert plan["plan"]["clone"] == "one" and plan["plan"]["state"] == "running"
+    assert plan["plan"]["cloneId"].startswith("sha256:") and plan["plan"]["tick"] == 3
+    assert plan["plan"]["head"].startswith("sha256:")
     assert plan["expiresInSeconds"] == int(TOKEN_SECONDS)
     done = _run(writer.clone_stop_complete(plan["token"], "one"))
     assert fake.calls == [("stop", {"clone_dir": "one", "surface": "mcp", "wait": 5.0})]
@@ -400,6 +413,26 @@ def test_prepare_refuses_a_clone_in_the_wrong_state_and_a_bad_pace(
 
 
 @POSIX
+def test_each_plan_says_what_its_verb_does(writer: ToolSet, fake: FakeEngine) -> None:
+    said = {
+        "pause": _run(writer.clone_pause_prepare("one"))["plan"],
+        "stop": _run(writer.clone_stop_prepare("one"))["plan"],
+        "speed": _run(writer.clone_speed_prepare("one", "x600"))["plan"],
+    }
+    fake.state = "paused"
+    said["resume"] = _run(writer.clone_resume_prepare("one"))["plan"]
+    assert said["pause"]["action"] == "pause the clone after the tick in hand"
+    assert said["stop"]["action"] == (
+        "stop the clone after the tick in hand; it checkpoints and exits"
+    )
+    assert said["resume"]["action"] == "run the clone on at once"
+    assert said["speed"]["action"] == "give the clone the new pace within 200 ms"
+    assert said["speed"]["paceNow"] == "x60" and said["speed"]["paceNew"] == "x600"
+    assert "pace" not in said["speed"]
+    assert said["pause"]["pace"] == "x60"
+
+
+@POSIX
 def test_up_prepare_needs_a_stop_or_a_pace_and_a_bundle_inside_the_root(
     writer: ToolSet, fake: FakeEngine, project: Path
 ) -> None:
@@ -413,6 +446,220 @@ def test_up_prepare_needs_a_stop_or_a_pace_and_a_bundle_inside_the_root(
     assert plan["plan"]["world"] == "the built-in demo world"
     assert plan["plan"]["stops"] == "until clone_stop_complete stops it"
     assert str(project) not in str(plan)
+
+
+# -- a prepare refuses what its complete would refuse ---------------------------------------------
+
+
+@pytest.fixture()
+def scratch(tmp_path: Path) -> Path:
+    """A project of its own: two clones of the demo world, a bundle and a directory that is none."""
+    from flux_engine.clone.demo import save_demo
+
+    for name in ("one", "two"):
+        result = stages.up_stage(
+            None, ticks=3, clone_dir=tmp_path / name, state_dir=tmp_path / ".flux"
+        )
+        assert result.success, result.stderr
+    save_demo(tmp_path / "world")
+    (tmp_path / "plain").mkdir()
+    (tmp_path / "plain" / "notes.txt").write_text("not a bundle")
+    return tmp_path
+
+
+def _writer(root: Path, clock: Any = None) -> ToolSet:
+    return ToolSet(ProjectRoot(root), TokenStore(clock or Clock()), allow_writes=True)
+
+
+@POSIX
+@pytest.mark.parametrize(
+    "arguments, text",
+    [
+        ({"clone_dir": "one", "pace": "x60"}, "is not empty"),
+        ({"pace": "fast"}, "pace is max"),
+        ({"pace": "x60", "tick": "nonsense"}, "a tick is whole days"),
+        ({"ticks": 2, "until": "2026-06-01T00:00:00Z"}, "two ways to stop"),
+        ({"ticks": -1, "pace": "x60"}, "whole number, 0 or more"),
+        ({"until": "2000-01-01T00:00:00Z"}, "at or before G"),
+        ({"bundle": "plain", "pace": "x60"}, "FLX-3108"),
+    ],
+)
+def test_up_prepare_refuses_what_the_start_would_refuse_and_issues_no_token(
+    scratch: Path, arguments: Dict[str, Any], text: str
+) -> None:
+    writer = _writer(scratch)
+    with pytest.raises(ToolFailure, match=text):
+        _run(writer.clone_up_prepare(**arguments))
+    assert writer.tokens._entries == {}
+
+
+@POSIX
+def test_a_prepared_start_shows_the_bundle_digest_and_the_badge(scratch: Path) -> None:
+    writer = _writer(scratch)
+    plan = _run(writer.clone_up_prepare(bundle="world", pace="x60"))["plan"]
+    assert plan["bundleDigest"].startswith("sha256:") and plan["badge"] == "declared numbers only"
+    demo = _run(writer.clone_up_prepare(pace="x60"))["plan"]
+    assert (
+        demo["bundleDigest"].startswith("sha256:") and demo["bundleDigest"] != plan["bundleDigest"]
+    )
+    assert demo["cloneDir"].startswith(".flux/clones/")
+
+
+@POSIX
+def test_a_start_is_refused_when_the_bundle_changed_after_the_plan(
+    scratch: Path, fake: FakeEngine
+) -> None:
+    writer = _writer(scratch)
+    arguments = {"bundle": "world", "pace": "x60", "clone_dir": "fresh"}
+    token = _run(writer.clone_up_prepare(**arguments))["token"]
+    document = next((scratch / "world").glob("*.flux.yml"))
+    document.write_text(document.read_text("utf-8") + "\n# changed after the plan\n", "utf-8")
+    with pytest.raises(ToolFailure, match="bundle digest changed since the plan was made"):
+        _run(writer.clone_up_complete(token, **arguments))
+    assert [call for call in fake.calls if call[0] == "up"] == []
+    with pytest.raises(ToolFailure, match="already used"):
+        _run(writer.clone_up_complete(token, **arguments))
+
+
+@POSIX
+def test_a_start_goes_ahead_when_nothing_changed_after_the_plan(
+    scratch: Path, fake: FakeEngine
+) -> None:
+    writer = _writer(scratch)
+    arguments = {"bundle": "world", "pace": "x60", "clone_dir": "fresh"}
+    token = _run(writer.clone_up_prepare(**arguments))["token"]
+    done = _run(writer.clone_up_complete(token, **arguments))
+    assert done["cloneDir"] == "fresh" and len([c for c in fake.calls if c[0] == "up"]) == 1
+
+
+@POSIX
+def test_a_control_is_refused_when_another_clone_stands_where_the_plan_was_made(
+    scratch: Path, fake: FakeEngine
+) -> None:
+    writer = _writer(scratch)
+    token = _run(writer.clone_pause_prepare("one"))["token"]
+    (scratch / "one").rename(scratch / "one-planned")
+    (scratch / "two").rename(scratch / "one")
+    with pytest.raises(ToolFailure, match="cloneId changed since the plan was made"):
+        _run(writer.clone_pause_complete(token, "one"))
+    assert fake.calls == []
+
+
+@POSIX
+def test_a_control_is_refused_when_the_head_the_plan_named_is_not_the_clones(
+    scratch: Path, fake: FakeEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer = _writer(scratch)
+    token = _run(writer.clone_stop_prepare("one"))["token"]
+    real = stages.head_stage
+
+    def moved(clone_dir: Any, tick: int) -> StageResult:
+        return StageResult(
+            stage="clone-head", exit_code=0, _artifacts={"head": "sha256:" + "9" * 64}
+        )
+
+    monkeypatch.setattr(stages, "head_stage", moved)
+    with pytest.raises(ToolFailure, match="head changed since the plan was made"):
+        _run(writer.clone_stop_complete(token, "one"))
+    assert fake.calls == [] and real is not moved
+
+
+@POSIX
+def test_a_clone_that_ran_on_after_the_plan_is_still_the_clone_the_plan_named(
+    scratch: Path, fake: FakeEngine
+) -> None:
+    writer = _writer(scratch)
+    token = _run(writer.clone_pause_prepare("one"))["token"]
+    resumed = stages.resume_stage(scratch / "one", ticks=2)
+    assert resumed.success, resumed.stderr
+    _run(writer.clone_pause_complete(token, "one"))
+    assert len(fake.calls) == 1
+
+
+# -- a presented token is spent before anything else is checked -----------------------------------
+
+
+@POSIX
+def test_a_token_is_spent_by_a_call_that_fails_its_argument_checks(
+    scratch: Path, fake: FakeEngine
+) -> None:
+    writer = _writer(scratch)
+    token = _run(writer.clone_stop_prepare("one"))["token"]
+    with pytest.raises(ToolFailure, match="leaves the project root"):
+        _run(writer.clone_stop_complete(token, "../elsewhere"))
+    with pytest.raises(ToolFailure, match="unknown or was already used"):
+        _run(writer.clone_stop_complete(token, "one"))
+    assert fake.calls == []
+
+
+@POSIX
+def test_a_token_is_spent_by_a_speed_call_with_a_bad_pace_and_by_a_start_with_a_bad_path(
+    scratch: Path, fake: FakeEngine
+) -> None:
+    writer = _writer(scratch)
+    speed = _run(writer.clone_speed_prepare("one", "x60"))["token"]
+    with pytest.raises(ToolFailure, match="pace is max"):
+        _run(writer.clone_speed_complete(speed, "one", "fast"))
+    with pytest.raises(ToolFailure, match="unknown or was already used"):
+        _run(writer.clone_speed_complete(speed, "one", "x60"))
+    start = _run(writer.clone_up_prepare(pace="x60"))["token"]
+    with pytest.raises(ToolFailure, match="leaves the project root"):
+        _run(writer.clone_up_complete(start, bundle="../elsewhere", pace="x60"))
+    with pytest.raises(ToolFailure, match="unknown or was already used"):
+        _run(writer.clone_up_complete(start, pace="x60"))
+    assert fake.calls == []
+
+
+@POSIX
+def test_a_token_that_is_late_is_spent_too(scratch: Path, fake: FakeEngine) -> None:
+    clock = Clock()
+    writer = _writer(scratch, clock)
+    token = _run(writer.clone_pause_prepare("one"))["token"]
+    clock.now += TOKEN_SECONDS + 1
+    with pytest.raises(ToolFailure, match="expired"):
+        _run(writer.clone_pause_complete(token, "one"))
+    with pytest.raises(ToolFailure, match="unknown or was already used"):
+        _run(writer.clone_pause_complete(token, "one"))
+
+
+# -- a result is what the command line prints with --json -----------------------------------------
+
+
+def _cli_artifacts(capsys: pytest.CaptureFixture[str], *argv: str) -> Dict[str, Any]:
+    import json
+
+    from flux_engine.cli import main
+
+    capsys.readouterr()
+    assert main([*argv, "--json"]) == 0
+    return dict(json.loads(capsys.readouterr().out)["artifacts"])
+
+
+def test_status_returns_the_document_clone_status_json_prints(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    served = _payload(_call(project, "clone_status", {"clone_dir": "one"}))
+    printed = _cli_artifacts(capsys, "clone", "status", str(project / "one"))
+    assert served == printed
+    assert set(served) >= {"checkpointProblem", "streams", "view", "lastRequest", "rows"}
+
+
+def test_try_returns_the_document_clone_try_json_prints(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    served = _payload(_call(project, "clone_try", {"ticks": 2, "rows": 2}))
+    printed = _cli_artifacts(capsys, "clone", "try", "--ticks", "2", "--rows", "2")
+    assert served == printed
+    assert set(served) >= {"kind", "bundle", "g", "columns", "ticks", "world", "head", "genesis"}
+
+
+# -- what an error says ---------------------------------------------------------------------------
+
+
+def test_an_error_names_its_code_once(project: Path) -> None:
+    (project / "plain").mkdir(exist_ok=True)
+    message = _text(_call(project, "clone_status", {"clone_dir": "plain"}))
+    assert message.count("FLX-3408") == 1
 
 
 # -- the two steps, for real ----------------------------------------------------------------------
@@ -437,11 +684,14 @@ def test_a_detached_clone_is_started_steered_and_stopped_through_prepare_and_com
     pids: List[int] = []
 
     async def work(client: Client) -> None:
-        async def two_steps(tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+        async def two_steps(
+            tool: str, arguments: Dict[str, Any], spelled: Dict[str, Any] | None = None
+        ) -> Dict[str, Any]:
             prepared = await client.call_tool(f"{tool}_prepare", arguments)
             plan = _payload(prepared)
             assert plan["plan"] and plan["token"]
-            done = await client.call_tool(f"{tool}_complete", {"token": plan["token"], **arguments})
+            again = {"token": plan["token"], **(spelled or arguments)}
+            done = await client.call_tool(f"{tool}_complete", again)
             return _payload(done)
 
         started = await two_steps(
@@ -455,7 +705,9 @@ def test_a_detached_clone_is_started_steered_and_stopped_through_prepare_and_com
         assert status["view"]["pace"] == "x3600"
         sped = await two_steps("clone_speed", {"clone_dir": "live", "pace": "x7200"})
         assert sped["control"]["paceNow"] == "x7200" and sped["control"]["surface"] == "mcp"
-        paused = await two_steps("clone_pause", {"clone_dir": "live"})
+        paused = await two_steps(
+            "clone_pause", {"clone_dir": "live"}, spelled={"clone_dir": "./live/../live"}
+        )
         assert paused["control"]["stateNow"] == "paused"
         resumed = await two_steps("clone_resume", {"clone_dir": "live"})
         assert resumed["control"]["stateNow"] == "running"

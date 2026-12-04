@@ -24,8 +24,10 @@ __all__ = ["ProjectRoot"]
 
 #: The longest path text a client may give.
 _MAX_PATH = 1024
-#: A POSIX or Windows absolute path inside a message, not preceded by a word character or a dot.
-_ABSOLUTE = re.compile(r"(?<![\w.])(?:[A-Za-z]:[\\/]|/)[^\s'\",;:)\]]+")
+#: Where an absolute path starts inside a message: a drive letter, a ``\\`` or ``/`` that begins a
+#: name, or a home directory (``~``, ``~/``, ``~user``), not preceded by a word character or a dot.
+#: Everything from there to the end of the line is the path, so a name with spaces in it is hidden whole.
+_ABSOLUTE = re.compile(r"(?<![\w.])(?:[A-Za-z]:[\\/]|\\+(?=\S)|/(?=\S)|~(?=[/\\A-Za-z_]))[^\r\n]*")
 
 
 class ProjectRoot:
@@ -71,6 +73,14 @@ class ProjectRoot:
         return relative.as_posix()
 
     def scrub(self, text: str) -> str:
-        """*text* with the root shown as ``.`` and every other absolute path hidden."""
-        shown = text.replace(str(self._root), ".")
+        """*text* with the root shown as ``.`` and every other absolute path hidden.
+
+        Any other absolute path (``/``, a drive letter, ``\\``, ``~``) is replaced by ``<path>``
+        from where it starts to the end of that line, so a path with spaces in it leaves no part
+        of itself behind.
+        """
+        root = str(self._root)
+        shown = text
+        if len(root) > 1:
+            shown = re.sub(re.escape(root) + r"(?=$|[\\/\s'\",;:)\]])", ".", text)
         return _ABSOLUTE.sub("<path>", shown)

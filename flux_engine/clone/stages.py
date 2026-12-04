@@ -45,6 +45,7 @@ __all__ = [
     "Reading",
     "control_stage",
     "glance_at",
+    "head_stage",
     "list_stage",
     "peek_stage",
     "reading_of",
@@ -52,6 +53,7 @@ __all__ = [
     "status_artifacts",
     "status_stage",
     "try_stage",
+    "up_plan_stage",
     "up_stage",
     "view_of",
 ]
@@ -340,6 +342,27 @@ def peek_stage(
             _artifacts=peek_clone(clone_dir, ticks=ticks, rows=rows, stream=stream),
         ),
     )
+
+
+def head_stage(clone_dir: Union[str, Path], tick: int) -> StageResult:
+    """The head of the clone in *clone_dir* through *tick*: ``artifacts["head"]``, ``None`` when it has not got that far.
+
+    A caller that planned a change to a running clone uses it to learn whether the clone is still the
+    one it planned for: the head through the planned tick does not move as the clone runs on, and
+    does move when another clone, or an earlier state of this one, is put in its place. Read
+    lock-free from the leaves, as :func:`glance_at` reads them.
+    """
+
+    def work() -> StageResult:
+        from flux_engine.clone.directory import committed_head_through
+
+        return StageResult(
+            stage="clone-head",
+            exit_code=0,
+            _artifacts={"head": committed_head_through(clone_dir, tick)},
+        )
+
+    return _guarded("clone-head", work)
 
 
 # -- control --------------------------------------------------------------------------------------
@@ -936,6 +959,82 @@ def _up(request: _UpRequest) -> StageResult:
     return StageResult(stage="clone-up", exit_code=0, _artifacts=document)
 
 
+def _bundle_facts(bundle: Union[str, Path, None], profile: Union[str, Path, None]) -> Any:
+    """The digest of what a clone would be made of, and the badge it would carry.
+
+    The demo world is the files the engine ships, as shipped. A bundle is opened (the refusals of
+    ``fluxsim run`` for a directory that is no bundle, and for a pin the run is not given the
+    profile of), and its digest is the engine's input digest over it.
+    """
+    import hashlib
+
+    from flux_engine.clone.badge import badge_of_pin
+    from flux_engine.core.digest import digest_of_document
+
+    if bundle is None:
+        from flux_engine.clone.demo import demo_files
+
+        shipped = {entry.name: hashlib.sha256(entry.data).hexdigest() for entry in demo_files()}
+        return digest_of_document(shipped, subject="demo world").value, badge_of_pin(False)
+    from flux_engine.core.kernels import DEFAULT_KERNEL
+    from flux_engine.seam.profile import require_profile
+    from flux_engine.seam.resolve import load_bundle, profile_reference
+    from flux_engine.stages.pipeline import input_digest_of
+
+    loaded = load_bundle(Path(bundle))
+    pinned = False
+    for simulation_id in loaded.simulation_ids():
+        pin = profile_reference(loaded.simulation(simulation_id), where=simulation_id)
+        require_profile(pin, Path(profile) if profile is not None else None, where=simulation_id)
+        pinned = pinned or pin is not None
+    return input_digest_of(loaded, kernel=DEFAULT_KERNEL).ref.value, badge_of_pin(pinned)
+
+
+def up_plan_stage(
+    bundle: Union[str, Path, None] = None,
+    *,
+    ticks: Optional[int] = None,
+    until: Optional[str] = None,
+    clone_dir: Union[str, Path, None] = None,
+    tick: Optional[str] = None,
+    pace: Optional[str] = None,
+    state_dir: Union[str, Path, None] = None,
+    profile: Union[str, Path, None] = None,
+) -> StageResult:
+    """What ``up`` with ``detach=True`` and the same arguments would start, and nothing written.
+
+    It refuses what the start would refuse before it does any work (:func:`_check_up`: the stop
+    condition, the pace, the tick, an ``until``, a clone directory that holds anything; and that a
+    detached start is possible here), and that *bundle* opens or is the demo world. The artifacts
+    name the clone directory and state directory, the tick length, the world (``demo`` or
+    ``bundle``), the digest of what the clone would be made of (``bundleDigest``) and its
+    ``badge``. A surface that shows a plan before it starts one calls this.
+    """
+
+    def work() -> StageResult:
+        request = _UpRequest(
+            bundle, ticks, until, clone_dir, tick, pace, None, True, state_dir, None, profile, False
+        )
+        plan = _check_up(request)
+        _require_detach_possible()
+        _fluxsim()
+        digest, badge = _bundle_facts(bundle, profile)
+        return StageResult(
+            stage="clone-up-plan",
+            exit_code=0,
+            _artifacts={
+                "cloneDir": str(plan.target),
+                "stateDir": str(plan.state),
+                "tickMs": plan.tick_ms,
+                "world": "demo" if bundle is None else "bundle",
+                "bundleDigest": digest,
+                "badge": badge,
+            },
+        )
+
+    return _guarded("clone-up-plan", work)
+
+
 def _require_new_directory(target: Path) -> None:
     """Refuse (``FLX-3408``) a clone directory that holds anything: a clone starts in a new one."""
     from flux_engine.clone.directory import CloneDirectoryError
@@ -983,9 +1082,8 @@ def _detached_argv(request: _UpRequest, plan: _UpPlan) -> List[str]:
     return argv
 
 
-def _detached(request: _UpRequest, plan: _UpPlan) -> StageResult:
-    import tempfile
-
+def _require_detach_possible() -> None:
+    """Refuse a detached start this system or build cannot make, before any work."""
     if sys.platform == "win32":  # pragma: no cover - the CI matrix runs Linux and macOS
         raise CloneUsageError(
             "a detached clone is steered through a file lock that Windows does not give"
@@ -995,6 +1093,12 @@ def _detached(request: _UpRequest, plan: _UpPlan) -> StageResult:
             "detach starts `fluxsim clone up`, which this build does not have; run the clone "
             "to a stop condition with ticks or until instead"
         )
+
+
+def _detached(request: _UpRequest, plan: _UpPlan) -> StageResult:
+    import tempfile
+
+    _require_detach_possible()
     argv = _detached_argv(request, plan)
     with tempfile.TemporaryFile() as log:
         spawned = time.time_ns()
