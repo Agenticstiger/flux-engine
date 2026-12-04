@@ -2389,6 +2389,7 @@ def _lay_out_children(
     minimum_cell: int,
     fractional_bits: int,
     into_a_history: Optional[str] = None,
+    sets: Optional[_Sets] = None,
 ) -> Optional[_Placed]:
     """Place one relationship by counts when the layout can, and as its foreign key's spread if not.
 
@@ -2452,9 +2453,15 @@ def _lay_out_children(
             from_contract,
         )
     if declared.min_children >= 1 and held is None and into_a_history is None:
-        return _place_minimum(
-            entry, tokens, keys, declared, (child_expose, parent_expose, child_plan), notes
-        )
+        if keys is not None and not _declares_otherwise(
+            child_expose, child_plan, keys, sets or ({}, frozenset())
+        ):
+            # `_minimum_entries` says why, from the layout's reason.
+            held = _NO_COLUMN_OF_ITS_OWN
+        else:
+            return _place_minimum(
+                entry, tokens, keys, declared, (child_expose, parent_expose, child_plan), notes
+            )
     spread = spread_children(
         entry,
         tokens,
@@ -2775,6 +2782,7 @@ def _slot_of(
         Optional[Callable[[str, str], Optional[str]]], Optional[Callable[[str, str], Optional[str]]]
     ],
     numbers: Tuple[int, int],
+    sets: _Sets = ({}, frozenset()),
 ) -> _Slot:
     """The :class:`_Slot` of one profile relationship *entry*: placed, or why nothing places it.
 
@@ -2809,6 +2817,7 @@ def _slot_of(
         minimum_cell=numbers[0],
         fractional_bits=numbers[1],
         into_a_history=reason,
+        sets=sets,
     )
     if placed is None:
         return _Slot(tokens, entry, None, "", None, [(p, reason or "") for p in every])
@@ -2816,6 +2825,46 @@ def _slot_of(
 
 
 _MINIMUM_NOT_LAID = "minChildren {minimum} is not laid out: {why}"
+
+#: The relationships a ``sharedColumns`` copy sets the pick of, and the exposes that are references.
+_Sets = Tuple[Mapping[Tuple[str, str], Any], FrozenSet[str]]
+
+#: Why a relationship's minimum is not laid out where its entry would leave the table nothing.
+_NO_COLUMN_OF_ITS_OWN = (
+    "the table would then declare no column of its own, and would not be written"
+)
+
+
+def _declares_otherwise(
+    child: AuthoredExpose, plan: ColumnPlan, keys: ContractKeys, sets: _Sets
+) -> bool:
+    """Whether *child* declares a column besides *plan*, once the counts set *plan*'s key.
+
+    A column a copy sets declares nothing once the copy has run, so it does not count. A table of
+    two foreign keys written as an association declares none and is written all the same, so it
+    counts as declaring one, but only where both its sides are laid out by counts: a side whose
+    parent is a reference expose, or whose pick a copy sets, is not.
+    """
+    copied, references = sets
+    relationships = keys.expose(child.expose_id).relationships
+    copy_set = {
+        relationship.from_columns[0]
+        for relationship in relationships
+        if (child.expose_id, relationship.name) in copied and len(relationship.from_columns) == 1
+    }
+    if child.linked or any(
+        item.declaration for item in child.columns if item is not plan and item.name not in copy_set
+    ):
+        return True
+    pair = association_pair(keys.expose(child.expose_id), [item.name for item in child.columns])
+    return (
+        pair is not None
+        and child.association_declined is None
+        and all(
+            side.target not in references and (child.expose_id, side.name) not in copied
+            for side in pair
+        )
+    )
 
 
 def _minimum_hold(
@@ -2825,12 +2874,21 @@ def _minimum_hold(
     holds: Tuple[
         Optional[Callable[[str, str], Optional[str]]], Optional[Callable[[str, str], Optional[str]]]
     ],
+    references: FrozenSet[str] = frozenset(),
 ) -> Optional[str]:
-    """Why the counted layout may not place *declared*, a relationship with a ``minChildren``, or ``None``."""
+    """Why the counted layout may not place *declared*, a relationship with a ``minChildren``, or ``None``.
+
+    *references* holds the exposes the bundle writes whole, as references: one of them is no
+    generator emit, so no layout gives its rows children.
+    """
     child, parent = exposes
     held_back, into_a_history = holds
     if len(declared.from_columns) != 1 or len(declared.to_columns) != 1:
         return "a key of several columns: its children per parent are not laid out"
+    if parent is None and declared.target in references:
+        return (
+            "its parent is a reference expose, written whole, so no layout gives its rows children"
+        )
     if parent is None:
         return f"the bundle writes no generator emit of its parent table {declared.target!r}"
     if held_back is not None and held_back(child.expose_id, declared.name) is not None:
@@ -2850,13 +2908,16 @@ def _minimum_entries(
     holds: Tuple[
         Optional[Callable[[str, str], Optional[str]]], Optional[Callable[[str, str], Optional[str]]]
     ],
+    sets: _Sets = ({}, frozenset()),
 ) -> List[Tuple[str, str, _Placed]]:
     """The ``counts`` entry, or the reason for none, of each relationship the contract gives a ``minChildren``.
 
     A relationship a profile entry already laid out by a ``counts`` entry has the minimum in it
     (:func:`flux_engine.author.children.count_children`). Any other is given an entry that holds
     only the minimum, where the counted layout may place it, and otherwise says why it is not laid
-    out. Each result is the parent table, the child table and what was written for it.
+    out. Each result is the parent table, the child table and what was written for it. An entry
+    that would leave its table no column to declare is not written, since the table would then not
+    be written (*sets* holds the relationships a copy sets the pick of, and the reference exposes).
     """
     if keys is None:
         return []
@@ -2876,14 +2937,22 @@ def _minimum_entries(
                 continue
             parent = planned.get(declared.target)
             if held is None:
-                why = _minimum_hold(declared, (child, parent), keys, holds)
+                why = _minimum_hold(declared, (child, parent), keys, holds, sets[1])
             else:
                 # The histogram was not counted: a table with a history says why, else the layout does.
                 history = holds[1](child_table, declared.name) if holds[1] is not None else None
                 why = history or held.laid
             name = f"{child_table}.{declared.name}"
-            if why is None and parent is not None:
-                plan = next(item for item in child.columns if item.name == declared.from_columns[0])
+            plan = next(
+                (item for item in child.columns if item.name == declared.from_columns[0]), None
+            )
+            if (
+                why is None
+                and plan is not None
+                and not _declares_otherwise(child, plan, keys, sets)
+            ):
+                why = _NO_COLUMN_OF_ITS_OWN
+            if why is None and parent is not None and plan is not None:
                 found.append(
                     (
                         declared.target,
@@ -2907,6 +2976,7 @@ def _spread_relationships(
     held_back: Optional[Callable[[str, str], Optional[str]]] = None,
     into_a_history: Optional[Callable[[str, str], Optional[str]]] = None,
     declare_links: Optional[Callable[[], None]] = None,
+    sets: _Sets = ({}, frozenset()),
 ) -> _Spreads:
     """Lay each relationship's children per parent out (ADR 0014 section 5, ADR 0016 section 7).
 
@@ -2948,12 +3018,13 @@ def _spread_relationships(
                     tables,
                     (held_back, into_a_history),
                     (minimum_cell, fractional_bits),
+                    sets,
                 )
             )
     contract_cited: List[Tuple[Dict[str, Any], Tuple[str, ...], Basis]] = []
     minimum_only: List[Tuple[str, str]] = []
     for parent_table, child_table, minimum in _minimum_entries(
-        planned, keys, slots, (held_back, into_a_history)
+        planned, keys, slots, (held_back, into_a_history), sets
     ):
         if minimum.entry is not None:
             entries.append(minimum.entry)
@@ -4704,8 +4775,12 @@ def _draw_and_link(
     drawn: Sequence[AuthoredExpose],
     held_back: Optional[Callable[[str, str], Optional[str]]] = None,
     into_a_history: Optional[Callable[[str, str], Optional[str]]] = None,
+    copied: Optional[Mapping[Tuple[str, str], Any]] = None,
 ) -> _Spreads:
-    """Span the keys of the drawn exposes, lay their relationships out and link their givens."""
+    """Span the keys of the drawn exposes, lay their relationships out and link their givens.
+
+    *copied* holds the relationships a ``sharedColumns`` copy sets the pick of.
+    """
     try:
         _with_edge_rows(reading, keys, drawn)
         _track_foreign_keys(drawn, keys, reading.profile)
@@ -4743,6 +4818,10 @@ def _draw_and_link(
             held_back=held_back,
             into_a_history=into_a_history,
             declare_links=declare_links,
+            sets=(
+                copied or {},
+                frozenset(expose.expose_id for expose in written if expose.reference),
+            ),
         )
         _mark_associations(written, keys, spread)
     except (ArithmeticError, ValueError) as error:
@@ -5422,6 +5501,7 @@ def _plan_bundle(inputs: AuthorInputs, unwritten: FrozenSet[str] = frozenset()) 
         drawn,
         _either(_held_back(declared) if declared is not None else None, _copy_held(picked)),
         lambda emit, name: _into_a_history(keys, held, emit, name),
+        picked,
     )
     _copied_keys(drawn, picked, keys)
     authored = _authored_exposes(contract_path, reading, exposes, drawn)
