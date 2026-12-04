@@ -22,13 +22,14 @@ engine's own canonical domain, so the run has one object to bind to.
 
 **The two digests are computed by two implementations, on purpose.** The
 validator's own ``canonical_digest`` and the engine's
-:func:`flux_engine.core.digest.digest_of_document` both claim to be "sha256
+:func:`flux_engine.core.digest.digest_of_contract` both claim to be "sha256
 over the RFC 8785 canonicalisation", and a bundle that satisfies one and
 not the other would be a bundle whose seam means two things.
-:func:`resolve_emit` recomputes with the engine's canonicaliser --
-the one every other digest in the run goes through -- and
-``test_resolve.py`` pins the two against each other on the shipped
-example.
+:func:`resolve_emit` recomputes with the engine's canonicaliser -- the one
+every other digest in the run goes through, with a contract's decimals
+written as the numbers the validator's load gives -- and
+``test_resolve.py`` and ``tests/seam/test_contract_digest_spec.py`` pin the
+two against each other.
 
 **The seam's own declarations live in the extension namespace.** FLUX
 0.5.0 closes ``Simulation.spec.emits[]`` (``additionalProperties: false``)
@@ -89,8 +90,8 @@ from typing import (
 
 import yaml
 
-from flux_engine.core.canonical import nfc
-from flux_engine.core.digest import DigestRef, digest_of_bytes, digest_of_document
+from flux_engine.core.canonical import FLX_1003, nfc
+from flux_engine.core.digest import DigestRef, digest_of_bytes, digest_of_contract
 from flux_engine.core.errors import ErrorCode, FluxError, register
 from flux_engine.seam.asof import ASOF_KEY, AsOfEntry, check_asof, read_asof_block
 from flux_engine.seam.asof import bound_into_h as asof_bound_into_h
@@ -693,6 +694,17 @@ def load_documents_exact(
     ``FLX-3105`` on unreadable YAML, so a caller never has to tell "no
     documents" from "a broken file".
     """
+    return read_documents_exact(path, budget=budget)[0]
+
+
+def read_documents_exact(
+    path: Path, *, budget: Optional[ReadBudget] = None
+) -> Tuple[Tuple[Dict[str, Any], ...], bytes]:
+    """:func:`load_documents_exact`, with the bytes the documents were read from.
+
+    One read of the file, so a caller that digests both the documents and the file's bytes
+    compares one version of it.
+    """
     name = Path(path).name
     try:
         data = read_bundle_file(path)
@@ -700,7 +712,7 @@ def load_documents_exact(
         text = io.TextIOWrapper(io.BytesIO(data), encoding="utf-8").read()
     except (OSError, UnicodeDecodeError) as exc:
         raise FluxError(FLX_3105, f"{name}: unreadable YAML ({type(exc).__name__})") from exc
-    return load_documents(text, name=name, budget=budget)
+    return load_documents(text, name=name, budget=budget), data
 
 
 def _with_yaml_mark(path: Path, message: str) -> str:
@@ -1331,7 +1343,10 @@ class ResolvedEmit:
         these bytes verbatim, so they travel with the resolution rather
         than being re-read later from a directory that may have moved on.
     contract_digest
-        The recomputed ``jcs-document`` digest of ``contract_document``.
+        The recomputed ``jcs-document`` digest of ``contract_document``, taken as the
+        specification takes it. A property: an emit that pins no digest and whose contract
+        holds a decimal a double cannot hold (``2.0e+308``) resolves, and the digest is
+        refused (``FLX-1003``) where a header, a record or a pin needs it.
     contract_file_digest
         The ``raw-bytes`` digest of ``contract_bytes``: what the shipped
         copy is checked against.
@@ -1355,11 +1370,13 @@ class ResolvedEmit:
     contract_document: Mapping[str, Any]
     contract_path: Path
     contract_bytes: bytes
-    contract_digest: DigestRef
     contract_file_digest: DigestRef
     declared_contract_digest: Optional[str]
     expose: Mapping[str, Any]
     extension: Optional[Mapping[str, Any]] = None
+    #: The contract's digest when resolution could take it: always for an emit that pins one,
+    #: and for any other whose contract digests. ``None`` otherwise; see :attr:`contract_digest`.
+    taken_contract_digest: Optional[DigestRef] = None
     keys: Optional[ExposeKeys] = None
     #: The contract with every emitted expose's hidden columns appended to its schema, or ``None``
     #: when no emit of the Simulation declares one. Set by :func:`resolve_all_emits`.
@@ -1367,6 +1384,15 @@ class ResolvedEmit:
     #: The exposes the Simulation declares a ``history`` for, which a path through a relationship
     #: reads as versions (ADR 0017 section 8). Empty for a bundle that declares none.
     history_emits: FrozenSet[str] = frozenset()
+
+    @property
+    def contract_digest(self) -> DigestRef:
+        """The contract's ``jcs-document`` digest as the specification takes it (``FLX-1003`` when it has none)."""
+        if self.taken_contract_digest is not None:
+            return self.taken_contract_digest
+        return digest_of_contract(
+            self.contract_document, subject=f"contractDigest:{self.product_ref}"
+        )
 
     def compile(self) -> CompiledExpose:
         """Compile the referenced expose into its ordered column set: the columns it writes.
@@ -2351,17 +2377,31 @@ def resolve_emit(loaded: LoadedBundle, *, simulation_id: str, emit_index: int = 
     contract_bytes = loaded.file_bytes.get(contract_path.name)
     if contract_bytes is None:
         contract_bytes = read_bundle_file(contract_path)
-    contract_digest = digest_of_document(contract_document, subject=f"contractDigest:{product_ref}")
     contract_file_digest = digest_of_bytes(contract_bytes, subject=contract_path.name)
 
     provenance = emit.get("provenance")
     declared_digest = provenance.get("contractDigest") if isinstance(provenance, Mapping) else None
-    if isinstance(declared_digest, str) and declared_digest != contract_digest.value:
-        raise FluxError(
-            FLX_3101,
-            f"{where}: declared {declared_digest}, in-bundle contract is "
-            f"{contract_digest.value}{_canonicalisation_note(contract_path, declared_digest)}",
+    pinned = isinstance(declared_digest, str)
+    # Only a pin, the keys of a contract and a header need the digest, and a contract with a
+    # decimal beyond what a double holds has none: it resolves unpinned and is refused
+    # where the digest is wanted (``FLX-1003``), as the specification's validator digests
+    # the contract only when it is pinned.
+    try:
+        contract_digest: Optional[DigestRef] = digest_of_contract(
+            contract_document, subject=f"contractDigest:{product_ref}"
         )
+    except FluxError as error:
+        if pinned or error.code.code != FLX_1003.code:
+            raise
+        contract_digest = None
+    if isinstance(declared_digest, str):
+        assert contract_digest is not None  # a pinned emit's digest was taken, or refused
+        if declared_digest != contract_digest.value:
+            raise FluxError(
+                FLX_3101,
+                f"{where}: declared {declared_digest}, in-bundle contract is "
+                f"{contract_digest.value}{_canonicalisation_note(contract_path, declared_digest)}",
+            )
 
     extension = extension_block(simulation, expose_id, where=where)
     histories, withins = _reading_within_as_parent_lifetime(
@@ -2467,15 +2507,22 @@ def resolve_emit(loaded: LoadedBundle, *, simulation_id: str, emit_index: int = 
         expose_id=expose_id,
         where=where,
     )
+
+    def _taken() -> str:
+        """The digest to name in a refusal: the one taken above, or ``FLX-1003`` for a contract with none."""
+        if contract_digest is not None:
+            return contract_digest.value
+        return digest_of_contract(contract_document, subject=f"contractDigest:{product_ref}").value
+
     expose_keys = keys_for_emit(
         contract_document,
         expose_id=expose_id,
-        pinned=isinstance(declared_digest, str),
-        contract_digest=contract_digest.value,
+        pinned=pinned,
+        contract_digest=_taken,
         contract_name=contract_path.name,
         fidelity=extension.get(_FIDELITY_BLOCK_KEY) if extension is not None else None,
         where=where,
-        pin_note=lambda: _pin_note(contract_path, contract_digest.value),
+        pin_note=lambda: _pin_note(contract_path, _taken()),
     )
     return ResolvedEmit(
         simulation_id=nfc(simulation_id),
@@ -2487,11 +2534,11 @@ def resolve_emit(loaded: LoadedBundle, *, simulation_id: str, emit_index: int = 
         contract_document=contract_document,
         contract_path=contract_path,
         contract_bytes=contract_bytes,
-        contract_digest=contract_digest,
         contract_file_digest=contract_file_digest,
         declared_contract_digest=declared_digest if isinstance(declared_digest, str) else None,
         expose=expose,
         extension=extension,
+        taken_contract_digest=contract_digest,
         keys=expose_keys,
         history_emits=frozenset(
             entry.emit for entry in declared_history(simulation, where=simulation_id)
@@ -3366,10 +3413,10 @@ def _with_overlay(
 def _canonicalisation_note(contract_path: Path, declared_digest: str) -> str:
     """Say so when the declared digest is the reference validator's, not ours.
 
-    The two canonicalisers agree on every document that carries no YAML
-    float, and disagree on every document that does: KERNEL-SPEC §2.1
-    serialises an exact decimal as a JSON **string** at its declared scale,
-    while the reference validator hands the float straight to RFC 8785.
+    The two canonicalisers agree on a document that carries a YAML float
+    (a contract's decimals are written as the numbers the validator's load
+    gives, KERNEL-SPEC §2.1) and disagree on one whose text is not in
+    Unicode NFC, which section 2 normalises and the validator does not.
     When a mismatch is that divergence rather than a changed contract, the
     diagnostic says which, because the two have completely different
     remedies.
@@ -3381,8 +3428,8 @@ def _canonicalisation_note(contract_path: Path, declared_digest: str) -> str:
         if isinstance(document, dict) and "sha256:" + canonical_digest(document) == declared_digest:
             return (
                 f" -- the declared digest is the reference validator's canonicalisation of "
-                f"{contract_path.name}; the two differ only where a document carries a YAML "
-                "float, which KERNEL-SPEC §2.1 spells as an exact decimal string"
+                f"{contract_path.name}; the two differ only where a document carries text "
+                "that is not in Unicode NFC, which KERNEL-SPEC §2.1 normalises"
             )
     return ""
 
@@ -3392,10 +3439,9 @@ def _pin_note(contract_path: Path, engine_digest: str) -> str:
 
     The reference validator checks ``provenance.contractDigest`` with its own
     canonicalisation before this engine checks it with KERNEL-SPEC section 2's.
-    The two differ on a document that carries a YAML float (section 2.1 reads
-    it as an exact decimal) or text that is not in Unicode NFC (section 2
-    normalises it). A contract that must be pinned and holds either can then
-    pass neither, and the remedy is in the contract, not in the pin. A
+    The two differ on a document that carries text that is not in Unicode NFC
+    (section 2 normalises it). A contract that must be pinned and holds some
+    can then pass neither, and the remedy is in the contract, not in the pin. A
     document the reference canonicaliser cannot digest at all gets no note:
     the refusal it explains stands without one.
     """
@@ -3412,7 +3458,7 @@ def _pin_note(contract_path: Path, engine_digest: str) -> str:
         if validator_digest != engine_digest:
             return (
                 f" -- {contract_path.name} carries a value the reference validator and this "
-                "engine canonicalise differently (a YAML float, or text not in Unicode NFC): "
+                "engine canonicalise differently (text not in Unicode NFC): "
                 f"the validator digests it as {validator_digest}, so no one pin satisfies both, "
                 "and a contract that declares keys cannot carry one until the two agree"
             )

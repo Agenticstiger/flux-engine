@@ -294,7 +294,7 @@ def keys_for_emit(
     *,
     expose_id: str,
     pinned: bool,
-    contract_digest: str,
+    contract_digest: Callable[[], str],
     contract_name: str,
     fidelity: Optional[Mapping[str, Any]],
     where: str,
@@ -305,7 +305,7 @@ def keys_for_emit(
     ``None`` for a contract whose FLUID version carries no keys the engine
     reads. Raises ``FLX-3005`` when a key does not resolve, ``FLX-3112`` when
     the contract declares keys and the emit pins no contract digest (the
-    message names *contract_digest*, the one to pin, and ends with
+    message names what *contract_digest* returns, the one to pin, and ends with
     *pin_note*), and ``FLX-3111`` when the emit's fidelity block declares
     ``unique`` against a key.
     """
@@ -316,7 +316,7 @@ def keys_for_emit(
         raise FluxError(
             FLX_3112,
             f"{where}: {contract_name} declares keys; pin provenance.contractDigest: "
-            f"{contract_digest!r}{pin_note()}",
+            f"{contract_digest()!r}{pin_note()}",
         )
     keys = contract_keys.expose(expose_id)
     check_unique_declarations(keys, fidelity, where=where)

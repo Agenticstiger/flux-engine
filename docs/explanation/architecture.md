@@ -286,7 +286,7 @@ Where a pattern is borrowed, a docstring or a decision record names the source. 
 - **Problem.** If a Simulation restated its contract's columns or keys, the two copies could disagree, and nobody would know which one the rows follow.
 - **Solution.** A Simulation names its contract and never restates it. Columns, types and keys come from the contract. From FLUID 0.7.7 its relationships and entities give the primary and foreign keys, and a Simulation that restates a key is refused (`FLX-3111`). The rules about valid data are to come from the contract too, written in FLUID SQL/1, which `flux-expr/2` implements.
 - **Where.** `flux_engine/seam/resolve.py`, `flux_engine/seam/contract.py`, `flux_engine/seam/keys.py`, `flux_engine/expr2/`.
-- **Trade-off.** FLUX can use only what FLUID can declare. A contract that declares keys cannot yet carry a YAML float or text that is not in NFC. Related tables are generated together only when every table a relationship names is generated from statistics in the same Simulation.
+- **Trade-off.** FLUX can use only what FLUID can declare. A contract that declares keys cannot yet carry text that is not in NFC. Related tables are generated together only when every table a relationship names is generated from statistics in the same Simulation.
 - **Read more.** [The FLUID seam](./the-seam.md), [ADR 0008](../adr/0008-flux-expr-2-derived-columns-and-rules.md).
 
 ### A separate statistics distribution

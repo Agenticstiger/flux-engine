@@ -381,16 +381,38 @@ def test_an_emit_of_a_keyed_contract_pins_its_digest(tmp_path: Path) -> None:
 
 
 @needs_fluid_0_7_7
-def test_an_unpinned_keyed_contract_with_a_float_says_no_one_pin_fits_both(tmp_path: Path) -> None:
-    # The reference validator digests a YAML float as RFC 8785 does, this engine
-    # as an exact decimal (KERNEL-SPEC section 2.1): no one pin satisfies both.
+def test_an_unpinned_keyed_contract_with_text_not_in_nfc_says_no_one_pin_fits_both(
+    tmp_path: Path,
+) -> None:
+    # The reference validator digests text as it stands, this engine in Unicode NFC
+    # (KERNEL-SPEC section 2): no one pin satisfies both.
+    bundle = _keyed_bundle(tmp_path, pin=False)
+    contract = yaml.safe_load((bundle / CONTRACT).read_text(encoding="utf-8"))
+    contract["name"] = "Cafe\u0301"
+    (bundle / CONTRACT).write_text(yaml.safe_dump(contract, sort_keys=False), encoding="utf-8")
+    with pytest.raises(FluxError, match="text not in Unicode NFC") as caught:
+        resolve_emit(load_bundle(bundle), simulation_id=SIMULATION_ID)
+    assert caught.value.code.code == "FLX-3112"
+
+
+@needs_fluid_0_7_7
+def test_a_keyed_contract_with_a_float_pins_the_validator_s_digest_and_resolves(
+    tmp_path: Path,
+) -> None:
+    # A YAML float is a decimal to the engine and a number to the reference validator;
+    # both digest it as RFC 8785 writes the number, so one pin satisfies both.
     bundle = _keyed_bundle(tmp_path, pin=False)
     contract = yaml.safe_load((bundle / CONTRACT).read_text(encoding="utf-8"))
     contract["exposes"][0]["qos"] = {"completenessTarget": 0.95}
     (bundle / CONTRACT).write_text(yaml.safe_dump(contract, sort_keys=False), encoding="utf-8")
-    with pytest.raises(FluxError, match="a YAML float, or text not in Unicode NFC") as caught:
-        resolve_emit(load_bundle(bundle), simulation_id=SIMULATION_ID)
-    assert caught.value.code.code == "FLX-3112"
+    document = yaml.safe_load((bundle / SIMULATION).read_text(encoding="utf-8"))
+    document["spec"]["emits"][0]["provenance"] = {
+        "contractDigest": "sha256:" + canonical_digest(contract)
+    }
+    (bundle / SIMULATION).write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    resolved = resolve_emit(load_bundle(bundle), simulation_id=SIMULATION_ID)
+    assert resolved.contract_digest.value == "sha256:" + canonical_digest(contract)
+    assert resolved.declared_contract_digest == resolved.contract_digest.value
 
 
 @needs_fluid_0_7_7

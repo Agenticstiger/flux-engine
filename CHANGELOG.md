@@ -207,6 +207,25 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   plain numbers. A move that leaves the others nothing, a list whose other elements are all 0, or a rescale that
   would write a share below 0 is refused with `FLX-7101`, naming the list. A list another of whose elements is not an
   assumption or default number is refused with `FLX-3705` before the first run, since the fit would rewrite it.
+- `fluxsim init` refused its own bundle with `FLX-3105` ("provenance.contractDigest mismatch") for a contract that
+  holds a number with a fraction or an exponent, such as `completenessTarget: 0.95` under an expose's `qos`. The
+  engine digested such a number as a string, and the specification's validator digests it as a number, so the two
+  named the contract by different values. A contract is now digested as the specification digests it
+  (`flux_spec.validate.canonical_digest`), each decimal written as the RFC 8785 number it is (`0.50` is `0.5` and
+  `1.0` is `1`), by the writer in `init`, the seam, `ship` and the profile request. A decimal that has no such
+  number (past what a double holds) is refused with `FLX-1003`. A contract without a decimal keeps its digest, and
+  so does every bundle and recorded plan made from one. 0.14.0 and earlier have the same fault. `ship` reads the
+  bundle's own contract exactly for its checks, so a contract with a decimal is no longer withheld, and a bundle
+  whose contract file is not the one the seam attestation recorded (`0.95` respelled `0.950`) is withheld by
+  `contract.inBundle`. An unpinned contract with a decimal beyond what a double holds still resolves, and is
+  refused with `FLX-1003` where its digest is wanted. A profiler that checks the digest a request names, or that
+  recomputes a recorded private release against a new request, must digest the contract the same way:
+  `flux_stats.canonical.canonicalise(contract, decimals_as_numbers=True)`, then RFC 8785. A release recorded with
+  the old form of a contract that holds a decimal no longer matches a new request.
+  An unpinned emit whose contract holds a decimal now writes the specification's `contractDigest` in its header, so
+  its output and run digests differ from 0.14.0, and a run recorded earlier does not replay to its digest.
+  `ship`'s `contract.inBundle` check compares the bundle contract's bytes with the attested file digest, so any
+  byte change between run and ship, such as rewritten line endings, is withheld.
 
 ### Security
 
