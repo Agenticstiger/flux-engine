@@ -30,11 +30,21 @@ receive none. Exact counts need the parents drawn first, a later change.
 
 from __future__ import annotations
 
+import heapq
 import math
 from dataclasses import dataclass, replace
-from decimal import Decimal
+from decimal import (
+    MAX_EMAX,
+    MIN_EMIN,
+    ROUND_HALF_EVEN,
+    Context,
+    Decimal,
+    DivisionByZero,
+    InvalidOperation,
+    Overflow,
+)
 from fractions import Fraction
-from typing import Any, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 from flux_engine.author.basis import Label, from_profile
 from flux_engine.author.columns import (
@@ -66,6 +76,8 @@ __all__ = [
     "MINIMUM_HOW",
     "MINIMUM_REASON",
     "MINIMUM_SETS",
+    "SPREAD_ASSUMED",
+    "SPREAD_USED",
     "WEIGHTS_OF_NO_PARENT",
     "WEIGHTS_UNDER_MINIMUM",
     "Counted",
@@ -73,7 +85,10 @@ __all__ = [
     "check_child_rows",
     "count_children",
     "floor_given",
+    "floor_spread",
     "spread_children",
+    "spread_classes",
+    "spread_shape",
 ]
 
 _HISTOGRAM = MARGINAL_HISTOGRAM.identifier
@@ -402,6 +417,29 @@ def _foreign_mean(
     return (mean, sources) if mean is not None else None
 
 
+def _key_span(
+    child: ColumnPlan, child_kind: LogicalKind, parent: ColumnPlan, parent_kind: LogicalKind
+) -> Union[Tuple[int, int], str]:
+    """The first and last parent key a foreign key's children are laid over, or why there are none.
+
+    The keys are the whole numbers of the parent key's drawn span, kept inside the range the
+    foreign key declares.
+    """
+    if child_kind is not LogicalKind.INT or parent_kind is not LogicalKind.INT:
+        return "a key of other than whole numbers has no range of keys to lay children over"
+    span = drawn_span(parent)
+    if not span:
+        return "the key it references has no span to lay children over"
+    low, high = math.ceil(min(span)), math.floor(max(span))
+    checked = child.declaration.get("range")
+    if isinstance(checked, Mapping):
+        low = max(low, math.ceil(Fraction(Decimal(str(checked.get("min"))))))
+        high = min(high, math.floor(Fraction(Decimal(str(checked.get("max"))))))
+    if high <= low:
+        return "the parent's keys leave no span to lay children over"
+    return low, high
+
+
 def spread_children(
     relationship: Mapping[str, Any],
     tokens: Tuple[str, ...],
@@ -426,21 +464,10 @@ def spread_children(
     statistics = relationship.get("statistics")
     histogram, mean, others = _read_statistics(relationship, tokens)
     unused = list(others)
-    if child_kind is not LogicalKind.INT or parent_kind is not LogicalKind.INT:
-        why = "a key of other than whole numbers has no range of keys to lay children over"
-        return Spread((), tuple(unused) + _all(tokens, statistics, why))
-    span = drawn_span(parent)
-    if not span:
-        why = "the key it references has no span to lay children over"
-        return Spread((), tuple(unused) + _all(tokens, statistics, why))
-    low, high = math.ceil(min(span)), math.floor(max(span))
-    checked = child.declaration.get("range")
-    if isinstance(checked, Mapping):
-        low = max(low, math.ceil(Fraction(Decimal(str(checked.get("min"))))))
-        high = min(high, math.floor(Fraction(Decimal(str(checked.get("max"))))))
-    if high <= low:
-        why = "the parent's keys leave no span to lay children over"
-        return Spread((), tuple(unused) + _all(tokens, statistics, why))
+    keys = _key_span(child, child_kind, parent, parent_kind)
+    if isinstance(keys, str):
+        return Spread((), tuple(unused) + _all(tokens, statistics, keys))
+    low, high = keys
     children_total: Optional[Fraction] = None
     if mean is not None:
         index, group = mean
@@ -873,8 +900,306 @@ def check_child_rows(name: str, child_rows: int, parent_rows: int, minimum: int)
     """Refuse (``FLX-3403``) child rows that cannot give each parent row *minimum* children."""
     try:
         check_minimum(child_rows, parent_rows, minimum)
-    except FluxError as error:
-        raise refuse_minimum(name, minimum, _TOO_FEW_ROWS) from error
+    except FluxError:
+        # `from None`: the shortfall it replaces holds the row counts, which a traceback would print.
+        raise refuse_minimum(name, minimum, _TOO_FEW_ROWS) from None
+
+
+#: What a ``counts`` entry's classes rest on when they are the foreign key's spread's.
+SPREAD_ASSUMED = (
+    "The classes are the children per parent the foreign key's spread draws: within each stretch "
+    "of the parent's keys its spread weights alike, every child picks one of those keys, so a "
+    "parent's children follow the binomial law of those picks. The parents the spread would "
+    "leave below the contract's minChildren are given the minimum: the weight of the classes "
+    "below it goes to the class of the minimum, and every class above it keeps its weight."
+)
+
+#: The digits the spread's binomial terms are worked to, as the kernel's Poisson search keeps
+#: (:func:`flux_engine.core.rng.poisson`). Only addition, multiplication and division are used,
+#: which the decimal module rounds correctly, so the terms are the same on every platform.
+_TERMS = Context(
+    prec=40,
+    rounding=ROUND_HALF_EVEN,
+    Emin=MIN_EMIN,
+    Emax=MAX_EMAX,
+    traps=[InvalidOperation, DivisionByZero, Overflow],
+)
+
+#: The most counts one stretch of keys is worked over: a stretch whose parents average more
+#: children than this is given its mean, the spread of so many being narrow beside it (one
+#: hundredth of the mean either way).
+_MOST_TERMS = 10_000
+
+#: The finest weight a class of the spread keeps, the nine places a share is written to: a class
+#: lighter than this is left out, so that no weight is a fraction of thousands of digits, and the
+#: heaviest class takes what the rounding leaves over.
+_FINEST = Decimal("1e-9")
+
+
+def _power(base: Decimal, exponent: int) -> Decimal:
+    """*base* to the whole *exponent*, by repeated squaring in :data:`_TERMS`."""
+    result, square = Decimal(1), base
+    while exponent:
+        if exponent & 1:
+            result = _TERMS.multiply(result, square)
+        exponent >>= 1
+        if exponent:
+            square = _TERMS.multiply(square, square)
+    return result
+
+
+def _binomial_terms(picks: int, keys: int) -> Dict[int, Decimal]:
+    """The chance of each number of children of one of *keys* parents, when *picks* children pick alike.
+
+    The terms run from none up to the kernel's Poisson cap at the mean
+    (:func:`flux_engine.core.rng.poisson_cap`), which the binomial's narrower law stays inside,
+    and the far tail past it is added to the last term.
+    """
+    if keys == 1 or picks == 0:
+        return {picks if keys == 1 else 0: Decimal(1)}
+    mean = _TERMS.divide(Decimal(picks), Decimal(keys))
+    if mean > _MOST_TERMS:
+        return {int(mean.to_integral_value(rounding=ROUND_HALF_EVEN)): Decimal(1)}
+    from flux_engine.core.rng import poisson_cap
+
+    cap = min(picks, poisson_cap(mean))
+    others = Decimal(keys - 1)
+    term = _power(_TERMS.divide(others, Decimal(keys)), picks)
+    terms: Dict[int, Decimal] = {}
+    held = Decimal(0)
+    for count in range(cap + 1):
+        terms[count] = term
+        held = _TERMS.add(held, term)
+        term = _TERMS.divide(
+            _TERMS.multiply(term, Decimal(picks - count)),
+            _TERMS.multiply(Decimal(count + 1), others),
+        )
+    terms[cap] = _TERMS.add(terms[cap], max(Decimal(0), _TERMS.subtract(Decimal(1), held)))
+    return terms
+
+
+def spread_classes(
+    buckets: Sequence[Tuple[int, int, Fraction]], parent_rows: int, span: int = 0
+) -> Optional[List[Tuple[int, int, Fraction]]]:
+    """The children per parent a foreign key's spread draws, as ``(low, high, weight)`` classes of one count.
+
+    *buckets* are the spread's stretches of parent keys, ``(first key, keys, children)``, as
+    :func:`spread_children` lays them out. A drawn key falls on the nearest parent row's key, so
+    a stretch's parents are its share of the *parent_rows* by its keys out of the *span* of the
+    parent's keys (the stretches' own keys when it is smaller), and every child of the stretch
+    picks one of them alike: a parent there has a binomial number of children. A stretch weighs by
+    its parents, and the parents of keys no stretch holds have no child. A tail whose classes together would hold less than half of one parent
+    is added to the class next to it, and a class lighter than :data:`_FINEST` is left out.
+    Returns ``None`` for buckets that hold no key.
+    """
+    keys = sum(bucket[1] for bucket in buckets if bucket[1] > 0)
+    if keys <= 0:
+        return None
+    whole = max(span, keys)
+    rows = Fraction(max(parent_rows, 1), whole)
+    parents = [(max(1, round(held * rows)), children) for _, held, children in buckets if held > 0]
+    outside = round((whole - keys) * rows)
+    if outside > 0:
+        parents.append((outside, Fraction(0)))
+    total = sum(held for held, _ in parents)
+    mixed: Dict[int, Decimal] = {}
+    for held, children in parents:
+        share = _TERMS.divide(Decimal(held), Decimal(total))
+        for count, chance in _binomial_terms(round(children), held).items():
+            mixed[count] = _TERMS.add(mixed.get(count, Decimal(0)), _TERMS.multiply(share, chance))
+    counts = sorted(count for count, chance in mixed.items() if chance > 0)
+    if not counts:
+        return None
+    least = _TERMS.divide(Decimal(1), Decimal(2 * max(parent_rows, 1)))
+    low, high = 0, len(counts) - 1
+    below = Decimal(0)
+    while low < high and _TERMS.add(below, mixed[counts[low]]) < least:
+        below = _TERMS.add(below, mixed[counts[low]])
+        low += 1
+    above = Decimal(0)
+    while high > low and _TERMS.add(above, mixed[counts[high]]) < least:
+        above = _TERMS.add(above, mixed[counts[high]])
+        high -= 1
+    kept = counts[low : high + 1]
+    weights = [mixed[count] for count in kept]
+    weights[0] = _TERMS.add(weights[0], below)
+    weights[-1] = _TERMS.add(weights[-1], above)
+    found = [
+        (count, Fraction(_TERMS.quantize(weight, _FINEST)))
+        for count, weight in zip(kept, weights, strict=True)
+    ]
+    # What the rounding left over goes to the heaviest class, so the weights sum to one.
+    heaviest = max(range(len(found)), key=lambda index: found[index][1])
+    count, weight = found[heaviest]
+    found[heaviest] = (count, weight + 1 - sum(item[1] for item in found))
+    return [(count, count, weight) for count, weight in found if weight > 0]
+
+
+def floor_spread(
+    classes: Sequence[Tuple[int, int, Fraction]], minimum: int
+) -> Optional[Dict[str, List[str]]]:
+    """A ``children`` shape of the spread's *classes* that gives no parent fewer than *minimum*.
+
+    The parents of a class below the minimum are given the minimum: its weight goes to the class
+    of the minimum, so the spread keeps its shape above it, and the mean moves only by what the
+    minimum adds. Up to :data:`MOST_BUCKETS` counts are written as ``levels``; more as at most that
+    many ``bins`` (:func:`_fewest_bins`), the last closed at the largest count. Returns ``None``
+    when no class above the minimum holds weight.
+    """
+    kept = [(low, high, weight) for low, high, weight in classes if low >= minimum and weight > 0]
+    if not [item for item in kept if item[0] > minimum]:
+        return None
+    raised = sum((weight for low, _, weight in classes if low < minimum), Fraction(0))
+    if raised > 0:
+        if kept[0][0] == minimum:
+            kept[0] = (minimum, minimum, kept[0][2] + raised)
+        else:
+            kept.insert(0, (minimum, minimum, raised))
+    if len(kept) <= MOST_BUCKETS:
+        return {
+            "levels": [str(low) for low, _, _ in kept],
+            "levelWeights": share_texts([weight for _, _, weight in kept]),
+        }
+    edges, weights = _fewest_bins(kept)
+    return {"bins": [str(edge) for edge in edges], "binWeights": share_texts(weights)}
+
+
+def _fewest_bins(
+    kept: Sequence[Tuple[int, int, Fraction]],
+) -> Tuple[List[int], List[Fraction]]:
+    """The edges and weights of at most :data:`MOST_BUCKETS` bins over the ascending classes *kept*.
+
+    The generator spreads a bin's parents alike over its counts, so the bins keep apart what would
+    move parents far: each run of counts no class holds is a bin of no weight, and the two
+    neighbouring bins whose weight times width together is the least are made one, the first of
+    equal pairs first, until no more than the most are left. This is the greedy bottom-up merge of
+    histogram construction. The last bin holds its upper edge too, so a last bin of one count
+    takes the count below it from a bin of no weight before it, or else is made one with it.
+    Weights are whole billionths, as :func:`spread_classes` rounds them.
+    """
+    spans: List[Tuple[int, int, Fraction]] = []
+    for low, high, weight in kept:
+        if spans and spans[-1][1] + 1 < low:
+            spans.append((spans[-1][1] + 1, low - 1, Fraction(0)))
+        spans.append((low, high, Fraction(weight)))
+    lows = [low for low, _, _ in spans]
+    highs = [high for _, high, _ in spans]
+    weights = [weight for _, _, weight in spans]
+    size = len(spans)
+    after = list(range(1, size + 1))
+    before = list(range(-1, size - 1))
+
+    def cost(first: int) -> Fraction:
+        second = after[first]
+        return (weights[first] + weights[second]) * (highs[second] - lows[first] + 1)
+
+    pairs = [(cost(at), at) for at in range(size - 1)]
+    heapq.heapify(pairs)
+    alive = [True] * size
+    left, tail = size, size - 1
+    while left > MOST_BUCKETS or (left > 1 and lows[tail] == highs[tail]):
+        if left <= MOST_BUCKETS:
+            at = before[tail]
+            if weights[at] == 0 and highs[at] > lows[at]:
+                highs[at] -= 1
+                lows[tail] -= 1
+                continue
+        else:
+            charged, at = heapq.heappop(pairs)
+            if not alive[at] or after[at] >= size or cost(at) != charged:
+                continue
+        nxt = after[at]
+        weights[at] += weights[nxt]
+        highs[at] = highs[nxt]
+        alive[nxt] = False
+        tail = at if nxt == tail else tail
+        after[at] = after[nxt]
+        if after[nxt] < size:
+            before[after[nxt]] = at
+        left -= 1
+        for first in (before[at], at):
+            if first >= 0 and after[first] < size:
+                heapq.heappush(pairs, (cost(first), first))
+    places = [at for at in range(size) if alive[at]]
+    edges = [lows[at] for at in places] + [highs[places[-1]]]
+    return edges, [weights[at] for at in places]
+
+
+def spread_shape(
+    child: ColumnPlan,
+    child_kind: LogicalKind,
+    child_rows: int,
+    child_entry: Optional[Mapping[str, Any]],
+    child_tokens: Tuple[str, ...],
+    parent: ColumnPlan,
+    parent_kind: LogicalKind,
+    parent_rows: int,
+    *,
+    minimum: int,
+    minimum_cell: int,
+) -> Optional[Tuple[Dict[str, List[str]], List[Tuple[Tuple[str, ...], str]]]]:
+    """The ``children`` a contract's *minimum* keeps of the foreign key *child*'s spread over *parent*'s keys.
+
+    The spread is the one :func:`spread_children` lays a relationship out as when the profile
+    publishes no histogram of children per parent: the key's own histogram, or its quantiles, or
+    its whole span. Returns the shape (:func:`floor_spread`) and the statistics of the key it
+    used, or ``None`` when the key has no span of whole numbers, or no class reaches *minimum*.
+    """
+    keys = _key_span(child, child_kind, parent, parent_kind)
+    if isinstance(keys, str):
+        return None
+    low, high = keys
+    used = _range_used(child, child_entry, child_tokens)
+    buckets = _own_buckets(child_entry, low, high, child_rows, minimum_cell, child_tokens)
+    if buckets is not None:
+        statistics = child_entry.get("statistics") if isinstance(child_entry, Mapping) else None
+        used += [
+            (child_tokens + ("statistics", str(position)), SPREAD_USED)
+            for position, entry in enumerate(statistics if isinstance(statistics, list) else ())
+            if isinstance(entry, Mapping)
+            and entry.get("definition") == _HISTOGRAM
+            and not grouped(entry)
+        ][:1]
+    else:
+        quantiles = _quantile_buckets(child_entry, low, high, child_rows, child_tokens)
+        if quantiles is not None:
+            buckets = quantiles[0]
+            used += [(place, SPREAD_USED) for place in quantiles[1]]
+    drawn = drawn_span(parent)
+    span = math.floor(max(drawn)) - math.ceil(min(drawn)) + 1
+    classes = spread_classes(
+        buckets or [(low, high - low + 1, Fraction(child_rows))], parent_rows, span
+    )
+    shape = floor_spread(classes, minimum) if classes is not None else None
+    return (shape, used) if shape is not None else None
+
+
+def _range_used(
+    child: ColumnPlan, child_entry: Optional[Mapping[str, Any]], child_tokens: Tuple[str, ...]
+) -> List[Tuple[Tuple[str, ...], str]]:
+    """The foreign key's published ``min`` and ``max`` that its declared range, and so its keys, keep to."""
+    checked = child.declaration.get("range")
+    metrics = child_entry.get("metrics") if isinstance(child_entry, Mapping) else None
+    if not isinstance(checked, Mapping) or not isinstance(metrics, Mapping):
+        return []
+    found: List[Tuple[Tuple[str, ...], str]] = []
+    for side in ("min", "max"):
+        metric = metrics.get(side)
+        if not isinstance(metric, Mapping) or checked.get(side) is None:
+            continue
+        try:
+            same = Decimal(str(metric.get("value"))) == Decimal(str(checked[side]))
+        except (InvalidOperation, ValueError):
+            same = False
+        if same:
+            found.append((child_tokens + ("metrics", side), SPREAD_USED))
+    return found
+
+
+#: Why a statistic of the foreign key is used when its spread gives the ``counts`` entry's classes.
+SPREAD_USED = (
+    "the counts entry's children per parent are the ones its spread over the parent's keys draws"
+)
 
 
 def _holds_minimum(
@@ -899,10 +1224,10 @@ def _holds_minimum(
         )
     try:
         check_minimum(child_rows, parent_rows, minimum)
-    except FluxError as error:
+    except FluxError:
         if contract_minimum < 1:
             return False
-        raise refuse_minimum(name, minimum, _TOO_FEW_ROWS) from error
+        raise refuse_minimum(name, minimum, _TOO_FEW_ROWS) from None
     return True
 
 

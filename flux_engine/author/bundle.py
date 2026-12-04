@@ -70,6 +70,8 @@ from flux_engine.author.children import (
     MINIMUM_HOW,
     MINIMUM_REASON,
     MINIMUM_SETS,
+    SPREAD_ASSUMED,
+    SPREAD_USED,
     WEIGHTS_OF_NO_PARENT,
     WEIGHTS_UNDER_MINIMUM,
     check_child_rows,
@@ -78,6 +80,7 @@ from flux_engine.author.children import (
     draws_itself,
     floor_given,
     spread_children,
+    spread_shape,
 )
 from flux_engine.author.children_given import (
     Given,
@@ -2473,7 +2476,13 @@ def _lay_out_children(
             held = _NO_COLUMN_OF_ITS_OWN
         else:
             return _place_minimum(
-                entry, tokens, keys, declared, (child_expose, parent_expose, child_plan), notes
+                entry,
+                tokens,
+                keys,
+                declared,
+                (child_expose, parent_expose, child_plan),
+                notes,
+                _KeySpread(parent_plan, child_entries, minimum_cell),
             )
     spread = spread_children(
         entry,
@@ -2504,6 +2513,30 @@ _MINIMUM_ONLY = (
     "that many children, and the rest are spread evenly over the parents."
 )
 
+#: Why a statistic of a relationship adds no bound when the foreign key's spread gives the classes.
+_SPREAD_LAYS_OUT = (
+    "the counts entry the contract's minChildren asks for takes its children per parent from the "
+    "foreign key's spread over the parent's keys, not from this statistic, which adds no bound"
+)
+
+#: What init says of a counts entry whose classes are the foreign key's spread's.
+_MINIMUM_OF_SPREAD = (
+    "The counts entry holds the contract's minChildren, {minimum}, and the children per parent the "
+    "foreign key's spread over the parent's keys draws: every parent has at least that many "
+    "children, the classes below it take no weight, and the parents above it vary as the spread's do."
+)
+
+
+class _KeySpread(NamedTuple):
+    """What the foreign key's spread over the parent's keys is read from (:func:`spread_shape`)."""
+
+    #: The plan of the parent's key the foreign key references.
+    parent: ColumnPlan
+    #: The profile's columns of the child table, by name, or ``None``.
+    columns: Any
+    #: The disclosure rules' least cell, which a withheld bin of the key's histogram is filled under.
+    minimum_cell: int
+
 
 def _minimum_basis(
     keys: Optional[ContractKeys], expose: AuthoredExpose, plan: ColumnPlan, declared: Any
@@ -2530,27 +2563,72 @@ def _place_minimum(
     declared: Any,
     exposes: Tuple[AuthoredExpose, AuthoredExpose, ColumnPlan],
     notes: List[Tuple[str, str]],
+    spread: Optional[_KeySpread] = None,
 ) -> _Placed:
-    """Lay out a relationship the contract gives a ``minChildren`` by a ``counts`` entry of that alone.
+    """Lay out a relationship the contract gives a ``minChildren`` by a ``counts`` entry of it.
 
-    The entry has no ``children``, so the spare children spread evenly (ADR 0016), and the foreign
-    key is set by the layout. Child rows too few for the minimum are refused (``FLX-3403``).
-    *entry* is the profile's relationship, whose statistics are then unused, or ``None``.
+    The entry's ``children`` are the children per parent the foreign key's *spread* over the
+    parent's keys draws, the classes below the minimum taking no weight (:func:`spread_shape`),
+    as the relationship would have been laid out with no minimum. A ``one_to_one`` relationship, a
+    key with no span of whole numbers or a spread with no class at the minimum gives an entry of
+    the minimum alone, whose spare children spread evenly (ADR 0016). The foreign key is set by the
+    layout. Child rows too few for the minimum are refused (``FLX-3403``). *entry* is the
+    profile's relationship, whose statistics are then unused, or ``None``.
     """
     child_expose, parent_expose, child_plan = exposes
     minimum = declared.min_children
     check_child_rows(declared.name, child_expose.rows, parent_expose.rows, minimum)
+    shaped = (
+        _minimum_shape(exposes, minimum, spread)
+        if spread is not None and declared.cardinality != "one_to_one"
+        else None
+    )
     declare_counted(child_plan, None, reason=MINIMUM_REASON, how=MINIMUM_HOW, sets=MINIMUM_SETS)
     name = f"{child_expose.expose_id}.{declared.name}"
-    counts = {"emit": child_expose.expose_id, "relationship": declared.name, "minChildren": minimum}
+    counts: Dict[str, Any] = {
+        "emit": child_expose.expose_id,
+        "relationship": declared.name,
+        "minChildren": minimum,
+    }
+    used: List[_Note] = []
+    cited: Tuple[_Cited, ...] = ()
+    if shaped is not None:
+        counts["children"], used = shaped[0], list(shaped[1])
+        cited = ((("children",), None, SPREAD_ASSUMED),)
     unused = (
-        [(pointer, _MINIMUM_LAYS_OUT) for pointer in statistic_tokens(entry, tokens)]
+        [
+            (pointer, _SPREAD_LAYS_OUT if shaped is not None else _MINIMUM_LAYS_OUT)
+            for pointer in statistic_tokens(entry, tokens)
+        ]
         if entry is not None
         else []
     )
-    notes = [*notes, (name, _MINIMUM_ONLY.format(minimum=minimum))]
+    said = _MINIMUM_OF_SPREAD if shaped is not None else _MINIMUM_ONLY
+    notes = [*notes, (name, said.format(minimum=minimum))]
     basis = _minimum_basis(keys, child_expose, child_plan, declared)
-    return _Placed([], unused, counts, notes, True, None, (), None, ((("minChildren",), basis),))
+    return _Placed(
+        used, unused, counts, notes, True, None, cited, None, ((("minChildren",), basis),)
+    )
+
+
+def _minimum_shape(
+    exposes: Tuple[AuthoredExpose, AuthoredExpose, ColumnPlan], minimum: int, spread: _KeySpread
+) -> Optional[Tuple[Dict[str, List[str]], List[Tuple[Tuple[str, ...], str]]]]:
+    """The children per parent the foreign key's *spread* draws, held at *minimum* (:func:`spread_shape`)."""
+    child_expose, parent_expose, child_plan = exposes
+    columns = spread.columns
+    return spread_shape(
+        child_plan,
+        child_expose.kinds[child_plan.name],
+        child_expose.rows,
+        columns.get(child_plan.name) if isinstance(columns, Mapping) else None,
+        ("tables", child_expose.expose_id, "columns", child_plan.name),
+        spread.parent,
+        parent_expose.kinds[spread.parent.name],
+        parent_expose.rows,
+        minimum=minimum,
+        minimum_cell=spread.minimum_cell,
+    )
 
 
 #: Why the grouping of an association side's children is not read (ADR 0039 section 5).
@@ -2963,13 +3041,15 @@ def _minimum_entries(
         Optional[Callable[[str, str], Optional[str]]], Optional[Callable[[str, str], Optional[str]]]
     ],
     sets: _Sets = ({}, {}),
+    profiled: Tuple[Mapping[str, Any], int] = ({}, 0),
 ) -> List[Tuple[str, str, _Placed]]:
     """The ``counts`` entry, or the reason for none, of each relationship the contract gives a ``minChildren``.
 
     A relationship a profile entry already laid out by a ``counts`` entry has the minimum in it
-    (:func:`flux_engine.author.children.count_children`). Any other is given an entry that holds
-    only the minimum, where the counted layout may place it, and otherwise says why it is not laid
-    out. Each result is the parent table, the child table and what was written for it. An entry
+    (:func:`flux_engine.author.children.count_children`). Any other is given an entry of the
+    minimum and the children per parent of its foreign key's spread (:func:`_place_minimum`, from
+    *profiled*, the profile's tables and its least cell), where the counted layout may place it,
+    and otherwise says why it is not laid out. Each result is the parent table, the child table and what was written for it. An entry
     that would leave its table no column to declare is not written, since the table would then not
     be written (*sets* holds the relationships a copy sets the pick of, and the reference exposes).
     """
@@ -3007,17 +3087,31 @@ def _minimum_entries(
             ):
                 why = _NO_COLUMN_OF_ITS_OWN
             if why is None and parent is not None and plan is not None:
+                spread = _key_spread(parent, declared.to_columns[0], child_table, profiled)
                 found.append(
                     (
                         declared.target,
                         child_table,
-                        _place_minimum(None, (), keys, declared, (child, parent, plan), []),
+                        _place_minimum(None, (), keys, declared, (child, parent, plan), [], spread),
                     )
                 )
                 continue
             note = (name, _MINIMUM_NOT_LAID.format(minimum=minimum, why=why))
             found.append((declared.target, child_table, _Placed([], [], None, [note], False, why)))
     return found
+
+
+def _key_spread(
+    parent: AuthoredExpose, key: str, child_table: str, profiled: Tuple[Mapping[str, Any], int]
+) -> Optional[_KeySpread]:
+    """The parent's *key* and the child table's profiled columns, or ``None`` with no such key."""
+    tables, minimum_cell = profiled
+    table = tables.get(child_table)
+    referenced = next((item for item in parent.columns if item.name == key), None)
+    if referenced is None:
+        return None
+    columns = table.get("columns") if isinstance(table, Mapping) else None
+    return _KeySpread(referenced, columns, minimum_cell)
 
 
 def _spread_relationships(
@@ -3078,11 +3172,13 @@ def _spread_relationships(
     contract_cited: List[Tuple[Dict[str, Any], Tuple[str, ...], Basis]] = []
     minimum_only: List[Tuple[str, str]] = []
     for parent_table, child_table, minimum in _minimum_entries(
-        planned, keys, slots, (held_back, into_a_history), sets
+        planned, keys, slots, (held_back, into_a_history), sets, (tables, minimum_cell)
     ):
+        used += minimum.used
         if minimum.entry is not None:
             entries.append(minimum.entry)
             minimum_only.append((child_table, str(minimum.entry["relationship"])))
+            cited += [(minimum.entry, item) for item in minimum.cited]
             contract_cited += [(minimum.entry, at, basis) for at, basis in minimum.contract_cited]
         notes += minimum.notes
         laid.append(_Laid(parent_table, child_table, minimum.entry, tuple(minimum.notes), ()))
@@ -3382,6 +3478,7 @@ def _projections(
             f"the bundle written with these projections is refused, so none is written: {declined}"
         )
         return Projected(notes=[(f"{emit}: projection", why) for emit in sorted(found.emits)])
+    _unshape_released(found.released, published.spread)
     freed = release_counts(found, histories.entries, keys.expose, published)
     reading = PeriodReading(tables, pairs or {}, planned.reading.fractional_bits)
     count_periods(found, targets, keys.expose, published, reading)
@@ -3396,6 +3493,39 @@ def _projections(
     for emit in (str(entry["emit"]) for entry in (*found.events, *found.periods)):
         span_primary_key(index[emit].columns, keys.expose(emit))
     return found
+
+
+def _unshape_released(released: Sequence[Tuple[str, Any]], spread: _Spreads) -> None:
+    """Take the foreign key's spread off each ``counts`` entry a projected emit gives up.
+
+    The history sets such an emit's foreign key, so the entry keeps the contract's minimum alone
+    (:func:`_spread_used` then lists the key's statistics as no longer used for it).
+    """
+    shaped = [entry for entry, (_, _, how) in spread.cited if how == SPREAD_ASSUMED]
+    for _, counts in released:
+        if any(counts is entry for entry in shaped) and isinstance(counts, dict):
+            counts.pop("children", None)
+
+
+def _spread_used(spread: _Spreads) -> List[_Note]:
+    """The statistics the relationships' layout used, less a foreign key's whose spread no entry keeps.
+
+    A ``counts`` entry that takes its children from the foreign key's spread may be dropped or
+    given up later (a history sets the key, or its table is not written): the key's statistics
+    are then used only while a written entry of its table still holds the spread's children.
+    """
+    kept = {
+        str(entry["emit"])
+        for entry, (_, _, how) in spread.cited
+        if how == SPREAD_ASSUMED
+        and "children" in entry
+        and any(entry is item for item in spread.entries)
+    }
+    return [
+        item
+        for item in spread.used
+        if item[1] != SPREAD_USED or (len(item[0]) > 1 and item[0][1] in kept)
+    ]
 
 
 #: The keys of a column's declaration that ``verify`` holds the rows to, as against the ones the draw reads.
@@ -6141,7 +6271,7 @@ def _draft_documents(
     declared = inputs.history
     product_ref = str(contract["id"])
     children = (
-        spread.used + histories.used + dated.used,
+        _spread_used(spread) + histories.used + dated.used,
         spread.unused + histories.unused + dated.unused,
         spread.records,
     )

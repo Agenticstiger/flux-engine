@@ -366,7 +366,8 @@ the member, from the contract, with or without a statistic of the profile for th
   whose top count is below the minimum is refused (`FLX-3403`), naming the relationship, as the run would.
 - With no histogram of that relationship, or no entry for it in the profile, the entry holds `emit`, `relationship`
   and `minChildren` alone, so the spare children spread evenly (section 1), and the foreign key declares no draw of
-  its own. A profile statistic of the relationship is then listed unused, with the reason.
+  its own. A profile statistic of the relationship is then listed unused, with the reason. (Amended on 2026-12-04,
+  below: the entry also takes the children per parent of the foreign key's spread.)
 - Child rows fewer than the minimum times the parent rows are refused (`FLX-3403`) at `init`, naming the
   relationship and the minimum, where the run would refuse them. The refusal holds no row count of the profile.
 - Where the counted layout may not place the relationship (a key of several columns, a foreign key that declares a
@@ -382,3 +383,28 @@ the member, from the contract, with or without a statistic of the profile for th
 
 The register cites the entry's `minChildren` as resting on the contract, at the relationship's `minChildren`, when the
 contract's value decides it. A contract with no `minChildren` gives the bundle it gave before.
+
+## Amendment of 2026-12-04: the minimum keeps the foreign key's spread
+
+With no histogram of children per parent, a relationship with no minimum is laid out as its foreign key's spread
+(ADR 0014 section 5): every child picks one of the parent's keys, alike within each stretch of keys its own histogram or
+quantiles weight alike, so a parent's children vary around the mean. The entry of the amendment of 2026-12-03 gave
+every parent the same number instead. Now the entry also holds `children`: the children per parent that spread draws.
+A drawn key falls on the nearest parent's key, so a stretch's parents are its share of the parent rows by its keys
+out of all the parent's keys, and each has the binomial law of the stretch's picks among them; a stretch weighs by its
+parents, and the parents of keys no stretch holds have no child. The law is worked in decimal arithmetic to 40 digits
+with addition, multiplication and division only, so it is the same on every platform, and its weights are rounded to
+the nine places a share is written to. A stretch whose parents average more than 10,000 children gives them its mean. A
+tail holding less than half a parent is added to its neighbour. The parents the spread would leave below the minimum are
+given the minimum: the weight of each class below it goes to the class of the minimum, and every class above it keeps
+its weight, so the shape above the minimum is the spread's. Up to 32 counts are written as `levels`. More are written
+as at most 32 `bins`: the generator spreads a bin's parents alike over its counts, so each run of counts no class
+holds is a bin of no weight, and the two neighbouring bins whose weight times width together is the least are made one
+until 32 are left. The counts that hold the most parents stay apart, and no parent is moved across a gap.
+
+- The register cites the classes as assumed, and lists the key's histogram or quantiles that shaped them, and its
+  published `min` and `max` where they bound its keys, as used.
+- A `one_to_one` relationship, a key with no span of whole numbers, and a spread with no class above the minimum keep
+  the entry of the minimum alone. So does an emit projected from a history, whose foreign key the history sets: its
+  history's parent takes the minimum alone, as before, and the key's statistics are not used for it.
+- A contract with no `minChildren` gives the bundle it gave before; the shape is written only where a minimum is.

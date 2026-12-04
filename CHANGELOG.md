@@ -693,7 +693,10 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   below the minimum taking no weight and the classes left taking theirs, in the histogram and in each group a column is
   given. A group with no class left takes the whole entry's weights. The register cites such weights as assumed, and
   the minimum as resting on the contract. Where the profile publishes no histogram of the relationship, or none at all,
-  the entry holds `minChildren` alone and the foreign key declares no draw of its own. A history's parent over the
+  the entry holds `minChildren` and the children per parent the foreign key's spread over the parent's keys draws,
+  with the parents it would leave below the minimum raised to it and the shape above the minimum kept, and the
+  foreign key declares no draw of its own; a `one_to_one` relationship, a key that is not a whole number, or an emit
+  projected from a history holds `minChildren` alone. A history's parent over the
   relationship takes it as its `minChildren`, counted over entities. Child rows fewer than the minimum times the parent
   rows, and a histogram whose top count is below the minimum, are refused at `init` (`FLX-3403`), naming the
   relationship and the minimum and no row count. Where the layout may not place the relationship, a note says why the
