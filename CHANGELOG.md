@@ -591,6 +591,52 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   one init would write for that emit, and every entry that reads a lifetime (`within`, exposures, rates, the end
   column's range, a history's `parent.lifetime`) is written against the lifetime in force. A file with no
   `lifetimes` writes the bundle it wrote before.
+- Planned, and in no release: `fluxsim models lock` and `fluxsim models check`, two commands of the hidden `models`
+  command in `flux-engine-agentic`, which is not published. `models lock FILE... --name NAME` hashes model files below
+  the lock's directory, opening each without following a link at any step, and adds an entry to a model lock
+  (`./flux-model-lock.json`, or `--lock`) with the source, revision, licence and training data disclosure it is
+  given; `--not-trained-on-records` is the owner's declaration and is required, a name already in the lock needs
+  `--replace`, and one `.gguf` file infers its format. `models check` reads a lock, validates it against its schema
+  and the rules a schema cannot state (order, repeats, a path named twice or twice under letter case, a size written
+  with a fraction or an exponent, a `trainedOnRecords` of `true`), recomputes each digest, checks the size and sha256
+  of every file, and, with `--model local/NAME@DIGEST`, that the lock holds it. It prints the models in the order of
+  the specification with custom terms labelled and never the default, and reports a signature as not checked. A lock
+  that is not valid is `FLX-4108`, a file or digest that does not match or cannot be read safely `FLX-4109`, a model
+  the lock does not hold `FLX-4111`, and input of `models lock` that is refused `FLX-4112`.
+- Planned, and in no release: `fluxsim models check --verify-signatures` and `fluxsim models claim`, in
+  `flux-engine-agentic`, which is not published. With `--signature-key` (a PEM public key) or
+  `--signature-certificate` (with `--certificate-chain` for the roots to trust), `models check` verifies each model's
+  model-signing bundle under `signatures/` offline, as the lock's `method` says, with the optional `model-signing`
+  extra (`pip install './packages/flux-engine-agentic[model-signing]'`; without it the check is refused, never
+  passed). It never uses the keyless method, a transparency log or the network, refuses a model directory that holds a
+  file the lock does not name or the bundle itself, and prints `signature verified (key)` or `(certificate)` per
+  model; a failed or impossible check is `FLX-4113`. Only bundles that are file-serialized with sha256 are accepted,
+  and each signed file's sha256 must equal the sha256 the lock pins for it (the signed set equal to the entry's
+  files), so a signature is bound to the pinned bytes. `models claim` writes the owner's training claim, an in-toto
+  statement in a DSSE envelope signed with the owner's ed25519 key that the named models were not trained or tuned on
+  the records, and `models check --claim PATH --claim-key PATH` verifies it offline against trusted public keys,
+  refusing a signature no trusted key verifies, a wrong type, a `trainedOnRecords` that is not `false`, a repeated key
+  or a fraction in the payload, and a subject the lock does not hold (`FLX-4114`). The claim is the owner's
+  declaration, and a signature shows who made it, not that it is true; `MODEL-LOCK-SPEC.md` section 7 and a schema and
+  an example under `docs/spec` define it.
+- `fluxsim models bom`: planned, and in no release. Checks a model lock as `models check` does, then writes the
+  CycloneDX 1.7 ML-BOM of the models named with `--model local/<name>@<digest>` and of the servers the lock names,
+  as RFC 8785 canonical JSON with no timestamp, no prompt and nothing a server reported. The same lock and models
+  give the same bytes in any order of `--model`; the serial number is a version 8 UUID of the digest of the BOM.
+  An existing file is refused unless `--replace` is given. `MODEL-LOCK-SPEC.md` section 5 defines the fields. The
+  distribution is not published.
+- `fluxsim offline-kit build` and `fluxsim offline-kit verify`: planned, and in no release, and they need a
+  distribution that is not published. `build` makes a directory that carries the wheels of the engine,
+  `flux-engine-agentic` and their dependencies for one Python version and platform, by one `pip download
+  --require-hashes` from a requirements file that pins every line with `==` and `--hash=sha256:`, and, with
+  `--lock`, the model, server and signature files a model lock names, each checked against the lock as it is
+  copied. It writes `KIT.json` last, prints its sha256 and the commands to run on the machine the kit goes to,
+  downloads no model and no server, and leaves no directory behind when it fails (`FLX-4115`). The kit carries
+  `verify_kit.py`, a copy of a checker that needs only Python's standard library; it checks the manifest first,
+  then every file, link and unlisted file, the wheels against the requirements and the files of the lock
+  (`FLX-4116`). `verify` runs those checks with the installed engine and checks the lock as `fluxsim models check`
+  does. `MODEL-LOCK-SPEC.md` section 6 defines the kit. A directory that holds no listed file and a symbolic link
+  or junction are refused; a hard link is hashed like any file.
 - `plan` writes `privacy-receipt.json` beside `plan.json` for a run that rests on a release with an account: the
   budget, the mechanisms, and per set of records what it spends in rho and its ledger as a privacy statement carries
   it, the pinned release entered with its stated loss, so a statement can carry the ledger unchanged and its reader

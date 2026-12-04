@@ -1,4 +1,4 @@
-usage: fluxsim models [-h] [--port PORT] [--endpoint URL]
+usage: fluxsim models [-h] [--port PORT] [--endpoint URL] <command> ...
 
 Planned, and in no release: list the models that servers on this machine
 report. The model-assisted mode this command belongs to is planned and ships
@@ -31,5 +31,15 @@ options:
                   http://127.0.0.1:PORT or http://[::1]:PORT, never a host
                   name; it cannot be combined with --port or
                   FLUX_MODEL_PROBE_PORTS
+
+commands:
+  lock            planned, and in no release: hash model files and add them to
+                  a model lock
+  claim           planned, and in no release: sign the owner's claim that
+                  models were not trained on the records
+  bom             planned, and in no release: write the CycloneDX ML-BOM of
+                  locked models
+  check           planned, and in no release: check a model lock and the files
+                  it names
 
 docs: https://agenticstiger.github.io/flux/engine/reference/cli/models.html

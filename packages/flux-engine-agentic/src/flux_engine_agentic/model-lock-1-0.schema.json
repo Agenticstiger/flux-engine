@@ -1,0 +1,333 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agenticstiger.github.io/flux/engine/spec/model-lock/1-0-0/FluxModelLock.json",
+  "title": "FLUX model lock, format 1-0-0",
+  "description": "The local language models, and optionally the model servers, that a model-assisted clone may use: each model's files with the sha256 of their bytes, the model's digest over them, where the files came from, the licence, who published the weights and what they disclose about the training data. The lock pins what the files are; nothing in it is fetched. MODEL-LOCK-SPEC.md holds the rules a schema cannot state, among them how the digest is computed and checked.",
+  "$comment": "Every pattern ends with (?![\\s\\S]) rather than $, here and in offline-kit-1-0.schema.json: Python's re, which a Python validator uses, lets $ match before a final newline, so a value with a trailing newline would pass.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "_schemaURL",
+    "formatVersion",
+    "models"
+  ],
+  "properties": {
+    "_schemaURL": {
+      "const": "https://agenticstiger.github.io/flux/engine/spec/model-lock/1-0-0/FluxModelLock.json"
+    },
+    "formatVersion": {
+      "const": "1-0-0"
+    },
+    "models": {
+      "description": "One entry per model, in code point order of name, names unique.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/Model"
+      }
+    },
+    "runtimes": {
+      "description": "The model servers a person carries with the models, such as a server binary on an offline medium. Optional: a server installed by other means needs no entry.",
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/Runtime"
+      }
+    }
+  },
+  "$defs": {
+    "Name": {
+      "description": "A model or runtime name: lower case letters, digits, dot, underscore and hyphen, starting with a letter or digit.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}(?![\\s\\S])"
+    },
+    "Sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "Digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "RelativePath": {
+      "description": "A path relative to the directory that holds the lock: segments of letters, digits, dot, underscore, plus and hyphen joined by a slash, none of them '.' or '..', none starting with a dot.",
+      "type": "string",
+      "maxLength": 255,
+      "pattern": "^[A-Za-z0-9_+-][A-Za-z0-9._+-]{0,127}(/[A-Za-z0-9_+-][A-Za-z0-9._+-]{0,127}){0,7}(?![\\s\\S])"
+    },
+    "File": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256",
+        "size"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/RelativePath"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "size": {
+          "description": "The file's length in bytes.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1099511627776
+        }
+      }
+    },
+    "Files": {
+      "description": "In code point order of path, paths unique.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": {
+        "$ref": "#/$defs/File"
+      }
+    },
+    "Licence": {
+      "description": "The licence of the weights or the runtime. terms alone decide how a model is treated: 'open' is one of the listed permissive licences with no use restriction, named by spdx; 'custom' is any other terms, which may carry an SPDX identifier and always cite their text, and are labelled as such and never chosen by default.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "terms",
+        "name"
+      ],
+      "properties": {
+        "terms": {
+          "enum": [
+            "open",
+            "custom"
+          ]
+        },
+        "spdx": {
+          "description": "The SPDX licence identifier, when the terms have one.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}(?![\\s\\S])"
+        },
+        "name": {
+          "description": "The licence's name as its publisher writes it.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "uri": {
+          "description": "Where the licence text is published.",
+          "type": "string",
+          "pattern": "^https://[^\\s]{1,2040}(?![\\s\\S])"
+        }
+      },
+      "if": {
+        "properties": {
+          "terms": {
+            "const": "open"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "spdx"
+        ],
+        "properties": {
+          "spdx": {
+            "enum": [
+              "Apache-2.0",
+              "MIT",
+              "BSD-2-Clause",
+              "BSD-3-Clause",
+              "ISC"
+            ]
+          }
+        }
+      },
+      "else": {
+        "required": [
+          "uri"
+        ]
+      }
+    },
+    "Source": {
+      "description": "Where the files were published: the repository or page, and the commit or revision they were taken at. revision is null when the publisher gives none, and the reader then says the source has no commit.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "uri",
+        "revision"
+      ],
+      "properties": {
+        "uri": {
+          "type": "string",
+          "pattern": "^https://[^\\s]{1,2040}(?![\\s\\S])"
+        },
+        "revision": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?(?![\\s\\S])"
+            },
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}(?![\\s\\S])",
+              "not": {
+                "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?(?![\\s\\S])"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "TrainingData": {
+      "description": "What the publisher discloses about the data the weights were trained on, and the owner's declaration that the model was not trained or tuned on the records a profile was made from. The engine cannot check the declaration; the evidence states it as the owner's.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "disclosure",
+        "trainedOnRecords"
+      ],
+      "properties": {
+        "disclosure": {
+          "description": "full: every dataset is published; partial: some are named or published; none: the publisher names none.",
+          "enum": [
+            "full",
+            "partial",
+            "none"
+          ]
+        },
+        "uri": {
+          "description": "Where the publisher describes the training data.",
+          "type": "string",
+          "pattern": "^https://[^\\s]{1,2040}(?![\\s\\S])"
+        },
+        "trainedOnRecords": {
+          "description": "A model declared as trained or tuned on the records is refused, so the only value a lock may hold is false.",
+          "const": false
+        }
+      }
+    },
+    "Signature": {
+      "description": "A model-signing bundle for the model's files, checked offline when the person asks for it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bundle",
+        "method"
+      ],
+      "properties": {
+        "bundle": {
+          "description": "The bundle's path, under signatures/ as an offline kit carries it.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/RelativePath"
+            },
+            {
+              "pattern": "^signatures/"
+            }
+          ]
+        },
+        "method": {
+          "enum": [
+            "key",
+            "certificate"
+          ]
+        }
+      }
+    },
+    "Model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "digest",
+        "format",
+        "files",
+        "source",
+        "provider",
+        "licence",
+        "trainingData"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/Name"
+        },
+        "digest": {
+          "description": "sha256: followed by the sha256 of the canonical JSON of files (MODEL-LOCK-SPEC.md section 3).",
+          "$ref": "#/$defs/Digest"
+        },
+        "format": {
+          "description": "How the weights are stored: one GGUF file, or a set of safetensors files with their configuration.",
+          "enum": [
+            "gguf",
+            "safetensors"
+          ]
+        },
+        "files": {
+          "$ref": "#/$defs/Files"
+        },
+        "parameters": {
+          "description": "The parameter count the publisher states, as written, such as 1B or 1.7B.",
+          "type": "string",
+          "pattern": "^[0-9]{1,4}(\\.[0-9]{1,3})?[MB](?![\\s\\S])"
+        },
+        "quantization": {
+          "description": "The quantization of a GGUF file, as its name states it, such as Q4_K_M.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_]{1,32}(?![\\s\\S])"
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "provider": {
+          "description": "Who published the weights.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "licence": {
+          "$ref": "#/$defs/Licence"
+        },
+        "trainingData": {
+          "$ref": "#/$defs/TrainingData"
+        },
+        "signature": {
+          "$ref": "#/$defs/Signature"
+        }
+      }
+    },
+    "Runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "files",
+        "source",
+        "licence"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/Name"
+        },
+        "version": {
+          "description": "The release the files were taken from, as its publisher names it.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}(?![\\s\\S])"
+        },
+        "files": {
+          "$ref": "#/$defs/Files"
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "licence": {
+          "$ref": "#/$defs/Licence"
+        }
+      }
+    }
+  }
+}

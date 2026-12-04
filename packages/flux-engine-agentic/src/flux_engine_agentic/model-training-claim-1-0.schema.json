@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agenticstiger.github.io/flux/engine/spec/model-training-claim/1-0-0/FluxModelTrainingClaim.json",
+  "title": "FLUX owner's training claim, format 1-0-0",
+  "description": "An in-toto Statement v1 in which the owner of a model lock declares that the models it names were not trained or tuned on the records a profile was made from. The shape is checked here; docs/spec/MODEL-LOCK-SPEC.md section 7 states the rules a schema cannot express (the signature, subjects in code point order, a digest that is the lock's). The claim is the owner's declaration, and a signature shows who made it, not that it is true.",
+  "type": "object",
+  "required": [
+    "_type",
+    "subject",
+    "predicateType",
+    "predicate"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "_type": {
+      "const": "https://in-toto.io/Statement/v1"
+    },
+    "subject": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": {
+        "$ref": "#/$defs/Subject"
+      }
+    },
+    "predicateType": {
+      "const": "https://agenticstiger.github.io/flux/engine/spec/model-training-claim/1-0-0"
+    },
+    "predicate": {
+      "$ref": "#/$defs/Predicate"
+    }
+  },
+  "$defs": {
+    "Subject": {
+      "type": "object",
+      "required": [
+        "name",
+        "digest"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "local/ and the model's name in the lock.",
+          "type": "string",
+          "pattern": "^local/[a-z0-9][a-z0-9._-]{0,63}(?![\\s\\S])"
+        },
+        "digest": {
+          "type": "object",
+          "required": [
+            "sha256"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "sha256": {
+              "description": "The hex of the model's digest in the lock, which is sha256: and this hex.",
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+            }
+          }
+        }
+      }
+    },
+    "Predicate": {
+      "type": "object",
+      "required": [
+        "trainedOnRecords",
+        "owner",
+        "records",
+        "statedAt"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "trainedOnRecords": {
+          "description": "The owner's declaration that none of the models was trained or tuned on the records. The only value is false.",
+          "const": false
+        },
+        "owner": {
+          "description": "Who makes the declaration, as free text.",
+          "$ref": "#/$defs/Text"
+        },
+        "records": {
+          "description": "What records the declaration is about, as free text.",
+          "$ref": "#/$defs/Text"
+        },
+        "statedAt": {
+          "description": "When the owner made it: RFC 3339, in UTC, to the second.",
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z(?![\\s\\S])"
+        }
+      }
+    },
+    "Text": {
+      "allOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        {
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*(?![\\s\\S])"
+        },
+        {
+          "pattern": "\\S"
+        }
+      ]
+    }
+  }
+}

@@ -336,7 +336,11 @@ def cli_pages() -> Dict[str, str]:
             "",
         ]
         if nested:
-            if parser.description:
+            if _options(parser):
+                # A command that takes options of its own beside its commands (`models`
+                # lists servers on its own and has `lock` and `check`) shows them first.
+                lines += _command_section(parser, 2, whole_page=True)
+            elif parser.description:
                 lines += [prose(" ".join(parser.description.split())), ""]
             lines += ["## Commands", "", "| Command | What it does |", "|---|---|"]
             for child_name in nested:

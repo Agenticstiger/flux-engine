@@ -1,0 +1,24 @@
+{
+  "_type": "https://in-toto.io/Statement/v1",
+  "subject": [
+    {
+      "name": "local/granite-4.0-micro",
+      "digest": {
+        "sha256": "f12e8cbea53da6cfbc3a84508d0a7cfaeaf0ccacbf690310b8ecb2edd4ee4842"
+      }
+    },
+    {
+      "name": "local/olmo-2-1b-instruct",
+      "digest": {
+        "sha256": "7cf43296e64f26afaac06e1a26188b3a6a75948b20a4fb75de06e8d11fdf9292"
+      }
+    }
+  ],
+  "predicateType": "https://agenticstiger.github.io/flux/engine/spec/model-training-claim/1-0-0",
+  "predicate": {
+    "trainedOnRecords": false,
+    "owner": "Allotment Society of Example Garden",
+    "records": "the lease and plot registers of the garden, 2018 to 2026",
+    "statedAt": "2026-12-03T09:00:00Z"
+  }
+}

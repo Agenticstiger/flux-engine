@@ -1,0 +1,24 @@
+usage: fluxsim offline-kit verify [-h] KIT
+
+Planned, and in no release, like the model-assisted mode it belongs to. The
+command needs the flux-engine-agentic distribution, which is not published;
+from a checkout of the repository it is installed with pip install
+./packages/flux-engine-agentic. Check a kit: KIT.json, every listed file (a
+regular file reached through no link, with its size and sha256), that the kit
+holds no unlisted file, no directory without a listed file, and no symbolic
+link or junction, that every wheel is named in requirements.txt with its hash,
+and, when the kit carries a model lock, the lock as fluxsim models check does
+and that every file it names is listed with the lock's sha256. Exit 0 when
+every check passes and 1 when one fails. Nothing is fetched.
+
+examples:
+  # check every file of a kit and the lock it holds
+  fluxsim offline-kit verify kit
+
+arguments:
+  KIT         the kit directory
+
+options:
+  -h, --help  show this help message and exit
+
+docs: https://agenticstiger.github.io/flux/engine/reference/cli/offline-kit.html

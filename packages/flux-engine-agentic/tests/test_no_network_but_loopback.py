@@ -6,8 +6,8 @@
 
 Two checks. One runs the command with the socket calls recorded and asserts every connection
 went to ``127.0.0.1`` on a probed port and that no name was ever resolved. The other reads the
-source of every module and asserts it imports the standard library and the engine alone, and
-none of the modules that fetch, serve, mail or resolve for a program.
+source of every module and asserts it imports the standard library, the engine and flux-stats (a
+dependency of the engine) alone, and none of the modules that fetch, serve, mail or resolve for a program.
 """
 
 from __future__ import annotations
@@ -174,18 +174,110 @@ def _imported(tree: ast.AST) -> List[str]:
 
 def test_the_package_has_the_modules_this_test_reads() -> None:
     names = {path.name for path in _package_sources()}
-    assert {"__init__.py", "cli.py", "endpoint.py", "probe.py"} <= names
+    assert {
+        "__init__.py",
+        "claim.py",
+        "cli.py",
+        "endpoint.py",
+        "kit.py",
+        "kit_check.py",
+        "lock.py",
+        "lock_cli.py",
+        "mlbom.py",
+        "probe.py",
+        "signing.py",
+    } <= names
+
+
+#: The one module that imports the optional signature library, and only inside a function.
+SIGNATURE_LIBRARY = "model_signing"
+SIGNATURE_MODULE = "signing.py"
+
+
+def _imports_inside_functions(tree: ast.AST) -> List[Tuple[str, bool]]:
+    """Every imported module name of *tree*, with whether the import sits in a function body."""
+    found: List[Tuple[str, bool]] = []
+
+    def visit(node: ast.AST, inside: bool) -> None:
+        for child in ast.iter_child_nodes(node):
+            deeper = inside or isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+            if isinstance(child, ast.Import):
+                found.extend((alias.name, deeper) for alias in child.names)
+            elif isinstance(child, ast.ImportFrom) and child.level == 0 and child.module:
+                found.append((child.module, deeper))
+            visit(child, deeper)
+
+    visit(tree, False)
+    return found
 
 
 @pytest.mark.parametrize("path", _package_sources(), ids=lambda path: path.name)
 def test_a_module_imports_only_the_standard_library_and_the_engine(path: Path) -> None:
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    for name in _imported(tree):
+    for name, inside_function in _imports_inside_functions(tree):
         top = name.split(".")[0]
+        if top == SIGNATURE_LIBRARY:
+            assert (
+                path.name == SIGNATURE_MODULE and inside_function
+            ), f"{path.name} imports {name}, which only {SIGNATURE_MODULE} may, inside a function"
+            continue
         assert top in sys.stdlib_module_names or top in (
             "flux_engine",
             "flux_engine_agentic",
+            "flux_stats",
         ), f"{path.name} imports {name}"
+
+
+def test_the_signature_library_is_imported_in_one_module_and_not_at_module_level() -> None:
+    importers = {
+        path.name
+        for path in _package_sources()
+        for name, _ in _imports_inside_functions(ast.parse(path.read_text(encoding="utf-8")))
+        if name.split(".")[0] == SIGNATURE_LIBRARY
+    }
+    assert importers == {SIGNATURE_MODULE}
+    tree = ast.parse((_package_sources()[0].parent / SIGNATURE_MODULE).read_text(encoding="utf-8"))
+    assert all(
+        inside
+        for name, inside in _imports_inside_functions(tree)
+        if name.startswith("model_signing")
+    )
+
+
+#: The one module that runs a program, and only the one ``pip download`` of an offline kit's
+#: wheelhouse, from a list argv with no shell. No other module imports ``subprocess``.
+SUBPROCESS_MODULE = "kit.py"
+
+
+def test_subprocess_is_imported_by_the_kit_builder_alone() -> None:
+    importers = {
+        path.name
+        for path in _package_sources()
+        for name in _imported(ast.parse(path.read_text(encoding="utf-8")))
+        if name == "subprocess" or name.startswith("subprocess.")
+    }
+    assert importers == {SUBPROCESS_MODULE}
+
+
+def test_the_kit_builder_runs_pip_with_a_list_and_never_a_shell() -> None:
+    tree = ast.parse((_package_sources()[0].parent / SUBPROCESS_MODULE).read_text(encoding="utf-8"))
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "subprocess"
+        and node.func.attr not in ("TimeoutExpired", "DEVNULL")
+    ]
+    assert [call.func.attr for call in calls] == ["run"]  # type: ignore[attr-defined]
+    assert not any(keyword.arg == "shell" for keyword in calls[0].keywords)
+
+
+def test_the_standalone_checker_imports_no_part_of_the_engine_or_this_package() -> None:
+    tree = ast.parse((_package_sources()[0].parent / "kit_check.py").read_text(encoding="utf-8"))
+    for name in _imported(tree):
+        assert name.split(".")[0] in sys.stdlib_module_names, name
 
 
 @pytest.mark.parametrize("path", _package_sources(), ids=lambda path: path.name)
@@ -193,6 +285,8 @@ def test_a_module_imports_nothing_that_fetches_serves_or_mails(path: Path) -> No
     tree = ast.parse(path.read_text(encoding="utf-8"))
     for name in _imported(tree):
         for forbidden in FORBIDDEN:
+            if forbidden == "subprocess" and path.name == SUBPROCESS_MODULE:
+                continue
             assert name != forbidden and not name.startswith(
                 forbidden + "."
             ), f"{path.name} imports {name}"

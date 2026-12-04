@@ -16,7 +16,7 @@ be installed, and the module's file must lie under the environment's `purelib` o
 distribution's `RECORD`, so a directory of that name on the current directory or on `PYTHONPATH` is refused, never
 imported. Without the distribution the command is refused with the step that installs it, and `fluxsim --help`
 imports nothing from it. This page fixes the formats and the rules ahead of the commands it names; `fluxsim
-models` is the first one built.
+models` (with `lock`, `check`, `claim` and `bom`) and `fluxsim offline-kit` (with `build` and `verify`) are built so far, all still planned and in no release.
 
 Normative files beside this page:
 
@@ -26,6 +26,10 @@ Normative files beside this page:
 - [`offline-kit-1-0.schema.json`](offline-kit-1-0.schema.json): the JSON Schema of an offline kit's manifest,
   whose `$id` is `https://agenticstiger.github.io/flux/engine/spec/offline-kit/1-0-0/FluxOfflineKit.json`, and
   [an example](offline-kit-1-0-example.json).
+- [`model-training-claim-1-0.schema.json`](model-training-claim-1-0.schema.json): the JSON Schema of the owner's
+  training claim (section 7), whose `$id` is
+  `https://agenticstiger.github.io/flux/engine/spec/model-training-claim/1-0-0/FluxModelTrainingClaim.json`, and
+  [an example](model-training-claim-1-0-example.json).
 
 The examples' digests are computed by the rules below over placeholder bytes; they name no real file.
 
@@ -140,6 +144,18 @@ A reader of a lock, before any model it names is used:
    entry's.
 5. Checks a `signature` only when the person asks for it: offline, with the key or certificate the person gives,
    never a transparency log. A bundle that does not verify is refused; a lock without one is reported as unsigned.
+   The check is `fluxsim models check --verify-signatures`, with `--signature-key` (a PEM public key) for a `method`
+   of `key`, or `--signature-certificate` (the PEM signing certificate, and `--certificate-chain` for the roots to
+   trust) for `certificate`; the flag must be the method the lock names. It uses the `model-signing` library, an
+   optional extra of `flux-engine-agentic` (`pip install './packages/flux-engine-agentic[model-signing]'`), and never
+   its Sigstore keyless method, a transparency log or the network; without the library a request to check a
+   signature is refused with that step, never passed. The library is pointed at the model's single file or at the
+   deepest directory that holds all its files. A directory that holds a file the lock does not name, or the bundle
+   itself, is refused, so that a signature can never cover files the lock does not pin; and a signature whose signed
+   statement lists other files than the entry names is refused.
+   Only bundles that are file-serialized with sha256 are accepted, and each signed file's sha256 must
+   equal the sha256 the lock pins for it, the signed set being equal to the entry's files, so a signature is
+   bound to the pinned bytes. The checks of step 3 run first.
 
 A failed check is refused, never reported as a pass, and never fetches anything to repair itself. Hashing the
 files is the trust root; a digest a server or a hub reports is a second signal only. The check proves which files
@@ -165,7 +181,8 @@ The steps the engine prints for the default are these, which the person runs and
 - with Ollama, which lists no 1B tag of this model: write a Modelfile whose `FROM` names the GGUF file, then
   `ollama create <name> -f Modelfile`;
 - then lock the file: `fluxsim models lock <file>`, which hashes it and asks for the source, the revision and the
-  licence it cannot know.
+  licence it cannot know, and check the lock: `fluxsim models check`, which runs the checks of section 3.3 up to the
+  named model and prints the models in this order, with their terms labelled.
 
 ## 5. The ML-BOM entry
 
@@ -175,6 +192,12 @@ A model-assisted clone records the models and servers it may use as a CycloneDX 
 built from the lock and the bundle alone, so it does not depend on which calls were made, which flags a command was
 given, or whether a server answered; a replay calls no model and reads the BOM the clone recorded, never writing
 another.
+
+A person writes the same BOM by hand with `fluxsim models bom --lock PATH --model local/<name>@<digest> --out PATH`
+(`--model` repeatable, `--replace` to overwrite a file). It checks the lock as `models check` does (section 3.3,
+steps 1 to 4), builds the BOM from the lock and the models named, and writes it atomically; the same lock and models
+give the same bytes in any order of `--model`. The clone's own write, when a model-assisted clone starts, is planned
+and in no release.
 
 | CycloneDX | From the lock |
 |---|---|
@@ -213,7 +236,7 @@ signatures/...                model-signing bundles the lock names
 
 `KIT.json` lists every other file of the kit with its role, size and sha256, in code point order of path, the
 releases of the engine and of `flux-engine-agentic`, and the Python platform the wheelhouse is for. A kit holds no
-file it does not list, no link, and no path outside these places.
+file it does not list, no symbolic link or junction, and no path outside these places.
 
 ### 6.2 Building it
 
@@ -224,6 +247,15 @@ for the Python version and platform named, from a requirements file the person s
 records them). A requirements file with a line that has no hash is refused: the builder never takes its hashes from
 what it has just downloaded, which would prove nothing. The engine and `flux-engine-agentic` must both be in it.
 It downloads no model and no server, and it writes no file the manifest does not list.
+
+The command is `fluxsim offline-kit build OUT --requirements FILE --python-version X.Y --platform TAG [--lock PATH]
+[--find-links DIR]`. `OUT` must not exist, and a build that fails leaves no directory behind. With `--lock`, the files
+the lock names are copied from the lock's directory through the no-link walk of section 3.3 and each is checked against
+the lock as it is copied, and the lock's paths must already lie under `models/`, `runtime/` and `signatures/`. The one
+`pip download` runs as a list of arguments with no shell, under a timeout, and sees the environment unchanged, so a
+mirror the person configured still works; a `PIP_` variable that could name another index is listed in the output by
+name. What protects the kit is not where a wheel came from but that each downloaded wheel is compared with the hash the
+person pinned. It then prints the sha256 of `KIT.json` and the commands of section 6.3 with an absolute path.
 
 ### 6.3 Checking and installing it
 
@@ -237,15 +269,77 @@ On the target machine, before anything is installed:
    checks `KIT.json` itself as a schema cannot: every path against the manifest's path rule and its role's place,
    the order of paths, which refuses a repeated one, two paths that differ only in letter case, and any path that
    would resolve outside the kit; only then does it open a file. It then checks, with the standard library alone,
-   that every listed file is a regular file reached through no link and present with its size and sha256, that the
-   kit holds no unlisted file and no link, that every wheel is named in `requirements.txt` with its hash, and that
+   that every listed file is a regular file reached through no symbolic link or junction and present with its size and sha256, that the
+   kit holds no unlisted file and no symbolic link or junction, that every wheel is named in `requirements.txt` with its hash, and that
    every file the lock names is listed with the same sha256. It prints each failure by path and exits non-zero on
    any.
 3. `python3 -I -m pip install --no-index --find-links <kit>/wheelhouse --require-hashes -r
    <kit>/wheelhouse/requirements.txt`, with `<kit>` an absolute path and run from outside the kit, installs from the
    kit alone; the isolated interpreter keeps the current directory off `sys.path`, as in step 2.
-4. `fluxsim offline-kit verify <kit>` repeats the checks with the installed engine, and checks the lock as section
-   3.3 does.
+4. `fluxsim offline-kit verify <kit>` repeats the checks with the installed engine, validates `KIT.json` against its
+   schema, and checks the lock as section 3.3 does. It exits 0 on a pass and 1 on any failure.
 
 Publishing a ready-made kit that carries a third-party server or model file is outside this specification; the
 builder makes one for the person who needs it, under the licences of what they pack.
+
+## 7. The owner's training claim
+
+An entry's `trainingData.trainedOnRecords` is `false` in every lock the engine reads. The owner's training claim is
+the same declaration made separately, and signed, so that it can be carried and shown beside a profile and its
+privacy statement without the lock. It is the owner's declaration, and the engine cannot check it: a signature shows
+who made the claim, not that it is true. The claim can be checked only against the published training data list of
+each model, which is what the entry's `trainingData` disclosure (section 4) says is available, and a model whose
+disclosure is `none` leaves it uncheckable.
+
+### 7.1 The statement
+
+An in-toto Statement v1 ([`model-training-claim-1-0.schema.json`](model-training-claim-1-0.schema.json), whose `$id` is
+`https://agenticstiger.github.io/flux/engine/spec/model-training-claim/1-0-0/FluxModelTrainingClaim.json`, and
+[an example](model-training-claim-1-0-example.json)):
+
+| Member | Holds |
+|---|---|
+| `_type` | `https://in-toto.io/Statement/v1`. |
+| `subject` | One entry for each model the claim covers: `name` is `local/` and the model's name in the lock, and `digest` is `{"sha256": <the hex of the model's digest in the lock>}`. Entries are in code point order of `name`, and a name is used once. |
+| `predicateType` | `https://agenticstiger.github.io/flux/engine/spec/model-training-claim/1-0-0`. |
+| `predicate.trainedOnRecords` | The declaration, which may only be `false`. A claim that says `true` is refused. |
+| `predicate.owner` | Who makes the declaration, as free text of at most 500 characters. |
+| `predicate.records` | What records it is about, as free text of at most 500 characters. |
+| `predicate.statedAt` | When it was made: RFC 3339, in UTC, to the second, as `2026-12-03T09:00:00Z`. |
+
+The statement holds no record, no value of the data and no count that depends on the records.
+
+### 7.2 The envelope
+
+The statement is carried in a DSSE envelope: `payloadType` is `application/vnd.in-toto+json`, `payload` is the base64
+of the statement's bytes (RFC 8785 canonical JSON), and `signatures` holds at least one `{ keyid, sig }`, `sig` the
+base64 of an ed25519 signature over the DSSE pre-authentication encoding of the payload type and the payload bytes:
+
+```text
+PAE(type, body) = "DSSEv1" SP LEN(type) SP type SP LEN(body) SP body
+```
+
+where `SP` is a space and `LEN` is the length in bytes written in ASCII decimal, with no sign and no leading zeros. For
+the type `http://example.com/HelloWorld` and the body `hello world` it is `DSSEv1 29 http://example.com/HelloWorld 11
+hello world`. The `keyid` is the label the signer gives its key; it is not covered by the signature and is never a
+reason to trust one.
+
+### 7.3 Checking a claim
+
+A reader checks a claim offline, against raw ed25519 public keys the person gives, and refuses it, naming what
+failed, when any of these holds:
+
+1. The envelope is over its size cap, cannot be read without following a link, repeats a key, holds `NaN`, `Infinity`
+   or a number written with a fraction or an exponent, or does not have exactly the members above.
+2. Its `payloadType` is not the one of section 7.2.
+3. No signature verifies, over the pre-authentication encoding, under any trusted key. A key the claim carries about
+   itself is never one.
+4. Its statement's `_type` or `predicateType` is not the one of section 7.1, it does not validate against the schema,
+   or its `trainedOnRecords` is not `false`.
+5. Its subjects are not in code point order of name or repeat a name.
+6. A subject is not a model of the lock the reader holds, with that digest.
+
+A claim that passes is reported with the owner, the records, the time and the key id the verifying signature gives,
+beside the models it covers, and with the statement that it is the owner's declaration. `fluxsim models claim` writes
+one for models of a lock that passed section 3.3 steps 1 to 4, and `fluxsim models check --claim PATH --claim-key
+PATH` checks one.

@@ -534,13 +534,16 @@ test-stats-alone:
 # editable tree: this builds the engine, flux-stats and flux-engine-agentic wheels in an
 # isolated interpreter, installs all three non-editable into a clean environment, and runs
 # the package's own tests from its directory, then the core tests that need the distribution
-# installed (the refusal's origin checks, `fluxsim models` end to end, and `fidelity: agentic` staying refused) from the repository
+# installed (the refusal's origin checks, `fluxsim models` and `fluxsim offline-kit` end to end, and `fidelity: agentic` staying refused) from the repository
 # root under FLUX_AGENTIC_INSTALLED=1, which turns their skip into a failure. That run is
 # `python -m pytest`, because the suite's conftest imports the `tests` package from the current
 # directory: the tests' own process then holds the engine's source tree, while every `fluxsim`
 # they start, and the distribution they check, are the installed wheels. The wheels
 # are named on the install line, so the 0.14 line of the engine and flux-stats that the
-# package requires resolves from them and not from an index. As for flux-stats, a build/
+# package requires resolves from them and not from an index. The package goes in with its
+# `model-signing` extra, the library that checks a model's signature bundle, and the package's
+# tests run under FLUX_MODEL_SIGNING_REQUIRED=1, which turns a signature test's skip into a
+# failure. The library is never added to the root uv.lock or .venv. As for flux-stats, a build/
 # left over from an earlier build is removed first.
 AGENTIC_SCRATCH := $(CI_SCRATCH)/agentic
 test-agentic:
@@ -554,10 +557,10 @@ test-agentic:
 	$(AGENTIC_SCRATCH)/build-env/bin/python -m build --wheel --outdir $(AGENTIC_SCRATCH)/dist $(AGENTIC_DIR)
 	$(BIN)python -m venv $(AGENTIC_SCRATCH)/venv
 	$(AGENTIC_SCRATCH)/venv/bin/pip install --quiet --upgrade pip
-	$(AGENTIC_SCRATCH)/venv/bin/pip install --quiet $(AGENTIC_SCRATCH)/dist/flux_sim_engine-*.whl $(AGENTIC_SCRATCH)/dist/flux_stats-*.whl $(AGENTIC_SCRATCH)/dist/flux_engine_agentic-*.whl --group $(AGENTIC_DIR)/pyproject.toml:test "hypothesis>=6.100" "pytest-timeout>=2.3"
+	AGENTIC_WHEEL=$$(ls $(AGENTIC_SCRATCH)/dist/flux_engine_agentic-*.whl) && $(AGENTIC_SCRATCH)/venv/bin/pip install --quiet $(AGENTIC_SCRATCH)/dist/flux_sim_engine-*.whl $(AGENTIC_SCRATCH)/dist/flux_stats-*.whl "$$AGENTIC_WHEEL[model-signing]" --group $(AGENTIC_DIR)/pyproject.toml:test "hypothesis>=6.100" "pytest-timeout>=2.3"
 	$(AGENTIC_SCRATCH)/venv/bin/python -I -c "import importlib.metadata as m, importlib.util as u, json; d = m.distribution('flux-engine-agentic'); editable = json.loads(d.read_text('direct_url.json') or '{}').get('dir_info', {}).get('editable'); assert not editable, 'an editable install'; origin = u.find_spec('flux_engine_agentic').origin; assert 'site-packages' in origin, origin; print('flux-engine-agentic', d.version, 'is installed, not editable, at', origin)"
-	cd $(AGENTIC_DIR) && "$(CURDIR)/$(AGENTIC_SCRATCH)/venv/bin/pytest" -p no:cacheprovider
-	FLUX_AGENTIC_INSTALLED=1 $(AGENTIC_SCRATCH)/venv/bin/python -m pytest -p no:cacheprovider tests/api/test_agentic_loading.py tests/cli/test_models_command.py tests/cli/test_agentic_fidelity_stays_refused.py
+	cd $(AGENTIC_DIR) && FLUX_MODEL_SIGNING_REQUIRED=1 "$(CURDIR)/$(AGENTIC_SCRATCH)/venv/bin/pytest" -p no:cacheprovider
+	FLUX_AGENTIC_INSTALLED=1 $(AGENTIC_SCRATCH)/venv/bin/python -m pytest -p no:cacheprovider tests/api/test_agentic_loading.py tests/cli/test_models_command.py tests/cli/test_offline_kit_command.py tests/cli/test_agentic_fidelity_stays_refused.py
 
 # ------------------------------------------------------------ Lineage extra
 # Mirrors the `Lineage extra` job. Every other target runs without the
