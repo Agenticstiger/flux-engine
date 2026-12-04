@@ -119,6 +119,9 @@ class ModuleChecks:
     skipped: str = ""
     #: The Simulation's ``counts`` entries, whose tolerances the children-per-parent rows take.
     counts: Tuple[CountsEntry, ...] = ()
+    #: A sentence for each relationship whose contract ``minChildren`` the run could not hold the
+    #: output to (a parent that repeats its key by version, rows that cannot be read). Advice only.
+    min_children_unchecked: Tuple[str, ...] = ()
 
     @property
     def empty(self) -> bool:
@@ -149,7 +152,28 @@ class ModuleChecks:
             for link in self.links
             if not link.whole
         )
+        found.extend((link.child, min_children_line(link)) for link in self.below_minimum())
         return found
+
+    def below_minimum(self) -> List[LinkIntegrity]:
+        """The relationships whose contract ``minChildren`` some parent of the output falls short of.
+
+        A parent with no child counts as having none, and a child row with a NULL key belongs to no
+        parent (:func:`~flux_engine.concordance.integrity.link_integrity`). The minimum is the
+        contract's own (``Relationship.min_children``), not a ``counts`` entry's, so a layout that
+        left it unwritten is held to it too. A parent that repeats its key by version has no spread
+        to read, so its relationships are not counted. In the order of the relationships.
+        """
+        return [
+            link
+            for link in self.links
+            if link.min_children > 0
+            and link.parents_by_children is not None
+            and any(
+                number < link.min_children and parents > 0
+                for number, parents in link.parents_by_children.items()
+            )
+        ]
 
     def failures(self) -> List[str]:
         """A rule whose share is not what it promises, one line each: each fails the stage."""
@@ -228,6 +252,25 @@ class ModuleChecks:
                 "relationships": [link.to_document() for link in self.links],
             }
         return found
+
+
+def min_children_line(link: LinkIntegrity) -> str:
+    """The line for a relationship whose parents the output leaves short of the contract's ``minChildren``.
+
+    It names the child expose, the relationship and the contract's minimum, and holds no count:
+    not the parents short of it, not a key, not a row.
+    """
+    return (
+        f"{link.child}.{link.name}: the output leaves a parent with fewer children than the "
+        f"contract's minChildren {link.min_children}"
+    )
+
+
+def _min_children_unchecked(link: Relationship, why: str) -> Tuple[str, ...]:
+    """The advisory for a relationship that declares a ``minChildren`` the check could not hold the run to."""
+    if link.min_children <= 0:
+        return ()
+    return (f"{link.source}.{link.name}: minChildren {link.min_children} not checked: {why}",)
 
 
 def _read_rows(layout: RunLayout, expose_id: str) -> Tuple[List[str], List[List[Any]]]:
@@ -806,6 +849,7 @@ def finish_module_checks(
         return rows[expose_id]
 
     links: List[LinkIntegrity] = []
+    unchecked: List[str] = []
     for planned in plan.links:
         link = planned.link
         child = results.get(link.source)
@@ -835,7 +879,14 @@ def finish_module_checks(
                 notes.append(
                     f"{link.source}.{link.name}: its rows cannot be read ({type(error).__name__})"
                 )
+                unchecked.extend(_min_children_unchecked(link, "its rows cannot be read"))
                 continue
+        if planned.parent_versioned:
+            unchecked.extend(
+                _min_children_unchecked(
+                    link, f"its parent {link.target} repeats its key by version"
+                )
+            )
         given = _given_of(plan.counts, link)
         if given is not None and not planned.parent_versioned:
             # A relationship laid out given a column of its parent is scored per class of it
@@ -868,6 +919,7 @@ def finish_module_checks(
         notes=tuple(notes),
         counts=plan.counts,
         not_scored=plan.not_scored,
+        min_children_unchecked=tuple(unchecked),
     )
 
 

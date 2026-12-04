@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import copy
 import shutil
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional
 
@@ -181,6 +182,54 @@ def test_a_relationship_that_does_not_resolve_is_refused(
         compile_keys(_orders_and_customers({**COMPOSITE, **change}))
     assert caught.value.code.code == "FLX-3005"
     assert fragment in str(caught.value)
+
+
+# ---- what a minChildren may be --------------------------------------------------------
+
+
+def _minimum_of(**change: Any) -> int:
+    (relationship,) = (
+        compile_keys(_orders_and_customers({**COMPOSITE, **change})).expose("orders").relationships
+    )
+    return relationship.min_children
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [(0, 0), (1, 1), (12, 12), (Decimal("2"), 2), (Decimal("2.0"), 2), (1 << 62, 1 << 62)],
+)
+def test_a_whole_number_is_a_minimum(value: Any, expected: int) -> None:
+    assert _minimum_of(minChildren=value) == expected
+
+
+def test_a_relationship_that_declares_no_minimum_has_none() -> None:
+    assert _minimum_of() == 0
+
+
+@pytest.mark.parametrize(
+    "value",
+    [-1, Decimal("-1"), Decimal("2.5"), 1.5, True, "1", None, Decimal("NaN"), Decimal("Infinity")]
+    + [(1 << 62) + 1, Decimal("1e400")],
+)
+def test_a_minimum_that_is_not_a_whole_number_of_0_or_more_is_refused(value: Any) -> None:
+    with pytest.raises(FluxError) as caught:
+        compile_keys(_orders_and_customers({**COMPOSITE, "minChildren": value}))
+    assert caught.value.code.code == "FLX-3005"
+    assert "order_to_customer" in str(caught.value)
+    assert "minChildren" in str(caught.value)
+    # The refusal names where, not what: the value is never quoted back.
+    for quoted in ("2.5", "1.5", "-1", "NaN", "Infinity", "4611686018427387905", "1E+400"):
+        assert quoted not in str(caught.value)
+
+
+def test_a_one_to_one_relationship_takes_no_minimum_above_one() -> None:
+    assert _minimum_of(cardinality="one_to_one", minChildren=1) == 1
+    with pytest.raises(FluxError, match="one_to_one") as caught:
+        compile_keys(
+            _orders_and_customers({**COMPOSITE, "cardinality": "one_to_one", "minChildren": 2})
+        )
+    assert caught.value.code.code == "FLX-3005"
+    assert "order_to_customer" in str(caught.value)
 
 
 def test_a_relationship_name_is_unique_within_its_expose() -> None:
