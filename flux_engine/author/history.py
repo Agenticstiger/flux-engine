@@ -79,6 +79,7 @@ __all__ = [
     "Published",
     "catalogue_columns",
     "declare_date_ranges",
+    "declare_tracked_keys",
     "decline_history",
     "declared_lifecycle_members",
     "parent_candidates",
@@ -1076,6 +1077,36 @@ def _declare_keys(plan: ColumnPlan, keys: Sequence[str], target: str) -> None:
         )
         for place, why in plan.passed
     ]
+
+
+def declare_tracked_keys(
+    entry: Mapping[str, Any],
+    plans: Mapping[str, ColumnPlan],
+    catalogues: Mapping[str, Tuple[str, Optional[Tuple[str, ...]]]],
+) -> bool:
+    """Declare a reference table's keys as the levels of each foreign key a declared history tracks.
+
+    *entry* is a ``history`` entry of a history file, *plans* its emit's column plans and
+    *catalogues* the emit's foreign keys into reference exposes (:func:`catalogue_columns`). A
+    tracked column that is such a key and declares no levels of its own takes the table's keys as
+    its levels, at equal weights, as a history ``init`` infers does (ADR 0017 section 13). A key
+    into a table whose keys are not all published, or a column with levels, is left as it is: the
+    file's levels are then read against what the column declares, and plan refuses one it lacks.
+    Levels the profile counts that are not all keys were already set aside for a uniform draw, so
+    only the levels the column declares count. Whether any column took the keys is returned.
+    """
+    declared = False
+    tracked = entry.get("tracked")
+    for item in tracked if isinstance(tracked, list) else ():
+        name = item.get("column") if isinstance(item, Mapping) else None
+        if not isinstance(name, str):
+            continue
+        plan, found = plans.get(nfc(name)), catalogues.get(nfc(name))
+        if plan is None or found is None or not found[1] or plan.declaration.get("levels"):
+            continue
+        _declare_keys(plan, found[1], found[0])
+        declared = True
+    return declared
 
 
 def _track_candidate(

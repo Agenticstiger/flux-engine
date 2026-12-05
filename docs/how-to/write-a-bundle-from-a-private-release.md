@@ -88,7 +88,7 @@ fluxsim init bundle --contract contract.fluid.yaml --profile profile.json --hist
 
 Each entry of `history`, `snapshots`, `events`, `periods` and `lifetimes` needs an `emit`, and each projection needs an `of`, the history it projects. `init` refuses an entry without them and names its position, as `history[0].emit`. A `lifetimes` entry is checked as one in a bundle is, and a `history` entry whose `parent` holds `lifetime: true` needs a `lifetimes` entry on the emit its relationship reaches, from the file or written by `init`, as [give an entity a history](./give-an-entity-a-history.md) says.
 
-`init` writes the bundle to fit the file. It writes no counts entry over a projected emit or over the history's parent relationship. It writes no exact allotment on the columns of the history or of a projected emit. It writes no weight for the ended status on a column the history carries its end in. It
+`init` writes the bundle to fit the file. It writes no counts entry over a projected emit or over the history's parent relationship. It writes no exact allotment on the columns of the history or of a projected emit. It writes no weight for the ended status on a column the history carries its end in. A tracked column that is a foreign key into a table the profile releases whole (`references`), and that declares no levels of its own, declares that table's keys as its levels at equal weights, as a history `init` infers does; the file's `initial` and `transitions` must name keys, and plan refuses one that is not. It
 lists the profile's statistics for those as unused, with the reason. The numbers of the history
 are assumed, for the reason "declared by --history", and cite nothing of the profile's history.
 

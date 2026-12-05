@@ -156,7 +156,9 @@ from flux_engine.author.history import (
     HistoryReads,
     HistorySource,
     Published,
+    catalogue_columns,
     declare_date_ranges,
+    declare_tracked_keys,
     declared_end,
     declared_lifecycle_members,
     decline_history,
@@ -4081,13 +4083,15 @@ def _declared_histories(
     tables: Mapping[str, Any],
     window: Tuple[str, str],
     declared: DeclaredHistory,
+    references: Any = None,
 ) -> _Histories:
     """The ``history`` entries of a history file, as given, with the bundle written to fit them.
 
     Each declared history's emit declares the window as the range of every date column that has
-    none, as :func:`_histories` does, and an ended status loses its weight where it is carried.
-    Every statistic a profile table publishes of its history is unused, since the file declares
-    them.
+    none, as :func:`_histories` does, and an ended status loses its weight where it is carried. A
+    tracked foreign key into a table the profile's *references* publish whole declares the table's
+    keys as its levels, as an inferred history's does. Every statistic a profile table publishes of
+    its history is unused, since the file declares them.
     """
     entries = declared.history_entries()
     result = _Histories(
@@ -4109,6 +4113,7 @@ def _declared_histories(
         pointers = declared_pointers(("tables", expose.expose_id, "history"), table["history"])
         result.unused.extend((pointer, _DECLARED_UNUSED) for pointer in pointers)
     by_emit = {expose.expose_id: expose for expose in exposes}
+    catalogue = frozenset(expose.expose_id for expose in exposes if expose.reference)
     for entry in entries:
         expose = by_emit[str(entry["emit"])]
         plans = {plan.name: plan for plan in expose.columns}
@@ -4118,6 +4123,10 @@ def _declared_histories(
         )
         _ended_status(expose, entry)
         _parent_key(expose, entry, keys)
+        if declare_tracked_keys(
+            entry, plans, catalogue_columns(keys.expose(expose.expose_id), catalogue, references)
+        ):
+            restate_assumptions(expose)
     return result
 
 
@@ -5908,7 +5917,15 @@ def _histories_and_projections(
     authored, keys, contract = planned.authored, planned.keys, planned.contract
     if declared is not None and keys is not None:
         return (
-            _declared_histories(authored, keys, contract, planned.reading.tables, window, declared),
+            _declared_histories(
+                authored,
+                keys,
+                contract,
+                planned.reading.tables,
+                window,
+                declared,
+                planned.reading.references,
+            ),
             _declared_projections(authored, keys, contract, declared),
         )
     published = Published(
