@@ -30,7 +30,7 @@
 #                             only, once per cell. test-fast and
 #                             test-fast-cov are the unsharded form of the same
 #                             selection, for a local run
-#   Fast partition            fast-partition
+#   Fast partition            fast-partition, memo-partition
 #   Coverage (combined)       coverage-combine
 #   Slow suite (shard)        slow-partition, test-slow-acceptance,
 #                             test-slow-rest-shard (SLOW_SHARDS shards)
@@ -38,13 +38,15 @@
 #   flux-stats alone          test-stats-alone
 #   flux-engine-agentic       test-agentic
 #   Proof material            proof-guard
-#   Memo keys (FLUX_CHECK_MEMOS)
-#                             test-memo-check
+#   Memo keys (FLUX_CHECK_MEMOS, shard)
+#                             test-memo-check-shard (MEMO_SHARDS shards);
+#                             test-memo-check is the unsharded form, for a
+#                             local run
 #   CI gate                   aggregate only, no target of its own
 
 .PHONY: ci-local lint format-check typecheck imports register-lint guardrail skills-check reuse proof-guard test-sandbox \
         test test-fast test-fast-cov test-fast-shard test-fast-cov-shard coverage-combine fast-partition \
-        fast-durations test-vectors test-digests test-memo-check test-determinism \
+        fast-durations test-vectors test-digests test-memo-check test-memo-check-shard memo-partition test-determinism \
         test-slow test-slow-acceptance test-slow-rest test-slow-rest-shard slow-durations slow-partition \
         describe gate-conform packaging-smoke test-stats-alone test-agentic lineage-extra publish-extra kafka-extra kafka-integration \
         third-party-licenses release-guard first-run docs-gen docs-check docs-test help-snapshots check bench
@@ -170,7 +172,7 @@ SLOW_REST := -m slow --ignore=tests/acceptance --ignore=tests/golden
 # on a configuration nothing ships is worse than no gate, so ci-local now runs
 # the CI selections and `test` stays available for a developer who wants it.
 ci-local: lineage-extra publish-extra kafka-extra test-memo-check lint format-check typecheck imports register-lint guardrail skills-check reuse \
-          proof-guard describe gate-conform slow-partition fast-partition test-fast-cov test-digests \
+          proof-guard describe gate-conform slow-partition fast-partition memo-partition test-fast-cov test-digests \
           test-slow-acceptance test-slow-rest packaging-smoke test-stats-alone test-agentic
 
 # The sibling ../FLUX checkout is optional: only the tests that read its example
@@ -343,11 +345,26 @@ test-digests:
 # value a memo hands back is built again and compared, so a memo key that leaves out an input
 # its build reads fails here instead of serving one plan's value to another. The fast subset of
 # the suites that generate rows, then the golden fixtures, which tests/conftest.py marks slow as
-# a whole. The memo-check job in CI runs this target, and so does `make ci-local`.
+# a whole. `make ci-local` runs this target.
+#
+# CI runs the same two selections in MEMO_SHARDS jobs, `test-memo-check-shard`: the fast subset
+# of the suites split by pytest-split as the fast shards are, with the same algorithm and the
+# same durations file, and the golden fixtures on shard 1 only. The check builds every kept
+# value again, so these suites run several times slower than in the fast shards, and in one job
+# they were the longest job of the run. `memo-partition` checks that the groups together are
+# exactly the fast subset of the suites, so a test the split leaves out fails there.
 MEMO_CHECK_SUITES := tests/stages tests/generator tests/kernel2 tests/seam tests/concordance
+MEMO_SHARDS ?= 3
+MEMO_SPLIT = --splits $(MEMO_SHARDS) --group $(SHARD) --splitting-algorithm $(SPLIT_ALGORITHM) --durations-path $(DURATIONS_FILE)
 test-memo-check:
 	FLUX_CHECK_MEMOS=1 $(BIN)pytest $(OFFLINE) -m "not slow" $(MEMO_CHECK_SUITES) $(PARALLEL)
 	FLUX_CHECK_MEMOS=1 $(BIN)pytest $(OFFLINE) tests/golden $(PARALLEL_SLOW)
+
+# One shard of `test-memo-check`, for CI:
+#     make test-memo-check-shard SHARD=2
+test-memo-check-shard:
+	FLUX_CHECK_MEMOS=1 $(BIN)pytest $(OFFLINE) -m "not slow" $(MEMO_CHECK_SUITES) $(PARALLEL) $(MEMO_SPLIT)
+	if [ "$(SHARD)" = 1 ]; then FLUX_CHECK_MEMOS=1 $(BIN)pytest $(OFFLINE) tests/golden $(PARALLEL_SLOW); fi
 
 test-determinism: test-vectors test-digests
 
@@ -399,6 +416,17 @@ fast-partition:
 	$(BIN)pytest -m "not slow" --collect-only -p no:cacheprovider > $(CI_SCRATCH)/fast-all.txt
 	for w in $(SHARDS) $(COVERAGE_SHARDS); do for n in $$(seq 1 $$w); do $(BIN)pytest -m "not slow" --splits $$w --group $$n --splitting-algorithm $(SPLIT_ALGORITHM) --durations-path $(DURATIONS_FILE) --collect-only -p no:cacheprovider > $(CI_SCRATCH)/fast-group-$$w-$$n.txt || exit 1; done; done
 	$(BIN)python scripts/check_split_partition.py $(CI_SCRATCH) fast-all fast-group $(SHARDS) $(COVERAGE_SHARDS)
+
+# Mirrors the `The memo-check shards partition the generation suites` step on the
+# `Fast partition` job: the MEMO_SHARDS groups of `test-memo-check-shard` together are exactly
+# the fast subset of MEMO_CHECK_SUITES that `test-memo-check` runs, with no test in two groups
+# and none in no group, collected by the same command line apart from --splits and --group.
+# The golden fixtures are not split: shard 1 runs them whole.
+memo-partition:
+	@mkdir -p $(CI_SCRATCH)
+	FLUX_CHECK_MEMOS=1 $(BIN)pytest -m "not slow" $(MEMO_CHECK_SUITES) --collect-only -p no:cacheprovider > $(CI_SCRATCH)/memo-all.txt
+	for n in $$(seq 1 $(MEMO_SHARDS)); do FLUX_CHECK_MEMOS=1 $(BIN)pytest -m "not slow" $(MEMO_CHECK_SUITES) --splits $(MEMO_SHARDS) --group $$n --splitting-algorithm $(SPLIT_ALGORITHM) --durations-path $(DURATIONS_FILE) --collect-only -p no:cacheprovider > $(CI_SCRATCH)/memo-group-$(MEMO_SHARDS)-$$n.txt || exit 1; done
+	$(BIN)python scripts/check_split_partition.py $(CI_SCRATCH) memo-all memo-group $(MEMO_SHARDS)
 
 # Mirrors the `Slow selections partition the slow marker` step on the
 # `Slow suite (acceptance)` shard.
