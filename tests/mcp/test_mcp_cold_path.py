@@ -83,13 +83,22 @@ def test_an_old_mcp_package_is_a_usage_error_that_names_the_install_step_and_the
 
     (tmp_path / "mcp").mkdir()
     (tmp_path / "mcp" / "__init__.py").write_text("")
-    for name in [name for name in sys.modules if name == "mcp" or name.startswith(("mcp.", "mcp_"))]:
+    def theirs(name: str) -> bool:
+        return name == "mcp" or name.startswith(("mcp.", "mcp_"))
+
+    held = {name: module for name, module in sys.modules.items() if theirs(name)}
+    for name in held:
         monkeypatch.delitem(sys.modules, name)
     monkeypatch.syspath_prepend(str(tmp_path))
     importlib.invalidate_caches()
     project = tmp_path / "project"
     project.mkdir()
-    code = main(["mcp", "--root", str(project)])
+    try:
+        code = main(["mcp", "--root", str(project)])
+    finally:
+        for name in [name for name in sys.modules if theirs(name)]:
+            del sys.modules[name]
+        sys.modules.update(held)
     captured = capsys.readouterr()
     assert code == 2
     assert "pip install 'flux-sim-engine[mcp]'" in captured.err and ">=2.3" in captured.err
