@@ -575,10 +575,10 @@ as_packages = true
 name = "only the MCP server module may import the MCP SDK"
 type = "forbidden"
 source_modules = ["flux_engine"]
-forbidden_modules = ["mcp"]
+forbidden_modules = ["mcp", "mcp_types"]
 # The server module imports the SDK inside the function that starts the server, so a run
 # without the extra, and the CLI's cold path, load none of it.
-ignore_imports = ["flux_engine.mcp.server -> mcp"]
+ignore_imports = ["flux_engine.mcp.server -> mcp", "flux_engine.mcp.server -> mcp_types"]
 allow_indirect_imports = true
 as_packages = true
 
