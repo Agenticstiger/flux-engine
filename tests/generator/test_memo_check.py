@@ -486,6 +486,17 @@ def test_a_whole_projected_emit_is_checked_once_for_its_slices(
         projections._whole(plan, object(), made, root)
 
 
+def _recipe(makefile: str, target: str) -> List[str]:
+    """The recipe lines of *target* in the Makefile, without their leading tab."""
+    body = makefile.split(f"\n{target}:\n", 1)[1]
+    lines = []
+    for line in body.splitlines():
+        if not line.startswith("\t"):
+            break
+        lines.append(line[1:])
+    return lines
+
+
 def test_a_merge_gate_runs_the_generation_suites_with_the_check_on() -> None:
     import yaml
 
@@ -494,10 +505,38 @@ def test_a_merge_gate_runs_the_generation_suites_with_the_check_on() -> None:
     job = workflow["jobs"]["memo-check"]
     assert "memo-check" in workflow["jobs"]["ci-gate"]["needs"]
     assert "if" not in job and "continue-on-error" not in job, "it must run on every event"
-    assert any(step.get("run") == "make test-memo-check" for step in job["steps"])
+    shard_run = "make test-memo-check-shard SHARD=${{ matrix.shard }}"
+    assert any(step.get("run") == shard_run for step in job["steps"])
     checkouts = [step for step in job["steps"] if "actions/checkout" in step.get("uses", "")]
     assert len(checkouts) == 2
     assert all(step["with"]["persist-credentials"] is False for step in checkouts)
     makefile = (root / "Makefile").read_text("utf-8")
-    recipe = makefile.split("\ntest-memo-check:\n", 1)[1].split("\n", 1)[0]
-    assert recipe.lstrip("\t").startswith(f"{memo_check.ENV_VAR}=1 ")
+    for target in ("test-memo-check", "test-memo-check-shard"):
+        recipe = _recipe(makefile, target)
+        assert recipe and all(f"{memo_check.ENV_VAR}=1 " in line for line in recipe), target
+
+
+def test_the_memo_shards_are_every_group_of_the_split() -> None:
+    """Each group the split makes runs in a job of its own, splitting by the run's one file.
+
+    pytest-split refuses a group above its split count but not a group no job asks for, so a shard
+    list shorter than ``MEMO_SHARDS`` would leave the tests of the missing group unchecked, and
+    ``make memo-partition``, which checks that the groups cover the suites, would still pass.
+    """
+    import re
+
+    import yaml
+
+    root = Path(__file__).resolve().parents[2]
+    workflow = yaml.safe_load((root / ".github" / "workflows" / "ci.yml").read_text("utf-8"))
+    job = workflow["jobs"]["memo-check"]
+    makefile = (root / "Makefile").read_text("utf-8")
+    (shards,) = re.findall(r"^MEMO_SHARDS \?= (\d+)$", makefile, flags=re.MULTILINE)
+    assert job["strategy"]["matrix"]["shard"] == list(range(1, int(shards) + 1))
+    assert job["strategy"]["fail-fast"] is False
+    assert job["needs"] == "durations"
+    downloads = [step for step in job["steps"] if "download-artifact" in step.get("uses", "")]
+    assert [step["with"]["name"] for step in downloads] == ["fast-durations"]
+    assert f"/{shards})" in job["name"]
+    partition = workflow["jobs"]["fast-partition"]["steps"]
+    assert any(step.get("run") == "make memo-partition" for step in partition)

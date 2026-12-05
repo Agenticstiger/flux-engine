@@ -632,6 +632,9 @@ jobs:
       - name: The fast subset's shards partition it
         run: make fast-partition
 
+      - name: The memo-check shards partition the generation suites
+        run: make memo-partition
+
   # ------------------------------------------------------------ coverage
   # The coverage floor, enforced on the union of the 6 shards of the
   # coverage cell (ubuntu, Python 3.14). Each shard uploads its own data file;
@@ -967,15 +970,28 @@ jobs:
   # a memo key that leaves out an input its build reads fails here, naming the
   # memo. The check changes no byte, so the golden digests hold as they are. The
   # sibling FLUX checkout is there for the same skipif gates as in the test job.
-  # The check is the `make test-memo-check` target, which `make ci-local` runs
-  # too.
+  #
+  # The check builds every kept value again, so these suites run several times
+  # slower than in the test shards, and in one job they were the longest job of
+  # the run. They run in 3 shards, `make test-memo-check-shard`: the fast subset
+  # split by pytest-split with the durations file the test shards split by, and
+  # the golden fixtures on shard 1 only. The `Fast partition` job checks that
+  # the 3 groups are exactly the fast subset of the suites (`make
+  # memo-partition`), and the shard list below must be 1 to MEMO_SHARDS in the
+  # Makefile, which tests/generator/test_memo_check.py checks. `make ci-local`
+  # runs the unsharded `make test-memo-check`.
   memo-check:
-    name: Memo keys (FLUX_CHECK_MEMOS)
+    name: Memo keys (FLUX_CHECK_MEMOS, shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    needs: durations
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: flux-engine
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1002,11 +1018,18 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e packages/flux-stats -e ".[dev]"
 
+      # The file this run splits by, the same one the test shards use.
+      - name: The durations this run splits by
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fast-durations
+          path: flux-engine/tests
+
       - name: Install flux_spec from the sibling FLUX checkout
         run: pip install --no-deps ../FLUX
 
-      - name: The generation suites with every memo hit built again (make test-memo-check)
-        run: make test-memo-check
+      - name: The generation suites with every memo hit built again (make test-memo-check-shard)
+        run: make test-memo-check-shard SHARD=${{ matrix.shard }}
 
   # ----------------------------------------------------------- publish-extra
   # Every other job installs the dev extras only, so pyiceberg, deltalake and
