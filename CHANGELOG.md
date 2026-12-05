@@ -233,6 +233,21 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   weights, and the file's `initial` and `transitions` are read against them, so every key a run writes is a
   catalogue key. A key into a table not published whole, and a column that keeps the levels its profile counts, are
   written as before, and every other bundle keeps its bytes.
+- `fluxsim init` refused its own bundle when a release published a histogram of a history's natural entity grouped
+  by a column of its linked row (`groupByLink`), such as the leases' numbers by the gardener's zone: the column was
+  drawn given that column, and a key with a given draw repeats values (`FLX-3403`). Such a grouping is now passed
+  over, with the reason, and the history is written as it is without the grouping.
+- A whole-number foreign key that may hold NULL, into a table the profile releases whole, declares a zero
+  `nullFraction` when its profile counts no null, and that zero share held the key back from a history: `init`
+  carried it, and `init --history` refused the file that tracks it. A zero share draws no NULL, so the history now
+  tracks the key over the table's keys, and the key declares no `nullFraction`; a published count of no null is still
+  read, and an assumption that no NULL is drawn still stands. A key whose profile counts NULL in
+  it is still carried, and a history file that tracks it is refused at `init` with the reason, as is one that
+  tracks a key a rule sets or one drawn given another column.
+- When `init` decided why a column whose contract names an end marker on it is carried, it counted the end marker's
+  level as a way out of a level, so a level whose other moves out the release rules out was taken for one no
+  published transition leaves. The end marker's level is no longer counted, and the reason says that the release
+  rules out every move out of the level.
 
 ### Security
 

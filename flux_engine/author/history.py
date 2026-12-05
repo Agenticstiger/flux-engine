@@ -49,6 +49,7 @@ from decimal import Decimal
 from fractions import Fraction
 from types import MappingProxyType
 from typing import (
+    AbstractSet,
     Any,
     Dict,
     FrozenSet,
@@ -1001,17 +1002,19 @@ def _held_back(
     source: HistorySource,
     fixed: FrozenSet[str],
     given: FrozenSet[str],
+    keyed: bool = False,
 ) -> Optional[str]:
     """What else keeps a column that has levels from being tracked: the history, a rule or a draw owns it.
 
     A column that is a foreign key into a reference table has the table's keys as its levels, which
-    :func:`_declare_keys` declares once it is tracked, so only this is asked of it.
+    :func:`_declare_keys` declares once it is tracked, so only this is asked of it (*keyed*): its
+    zero ``nullFraction``, which :func:`_declare_keys` takes off, holds it back no more.
     """
     if name in fixed:
         return "the column is a key, or a validity column, which the history sets"
     if name in source.set_by_rules:
         return "a rule, a dependency or a copy sets the column, so it is carried"
-    if "nullFraction" in plan.declaration:
+    if _draws_nulls(plan) if keyed else "nullFraction" in plan.declaration:
         return "the column declares a nullFraction, and a change cannot be NULL, so it is carried"
     if name in given:
         return "another column is drawn given it, and a carried column keeps its first value"
@@ -1060,7 +1063,11 @@ def _track_one(
     start = initial["levels"] if initial else list(declared)
     missing = _reachable(start, rows)
     if missing:
-        raise _Skip(_unleft(missing[0], declared, dropped, ruled))
+        raise _Skip(
+            _unleft(
+                missing[0], declared, (*dropped, *((ended,) if ended is not None else ())), ruled
+            )
+        )
     if censored:
         # A withheld row of a level no chain reaches would be read for nothing.
         reached = _reached(start, rows)
@@ -1117,13 +1124,33 @@ def _catalogue_keys(
     return keys
 
 
+_NO_NULL_READ = (
+    "checked: the column holds no null, so the tracked key draws none and declares no "
+    "nullFraction"
+)
+
+
 def _declare_keys(plan: ColumnPlan, keys: Sequence[str], target: str) -> None:
     """Declare the keys of the reference table as the levels of the tracked foreign key."""
     reason = _KEYS_REASON.format(target=target, count=len(keys))
     texts = share_texts([Fraction(1)] * len(keys))
+    # A zero nullFraction draws no NULL, and a tracked column may declare none (FLX-3403): the
+    # share is taken off, a published count of no null is still read, and an assumption of no
+    # null still stands.
+    nulls = [label for label in plan.labels if label.tokens == ("nullFraction",)]
+    plan.declaration.pop("nullFraction", None)
+    plan.labels = [label for label in plan.labels if label.tokens != ("nullFraction",)]
+    plan.reads += [
+        (label.basis.statistic[0], _NO_NULL_READ)
+        for label in nulls
+        if label.basis.statistic is not None
+    ]
     plan.declaration["levels"] = dict(zip(keys, texts, strict=True))
     plan.labels.append(Label(("levels",), assumed(reason)))
-    plan.assumptions = [reason]
+    plan.assumptions = [
+        reason,
+        *(label.basis.reason for label in nulls if label.basis.reason is not None),
+    ]
     plan.choices = []
     plan.how = f"a foreign key to {target}, tracked by the history over its {len(keys)} keys"
     plan.passed = [
@@ -1144,6 +1171,7 @@ def declare_tracked_keys(
     entry: Mapping[str, Any],
     plans: Mapping[str, ColumnPlan],
     catalogues: Mapping[str, Tuple[str, Optional[Tuple[str, ...]]]],
+    set_by_rules: AbstractSet[str] = frozenset(),
 ) -> bool:
     """Declare a reference table's keys as the levels of each foreign key a declared history tracks.
 
@@ -1155,6 +1183,10 @@ def declare_tracked_keys(
     file's levels are then read against what the column declares, and plan refuses one it lacks.
     Levels the profile counts that are not all keys were already set aside for a uniform draw, so
     only the levels the column declares count. Whether any column took the keys is returned.
+
+    A key that a rule sets (*set_by_rules*), that declares a share of NULL, that is drawn given
+    another column or that another column is drawn given cannot be tracked, as in an inferred
+    history, and :class:`DeclaredKeyHeld` says which and why.
     """
     declared = False
     tracked = entry.get("tracked")
@@ -1165,9 +1197,37 @@ def declare_tracked_keys(
         plan, found = plans.get(nfc(name)), catalogues.get(nfc(name))
         if plan is None or found is None or not found[1] or plan.declaration.get("levels"):
             continue
+        why = _declared_hold(nfc(name), plan, plans, set_by_rules)
+        if why is not None:
+            raise DeclaredKeyHeld(
+                f"the history of {entry.get('emit')!r} tracks {name!r}, a foreign key into "
+                f"{found[0]!r}, but {why}"
+            )
         _declare_keys(plan, found[1], found[0])
         declared = True
     return declared
+
+
+class DeclaredKeyHeld(ValueError):
+    """A history file tracks a foreign key that a rule, a share of NULL or a given draw holds."""
+
+
+def _declared_hold(
+    name: str,
+    plan: ColumnPlan,
+    plans: Mapping[str, ColumnPlan],
+    set_by_rules: AbstractSet[str],
+) -> Optional[str]:
+    """Why a declared history cannot track the foreign key *name*, or ``None`` when it can."""
+    if name in set_by_rules:
+        return "a rule, a dependency or a copy of the contract sets it"
+    if _draws_nulls(plan):
+        return "it declares a nullFraction, and a change cannot be NULL"
+    if _given_names(plan):
+        return "it is drawn given another column, and a tracked column takes its values from the history alone"
+    if any(name in _given_names(other) for other in plans.values()):
+        return "another column is drawn given it, and a tracked column's value moves under it"
+    return None
 
 
 def _track_candidate(
@@ -1189,7 +1249,7 @@ def _track_candidate(
     if isinstance(keys, str):
         return keys
     if keys and plan is not None:
-        reason = _held_back(name, plan, source, fixed, given)
+        reason = _held_back(name, plan, source, fixed, given, keyed=True)
     else:
         reason = _refusal_of(name, plan, source, fixed, given)
     if reason is not None:

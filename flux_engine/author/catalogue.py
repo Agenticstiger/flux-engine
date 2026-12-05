@@ -29,7 +29,18 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
-from typing import Any, Dict, List, Mapping, Optional, Protocol, Sequence, Set, Tuple
+from typing import (
+    AbstractSet,
+    Any,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Protocol,
+    Sequence,
+    Set,
+    Tuple,
+)
 
 from flux_engine.author.basis import Label, assumed, from_profile
 from flux_engine.author.columns import (
@@ -68,6 +79,11 @@ _LEVELS = LEVEL_HISTOGRAM.identifier
 _WHOLE = re.compile(r"0|-?[1-9][0-9]*")
 _HISTOGRAM = MARGINAL_HISTOGRAM.identifier
 _CATEGORICAL = (LogicalKind.STRING, LogicalKind.BOOL)
+#: Why a grouping of a history's natural entity is no given of it (ADR 0017 section 3).
+_HISTORY_ENTITY = (
+    "the column is the natural entity of the table's history, which lays it out as one "
+    "value per entity, and a draw given another column would repeat values (FLX-3403)"
+)
 
 
 class Counted(Protocol):
@@ -274,12 +290,14 @@ def link_givens(
     references: Mapping[str, Any],
     *,
     minimum_cell: int,
+    histories: AbstractSet[str] = frozenset(),
 ) -> None:
     """Draw each column given a column of its linked row, where a grouped-by-link statistic says how.
 
     *exposes* are the ones the bundle writes, the reference exposes among them, in contract order.
     A column that the grouping can be no ``given`` of keeps its draw and the statistic is passed
-    over with the reason.
+    over with the reason. *histories* are the tables a history is written for: their natural
+    entity is laid out as a key over the entities, which no draw given another column keeps.
     """
     tables = profile.get("tables")
     by_id = {expose.expose_id: expose for expose in exposes if expose.skipped is None}
@@ -295,6 +313,15 @@ def link_givens(
         if not isinstance(entries, Mapping):
             continue
         plans = {plan.name: plan for plan in expose.columns}
+        natural = (
+            {
+                entity.column
+                for entity in keys.expose(expose.expose_id).entities
+                if entity.kind == "natural"
+            }
+            if keys is not None and expose.expose_id in histories
+            else set()
+        )
         for name, plan in plans.items():
             entry = entries.get(name)
             statistics = entry.get("statistics") if isinstance(entry, Mapping) else None
@@ -305,6 +332,9 @@ def link_givens(
                     and statistic.get("definition") in (_LEVELS, _HISTOGRAM)
                 ):
                     tokens = ("tables", expose.expose_id, "columns", name, "statistics", str(index))
+                    if name in natural:
+                        _passed(plan, tokens, _HISTORY_ENTITY)
+                        continue
                     _one(
                         expose,
                         plan,

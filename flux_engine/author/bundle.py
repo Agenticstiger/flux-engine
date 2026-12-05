@@ -153,6 +153,7 @@ from flux_engine.author.derived_dates import (
 from flux_engine.author.exact import EXACT_HOW, allot_small_tables
 from flux_engine.author.given import choose_givens
 from flux_engine.author.history import (
+    DeclaredKeyHeld,
     HistoryReads,
     HistorySource,
     Published,
@@ -4123,9 +4124,16 @@ def _declared_histories(
         )
         _ended_status(expose, entry)
         _parent_key(expose, entry, keys)
-        if declare_tracked_keys(
-            entry, plans, catalogue_columns(keys.expose(expose.expose_id), catalogue, references)
-        ):
+        try:
+            took = declare_tracked_keys(
+                entry,
+                plans,
+                catalogue_columns(keys.expose(expose.expose_id), catalogue, references),
+                frozenset(expose.derives) | frozenset(expose.copies) | expose.dependents,
+            )
+        except DeclaredKeyHeld as held:
+            raise AuthorError(f"--history {declared.name}: {held}") from None
+        if took:
             restate_assumptions(expose)
     return result
 
@@ -4978,10 +4986,12 @@ def _draw_and_link(
     held_back: Optional[Callable[[str, str], Optional[str]]] = None,
     into_a_history: Optional[Callable[[str, str], Optional[str]]] = None,
     copied: Optional[Mapping[Tuple[str, str], Any]] = None,
+    histories: FrozenSet[str] = frozenset(),
 ) -> _Spreads:
     """Span the keys of the drawn exposes, lay their relationships out and link their givens.
 
-    *copied* holds the relationships a ``sharedColumns`` copy sets the pick of.
+    *copied* holds the relationships a ``sharedColumns`` copy sets the pick of, and *histories*
+    the tables a history is written for.
     """
     try:
         _with_edge_rows(reading, keys, drawn)
@@ -5009,6 +5019,7 @@ def _draw_and_link(
                 reading.profile,
                 reading.references,
                 minimum_cell=reading.minimum_cell,
+                histories=histories,
             )
 
         spread = _spread_relationships(
@@ -5712,6 +5723,7 @@ def _plan_bundle(inputs: AuthorInputs, unwritten: FrozenSet[str] = frozenset()) 
         _either(_held_back(declared) if declared is not None else None, _copy_held(picked)),
         lambda emit, name: _into_a_history(keys, held, emit, name),
         picked,
+        held,
     )
     _copied_keys(drawn, picked, keys)
     authored = _authored_exposes(contract_path, reading, exposes, drawn)
