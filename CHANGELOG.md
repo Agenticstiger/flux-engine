@@ -238,8 +238,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   drawn given that column, and a key with a given draw repeats values (`FLX-3403`). Such a grouping is now passed
   over, with the reason, and the history is written as it is without the grouping.
 - A whole-number foreign key that may hold NULL, into a table the profile releases whole, declares a zero
-  `nullFraction` when its profile counts no null in it, publishes no null count, withholds the count as small, or
-  releases a noisy count that stands inside the noise, and that zero share held the key back from a history: `init`
+  `nullFraction` when its profile counts no null in it, publishes no null count, withholds the count, or releases a
+  noisy count that stands inside the noise, and that zero share held the key back from a history: `init`
   carried it, and `init --history` refused the file that tracks it. A zero share draws no NULL, so the history now
   tracks the key over the table's keys, and the key declares no `nullFraction`. A published count of no null is
   still read, and the assumption that no NULL is drawn, for a count that is not published, withheld or inside the
