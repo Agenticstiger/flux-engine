@@ -218,10 +218,9 @@ def test_a_total_with_a_partial_entry_never_meets_the_ceiling() -> None:
 
 
 def _garden() -> Dict[str, Any]:
-    """The 1-6-0 example without its structural pairs: P3, ``covers: full``, records named."""
+    """The 1-6-0 example, structural pairs and all: P3, ``covers: full``, records named."""
     spec = FIXTURE.parents[2].parent / "docs" / "spec" / "profile-1-6-history-example.json"
     document: Dict[str, Any] = json.loads(spec.read_text(encoding="utf-8"))
-    del document["tables"]["lease"]["history"]["columns"]["status"]["structural"]
     return document
 
 

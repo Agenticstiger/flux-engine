@@ -619,6 +619,17 @@ _OBLIGATIONS_NOISY_HISTORY = (
     "and the candidate columns."
 )
 
+#: What the profiler owes for a tracked column's structural pairs (format 1-6-0, PROFILE-SPEC.md
+#: "Moves the source rules out"): each pair's cell is published as zero, with no noise, so the zero
+#: rests on the rule the profiler checks, which the engine cannot.
+_OBLIGATIONS_STRUCTURAL = (
+    "Structural moves, stated and not checked: publicStructure also covers the structural pairs "
+    "of each tracked column; a pair is structural because the source declares the rule, not "
+    "because its cell was zero in the records; and the profiler checks the records against each "
+    "rule it declares structural and refuses the release when a ruled-out move occurs, so it "
+    "never publishes a structural zero over a real count."
+)
+
 #: The same for a noisy query (format 1-5-0, PROFILE-SPEC.md "A noisy query").
 _OBLIGATIONS_NOISY_QUERY = (
     "Noisy query, stated and not checked: its records are what its unit states; the query and "
@@ -631,13 +642,15 @@ _OBLIGATIONS_NOISY_QUERY = (
 
 
 def _obligation_lines(accounting: Any) -> List[str]:
-    """The profiler's obligations a 1-5-0 release's noisy history and noisy queries rest on,
-    stated by the profile and not checked, one line for each part the release holds."""
+    """The profiler's obligations a 1-5-0 release's noisy history and noisy queries rest on, and a
+    1-6-0 release's structural pairs, stated by the profile and not checked, one line for each part
+    the release holds."""
     if not accounting.from_1_5:
         return []
     held = (
         (accounting.noisy_history, _OBLIGATIONS_NOISY_HISTORY),
         (accounting.noisy_query, _OBLIGATIONS_NOISY_QUERY),
+        (accounting.structural_pairs, _OBLIGATIONS_STRUCTURAL),
     )
     return [f"- {text}" for holds, text in held if holds]
 

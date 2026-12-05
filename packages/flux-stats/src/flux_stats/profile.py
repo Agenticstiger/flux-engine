@@ -337,6 +337,9 @@ MAX_REFERENCE_COLUMNS = 1_000
 MAX_REFERENCE_CELLS = 1_000_000
 MAX_REFERENCE_CELL_CHARACTERS = 4_096
 
+#: The most ``structural`` pairs a tracked column of a history holds (PROFILE-SPEC.md section 5).
+MAX_STRUCTURAL_PAIRS = 65_536
+
 #: The identifiers of the statistics format ``1-1-0`` added. A document that
 #: names format ``1-0-0`` and holds one is refused.
 _ADDED_IN_1_1_0 = frozenset({QUANTILE_BINNED.identifier})
@@ -670,6 +673,9 @@ class HistoryColumn:
 
     initial: Optional[StatisticEntry] = None
     transitions: Optional[StatisticEntry] = None
+    #: The moves the source rules out (format 1-6-0), as ``(from, to)`` level pairs in the order
+    #: written. Each pair's cell of ``transitions`` is zero, and a history never draws the move.
+    structural: Tuple[Tuple[str, str], ...] = ()
 
     @property
     def holds_nothing(self) -> bool:
@@ -1246,6 +1252,88 @@ def _require_form(
         )
 
 
+def _structural_pairs(
+    value: Any, where: str, transitions: Optional[StatisticEntry]
+) -> Tuple[Tuple[str, str], ...]:
+    """A tracked column's ``structural`` pairs (format 1-6-0), as ``(from, to)`` in the order written.
+
+    Each pair is ``{"from", "to"}``, two different levels of the column's ``transitions``, and no
+    pair is named twice. An entry a release emptied of its ``transitions`` (``allow_emptied_entries``)
+    has no levels to read the pairs against, and they hold no cell.
+    """
+    items = _list(value, where)
+    if not items:
+        raise refuse(where, "a tracked column's structural pairs are a non-empty list")
+    if len(items) > MAX_STRUCTURAL_PAIRS:
+        raise refuse(where, f"holds at most {MAX_STRUCTURAL_PAIRS} pairs")
+    levels = None if transitions is None else frozenset(transitions.levels)
+    pairs: List[Tuple[str, str]] = []
+    seen: Set[Tuple[str, str]] = set()
+    for index, item in enumerate(items):
+        here = f"{where}[{index}]"
+        raw = _mapping(item, here, required=("from", "to"))
+        source, target = raw["from"], raw["to"]
+        if not (isinstance(source, str) and isinstance(target, str)) or (
+            levels is not None and not {source, target} <= levels
+        ):
+            raise refuse(here, "a structural pair's from and to are levels of transitions")
+        if source == target:
+            raise refuse(here, "a structural pair's from and to are two different levels")
+        if (source, target) in seen:
+            raise refuse(here, "a structural pair is named twice")
+        seen.add((source, target))
+        pairs.append((source, target))
+    return tuple(pairs)
+
+
+def _hold_structural(
+    transitions: StatisticEntry,
+    raw: Mapping[str, Any],
+    pairs: Sequence[Tuple[str, str]],
+    where: str,
+) -> None:
+    """Refuse a published group of *transitions* whose structural cell is not zero (``FLX-5036``).
+
+    An exact group states the cell as the count 0 with status ``F``, whatever its disclosure rule,
+    and a withheld group states none of its cells. A noisy group states it as the text ``0``, with
+    no noise drawn. The rule a noisy group is read by (:func:`flux_stats.noise.point_estimate`)
+    never moves mass onto a cell that is zero, so the group read over all its cells is the group
+    read over its other cells with each structural cell zero, as PROFILE-SPEC.md section 3a reads
+    it: a structural cell takes no weight however the noise falls.
+    """
+    position = {level: index for index, level in enumerate(transitions.levels)}
+    ruled: Dict[str, List[int]] = {}
+    for source, target in pairs:
+        ruled.setdefault(source, []).append(position[target])
+    for index, group in enumerate(transitions.groups):
+        if not group.published:
+            continue
+        for cell in ruled.get(group.key, ()):
+            here = f"{where}.groups[{index}]"
+            if transitions.noise is not None:
+                if raw["groups"][index]["noisyCounts"][cell] != "0":
+                    raise refuse(
+                        f"{here}.noisyCounts[{cell}]",
+                        "a noisy structural pair's cell is the text '0', with no noise drawn",
+                    )
+            elif not _counted_zero(group, cell):
+                raise refuse(
+                    f"{here}.levelCounts[{cell}]",
+                    "a published group states a structural pair's cell as the count 0 with "
+                    "status F",
+                )
+
+
+def _counted_zero(group: ProfileGroup, cell: int) -> bool:
+    """Whether an exact published group states *cell* as the count 0 with status ``F``."""
+    statistic = group.statistic
+    return (
+        statistic is not None
+        and group.cell_status[cell] == FREE
+        and statistic.level_counts[cell] == 0
+    )
+
+
 class _Reader:
     """One profile's reading state: the rules a statistic may name."""
 
@@ -1258,6 +1346,7 @@ class _Reader:
         from_1_3: bool = False,
         from_1_4: bool = False,
         from_1_5: bool = False,
+        from_1_6: bool = False,
         allow_emptied_entries: bool = False,
     ) -> None:
         self.rules = rules
@@ -1273,6 +1362,9 @@ class _Reader:
         #: Whether the document names format ``1-5-0``, the only one that holds the forms of
         #: :data:`_FORMS_OF_1_5_0`.
         self.from_1_5 = from_1_5
+        #: Whether the document names format ``1-6-0``, the only one that holds a tracked column's
+        #: ``structural`` pairs.
+        self.from_1_6 = from_1_6
         #: Every statistic grouped by a link, with the place it was read at and its own table,
         #: checked against the tables once all of them are read (:meth:`check_links`).
         self.links: List[Tuple[str, str, StatisticEntry]] = []
@@ -2453,44 +2545,49 @@ class _Reader:
                 raise refuse(
                     here, "a tracked column is a categorical column that is no key or window column"
                 )
-            cut = self.allow_emptied_entries
-            if isinstance(declared[name], Mapping) and "structural" in declared[name]:
-                # Format 1-6-0's structural pairs must be held at zero and never drawn; this
-                # reader does not hold them yet, so it refuses them by name rather than read
-                # the cells as counts.
-                raise refuse(
-                    f"{here}.structural",
-                    "a tracked column's structural pairs (format 1-6-0) are not read by this "
-                    "engine yet",
-                )
-            raw = _mapping(
-                declared[name],
-                here,
-                required=() if cut else _TRACKED_STATISTICS,
-                optional=_TRACKED_STATISTICS if cut else (),
-            )
-            columns[name] = HistoryColumn(
-                initial=(
-                    self._history_statistic(
-                        raw["initial"], f"{here}.initial", expose_id, "levelHistogram", None
-                    )
-                    if "initial" in raw
-                    else None
-                ),
-                transitions=(
-                    self._history_statistic(
-                        raw["transitions"],
-                        f"{here}.transitions",
-                        expose_id,
-                        "levelHistogram",
-                        None,
-                        grouped_by=name,
-                    )
-                    if "transitions" in raw
-                    else None
-                ),
-            )
+            columns[name] = self._history_column(declared[name], here, name, expose_id)
         return columns
+
+    def _history_column(self, value: Any, here: str, name: str, expose_id: str) -> HistoryColumn:
+        """One candidate tracked column: its ``initial``, its ``transitions`` and, in format
+        1-6-0, its ``structural`` pairs, each pair's cell held at zero."""
+        if isinstance(value, Mapping) and "structural" in value and not self.from_1_6:
+            raise refuse(
+                f"{here}.structural",
+                "is a member of format 1-6-0, and the document names an earlier format",
+            )
+        cut = self.allow_emptied_entries
+        raw = _mapping(
+            value,
+            here,
+            required=() if cut else _TRACKED_STATISTICS,
+            optional=(_TRACKED_STATISTICS if cut else ()) + ("structural",),
+        )
+        initial = (
+            self._history_statistic(
+                raw["initial"], f"{here}.initial", expose_id, "levelHistogram", None
+            )
+            if "initial" in raw
+            else None
+        )
+        transitions = (
+            self._history_statistic(
+                raw["transitions"],
+                f"{here}.transitions",
+                expose_id,
+                "levelHistogram",
+                None,
+                grouped_by=name,
+            )
+            if "transitions" in raw
+            else None
+        )
+        structural: Tuple[Tuple[str, str], ...] = ()
+        if "structural" in raw:
+            structural = _structural_pairs(raw["structural"], f"{here}.structural", transitions)
+            if transitions is not None:
+                _hold_structural(transitions, raw["transitions"], structural, f"{here}.transitions")
+        return HistoryColumn(initial=initial, transitions=transitions, structural=structural)
 
     def _history_reasons(
         self, found: Mapping[str, Any], where: str, expose_id: str, tracked: Set[str]
@@ -3346,6 +3443,7 @@ def parse_profile(document: Any, *, allow_emptied_entries: bool = False) -> Prof
         from_1_3=raw["_schemaURL"] in _FROM_1_3_0,
         from_1_4=raw["_schemaURL"] in _FROM_1_4_0,
         from_1_5=raw["_schemaURL"] in FROM_1_5_0,
+        from_1_6=raw["_schemaURL"] == SCHEMA_URL_1_6_0,
         allow_emptied_entries=allow_emptied_entries,
     )
     if accounting is not None and accounting.follows:

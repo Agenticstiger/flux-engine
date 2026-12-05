@@ -37,9 +37,8 @@ _CONTRADICTION = "the two contradict"
 
 
 def _garden(change: Callable[[Dict[str, Any]], None] = lambda _: None) -> Dict[str, Any]:
-    """The 1-6-0 example without its structural pairs (which this reader refuses by name)."""
+    """The 1-6-0 example, its tracked status column holding structural pairs."""
     document = copy.deepcopy(EXAMPLE)
-    del document["tables"]["lease"]["history"]["columns"]["status"]["structural"]
     change(document)
     return document
 
@@ -203,3 +202,19 @@ def test_a_full_cover_beside_a_missing_declaration_states_no_contradiction() -> 
     graded = _graded(undeclared)
     assert graded.pattern is Pattern.P1
     assert not any(_CONTRADICTION in reason for reason in graded.reasons)
+
+
+_STRUCTURAL = "Structural moves, stated and not checked"
+
+
+def _without_pairs(document: Dict[str, Any]) -> None:
+    del document["tables"]["lease"]["history"]["columns"]["status"]["structural"]
+
+
+@pytest.mark.parametrize("pairs", [True, False], ids=["pairs", "no-pairs"])
+def test_the_report_states_what_the_profiler_owes_for_structural_pairs(pairs: bool) -> None:
+    graded = _graded() if pairs else _graded(_without_pairs)
+    assert graded.pattern is Pattern.P3, graded.reasons
+    text = render_privacy_section(RunGrade(graded))
+    assert (_STRUCTURAL in text) is pairs
+    assert ("never publishes a structural zero over a real count" in text) is pairs

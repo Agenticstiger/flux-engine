@@ -6,8 +6,7 @@
 
 The reader checks their shapes and that ``leavesOut`` is present exactly when ``covers`` is
 ``partial``; ``covers`` is required in a 1-6-0 document with a ``privacy`` block, and none of the three
-may appear in an earlier format. A tracked column's ``structural`` pairs are refused by name: this
-reader does not hold them at zero yet.
+may appear in an earlier format.
 """
 
 from __future__ import annotations
@@ -26,13 +25,8 @@ SPEC = Path(__file__).resolve().parents[3] / "docs" / "spec"
 EXAMPLE: Dict[str, Any] = json.loads((SPEC / "profile-1-6-history-example.json").read_text("utf-8"))
 
 
-def _without_structural(document: Dict[str, Any]) -> Dict[str, Any]:
-    del document["tables"]["lease"]["history"]["columns"]["status"]["structural"]
-    return document
-
-
 def _edit(change: Callable[[Dict[str, Any]], None]) -> Dict[str, Any]:
-    document = _without_structural(copy.deepcopy(EXAMPLE))
+    document = copy.deepcopy(EXAMPLE)
     change(document)
     return document
 
@@ -94,8 +88,3 @@ def test_an_earlier_format_holding_the_cover_is_refused() -> None:
     assert document["_schemaURL"] == SCHEMA_URL_1_5_0
     document["privacy"]["covers"] = "full"
     assert "1-6-0" in _refused(document)
-
-
-def test_structural_pairs_are_refused_by_name_until_this_reader_holds_them() -> None:
-    message = _refused(copy.deepcopy(EXAMPLE))
-    assert "structural" in message and "not read" in message
