@@ -16,7 +16,7 @@ import shutil
 import stat
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 import pytest
 
@@ -582,20 +582,28 @@ def test_a_target_another_user_makes_while_the_export_runs_is_refused(
 ) -> None:
     target = tmp_path / "out"
     real = os.mkdir
+    real_safe = export_module.safe_folder
+    made: List[os.stat_result] = []
 
     def other_user_wins(path: Any, mode: int = 0o777, *args: Any, **kwargs: Any) -> None:
         if Path(path) == target:
-            real(path, 0o777)
-            os.chmod(path, 0o777)
+            real(path, 0o700)
+            made.append(os.lstat(path))
             raise FileExistsError(path)
         real(path, mode, *args, **kwargs)
 
+    def others_can_write(info: os.stat_result) -> bool:
+        # The folder the other user made is read as one others can write to; no real folder is
+        # opened to them.
+        if made and (info.st_dev, info.st_ino) == (made[0].st_dev, made[0].st_ino):
+            return False
+        return real_safe(info)
+
     monkeypatch.setattr(os, "mkdir", other_user_wins)
-    try:
-        with pytest.raises(CloneExportError, match="not yours alone"):
-            export_clone(clone, to=target, state_dir=recorded.state)
-    finally:
-        os.chmod(target, 0o700)
+    monkeypatch.setattr(export_module, "safe_folder", others_can_write)
+    with pytest.raises(CloneExportError, match="not yours alone"):
+        export_clone(clone, to=target, state_dir=recorded.state)
+    assert made
     assert list(target.iterdir()) == []
 
 
