@@ -85,4 +85,9 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
         serve(args.root, allow_writes=bool(args.allow_writes))
     except ToolFailure as failure:
         return _usage(str(failure))
+    except ImportError as error:
+        return _usage(
+            f"the MCP server needs the [mcp] extra at version 2.3 or later (>=2.3; {error}): "
+            f"{INSTALL_HINT}"
+        )
     return 0

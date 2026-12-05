@@ -74,6 +74,28 @@ def test_a_missing_extra_is_a_usage_error_that_names_the_install_step(
     assert captured.out == ""
 
 
+def test_an_old_mcp_package_is_a_usage_error_that_names_the_install_step_and_the_floor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import importlib
+
+    from flux_engine.cli import main
+
+    (tmp_path / "mcp").mkdir()
+    (tmp_path / "mcp" / "__init__.py").write_text("")
+    for name in [name for name in sys.modules if name == "mcp" or name.startswith(("mcp.", "mcp_"))]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    importlib.invalidate_caches()
+    project = tmp_path / "project"
+    project.mkdir()
+    code = main(["mcp", "--root", str(project)])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "pip install 'flux-sim-engine[mcp]'" in captured.err and ">=2.3" in captured.err
+    assert "Traceback" not in captured.err and captured.out == ""
+
+
 def test_the_install_hint_names_the_distribution_the_project_publishes() -> None:
     import tomllib
 
