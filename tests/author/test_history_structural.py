@@ -20,6 +20,8 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 import pytest
 
+from flux_engine.author import history
+
 from ._written import emitted_rows
 from .test_history_declared_catalogue import _noisy, _profile
 from .test_history_init import _entries, _init, _levels, _transitions
@@ -183,7 +185,7 @@ def test_a_run_makes_no_ruled_out_move(tmp_path: Path) -> None:
 
 def test_a_withheld_group_moves_evenly_to_the_moves_left(tmp_path: Path) -> None:
     rows = _rows(tmp_path, _garden({**MOVES, "CLOSED": None}, noisy=False))
-    assert list(rows["CLOSED"]) == ["ACTIVE"]
+    assert rows["CLOSED"] == {"ACTIVE": "1"}
 
 
 def test_a_withheld_group_without_pairs_moves_evenly_to_every_level(tmp_path: Path) -> None:
@@ -217,3 +219,24 @@ def test_an_end_marker_holds_a_level_never_left(tmp_path: Path) -> None:
     assert any("CLOSED" in chain for chain in chains)
     for chain in chains:
         assert "CLOSED" not in chain[:-1], chain
+
+
+def test_the_end_markers_level_is_no_way_out_of_a_level(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A move into the end marker's level ends the entity and is no row's target, so a level whose
+    other moves out are all ruled out is one the column never leaves, and the reason says so."""
+    reasons: List[Any] = []
+    candidate = history._track_candidate
+
+    def kept(name: str, *args: Any) -> Any:
+        found = candidate(name, *args)
+        reasons.append(found)
+        return found
+
+    monkeypatch.setattr(history, "_track_candidate", kept)
+    moves = {**MOVES, "PAUSED": [0, 250, 0]}
+    _init(tmp_path, _garden(moves, [{"from": "PAUSED", "to": "ACTIVE"}]), ENDS_CLOSED)
+    assert not any(entry.get("tracked") for entry in _entries(tmp_path))
+    (reason,) = reasons
+    assert "rules out every move out of the level 'PAUSED'" in reason, reason
