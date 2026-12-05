@@ -386,6 +386,8 @@ class ToolSet:
         if bundle_path is not None and not bundle_path.is_dir():
             raise ToolFailure("the bundle is not a directory under the project root")
         target = None if start.clone_dir is None else self.root.resolve(start.clone_dir)
+        if target is not None:
+            self._refuse_a_misplaced_target(target, bundle_path)
         profile_path = (
             None if start.profile is None else self.root.resolve(start.profile, file=True)
         )
@@ -393,6 +395,23 @@ class ToolSet:
             raise ToolFailure("the profile is not a file under the project root")
         self.root.resolve(STATE_DIRECTORY)
         return _Resolved(bundle_path, target, profile_path)
+
+    def _refuse_a_misplaced_target(self, target: Path, bundle: Optional[Path]) -> None:
+        """A new clone goes beside the others, not inside a clone, a run, the demo world or a bundle."""
+        state = self.root.path / STATE_DIRECTORY
+        places = [state / "runs", state / "demo-world"] + ([] if bundle is None else [bundle])
+        inside = any(target == place or place in target.parents for place in places)
+        for ancestor in target.parents:
+            if inside:
+                break
+            if not (ancestor == self.root.path or self.root.path in ancestor.parents):
+                break
+            inside = (ancestor / "clone.json").exists()
+        if inside:
+            raise ToolFailure(
+                "the clone directory is inside a clone, a run, the demo world or the bundle: "
+                "give a new directory beside them"
+            )
 
     def _up_arguments(self, start: "_Start") -> Tuple[Dict[str, Any], "_Resolved"]:
         """What the token is bound to, and the paths the start uses."""

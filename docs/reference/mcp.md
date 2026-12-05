@@ -145,6 +145,8 @@ Each write is two tools, and every control is a prepare and a complete, with no 
 | `clone_speed_prepare` | `clone_speed_complete` | gives a running or paused clone a new pace within 200 ms |
 | `clone_stop_prepare` | `clone_stop_complete` | stops a clone after the tick in hand; it checkpoints and exits |
 
+A start's `clone_dir` is refused, at the prepare step, when it lies inside another clone, under `.flux/runs` or `.flux/demo-world`, or inside the bundle directory.
+
 The complete tools carry the annotation that they are not read-only. `clone_stop_complete` is annotated destructive, and `clone_up_complete` is annotated as not idempotent.
 
 A prepare tool returns:

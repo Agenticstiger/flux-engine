@@ -515,6 +515,35 @@ def test_up_prepare_refuses_what_the_start_would_refuse_and_issues_no_token(
 
 
 @POSIX
+@pytest.mark.parametrize(
+    "clone_dir",
+    [
+        "one/inner",
+        "one/deeper/still",
+        ".flux/runs/abc/new",
+        ".flux/demo-world/new",
+        "world/new",
+    ],
+)
+def test_up_prepare_refuses_a_clone_directory_inside_a_clone_a_run_or_the_bundle(
+    scratch: Path, clone_dir: str
+) -> None:
+    writer = _writer(scratch)
+    with pytest.raises(ToolFailure, match="inside a clone, a run, the demo world or the bundle"):
+        _run(writer.clone_up_prepare(bundle="world", pace="x60", clone_dir=clone_dir))
+    assert writer.tokens._entries == {}
+    assert str(scratch) not in _guard_text(writer, clone_dir)
+
+
+def _guard_text(writer: ToolSet, clone_dir: str) -> str:
+    try:
+        _run(writer.clone_up_prepare(bundle="world", pace="x60", clone_dir=clone_dir))
+    except ToolFailure as failure:
+        return str(failure)
+    return ""
+
+
+@POSIX
 def test_a_prepared_start_shows_the_bundle_digest_and_the_badge(scratch: Path) -> None:
     writer = _writer(scratch)
     before = sorted(str(path) for path in scratch.rglob("*"))
