@@ -198,8 +198,8 @@ extra imported only by this command.
   150 seconds for the clone to come up. A changed argument or changed content needs a new prepare. Tokens live in the server process's memory
   only, are used once, and are gone when it ends. Prepare then complete lets the host show the person the plan
   before it is carried out; the gate on writing at all is `--allow-writes`, which the person sets when they start
-  the server. Write tools carry the destructive annotation where they are. Forking, exporting and collecting join
-  once they are built.
+  the server. Write tools carry the destructive annotation where they are. The server has no tool for forking,
+  exporting or collecting yet.
 - **One project.** Every path argument is resolved inside the root and refused if it leaves it or crosses a link. The root is the
   project directory: the top of a file system and the user's home directory are refused as a root. The
   server opens no network connection of its own; a Kafka target is reached only through a started clone's sink, with
