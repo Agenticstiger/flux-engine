@@ -57,10 +57,11 @@ import re
 import secrets
 import stat
 import sys
+import time
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Set, Union
+from typing import Any, Callable, Dict, Optional, Set, Tuple, Union
 
 from flux_engine.api.clone import CloneControlResult
 from flux_engine.clone.directory import CONTROL_FILES, writer_lock_held
@@ -76,6 +77,7 @@ from flux_engine.core.canonical import canonical_bytes
 __all__ = [
     "CONTROL_FORMAT",
     "LIVE_FORMAT",
+    "LIVE_STALE_SECONDS",
     "LIVE_STATES",
     "MAX_BYTES",
     "MAX_WAIT_SECONDS",
@@ -88,6 +90,7 @@ __all__ = [
     "IGNORED_FOR_OTHER_WRITER",
     "LiveRecord",
     "liveness",
+    "observed_liveness",
     "open_channel",
     "parse_live",
     "parse_request",
@@ -461,6 +464,76 @@ def liveness(clone_dir: Union[str, Path]) -> str:
     return "paused" if held is not None and held.state == "paused" else "running"
 
 
+#: What a read surface says when the writer lock is not probed.
+NOT_PROBED = (
+    "the writer lock is not probed on this platform, so the state is the one the writer last "
+    "reported (live.json)"
+)
+
+
+#: How long, in seconds, a ``live.json`` may stay as it is before a reader that cannot probe the
+#: lock takes its writer for gone. A writer refreshes it every second it lives (ADR 0045 section 4).
+LIVE_STALE_SECONDS = 10.0
+
+
+def _pid_running(pid: int) -> bool:
+    """Whether a process with the id *pid* is running; a process this user may not look at counts."""
+    if pid <= 0:
+        return False
+    if os.name == "nt":  # pragma: no cover - the CI matrix runs Linux and macOS
+        import ctypes
+
+        kernel = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return bool(kernel.GetLastError() == 5)  # ERROR_ACCESS_DENIED: there, not ours
+        try:
+            code = ctypes.c_ulong()
+            return bool(kernel.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value == 259)
+        finally:
+            kernel.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def _writer_seems_alive(clone_dir: Union[str, Path], held: LiveRecord) -> bool:
+    """Whether the writer of *held* may still be running: its process is, and it refreshed lately."""
+    if not _pid_running(held.pid):
+        return False
+    try:
+        age = time.time() - os.stat(Path(clone_dir) / LIVE_NAME).st_mtime
+    except OSError:
+        return False
+    return age <= LIVE_STALE_SECONDS
+
+
+def observed_liveness(clone_dir: Union[str, Path]) -> Tuple[str, Optional[str]]:
+    """The state a surface that only reads reports, and a note when it was not told by the lock.
+
+    :func:`liveness` asks for the writer lock, and on Windows the lock is a file the probe
+    creates (``.lock``). A read tool never creates a file in a clone directory, so there the state
+    is told from ``live.json`` alone: ``running`` or ``paused`` as the writer last said while its
+    process is running and the file was refreshed within :data:`LIVE_STALE_SECONDS`, and
+    ``stopped`` when it reported nothing, said it stopped, or left a file whose process is gone or
+    that stopped being refreshed. The note says the probe was not run. Elsewhere the lock is taken
+    on the directory itself and the note is ``None``.
+    """
+    if sys.platform != "win32":
+        return liveness(clone_dir), None
+    held = read_live(clone_dir)
+    running = (
+        held is not None
+        and held.state in ("running", "paused")
+        and _writer_seems_alive(clone_dir, held)
+    )
+    return (held.state if running and held is not None else "stopped"), NOT_PROBED
+
+
 # -- the writer's side ----------------------------------------------------------------------------
 
 
@@ -478,6 +551,8 @@ class ControlChannel:
         self.writer = secrets.token_hex(8)
         self.pid = os.getpid()
         self.surface: Optional[str] = None
+        #: The note of the last acknowledgement, kept in ``live.json`` until the next one.
+        self.ignored: Optional[str] = None
         #: How many times the request file was looked at: a test reads it to bound a flood.
         self.polls = 0
         self._reported: Set[str] = set()
@@ -520,7 +595,6 @@ class ControlChannel:
         pace: str,
         ticks_per_second: str,
         lag_ms: int,
-        ignored: Optional[str] = None,
     ) -> None:
         """Write ``live.json`` at the sequence last acknowledged, under this writer's identity."""
         record = LiveRecord(
@@ -532,7 +606,7 @@ class ControlChannel:
             lag_ms=lag_ms,
             writer=self.writer,
             pid=self.pid,
-            ignored=ignored,
+            ignored=self.ignored,
         )
         try:
             _write_owner_only(self.directory / LIVE_NAME, record.to_bytes())
@@ -553,13 +627,8 @@ class ControlChannel:
         """Take *request* as read and say so in ``live.json``; *ignored* says it was not acted on."""
         self.sequence = request.sequence
         self.surface = request.surface
-        self.publish(
-            state=state,
-            pace=pace,
-            ticks_per_second=ticks_per_second,
-            lag_ms=lag_ms,
-            ignored=ignored,
-        )
+        self.ignored = ignored
+        self.publish(state=state, pace=pace, ticks_per_second=ticks_per_second, lag_ms=lag_ms)
 
 
 def open_channel(directory: Union[str, Path]) -> Optional[ControlChannel]:

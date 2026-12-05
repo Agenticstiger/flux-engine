@@ -38,7 +38,19 @@ from flux_engine.clone import leaf as leaf_mod
 from flux_engine.clone import tree
 from flux_engine.clone.run import CloneUsageError
 
-__all__ = ["STDOUT", "RowTarget", "TargetRefused", "open_target", "row_text", "stream_columns"]
+__all__ = [
+    "ATTESTATION_LIMIT",
+    "STDOUT",
+    "RowTarget",
+    "TargetRefused",
+    "open_target",
+    "row_text",
+    "stream_columns",
+]
+
+#: The most bytes of a run's seam attestation read to name a stream's columns. The state directory
+#: a clone's source names is the clone owner's to choose, so the read is capped.
+ATTESTATION_LIMIT = 16 * 1024 * 1024
 
 #: The target that is standard output.
 STDOUT = "-"
@@ -65,10 +77,11 @@ def row_text(row: Any) -> str:
 
 def stream_columns(state_dir: Union[str, Path], run_id: str, stream: str) -> List[str]:
     """The columns of *stream* in the recorded run *run_id*, in order (its seam attestation)."""
+    from flux_engine.clone._capped import read_capped
     from flux_engine.stages.layout import RunLayout
 
     path = RunLayout.for_state_dir(Path(state_dir), run_id).seam_attestation_path(stream)
-    return list(json.loads(safeio.read_text_nofollow(path))["columns"])
+    return list(json.loads(read_capped(path, ATTESTATION_LIMIT).decode("utf-8"))["columns"])
 
 
 class RowTarget:

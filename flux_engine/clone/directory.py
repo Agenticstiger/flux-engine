@@ -107,6 +107,7 @@ __all__ = [
     "committed_head_through",
     "committed_tick_from",
     "new_manifest",
+    "read_source_file",
     "writer_lock_held",
 ]
 
@@ -638,6 +639,18 @@ def _read_source(root: Path) -> Dict[str, Any]:
     except (UnicodeDecodeError, ValueError) as error:
         raise CloneDirectoryError(f"{_SOURCE_NAME} is JSON: {error}") from error
     return _check_source(document)
+
+
+@_guarded_io
+def read_source_file(path: "os.PathLike[str] | str") -> Dict[str, Any]:
+    """``source.json`` of the clone directory at *path*, as :meth:`CloneDirectory.read_source` reads it.
+
+    It opens nothing else and audits nothing: a reader that already read the clone in full uses it
+    for the one file it still needs.
+    """
+    with _no_links():
+        root = safeio.require_real_directory(path)
+    return _read_source(root)
 
 
 def _segment_manifest_bytes(tick: int, streams: Mapping[str, StreamTick], leaf: bytes) -> bytes:

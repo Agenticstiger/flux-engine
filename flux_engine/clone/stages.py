@@ -37,23 +37,33 @@ from flux_engine.api.clone import (
 )
 from flux_engine.api.stages import StageResult, failure_result
 from flux_engine.clone.control import MAX_WAIT_SECONDS
-from flux_engine.clone.run import CloneError, CloneUsageError
+from flux_engine.clone.run import CloneError, CloneUsageError, parse_pace
+from flux_engine.clone.run import _utc_text as utc_text
 from flux_engine.core.errors import FluxError
 
 __all__ = [
+    "CloneError",
+    "CloneUsageError",
     "Glance",
     "Reading",
+    "UpOptions",
     "control_stage",
     "export_stage",
     "fork_stage",
     "gc_stage",
     "glance_at",
+    "head_stage",
+    "list_stage",
+    "parse_pace",
+    "peek_stage",
     "reading_of",
     "resume_stage",
     "status_artifacts",
     "status_stage",
     "try_stage",
+    "up_plan_stage",
     "up_stage",
+    "utc_text",
     "view_of",
 ]
 
@@ -146,25 +156,27 @@ class Reading:
     held: Any
     view: CloneView
     request: Optional[Any]
+    #: Says how the state was told, when it was not told by the writer lock (Windows, which has no probe a reader may run).
+    note: Optional[str] = None
 
 
 def reading_of(clone_dir: Union[str, Path]) -> Reading:
     """One reading of the clone in *clone_dir*: its directory, its writer's lock and its badge.
 
-    The state is told by the directory's writer lock alone. The pace, rate and lag are the
-    writer's last acknowledgement, and are ``None`` for a clone nobody runs.
+    The state is told by the directory's writer lock alone, except where a reader may not probe it
+    (Windows): there it is the writer's last report and :attr:`Reading.note` says so. The pace, rate
+    and lag are the writer's last acknowledgement, and are ``None`` for a clone nobody runs.
     """
     from flux_engine.clone.badge import badge_for
-    from flux_engine.clone.control import liveness, read_live
-    from flux_engine.clone.directory import CloneDirectory
+    from flux_engine.clone.control import observed_liveness, read_live
     from flux_engine.clone.run import clone_status
 
+    # One full open of the directory: the status. The badge reads only what the source names.
     held = clone_status(clone_dir)
-    state = liveness(clone_dir)
+    state, note = observed_liveness(clone_dir)
     recorded = read_live(clone_dir)
     live = None if state == "stopped" else recorded
-    with CloneDirectory.open(clone_dir) as directory:
-        badge = badge_for(directory)
+    badge = badge_for(clone_dir)
     reach = held.reach
     view = CloneView(
         clone_id=held.clone_id,
@@ -188,7 +200,7 @@ def reading_of(clone_dir: Union[str, Path]) -> Reading:
         lag_ms=None if live is None else live.lag_ms,
     )
     request = recorded if recorded is not None and recorded.sequence > 0 else None
-    return Reading(held=held, view=view, request=request)
+    return Reading(held=held, view=view, request=request, note=note)
 
 
 def status_artifacts(reading: Reading) -> Dict[str, Any]:
@@ -221,6 +233,8 @@ def status_artifacts(reading: Reading) -> Dict[str, Any]:
             "view": view,
         }
     )
+    if reading.note is not None:
+        document["livenessNote"] = reading.note
     return document
 
 
@@ -245,10 +259,10 @@ def glance_at(clone_dir: Union[str, Path], known: int, head: str) -> Glance:
     leaves (:func:`~flux_engine.clone.directory.committed_head_through`). A watcher takes one full
     reading (:func:`reading_of`) at the start and this one every second after it.
     """
-    from flux_engine.clone.control import liveness, read_live
+    from flux_engine.clone.control import observed_liveness, read_live
     from flux_engine.clone.directory import committed_head_through, committed_tick_from
 
-    state = liveness(clone_dir)
+    state, _ = observed_liveness(clone_dir)
     live = None if state == "stopped" else read_live(clone_dir)
     tick = committed_tick_from(clone_dir, known)
     if tick != known:
@@ -351,6 +365,90 @@ def gc_stage(paths: Sequence[Union[str, Path]], *, dry_run: bool = False) -> Sta
         return StageResult(stage="clone-gc", exit_code=0, _artifacts=report.as_document())
 
     return _guarded("clone-gc", work)
+
+
+def list_stage(
+    root: Union[str, Path],
+    *,
+    include_root: bool = False,
+    seconds: Optional[float] = None,
+    clock: Optional[Callable[[], float]] = None,
+) -> StageResult:
+    """The clones under *root*: ``artifacts["clones"]`` holds one ``{"path", "view"}`` each.
+
+    ``path`` is relative to *root* and ``view`` is the clone's :class:`~flux_engine.api.clone.CloneView`.
+    Each clone is opened once in full (:func:`~flux_engine.clone.browse.list_clones`). The walk is
+    bounded in depth, entries, clones and time; ``artifacts["truncated"]`` says a bound kept
+    something unread and ``artifacts["reasons"]`` says which. A directory that looks like a clone
+    but cannot be read just now is left out. *seconds* and *clock* replace the time budget and its
+    clock, for a caller that needs another.
+    """
+
+    def work() -> StageResult:
+        from flux_engine.clone import browse
+
+        options: Dict[str, Any] = {"include_root": include_root}
+        if seconds is not None:
+            options["seconds"] = seconds
+        if clock is not None:
+            options["clock"] = clock
+        listing = browse.list_clones(root, **options)
+        clones = tuple({"path": item.path, "view": item.reading.view} for item in listing.clones)
+        return StageResult(
+            stage="clone-list",
+            exit_code=0,
+            _artifacts={
+                "clones": clones,
+                "truncated": listing.truncated,
+                "reasons": list(listing.reasons),
+            },
+        )
+
+    return _guarded("clone-list", work)
+
+
+def peek_stage(
+    clone_dir: Union[str, Path],
+    *,
+    ticks: int = 1,
+    rows: int = 5,
+    stream: Optional[str] = None,
+) -> StageResult:
+    """A bounded look at the rows of a clone's last committed ticks (:func:`~flux_engine.clone.browse.peek_clone`).
+
+    The artifacts are the peek's document. The reading is lock-free and moves nothing.
+    """
+    from flux_engine.clone.browse import peek_clone
+
+    return _guarded(
+        "clone-peek",
+        lambda: StageResult(
+            stage="clone-peek",
+            exit_code=0,
+            _artifacts=peek_clone(clone_dir, ticks=ticks, rows=rows, stream=stream),
+        ),
+    )
+
+
+def head_stage(clone_dir: Union[str, Path], tick: int) -> StageResult:
+    """The head of the clone in *clone_dir* through *tick*: ``artifacts["head"]``, ``None`` when it has not got that far.
+
+    A caller that planned a change to a running clone uses it to learn whether the clone is still the
+    one it planned for: the head through the planned tick does not move as the clone runs on, and
+    does move when another clone, or an earlier state of this one, is put in its place. Read
+    lock-free from the leaves, as :func:`glance_at` reads them.
+    """
+
+    def work() -> StageResult:
+        from flux_engine.clone.directory import committed_head_through
+
+        return StageResult(
+            stage="clone-head",
+            exit_code=0,
+            _artifacts={"head": committed_head_through(clone_dir, tick)},
+        )
+
+    return _guarded("clone-head", work)
 
 
 # -- control --------------------------------------------------------------------------------------
@@ -947,6 +1045,112 @@ def _up(request: _UpRequest) -> StageResult:
     return StageResult(stage="clone-up", exit_code=0, _artifacts=document)
 
 
+def _bundle_facts(bundle: Union[str, Path, None], profile: Union[str, Path, None]) -> Any:
+    """The digest of what a clone would be made of, the badge it would carry, and its profile's digest.
+
+    The demo world is the files the engine ships, as shipped. A bundle is opened (the refusals of
+    ``fluxsim run`` for a directory that is no bundle, and for a pin the run is not given the
+    profile of), and its digest is taken over every file the loader read, so any edit to the
+    bundle moves it.
+    """
+    from flux_engine.clone.badge import badge_of_pin
+    from flux_engine.core.canonical import sha256_hex
+    from flux_engine.core.digest import digest_of_document
+
+    if bundle is None:
+        from flux_engine.clone.demo import demo_files
+
+        shipped = {entry.name: sha256_hex(entry.data) for entry in demo_files()}
+        return digest_of_document(shipped, subject="demo world").value, badge_of_pin(False), None
+    from flux_engine.seam.profile import require_profile
+    from flux_engine.seam.resolve import load_bundle, profile_reference
+
+    loaded = load_bundle(Path(bundle))
+    pinned = False
+    profile_digest: Optional[str] = None
+    for simulation_id in loaded.simulation_ids():
+        pin = profile_reference(loaded.simulation(simulation_id), where=simulation_id)
+        held = require_profile(
+            pin, Path(profile) if profile is not None else None, where=simulation_id
+        )
+        pinned = pinned or pin is not None
+        if held is not None:
+            profile_digest = held.digest.value
+    return (
+        digest_of_document(
+            {name: sha256_hex(data) for name, data in loaded.file_bytes.items()},
+            subject="bundle",
+        ).value,
+        badge_of_pin(pinned),
+        profile_digest,
+    )
+
+
+@dataclass(frozen=True)
+class UpOptions:
+    """The arguments of a start besides its bundle, as :func:`up_plan_stage` takes them."""
+
+    ticks: Optional[int] = None
+    until: Optional[str] = None
+    clone_dir: Union[str, Path, None] = None
+    tick: Optional[str] = None
+    pace: Optional[str] = None
+    state_dir: Union[str, Path, None] = None
+    profile: Union[str, Path, None] = None
+
+
+def up_plan_stage(
+    bundle: Union[str, Path, None] = None, options: Optional[UpOptions] = None
+) -> StageResult:
+    """What ``up`` with ``detach=True`` and the same arguments would start, and nothing written.
+
+    *options* holds the rest of the arguments of the start (:class:`UpOptions`). It refuses what
+    the start would refuse before it does any work (:func:`_check_up`: the stop condition, the
+    pace, the tick, an ``until``, a clone directory that holds anything; and that a detached start
+    is possible here), and that *bundle* opens or is the demo world. The artifacts name the clone
+    directory and state directory, the tick length, the world (``demo`` or ``bundle``), the digest
+    of what the clone would be made of (``bundleDigest``), its ``badge`` and the digest of the
+    profile it is made with (``profileDigest``, ``None`` when the bundle pins none). A surface
+    that shows a plan before it starts one calls this.
+    """
+    chosen = options or UpOptions()
+
+    def work() -> StageResult:
+        request = _UpRequest(
+            bundle,
+            chosen.ticks,
+            chosen.until,
+            chosen.clone_dir,
+            chosen.tick,
+            chosen.pace,
+            None,
+            True,
+            chosen.state_dir,
+            None,
+            chosen.profile,
+            False,
+        )
+        plan = _check_up(request)
+        _require_detach_possible()
+        _fluxsim()
+        digest, badge, profile_digest = _bundle_facts(bundle, chosen.profile)
+        return StageResult(
+            stage="clone-up-plan",
+            exit_code=0,
+            _artifacts={
+                "cloneDir": str(plan.target),
+                "stateDir": str(plan.state),
+                "tickMs": plan.tick_ms,
+                "world": "demo" if bundle is None else "bundle",
+                "bundleDigest": digest,
+                "badge": badge,
+                "profileDigest": profile_digest,
+            },
+        )
+
+    return _guarded("clone-up-plan", work)
+
+
 def _require_new_directory(target: Path) -> None:
     """Refuse (``FLX-3408``) a clone directory that holds anything: a clone starts in a new one."""
     from flux_engine.clone.directory import CloneDirectoryError
@@ -962,41 +1166,40 @@ def _require_new_directory(target: Path) -> None:
 
 
 def _detached_argv(request: _UpRequest, plan: _UpPlan) -> List[str]:
-    """The arguments of the ``fluxsim clone up`` a detached start runs."""
+    """The arguments of the ``fluxsim clone up`` a detached start runs.
+
+    Every flag that takes a value is one argument, ``--flag=value``, so a value that starts with a
+    dash (an ``until`` or a path) is a value, never another flag. The bundle comes after ``--``.
+    """
     argv: List[str] = [
         _fluxsim(),
         "clone",
         "up",
-        "--clone-dir",
-        str(plan.target),
-        "--state-dir",
-        str(plan.state),
+        f"--clone-dir={plan.target}",
+        f"--state-dir={plan.state}",
     ]
     for flag, value in (
         ("--tick", request.tick),
         ("--pace", request.pace),
         ("--behind", request.behind),
         ("--profile", None if request.profile is None else str(request.profile)),
+        ("--ticks", None if request.ticks is None else str(request.ticks)),
+        ("--until", request.until),
     ):
         if value is not None:
-            argv += [flag, value]
-    if request.ticks is not None:
-        argv += ["--ticks", str(request.ticks)]
-    if request.until is not None:
-        argv += ["--until", request.until]
+            argv.append(f"{flag}={value}")
     if request.to is not None:
         if request.to == "-":
             raise CloneUsageError("a detached clone has no standard output to relay rows to")
-        argv += ["--to", request.to]
+        argv.append(f"--to={request.to}")
     if request.bundle is not None:
         # After `--`, so a bundle named like a flag is a path, never a flag.
         argv += ["--", str(request.bundle)]
     return argv
 
 
-def _detached(request: _UpRequest, plan: _UpPlan) -> StageResult:
-    import tempfile
-
+def _require_detach_possible() -> None:
+    """Refuse a detached start this system or build cannot make, before any work."""
     if sys.platform == "win32":  # pragma: no cover - the CI matrix runs Linux and macOS
         raise CloneUsageError(
             "a detached clone is steered through a file lock that Windows does not give"
@@ -1006,6 +1209,12 @@ def _detached(request: _UpRequest, plan: _UpPlan) -> StageResult:
             "detach starts `fluxsim clone up`, which this build does not have; run the clone "
             "to a stop condition with ticks or until instead"
         )
+
+
+def _detached(request: _UpRequest, plan: _UpPlan) -> StageResult:
+    import tempfile
+
+    _require_detach_possible()
     argv = _detached_argv(request, plan)
     with tempfile.TemporaryFile() as log:
         spawned = time.time_ns()

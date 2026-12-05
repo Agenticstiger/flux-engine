@@ -29,7 +29,8 @@ commands:
   sample       sample a FLUID contract's ports from its text alone
   clone        run a recorded world forward on a clock: up, status, pause,
                resume, speed, stop, start, step, replay, verify, export, fork,
-               gc, try
+               gc, try, tui
+  mcp          serve the living clones under a project to an MCP client
   story        one entity's history, read from a committed run
   calibrate    declared-scorecard calibration for a Playback
   accuracy     outcome-accuracy gate: register, score, record

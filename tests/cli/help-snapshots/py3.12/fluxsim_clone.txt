@@ -31,6 +31,7 @@ commands:
   pause       ask a running clone to pause
   speed       give a running clone a new pace
   stop        ask a running clone to stop
+  tui         a terminal view of the clones under a directory
   replay      recompute a clone's head from the bundle and the run alone
   verify      read a clone back and check its record, its row order and its
               windows

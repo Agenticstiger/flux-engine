@@ -16,6 +16,7 @@ The skills pre-approve nothing. They declare no permissions that run a command w
 | `flux-relational-modeling` | Keeps the tables of a bundle consistent: links between tables, copied columns, sentinels and bridge pairs, a catalogue that other tables point at, and an exact number of children per parent. |
 | `flux-consumer-queries` | Registers the SQL a bundle's consumers run, reports the requirements each query compiles to and the rates a run gives, and calibrates only where held-out queries agree. |
 | `flux-forecasts` | Declares response families and forecasts of the next state, makes them before the next profile exists, and scores each one against it. |
+| `flux-living-clone` | Tries the built-in demo world with `fluxsim clone try`, starts a living clone, reads it, pauses, resumes, speeds up and stops it, and explains the MCP tools of `fluxsim mcp`: read-only by default, writes only with `--allow-writes`, each write a prepare step and a complete step. |
 
 More skills follow in later releases.
 

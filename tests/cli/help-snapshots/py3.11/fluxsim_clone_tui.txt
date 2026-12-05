@@ -1,0 +1,24 @@
+usage: fluxsim clone tui [-h] [--root DIR] [--read-only]
+
+A terminal view of the clones under a root: each one's state, tick, ticks per
+second, rows per stream, lag and privacy badge, refreshed every second, and a
+detail for the one you open (enter). Press : for a command line (pause,
+resume, speed PACE, stop), which asks the running clone through its control
+file as the tui surface, and ? for the keys. It needs the [tui] extra: pip
+install 'flux-sim-engine[tui]'. On Windows it runs read-only.
+
+examples:
+  # list the clones under the working directory
+  fluxsim clone tui
+
+  # look, and change nothing
+  fluxsim clone tui --root ./clones --read-only
+
+options:
+  -h, --help            show this help message and exit
+  --root DIR            the directory whose clones are listed (default: the
+                        working directory)
+  --read-only, --readonly
+                        hide every action and refuse them
+
+docs: https://agenticstiger.github.io/flux/engine/reference/cli/clone.html

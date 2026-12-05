@@ -14,7 +14,7 @@ skill never names, error codes, links, YAML declarations, safety text, the
 two manifests and the plugin root.
 
 Usage: ``python scripts/check_skills.py [--root PATH] [--release]``.
-``--release`` also requires all eight skills.
+``--release`` also requires every expected skill.
 
 Each finding prints as ``<path>:<line>: <rule>: <message>``.
 
@@ -47,7 +47,7 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-#: The eight skills of ADR 0033 section 1, in that order.
+#: The eight skills of ADR 0033 section 1, in that order, and the clone skill of ADR 0045 section 6.
 EXPECTED_SKILLS: Tuple[str, ...] = (
     "flux-author-bundle",
     "flux-run-and-verify",
@@ -57,6 +57,7 @@ EXPECTED_SKILLS: Tuple[str, ...] = (
     "flux-consumer-queries",
     "flux-forecasts",
     "flux-docs-lookup",
+    "flux-living-clone",
 )
 
 #: Pages whose YAML blocks a skill's YAML may excerpt. Each is run by the docs
@@ -1131,7 +1132,7 @@ def _folder_findings(ctx: Context, folder: Path, docs: List[Doc]) -> List[Findin
 
 
 def rule_skills(ctx: Context, release: bool) -> List[Finding]:
-    """Every skill folder is one of the eight; with `release`, all eight exist."""
+    """Every skill folder is an expected one; with `release`, all of them exist."""
     out = []
     for folder in _skill_dirs(ctx.root):
         if folder.name not in EXPECTED_SKILLS:
@@ -1140,14 +1141,19 @@ def rule_skills(ctx: Context, release: bool) -> List[Finding]:
                     f"skills/{folder.name}",
                     1,
                     "skills",
-                    "not one of the eight skills of ADR 0033 section 1: "
+                    "not one of the expected skills (ADR 0033 section 1 and ADR 0045 section 6): "
                     + ", ".join(EXPECTED_SKILLS),
                 )
             )
     if release:
         for name in missing_skills(ctx.root):
             out.append(
-                Finding("skills", 1, "skills", f"`{name}` is missing; a release ships all eight")
+                Finding(
+                    "skills",
+                    1,
+                    "skills",
+                    f"`{name}` is missing; a release ships every expected skill",
+                )
             )
     return out
 
@@ -1343,7 +1349,7 @@ def check(root: Path, release: bool = False) -> List[Finding]:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Check the agent skills against the engine.")
     parser.add_argument("--root", type=Path, default=REPO_ROOT, help="repository root")
-    parser.add_argument("--release", action="store_true", help="also require all eight skills")
+    parser.add_argument("--release", action="store_true", help="also require every expected skill")
     args = parser.parse_args(argv)
     root = args.root.resolve()
     if not (root / "skills").is_dir():

@@ -48,6 +48,10 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
             "the same into a file, which ends in a line naming the last tick and its head",
         ),
     ),
+    "clone tui": (
+        Example("fluxsim clone tui", "list the clones under the working directory"),
+        Example("fluxsim clone tui --root ./clones --read-only", "look, and change nothing"),
+    ),
     "clone pause": (
         Example("fluxsim clone pause ./clone", "stop after the tick in hand, checkpoint and wait"),
     ),
@@ -373,6 +377,38 @@ def _add_status_parser(
     status_p.set_defaults(stage_name="clone-status")
 
 
+def _add_tui_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone tui`` to *clone_sub*."""
+    tui_p = clone_sub.add_parser(
+        "tui",
+        help="a terminal view of the clones under a directory",
+        description=(
+            "A terminal view of the clones under a root: each one's state, tick, ticks per second, "
+            "rows per stream, lag and privacy badge, refreshed every second, and a detail for the "
+            "one you open (enter). Press : for a command line (pause, resume, speed PACE, stop), "
+            "which asks the running clone through its control file as the tui surface, and ? for "
+            "the keys. It needs the [tui] extra: pip install 'flux-sim-engine[tui]'. On Windows it "
+            "runs read-only."
+        ),
+    )
+    tui_p.add_argument(
+        "--root",
+        default=".",
+        metavar="DIR",
+        help="the directory whose clones are listed (default: the working directory)",
+    )
+    tui_p.add_argument(
+        "--read-only",
+        "--readonly",
+        dest="read_only",
+        action="store_true",
+        help="hide every action and refuse them",
+    )
+    tui_p.set_defaults(stage_name="clone-tui", json=False)
+
+
 def _add_up_parser(
     clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
 ) -> None:
@@ -576,7 +612,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         "clone",
         help=(
             "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, "
-            "start, step, replay, verify, export, fork, gc, try"
+            "start, step, replay, verify, export, fork, gc, try, tui"
         ),
         description=(
             "A living clone runs the world of a recorded run on past the end of its history, "
@@ -596,6 +632,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     _add_pause_parser(clone_sub)
     _add_speed_parser(clone_sub)
     _add_stop_parser(clone_sub)
+    _add_tui_parser(clone_sub)
     _add_replay_parser(clone_sub)
     _add_verify_parser(clone_sub)
     _add_export_parser(clone_sub)
@@ -1088,6 +1125,16 @@ def _watch_status(args: argparse.Namespace) -> int:
     except FluxError as error:
         print(str(error), file=sys.stderr)
         return 1
+
+
+def _cmd_clone_tui(args: argparse.Namespace) -> int:
+    """Run the terminal view; Textual is imported by the view, never here."""
+    from flux_engine.clone.tui import TuiUnavailable, run_tui
+
+    try:
+        return run_tui(args.root, read_only=args.read_only)
+    except TuiUnavailable as error:
+        return _usage("clone-tui", str(error))
 
 
 def _cmd_clone_replay(args: argparse.Namespace) -> int:

@@ -91,6 +91,7 @@
           "replay",
           "sample",
           "clone",
+          "mcp",
           "models",
           "offline-kit",
           "story",
@@ -142,7 +143,11 @@
           },
           {
             "name": "clone",
-            "help": "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, start, step, replay, verify, export, fork, gc, try"
+            "help": "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, start, step, replay, verify, export, fork, gc, try, tui"
+          },
+          {
+            "name": "mcp",
+            "help": "serve the living clones under a project to an MCP client"
           },
           {
             "name": "story",
@@ -2666,6 +2671,7 @@
           "pause",
           "speed",
           "stop",
+          "tui",
           "replay",
           "verify",
           "export",
@@ -2708,6 +2714,10 @@
           {
             "name": "stop",
             "help": "ask a running clone to stop"
+          },
+          {
+            "name": "tui",
+            "help": "a terminal view of the clones under a directory"
           },
           {
             "name": "replay",
@@ -4031,6 +4041,79 @@
       }
     ]
   },
+  "fluxsim clone tui": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim clone tui",
+    "usage": null,
+    "description": "A terminal view of the clones under a root: each one's state, tick, ticks per second, rows per stream, lag and privacy badge, refreshed every second, and a detail for the one you open (enter). Press : for a command line (pause, resume, speed PACE, stop), which asks the running clone through its control file as the tui surface, and ? for the keys. It needs the [tui] extra: pip install 'flux-sim-engine[tui]'. On Windows it runs read-only.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "json": "False",
+      "stage_name": "'clone-tui'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim clone tui",
+        "note": "list the clones under the working directory"
+      },
+      {
+        "command": "fluxsim clone tui --root ./clones --read-only",
+        "note": "look, and change nothing"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--root"
+        ],
+        "dest": "root",
+        "nargs": null,
+        "const": "None",
+        "default": "'.'",
+        "type": null,
+        "required": false,
+        "help": "the directory whose clones are listed (default: the working directory)",
+        "metavar": "DIR",
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "--read-only",
+          "--readonly"
+        ],
+        "dest": "read_only",
+        "nargs": 0,
+        "const": "True",
+        "default": "False",
+        "type": null,
+        "required": false,
+        "help": "hide every action and refuse them",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
   "fluxsim clone replay": {
     "class": "_FluxArgumentParser",
     "prog": "fluxsim clone replay",
@@ -4645,6 +4728,77 @@
         "type": null,
         "required": false,
         "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
+  "fluxsim mcp": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim mcp",
+    "usage": null,
+    "description": "Serve MCP tools over standard input and output for the clones under one project root. By default the tools only read: they list the clones, read a clone's status, peek at its last committed rows and try the built-in demo world. With --allow-writes the tools that start a detached clone, pause, resume, speed up and stop one are added; each takes two steps, a prepare tool that changes nothing and returns the plan and a single-use token, and a complete tool that takes the token. Every path a client gives is resolved inside the root and refused if it leaves it or crosses a link. The root is the project directory: one wider than a project (the top of the file system, the home directory or a directory above it, a dot directory in it) is refused. The server opens no network connection. Needs the [mcp] extra: pip install 'flux-sim-engine[mcp]'. Writes are not offered on Windows.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'mcp'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim mcp --root .",
+        "note": "serve read-only tools for the clones under this directory, over standard input and output"
+      },
+      {
+        "command": "fluxsim mcp --root ./library --allow-writes",
+        "note": "add the tools that start, pause, resume, speed up and stop a clone, each in two steps"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/mcp.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--root"
+        ],
+        "dest": "root",
+        "nargs": null,
+        "const": "None",
+        "default": "'.'",
+        "type": null,
+        "required": false,
+        "help": "the project root every path is resolved in (default: the working directory)",
+        "metavar": "DIR",
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "--allow-writes"
+        ],
+        "dest": "allow_writes",
+        "nargs": 0,
+        "const": "True",
+        "default": "False",
+        "type": null,
+        "required": false,
+        "help": "also offer the tools that start, pause, resume, speed up and stop a clone",
         "metavar": null,
         "choices": null
       }

@@ -105,6 +105,8 @@ LICENSE_NOTES: Dict[str, Tuple[str, str, str]] = {
     ),
     "sqlglot": ("sqlglot", "MIT", "[sql]: reads and checks the SQL of a consumer query"),
     "cma": ("cma", "BSD-3-Clause", "[calibrate]: CMA-ES optimiser for calibration"),
+    "mcp": ("mcp", "MIT", "[mcp]: the MCP server of fluxsim mcp"),
+    "textual": ("textual", "MIT", "[tui]: the terminal view of fluxsim clone tui"),
     "pytest": ("pytest", "MIT", "[dev]"),
     "pytest-cov": ("pytest-cov", "MIT", "[dev]"),
     "hypothesis": ("hypothesis", "MPL-2.0", "[dev]: property-based testing"),
