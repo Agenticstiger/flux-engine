@@ -426,7 +426,7 @@ def test_the_engine_requires_flux_stats_by_range_and_not_by_one_release() -> Non
 
 # ------------------------------------------------------------ agent skills
 #
-# A release ships all eight agent skills (ADR 0033). ``--check-tree`` asks for
+# A release ships every agent skill (ADR 0033, ADR 0045). ``--check-tree`` asks for
 # them only with ``--require-skills``, because a pull-request tree may still be
 # missing some while they land one by one; a tag always asks.
 
@@ -439,21 +439,22 @@ _ALL_SKILLS = (
     "flux-consumer-queries",
     "flux-forecasts",
     "flux-docs-lookup",
+    "flux-living-clone",
 )
 
 
-def test_a_tree_with_all_eight_skills_passes_the_skills_check(tmp_path: Path) -> None:
+def test_a_tree_with_every_expected_skill_passes_the_skills_check(tmp_path: Path) -> None:
     fixture = _tree_with(tmp_path, "all-skills", skills=_ALL_SKILLS)
     result = _run("--check-tree", "--require-skills", "--root", str(fixture))
     assert result.returncode == 0, f"{result.stdout}\n{result.stderr}"
-    assert "all 8 agent skills are present" in result.stdout
+    assert "all 9 agent skills are present" in result.stdout
 
 
 def test_a_tree_missing_a_skill_is_refused_by_name(tmp_path: Path) -> None:
     fixture = _tree_with(tmp_path, "one-short", skills=_ALL_SKILLS[:-1])
     result = _run("--check-tree", "--require-skills", "--root", str(fixture))
     assert result.returncode == 1, f"{result.stdout}\n{result.stderr}"
-    assert "flux-docs-lookup" in result.stderr
+    assert "flux-living-clone" in result.stderr
     assert "flux-author-bundle" not in result.stderr
 
 
@@ -478,4 +479,4 @@ def test_a_release_tag_on_a_tree_missing_a_skill_is_refused(tmp_path: Path) -> N
     )
     result = _run("--tag", "v0.14.0", "--commit", head, "--root", str(fixture))
     assert result.returncode == 1, f"{result.stdout}\n{result.stderr}"
-    assert "flux-docs-lookup" in result.stderr
+    assert "flux-living-clone" in result.stderr

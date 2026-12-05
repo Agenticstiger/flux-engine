@@ -738,6 +738,38 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   onto a zero cell. The privacy section of the evidence states, as not checked, that the profiler refuses a release
   when a move it declares structural occurs in the records. A profile with no `structural` pairs writes the bundle it
   wrote before.
+- `fluxsim mcp` serves the living clones under one project root over MCP, on the official Python SDK in a new
+  `[mcp]` extra. By default it only reads: tools list the clones, read a clone's status, peek at its last committed
+  rows and try the built-in demo world. A status or a try returns what `clone status --json` or `clone try --json`
+  prints. A peek returns each row as a mapping of column to value and is bounded (5 ticks, 50 rows a stream and
+  tick, 20 streams, 64 KiB of JSON, the newest tick first); a listing is bounded in depth, entries, clones and time,
+  opens each clone once, and says why when it is truncated. With `--allow-writes` it also offers start (detached),
+  pause, resume, speed and stop, each as a prepare tool that changes nothing, refuses what the complete step would
+  refuse and returns a plan and a single-use token (120 seconds, kept in memory), and a complete tool that takes the
+  token. A start takes a `profile` argument for a bundle that pins one, a file inside the root. The token is bound to
+  the arguments and to the bundle's and the profile's digests or the clone's identity and head, and is spent when it
+  is presented, a call that fails a tool's argument checks included. A start's complete call waits up to 150 seconds.
+  Every path resolves inside `--root` with no link crossed, `--root` refuses a directory wider than one project (the
+  top of a file system, the home directory or a directory above it, a dot directory under it), a start refuses a
+  clone directory inside another clone, a run, the demo world or the bundle, a listing does not walk the runs in a
+  state directory, an `mcp` older than 2.3 is a usage error naming the extra, a peek of a clone whose run is gone gives rows as
+  lists of values with `columns` null and a reason, and an error names its code once and no path outside the root.
+  Writes are not offered on Windows, where a read tool creates no file either and a clone whose writer is gone or has
+  not refreshed its report for 10 seconds reads as stopped. A ninth skill, `flux-living-clone`, covers the clone
+  commands and the tools. The detached start of `clone up` passes
+  each flag and its value as one argument (`--pace=x60`), and the privacy badge reads a run's plan through a size cap
+  (16 MiB) and no link, a larger plan reading `unverified: not checked`. ADR 0045 section 6.
+- `fluxsim clone tui` is a terminal view of the clones under `--root DIR` (default the working directory), built on
+  Textual in a new `[tui]` extra (`pip install 'flux-sim-engine[tui]'`); without the extra the command is a usage error
+  that names that line, and `fluxsim --help` and `import flux_engine.cli` load none of Textual. It finds the clones
+  the way every other surface does, `.flux/clones/<name>` included. It lists each clone with its state, tick, ticks per
+  second, rows per stream, lag and privacy badge, refreshed about once a second with the cheap glance `clone status
+  --watch` uses, and `enter` opens a clone's detail: its view, the last request it acknowledged, its badge and the
+  receipt digest when there is one. `:` opens a command line for `pause`, `resume`, `speed PACE` and `stop`, each sent
+  through the control file as the `tui` surface; `?` shows the keys in force and a footer keeps the main ones visible.
+  `--read-only` (also `--readonly`) hides every action and refuses them, and on Windows actions are refused and the
+  view runs read-only. A rescan that a bound cut short keeps the clones the view knew, and every scan that left
+  something unread says so. Every name, path and value is escaped when it holds a control or bidirectional character.
 
 ## 0.14.0 - 2026-11-29
 
