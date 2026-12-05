@@ -459,8 +459,10 @@ are in no leaf, manifest, checkpoint or receipt.
   file or directory. A `clone.json` that cannot be read as a manifest, whatever is wrong with it, keeps the clone. A
   clone with no expiry is never removed. The clone is renamed to a hidden name in its folder, then only the names a
   clone directory writes are removed, each through the descriptor of the directory that holds it, so no link is
-  followed; a clone that holds anything else stays, and the report says why. A removal a sweep left half done is
-  finished by the next sweep of its folder. `--dry-run` lists what would be removed and removes nothing. The report
+  followed; a clone that holds anything else stays, and the report says why. If the hidden name then holds another
+  directory than the one checked, that directory is renamed back and nothing is removed. A removal a sweep left half
+  done is finished by the next sweep of its folder while it still holds `clone.json`, `leaves.ndjson` or `segments`;
+  a directory with the hidden name that holds none of them is kept. `--dry-run` lists what would be removed and removes nothing. The report
   lists what was removed, what was kept with the reason, and what has not expired. A clone that is kept is not a
   failure: the sweep exits 0 whenever it ran, and 2 for a path that does not exist, before anything is removed.
 - **What this replaces.** The status lines of the amendments above that said the exports come later (the amendments of

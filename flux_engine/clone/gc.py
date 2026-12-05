@@ -30,8 +30,11 @@ layout writes are unlinked, each through the descriptor of the directory that ho
 looked up through a path again: ``clone.json`` first, so a clone cut off part way is no longer a
 clone, then the segments, the checkpoint store, the control files and the rest. This is the shape of
 CPython's link-safe ``shutil.rmtree`` (bpo-4489). Anything else that is inside stays, and the staged
-directory is reported kept, with what is left. A staged directory a cut sweep left behind is
-finished by the next sweep of its folder, the same way.
+directory is reported kept, with what is left. If the staged name turns out to hold another
+directory than the one checked (the name was swapped in between), that directory is renamed back and
+nothing is removed. A staged directory a cut sweep left behind is finished by the next sweep of its
+folder, the same way, while it still holds ``clone.json``, ``leaves.ndjson`` or ``segments``; one
+that holds none of them is not shown to have been a clone and is kept.
 
 The sweep reads the clock only to compare it with an expiry. It runs only where a directory can be
 addressed by descriptor (POSIX).
@@ -320,6 +323,27 @@ def _has_manifest(descriptor: int) -> bool:
     return True
 
 
+#: The names a staged directory must still hold, one of them, before a sweep finishes it: a cut sweep
+#: removes ``clone.json`` first and ``segments`` after ``leaves.ndjson``, so a leftover of a clone
+#: holds one of them until little is left, and a directory that merely has a staged name holds none.
+_CLONE_MARKS = ("clone.json", "leaves.ndjson", "segments")
+_NO_CLONE_MARK = (
+    "it holds no clone.json, leaves.ndjson or segments, so nothing shows it was a clone; "
+    "it is left as it is"
+)
+
+
+def _shows_a_clone(descriptor: int) -> bool:
+    """Whether the directory *descriptor* holds an entry named as one of :data:`_CLONE_MARKS`."""
+    for name in _CLONE_MARKS:
+        try:
+            os.stat(name, dir_fd=descriptor, follow_symlinks=False)
+        except OSError:
+            continue
+        return True
+    return False
+
+
 def _distrust(info: os.stat_result) -> Optional[str]:
     """Why the clone directory *info* is not one this user may remove, or ``None``."""
     if info.st_uid != _user():
@@ -544,6 +568,16 @@ class _Sweep:
         staged = _STAGED_PREFIX + secrets.token_hex(8)
         os.rename(name, staged, src_dir_fd=folder, dst_dir_fd=folder)
         left = str(Path(shown).parent / staged)
+        if not _same(os.stat(staged, dir_fd=folder, follow_symlinks=False), os.fstat(descriptor)):
+            # The name was swapped after it was checked, so the rename took another directory:
+            # it goes back, and nothing is removed.
+            try:
+                os.rename(staged, name, src_dir_fd=folder, dst_dir_fd=folder)
+            except OSError:
+                keep("it moved while it was looked at, and what took its name is left here", left)
+                return
+            keep("it moved while it was looked at")
+            return
         self._empty(folder, descriptor, staged, left, GcEntry(shown, clone_id, None, expires))
 
     def _empty(self, folder: int, descriptor: int, staged: str, where: str, entry: GcEntry) -> None:
@@ -582,6 +616,9 @@ class _Sweep:
             self.seen.add((info.st_dev, info.st_ino))
             if _distrust(info) is not None:
                 self.kept.append(GcEntry(shown, None, "it is not yours alone"))
+                return
+            if not _shows_a_clone(descriptor):
+                self.kept.append(GcEntry(shown, None, _NO_CLONE_MARK))
                 return
             state, content = _read_manifest(descriptor)
             clone_id = str(content["cloneId"]) if state == "ok" else None

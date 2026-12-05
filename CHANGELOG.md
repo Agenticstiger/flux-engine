@@ -753,7 +753,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   budget; `fluxsim clone resume NEW` carries it on. `--ttl`, a duration above zero, only marks when the fork may be collected.
   `fluxsim clone gc PATH [PATH ...] [--dry-run] [--json]` removes the forks whose expiry has passed and nothing else:
   a clone with no expiry, one a process holds, one with a link or a name a clone does not make is kept, with the
-  reason. The Python facade gains `clone_export`, `clone_fork` and `clone_gc`.
+  reason. A clone whose name is swapped for another directory while it is removed is put back and kept, and a half
+  removed clone a cut sweep left is finished only while it holds `clone.json`, `leaves.ndjson` or `segments`. The
+  Python facade gains `clone_export`, `clone_fork` and `clone_gc`.
 
 ## 0.14.0 - 2026-11-29
 

@@ -489,3 +489,173 @@ def test_a_path_that_vanishes_during_the_sweep_is_recorded_and_the_report_is_kep
     assert _names(report.removed) == ["gone"]
     assert _names(report.kept) == ["later"]
     assert not (tmp_path / "gone").exists()
+
+
+# -- an entry swapped while it is looked at ---------------------------------------------------------
+#
+# Each test below swaps an entry at one point of a sweep, through the descriptors the sweep holds,
+# and holds what the sweep may then touch. Each one fails when the check it names is taken out.
+
+_REAL_OPEN = os.open
+
+
+def _files(root: Path) -> List[str]:
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*"))
+
+
+def _swap_on_open(monkeypatch: pytest.MonkeyPatch, name: str, nth: int, swap: Any) -> List[int]:
+    """Call *swap* with the folder's descriptor just before the *nth* open of *name* through one."""
+    calls: List[int] = []
+
+    def opening(path: Any, flags: int, mode: int = 0o777, *, dir_fd: Optional[int] = None) -> int:
+        if path == name and dir_fd is not None:
+            calls.append(dir_fd)
+            if len(calls) == nth:
+                swap(dir_fd)
+        return _REAL_OPEN(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(gc_module.os, "open", opening)
+    return calls
+
+
+def test_a_directory_swapped_for_a_link_to_itself_while_it_is_emptied_is_not_followed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A directory opened without O_NOFOLLOW would be the same one through the link, and emptied."""
+    _make(tmp_path / "mine", expires=5)
+    outside = tmp_path / "outside"
+
+    def swap(fd: int) -> None:
+        os.rename("segments", outside, src_dir_fd=fd)
+        os.symlink(outside, "segments", dir_fd=fd)
+
+    calls = _swap_on_open(monkeypatch, "segments", 2, swap)
+    report = collect([tmp_path], clock=_clock())
+    monkeypatch.undo()
+    assert len(calls) == 2
+    before = _files(outside)
+    assert any(name.endswith(".manifest.json") for name in before)
+    assert any(name.endswith(".ndjson") for name in before)
+    assert report.removed == () and len(report.kept) == 1
+    assert "segments" in str(report.kept[0].reason)
+
+
+def test_a_directory_swapped_for_another_while_it_is_emptied_is_left_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A directory opened by name is checked to be the one looked at, so another put there stays."""
+    _make(tmp_path / "mine", expires=5)
+    outside = tmp_path / "outside"
+    planted = "000000000009.manifest.json"
+
+    def swap(fd: int) -> None:
+        os.rename("segments", outside, src_dir_fd=fd)
+        os.mkdir("segments", 0o700, dir_fd=fd)
+        other = _REAL_OPEN("segments", os.O_RDONLY | os.O_DIRECTORY, dir_fd=fd)
+        try:
+            os.close(_REAL_OPEN(planted, os.O_WRONLY | os.O_CREAT, 0o600, dir_fd=other))
+        finally:
+            os.close(other)
+
+    _swap_on_open(monkeypatch, "segments", 2, swap)
+    report = collect([tmp_path], clock=_clock())
+    monkeypatch.undo()
+    (staged,) = [p for p in tmp_path.iterdir() if p.name.startswith(".flux-gc-")]
+    assert (staged / "segments" / planted).is_file()
+    assert report.removed == () and len(report.kept) == 1
+    assert "segments" in str(report.kept[0].reason)
+
+
+def test_a_clone_swapped_between_its_look_and_its_open_is_not_swept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The clone opened by name is checked to be the directory looked at before it is read."""
+    _make(tmp_path / "mine", expires=5)
+    _make(tmp_path / "spare", expires=5)
+
+    def swap(fd: int) -> None:
+        os.rename("mine", "moved", src_dir_fd=fd, dst_dir_fd=fd)
+        os.rename("spare", "mine", src_dir_fd=fd, dst_dir_fd=fd)
+
+    _swap_on_open(monkeypatch, "mine", 1, swap)
+    report = collect([tmp_path / "mine"], clock=_clock())
+    monkeypatch.undo()
+    assert report.removed == ()
+    assert (tmp_path / "mine" / "clone.json").is_file()
+    assert (tmp_path / "moved" / "clone.json").is_file()
+
+
+def _swap_names(folder: Path) -> None:
+    (folder / "mine").rename(folder / "moved")
+    (folder / "spare").rename(folder / "mine")
+
+
+def test_a_clone_swapped_after_it_is_locked_is_not_renamed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Before the rename the name is checked to still be the directory that was opened and locked."""
+    _make(tmp_path / "mine", expires=5)
+    _make(tmp_path / "spare", expires=5)
+    real = gc_module._lock
+
+    def lock(fd: int) -> bool:
+        _swap_names(tmp_path)
+        return real(fd)
+
+    real_rename = os.rename
+    renamed: List[Any] = []
+
+    def rename(*args: Any, **kwargs: Any) -> None:
+        if "src_dir_fd" in kwargs:
+            renamed.append(args)
+        real_rename(*args, **kwargs)
+
+    monkeypatch.setattr(gc_module, "_lock", lock)
+    monkeypatch.setattr(gc_module.os, "rename", rename)
+    report = collect([tmp_path / "mine"], clock=_clock())
+    monkeypatch.undo()
+    assert renamed == []
+    assert report.removed == () and len(report.kept) == 1
+    assert "moved while it was looked at" in str(report.kept[0].reason)
+    assert CloneDirectory.open(tmp_path / "moved").committed_tick() == 2
+    assert CloneDirectory.open(tmp_path / "mine").committed_tick() == 2
+
+
+def test_a_clone_swapped_between_its_check_and_its_rename_is_put_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After the rename the staged name is checked to hold the directory that was checked."""
+    _make(tmp_path / "mine", expires=5)
+    _make(tmp_path / "spare", expires=5)
+    real = gc_module._walk
+    swapped: List[bool] = []
+
+    def walk(fd: int, kind: str, prefix: str, *, remove: bool, found: Any) -> None:
+        real(fd, kind, prefix, remove=remove, found=found)
+        if not remove and prefix == "" and not swapped:
+            _swap_names(tmp_path)
+            swapped.append(True)
+
+    monkeypatch.setattr(gc_module, "_walk", walk)
+    report = collect([tmp_path / "mine"], clock=_clock())
+    monkeypatch.undo()
+    assert swapped
+    assert report.removed == () and len(report.kept) == 1
+    assert "moved while it was looked at" in str(report.kept[0].reason)
+    assert CloneDirectory.open(tmp_path / "moved").committed_tick() == 2
+    assert CloneDirectory.open(tmp_path / "mine").committed_tick() == 2
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".flux-gc-")]
+
+
+def test_a_directory_with_a_staged_name_that_holds_no_clone_mark_is_not_finished(
+    tmp_path: Path,
+) -> None:
+    """A staged name alone is not shown to be a clone, so not even a name the layout writes goes."""
+    staged = tmp_path / ".flux-gc-0123456789abcdef"
+    staged.mkdir(mode=0o700)
+    for name in ("source.json", "live.json"):
+        (staged / name).write_text("{}", "utf-8")
+    report = collect([tmp_path], clock=_clock())
+    assert report.removed == () and [e.path for e in report.kept] == [str(staged)]
+    assert "nothing shows it was a clone" in str(report.kept[0].reason)
+    assert sorted(p.name for p in staged.iterdir()) == ["live.json", "source.json"]
