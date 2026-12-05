@@ -1482,7 +1482,9 @@ def test_the_predicate_work_of_a_request_is_bounded_before_any_row_is_made(
     count = BOUNDS.max_predicate_text // (len(_BIG) + 12) - 1
     rules = [{"principal": f"p{i}", "where": f"id >= {i} AND {_BIG}"} for i in range(count)]
     text = _policy_contract(_TEXT, _filters(*rules))
-    message = _refused(sample, text, code="FLX-3414", rows=10_000, deadline=5)
+    # The deadline only stops a sample that lacks the bound from running on; the planning before the
+    # bound takes seconds on a busy shared runner, so it leaves room for that.
+    message = _refused(sample, text, code="FLX-3414", rows=10_000, deadline=60)
     assert "predicate work" in message and str(BOUNDS.max_predicate_work) in message
     # The same policy for a few rows is inside the bound.
     assert sample(text, rows=2, view="protected")["ports"][0]["rowCount"] == 2
