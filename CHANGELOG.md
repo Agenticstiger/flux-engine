@@ -749,12 +749,14 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   token. A start takes a `profile` argument for a bundle that pins one, a file inside the root. The token is bound to
   the arguments and to the bundle's and the profile's digests or the clone's identity and head, and is spent when it
   is presented, a call that fails a tool's argument checks included. A start's complete call waits up to 150 seconds.
-  Every path resolves inside `--root` with no link crossed, `--root` refuses the top of a file system and the home
-  directory, a listing does not walk the runs in a state directory, a peek of a clone whose run is gone gives rows as
+  Every path resolves inside `--root` with no link crossed, `--root` refuses a directory wider than one project (the
+  top of a file system, the home directory or a directory above it, a dot directory under it), a start refuses a
+  clone directory inside another clone, a run, the demo world or the bundle, a listing does not walk the runs in a
+  state directory, an `mcp` older than 2.3 is a usage error naming the extra, a peek of a clone whose run is gone gives rows as
   lists of values with `columns` null and a reason, and an error names its code once and no path outside the root.
   Writes are not offered on Windows, where a read tool creates no file either and a clone whose writer is gone or has
-  not refreshed its report for 10 seconds reads as stopped. A
-  ninth skill, `flux-living-clone`, covers the clone commands and the tools. The detached start of `clone up` passes
+  not refreshed its report for 10 seconds reads as stopped. A ninth skill, `flux-living-clone`, covers the clone
+  commands and the tools. The detached start of `clone up` passes
   each flag and its value as one argument (`--pace=x60`), and the privacy badge reads a run's plan through a size cap
   (16 MiB) and no link, a larger plan reading `unverified: not checked`. ADR 0045 section 6.
 - `fluxsim clone tui` is a terminal view of the clones under `--root DIR` (default the working directory), built on
