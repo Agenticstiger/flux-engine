@@ -104,6 +104,21 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
             "try a bundle again each time one of its files changes",
         ),
     ),
+    "clone export": (
+        Example(
+            "fluxsim clone export ./clone --to ./exported",
+            "write the clone as a run that fluxsim verify takes",
+        ),
+    ),
+    "clone fork": (
+        Example(
+            "fluxsim clone fork ./clone --clone-dir ./what-if --at 14 --ttl P7D",
+            "a new clone from tick 14, marked to expire in seven days",
+        ),
+    ),
+    "clone gc": (
+        Example("fluxsim clone gc ./forks --dry-run", "list the forks whose expiry has passed"),
+    ),
     "clone replay": (
         Example(
             "fluxsim clone replay ./bundle --run-id de72fa4b22711c52 --through 30 \\\n"
@@ -561,7 +576,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         "clone",
         help=(
             "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, "
-            "start, step, replay, verify, try"
+            "start, step, replay, verify, export, fork, gc, try"
         ),
         description=(
             "A living clone runs the world of a recorded run on past the end of its history, "
@@ -583,6 +598,9 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     _add_stop_parser(clone_sub)
     _add_replay_parser(clone_sub)
     _add_verify_parser(clone_sub)
+    _add_export_parser(clone_sub)
+    _add_fork_parser(clone_sub)
+    _add_gc_parser(clone_sub)
 
 
 def _head_type(value: str) -> str:
@@ -1372,3 +1390,282 @@ def _watch(args: argparse.Namespace) -> int:
         print(str(error), file=sys.stderr)
         return 1
     return 0
+
+
+# -- export, fork and gc ----------------------------------------------------------------------------
+
+
+def _add_export_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone export`` to *clone_sub*."""
+    export_p = clone_sub.add_parser(
+        "export",
+        help="write a clone, as of a tick, as a run that fluxsim verify takes",
+        description=(
+            "Write the clone as of a tick as a run directory, DIR/runs/<run id>, that "
+            "fluxsim verify reads like any other run. The clone is checked first, as clone verify "
+            "checks it, and one that does not hold is not exported. The events and the history "
+            "are the ones the clone made through that tick; the plan carries a clone member that "
+            "names the clone, the tick and its head, and the run id is the one its new plan gives. "
+            "What fluxsim ship wrote for the recorded run (the scorecard, the evidence report, the "
+            "accuracy and calibration records, the sink receipts and the fidelity records) is not "
+            "copied, and the report names what was left out; ship the export again for its own "
+            "evidence. The export is checked by fluxsim verify. Where the state directory holds a "
+            "golden baseline of the recorded run, verify holds the export to it: only the emits "
+            "the bundle continues may differ from it; with no baseline the golden leg says so. "
+            "fluxsim replay does not apply to an export, which is not a recorded run: replay the "
+            "clone with fluxsim clone replay. Nothing is written until the clone, the history "
+            "and the target have all held; the folders it makes are for you alone. Exit 0 when "
+            "the run is written; exit 1 for a clone that does not hold (FLX-3407), a run "
+            "directory DIR/runs/<run id> that already exists, a DIR or DIR/runs that another "
+            "user owns or could change, a DIR that is, or lies under, the clone or the recorded "
+            "run, a link in the way, or a target that cannot be written; exit 2 for a --through "
+            "outside the committed ticks and a clone with no committed tick."
+        ),
+    )
+    export_p.add_argument("clone", help="the clone directory")
+    export_p.add_argument(
+        "--to",
+        required=True,
+        metavar="DIR",
+        help=(
+            "the state directory to write the run under: DIR/runs/<run id>; DIR may exist or be "
+            "missing, and only DIR/runs/<run id> must not exist"
+        ),
+    )
+    export_p.add_argument(
+        "--through",
+        type=int,
+        default=None,
+        metavar="N",
+        help="the last tick to export, from 1 to the committed tick (default: the committed tick)",
+    )
+    export_p.add_argument(
+        "--bundle",
+        default=None,
+        help="the bundle (default: the one the clone started from, in its source.json)",
+    )
+    export_p.add_argument(
+        "--state-dir",
+        default=None,
+        help=(
+            "the run-state directory of the recorded run "
+            "(default: the one the clone started from, in its source.json)"
+        ),
+    )
+    _add_json_flag(export_p)
+    export_p.set_defaults(stage_name="clone-export")
+
+
+def _add_fork_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone fork`` to *clone_sub*."""
+    fork_p = clone_sub.add_parser(
+        "fork",
+        help="make a new clone that holds a clone's first ticks and carries on from them",
+        description=(
+            "Make a new clone from a clone's first K ticks. The clone is checked through tick K "
+            "first, as clone verify checks it, and one that does not hold is not forked. The new "
+            "clone has a new id and the same history, genesis, tick size and recorded run, so it "
+            "has the same privacy receipt and budget; nothing is refreshed. Its leaves and ticks "
+            "1 to K are copies of the parent's, it holds a checkpoint at tick K, and its "
+            "clone.json names its parent, the tick and the head through it. fluxsim clone resume "
+            "carries it on. --ttl only marks when the fork may be collected: nothing removes it "
+            "but fluxsim clone gc. Exit 0 when the fork is made; exit 1 for a clone that does not "
+            "hold (FLX-3407), a --clone-dir that holds anything, that you do not own, or that "
+            "is, or lies under, the clone being forked, or a link in the way; exit 2 for an --at outside the committed ticks, a --ttl that is not a fixed "
+            "duration above zero, and a clone with no committed tick."
+        ),
+    )
+    fork_p.add_argument("clone", help="the clone directory to fork")
+    fork_p.add_argument(
+        "--clone-dir",
+        required=True,
+        metavar="NEW",
+        help=(
+            "the directory of the new clone: missing, or an empty directory you own; not the "
+            "clone being forked and not inside it"
+        ),
+    )
+    fork_p.add_argument(
+        "--at",
+        type=int,
+        default=None,
+        metavar="K",
+        help="the tick to fork at, from 1 to the committed tick (default: the committed tick)",
+    )
+    fork_p.add_argument(
+        "--ttl",
+        default=None,
+        metavar="DURATION",
+        help=(
+            "mark the fork to expire this long from now, a fixed ISO 8601 duration above zero of "
+            "days, hours, minutes or seconds such as P7D or PT6H; only clone gc removes it "
+            "(default: no expiry)"
+        ),
+    )
+    fork_p.add_argument(
+        "--bundle",
+        default=None,
+        help="the bundle (default: the one the clone started from, in its source.json)",
+    )
+    fork_p.add_argument(
+        "--state-dir",
+        default=None,
+        help=(
+            "the run-state directory of the recorded run "
+            "(default: the one the clone started from, in its source.json)"
+        ),
+    )
+    _add_json_flag(fork_p)
+    fork_p.set_defaults(stage_name="clone-fork")
+
+
+def _add_gc_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone gc`` to *clone_sub*."""
+    gc_p = clone_sub.add_parser(
+        "gc",
+        help="remove the forks whose expiry has passed",
+        description=(
+            "Remove the forks whose expiry (set by clone fork --ttl) has passed. Each PATH is a "
+            "clone directory or a folder whose immediate children are clone directories; nothing "
+            "is searched below that. A clone is removed only when its expiry has passed, no "
+            "process holds its writer lock, it belongs to this user, neither it nor the folder "
+            "that holds it grants group or other write permission, and nothing in it is a link "
+            "or other than a regular file or directory. A clone with no expiry is never removed. "
+            "Only the names a clone directory makes are removed; a clone that holds anything else "
+            "stays, and is reported kept with the reason. --dry-run lists what would be removed "
+            "and removes nothing. The report lists what was removed, what was kept and why, and "
+            "what has not expired. Exit 0 when the sweep ran, whether or not it removed anything: "
+            "a clone it keeps is reported with the reason and is not a failure; exit 2 for a PATH "
+            "that does not exist."
+        ),
+    )
+    gc_p.add_argument(
+        "paths",
+        nargs="+",
+        metavar="PATH",
+        help="a clone directory, or a folder whose immediate children are clone directories",
+    )
+    gc_p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="list what would be removed and remove nothing",
+    )
+    _add_json_flag(gc_p)
+    gc_p.set_defaults(stage_name="clone-gc")
+
+
+def _export_text(report: Any, args: argparse.Namespace) -> str:
+    from flux_engine.seam.coverage import printable
+
+    state = _arg(args.to)
+    bundle = "BUNDLE" if args.bundle is None else _arg(args.bundle)
+    lines = [
+        f"clone {report.clone_id}",
+        f"exported through tick {report.through}, head {report.head}",
+        f"run {report.run_id} written to {printable(report.run_dir)}",
+        f"plan digest {report.plan_digest}, run digest {report.run_digest}",
+        "rows: " + _rows_text(report.rows),
+    ]
+    if report.left_out:
+        lines.append(
+            "left out, ship the export for its own evidence: "
+            + ", ".join(printable(name) for name in report.left_out)
+        )
+    lines.append(f"next: fluxsim verify {bundle} --run-id {report.run_id} --state-dir {state}")
+    return "\n".join(lines)
+
+
+def _cmd_clone_export(args: argparse.Namespace) -> int:
+    def work() -> Tuple[Dict[str, Any], str]:
+        from flux_engine.clone.export import export_clone
+
+        report = export_clone(
+            args.clone,
+            to=args.to,
+            through=args.through,
+            bundle_dir=args.bundle,
+            state_dir=args.state_dir,
+        )
+        return report.as_document(), _export_text(report, args)
+
+    return _guarded(args, "clone-export", work, args.clone)
+
+
+def _fork_text(report: Any) -> str:
+    from flux_engine.seam.coverage import printable
+
+    expiry = "no expiry"
+    if report.expires_ms is not None:
+        expiry = (
+            f"marked to expire at {report.as_document()['expiresAt']}; fluxsim clone gc removes it"
+        )
+    return "\n".join(
+        [
+            f"clone {report.clone_id}, forked from {report.parent}",
+            f"at tick {report.tick}, head {report.head}",
+            f"in {printable(report.clone_dir)}, {expiry}",
+            f"next: fluxsim clone resume {_arg(report.clone_dir)}   carry it on from tick {report.tick}",
+        ]
+    )
+
+
+def _cmd_clone_fork(args: argparse.Namespace) -> int:
+    def work() -> Tuple[Dict[str, Any], str]:
+        from flux_engine.clone.fork import fork_clone
+
+        report = fork_clone(
+            args.clone,
+            clone_dir_new=args.clone_dir,
+            at=args.at,
+            ttl=args.ttl,
+            bundle_dir=args.bundle,
+            state_dir=args.state_dir,
+        )
+        return report.as_document(), _fork_text(report)
+
+    return _guarded(args, "clone-fork", work, args.clone)
+
+
+def _gc_entry_text(entry: Any, *, why: bool = False) -> str:
+    from flux_engine.seam.coverage import printable
+
+    text = f"  {printable(entry.path)}"
+    if entry.clone_id is not None:
+        text += f" (clone {entry.clone_id})"
+    if why and entry.reason:
+        text += f": {printable(entry.reason)}"
+    return text
+
+
+def _gc_text(report: Any) -> str:
+    removed = "would remove" if report.dry_run else "removed"
+    lines = [
+        f"{removed} {len(report.removed)}, kept {len(report.kept)}, not expired {len(report.not_expired)}"
+    ]
+    for heading, entries, why in (
+        (removed, report.removed, False),
+        ("kept", report.kept, True),
+        ("not expired", report.not_expired, False),
+    ):
+        if entries:
+            lines.append(f"{heading}:")
+            lines.extend(_gc_entry_text(entry, why=why) for entry in entries)
+    if report.dry_run:
+        lines.append("dry run: nothing was removed")
+    return "\n".join(lines)
+
+
+def _cmd_clone_gc(args: argparse.Namespace) -> int:
+    def work() -> Tuple[Dict[str, Any], str]:
+        from flux_engine.clone.gc import collect
+
+        report = collect(args.paths, dry_run=args.dry_run)
+        return report.as_document(), _gc_text(report)
+
+    return _guarded(args, "clone-gc", work)

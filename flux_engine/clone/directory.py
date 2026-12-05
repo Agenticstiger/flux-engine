@@ -20,6 +20,12 @@ a 32-byte random nonce), ``g`` and ``tickMs`` as decimal strings, the bundle's `
 ``genesis`` run digest, the ``kernel`` and the ``streams`` the clone writes. The tree head never
 reads the identity, so two clones of the same world share a head and differ in ``cloneId``.
 
+A clone made by ``clone fork`` also holds a ``fork`` member, ``{parent, tick, head, expires}``: the
+parent's ``cloneId``, the tick it was forked at and the head through it (a decimal string and a
+digest), and the instant after which ``clone gc`` may collect it, in decimal milliseconds, or
+``null`` for a clone that is never collected. Nothing the head, a leaf or a checkpoint binds reads
+the member.
+
 **The stream namespace.** Stream files live one level down, under ``segments/streams/``, so no
 exposeId can collide with a tick manifest's name. An exposeId is the engine's identifier shape
 (``IDENTIFIER_PATTERN``) and two streams equal once case is folded are refused, because on a
@@ -131,11 +137,18 @@ _LOCK_RETRY_STEP = 0.01
 _MANIFEST_KEYS = frozenset(
     {"cloneId", "format", "g", "genesis", "inputDigest", "kernel", "preimage", "streams", "tickMs"}
 )
+#: The optional ``fork`` member of a manifest, which only a forked clone holds.
+_FORK_KEY = "fork"
+_FORK_KEYS = frozenset({"expires", "head", "parent", "tick"})
 _PREIMAGE_KEYS = frozenset({"clone", "nonce", "planDigest"})
 _SEGMENT_KEYS = frozenset({"entries", "format", "leaf", "streams", "tick"})
 _SEGMENT_FORMAT = "flux-clone-segment/1"
 _DIGEST = re.compile(r"\Asha256:[0-9a-f]{64}\Z")
 _NONCE = re.compile(r"\A[0-9a-f]{64}\Z")
+_POSITIVE = re.compile(r"\A[1-9][0-9]*\Z")
+_WHOLE = re.compile(r"\A(?:0|[1-9][0-9]*)\Z")
+#: A count of milliseconds in a manifest: whole, and short enough to read without a cost.
+_MILLISECONDS = re.compile(r"\A(?:0|[1-9][0-9]{0,19})\Z")
 _DECIMAL = re.compile(r"\A(?:0|-?[1-9][0-9]*)\Z")
 _MANIFEST_NAME = re.compile(r"\A([0-9]{12})\.manifest\.json\Z")
 _SEGMENT_NAME = re.compile(r"\A([0-9]{12})\.ndjson\Z")
@@ -208,10 +221,12 @@ def new_manifest(
     genesis: str,
     kernel: str,
     streams: Sequence[str],
+    fork: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """A clone manifest with a fresh identity: a new 32-byte nonce from ``os.urandom``.
 
     *clone* is the digest of the clone block, *plan_digest* the plan's, *genesis* the run digest.
+    *fork*, for a clone made by ``clone fork``, is the ``fork`` member (see the module docstring).
     """
     preimage = {"clone": clone, "nonce": os.urandom(32).hex(), "planDigest": plan_digest}
     manifest: Dict[str, Any] = {
@@ -225,6 +240,8 @@ def new_manifest(
         "streams": sorted(streams),
         "tickMs": str(tick_ms),
     }
+    if fork is not None:
+        manifest[_FORK_KEY] = dict(fork) if isinstance(fork, Mapping) else fork
     _check_manifest(manifest)
     return manifest
 
@@ -237,10 +254,28 @@ def _check_expose_id(expose_id: object) -> str:
     return expose_id
 
 
+def _check_fork(fork: object) -> None:
+    """Refuse a ``fork`` member that is not the closed shape."""
+    if not isinstance(fork, Mapping) or frozenset(fork) != _FORK_KEYS:
+        raise CloneDirectoryError(f"fork holds exactly {sorted(_FORK_KEYS)}")
+    for key in ("parent", "head"):
+        if not isinstance(fork[key], str) or not _DIGEST.match(fork[key]):
+            raise CloneDirectoryError(f"fork.{key} is sha256: and 64 lowercase hex digits")
+    if not isinstance(fork["tick"], str) or not _POSITIVE.match(fork["tick"]):
+        raise CloneDirectoryError("fork.tick is a decimal string above zero")
+    expires = fork["expires"]
+    if expires is not None and not (isinstance(expires, str) and _MILLISECONDS.match(expires)):
+        raise CloneDirectoryError(
+            "fork.expires is a decimal string of milliseconds of at most 20 digits, or null"
+        )
+
+
 def _check_manifest(manifest: Mapping[str, Any]) -> None:
     """Refuse a manifest that is not the closed shape, or whose ``cloneId`` is not its preimage's."""
-    if not isinstance(manifest, Mapping) or frozenset(manifest) != _MANIFEST_KEYS:
+    if not isinstance(manifest, Mapping) or frozenset(manifest) - {_FORK_KEY} != _MANIFEST_KEYS:
         raise CloneDirectoryError("clone.json holds exactly the clone manifest's keys")
+    if _FORK_KEY in manifest:
+        _check_fork(manifest[_FORK_KEY])
     if manifest["format"] != DIRECTORY_FORMAT:
         raise CloneDirectoryError(f"clone.json says format {DIRECTORY_FORMAT!r}")
     for key in ("cloneId", "genesis", "inputDigest"):
@@ -285,6 +320,54 @@ def _missing_ancestors(path: Path) -> List[Path]:
             break
         current = current.parent
     return missing
+
+
+def make_private_folder(path: Path) -> bool:
+    """Make the folder *path* for its owner alone, whatever the umask; ``False`` when it was already there.
+
+    It is made with ``mkdir`` that fails on a name that exists, so a folder another user made
+    first is never taken as this one, and set to ``0700`` on the way.
+    """
+    try:
+        os.mkdir(path, 0o700)
+    except FileExistsError:
+        return False
+    if not hasattr(os, "O_DIRECTORY"):  # pragma: no cover - Windows opens no directory to change
+        os.chmod(path, stat.S_IRWXU)
+        return True
+    # Set on the descriptor of the folder just made, never on whatever the name is by now: a
+    # link put there in between is refused, not followed.
+    flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(path, flags)
+    try:
+        os.fchmod(descriptor, stat.S_IRWXU)
+    finally:
+        os.close(descriptor)
+    return True
+
+
+def is_same_or_inside(target: Path, base: Path) -> bool:
+    """Whether *target* is the directory *base*, or lies under it, whatever the spelling of either.
+
+    Resolved paths are compared, and so is the identity (device and inode) of *base* with that
+    of *target* and each of its existing ancestors: a volume that keeps letter case but does not
+    tell cases apart names one directory by more than one spelling.
+    """
+    resolved, held = target.resolve(), base.resolve()
+    if resolved == held or held in resolved.parents:
+        return True
+    try:
+        base_info = os.stat(base)
+    except OSError:
+        return False
+    for current in (resolved, *resolved.parents):
+        try:
+            info = os.stat(current)
+        except OSError:
+            continue
+        if (info.st_dev, info.st_ino) == (base_info.st_dev, base_info.st_ino):
+            return True
+    return False
 
 
 def _remove_file(path: Path) -> None:
@@ -749,6 +832,52 @@ def committed_head_through(path: "os.PathLike[str] | str", tick: int) -> Optiona
     return leaf_mod.head(lines[: tick + 1])
 
 
+def _encode_start(
+    manifest: Mapping[str, Any], source: Mapping[str, Any]
+) -> Tuple[bytes, bytes, bytes]:
+    """Check *manifest* and *source* and encode the genesis leaf, ``clone.json`` and ``source.json``.
+
+    Runs before the first write, so a document that cannot be written leaves the path as it was.
+    """
+    _check_manifest(manifest)
+    checked = _check_source(source)
+    try:
+        genesis = leaf_mod.genesis_leaf(manifest["genesis"])
+        manifest_bytes = canonical_bytes(dict(manifest)) + b"\n"
+        source_bytes = canonical_bytes(checked) + b"\n"
+    except CloneDirectoryError:
+        raise
+    except (FluxError, LeafError, UnicodeError) as error:
+        raise CloneDirectoryError(f"the clone cannot be written: {error}") from error
+    return genesis, manifest_bytes, source_bytes
+
+
+def _make_root(target: Path) -> Tuple[Path, List[Path]]:
+    """Make *target* and its missing folders, owner-only; returns the directory and the folders made.
+
+    The folders above the clone are made for their owner alone and the clone's own directory is set
+    private. On a refusal only a folder this call made is removed, so the path is left as it was.
+    """
+    missing = _missing_ancestors(target)
+    made: List[Path] = []
+    try:
+        with _no_links():
+            for ancestor in reversed(missing[1:]):
+                if make_private_folder(ancestor):
+                    made.append(ancestor)
+                safeio.require_real_directory(ancestor)
+            if missing and missing[0] == target and make_private_folder(target):
+                made.append(target)
+            root = safeio.require_real_directory(target, create=True)
+        _make_private(root, made=bool(made) and made[-1] == target)
+    except BaseException:
+        # A refusal after the directories were made (a link planted at the path in between)
+        # leaves the path as it was.
+        _remove_made(list(reversed(made)))
+        raise
+    return root, made
+
+
 class CloneDirectory:
     """A clone directory, open for reading, or for writing when it holds the lock.
 
@@ -768,6 +897,7 @@ class CloneDirectory:
         self._leaves = leaves
         self._lock = lock
         self._broken = False
+        self._made: Tuple[Path, ...] = ()
 
     # -- opening --------------------------------------------------------------------------
 
@@ -790,31 +920,8 @@ class CloneDirectory:
         made, files and directories it created itself under *path*, and nothing else; a link is
         never followed.
         """
-        _check_manifest(manifest)
-        checked = _check_source(source)
-        try:
-            genesis = leaf_mod.genesis_leaf(manifest["genesis"])
-            manifest_bytes = canonical_bytes(dict(manifest)) + b"\n"
-            source_bytes = canonical_bytes(checked) + b"\n"
-        except CloneDirectoryError:
-            raise
-        except (FluxError, LeafError, UnicodeError) as error:
-            raise CloneDirectoryError(f"the clone cannot be written: {error}") from error
-        target = Path(path)
-        missing = _missing_ancestors(target)
-        try:
-            with _no_links():
-                root = safeio.require_real_directory(target, create=True)
-        except BaseException:
-            # A refusal after the directories were made (a link planted at the path in between)
-            # leaves the path as it was.
-            _remove_made(missing)
-            raise
-        try:
-            _make_private(root, made=bool(missing) and missing[0] == target)
-        except BaseException:
-            _remove_made(missing)
-            raise
+        genesis, manifest_bytes, source_bytes = _encode_start(manifest, source)
+        root, made = _make_root(Path(path))
         lock: Optional[_Lock] = None
         started = False
         try:
@@ -838,12 +945,19 @@ class CloneDirectory:
             try:
                 if started:
                     _unmake(root)
-                _remove_made(missing)
+                _remove_made(list(reversed(made)))
             finally:
                 if lock is not None:
                     lock.release()
             raise
-        return cls(root, dict(manifest), [genesis], lock)
+        created = cls(root, dict(manifest), [genesis], lock)
+        created._made = tuple(made)
+        return created
+
+    @property
+    def made_folders(self) -> Tuple[Path, ...]:
+        """The folders :meth:`create` made for this clone, shallowest first (its own last when it made it)."""
+        return self._made
 
     @classmethod
     @_guarded_io
@@ -887,6 +1001,12 @@ class CloneDirectory:
             raise CloneDirectoryError(f"clone.json is JSON: {error}") from error
         _check_manifest(manifest)
         return dict(manifest)
+
+    def lock_descriptor(self) -> Optional[int]:
+        """The descriptor of the directory the writer lock is held on; ``None`` for a reader (or on Windows, where the lock is a file)."""
+        if self._lock is None or sys.platform == "win32":
+            return None
+        return self._lock._descriptor
 
     def close(self) -> None:
         """Release the writer lock; a reader has none."""

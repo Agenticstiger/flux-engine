@@ -33,7 +33,8 @@ holds one versioned, schema-backed shape whether it called the library or
 ran the command.
 
 The clone callables (``clone_try``, ``clone_up``, ``clone_status``, ``clone_pause``,
-``clone_resume``, ``clone_speed``, ``clone_stop``) are the one way a surface reaches a living clone
+``clone_resume``, ``clone_speed``, ``clone_stop``, ``clone_export``, ``clone_fork``,
+``clone_gc``) are the one way a surface reaches a living clone
 (ADR 0045); their results are named ``clone-<verb>``.
 
 Kernel packages (``core``, ``world``, ``runtime``, ``expr``, ``seam``) may
@@ -67,6 +68,9 @@ if TYPE_CHECKING:
 
 __all__ = [
     "apply",
+    "clone_export",
+    "clone_fork",
+    "clone_gc",
     "clone_pause",
     "clone_resume",
     "clone_speed",
@@ -677,3 +681,73 @@ async def clone_stop(
         surface=surface,
         wait=wait,
     )
+
+
+async def clone_export(
+    clone_dir: Union[str, Path],
+    *,
+    to: Union[str, Path],
+    through: Optional[int] = None,
+    bundle_dir: Union[str, Path, None] = None,
+    state_dir: Union[str, Path, None] = None,
+    timeout: Optional[float] = None,
+) -> StageResult:
+    """``fluxsim clone export``: write a clone, as of a tick, as a run under *to*.
+
+    The clone is checked first, and one that does not hold is refused (exit code 1). The run is
+    ``<to>/runs/<run id>`` and ``fluxsim verify`` takes it. ``artifacts`` is the export report's
+    document: ``runId``, ``runDir``, the digests, ``rows`` and ``leftOut``.
+    """
+    return await _clone_call(
+        "export_stage",
+        "export",
+        timeout,
+        clone_dir=clone_dir,
+        to=to,
+        through=through,
+        bundle_dir=bundle_dir,
+        state_dir=state_dir,
+    )
+
+
+async def clone_fork(
+    clone_dir: Union[str, Path],
+    *,
+    clone_dir_new: Union[str, Path],
+    at: Optional[int] = None,
+    ttl: Optional[str] = None,
+    bundle_dir: Union[str, Path, None] = None,
+    state_dir: Union[str, Path, None] = None,
+    timeout: Optional[float] = None,
+) -> StageResult:
+    """``fluxsim clone fork``: a new clone that holds the first *at* ticks of *clone_dir*.
+
+    *at* defaults to the committed tick. *ttl* is a fixed ISO 8601 duration that marks when the
+    fork may be collected; only :func:`clone_gc` removes it. ``artifacts`` is the fork report's
+    document: ``cloneId``, ``parent``, ``tick``, ``head``, ``expires`` and ``cloneDir``.
+    """
+    return await _clone_call(
+        "fork_stage",
+        "fork",
+        timeout,
+        clone_dir=clone_dir,
+        clone_dir_new=clone_dir_new,
+        at=at,
+        ttl=ttl,
+        bundle_dir=bundle_dir,
+        state_dir=state_dir,
+    )
+
+
+async def clone_gc(
+    paths: Sequence[Union[str, Path]],
+    *,
+    dry_run: bool = False,
+    timeout: Optional[float] = None,
+) -> StageResult:
+    """``fluxsim clone gc``: remove the forks under *paths* whose expiry has passed.
+
+    Each path is a clone directory or a folder of them. With *dry_run* nothing is removed.
+    ``artifacts`` is the sweep report's document: ``removed``, ``kept`` and ``notExpired``.
+    """
+    return await _clone_call("gc_stage", "gc", timeout, paths=paths, dry_run=dry_run)

@@ -115,9 +115,11 @@ __all__ = [
     "NotChecked",
     "OrderReport",
     "RecordReport",
+    "Regenerated",
     "VerifyReport",
     "WindowReport",
     "first_out_of_order",
+    "regenerate",
     "verify_clone",
     "window_of",
 ]
@@ -386,7 +388,13 @@ class _Pair:
     """
 
     def __init__(
-        self, world: _World, stream: _Stream, layout: RunLayout, recorded: Mapping[str, Any]
+        self,
+        world: _World,
+        stream: _Stream,
+        layout: RunLayout,
+        recorded: Mapping[str, Any],
+        *,
+        keep_steps: bool = False,
     ) -> None:
         self.stream = stream
         self.g_ms = world.g_ms
@@ -426,6 +434,10 @@ class _Pair:
         self._cells: Dict[Tuple[str, str], Any] = {}
         self._covers: Optional[Any] = None
         self.placed = 0
+        #: The digest and byte length of each regenerated tick of this stream, ticks 1.. in order, that the stored file matched.
+        self.regenerated: List[Tuple[leaf_mod.StreamTick, int]] = []
+        #: With *keep_steps*, the steps put in the table, by entity ordinal, in the order they went in.
+        self.applied: Optional[Dict[int, List[Step]]] = {} if keep_steps else None
         stream.observe = self.observe
 
     # -- the recorded versions --
@@ -474,6 +486,8 @@ class _Pair:
             while waiting and waiting[0][0] <= end_ms:
                 _, step = waiting.popleft()
                 self.window_start.setdefault(key, len(chain))
+                if self.applied is not None:
+                    self.applied.setdefault(entity, []).append(step)
                 self._apply_step(chain, step)
                 changed.add(key)
             if not waiting:
@@ -816,7 +830,9 @@ def _last_tick(through: Optional[int], committed: int) -> int:
     return committed if through is None else through
 
 
-def _recorded_pairs(world: _World, source: Mapping[str, Any], state: Optional[str]) -> List[_Pair]:
+def _recorded_pairs(
+    world: _World, source: Mapping[str, Any], state: Optional[str], *, keep_steps: bool = False
+) -> List[_Pair]:
     """One pair per stream, from the recorded run's files; the run digest is read again and must be the genesis one."""
     layout = RunLayout.for_state_dir(
         Path(state) if state is not None else _DEFAULT_STATE, str(source["runId"])
@@ -830,7 +846,13 @@ def _recorded_pairs(world: _World, source: Mapping[str, Any], state: Optional[st
         )
     recorded = run_digest.get("components")
     return [
-        _Pair(world, stream, layout, recorded if isinstance(recorded, Mapping) else {})
+        _Pair(
+            world,
+            stream,
+            layout,
+            recorded if isinstance(recorded, Mapping) else {},
+            keep_steps=keep_steps,
+        )
         for stream in world.streams
     ]
 
@@ -850,6 +872,39 @@ def verify_clone(
     clone holds. When the record line holds, the report's head is the one the bundle gives; when it
     fails, only the stored head is known (:attr:`VerifyReport.bundle_head` is ``None``). *through* must be
     from 1 to the committed tick, and the bundle a directory (a usage error otherwise).
+    """
+    return regenerate(clone_dir, through=through, bundle_dir=bundle_dir, state_dir=state_dir).report
+
+
+@dataclass(frozen=True)
+class Regenerated:
+    """A verify's report with the world it regenerated: when the report holds, standing at its last tick.
+
+    :attr:`world` has then been stepped through :attr:`VerifyReport.through`, and each of
+    :attr:`pairs` holds its history's versions table as of that tick's end. ``clone export`` writes
+    the table and ``clone fork`` checkpoints the world, so neither regenerates a second time.
+    """
+
+    report: VerifyReport
+    world: _World
+    pairs: Tuple[_Pair, ...]
+    source: Dict[str, Any]
+    bundle: str
+    state_dir: Optional[str]
+
+
+def regenerate(
+    clone_dir: Union[str, Path],
+    *,
+    through: Optional[int] = None,
+    bundle_dir: Union[str, Path, None] = None,
+    state_dir: Union[str, Path, None] = None,
+    keep_steps: bool = False,
+) -> Regenerated:
+    """:func:`verify_clone`, keeping the regenerated world and versions tables it checked with.
+
+    With *keep_steps* each pair also keeps the steps it put in its table (:attr:`_Pair.applied`),
+    which ``clone export`` replays on the history's generated rows.
     """
     directory = CloneDirectory.open(clone_dir)
     with directory:
@@ -878,7 +933,7 @@ def verify_clone(
             tick_ms=int(manifest["tickMs"]),
         )
         _require_same_clone(world, manifest)
-        pairs = _recorded_pairs(world, source, where.state)
+        pairs = _recorded_pairs(world, source, where.state, keep_steps=keep_steps)
         leaves = directory.leaves()
         if leaves[0] != leaf_mod.genesis_leaf(world.run_digest):
             raise CloneDirectoryError(
@@ -892,7 +947,7 @@ def verify_clone(
             skipped = NotChecked(
                 first, last, window_of(first, world.tick_ms), window_of(last, world.tick_ms)
             )
-        return VerifyReport(
+        report = VerifyReport(
             clone_id=directory.clone_id,
             through=last,
             head=head,
@@ -910,6 +965,7 @@ def verify_clone(
             tick_ms=world.tick_ms,
             not_checked=skipped,
         )
+        return Regenerated(report, world, tuple(pairs), dict(source), where.bundle, where.state)
 
 
 @dataclass
@@ -958,6 +1014,7 @@ def _check_pair_tick(
         if state.record_failure is None:
             state.record_failure = (k, pair.events_id)
         return None
+    pair.regenerated.append((leaf_mod.StreamTick.of(expected), len(expected)))
     rows = _stored_rows_of(pair, stored)
     if rows is None:
         if state.order_failure is None:
