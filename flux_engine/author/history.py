@@ -47,7 +47,20 @@ from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import Decimal
 from fractions import Fraction
-from typing import Any, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Sequence, Tuple, Union
+from types import MappingProxyType
+from typing import (
+    Any,
+    Dict,
+    FrozenSet,
+    List,
+    Mapping,
+    NamedTuple,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+    Union,
+)
 
 from flux_engine.author.basis import Label, assumed
 from flux_engine.author.catalogue import published_levels
@@ -795,12 +808,15 @@ def _censored_rows(
     declared: Sequence[str],
     ended: Optional[str] = None,
     dropped: Sequence[str] = (),
+    ruled: Mapping[str, FrozenSet[str]] = MappingProxyType({}),
 ) -> List[str]:
     """Add an even row to *rows* for each withheld group of *node*; return their levels.
 
     A group the release withholds says the column moves out of its level, but not where to, so
     the move goes evenly to every level the column can move to: a level of the table the column
-    declares, not its own, not *ended* (only the ending version holds it) and none of *dropped*.
+    declares, not its own, not *ended* (only the ending version holds it), none of *dropped*, and
+    none the column's ``structural`` pairs rule out from it (*ruled*, by level). A group every one
+    of whose moves is ruled out gets no row: the column does not leave its level.
     It is read only where a published group of such a level shows a move, and refused with
     :class:`_Skip` where the even rows could not fit in a bundle file.
     """
@@ -816,16 +832,20 @@ def _censored_rows(
     withheld = [level for level in withheld if level in usable and level not in rows]
     if not withheld or len(usable) < 2 or not _usable_moves(node, declared, ended, dropped):
         return []
-    if len(withheld) * (len(usable) - 1) * _EVEN_ENTRY_BYTES > MAX_FILE_BYTES:
+    kept = frozenset(usable)
+    sizes = {
+        level: len(usable) - 1 - len(ruled.get(level, frozenset()) & kept) for level in withheld
+    }
+    withheld = [level for level in withheld if sizes[level]]
+    if sum(sizes[level] for level in withheld) * _EVEN_ENTRY_BYTES > MAX_FILE_BYTES:
         raise _Skip(
             "the release withholds more rows of its moves than a bundle file could hold read "
             "evenly, so it is carried"
         )
-    shares = share_texts([Fraction(1)] * (len(usable) - 1))
     for level in withheld:
-        rows[level] = dict(
-            zip([target for target in usable if target != level], shares, strict=True)
-        )
+        out = ruled.get(level, frozenset())
+        targets = [target for target in usable if target != level and target not in out]
+        rows[level] = dict(zip(targets, share_texts([Fraction(1)] * len(targets)), strict=True))
     return withheld
 
 
@@ -841,10 +861,13 @@ def _rows(
     source: HistorySource,
     ended: Optional[str] = None,
     dropped: Sequence[str] = (),
+    ruled: Mapping[str, FrozenSet[str]] = MappingProxyType({}),
 ) -> Dict[str, Dict[str, str]]:
     """Each level's weights of the levels it moves to, for each group that moves.
 
     The level *ended*, when given, is no source and no target: only the ending version holds it.
+    A move the column's ``structural`` pairs rule out (*ruled*, by level) is never a target: its
+    cell is zero, and it stays out whatever the weights.
     """
     rows: Dict[str, Dict[str, str]] = {}
     for group in node.get("groups") or ():
@@ -858,12 +881,29 @@ def _rows(
         )
         if weights is None:
             continue
+        out = ruled.get(level, frozenset())
         moved = {
-            target: weight for target, weight in weights.items() if target != level and weight > 0
+            target: weight
+            for target, weight in weights.items()
+            if target != level and target not in out and weight > 0
         }
         if moved:
             rows[level] = dict(zip(moved, share_texts(list(moved.values())), strict=True))
     return rows
+
+
+def _ruled_out(entry: Mapping[str, Any]) -> Dict[str, FrozenSet[str]]:
+    """The moves a tracked column's ``structural`` pairs rule out (profile format 1-6-0), by level.
+
+    The profile reader has checked the pairs (two different levels of ``transitions``, none named
+    twice) and that each one's published cell is zero.
+    """
+    found: Dict[str, Set[str]] = {}
+    pairs = entry.get("structural")
+    for pair in pairs if isinstance(pairs, list) else ():
+        if isinstance(pair, Mapping):
+            found.setdefault(str(pair.get("from")), set()).add(str(pair.get("to")))
+    return {level: frozenset(targets) for level, targets in found.items()}
 
 
 def _reachable(start: Sequence[str], rows: Mapping[str, Mapping[str, str]]) -> List[str]:
@@ -997,8 +1037,9 @@ def _track_one(
     moves = entry.get("transitions")
     if not isinstance(moves, Mapping) or not _moves(moves):
         raise _Skip("no published change moves the column, so it is carried")
-    rows = _rows(moves, base + ("transitions",), source, ended, dropped)
-    censored = _censored_rows(moves, rows, declared, ended, dropped)
+    ruled = _ruled_out(entry)
+    rows = _rows(moves, base + ("transitions",), source, ended, dropped, ruled)
+    censored = _censored_rows(moves, rows, declared, ended, dropped, ruled)
     if censored:
         order = [
             str(group.get("group"))
@@ -1019,7 +1060,7 @@ def _track_one(
     start = initial["levels"] if initial else list(declared)
     missing = _reachable(start, rows)
     if missing:
-        raise _Skip(f"no published transition leaves the level {missing[0]!r}, so it is carried")
+        raise _Skip(_unleft(missing[0], declared, dropped, ruled))
     if censored:
         # A withheld row of a level no chain reaches would be read for nothing.
         reached = _reached(start, rows)
@@ -1032,6 +1073,26 @@ def _track_one(
         item["initial"] = initial
     item["transitions"] = rows
     return _Found(item, censored, _published_moves(moves))
+
+
+def _unleft(
+    level: str,
+    declared: Sequence[str],
+    dropped: Sequence[str],
+    ruled: Mapping[str, FrozenSet[str]],
+) -> str:
+    """Why a column is carried when a chain can reach *level* and no row leaves it.
+
+    Where the column's ``structural`` pairs rule out every move out of the level, the reason says
+    so: a chain that reaches a level moves on out of it unless the contract's end marker names it.
+    """
+    exits = [other for other in declared if other != level and other not in dropped]
+    if exits and set(exits) <= ruled.get(level, frozenset()):
+        return (
+            f"the release rules out every move out of the level {level!r}, and a chain that "
+            "reaches a level moves on unless the contract's end marker names it, so it is carried"
+        )
+    return f"no published transition leaves the level {level!r}, so it is carried"
 
 
 _KEYS_REASON = (

@@ -1302,3 +1302,27 @@ every key. A private release meets this first: it publishes a catalogue whole an
   history stays unused.
 - **What moves.** A bundle written with a history file that tracks such a foreign key, which plan refused before.
   Every other bundle keeps its bytes, and the generator is unchanged.
+
+## Amendment of 2026-12-05: a tracked column's structural pairs
+
+Profile format 1-6-0 lets a release name the moves of a tracked column that the source rules out (`structural`,
+PROFILE-SPEC.md sections 3a and 5). Their cells of `transitions` are zero by the rule, not by a count. The reader
+refused the pairs by name until it held those cells at zero; it now reads them.
+
+- **A published group.** An exact group states a structural cell as the count 0 with status `F`, and a noisy one as
+  the text `0`, which the reader checks. A cell of 0 takes no weight in section 13's row, so the move is not written.
+  The noisy group is read by the rule over its other cells. That rule, the projection of the noisy values onto the
+  counts that keep their sum (ADR 0019), never moves mass onto a cell that is zero, so reading the group over all its
+  cells gives the same counts, and the reading needs no change.
+- **A withheld group.** The amendment of 2026-12-01 reads a withheld row as an even move to every level the column
+  can move to. A structural pair takes its target out of that row: the row goes evenly to the moves left.
+- **A level never left.** A level every move out of which is structural is one the column does not leave. A chain
+  that reaches a level must leave it by a row at its next change, so the bundle cannot hold such a level as a tracked
+  one. Where the contract's end marker names it, the level is the ending version's and has no row, as before. Without
+  an end marker the column is carried, with a reason that names the level, and no change is drawn from
+  the level. The generator is unchanged.
+- **The evidence.** A structural cell is published as zero with no noise, so the zero rests on the profiler's check
+  of the records against each rule it declares, which the engine cannot make. The privacy section of the evidence
+  states that obligation, as it states a noisy history's, whenever a tracked column holds pairs.
+- **What does not change.** A profile with no `structural` pairs writes the bundle it wrote before, and no recorded
+  plan moves: the reading is `init`'s alone.

@@ -159,6 +159,8 @@ class Accounting:
     noisy_history: bool = False
     #: A query's statistic carries noise (format 1-5-0).
     noisy_query: bool = False
+    #: A tracked column of a table's ``history`` holds ``structural`` pairs (format 1-6-0).
+    structural_pairs: bool = False
     #: The relationships the unit follows, as ``(parent table, child table, maxChildren)``.
     follows: Tuple[Tuple[str, str, int], ...] = ()
     #: ``m_T`` of every table the unit reaches, the expose included, by table name. Empty when the
@@ -310,12 +312,25 @@ def _account(profile: Optional[Mapping[str, Any]]) -> Tuple[Optional[Accounting]
         from_1_5=profile.get("_schemaURL") in FROM_1_5_0,
         noisy_history=_holds_noisy_history(read),
         noisy_query=_holds_noisy_query(read),
+        structural_pairs=_holds_structural_pairs(read),
         follows=follows,
         reached=reach,
         fixed=fixed,
         fixed_references=_fixed_references(profile, reach),
     )
     return accounting, parts is not None
+
+
+def _holds_structural_pairs(read: Optional[Profile]) -> bool:
+    """Whether a tracked column of a table's ``history`` holds ``structural`` pairs (format 1-6-0)."""
+    if read is None:
+        return False
+    return any(
+        column.structural
+        for table in read.tables.values()
+        if table.history is not None
+        for column in table.history.columns.values()
+    )
 
 
 def _holds_noisy_history(read: Optional[Profile]) -> bool:

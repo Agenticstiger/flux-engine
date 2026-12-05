@@ -422,8 +422,7 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `privacy-statement-1-0-output-checked-example.json` shows the shape. Format 1-0-0 has not been released, so it keeps
   its version.
 - A run's privacy ledger (ADR 0041 sections 1, 6, 7, 9 and 10). The profile reader reads format 1-6-0: `records`,
-  `covers` and `leavesOut` are checked and read, and a tracked column's `structural` member is refused by name
-  (`FLX-5036`) until the reader holds those cells at zero. A run enters its pinned profile in the ledger from the
+  `covers` and `leavesOut` are checked and read, and so are a tracked column's `structural` pairs (below). A run enters its pinned profile in the ledger from the
   mechanism, scale and sensitivity of each noisy part, never from the loss the profile states, and each generator
   plugin whose `P4` account states an `event` from that event (ADR 0032, amendment of 2026-12-02); the entries of one
   set of records compose into one total. `plan` and `ship` hold a run that meets a floor of P3 or P4 to a ceiling:
@@ -710,6 +709,18 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   minimum is not laid out: among the reasons, a parent that is a reference expose, and a child table the entry would
   leave with no column of its own, which keeps its foreign key's draw and is written. A contract with no
   `minChildren` gives the bundle it gave before. The FLUID 0.7.7 preview schema allows the key on a relationship.
+- The profile reader reads a tracked column's `structural` pairs (profile format 1-6-0, PROFILE-SPEC.md sections
+  3a and 5), which it refused by name before. A pair is two different levels of the column's `transitions`, no pair
+  is named twice, and a column holds at most 65 536. An exact published group states each pair's cell as the count 0
+  with status `F`, and a noisy one as the text `0`; anything else, a withheld cell of a published group among them, is
+  refused (`FLX-5036`), naming the place and never a count. `HistoryColumn.structural` holds the pairs in the order
+  written. `init` never writes a ruled-out move into a tracked column's `transitions`: a published group's
+  structural cell takes no weight, and a withheld group's even row goes only to the moves left. A level every move
+  out of which is ruled out is one the column never leaves: the contract's end marker holds it, and without one the
+  column is carried, with that reason. The noisy point estimate needs no change, since its rule never moves mass
+  onto a zero cell. The privacy section of the evidence states, as not checked, that the profiler refuses a release
+  when a move it declares structural occurs in the records. A profile with no `structural` pairs writes the bundle it
+  wrote before.
 
 ## 0.14.0 - 2026-11-29
 
