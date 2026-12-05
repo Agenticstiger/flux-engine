@@ -41,8 +41,9 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
             "added; each takes two steps, a prepare tool that changes nothing and returns the "
             "plan and a single-use token, and a complete tool that takes the token. Every path a "
             "client gives is resolved inside the root and refused if it leaves it or crosses a "
-            "link. The root is the project directory: the top of the file system and the home directory "
-            "are refused. The server opens no network connection. Needs the [mcp] extra: "
+            "link. The root is the project directory: one wider than a project (the top of the file "
+            "system, the home directory or a directory above it, a dot directory in it) is refused. "
+            "The server opens no network connection. Needs the [mcp] extra: "
             "pip install 'flux-sim-engine[mcp]'. Writes are not offered on Windows."
         ),
     )

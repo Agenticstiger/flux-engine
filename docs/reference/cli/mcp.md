@@ -8,7 +8,7 @@ editLink: false
 
 # `fluxsim mcp`
 
-Serve MCP tools over standard input and output for the clones under one project root. By default the tools only read: they list the clones, read a clone's status, peek at its last committed rows and try the built-in demo world. With --allow-writes the tools that start a detached clone, pause, resume, speed up and stop one are added; each takes two steps, a prepare tool that changes nothing and returns the plan and a single-use token, and a complete tool that takes the token. Every path a client gives is resolved inside the root and refused if it leaves it or crosses a link. The root is the project directory: the top of the file system and the home directory are refused. The server opens no network connection. Needs the [mcp] extra: pip install 'flux-sim-engine[mcp]'. Writes are not offered on Windows.
+Serve MCP tools over standard input and output for the clones under one project root. By default the tools only read: they list the clones, read a clone's status, peek at its last committed rows and try the built-in demo world. With --allow-writes the tools that start a detached clone, pause, resume, speed up and stop one are added; each takes two steps, a prepare tool that changes nothing and returns the plan and a single-use token, and a complete tool that takes the token. Every path a client gives is resolved inside the root and refused if it leaves it or crosses a link. The root is the project directory: one wider than a project (the top of the file system, the home directory or a directory above it, a dot directory in it) is refused. The server opens no network connection. Needs the [mcp] extra: pip install 'flux-sim-engine[mcp]'. Writes are not offered on Windows.
 
 ## Synopsis
 
