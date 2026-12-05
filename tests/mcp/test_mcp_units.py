@@ -274,9 +274,7 @@ def test_a_root_the_password_database_calls_home_is_refused_when_home_says_other
 
 @pytest.mark.skipif(os.name == "nt", reason="a POSIX top-level directory")
 def test_a_root_with_one_path_part_is_refused() -> None:
-    top = next(
-        path for path in (Path("/private"), Path("/usr"), Path("/etc")) if path.is_dir()
-    )
+    top = next(path for path in (Path("/private"), Path("/usr"), Path("/etc")) if path.is_dir())
     with pytest.raises(ToolFailure, match="pass the project directory"):
         ProjectRoot(top)
 

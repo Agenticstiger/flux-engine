@@ -83,6 +83,7 @@ def test_an_old_mcp_package_is_a_usage_error_that_names_the_install_step_and_the
 
     (tmp_path / "mcp").mkdir()
     (tmp_path / "mcp" / "__init__.py").write_text("")
+
     def theirs(name: str) -> bool:
         return name == "mcp" or name.startswith(("mcp.", "mcp_"))
 
