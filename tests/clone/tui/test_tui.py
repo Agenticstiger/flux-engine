@@ -240,16 +240,45 @@ def test_a_refresh_glances_and_reads_in_full_only_when_something_moved(
     assert len(glances) == 2 and readings == []
 
 
-def test_a_clone_that_moved_is_read_in_full_again(
+def test_a_clone_whose_tick_moves_every_refresh_is_read_in_full_once_per_period(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.clone import browse
+
+    model = _model.ClonesModel(root)
+    model.scan()
+    clock = [1000.0]
+    monkeypatch.setattr(_model.time, "monotonic", lambda: clock[0])
+    held = next(iter(model.entries.values()))
+    model.entries[held.path] = replace(held, read_at=clock[0])
+    moves = [held.tick]
+    real_glance = stages.glance_at
+
+    def moving(path: Any, known: int, head: str) -> Any:
+        moves.append(moves[-1] + 1)
+        return replace(real_glance(path, known, head), tick=moves[-1])
+
+    monkeypatch.setattr(stages, "glance_at", moving)
+    reads: List[int] = []
+    real_read = browse.read_clone
+    monkeypatch.setattr(browse, "read_clone", lambda *a, **k: reads.append(1) or real_read(*a, **k))
+    for _ in range(4):
+        clock[0] += 1.0
+        model.refresh()
+    assert reads == []
+    assert next(iter(model.entries.values())).tick == moves[-1]
+    clock[0] += _model.FULL_READING_SECONDS
+    model.refresh()
+    assert reads == [1]
+
+
+def test_a_clone_that_changed_state_is_read_in_full_again(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     model = _model.ClonesModel(root)
     model.scan()
-    held = next(iter(model.entries.values()))
     real_glance = stages.glance_at
-    monkeypatch.setattr(
-        stages, "glance_at", lambda *a: replace(real_glance(*a), tick=held.tick + 1)
-    )
+    monkeypatch.setattr(stages, "glance_at", lambda *a: replace(real_glance(*a), state="running"))
     readings: List[int] = []
     real_reading = stages.reading_of
     monkeypatch.setattr(stages, "reading_of", lambda *a: readings.append(1) or real_reading(*a))

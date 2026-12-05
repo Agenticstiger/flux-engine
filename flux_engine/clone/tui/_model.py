@@ -129,8 +129,10 @@ class ClonesModel:
     the root itself included): ``.flux/clones/<name>`` and any other place a clone directory is,
     within the walk's bounds. A link is not crossed. The first sight of a clone is a full reading
     (:func:`~flux_engine.clone.browse.read_clone`, one bounded open); after it a glance each
-    refresh, and a full reading again when the tick moved, the state changed or
-    :data:`FULL_READING_SECONDS` have passed.
+    refresh, and a full reading again when the state changed, the head does not follow from the
+    glance, the clone was unreadable, or :data:`FULL_READING_SECONDS` have passed. A tick that only
+    moved is taken from the glance, so a running clone costs one full reading per period, not one
+    per refresh.
     """
 
     def __init__(self, root: Path) -> None:
@@ -193,8 +195,9 @@ class ClonesModel:
         try:
             glance = stages.glance_at(entry.path, entry.tick, entry.head)
             stale = (
-                glance.tick != entry.tick
+                bool(entry.error)
                 or glance.state != entry.state
+                or (glance.tick == entry.tick and glance.head != entry.head)
                 or now - entry.read_at >= FULL_READING_SECONDS
             )
             if stale:
