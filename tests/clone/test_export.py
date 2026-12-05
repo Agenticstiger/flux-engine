@@ -31,6 +31,7 @@ from flux_engine.core.errors import FluxError
 from flux_engine.safeio import json_lines
 from flux_engine.stages.layout import RunLayout, run_id_for
 from flux_engine.stages.verify import verify
+from tests.clone._open_mode import read_as_open_to_others
 from tests.clone._recorded import EVENTS, Recorded, build, tracked_model
 from tests.clone._stamp import restamp as _restamp
 from tests.clone._stamp import stream_file as _stream
@@ -435,30 +436,26 @@ def test_a_tick_swapped_with_its_manifest_after_the_verification_is_refused(
 
 
 def test_a_target_others_can_write_to_is_refused_and_nothing_is_written(
-    recorded: Recorded, clone: Path, tmp_path: Path
+    recorded: Recorded, clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     target = tmp_path / "open"
-    target.mkdir()
-    target.chmod(0o777)
-    try:
-        with pytest.raises(CloneExportError, match="not yours alone"):
-            export_clone(clone, to=target, state_dir=recorded.state)
-    finally:
-        target.chmod(0o700)
+    target.mkdir(mode=0o700)
+    read_as_open_to_others(monkeypatch, target)
+    with pytest.raises(CloneExportError, match="not yours alone"):
+        export_clone(clone, to=target, state_dir=recorded.state)
+    monkeypatch.undo()
     assert list(target.iterdir()) == []
 
 
 def test_a_runs_folder_others_can_write_to_is_refused(
-    recorded: Recorded, clone: Path, tmp_path: Path
+    recorded: Recorded, clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     target = tmp_path / "out"
-    (target / "runs").mkdir(parents=True)
-    (target / "runs").chmod(0o777)
-    try:
-        with pytest.raises(CloneExportError, match="not yours alone"):
-            export_clone(clone, to=target, state_dir=recorded.state)
-    finally:
-        (target / "runs").chmod(0o700)
+    (target / "runs").mkdir(parents=True, mode=0o700)
+    read_as_open_to_others(monkeypatch, target / "runs")
+    with pytest.raises(CloneExportError, match="not yours alone"):
+        export_clone(clone, to=target, state_dir=recorded.state)
+    monkeypatch.undo()
     assert list((target / "runs").iterdir()) == []
     assert [p.name for p in target.iterdir()] == ["runs"]
 

@@ -20,6 +20,7 @@ from flux_engine.clone.fork import fork_clone
 from flux_engine.clone.gc import GcReport, collect
 from flux_engine.store.blobs import write_blob
 from flux_engine.store.media import RECORD_JSON
+from tests.clone._open_mode import read_as_open_to_others
 from tests.clone._recorded import Recorded, build
 
 NOW = 1_800_000_000_000
@@ -255,15 +256,15 @@ def test_a_dry_run_removes_nothing_and_lists_what_would_go(tmp_path: Path) -> No
     assert report.as_document()["dryRun"] is True
 
 
-def test_a_folder_others_can_write_to_is_not_collected_from(tmp_path: Path) -> None:
+def test_a_folder_others_can_write_to_is_not_collected_from(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     folder = tmp_path / "open"
-    folder.mkdir()
+    folder.mkdir(mode=0o700)
     _make(folder / "gone", expires=5)
-    folder.chmod(0o777)
-    try:
-        report = collect([folder], clock=_clock())
-    finally:
-        folder.chmod(0o700)
+    read_as_open_to_others(monkeypatch, folder)
+    report = collect([folder], clock=_clock())
+    monkeypatch.undo()
     assert report.removed == () and len(report.kept) == 1
     assert (folder / "gone" / "clone.json").is_file()
 
@@ -278,13 +279,13 @@ def test_a_clone_owned_by_another_user_is_kept(
     assert (tmp_path / "theirs" / "clone.json").is_file()
 
 
-def test_a_clone_others_can_write_to_is_kept(tmp_path: Path) -> None:
+def test_a_clone_others_can_write_to_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _make(tmp_path / "open", expires=5)
-    (tmp_path / "open").chmod(0o777)
-    try:
-        report = collect([tmp_path], clock=_clock())
-    finally:
-        (tmp_path / "open").chmod(0o700)
+    read_as_open_to_others(monkeypatch, tmp_path / "open")
+    report = collect([tmp_path], clock=_clock())
+    monkeypatch.undo()
     assert report.removed == () and len(report.kept) == 1
 
 
@@ -437,14 +438,12 @@ def test_a_clone_others_can_write_to_is_not_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _make(tmp_path / "open", expires=5)
-    (tmp_path / "open").chmod(0o777)
+    read_as_open_to_others(monkeypatch, tmp_path / "open")
     read: List[int] = []
     real_read = gc_module._read_manifest
     monkeypatch.setattr(gc_module, "_read_manifest", lambda fd: read.append(fd) or real_read(fd))
-    try:
-        report = collect([tmp_path], clock=_clock())
-    finally:
-        (tmp_path / "open").chmod(0o700)
+    report = collect([tmp_path], clock=_clock())
+    monkeypatch.undo()
     assert report.removed == () and _names(report.kept) == ["open"]
     assert read == []
 

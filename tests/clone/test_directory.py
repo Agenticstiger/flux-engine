@@ -908,7 +908,7 @@ def test_a_private_folder_is_not_made_private_through_a_link(
 
     aside = tmp_path / "aside"
     aside.mkdir()
-    aside.chmod(0o755)
+    aside.chmod(0o500)
     real = os.mkdir
 
     def swapped(path: Any, mode: int = 0o777) -> None:
@@ -920,7 +920,7 @@ def test_a_private_folder_is_not_made_private_through_a_link(
     with pytest.raises(OSError):
         make_private_folder(tmp_path / "folder")
     monkeypatch.undo()
-    assert os.lstat(aside).st_mode & 0o777 == 0o755
+    assert os.lstat(aside).st_mode & 0o777 == 0o500
 
 
 def test_a_target_under_a_second_spelling_of_the_base_is_inside_it(
