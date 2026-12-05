@@ -73,6 +73,9 @@ def test_every_stage_has_a_facade_callable() -> None:
     outside it too: their results are named ``clone-<verb>``.
     """
     clones = [
+        "clone_export",
+        "clone_fork",
+        "clone_gc",
         "clone_pause",
         "clone_resume",
         "clone_speed",

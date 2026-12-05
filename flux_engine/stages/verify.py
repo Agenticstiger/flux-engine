@@ -94,6 +94,7 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import (
@@ -117,7 +118,7 @@ from flux_engine.api.stages import StageResult
 from flux_engine.api.verdict import Reproducibility, Validity, VerifyVerdict
 from flux_engine.concordance.gate import PackedEmit
 from flux_engine.core.artifact import write_artifact
-from flux_engine.core.canonical import canonical_bytes
+from flux_engine.core.canonical import canonical_bytes, nfc
 from flux_engine.core.digest import digest_of_bytes, digest_of_document, digest_of_stream
 from flux_engine.core.errors import FluxError
 from flux_engine.core.kernels import Kernel
@@ -149,6 +150,7 @@ from flux_engine.stages.apply import (
     require_run_digest_binds_plan,
 )
 from flux_engine.stages.errors import (
+    FLX_2102,
     FLX_2109,
     FLX_2110,
     FLX_2114,
@@ -786,6 +788,160 @@ def _row_conformance(
     for expose_id, entry in sorted(receipt.get("emits", {}).items()):
         problems.extend(_conformance_problems(layout, expose_id, entry, reader))
     return problems
+
+
+#: What the golden leg says of a run that ``clone export`` wrote: its plan carries a ``clone`` member.
+CLONE_EXPORT_NOTE = "not this run's: a clone export"
+
+
+_CLONE_MEMBER_KEYS = frozenset({"cloneId", "through", "head", "leaf", "genesis"})
+_CLONE_DIGEST = re.compile(r"\Asha256:[0-9a-f]{64}\Z")
+
+
+def _require_clone_member(plan_document: Mapping[str, Any]) -> None:
+    """Refuse (``FLX-2102``) a plan whose ``clone`` member is not the closed shape ``clone export`` writes.
+
+    The member is ``cloneId``, ``head`` and ``genesis`` (digests; ``genesis`` is the run digest of
+    the recorded run the clone continues), ``through`` (a whole number from 1) and ``leaf`` (the
+    clone leaf format). A plan with no ``clone`` member is an ordinary run's. Anything else is a
+    plan that does not hold: the member changes how the golden leg reads the run, so one that only
+    looks like it must not.
+    """
+    if "clone" not in plan_document:
+        return
+    from flux_engine.clone.leaf import LEAF_FORMAT
+
+    member = plan_document["clone"]
+    through = member.get("through") if isinstance(member, Mapping) else None
+    held = (
+        isinstance(member, Mapping)
+        and frozenset(member) == _CLONE_MEMBER_KEYS
+        and all(
+            isinstance(member[key], str) and _CLONE_DIGEST.match(member[key]) is not None
+            for key in ("cloneId", "head", "genesis")
+        )
+        and isinstance(through, int)
+        and not isinstance(through, bool)
+        and through >= 1
+        and member["leaf"] == LEAF_FORMAT
+    )
+    if not held:
+        raise FluxError(
+            FLX_2102,
+            "the recorded plan's `clone` member is not the closed shape a clone export writes "
+            f"(cloneId, head and genesis digests, through a whole number from 1, leaf {LEAF_FORMAT!r}); "
+            "re-export the clone rather than editing the plan",
+        )
+
+
+def _is_clone_export(plan_document: Mapping[str, Any]) -> bool:
+    """Whether the recorded plan is a ``clone export``'s: it carries a top-level ``clone`` member."""
+    return isinstance(plan_document.get("clone"), Mapping)
+
+
+def _continued_emits(bundle_directory: Union[str, Path], loaded: "_Loaded") -> FrozenSet[str]:
+    """The emits the bundle's continuation block continues: its histories and the events emits that read them.
+
+    These are the emits a clone export changes, so they are the only ones whose digests may differ
+    from the recorded run's. A bundle with no block, or one that cannot be read, continues none.
+    """
+    from flux_engine.seam.resolve import declared_continuation, declared_events, load_bundle
+
+    try:
+        bundle = load_bundle(Path(bundle_directory))
+        simulation_id = str(
+            loaded.receipt.get("simulationId") or loaded.recorded_plan.get("simulationId")
+        )
+        simulation = bundle.simulation(simulation_id)
+        block = declared_continuation(simulation, where=simulation_id)
+        if block is None:
+            return frozenset()
+        histories = {nfc(held.emit) for held in block.histories}
+        events = {
+            nfc(entry.emit)
+            for entry in declared_events(simulation, where=simulation_id)
+            if nfc(entry.of) in histories
+        }
+    except FluxError:
+        return frozenset()
+    return frozenset(histories | events)
+
+
+def _clone_export_golden(
+    layout: RunLayout,
+    loaded: "_Loaded",
+    continued: FrozenSet[str],
+) -> Dict[str, Any]:
+    """The golden leg of a clone export.
+
+    With no golden record for the simulation nothing is compared, and the leg says why. With one,
+    the export is held to it as the run it continues: the record's run digest is the member's
+    ``genesis``, every component that is not an emit is the record's, and only the emits the
+    bundle continues (*continued*) may differ. Anything else that moved is not reproducible.
+    """
+    receipt, plan = loaded.receipt, loaded.recorded_plan
+    base: Dict[str, Any] = {
+        "cloneExport": True,
+        "outputsIdentical": None,
+        "detail": None,
+        "specGoldenMatch": None,
+        "specGoldenMismatch": False,
+    }
+    require_real_directory(layout.golden_dir)
+    golden_path = layout.golden_path(str(receipt["simulationId"]))
+    existing = _read_json(golden_path) if is_regular_file(golden_path) else None
+    if existing is None:
+        return {
+            **base,
+            "reproducibility": Reproducibility.NOT_CHECKED,
+            "reason": f"{CLONE_EXPORT_NOTE}; no golden baseline recorded yet",
+        }
+    genesis = str(plan["clone"]["genesis"])
+    baseline = str(existing.get("baselineDigest"))
+    if baseline != genesis:
+        return {
+            **base,
+            "reproducibility": Reproducibility.NOT_REPRODUCIBLE,
+            "baselineDigest": baseline,
+            "runDigest": loaded.run_digest,
+            "movedComponents": ["clone.genesis"],
+            "detail": (
+                "the golden baseline is not the run this clone export continues (its genesis "
+                "is another run's digest)"
+            ),
+        }
+    moved = moved_components(
+        existing.get("components", {}), loaded.run_digest_document["components"]
+    )
+    held = tuple(name for name in moved if name.startswith("emits.") and name[6:] in continued)
+    refused = tuple(name for name in moved if name not in held)
+    if refused:
+        return {
+            **base,
+            "reproducibility": Reproducibility.NOT_REPRODUCIBLE,
+            "baselineDigest": baseline,
+            "runDigest": loaded.run_digest,
+            "movedComponents": list(refused),
+            "detail": "a clone export may change only the emits its bundle continues",
+        }
+    if held:
+        # The continued emits are what the clone's own history made; this stage does not
+        # regenerate them, so it cannot say they are what the golden run would give.
+        return {
+            **base,
+            "reproducibility": Reproducibility.NOT_CHECKED,
+            "reason": (
+                f"{CLONE_EXPORT_NOTE}; every component but the continued emits matches the "
+                "recorded baseline, and the continued emits are not regenerated here"
+            ),
+            "movedComponents": list(held),
+        }
+    return {
+        **base,
+        "reproducibility": Reproducibility.REPRODUCIBLE,
+        "reason": f"{CLONE_EXPORT_NOTE}; it matches the recorded baseline",
+        "movedComponents": [],
+    }
 
 
 def _golden(
@@ -2243,7 +2399,9 @@ def _leg_lines(
     lines: List[str] = []
 
     reproducibility = golden.get("reproducibility", Reproducibility.NOT_CHECKED)
-    if reproducibility is Reproducibility.NOT_CHECKED:
+    if golden.get("cloneExport") and reproducibility is not Reproducibility.NOT_REPRODUCIBLE:
+        lines.append(f"  golden: {golden.get('reason', CLONE_EXPORT_NOTE)}")
+    elif reproducibility is Reproducibility.NOT_CHECKED:
         lines.append(
             f"  golden: not checked ({golden.get('reason', 'no baseline recorded yet')} "
             '-- record one with `--update-golden --reason "<why>"`)'
@@ -2446,6 +2604,7 @@ def verify(
     result = _verdict(
         loaded,
         legs,
+        bundle_directory,
         reason=reason,
         allow_declared_baseline_drift=allow_declared_baseline_drift,
     )
@@ -2498,6 +2657,7 @@ def _load_run(layout: RunLayout) -> Union[_Loaded, StageResult]:
     try:
         receipt = read_json_object(layout.receipt_path, code=FLX_2109, remedy=RUN_FILE_REMEDY)
         recorded_plan = load_recorded_plan(layout)
+        _require_clone_member(recorded_plan)
         kernel = plan_kernel(recorded_plan)
         run_digest_document = read_json_object(
             layout.run_digest_path, code=FLX_2110, remedy=RUN_FILE_REMEDY
@@ -3099,6 +3259,13 @@ def _refusal_code(outcomes: Mapping[str, Any], failed: Sequence[str]) -> Optiona
 def _update_golden_baseline(loaded: _Loaded, legs: _Legs, *, reason: Optional[str]) -> StageResult:
     """Step 6a (``--update-golden``): record this run as the baseline, if every leg held."""
     receipt = loaded.receipt
+    if _is_clone_export(loaded.recorded_plan):
+        return StageResult(
+            stage="verify",
+            exit_code=1,
+            _artifacts={"golden": {"updated": False, "problems": [CLONE_EXPORT_NOTE]}},
+            stderr=f"refusing to update the golden baseline -- {CLONE_EXPORT_NOTE}",
+        )
     scorecard_extra = legs.against.artifact()
     if not legs.legs_ok:
         problems = [
@@ -3215,6 +3382,7 @@ def _queries_lines(queries: Optional["QueriesLeg"], against: ProfileLegs) -> Lis
 def _verdict(
     loaded: _Loaded,
     legs: _Legs,
+    bundle_directory: Union[str, Path],
     *,
     reason: Optional[str],
     allow_declared_baseline_drift: bool,
@@ -3228,16 +3396,20 @@ def _verdict(
     fidelity_outcomes, against = legs.fidelity_outcomes, legs.against
     scorecard_extra = against.artifact()
     register, leg_error_code = loaded.register, legs.error_code
-    golden = _golden(
-        loaded.layout,
-        receipt["simulationId"],
-        run_digest,
-        loaded.run_digest_document["components"],
-        update=False,
-        reason=reason,
-        declared_baseline=receipt.get("declaredGoldenBaseline"),
-        generated_at=_now(),
-        kernel_version=loaded.kernel.version,
+    golden = (
+        _clone_export_golden(loaded.layout, loaded, _continued_emits(bundle_directory, loaded))
+        if _is_clone_export(loaded.recorded_plan)
+        else _golden(
+            loaded.layout,
+            receipt["simulationId"],
+            run_digest,
+            loaded.run_digest_document["components"],
+            update=False,
+            reason=reason,
+            declared_baseline=receipt.get("declaredGoldenBaseline"),
+            generated_at=_now(),
+            kernel_version=loaded.kernel.version,
+        )
     )
 
     reproducibility = golden.get("reproducibility", Reproducibility.NOT_CHECKED)

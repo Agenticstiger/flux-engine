@@ -48,6 +48,9 @@ __all__ = [
     "Reading",
     "UpOptions",
     "control_stage",
+    "export_stage",
+    "fork_stage",
+    "gc_stage",
     "glance_at",
     "head_stage",
     "list_stage",
@@ -290,6 +293,78 @@ def status_stage(clone_dir: Union[str, Path]) -> StageResult:
             _artifacts=status_artifacts(reading_of(clone_dir)),
         ),
     )
+
+
+# -- export, fork and gc ---------------------------------------------------------------------------
+
+
+def export_stage(
+    clone_dir: Union[str, Path],
+    *,
+    to: Union[str, Path],
+    through: Optional[int] = None,
+    bundle_dir: Union[str, Path, None] = None,
+    state_dir: Union[str, Path, None] = None,
+) -> StageResult:
+    """``clone export``: the clone as of a tick, written as a run under *to*.
+
+    ``artifacts`` is the :meth:`~flux_engine.clone.export.ExportReport.as_document` of the report.
+    """
+
+    def work() -> StageResult:
+        from flux_engine.clone.export import export_clone
+
+        report = export_clone(
+            clone_dir, to=to, through=through, bundle_dir=bundle_dir, state_dir=state_dir
+        )
+        return StageResult(stage="clone-export", exit_code=0, _artifacts=report.as_document())
+
+    return _guarded("clone-export", work)
+
+
+def fork_stage(
+    clone_dir: Union[str, Path],
+    *,
+    clone_dir_new: Union[str, Path],
+    at: Optional[int] = None,
+    ttl: Optional[str] = None,
+    bundle_dir: Union[str, Path, None] = None,
+    state_dir: Union[str, Path, None] = None,
+) -> StageResult:
+    """``clone fork``: a new clone that holds the first *at* ticks of *clone_dir*.
+
+    ``artifacts`` is the :meth:`~flux_engine.clone.fork.ForkReport.as_document` of the report.
+    """
+
+    def work() -> StageResult:
+        from flux_engine.clone.fork import fork_clone
+
+        report = fork_clone(
+            clone_dir,
+            clone_dir_new=clone_dir_new,
+            at=at,
+            ttl=ttl,
+            bundle_dir=bundle_dir,
+            state_dir=state_dir,
+        )
+        return StageResult(stage="clone-fork", exit_code=0, _artifacts=report.as_document())
+
+    return _guarded("clone-fork", work)
+
+
+def gc_stage(paths: Sequence[Union[str, Path]], *, dry_run: bool = False) -> StageResult:
+    """``clone gc``: remove the forks under *paths* whose expiry has passed.
+
+    ``artifacts`` is the :meth:`~flux_engine.clone.gc.GcReport.as_document` of the report.
+    """
+
+    def work() -> StageResult:
+        from flux_engine.clone.gc import collect
+
+        report = collect(list(paths), dry_run=dry_run)
+        return StageResult(stage="clone-gc", exit_code=0, _artifacts=report.as_document())
+
+    return _guarded("clone-gc", work)
 
 
 def list_stage(

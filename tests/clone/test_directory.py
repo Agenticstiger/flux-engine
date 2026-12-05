@@ -11,7 +11,7 @@ import json
 import os
 import tracemalloc
 from pathlib import Path
-from typing import Dict, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional
 
 import pytest
 
@@ -876,3 +876,70 @@ def test_the_watchers_reader_refuses_a_segments_directory_that_is_a_link(tmp_pat
     os.symlink(elsewhere, tmp_path / "c" / "segments")
     with pytest.raises(CloneDirectoryError):
         committed_tick_from(tmp_path / "c", 0)
+
+
+def test_a_failed_create_leaves_a_folder_another_user_made_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.clone import directory as directory_module
+
+    real = directory_module.make_private_folder
+
+    def racing(path: Path) -> bool:
+        if path == tmp_path / "a":
+            os.mkdir(path, 0o700)
+        return real(path)
+
+    def broken(root: Path, *, made: bool) -> None:
+        raise CloneDirectoryError("the directory cannot be used")
+
+    monkeypatch.setattr(directory_module, "make_private_folder", racing)
+    monkeypatch.setattr(directory_module, "_make_private", broken)
+    with pytest.raises(CloneDirectoryError, match="cannot be used"):
+        make(tmp_path / "a" / "b" / "clone")
+    assert (tmp_path / "a").is_dir()
+    assert not (tmp_path / "a" / "b").exists()
+
+
+def test_a_private_folder_is_not_made_private_through_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.clone.directory import make_private_folder
+
+    aside = tmp_path / "aside"
+    aside.mkdir()
+    aside.chmod(0o500)
+    real = os.mkdir
+
+    def swapped(path: Any, *args: Any, **kwargs: Any) -> None:
+        real(path, *args, **kwargs)
+        os.rmdir(path)
+        os.symlink(aside, path)
+
+    monkeypatch.setattr(os, "mkdir", swapped)
+    with pytest.raises(OSError):
+        make_private_folder(tmp_path / "folder")
+    monkeypatch.undo()
+    assert os.lstat(aside).st_mode & 0o777 == 0o500
+
+
+def test_a_target_under_a_second_spelling_of_the_base_is_inside_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A volume that does not tell cases apart names one folder twice; its identity decides, not its name."""
+    from flux_engine.clone import directory as directory_module
+
+    base = tmp_path / "held"
+    base.mkdir()
+    alias = tmp_path / "alias"
+    alias.mkdir()
+    spelled = alias.resolve()
+    real = os.stat
+
+    def stat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        return real(base if Path(path) == spelled else path, *args, **kwargs)
+
+    monkeypatch.setattr(directory_module.os, "stat", stat)
+    assert directory_module.is_same_or_inside(alias / "out", base)
+    assert directory_module.is_same_or_inside(alias, base)
+    assert not directory_module.is_same_or_inside(tmp_path / "elsewhere" / "out", base)

@@ -15,15 +15,17 @@ would reach a clone through the same surfaces and add none of its own.
 **Built:** the verbs `clone try`, `clone up` (targets `-` and a file, with `--ticks` or `--until`, `--profile`, and the demo world when there is no bundle), `clone status`
 (with `--watch`), `clone pause`, `clone resume`, `clone speed` and `clone stop`; the control file with its
 liveness probe; the clone records of `flux_engine.api` and the facade callables `clone_try`, `clone_up` (with
-`detach`), `clone_status`, `clone_pause`, `clone_resume`, `clone_speed` and `clone_stop`; the built-in demo world; the
+`detach`), `clone_status`, `clone_pause`, `clone_resume`, `clone_speed` and `clone_stop`; the built-in demo world; `clone export`,
+`clone fork` and `clone gc`, with the facade callables `clone_export`, `clone_fork` and `clone_gc` (the amendment of
+2026-12-03 in ADR 0043 says what each does); the
 badge's "declared numbers only" and "unverified" readings; `fluxsim mcp` (section 6), with its read tools (list,
 status, peek, try), its prepare and complete tools for start (detached), pause, resume, speed and stop, the clone
 skill, and the `[mcp]` extra; and the terminal view, `clone tui`, in the `[tui]` extra (a list of the clones under a
 root, a clone's detail, the `:` palette for pause, resume, speed and stop as the `tui` surface, `?` and a footer for
-the keys, and `--read-only`, also spelled `--readonly`). The server has no tool for fork, export or collect, which are
-not built, and none for `verify` yet; fork joins the palette once `clone fork` is built.
+the keys, and `--read-only`, also spelled `--readonly`). The server has no tool yet for fork, export or collect, and
+none for `verify`; the palette does not offer fork yet.
 
-**Not built:** `clone fork`, `clone export` and `clone gc`; the Kafka target and `--local`; and the badge's "verified", which waits for a run that records a privacy receipt.
+**Not built:** the server tools and the palette entry for fork, export and collect; the Kafka target and `--local`; and the badge's "verified", which waits for a run that records a privacy receipt.
 
 ## Context
 
@@ -86,7 +88,7 @@ performed). The receipts, with versions and licences, are in the change that add
 | `clone resume CLONE` | two cases, told apart by the directory's writer lock: a clone whose process holds the lock is asked to run on, which un-pauses a paused clone and leaves a running one as it is, saying it is running; a clone no process runs is resumed from its latest checkpoint, or from genesis with `--from genesis`, as today |
 | `clone speed CLONE PACE` | the running clone takes a new pace within 200 ms, from a new anchor (section 4) |
 | `clone stop CLONE` | the running clone stops after the tick in hand, commits it, writes a checkpoint and exits |
-| `clone fork`, `clone export`, `clone gc` | ADR 0043's export, and a fork from a checkpoint under a new clone id with a time to live that only marks expiry; deletion only by `gc` |
+| `clone fork`, `clone export`, `clone gc` | ADR 0043's export, and a fork under a new clone id with a time to live that only marks expiry (it verifies the parent through K, copies ticks 1 to K and writes its own checkpoint at K); deletion only by `gc` |
 | `clone tui`, `fluxsim mcp` | the terminal view (section 5) and the MCP server (section 6) |
 
 - **One meaning per flag.** `--to` names a target on every clone verb, so a stop at a date is `--until T` on `up`,
@@ -167,7 +169,7 @@ socket in version 1.
 `fluxsim clone tui` lists the clones under a project root and shows each one's state, tick, ticks per second, rows
 per table, lag and badge. It finds them with the same bounded finder every surface uses, so a clone in the default
 directory of `clone up` (`.flux/clones/<name>`) is there. A `:` palette runs pause, resume, speed and stop as the `tui`
-surface; fork joins it once `clone fork` is built. `?` shows the keys in force, and a footer keeps the main ones
+surface; it does not offer fork yet. `?` shows the keys in force, and a footer keeps the main ones
 visible. `--read-only` (also spelled `--readonly`) hides every action. It is built on Textual in a `[tui]` extra,
 imported only by this command; it reads and acts only through the stage functions the facade wraps, and its tests
 drive it headless.
@@ -196,8 +198,8 @@ extra imported only by this command.
   150 seconds for the clone to come up. A changed argument or changed content needs a new prepare. Tokens live in the server process's memory
   only, are used once, and are gone when it ends. Prepare then complete lets the host show the person the plan
   before it is carried out; the gate on writing at all is `--allow-writes`, which the person sets when they start
-  the server. Write tools carry the destructive annotation where they are. Forking, exporting and collecting join
-  once they are built.
+  the server. Write tools carry the destructive annotation where they are. The server has no tool for forking,
+  exporting or collecting yet.
 - **One project.** Every path argument is resolved inside the root and refused if it leaves it or crosses a link. The root is the
   project directory: the top of a file system and the user's home directory are refused as a root. The
   server opens no network connection of its own; a Kafka target is reached only through a started clone's sink, with

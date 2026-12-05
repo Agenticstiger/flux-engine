@@ -187,8 +187,8 @@ alone ([The sample mode](./sample.md)); its result's `stage` is `"sample"`. Its 
 columns' `sensitivity` let a reader see them, and `principal=` names that reader (with the protected
 view only). A policy the view cannot apply is refused with `FLX-3415`, before any row is made.
 
-Seven more callables reach a living clone: `clone_try`, `clone_up`, `clone_status`,
-`clone_pause`, `clone_resume`, `clone_speed` and `clone_stop`. Each takes a bundle (`clone_try`,
+Ten more callables reach a living clone: `clone_try`, `clone_up`, `clone_status`,
+`clone_pause`, `clone_resume`, `clone_speed`, `clone_stop`, `clone_export`, `clone_fork` and `clone_gc`. Each takes a bundle (`clone_try`,
 `clone_up`) or a clone directory positionally, everything else by keyword, and returns a
 `StageResult` whose `stage` is `"clone-try"`, `"clone-up"`, and so on. `clone_status` carries a
 `CloneView` as `artifacts["view"]`, beside the status document `fluxsim clone status --json` prints, and
@@ -200,6 +200,13 @@ acknowledgement; a detached clone with neither `ticks` nor `until` needs a `pace
 clone is steered with `clone_pause`, `clone_resume`, `clone_speed` and `clone_stop`, which write one
 owner-only control file in the clone directory and wait a bounded time for the writer to
 acknowledge. These need a POSIX system; on Windows they are refused.
+
+`clone_export(clone_dir, *, to, through=None, bundle_dir=None, state_dir=None)` writes a clone as a run under
+`to` and `clone_fork(clone_dir, *, clone_dir_new, at=None, ttl=None, bundle_dir=None, state_dir=None)` makes a new
+clone from its first `at` ticks; `clone_gc(paths, *, dry_run=False)` removes the forks whose expiry has passed. Each
+returns a `StageResult` named `"clone-export"`, `"clone-fork"` or `"clone-gc"` whose `artifacts` is the report's
+document, the one `fluxsim clone <verb> --json` prints. A clone that does not hold, a target that exists or a link
+in the way is exit code 1; a bad argument is exit code 2.
 
 `envelope(result)` turns any of those results into the document `fluxsim <stage> --json`
 prints for it: `formatVersion`, `stage`, `exitCode`, `ok`, `artifacts` and `error`, in plain

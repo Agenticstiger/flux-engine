@@ -19,7 +19,15 @@ from __future__ import annotations
 import re
 from typing import Optional, Tuple
 
-__all__ = ["DEFAULT_TICK", "TickError", "parse_tick", "tick_bounds", "tick_of", "tick_through"]
+__all__ = [
+    "DEFAULT_TICK",
+    "NotAboveZero",
+    "TickError",
+    "parse_tick",
+    "tick_bounds",
+    "tick_of",
+    "tick_through",
+]
 
 #: The tick when ``spec.clone`` is present and ``spec.clock`` is not.
 DEFAULT_TICK = "P1D"
@@ -32,6 +40,10 @@ _UNIT_MS = {"d": 86_400_000, "h": 3_600_000, "m": 60_000, "s": 1_000}
 
 class TickError(ValueError):
     """A tick that is not a fixed positive length, or a position the clock cannot name."""
+
+
+class NotAboveZero(TickError):
+    """A duration that is fixed but zero long."""
 
 
 def parse_tick(text: Optional[str] = None) -> int:
@@ -51,7 +63,7 @@ def parse_tick(text: Optional[str] = None) -> int:
         )
     total = sum(int(value) * _UNIT_MS[unit] for unit, value in match.groupdict().items() if value)
     if total <= 0:
-        raise TickError(f"a tick is longer than zero: {raw!r}")
+        raise NotAboveZero(f"a tick is longer than zero: {raw!r}")
     return total
 
 

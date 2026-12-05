@@ -397,3 +397,80 @@ are in no leaf, manifest, checkpoint or receipt.
   says "none recorded" and is never a pass; it lands with the genesis gate that adds the digest and compares it with
   the bundle's signed statement. The entries and the divergence line: no entries log exists, so the line says "no
   entries". The statistical lines of this section. None of the three decides the exit code yet.
+
+## Amendment of 2026-12-03: export, fork and gc
+
+- **Status.** `fluxsim clone export`, `clone fork` and `clone gc` are built (`export_clone`, `fork_clone` and
+  `collect` in `flux_engine.clone`, the facade callables `clone_export`, `clone_fork` and `clone_gc`).
+  [ADR 0045](./0045-a-living-clone-is-reached-through-one-api.md) lists them as built.
+- **Export.** `fluxsim clone export CLONE --to DIR [--through N] [--bundle B] [--state-dir S] [--json]` writes the
+  clone as of tick `N` (default the committed tick) as a run, `DIR/runs/<run id>/`, that `fluxsim verify` takes as it
+  takes any run. The clone is verified through `N` first, as `clone verify` checks it, and one that does not hold is
+  refused, naming the line that fails (exit 1). The recorded run's files are copied as they are, except the ones the
+  clone changed: each events emit is the recorded emit followed by the clone's stored ticks 1 to `N`; each continued
+  history's emit is its versions table as of tick `N`, built by replaying the clone's closes and opens on the
+  recorded rows. Two checks run before anything is written: the unchanged rows render to the recorded history emit
+  byte for byte, and the rendered table decodes to the versions table the verification used. The seam attestations
+  of the changed emits, `plan.json`, `run-digest.json`, `lineage.ndjson` and `receipt.json` are written again.
+  `plan.json` gains a top-level `clone` member (`cloneId`, `through`, `head`, the leaf format and `genesis`, the run
+  digest of the recorded run the clone continues), a closed shape that `verify` refuses (`FLX-2102`) when it is
+  anything else, so the plan digest, and the run id derived from it, are the export's own. The recorded run's plan,
+  run digest and receipt are read once and must be the ones the verification was made against, or the export stops.
+  The receipt declares no golden baseline: the baseline a bundle declares is the recorded run's, not an export's.
+  The golden leg of `fluxsim verify` reads an export as follows. With no golden record for the simulation in the
+  state directory it compares nothing and says so, which is not a failure. With one, the record's run digest must be
+  the member's `genesis`, every component that is not an emit (population, events, journeys, delivery, assignment,
+  decisions and the rest) must equal the record's, and only the emits the bundle's `continuation` block continues
+  (its histories and the events emits that read them) may differ; anything else that moved is not reproducible
+  (exit 1) and the report names it. When the continued emits moved, the leg is not checked (`verify` does not
+  regenerate them) and says so; it is reproducible only when nothing moved. `--update-golden` on an export is refused. `fluxsim replay --assert-digest` on an
+  export reports `FLX-2106`: an export is not a recorded run, and the way to replay a clone is `fluxsim clone replay`. What `ship` wrote for the recorded run (the scorecard, the evidence report,
+  the accuracy and calibration records, the sink receipts and any `fidelity-record-*.json`) is left out, because a
+  record of a committed slice of the recorded run is not one of the export; the report names what was left out, and
+  `ship` run on the export gives it its own evidence. The run is staged inside the target, as `DIR/.export-<hex>`, and
+  renamed into `DIR/runs/<run id>` in one step, so a failure leaves nothing. Only `DIR/runs/<run id>` must not exist;
+  `DIR` may exist or be missing. No link is followed. The folders the export makes (`DIR`, `DIR/runs` and any above
+  them that were missing) are made with `mkdir` for the owner alone (`0700`, whatever the umask), and one that is
+  there by the time the export creates it is held to the rule below, not taken. `DIR` and `DIR/runs`, when they
+  already exist, must be owned by the user and closed to group and other write, or be sticky and owned by the user
+  or root, as `/tmp` is (the rule `clone gc` holds a folder to): another user could change what is in them. A `DIR` that is, or lies under, the clone directory or the
+  recorded run's directory, however its letters are cased, is refused, as is a target that cannot be written, each naming the path and no data.
+  Exit codes: 0 when the run is written; 1 for a clone that does not hold (`FLX-3407`, as for `fork`), a target
+  run directory that exists, an untrusted `DIR` or `DIR/runs`, a `DIR` inside the clone or the recorded run, a
+  link in the way (`FLX-2118`) and a target that cannot be written; 2 for a `--through` outside the committed
+  ticks and a clone with no committed tick.
+- **Fork.** `fluxsim clone fork CLONE --clone-dir NEW [--at K] [--ttl DURATION] [--bundle B] [--state-dir S] [--json]`
+  verifies the clone through `K` first (default the committed tick), and a clone that does not hold is not forked. The
+  new clone has a new clone id and the parent's history, genesis, input digest, kernel, tick size and recorded run, so
+  it has the same privacy receipt and the same budget; nothing is refreshed. Its leaves and stream files for ticks 1
+  to `K` are copies of the parent's, checked equal, so its head through `K` is the parent's. It holds a checkpoint at
+  `K`, written from the regenerated world, and its genesis checkpoint: a parent's checkpoint binds the parent's clone
+  id, so none is copied. `clone.json` gains an optional `fork` member: `parent` (the parent's clone id), `tick`,
+  `head` and `expires`. `clone resume NEW` carries it on from `K`. `--ttl` is a fixed ISO 8601 duration above zero of
+  days, hours, minutes or seconds, as a tick is; it stamps the expiry and only marks the fork as collectable. The
+  new clone's directory is missing or an empty directory the user owns; it may not be the parent's directory or lie
+  under it, and the folders above it that the fork makes are for the owner alone (`0700`, whatever the umask), so a
+  sweep of them is not refused for their mode. A refusal exits 1 and a bad `--at` or `--ttl` exits 2.
+- **Gc.** `fluxsim clone gc PATH [PATH ...] [--dry-run] [--json]` is the only thing that removes a fork. Each path is a
+  clone directory or a folder whose immediate children are clone directories; nothing is searched below that. A clone
+  is removed only when its `fork.expires` has passed, no writer holds its lock (the lock is taken without waiting), the
+  user running the sweep owns it, neither it nor the folder that holds it grants group or other write permission (a
+  sticky folder is taken when root or the user owns it), and nothing in it is a link or an entry other than a plain
+  file or directory. A `clone.json` that cannot be read as a manifest, whatever is wrong with it, keeps the clone. A
+  clone with no expiry is never removed. The clone is renamed to a hidden name in its folder, then only the names a
+  clone directory writes are removed, each through the descriptor of the directory that holds it, so no link is
+  followed; a clone that holds anything else stays, and the report says why. If the hidden name then holds another
+  directory than the one checked, that directory is renamed back and nothing is removed. A removal a sweep left half
+  done is finished by the next sweep of its folder while it still holds `clone.json`, `leaves.ndjson` or `segments`;
+  a directory with the hidden name that holds none of them is kept. `--dry-run` lists what would be removed and removes nothing. The report
+  lists what was removed, what was kept with the reason, and what has not expired. A clone that is kept is not a
+  failure: the sweep exits 0 whenever it ran, and 2 for a path that does not exist, before anything is removed.
+- **What this replaces.** The status lines of the amendments above that said the exports come later (the amendments of
+  2026-12-01 on what is built and on checkpoints and resume, and the line in the section on `verify` that says
+  `export` comes later) are replaced by this one: export is built.
+
+## Amendment of 2026-12-04: folders above a clone
+
+- `clone start` and `clone fork` make the folders above the clone's directory that are missing
+  for the owner alone (`0700`, whatever the umask), as the export does, and on a failure remove only the folders they
+  made themselves.

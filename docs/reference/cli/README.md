@@ -33,7 +33,7 @@ fluxsim explain FLX-3105
 | [`fluxsim ship`](./ship.md) | the fidelity gate, then the evidence pack |
 | [`fluxsim replay`](./replay.md) | re-execute a recorded plan; assert its digest |
 | [`fluxsim sample`](./sample.md) | sample a FLUID contract's ports from its text alone |
-| [`fluxsim clone`](./clone.md) | run a recorded world forward on a clock: up, status, pause, resume, speed, stop, start, step, replay, verify, try, tui |
+| [`fluxsim clone`](./clone.md) | run a recorded world forward on a clock: up, status, pause, resume, speed, stop, start, step, replay, verify, export, fork, gc, try, tui |
 | [`fluxsim mcp`](./mcp.md) | serve the living clones under a project to an MCP client |
 | [`fluxsim story`](./story.md) | one entity's history, read from a committed run |
 | [`fluxsim calibrate`](./calibrate.md) | declared-scorecard calibration for a Playback |
