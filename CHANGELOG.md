@@ -744,9 +744,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   and the clone's stored ticks, the history is the versions table as of that tick, and the plan gains a `clone` member
   naming the clone, the tick, its head and the run digest of the recorded run it continues. Where the state directory
   holds a golden baseline of that run, `fluxsim verify` holds the export to it: only the emits the bundle continues
-  may differ, and when they did the golden leg is not checked rather than reproducible. The folders the export makes, and those `clone start` and `clone fork` make above a new clone, are for the owner
-  alone, and a target that is, or lies under, the clone or the recorded run is refused whatever the case of its letters. What `ship` wrote for the recorded run is not copied, and the report names
-  it. `fluxsim clone fork CLONE --clone-dir NEW [--at K] [--ttl DURATION] [--bundle B] [--state-dir S] [--json]` makes a
+  may differ, and when they did the golden leg is not checked rather than reproducible. The folders the export makes,
+  and those `clone start` and `clone fork` make above a new clone, are for the owner alone; a `DIR` or `DIR/runs` that
+  is already there must be the user's and closed to others' writes, or sticky and owned by the user or root, as `/tmp`
+  is. A target that is, or lies under, the clone or the recorded run is refused whatever the case of its letters. What
+  `ship` wrote for the recorded run is not copied, and the report names it. `fluxsim clone fork CLONE --clone-dir NEW [--at K] [--ttl DURATION] [--bundle B] [--state-dir S] [--json]` makes a
   new clone with a new id from a clone's first K ticks, on the same recorded run, so on the same privacy receipt and
   budget; `fluxsim clone resume NEW` carries it on. `--ttl`, a duration above zero, only marks when the fork may be collected.
   `fluxsim clone gc PATH [PATH ...] [--dry-run] [--json]` removes the forks whose expiry has passed and nothing else:

@@ -332,12 +332,12 @@ def make_private_folder(path: Path) -> bool:
         os.mkdir(path, 0o700)
     except FileExistsError:
         return False
-    if not hasattr(os, "fchmod"):  # pragma: no cover - Windows has no descriptor to change
+    if not hasattr(os, "O_DIRECTORY"):  # pragma: no cover - Windows opens no directory to change
         os.chmod(path, stat.S_IRWXU)
         return True
     # Set on the descriptor of the folder just made, never on whatever the name is by now: a
     # link put there in between is refused, not followed.
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
     descriptor = os.open(path, flags)
     try:
         os.fchmod(descriptor, stat.S_IRWXU)

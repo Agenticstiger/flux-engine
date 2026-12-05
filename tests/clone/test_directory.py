@@ -921,3 +921,25 @@ def test_a_private_folder_is_not_made_private_through_a_link(
         make_private_folder(tmp_path / "folder")
     monkeypatch.undo()
     assert os.lstat(aside).st_mode & 0o777 == 0o755
+
+
+def test_a_target_under_a_second_spelling_of_the_base_is_inside_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A volume that does not tell cases apart names one folder twice; its identity decides, not its name."""
+    from flux_engine.clone import directory as directory_module
+
+    base = tmp_path / "held"
+    base.mkdir()
+    alias = tmp_path / "alias"
+    alias.mkdir()
+    spelled = alias.resolve()
+    real = os.stat
+
+    def stat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        return real(base if Path(path) == spelled else path, *args, **kwargs)
+
+    monkeypatch.setattr(directory_module.os, "stat", stat)
+    assert directory_module.is_same_or_inside(alias / "out", base)
+    assert directory_module.is_same_or_inside(alias, base)
+    assert not directory_module.is_same_or_inside(tmp_path / "elsewhere" / "out", base)
