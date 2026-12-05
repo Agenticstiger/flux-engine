@@ -17,6 +17,10 @@ per parent (ADR 0016), dates inside a parent's lifetime (ADR 0024 and ADR 0025) 
 (ADR 0017 and ADR 0027), and the skills on consumer queries (ADR 0028) and forecasts (ADR 0029), each land
 once that record's work is on main.
 
+Amended 2026-12-04: a ninth skill, `flux-living-clone`, drives the clone verbs and the MCP tools of
+[ADR 0045](./0045-a-living-clone-is-reached-through-one-api.md). The check holds it as it holds the
+other eight, and a release ships all nine.
+
 ## Context
 
 More and more people drive a command line through a coding agent: Claude Code, Codex, Cursor. An agent

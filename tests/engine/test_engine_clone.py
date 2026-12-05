@@ -263,10 +263,56 @@ def test_detach_starts_a_child_with_a_list_of_arguments_and_waits_for_its_first_
     (argv,) = seen
     assert isinstance(argv, list) and all(isinstance(item, str) for item in argv)
     assert argv[:3] == ["/bin/fluxsim", "clone", "up"]
-    assert argv[argv.index("--pace") + 1] == "x60" and argv[argv.index("--tick") + 1] == "PT6H"
+    assert "--pace=x60" in argv and "--tick=PT6H" in argv
+    assert f"--clone-dir={target}" in argv and f"--state-dir={tmp_path / 's'}" in argv
     # The bundle comes after `--`, so a name that looks like a flag is a path.
     assert argv[-2:] == ["--", str(tmp_path)] and argv.count("--") == 1
     assert all(item != str(tmp_path) for item in argv[: argv.index("--")])
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "stop, expected",
+    [
+        ({"until": "2026-02-01T00:00:00Z"}, "--until=2026-02-01T00:00:00Z"),
+        ({"ticks": 5}, "--ticks=5"),
+    ],
+)
+def test_detach_gives_every_flag_its_value_in_the_one_argument(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop: Any, expected: str
+) -> None:
+    monkeypatch.setattr(stages_module, "_up_command_available", lambda: True)
+    monkeypatch.setattr(stages_module, "_fluxsim", lambda: "/bin/fluxsim")
+    seen: List[Any] = []
+    target = tmp_path / "c"
+
+    def spawn(argv: Any, stderr: Any = None) -> Any:
+        seen.append(argv)
+        target.mkdir()
+        control_mod._write_owner_only(
+            target / "live.json",
+            LiveRecord(0, None, "running", "max", "0.000", 0, "ab" * 8, _Child.pid).to_bytes(),
+        )
+        return _Child()
+
+    monkeypatch.setattr(stages_module, "_spawn_clone_up", spawn)
+    result = _run(
+        engine.clone_up(
+            None,
+            detach=True,
+            clone_dir=target,
+            pace="x60",
+            tick="PT6H",
+            state_dir=tmp_path / "s",
+            **stop,
+        )
+    )
+    assert result.success, result.stderr
+    (argv,) = seen
+    assert expected in argv and "--pace=x60" in argv and "--tick=PT6H" in argv
+    assert f"--clone-dir={target}" in argv and f"--state-dir={tmp_path / 's'}" in argv
+    flags = [item for item in argv if item.startswith("--")]
+    assert flags and all("=" in item for item in flags)
 
 
 @pytest.mark.unit
@@ -758,7 +804,7 @@ def test_detach_passes_the_profile_and_names_the_bundle_after_the_dashes(
     )
     assert result.success, result.stderr
     (argv,) = seen
-    assert argv[argv.index("--profile") + 1] == "p.json" and argv[-2:] == ["--", str(tmp_path)]
+    assert "--profile=p.json" in argv and argv[-2:] == ["--", str(tmp_path)]
 
 
 # -- refusals that come before the genesis run -----------------------------------------------------------

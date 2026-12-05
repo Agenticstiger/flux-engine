@@ -59,7 +59,7 @@ Four modes:
         other, and the engine's requirement on flux-stats is a plain range
         that admits flux-stats's version. Cheap enough for the pull-request
         suite. With ``--require-skills`` it also refuses a tree that lacks
-        any of the eight agent skills (ADR 0033); every tag check requires
+        any of the agent skills (ADR 0033, ADR 0045); every tag check requires
         them whatever the flag.
 
     --tag vX.Y.Z --commit SHA [--github-output FILE]
@@ -608,7 +608,7 @@ def _skills_module() -> Any:
 
 
 def check_skills_present(root: Path) -> str:
-    """A release ships all eight agent skills of ADR 0033 section 1."""
+    """A release ships every agent skill of ADR 0033 section 1 and ADR 0045 section 6."""
     module = _skills_module()
     missing = list(module.missing_skills(root))
     if missing:
@@ -622,7 +622,7 @@ def check_skills_present(root: Path) -> str:
 def run_tree_checks(root: Path, require_skills: bool = False) -> List[str]:
     """Everything that needs no tag.
 
-    *require_skills* adds the check that all eight agent skills exist. A
+    *require_skills* adds the check that every expected agent skill exists. A
     release always requires them; a pull-request tree may still be missing
     some while they land one by one (ADR 0033 section 8), so ``--check-tree``
     asks for them only with ``--require-skills``.
@@ -685,7 +685,7 @@ def build_fixture(
 
     *stats_requirement* is the whole quoted TOML string, or several joined by commas.
     *skills* names the skill folders the fixture holds, each with a SKILL.md;
-    by default all eight, so a fixture bent for another check passes the skills check.
+    by default every expected skill, so a fixture bent for another check passes the skills check.
 
     Returns (path, the commit on main).
     """
@@ -1053,7 +1053,7 @@ def self_test(root: Path) -> int:
             ),
             ("a consistent tree with no tag", lambda: run_tree_checks(green)),
             (
-                "a tree with all eight skills when skills are required",
+                "a tree with every expected skill when skills are required",
                 lambda: run_tree_checks(green, require_skills=True),
             ),
             (
@@ -1153,7 +1153,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--self-test", action="store_true", help="every check refuses a fixture")
     parser.add_argument("--check-tree", action="store_true", help="the checks that need no tag")
     parser.add_argument(
-        "--require-skills", action="store_true", help="--check-tree also needs all eight skills"
+        "--require-skills", action="store_true", help="--check-tree also needs every expected skill"
     )
     parser.add_argument("--tag", help="the release tag, e.g. v0.14.0")
     parser.add_argument("--commit", help="the commit the tag points at")
