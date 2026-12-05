@@ -911,8 +911,8 @@ def test_a_private_folder_is_not_made_private_through_a_link(
     aside.chmod(0o500)
     real = os.mkdir
 
-    def swapped(path: Any, mode: int = 0o777) -> None:
-        real(path, mode)
+    def swapped(path: Any, *args: Any, **kwargs: Any) -> None:
+        real(path, *args, **kwargs)
         os.rmdir(path)
         os.symlink(aside, path)
 

@@ -506,12 +506,12 @@ def _swap_on_open(monkeypatch: pytest.MonkeyPatch, name: str, nth: int, swap: An
     """Call *swap* with the folder's descriptor just before the *nth* open of *name* through one."""
     calls: List[int] = []
 
-    def opening(path: Any, flags: int, mode: int = 0o777, *, dir_fd: Optional[int] = None) -> int:
+    def opening(path: Any, flags: int, *args: Any, dir_fd: Optional[int] = None) -> int:
         if path == name and dir_fd is not None:
             calls.append(dir_fd)
             if len(calls) == nth:
                 swap(dir_fd)
-        return _REAL_OPEN(path, flags, mode, dir_fd=dir_fd)
+        return _REAL_OPEN(path, flags, *args, dir_fd=dir_fd)
 
     monkeypatch.setattr(gc_module.os, "open", opening)
     return calls

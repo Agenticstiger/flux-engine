@@ -582,12 +582,12 @@ def test_a_target_another_user_makes_while_the_export_runs_is_refused(
     real_safe = export_module.safe_folder
     made: List[os.stat_result] = []
 
-    def other_user_wins(path: Any, mode: int = 0o777, *args: Any, **kwargs: Any) -> None:
+    def other_user_wins(path: Any, *args: Any, **kwargs: Any) -> None:
         if Path(path) == target:
             real(path, 0o700)
             made.append(os.lstat(path))
             raise FileExistsError(path)
-        real(path, mode, *args, **kwargs)
+        real(path, *args, **kwargs)
 
     def others_can_write(info: os.stat_result) -> bool:
         # The folder the other user made is read as one others can write to; no real folder is
