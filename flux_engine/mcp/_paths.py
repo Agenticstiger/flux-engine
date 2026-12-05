@@ -14,7 +14,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import Union
+from typing import List, Union
 
 from flux_engine import safeio
 from flux_engine.core.errors import FluxError
@@ -30,21 +30,50 @@ _MAX_PATH = 1024
 _ABSOLUTE = re.compile(r"(?<![\w.])(?:[A-Za-z]:[\\/]|\\+(?=\S)|/(?=\S)|~(?=[/\\A-Za-z_]))[^\r\n]*")
 
 
+def _homes() -> List[Path]:
+    """The user's home directory as ``$HOME`` and the password database each give it."""
+    found = [os.path.expanduser("~")]
+    try:
+        import pwd
+
+        found.append(pwd.getpwuid(os.getuid()).pw_dir)
+    except (ImportError, KeyError, OSError):
+        pass
+    return [Path(os.path.realpath(text)) for text in found if text and text != "~"]
+
+
+def _too_wide(resolved: Path) -> bool:
+    """True for a root that is not one project: the top, a home, a home's parent or a dot directory."""
+    if len(resolved.parts) - (1 if resolved.anchor else 0) < 2:
+        return True
+    for home in _homes():
+        if resolved == home or resolved in home.parents:
+            return True
+        try:
+            first = resolved.relative_to(home).parts[0]
+        except (ValueError, IndexError):
+            continue
+        if first.startswith("."):
+            return True
+    return False
+
+
 class ProjectRoot:
     """The directory a server serves, as the real directory it is.
 
-    The top of a file system (``/`` or a drive root) and the user's home directory are refused:
-    a root that wide is not one project.
+    A root that wide is not one project, and is refused: the top of a file system or a drive, a
+    directory with fewer than two parts, the home directory or any directory above it, and a
+    dot directory under the home directory (``~/.ssh``, ``~/.config``).
     """
 
     def __init__(self, path: Union[str, "os.PathLike[str]"]) -> None:
         resolved = Path(os.path.realpath(path))
         if not resolved.is_dir():
             raise ToolFailure("the project root is not a directory")
-        home = Path(os.path.realpath(os.path.expanduser("~")))
-        if resolved == Path(resolved.anchor) or resolved == home:
+        if _too_wide(resolved):
             raise ToolFailure(
-                "the project root is the top of the file system or the home directory: "
+                "the project root is too wide (the top of the file system, a home directory or "
+                "a directory above it, or a dot directory in it): "
                 "pass the project directory with --root"
             )
         self._root = resolved

@@ -186,7 +186,7 @@ Prepare and complete let the host show the plan to the person before it runs. Th
 
 ## One project
 
-The root is the project directory. `--root` refuses the top of a file system (`/` or a drive root) and the user's home directory, with a usage error that says to pass the project directory. Every path a client gives is relative to the root, or an absolute path that names a place inside it. A `..` that leaves the root, an absolute path outside it and a link anywhere on the way are refused. The server opens no network connection.
+The root is the project directory. `--root` refuses a directory that is too wide to be one project, with a usage error that says to pass the project directory: the top of a file system (`/` or a drive root), any directory with fewer than two parts (such as `/usr`), the user's home directory and every directory above it (`/Users`, `/home`), and a dot directory under the home directory (`~/.ssh`, `~/.config`). The home directory is taken from both `$HOME` and the password database. Every path a client gives is relative to the root, or an absolute path that names a place inside it. A `..` that leaves the root, an absolute path outside it and a link anywhere on the way are refused. The server opens no network connection.
 
 A read tool never creates a file in a clone directory. Where the writer lock can only be probed by creating a file (Windows), a reading reports the state from `live.json` alone and says the probe was not run.
 

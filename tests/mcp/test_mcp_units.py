@@ -233,6 +233,54 @@ def test_the_top_of_the_file_system_and_the_home_directory_are_refused_as_a_root
     assert ProjectRoot(tmp_path / "project").path == (tmp_path / "project").resolve()
 
 
+def _home_at(where: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A home directory at *where*/users/me, for both ``$HOME`` and the password database."""
+    import pwd
+
+    home = where / "users" / "me"
+    home.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    real = pwd.getpwuid(os.getuid())
+    fake = type("Entry", (), {"pw_dir": str(home)})()
+    monkeypatch.setattr(pwd, "getpwuid", lambda uid: fake if uid == os.getuid() else real)
+    return home
+
+
+def test_a_root_above_the_home_directory_or_a_dot_directory_in_it_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = _home_at(tmp_path, monkeypatch)
+    (home / ".ssh").mkdir()
+    (home / ".config" / "tool").mkdir(parents=True)
+    (home / "work" / "project").mkdir(parents=True)
+    for refused in (home.parent, tmp_path, home / ".ssh", home / ".config" / "tool"):
+        with pytest.raises(ToolFailure, match="pass the project directory"):
+            ProjectRoot(refused)
+    assert ProjectRoot(home / "work").path == (home / "work").resolve()
+    assert ProjectRoot(home / "work" / "project").path == (home / "work" / "project").resolve()
+
+
+def test_a_root_the_password_database_calls_home_is_refused_when_home_says_otherwise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = _home_at(tmp_path, monkeypatch)
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    monkeypatch.setenv("HOME", str(other))
+    with pytest.raises(ToolFailure, match="pass the project directory"):
+        ProjectRoot(home)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a POSIX top-level directory")
+def test_a_root_with_one_path_part_is_refused() -> None:
+    top = next(
+        path for path in (Path("/private"), Path("/usr"), Path("/etc")) if path.is_dir()
+    )
+    with pytest.raises(ToolFailure, match="pass the project directory"):
+        ProjectRoot(top)
+
+
 def test_a_root_that_is_not_a_directory_is_refused(tmp_path: Path) -> None:
     (tmp_path / "file").write_text("x")
     with pytest.raises(ToolFailure):
