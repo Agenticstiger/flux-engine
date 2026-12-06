@@ -120,6 +120,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - Ship leaves the state directory out of the evidence pack, and any state directory an earlier run kept inside the
   bundle, and refuses (`FLX-8003`) a state directory that is the bundle directory itself, or a bundle directory an
   earlier run used as its state directory.
+- The privacy ledger keeps the Laplace curve of each scale it has computed, so a plan that composes the same entries
+  more than once computes each curve once. The values are the same to the last digit, and no plan or golden moves.
 
 ### Fixed
 
@@ -250,6 +252,22 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   marker's level as a way out of a level, so a level whose other moves out the release rules out was taken for one
   no published transition leaves. The end marker's level is no longer counted. `init` prints no reason for such a
   column, since the history's transitions are read for its end, so its output and the bundle do not change.
+- `fluxsim replay` and `fluxsim apply --run-id` on a clone export (a run whose `plan.json` has a `clone` member)
+  rewrote its files in place, so an emit could lose the clone's ticks. Both now refuse it (`FLX-2102`) before
+  writing anything, and say to check it with `fluxsim verify`, replay the clone with `fluxsim clone replay`, or
+  write a new export.
+- `fluxsim clone start --run-id` on a clone export named its own files as ones that would be overwritten, with a
+  temporary path in the message. It now refuses it (`FLX-3407`) and says that a clone starts from the run it was
+  made from, with `fluxsim verify` and `fluxsim clone replay` as what to do with the export.
+- `clone up` read the YAML files of a bundle with an unbounded reader to name the clone, so a deeply nested file
+  ended in an internal error. They are read through the same bounded reader as `run` and `plan`, within one
+  budget, and a file that does not read names nothing, so `run` refuses it with its own, more specific error.
+- For a bundle with a YAML file of several documents, `clone up` names the clone's default folder differently. Such
+  a file was skipped when the clone was named, so a Simulation in it was not seen and the clone took the bundle
+  directory's name; each document is now read, so the clone is named after the Simulation.
+- `fluxsim verify --statement-key` given without `--statement` was ignored and the run was verified as if no key
+  were given. It is now a usage error (exit 2), and the Python API's `verify` refuses a `statement_key` given
+  without a `statement` (`FLX-4011`). `--statement` without a key was already refused, with `FLX-4011` and exit 1.
 
 ### Security
 

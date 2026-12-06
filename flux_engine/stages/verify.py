@@ -2507,7 +2507,8 @@ def verify(
 
     *statement* is a privacy statement signed in a DSSE envelope or a Sigstore bundle, checked
     offline with the public key at *statement_key* and against this run and its pinned *profile*
-    (:func:`_require_statement`, ``FLX-4011``).
+    (:func:`_require_statement`, ``FLX-4011``). A *statement_key* given without a *statement* is
+    refused the same way, as ``fluxsim verify`` refuses ``--statement-key`` alone.
 
     *trust_key* is the 32-byte raw ed25519 **public** key any fidelity
     record this run already holds is checked against, and *signing_key* is
@@ -2558,6 +2559,15 @@ def verify(
         ceilings = query_ceilings(max_query_seconds, max_query_memory)
     except FluxError as error:
         return _refused(error, exit_code=2)
+    if statement is None and statement_key is not None:
+        from flux_engine.governance.ledger_errors import FLX_4011
+
+        return _refused(
+            FluxError(
+                FLX_4011,
+                "--statement-key needs --statement: it is the key that statement is checked with",
+            )
+        )
     state = Path(state_dir) if state_dir is not None else Path(".flux")
     layout = RunLayout.for_state_dir(state, run_id).require_real_dirs()
     loaded = _load_run(layout)

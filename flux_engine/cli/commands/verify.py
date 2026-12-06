@@ -179,6 +179,14 @@ def check_sample_options(args: argparse.Namespace, parser: argparse.ArgumentPars
         parser.error("--sample-block and --sample-seed need --sample")
 
 
+def check_statement_options(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    """``--statement-key`` is the key of a statement, so it needs ``--statement``."""
+    if args.statement is None and args.statement_key is not None:
+        parser.error(
+            "--statement-key needs --statement: it is the key that statement is checked with"
+        )
+
+
 def _cmd_verify(args: argparse.Namespace) -> int:
     from flux_engine.concordance.sampling import DEFAULT_BLOCK_RECORDS, SampleRequest
     from flux_engine.stages.verify import verify

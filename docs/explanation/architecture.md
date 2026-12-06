@@ -199,7 +199,7 @@ A run starts from a bundle. When its numbers come from real data, the data owner
 | `verify` | The run directory, the bundle, and a profile or committed slice when given. | Nothing, unless you record a golden baseline. | The bundle moved (`FLX-2101`), the plan does not belong to the run (`FLX-2113`), or a record the plan holds a digest of has moved (`FLX-2115`, `FLX-2116`). |
 | `deliver` | Each stream's lines, the exact bytes its digest covers. | Files or tables in the sink, and `sink-receipts.json`. | A sink or setting is unknown, checked before the run starts. |
 | `ship` | The run directory and the bundle. | `EVIDENCE.md`, then the archive, its manifest and two in-toto statements. | An artifact no longer matches its digest (`FLX-2110`), a grade is below a column's minimum (`FLX-4005`), or a fidelity check withholds (`FLX-8001`). Then nothing is packed. |
-| `replay` | `plan.json` and the bundle. | The same run directory again. | The run digest it reaches is not the one you assert (`FLX-2106`). |
+| `replay` | `plan.json` and the bundle. | The same run directory again. | The run digest it reaches is not the one you assert (`FLX-2106`); a clone export is refused (`FLX-2102`). |
 
 [The six-step loop](./the-six-step-loop.md) walks through each step with its commands and files, and the [error codes](../reference/errors/README.md) say what each code means.
 

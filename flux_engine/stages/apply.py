@@ -908,6 +908,25 @@ def _delivered(
     )
 
 
+def _refuse_a_clone_export(plan_document: Mapping[str, Any], layout: RunLayout) -> None:
+    """Refuse (``FLX-2102``) a plan with a top-level ``clone`` member, before anything is written.
+
+    That plan is a clone export's (``fluxsim clone export``): a record of a clone as of a tick,
+    whose emits hold ticks the bundle's own generators do not make. Applying it over its own
+    directory, as ``apply --run-id`` and ``replay`` do, would write the recorded run's rows over
+    them.
+    """
+    if "clone" not in plan_document:
+        return
+    raise FluxError(
+        FLX_2102,
+        f"{layout.plan_path} is a clone export, a record of a clone as of a tick, not a run that "
+        "can be generated again: applying or replaying it would overwrite its files. Check it "
+        "with `fluxsim verify`, replay the clone with `fluxsim clone replay`, or write a new "
+        "export with `fluxsim clone export`",
+    )
+
+
 def _apply(
     bundle_directory: Union[str, Path],
     *,
@@ -985,6 +1004,7 @@ def _apply(
         kernel = plan_kernel(plan_document)
         recorded_id = plan_document.get("simulationId")
         set_subject(recorded_id if isinstance(recorded_id, str) else None)
+        _refuse_a_clone_export(plan_document, layout)
     except FluxError as error:
         return StageResult(
             stage="apply",

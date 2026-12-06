@@ -39,7 +39,9 @@ FLX_3407: ErrorCode = register(
     "give the record: a replay whose head is not the one asserted with --assert-head, a tick "
     "whose regenerated leaf is not the recorded one when a clone is stepped on, and a recorded run "
     "whose run digest is not the one generating it again gives. The message names the tick and the "
-    "two heads or digests, and nothing else the records hold. Check that the bundle, the state "
+    "two heads or digests, and nothing else the records hold. It is also raised when a clone is "
+    "started from a clone export, a record of a clone as of a tick, which is not a recorded run "
+    "to start from; start from the run the clone was made from. Check that the bundle, the state "
     "directory and the run id are the ones the clone was made from, and that the clone directory "
     "was not edited; a clone whose record does not hold is not stepped on.",
 )

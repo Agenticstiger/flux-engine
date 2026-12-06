@@ -607,20 +607,38 @@ def _safe_name(text: str) -> str:
     return _NAME.sub("-", text).strip("-.")[:_NAME_LENGTH].strip("-.")
 
 
-def _simulation_names(documents: Iterable[Any]) -> List[str]:
-    """The ``name`` of each Simulation among *documents*, text of YAML or JSON, in order."""
-    import yaml
+#: What the bounded reader refuses a file with: YAML that does not read, or a limit it exceeds.
+_UNREAD = frozenset({"FLX-3105", "FLX-1003"})
 
+
+def _simulation_names(documents: Iterable[Any]) -> List[str]:
+    """The ``name`` of each Simulation among *documents*, text of YAML or JSON, in order.
+
+    Each is read as a bundle's files are, within one shared budget, so a document that nests too
+    deeply or is too large is refused here as it is by ``fluxsim run``, not left to crash the read.
+    """
+    from flux_stats.exact_yaml import ReadBudget, load_documents
+
+    budget = ReadBudget()
     found: List[str] = []
     for data in documents:
         try:
-            held = yaml.safe_load(data)
-        except yaml.YAMLError:
+            text = data.decode("utf-8") if isinstance(data, (bytes, bytearray)) else str(data)
+        except UnicodeDecodeError:
             continue
-        if isinstance(held, dict) and held.get("kind") == "Simulation":
-            named = held.get("name")
-            if isinstance(named, str):
-                found.append(named)
+        try:
+            documents = load_documents(text, name="the bundle", budget=budget)
+        except FluxError as error:
+            # A file that does not read names nothing. The run that follows reads it too, and its
+            # refusal says which file and why, so it is not pre-empted by this one.
+            if error.code.code in _UNREAD:
+                continue
+            raise
+        for held in documents:
+            if held.get("kind") == "Simulation":
+                named = held.get("name")
+                if isinstance(named, str):
+                    found.append(named)
     return found
 
 
