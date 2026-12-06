@@ -257,6 +257,12 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - `fluxsim clone start --run-id` on a clone export named its own files as ones that would be overwritten, with a
   temporary path in the message. It now refuses it (`FLX-3407`) and says that a clone starts from the run it was
   made from, with `fluxsim verify` and `fluxsim clone replay` as what to do with the export.
+- `clone up` read the YAML files of a bundle with an unbounded reader to name the clone, so a deeply nested file
+  ended in an internal error. They are read through the same bounded reader as `run` and `plan`, within one
+  budget, and a file that does not read names nothing, so `run` refuses it with its own, more specific error.
+- For a bundle with a YAML file of several documents, `clone up` names the clone's default folder differently. Such
+  a file was skipped when the clone was named, so a Simulation in it was not seen and the clone took the bundle
+  directory's name; each document is now read, so the clone is named after the Simulation.
 
 ### Security
 
