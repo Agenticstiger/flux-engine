@@ -69,10 +69,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - The privacy and profiling skill shows the owner's `fluid profile` call as a private release (`--privacy-unit`,
   `--rho 0.25`, `--release-record`) and says that an output-checked profile needs `--allow-non-dp-release`, since
   forge-cli makes a profile a release under differential privacy by default and refuses a rho above 1.
-- The engine accepts flux-spec 0.6.x alongside 0.5.5 and later (`flux-spec>=0.5.5,<0.7`). The 0.6.0 specification
-  adds the clock and clone schemas and an enforcement window; the engine reads none of it yet and answers the same
-  under both. An audited decision is checked against the newest enforcement schema the installed release carries,
-  so a decision with a `windowRemaining` is accepted under 0.6.x.
+- The engine needs flux-spec 0.6.0 or later, below 0.7 (`flux-spec>=0.6.0,<0.7`), and implements FLUX 0.6.0. An
+  audited decision is checked against the newest enforcement schema the installed release carries, so a decision
+  with a `windowRemaining` is accepted.
 - `fluxsim init` asks the history of every table whose contract declares a validity window: exactly one natural
   entity, and a start and an end of one `DATE` or `TIMESTAMP` type, the test a history is written by. A first
   request written from a contract alone asks `history: {}` of each such table; a request beside a bundle asks it of

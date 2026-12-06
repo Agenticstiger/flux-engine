@@ -39,6 +39,9 @@ preview declares a versioned table's open end and version chain, which `fluxsim 
 **Amended 2026-12-02:** the range is `flux-spec>=0.5.5,<0.7`. The 0.6 releases add schemas and an enforcement
 window the engine does not read yet; it stays correct under both lines.
 
+**Amended 2026-12-06:** the range is `flux-spec>=0.6.0,<0.7`. The engine now implements FLUX 0.6.0 and
+refuses any earlier release.
+
 ## Context
 
 The FLUX offline reference validator, the RFC-04 enforcement gate, and the

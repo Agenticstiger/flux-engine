@@ -1129,7 +1129,7 @@ requires-dist = [
     { name = "duckdb", marker = "extra == 'dev'", specifier = ">=2.0.1,<2.1" },
     { name = "duckdb", marker = "extra == 'sql'", specifier = ">=2.0.1,<2.1" },
     { name = "flux-sim-engine", extras = ["sql"], marker = "extra == 'calibrate'" },
-    { name = "flux-spec", specifier = ">=0.5.5,<0.7" },
+    { name = "flux-spec", specifier = ">=0.6.0,<0.7" },
     { name = "flux-stats", editable = "packages/flux-stats" },
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.100" },
     { name = "import-linter", marker = "extra == 'dev'", specifier = ">=2.0" },
@@ -1175,16 +1175,16 @@ mutation = [{ name = "mutmut", specifier = "==3.8.1" }]
 
 [[package]]
 name = "flux-spec"
-version = "0.5.5"
+version = "0.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jsonschema" },
     { name = "pyyaml" },
     { name = "rfc8785" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/6a/0a/8e138f6508a71ec178f666cc4e009dc5a621f5504bfe87457bf36c59ff5e/flux_spec-0.5.5.tar.gz", hash = "sha256:33e019c168bd4affede7047af7f18491bdd04fbf5b6a2e9054a6bd3b9b2593c4", size = 381634, upload-time = "2026-11-25T16:36:44.218Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f5/72/dc2f279afed90f6120664f14bc89ebe0491f551cf72e204dd5c212cb5761/flux_spec-0.6.0.tar.gz", hash = "sha256:a41f87137c998da213209075da8a9b1683b63fb9bb88970ac8aba0e24abc12bd", size = 407439, upload-time = "2026-12-06T22:06:31.217Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5a/34/38141b719e8a50743781942fd0e071857a3ec2b1c5cf4b94ac15aa77cded/flux_spec-0.5.5-py3-none-any.whl", hash = "sha256:5f7076120d01d27ff6371ca12f9b9e9723c5cf0c155237a9355db2e6e03a3a5c", size = 385404, upload-time = "2026-11-25T16:36:42.985Z" },
+    { url = "https://files.pythonhosted.org/packages/81/5e/0b67f656978e7e93bc0f4c69df171fd0cd7c8685b944e5e38ea7c42742fa/flux_spec-0.6.0-py3-none-any.whl", hash = "sha256:5ccf0dd422a105be0809a17046abbc8d6af0cd099b96a06cb299dfa4debdff6a", size = 412536, upload-time = "2026-12-06T22:06:29.727Z" },
 ]
 
 [[package]]
