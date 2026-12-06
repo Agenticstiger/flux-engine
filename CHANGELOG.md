@@ -250,6 +250,13 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   marker's level as a way out of a level, so a level whose other moves out the release rules out was taken for one
   no published transition leaves. The end marker's level is no longer counted. `init` prints no reason for such a
   column, since the history's transitions are read for its end, so its output and the bundle do not change.
+- `fluxsim replay` and `fluxsim apply --run-id` on a clone export (a run whose `plan.json` has a `clone` member)
+  rewrote its files in place, so an emit could lose the clone's ticks. Both now refuse it (`FLX-2102`) before
+  writing anything, and say to check it with `fluxsim verify`, replay the clone with `fluxsim clone replay`, or
+  write a new export.
+- `fluxsim clone start --run-id` on a clone export named its own files as ones that would be overwritten, with a
+  temporary path in the message. It now refuses it (`FLX-3407`) and says that a clone starts from the run it was
+  made from, with `fluxsim verify` and `fluxsim clone replay` as what to do with the export.
 
 ### Security
 
