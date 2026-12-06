@@ -248,6 +248,29 @@ def test_raised_ceilings_lift_what_a_bundle_may_ask_for() -> None:
 
 
 @pytest.mark.parametrize(
+    ("block", "code", "ceiling"),
+    [
+        ({"limits": {"seconds": 7 * (10**400 - 1) // 9}}, "FLX-3614", "the ceiling is 30 seconds"),
+        (
+            {"calibration": {"evaluations": 7 * (10**400 - 1) // 9}},
+            "FLX-3616",
+            "the ceiling is 64",
+        ),
+    ],
+)
+def test_a_ceiling_refusal_quotes_a_number_of_hundreds_of_digits_in_one_short_line(
+    block: Any, code: str, ceiling: str
+) -> None:
+    with pytest.raises(FluxError) as caught:
+        _read(block)
+    message = str(caught.value)
+    assert caught.value.code.code == code
+    assert "\n" not in message and len(message) < 220
+    assert "7777777777" in message and "(400 digits)" in message
+    assert ceiling in message
+
+
+@pytest.mark.parametrize(
     "kwargs",
     [
         {"seconds": 29},

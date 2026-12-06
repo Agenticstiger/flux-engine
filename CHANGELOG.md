@@ -38,6 +38,16 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   The grade reads none of the block. The readers, `init`, the sinks and `verify` follow in later changes; every earlier
   document reads as it did and keeps its digest. No bundle, plan or golden changes.
 
+### Fixed
+
+### Fixed
+- A refusal that quotes a whole number of hundreds of digits quotes its first and last digits and its digit count
+  instead of every digit: a seed of 400 digits made `FLX-2202` a line of 499 characters, and a `limits.seconds` or
+  `calibration.evaluations` of that length did the same to `FLX-3614` and `FLX-3616`. A number of 40 characters or
+  fewer is quoted whole, as before. `FLX-2202` now also states the range, `-9223372036854775808 to
+  9223372036854775807`. A number past the interpreter's limit on integer text is named by that limit, where a
+  message could have raised. No run, digest or byte changes.
+
 ## 0.15.0 - 2026-12-07
 
 Living clones, a privacy ledger, generator plugins in their own directory, and a quicker start. A bundle's world can be
