@@ -73,6 +73,8 @@ from flux_engine.generator.counts import (
     CountedLayout,
     TooFewChildRows,
     check_minimum,
+    class_counts,
+    classes_of,
     counted_layout,
     digest_key,
     pass_excess,
@@ -161,6 +163,8 @@ __all__ = [
     "tracked_levels_kept",
     "tracked_spec",
     "unit_of",
+    "version_rows_note",
+    "version_rows_range",
     "versions_key",
     "window_start",
 ]
@@ -685,6 +689,49 @@ def fit_fallback_note(expose_id: str, work: Optional[FitWork]) -> Optional[str]:
     """What ``plan`` says of a history whose fit's work passes its budget, or ``None``."""
     said = fit_fallback_sentence(work)
     return None if said is None else f"note: history ({expose_id}): {said}"
+
+
+#: An entity holds at least one version, as :func:`_count_multiset` lays the counts out.
+_FEWEST_VERSIONS = 1
+
+
+def version_rows_range(entities: int, versions: ChildShape) -> Tuple[int, int]:
+    """The version rows that *versions* can add up to over *entities* entities: ``(least, most)``.
+
+    Each class of the shape holds the entities the Largest Remainder Method gives it
+    (:func:`~flux_engine.generator.counts.class_counts`), and an entity of a class takes a count from
+    the class's ``low`` to its ``high``, and at least one. ``least`` is every entity at its class's
+    low and ``most`` every entity at its class's high, so a total outside the two has no counts inside
+    the declared classes.
+    """
+    classes = classes_of(versions.as_member())
+    held = class_counts(entities, classes)
+    least = sum(n * max(c.low, _FEWEST_VERSIONS) for n, c in zip(held, classes, strict=True))
+    most = sum(n * max(c.high, _FEWEST_VERSIONS) for n, c in zip(held, classes, strict=True))
+    return least, most
+
+
+def version_rows_note(
+    expose_id: str, versions: Optional[ChildShape], rows: int, entities: int
+) -> Optional[str]:
+    """What ``plan`` says of a history whose rows no counts inside its declared versions per entity add up to, or ``None``.
+
+    The counted layout scales the declared counts to the rows it is given (KERNEL-SPEC-2 section 8.1),
+    so rows outside :func:`version_rows_range` leave an entity with a count outside its bin: above the
+    top bin, or a class that no entity holds. The sentence names the table, the rows and the rows the declared counts can add up to. Advice only: nothing here changes a count, and no plan document or digest carries it.
+    """
+    if versions is None or entities <= 0:
+        return None
+    least, most = version_rows_range(entities, versions)
+    if least <= rows <= most:
+        return None
+    fit = f"exactly {least}" if least == most else f"{least} to {most}"
+    return (
+        f"note: history ({expose_id}): the {rows} version rows cannot be laid out over its "
+        f"{entities} {'entity' if entities == 1 else 'entities'} within the declared versions per "
+        f"entity, which can add up to {fit} rows, so the layout scales the declared counts to the rows given "
+        "and an entity can take a count outside the declared bins"
+    )
 
 
 def parent_bound_notes(
