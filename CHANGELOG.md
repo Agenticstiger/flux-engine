@@ -120,6 +120,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - Ship leaves the state directory out of the evidence pack, and any state directory an earlier run kept inside the
   bundle, and refuses (`FLX-8003`) a state directory that is the bundle directory itself, or a bundle directory an
   earlier run used as its state directory.
+- The privacy ledger keeps the Laplace curve of each scale it has computed, so a plan that composes the same entries
+  more than once computes each curve once. The values are the same to the last digit, and no plan or golden moves.
 
 ### Fixed
 
