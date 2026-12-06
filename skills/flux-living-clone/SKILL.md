@@ -91,5 +91,5 @@ fluxsim mcp --root .
 
 ## More
 
-- [Run a living clone](https://github.com/Agenticstiger/flux-engine/blob/v0.14.0/docs/reference/cli/clone.md), [serve clones over MCP](https://github.com/Agenticstiger/flux-engine/blob/v0.14.0/docs/reference/cli/mcp.md), and [ADR 0045](https://github.com/Agenticstiger/flux-engine/blob/v0.14.0/docs/adr/0045-a-living-clone-is-reached-through-one-api.md) for the privacy badge and the threat model.
+- [Run a living clone](https://github.com/Agenticstiger/flux-engine/blob/v0.15.0/docs/reference/cli/clone.md), [serve clones over MCP](https://github.com/Agenticstiger/flux-engine/blob/v0.15.0/docs/reference/cli/mcp.md), and [ADR 0045](https://github.com/Agenticstiger/flux-engine/blob/v0.15.0/docs/adr/0045-a-living-clone-is-reached-through-one-api.md) for the privacy badge and the threat model.
 - A refusal with an `FLX` code is read with `fluxsim explain`; the `flux-docs-lookup` skill covers it.

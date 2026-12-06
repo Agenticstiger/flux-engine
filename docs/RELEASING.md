@@ -65,6 +65,12 @@ The package version is the set of strings below, and only that set.
      `## X.Y.Z - YYYY-MM-DD` section.
    - `CITATION.cff`: `version` to `X.Y.Z`, and `date-released` to the date in
      that changelog heading. A test compares both.
+   - `packages/flux-engine-agentic/`: `[project] version` in its `pyproject.toml` and the fallback literal in
+     `src/flux_engine_agentic/__init__.py` to `X.Y.Z`, and its requirement on the engine to
+     `flux-sim-engine>=X.Y,<X.Z`, the line being released. `make test-agentic` installs the built engine wheel
+     with the package, so the CI gate fails while the requirement names the line before. The comment in the
+     `Makefile` that names the engine's line moves with them.
+   - `SECURITY.md`: the supported-versions table, to `X.Y.x` yes and every earlier line no.
    - The two places the docs tests compare with the output of
      `fluxsim --version`: the console block in
      `docs/tutorial/first-evidence-pack.md` and its fixture in
