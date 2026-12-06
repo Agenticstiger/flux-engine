@@ -80,7 +80,10 @@ FLX_2102: ErrorCode = register(
     "engine does not know "
     "(one written by a newer or incompatible version), and one whose emit states a `declaredRows` and "
     "`shortfall` that do not hold together (both are whole numbers, the shortfall is above "
-    "zero, and the declared rows less the generator's rows are the shortfall). A plan is a fixed "
+    "zero, and the declared rows less the generator's rows are the shortfall). A plan with a "
+    "top-level `clone` member is a clone export, and `fluxsim replay` and `fluxsim apply "
+    "--run-id` refuse it with this code too, since running it again would overwrite its files; "
+    "check it with `fluxsim verify` or replay the clone with `fluxsim clone replay`. A plan is a fixed "
     "point once written; re-run `fluxsim plan` to produce a fresh one rather "
     "than editing this one by hand.",
 )

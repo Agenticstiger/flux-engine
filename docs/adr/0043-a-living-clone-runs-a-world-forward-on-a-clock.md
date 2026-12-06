@@ -424,7 +424,7 @@ are in no leaf, manifest, checkpoint or receipt.
   (its histories and the events emits that read them) may differ; anything else that moved is not reproducible
   (exit 1) and the report names it. When the continued emits moved, the leg is not checked (`verify` does not
   regenerate them) and says so; it is reproducible only when nothing moved. `--update-golden` on an export is refused. `fluxsim replay --assert-digest` on an
-  export reports `FLX-2106`: an export is not a recorded run, and the way to replay a clone is `fluxsim clone replay`. What `ship` wrote for the recorded run (the scorecard, the evidence report,
+  export, like `fluxsim replay` and `fluxsim apply --run-id` on one, reports `FLX-2102`: an export is not a recorded run, and the way to replay a clone is `fluxsim clone replay`. What `ship` wrote for the recorded run (the scorecard, the evidence report,
   the accuracy and calibration records, the sink receipts and any `fidelity-record-*.json`) is left out, because a
   record of a committed slice of the recorded run is not one of the export; the report names what was left out, and
   `ship` run on the export gives it its own evidence. The run is staged inside the target, as `DIR/.export-<hex>`, and

@@ -923,7 +923,25 @@ def _discrete_gaussian_curve(sigma: Decimal, sensitivity: Decimal) -> list[Decim
     return [_div_up(_mul_up(squared, alpha), den_lo) for alpha in ORDERS]
 
 
-def _laplace_curve(scale: Decimal) -> list[Decimal]:
+def _laplace_curve(scale: Decimal) -> tuple[Decimal, ...]:
+    """The curve of :func:`_laplace_curve_values`, kept for each scale as it is written.
+
+    A plan composes the same entries more than once, and one scale takes about 20 milliseconds to
+    bound. The curve is a pure function of the scale (the arithmetic is :data:`_CTX`, never the
+    thread's), so the very values come back. The key is the scale and the way it is written:
+    ``2`` and ``2.0`` are equal but are written differently, and a curve keeps the exponent of the
+    scale it was made from. A computation that overflows raises and is not kept.
+    """
+    return _laplace_curve_of(scale, str(scale))
+
+
+@lru_cache(maxsize=256)
+def _laplace_curve_of(scale: Decimal, written: str) -> tuple[Decimal, ...]:
+    """The curve of *scale*; *written* is its text, so equal scales written apart are kept apart."""
+    return tuple(_laplace_curve_values(scale))
+
+
+def _laplace_curve_values(scale: Decimal) -> list[Decimal]:
     """Mironov 2017, Proposition 6, with ``epsilon = 1 / scale``.
 
     ``eps + ln(1 + (a - 1) (exp((1 - 2a) eps) - 1) / (2a - 1)) / (a - 1)``. The inner term is

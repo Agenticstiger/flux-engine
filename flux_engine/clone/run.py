@@ -778,6 +778,13 @@ def _genesis(
     layout = RunLayout.for_state_dir(state, run_id)
     layout.require_real_dirs()
     plan_document = load_recorded_plan(layout)
+    if "clone" in plan_document:
+        raise FluxError(
+            FLX_3407,
+            f"run {run_id!r} is a clone export, a record of a clone as of a tick, not a recorded "
+            "run a clone can start from: start a clone from the run it was made from, check the "
+            "export with `fluxsim verify`, or replay its clone with `fluxsim clone replay`",
+        )
     kernel = plan_kernel(plan_document)
     current = recompute_input_digest(bundle_dir, kernel=kernel)
     if current != plan_document["inputDigest"]:
