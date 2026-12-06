@@ -42,9 +42,33 @@ EXTENSION_VECTORS = REPO_ROOT / "tests" / "vectors" / "expr2-vectors.json"
 #: copying the file from forge-cli unchanged and updating both.
 SHARED_SOURCE = (
     "Agenticstiger/forge-cli fluid_build/fluid_sql/fluid-sql-vectors.json, "
-    "vectorsVersion 1.1.0, at commit 1d7f6dc269795a8d7bbabdfe6f3f6e6c2ac43867"
+    "vectorsVersion 1.2.0, at commit 18ae44afa2b6957cea360ca34e4258be19aa802d"
 )
-SHARED_SHA256 = "ba7a6211f60d2c7a8a596b7f0e1bc8e8b6d9e020e3beb4b4e538cf9a7cb91d56"
+SHARED_SHA256 = "07c051ea6c1f4723e739d1d28ef1c720c4b443059c4cdd71b72dea9b1050ed69"
+
+_WINDOW_LINK = "; refused as FLX-6106 (paths across a validity-window link)"
+
+#: The vectors of the shared file that flux-expr/2 does not pass yet, each with why. They are the ones that read a
+#: relationship to a table with a validity window by its entity or as of a date column (the file's ``naturalKey``,
+#: ``stableColumns``, ``toColumns`` and ``asOf``): flux-expr/2 refuses a path across such a relationship
+#: (``FLX-6106``) whatever it names, so it refuses a column of a versioned table where the file accepts it, and
+#: says ``FLX-6106`` where the file says an unknown column. The three vectors of the same group that expect a
+#: refusal for the validity window pass, and run as any other. Each listed vector is expected to fail, strictly,
+#: so a change that makes one pass fails the test until its entry is deleted.
+NOT_READ_YET: Dict[str, str] = {
+    "versioned-by-entity-stable": "a column stable per entity, read through a relationship to its entity"
+    + _WINDOW_LINK,
+    "versioned-by-entity-key": "the natural key, read through a relationship to its entity"
+    + _WINDOW_LINK,
+    "versioned-as-of-any-column": "any column, read through a relationship as of a date column"
+    + _WINDOW_LINK,
+    "versioned-as-of-value": "a value read through a relationship as of a date column"
+    + _WINDOW_LINK,
+    "versioned-as-of-unknown-column": "an unknown column named through a relationship as of a date column"
+    + _WINDOW_LINK,
+    "versioned-by-entity-unknown-column": "an unknown column named through a relationship to an entity"
+    + _WINDOW_LINK,
+}
 
 #: The one model of a file in fluid-sql-vectors.json's shape, whose exposes
 #: are the file's ``models``.
