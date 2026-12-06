@@ -265,6 +265,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - For a bundle with a YAML file of several documents, `clone up` names the clone's default folder differently. Such
   a file was skipped when the clone was named, so a Simulation in it was not seen and the clone took the bundle
   directory's name; each document is now read, so the clone is named after the Simulation.
+- `fluxsim verify --statement-key` given without `--statement` was ignored and the run was verified as if no key
+  were given. It is now a usage error (exit 2), and the Python API's `verify` refuses a `statement_key` given
+  without a `statement` (`FLX-4011`). `--statement` without a key was already refused, with `FLX-4011` and exit 1.
 
 ### Security
 
