@@ -18,6 +18,8 @@ the weakest of the profile's and every declared plugin's.
 
 **Amended 2026-12-01:** in profile format `1-6-0`, a reference table the unit does not reach and that relates into no reached table, and a tracked column's structural moves, no longer keep a profile from `P3`; a release that states `covers: partial` is never `P3` (see the last amendment).
 
+**Amended 2026-12-06:** a profile of format `1-7-0` may state the confidentiality of its source: a classification, a tier and the transforms its owner applied. These are a separate axis from the grade, and neither is read from the other (see the last amendment).
+
 ## Context
 
 Borrow-before-build search: "NIST SP 800-226 differential privacy guarantees" (2026-11-21); fetched
@@ -206,3 +208,29 @@ document of an earlier format is graded as before.
 The Consequences' "a profile that mixes noisy and exact statistics is `P1`" reads, for `1-6-0`, with the two
 exceptions above: the fixed reference tables and the structural cells are neither noisy nor exact statistics of the
 records.
+
+## Amendment of 2026-12-06: confidentiality is a separate axis from the grade
+
+Profile format `1-7-0` (PROFILE-SPEC.md, sections 5c and 8) lets a profile state the classification of its source, the
+sensitivity of its columns, its tier and the transforms its owner applied before releasing it. The grade and these
+statements answer different questions, and neither is read from the other.
+
+1. **Two axes.** The grade says what a release guarantees about the records it was made from: differential privacy at
+   `P3`, exact statistics under disclosure rules at `P1`. A tier says how much of a source's confidential figures a
+   release gives to whoever may read the profile. A coarse or a distorted profile is graded as any other, by the
+   statistics it holds, and never higher for being coarse or distorted. A release that holds noisy statistics keeps the
+   grade its noise earns, and the tier changes none of it.
+2. **The floor is read from the contract.** A column's sensitivity sets the minimum grade of a run that generates it,
+   as point 7 of the Decision says: `pii`, `phi`, `restricted`, `pseudonymized` and `tokenized` need `P3` or stronger, or `P0`, and
+   `confidential` and `internal` need `P1`. A tier meets no floor: a `restricted` column is generated from a private
+   release or from no data, whatever tier a profile states. The block repeats what the owner took from the contract. It never raises or
+   lowers a floor, and a block that disagrees with the contract is the profiler's statement and nothing more.
+3. **What the engine does with the block.** It carries the classification, the tier and the transforms to the files of a
+   run and to `verify`'s report, and it assumes nothing about the absolute values, the calendar anchor or the level
+   names of a transformed column. It grades on none of it, and it refuses nothing for it beyond the profile's own
+   consistency (`FLX-5036`).
+4. **Why a separate axis.** One mechanism for both would make the grade carry a claim it cannot check. The grade of a
+   release rests on a noise scale the reader verifies in exact arithmetic (ADR 0019). A transform's size rests on a
+   secret the profile never holds, so the reader can check what the document shows and cannot check how far a figure
+   was moved. The block states what the owner did, as the cover of a release does (ADR 0041), and a clearance check
+   that compares a tier with an audience belongs to the tools that know the audience.

@@ -833,6 +833,19 @@ directory with `--generator-path`.
   reason. A clone whose name is swapped for another directory while it is removed is put back and kept, and a half
   removed clone a cut sweep left is finished only while it holds `clone.json`, `leaves.ndjson` or `segments`. The
   Python facade gains `clone_export`, `clone_fork` and `clone_gc`.
+- Profile format 1-7-0, profile request format 1-5-0 and scorecard format 1-6-0 (PROFILE-SPEC.md section 5c,
+  PROFILE-REQUEST-SPEC.md section 10, SCORECARD-SPEC.md section 5a, `profile-1-7.schema.json`,
+  `scorecard-1-6.schema.json` and their examples; ADR 0020 amended). A profile may hold a `confidentiality` block: the
+  source's classification, a tier (`full`, `coarse`, `distorted`, or the last two together), each column's sensitivity,
+  the transforms applied before the release (`scale`, `shift` or `permute`, each with a family and never a parameter),
+  the limits a coarse release kept, and the statistics that involve a sensitive column, with a distortion band for each
+  statistic of a scaled column. A profile request may ask for a tier, for limits that tighten the profiler's own, and
+  for transforms. The files of a run planned from such a profile carry `flux.classification`, `flux.tier`,
+  `flux.transforms` and `flux.sensitivity` in their schema metadata, apart from `flux.header`, with `outputDigest`
+  unchanged, and `verify` reports them. A scorecard of a run that pins no profile is scored against what its bundle
+  declares and says so in a `reference` member. A key's range is closed, so a range of one key has `min` equal to `max`.
+  The grade reads none of the block. The readers, `init`, the sinks and `verify` follow in later changes; every earlier
+  document reads as it did and keeps its digest. No bundle, plan or golden changes.
 
 ## 0.14.0 - 2026-11-29
 
