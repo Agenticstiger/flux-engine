@@ -113,9 +113,9 @@ def test_a_flux_spec_version_is_read_to_its_patch(version: str, parts: tuple) ->
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("version", ["0.5.5", "0.5.9", "0.6.0", "0.6.3"])
+@pytest.mark.parametrize("version", ["0.6.0", "0.6.3", "0.6.9"])
 def test_a_supported_flux_spec_is_accepted(monkeypatch: pytest.MonkeyPatch, version: str) -> None:
-    """Every release inside the pinned range is read as it is, 0.6.x alongside 0.5.5 and later."""
+    """Every release inside the pinned range, 0.6.0 up to but not including 0.7, is read as it is."""
     import flux_engine.spec as shim
 
     fake = types.ModuleType("flux_spec")
@@ -125,7 +125,7 @@ def test_a_supported_flux_spec_is_accepted(monkeypatch: pytest.MonkeyPatch, vers
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("version", ["9.9.0", "0.7.0", "0.5.4", "0.5.3"])
+@pytest.mark.parametrize("version", ["9.9.0", "0.7.0", "0.5.9", "0.5.5", "0.5.4", "0.5.3"])
 def test_an_unsupported_flux_spec_is_refused_rather_than_used(
     monkeypatch: pytest.MonkeyPatch, version: str
 ) -> None:
