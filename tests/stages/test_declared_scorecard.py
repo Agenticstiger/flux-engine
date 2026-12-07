@@ -769,3 +769,76 @@ def test_a_property_that_is_refused_leaves_verify_and_ship_passing(
     uri = _committed_slice(gym, tmp_path / "slice.ndjson")
     shipped = gym.ship(tmp_path / "out", committed_slice={EXPOSE: uri})
     assert shipped.success, shipped.stderr
+
+
+_PLAYBACK = """fluxVersion: "0.5.0"
+kind: Playback
+id: pb-gym
+name: Gym history
+metadata:
+  owner:
+    team: gym
+spec:
+  worldRef: world-gym
+  sourceStream: kafka://gym.visits.v1
+  personaMapping:
+    - behaviorPattern: "visits >= 2"
+      mapToPersona: persona-gym
+  calibration:
+    targets: [population.lifecycleMix]
+    window: P90D
+    method: mle
+  drift: { metric: psi, threshold: 0.2, onBreach: warn }
+  scorecard:
+    backtestWindow: P90D
+    grade: B
+    intervalCoverage: 0.92
+    credibility: 0.995
+"""
+
+#: Tolerances so tight that the properties come out outside, which leaves the score a little below 1.
+_TIGHT_PROPERTIES = """
+            - property: mean
+              column: fee
+              tolerance: { type: absolute, value: "0.0001" }
+            - property: marginalHistogram
+              column: minutes
+              bins: ['0', '30', '60', '120']
+              tolerance: { type: distance, measure: totalVariation, max: "0.0001" }
+"""
+
+
+def _gym_with_a_floor(root: Path, floor: str) -> Gym:
+    """A gym that declares *floor* and pins no profile, with a Playback whose credibility allows it."""
+    simulation = _SIMULATION.replace(
+        "      exposeId: visit\n", f"      exposeId: visit\n      minCredibility: {floor}\n"
+    )
+    bundle = write_gym(root, _TIGHT_PROPERTIES, simulation_text=simulation)
+    (bundle / "playback.flux.yml").write_text(_PLAYBACK, "utf-8")
+    state = root / "state"
+    applied = run(bundle, state_dir=state)
+    assert applied.success, applied.stderr
+    made = Gym.__new__(Gym)
+    made.bundle, made.state = bundle, state
+    made.run_id = applied.artifacts["plan"]["run_id"]
+    made.run_dir = state / "runs" / made.run_id
+    return made
+
+
+def test_a_declared_floor_the_measured_score_misses_fails_a_run_that_pins_no_profile(
+    tmp_path: Path,
+) -> None:
+    """The floor is read against the score the run measures, not only against the Playback's claim."""
+    missed = _gym_with_a_floor(tmp_path / "missed", "0.99")
+    met = _gym_with_a_floor(tmp_path / "met", "0.95")
+
+    failed = missed.verify()
+    passed = met.verify()
+
+    assert failed.exit_code == 1, failed.stderr
+    assert "is below minCredibility 0.99" in failed.stderr
+    assert _document(failed)["met"] is False
+    assert json.loads((missed.run_dir / SCORECARD_FILE).read_bytes())["met"] is False
+    assert passed.success, passed.stderr
+    assert "meets minCredibility 0.95" in passed.stdout
+    assert _document(passed)["met"] is True
