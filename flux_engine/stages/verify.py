@@ -1809,6 +1809,9 @@ class ProfileLegs:
     calendar: Optional["CalendarChecks"] = None
     #: The exposure lines of the profile's published exposures (ADR 0025 section 8); ``None`` when it publishes none.
     exposure: Optional["ExposureChecks"] = None
+    #: What the profile's confidentiality block says (:func:`flux_engine.stages._confidentiality.verify_report`);
+    #: ``None`` for a profile that holds none, which adds no key and no line.
+    confidentiality: Optional[Dict[str, Any]] = None
 
     def unsliced(self, expose_id: str) -> Dict[str, Any]:
         """The fidelity leg of an emit handed no committed slice."""
@@ -1885,6 +1888,8 @@ class ProfileLegs:
             extra.update(self.calendar.artifact())
         if self.exposure is not None:
             extra.update(self.exposure.artifact())
+        if self.confidentiality is not None:
+            extra["confidentiality"] = self.confidentiality
         if self.sample is not None and self.sampled is not None:
             extra["sample"] = {
                 **self.sample.to_document(),
@@ -1899,6 +1904,10 @@ class ProfileLegs:
             found = found + self.calendar.text()
         if self.exposure is not None:
             found = found + self.exposure.text()
+        if self.confidentiality is not None:
+            from flux_engine.stages._confidentiality import report_lines
+
+            found = found + report_lines(self.confidentiality)
         if self.scorecard is not None:
             return found + [f"  {line}" for line in self.scorecard.summary_lines()]
         if self.leg is not None:
@@ -2179,6 +2188,13 @@ def _declared_legs(
         scorecard=scorecard,
         leg={"status": "computed", "met": scorecard.met, "document": scorecard.to_document()},
     )
+
+
+def _confidentiality_of(paired: Optional["PinnedProfile"]) -> Optional[Dict[str, Any]]:
+    """The block of the profile the run is scored against, as ``verify`` reports it, or ``None``."""
+    from flux_engine.stages._confidentiality import verify_report
+
+    return verify_report(paired.profile) if paired is not None else None
 
 
 def _calendar_checks(
@@ -3343,7 +3359,7 @@ def _run_legs(
         module=module,
         queries=queries.dimension if queries is not None else None,
     )
-    against = replace(against, module=module)
+    against = replace(against, module=module, confidentiality=_confidentiality_of(paired))
     if scored is not None and against.pinned is not None:
         shaped = shaped_columns(bundle_directory, receipt, loaded.recorded_plan)
         against = replace(

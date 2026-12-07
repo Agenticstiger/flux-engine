@@ -48,7 +48,7 @@ so one run and one profile give the same bytes everywhere.
 | Key | Holds |
 |---|---|
 | `_producer` | A URI naming the tool that wrote the scorecard. |
-| `_schemaURL` | The schema's `$id`. The format version is part of it. A scorecard names `1-6-0` only when it holds the `reference` member; otherwise it names `1-5-0` only when it holds a `rankCorrelation` row or a property row with `groupByBins` (§3), or a children-per-parent row grouped by a parent column; otherwise it names `1-4-0` only when it holds a children-per-parent row or a calendar row (§3), a property row that carries the `sampling` member of its `widening` (§9a), or the `queries` member of the `queries` dimension (§3a), or the top-level `overlay` member; otherwise it names `1-3-0` when it holds a fact or a relationship row (§3) or a property compared with a noisy statistic (§9), and every other scorecard names `1-2-0`, each keeping the bytes that format wrote. |
+| `_schemaURL` | The schema's `$id`. The format version is part of it. A scorecard names `1-6-0` only when it holds the `reference` member or a `skipped` query row (§3a); otherwise it names `1-5-0` only when it holds a `rankCorrelation` row or a property row with `groupByBins` (§3), or a children-per-parent row grouped by a parent column; otherwise it names `1-4-0` only when it holds a children-per-parent row or a calendar row (§3), a property row that carries the `sampling` member of its `widening` (§9a), or the `queries` member of the `queries` dimension (§3a), or the top-level `overlay` member; otherwise it names `1-3-0` when it holds a fact or a relationship row (§3) or a property compared with a noisy statistic (§9), and every other scorecard names `1-2-0`, each keeping the bytes that format wrote. |
 | `run` | `runId`, `planDigest` and `runDigest` of the run scored. |
 | `profile` | `digest`, the pinned profile's `jcs-document` digest. A scorecard holds exactly one of `profile` and `reference`. |
 | `reference` | Format `1-6-0`, for a run that pins no profile: `{ "kind": "declarations" }`. The properties are scored against what the run's bundle declares (§5a), and the scorecard holds no `profile`. |
@@ -324,7 +324,18 @@ A `counted` member holds:
   `withheld` (the profile withheld the cell its rate would come from), `timedOut` or `outOfMemory` (the query
   passed its limit), `crashed` (the query process died), `error` (DuckDB refused the text at execution), each with
   a `reason` that names no value, or `versionsDiffer` (the bundle
-  recorded a sqlglot version other than the one running, so the query is never compared).
+  recorded a sqlglot version other than the one running, so the query is never compared), or `skipped` (format
+  `1-6-0`: the profile the query takes its target from holds a `confidentiality` block (PROFILE-SPEC.md section 5c)
+  and the query reads a transformed column in any form other than a provably relative one: a count or share of rows,
+  a ratio of two quantities of one `scale` family, an order comparison between two columns of one `shift` family or a `scale` column set against an average, sum or extreme of a column of its family (a `shift` column against an extreme), with no literal and no arithmetic;
+  every other form is skipped, so the rule fails closed. A query is also skipped when it names an exact figure of a
+  perturbed statistic and carries no tolerance). A skipped row holds no count, rate, target or gap, `met` is `null`, and its `reason` is
+  `names an absolute value of a transformed column <table>.<column>` (`of <table>` when the column cannot be resolved) or `names an exact figure of a perturbed
+  statistic <JSON pointer>`: a column or a pointer, never a value. A skipped query neither meets nor misses a
+  tolerance and is in no share, as a query with no target is. In the dimension's `counts` it is `censored`, not
+  `scored` and not `refused`; the coverage of the run (§3) is of the profile's properties and does not read it.
+  A scorecard that holds a skipped row names `1-6-0`; every other scorecard names the format it named before, byte
+  for byte. [`scorecard-1-6-skipped-example.json`](scorecard-1-6-skipped-example.json) is one.
 - **Targets.** A calibration query's target is the `true` count over `k` of the entry of its name in the
   `queries` section of the profile the bundle pins, per group of its `groupBy` column for profile format
   `1-3-0`. A held-out query's target is read the same way from the profile given to `verify --held-out`, which

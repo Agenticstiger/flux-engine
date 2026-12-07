@@ -24,7 +24,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from importlib.metadata import version as _distribution_version
 from pathlib import Path
-from typing import Any, List, Mapping, Optional, Tuple, Union
+from typing import Any, List, Mapping, Optional, Sequence, Tuple, Union
 
 from flux_engine.api.emit import EmitHeader
 from flux_engine.concordance.queries import (
@@ -272,6 +272,30 @@ def count_queries(
         return _not_counted(f"the queries were refused ({error.code.code})", error=error)
 
 
+def _rows(
+    plan: QueriesPlan,
+    checked: Sequence[Any],
+    counts: Optional[List[Any]],
+    pinned: Optional[PinnedProfile],
+) -> Tuple[Any, ...]:
+    """The row of each query: counted and set against its target, then the skipped ones set aside."""
+    from flux_engine.consumers.outcome import profile_targets, query_rows
+    from flux_engine.stages._query_skips import skip_rows, skipped_queries
+
+    held_out = plan.held_out.profile if plan.held_out is not None else None
+    held_targets = profile_targets(held_out) if held_out is not None else None
+    pinned_profile = pinned.profile if pinned is not None else None
+    rows = query_rows(
+        plan.registry,
+        {query.id: query.digest for query in checked},
+        counts,
+        profile_targets(pinned_profile) if pinned_profile is not None else None,
+        held_targets,
+    )
+    notes = skipped_queries(plan.registry, checked, plan.schema, pinned_profile, held_out)
+    return skip_rows(rows, notes)
+
+
 def _count(
     plan: QueriesPlan,
     layout: RunLayout,
@@ -280,7 +304,6 @@ def _count(
     pinned: Optional[PinnedProfile],
 ) -> QueriesLeg:
     from flux_engine.consumers.check import SQLGLOT_VERSION
-    from flux_engine.consumers.outcome import profile_targets, query_rows
     from flux_engine.consumers.requirements import (
         check_requirements,
         derive_requirements,
@@ -329,13 +352,7 @@ def _count(
         versions = QueryVersions(
             duckdb=batch.versions.duckdb, sqlglot=SQLGLOT_VERSION, pyarrow=batch.versions.pyarrow
         )
-    rows = query_rows(
-        registry,
-        {query.id: query.digest for query in checked.queries},
-        counts,
-        profile_targets(pinned.profile) if pinned is not None else None,
-        profile_targets(plan.held_out.profile) if plan.held_out is not None else None,
-    )
+    rows = _rows(plan, checked.queries, counts, pinned)
     dimension = QueriesDimension(
         queries=rows,
         requirements=tuple(

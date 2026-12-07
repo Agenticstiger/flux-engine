@@ -377,6 +377,10 @@
           "type": "object",
           "description": "The consumers' queries dimension."
         },
+        "confidentiality": {
+          "type": "object",
+          "description": "The confidentiality block of the profile the run is scored against: its classification, tier, transforms (table, column, kind, family) and the pointers of its perturbed statistics. Present only when the profile holds the block."
+        },
         "parameterRegister": {
           "type": "object",
           "description": "The shares of the parameter register."

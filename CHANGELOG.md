@@ -35,14 +35,14 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `flux.transforms` and `flux.sensitivity` in their schema metadata, apart from `flux.header`, with `outputDigest`
   unchanged, and `verify` reports them. A scorecard of a run that pins no profile is scored against what its bundle
   declares and says so in a `reference` member. A key's range is closed, so a range of one key has `min` equal to `max`.
-  The grade reads none of the block. The readers, `init`, the sinks and `verify` follow in later changes; every earlier
+  The grade reads none of the block. Every earlier
   document reads as it did and keeps its digest. No bundle, plan or golden changes.
 - Profile format 1-7-0 gains a statistic-level perturbation marker (PROFILE-SPEC.md section 5c,
-  `profile-1-7.schema.json` and its example; no new format number, since 1-7-0 is not yet read). An entry of
+  `profile-1-7.schema.json` and its example; no new format number). An entry of
   `confidentiality.sensitiveStatistics` may hold `"perturbed": true`, which says that the cells the statistic publishes
   carry keyed cell perturbation. It marks the statistic and no cell, and records no parameter, key or table. A perturbed
   entry holds no `distortion`, needs a tier that names `distorted`, and lets that tier go without `transforms`; a
-  distorted profile holds a non-empty `transforms` or a perturbed entry. The reader follows in a later change.
+  distorted profile holds a non-empty `transforms` or a perturbed entry.
 - `fluxsim verify` leaves the scorecard it forms. A run whose plan pins a profile, verified with that profile, gets
   `scorecard.json` in its run directory whether it passes or not: the document `--json` carries as
   `artifacts.scorecard.document`, written as `ship` writes it, so the file holds the bytes `ship` packs for the same
@@ -94,6 +94,35 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   outside or refused fails neither `verify` nor `ship`, and only a measured `minCredibility` floor and the lines that
   fail the run (a rule, calendar or exposure line) withhold, the last also making `met` false. A run that pins a
   profile is unchanged.
+- `flux-stats` reads profile format 1-7-0 and its `confidentiality` block (PROFILE-SPEC.md section 5c): the
+  classification, the tier, each column's sensitivity, the transforms, the coarsening limits and the sensitive
+  statistics with their distortion bands or perturbation marker. A document that breaks the rules of the block is
+  refused, naming where and never repeating a value; every earlier format reads as it did.
+- `fluxsim init`, `plan`, `run` and `verify` take a 1-7-0 profile whose columns were transformed before release. The
+  engine assumes nothing about the absolute values, the calendar or the level names of a scaled, shifted or permuted
+  column, and plans from the profile as it stands. No bundle, plan or golden changes for a profile without the block.
+- `flux-stats` reads profile request format 1-5-0: the `tier` (`full` or `coarse`), the `coarsening` limits and the
+  `transforms` of PROFILE-REQUEST-SPEC.md section 10. A request that breaks their rules is refused with `FLX-5038`,
+  naming where and never repeating a value; a request without the keys reads as it did.
+- A plan from a profile that holds a `confidentiality` block records it under `confidentiality`: the classification,
+  the tier, and for each table its class, its transforms (column, family, kind) and the sensitivity of its columns,
+  never a factor, an offset or a measured value. The Parquet and Arrow IPC sinks read that key from the recorded plan
+  and write `flux.classification`, `flux.tier`, `flux.transforms` and `flux.sensitivity` into each file's schema
+  metadata, apart from `flux.header`; `outputDigest` is unchanged. A plan from a profile without the block has no key,
+  and every file is what it was.
+- `verify` reports the classification, the tier, the transforms (table, column, kind and family) and the JSON pointers
+  of the perturbed statistics of a profile that holds a `confidentiality` block, beside the grade and under a
+  `confidentiality` key of `--json`. It names no factor, offset, permutation or value, the run is scored as before,
+  and a verify of a profile without the block prints and emits what it did.
+- `verify` does not run a consumer question against a profile that holds a `confidentiality` block when the question
+  reads a transformed column (`permute`, `scale` or `shift`) in any form other than a provably relative one, or names
+  an exact count that a perturbed statistic publishes and carries no `tolerance`. The relative forms are a count or
+  share of rows, a ratio of two quantities of one `scale` family, an order comparison between two columns of one
+  `shift` family, and a `scale` column set against an average, sum or extreme of a column of its family (a `shift`
+  column against an extreme) with no literal and no arithmetic; a negation, a function, arithmetic, a case, a cast or a form that cannot be resolved is skipped, so
+  the rule fails closed. The scorecard's `queries` dimension names it with the new status `skipped` of scorecard
+  format 1-6-0 and a note that names the column or the pointer and no value; it is in no share and a scorecard
+  without a skipped row keeps its format and bytes. A profile without the block skips nothing.
 
 ### Fixed
 - A refusal that quotes a whole number of hundreds of digits quotes its first and last digits and its digit count

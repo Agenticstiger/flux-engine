@@ -21,7 +21,7 @@ import re
 import unicodedata
 from decimal import Decimal
 from fractions import Fraction
-from typing import Any, List, Optional, Sequence
+from typing import Any, Callable, List, Mapping, Optional, Sequence
 
 from flux_stats.errors import FluxError, register
 
@@ -30,6 +30,7 @@ __all__ = [
     "MAX_SAFE_COUNT",
     "MOST_DIGITS",
     "normal_text",
+    "object_with_keys",
     "read_count",
     "read_decimal",
     "read_units",
@@ -91,6 +92,36 @@ _UNITS = re.compile(r"-?(0|[1-9][0-9]*)")
 def refuse(where: str, problem: str) -> FluxError:
     """The ``FLX-5036`` refusal for the entry at *where*."""
     return FluxError(FLX_5036, f"{where}: {problem}")
+
+
+def object_with_keys(
+    value: Any,
+    where: str,
+    required: Sequence[str],
+    optional: Sequence[str],
+    fail: Callable[[str, str], FluxError],
+    *,
+    spell: bool,
+) -> Mapping[str, Any]:
+    """*value* when it is a mapping of exactly the *required* keys and any *optional* ones.
+
+    A refusal is made by *fail*. With *spell* it names the first stray or missing key; without it a
+    stray key is refused unspelled, so a refusal never repeats a key the document invented.
+    """
+    if not isinstance(value, Mapping):
+        raise fail(where, f"expected a mapping, got {type(value).__name__}")
+    if not all(isinstance(key, str) for key in value):
+        raise fail(where, "a key is not a string")
+    unknown = sorted(set(value) - set(required) - set(optional))
+    if unknown:
+        raise fail(
+            where,
+            f"unknown key {unknown[0]!r}" if spell else "holds a key the format does not define",
+        )
+    missing = sorted(set(required) - set(value))
+    if missing:
+        raise fail(where, f"missing key {missing[0]!r}")
+    return value
 
 
 def _class_of(value: Any) -> str:

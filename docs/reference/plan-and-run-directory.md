@@ -64,6 +64,7 @@ Top level:
 | `maxRows` | The budget `--max-rows` set for the rows a periodic emit may derive, when it is not the default. |
 | `rangeSetters` | `"held"`: a range of the contract cut a history's layout or the periods of a periods entry. |
 | `dateRanges` | `"cut"`: a column's dates were cut at the range its contract declares. |
+| `confidentiality` | The class, the tier and, for each table the pinned profile describes, the class, the transforms and the sensitivities its `confidentiality` block states, as names and classes only. It is written only when the pinned profile holds the block, and it holds no factor, offset, permutation or measured value. `planDigest` covers it. A plan without the key is the plan the engine wrote before the block existed. |
 | `projectedGivens` | `"afterProjection"`: a column drawn `given` a column of a history's version is drawn after the projection, given the level the version holds. `"afterOverrides"`: the same, where a periods entry's kinds override the column it is drawn given. |
 | `projectedReads` | `"final"`: a link into a projected emit reads the rows the projected emit writes. |
 | `historyEndShare` | `"entities"`: a history's `end` share is a share of every entity. It is written only when a history's `end` entry leaves some entity unable to end. A plan without the key (engine 0.11.1 or earlier) replays with the share taken over only the entities that can end. |

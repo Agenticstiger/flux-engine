@@ -127,7 +127,8 @@ SCHEMA_URL_1_5_0 = (
 )
 
 #: Format ``1-6-0``, written only by a scorecard that holds the ``reference`` member, which a run
-#: that pins no profile has in place of ``profile`` (SCORECARD-SPEC.md §5a).
+#: that pins no profile has in place of ``profile`` (SCORECARD-SPEC.md §5a), or a ``skipped`` query
+#: row (§3a): every other scorecard keeps the format it named before, byte for byte.
 SCHEMA_URL_1_6_0 = (
     "https://agenticstiger.github.io/flux/engine/spec/scorecard/1-6-0/FluxScorecard.json"
 )
@@ -865,7 +866,10 @@ class Scorecard:
     def _format(self) -> str:
         """The schema the document names: the oldest format that can hold every row it has."""
         rows = [prop for table in self.tables for prop in table.properties]
-        if self.profile_digest is None:
+        if self.profile_digest is None or (
+            self.queries is not None
+            and any(row.status == "skipped" for row in self.queries.queries)
+        ):
             return SCHEMA_URL_1_6_0
         if any(_holds_1_5_0(prop) for prop in rows):
             return SCHEMA_URL_1_5_0

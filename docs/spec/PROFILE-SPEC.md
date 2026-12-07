@@ -56,7 +56,7 @@ A profile is one JSON object (RFC 8259) in UTF-8.
 | Key | Required | Holds |
 |---|---|---|
 | `_producer` | yes | A URI naming the tool that wrote the profile. |
-| `_schemaURL` | yes | The `$id` of the format the document is written in. This engine reads formats `1-0-0` to `1-6-0` today, and `1-7-0` once its reader follows (§8, §5c). It refuses any other URL. |
+| `_schemaURL` | yes | The `$id` of the format the document is written in. This engine reads formats `1-0-0` to `1-7-0` (§8, §5c). It refuses any other URL. |
 | `encoding` | yes | The grid that encoded quantities were formed on (§2). |
 | `disclosureRules` | yes | The disclosure rules, by name (§2). |
 | `tables` | yes | One entry per table, keyed by the FLUID `exposeId` it conforms to (§5). |
@@ -1161,8 +1161,8 @@ column, since they give a finer curve, or the true count of levels, than the lim
 list and the metrics of each sensitive column (`coarse-unbinned`).
 
 No statistic involves two sensitive columns. The reader checks this only on the `sensitiveStatistics` entries of a coarse
-profile, none of which lists more than one column, and on the `columnPairs` entries and the cliques of a table whose
-columns are all sensitive. That a statistic does not involve a second sensitive column through its `groupBy`,
+profile, none of which lists more than one column, and on each `columnPairs` entry and each clique whose columns
+are all sensitive. That a statistic does not involve a second sensitive column through its `groupBy`,
 `groupByBins`, `per` or `groupByLink` is the writer's duty, and the writer lists that involvement in the entry's `columns`.
 
 **Transforms.** An entry of `transforms` is exactly `{ "table", "column", "kind", "family" }`. `table` is a key of the
@@ -1189,8 +1189,10 @@ An entry records what was done and never how much. No factor, offset or permutat
 from, is in a profile, in a file a run writes from it, or in what `verify` reports. A reader takes the numbers of a
 transformed column as the profile's own. Nothing in them is the source's, so the engine assumes nothing about the
 absolute value, the calendar anchor or the level names of such a column. A consumer's question (CONSUMER-QUERIES-SPEC)
-that names one of them is not run against the profile, `verify` names it as skipped, and a question stated in relative
-terms runs.
+that reads one of them is not run against the profile and `verify` names it as skipped, unless it is one of these
+relative forms: a count or share of rows, a ratio of two quantities of one `scale` family, or an order comparison
+between two columns of one `shift` family or a `scale` column set against an average, sum or extreme of a column of its family (a `shift` column against an extreme), with no literal and no arithmetic. The rule is fail-closed: a negation, a function, arithmetic, a case, a cast
+or a form the engine cannot resolve skips the question too.
 
 **The statistics.** `sensitiveStatistics` lists the statistics and column metrics that involve a sensitive column. An
 entry holds `at` and `columns`, and `distortion` or `perturbed` where this section says so:
@@ -1239,7 +1241,7 @@ transform has the same effect on a band, so an owner who uses one publishes a si
 `transforms`. The cells of a perturbed statistic need not add up to its published total. A reader takes the numbers as
 the profile's own. A consumer question (CONSUMER-QUERIES-SPEC) that names an exact amount or count that a perturbed
 statistic publishes is not run against the profile, `verify` names it as skipped, and a question that carries a
-tolerance runs. A statistic marked perturbed earns no grade for that mark (ADR 0020).
+tolerance is not skipped for that reason (the rule for a transformed column in section 5c still applies). A statistic marked perturbed earns no grade for that mark (ADR 0020).
 
 **What is a reader rule and what a writer's.** The reader refuses, with `FLX-5036`, a `transforms` list that is not
 sorted by `table` and then `column`, or that names a column twice, a `sensitiveStatistics` list that is not sorted by
@@ -1472,7 +1474,7 @@ Format `1-7-0` adds the top-level `confidentiality` block (§5c), optional and a
 `1-7-0`, and one that names an earlier format and holds it is refused (`FLX-5036`). A document that holds none reads as
 it did and keeps its digest. The schema `profile-1-7.schema.json` validates documents of formats `1-0-0` to `1-7-0`,
 and the earlier schemas are kept as published. The same block may mark a statistic `perturbed` (§5c), which lets a
-distorted tier go without `transforms`. The readers follow in a later change.
+distorted tier go without `transforms`. The profile reader reads format `1-7-0`.
 
 Every addition is an aggregate that a profiler computes where the data
 lives. The engine still reads no record, and `flux_stats` still imports

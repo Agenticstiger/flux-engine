@@ -22,8 +22,9 @@ from flux_engine.seam.consumers import ConsumerQuery
 
 __all__ = ["score", "stated_queries"]
 
-#: The statuses that say the profile stated no target, so that no gap is owed.
-_NO_TARGET_STATUSES = frozenset({"noTarget", "withheld"})
+#: The statuses that say the profile stated no target, or that the question was not run against it
+#: (``skipped``: it names a figure the release moved), so that no gap is owed.
+_NO_TARGET_STATUSES = frozenset({"noTarget", "withheld", "skipped"})
 
 
 def stated_queries(

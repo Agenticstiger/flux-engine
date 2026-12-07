@@ -21,6 +21,7 @@ profile may not name a held-out query and the held-out profile may not name a ca
 
 **Statuses.** ``measured``, ``noRows`` and ``notARate`` are :mod:`flux_engine.consumers.rates`' own;
 ``noTarget`` and ``withheld`` say the profile gave nothing to compare a measured rate with;
+``skipped`` says the question names a figure the profile's release moved (``confidentiality``);
 ``timedOut``, ``outOfMemory``, ``crashed`` and ``error`` are the runner's; ``versionsDiffer`` says the
 bundle recorded another sqlglot version than the one running, so the query is never compared. A query
 without a unit has no rate: it is ``measured`` when it returned rows and ``noRows`` when it returned none.
@@ -45,6 +46,7 @@ from flux_stats.profile import Profile, StatisticEntry
 
 __all__ = [
     "NO_TARGET",
+    "SKIPPED",
     "VERSIONS_DIFFER",
     "WITHHELD",
     "QueryTarget",
@@ -57,6 +59,9 @@ __all__ = [
 NO_TARGET = "noTarget"
 WITHHELD = "withheld"
 VERSIONS_DIFFER = "versionsDiffer"
+#: The question names a figure the profile's release moved, so it is not run against the profile
+#: (:mod:`flux_engine.stages._query_skips`); it is in no share and neither meets nor misses a threshold.
+SKIPPED = "skipped"
 
 
 @dataclass(frozen=True)

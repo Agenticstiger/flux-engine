@@ -80,6 +80,14 @@ from flux_stats.column_metrics import (
     QUANTILES,
     TIMESTAMP,
 )
+from flux_stats.confidentiality import (
+    Coarsening,
+    Confidentiality,
+    SensitiveStatistic,
+    TableConfidentiality,
+    Transform,
+    read_confidentiality,
+)
 from flux_stats.definitions import LEVEL_HISTOGRAM as _LEVEL_HISTOGRAM
 from flux_stats.definitions import QUANTILE_BINNED, level_order
 from flux_stats.fixedpoint import MAX_FRACTIONAL_BITS
@@ -119,6 +127,11 @@ from flux_stats.spelling import (
 
 __all__ = [
     "BinGrouping",
+    "Coarsening",
+    "Confidentiality",
+    "SensitiveStatistic",
+    "TableConfidentiality",
+    "Transform",
     "CLIQUE_DEFINITION",
     "CLIQUE_DEFINITION_2",
     "CONF_STATUS",
@@ -160,9 +173,11 @@ __all__ = [
     "SCHEMA_URL_1_2_0",
     "SCHEMA_URL_1_3_0",
     "SCHEMA_URL_1_4_0",
+    "FROM_1_6_0",
     "NULL_COUNT_2",
     "SCHEMA_URL_1_5_0",
     "SCHEMA_URL_1_6_0",
+    "SCHEMA_URL_1_7_0",
     "SEVERAL",
     "STRUCTURAL_CLASSES",
     "SampleSize",
@@ -209,6 +224,11 @@ SCHEMA_URL_1_5_0 = "https://agenticstiger.github.io/flux/engine/spec/profile/1-5
 #: the ``privacy`` block (``records``, ``covers``, ``leavesOut``) and a tracked column's ``structural``
 #: pairs (PROFILE-SPEC.md sections 3a and 5).
 SCHEMA_URL_1_6_0 = "https://agenticstiger.github.io/flux/engine/spec/profile/1-6-0/FluxProfile.json"
+
+#: Format ``1-7-0``, the ``$id`` of ``docs/spec/profile-1-7.schema.json``. It is ``1-6-0`` plus the
+#: optional top-level ``confidentiality`` block (PROFILE-SPEC.md section 5c), which only this format
+#: holds (:mod:`flux_stats.confidentiality`).
+SCHEMA_URL_1_7_0 = "https://agenticstiger.github.io/flux/engine/spec/profile/1-7-0/FluxProfile.json"
 
 #: Every form that only format ``1-5-0`` holds, by the key the reader names it with, and what the
 #: refusal calls it (:meth:`_Reader.require_1_5_0`).
@@ -279,6 +299,7 @@ _READ_FORMATS = (
     SCHEMA_URL_1_4_0,
     SCHEMA_URL_1_5_0,
     SCHEMA_URL_1_6_0,
+    SCHEMA_URL_1_7_0,
 )
 
 #: The formats that hold the sections of format ``1-2-0`` (``invariants``, ``privacy``).
@@ -288,16 +309,26 @@ _FROM_1_2_0 = (
     SCHEMA_URL_1_4_0,
     SCHEMA_URL_1_5_0,
     SCHEMA_URL_1_6_0,
+    SCHEMA_URL_1_7_0,
 )
 
 #: The formats that hold the forms of format ``1-3-0``.
-_FROM_1_3_0 = (SCHEMA_URL_1_3_0, SCHEMA_URL_1_4_0, SCHEMA_URL_1_5_0, SCHEMA_URL_1_6_0)
+_FROM_1_3_0 = (
+    SCHEMA_URL_1_3_0,
+    SCHEMA_URL_1_4_0,
+    SCHEMA_URL_1_5_0,
+    SCHEMA_URL_1_6_0,
+    SCHEMA_URL_1_7_0,
+)
 
 #: The formats that hold the forms of format ``1-4-0``.
-_FROM_1_4_0 = (SCHEMA_URL_1_4_0, SCHEMA_URL_1_5_0, SCHEMA_URL_1_6_0)
+_FROM_1_4_0 = (SCHEMA_URL_1_4_0, SCHEMA_URL_1_5_0, SCHEMA_URL_1_6_0, SCHEMA_URL_1_7_0)
 
 #: The formats that hold the forms of format ``1-5-0``.
-FROM_1_5_0 = (SCHEMA_URL_1_5_0, SCHEMA_URL_1_6_0)
+FROM_1_5_0 = (SCHEMA_URL_1_5_0, SCHEMA_URL_1_6_0, SCHEMA_URL_1_7_0)
+
+#: The formats that hold the forms of format ``1-6-0``.
+FROM_1_6_0 = (SCHEMA_URL_1_6_0, SCHEMA_URL_1_7_0)
 
 #: The most columns a ``per`` names (PROFILE-SPEC.md section 3).
 MAX_PER_COLUMNS = 8
@@ -871,6 +902,9 @@ class Profile:
     #: scale and share. This is the one enumeration of the budget's parts. The reader checks the
     #: total against it, and a grade or a report counts from it and never from the document.
     parts: Tuple[Tuple[str, Spent], ...] = ()
+    #: What the owner states of the source's confidentiality (format 1-7-0); ``None`` when the
+    #: document holds no block.
+    confidentiality: Optional[Confidentiality] = None
 
     def invariant(self, name: str) -> Optional[InvariantEntry]:
         """One fact's entry, or ``None``."""
@@ -3361,6 +3395,11 @@ def _require_format_of_sections(raw: Mapping[str, Any]) -> None:
             "profile.references",
             "is a section of format 1-3-0, and this document names an earlier format",
         )
+    if "confidentiality" in raw and raw["_schemaURL"] != SCHEMA_URL_1_7_0:
+        raise refuse(
+            "profile.confidentiality",
+            "is a section of format 1-7-0, and this document names an earlier format",
+        )
 
 
 def _read_references(raw: Mapping[str, Any], rules: Mapping[str, Any]) -> Dict[str, ReferenceTable]:
@@ -3407,7 +3446,14 @@ def parse_profile(document: Any, *, allow_emptied_entries: bool = False) -> Prof
         document,
         "profile",
         required=("_producer", "_schemaURL", "encoding", "disclosureRules", "tables"),
-        optional=("relationships", "queries", "invariants", "privacy", "references"),
+        optional=(
+            "relationships",
+            "queries",
+            "invariants",
+            "privacy",
+            "references",
+            "confidentiality",
+        ),
     )
     producer = raw["_producer"]
     if not isinstance(producer, str) or ":" not in producer:
@@ -3416,9 +3462,7 @@ def parse_profile(document: Any, *, allow_emptied_entries: bool = False) -> Prof
         raise refuse("profile._schemaURL", "this reader reads " + ", ".join(_READ_FORMATS))
     _require_format_of_sections(raw)
     accounting = (
-        read_accounting(
-            raw["privacy"], "profile.privacy", from_1_6=raw["_schemaURL"] == SCHEMA_URL_1_6_0
-        )
+        read_accounting(raw["privacy"], "profile.privacy", from_1_6=raw["_schemaURL"] in FROM_1_6_0)
         if "privacy" in raw
         else None
     )
@@ -3443,7 +3487,7 @@ def parse_profile(document: Any, *, allow_emptied_entries: bool = False) -> Prof
         from_1_3=raw["_schemaURL"] in _FROM_1_3_0,
         from_1_4=raw["_schemaURL"] in _FROM_1_4_0,
         from_1_5=raw["_schemaURL"] in FROM_1_5_0,
-        from_1_6=raw["_schemaURL"] == SCHEMA_URL_1_6_0,
+        from_1_6=raw["_schemaURL"] in FROM_1_6_0,
         allow_emptied_entries=allow_emptied_entries,
     )
     if accounting is not None and accounting.follows:
@@ -3486,4 +3530,5 @@ def parse_profile(document: Any, *, allow_emptied_entries: bool = False) -> Prof
         accounting=accounting,
         references=MappingProxyType(references),
         parts=tuple(reader.parts),
+        confidentiality=(read_confidentiality(raw) if "confidentiality" in raw else None),
     )
