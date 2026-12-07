@@ -377,3 +377,19 @@ def test_an_expose_the_profile_cannot_reach_is_refused_and_named(tmp_path: Path)
     assert "other.tier" in result.stderr
     assert "does not reach other" in result.stderr
     assert "account.tier" not in result.stderr and "invoice.tier" not in result.stderr
+
+
+def test_an_expose_plan_would_refuse_is_refused_when_no_column_is_labelled(
+    tmp_path: Path,
+) -> None:
+    """Every expose is compiled, labelled or not, so the contract is not called valid."""
+    text = (GYM / "contract.fluid.yaml").read_text(encoding="utf-8")
+    assert "      type: integer\n" in text
+    broken = tmp_path / "gym.fluid.yaml"
+    broken.write_text(
+        text.replace("      type: integer\n", "      type: double\n", 1), encoding="utf-8"
+    )
+    result = validate_grades(broken, GYM / "profile.json")
+    assert result.exit_code == 1, result.stdout
+    assert result.error_code == "FLX-3001", result.stderr
+    assert "valid" not in result.stdout

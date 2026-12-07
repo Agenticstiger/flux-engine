@@ -347,7 +347,8 @@ def check_contract_grades(contract: Union[str, Path], profile: Union[str, Path])
     first held to the FLUID schema as a bundle's is (:func:`flux_engine.seam.resolve.check_fluid_file`,
     ``FLX-3105``). A Simulation may raise a floor, a reference expose's labelled column is refused
     at any grade, and a generator plugin may lower the grade; none of those exists here, so
-    ``plan`` is left to check them. Every expose of the contract is held to the floor, because with
+    ``plan`` is left to check them. Every expose of the contract is compiled, so one that ``plan``
+    would refuse is refused here whether or not it labels a column, and every expose is held to the floor, because with
     no bundle the set a Simulation emits is unknown (``plan`` checks only the exposes it emits), so
     a contract with an unemitted expose that labels a column can be refused here where ``plan``
     would never grade it. Column names are built as ``plan`` builds them, NFC-normalised through
@@ -380,12 +381,13 @@ def check_contract_grades(contract: Union[str, Path], profile: Union[str, Path])
         ).items()
         if label in floors
     }
+    # Every expose is compiled, labelled or not, so one that plan would refuse is refused here.
+    columns = [
+        (expose_id, name)
+        for expose_id, expose in sorted(exposes.items())
+        for name in compile_expose(expose).column_names
+    ]
     if labels:
-        columns = [
-            (expose_id, name)
-            for expose_id, expose in sorted(exposes.items())
-            for name in compile_expose(expose).column_names
-        ]
         fixed = (
             graded.accounting.unreached({name for name, _ in columns}) if graded.accounting else ()
         )
