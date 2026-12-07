@@ -46,11 +46,10 @@ from enum import Enum
 from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple, Union
 
 from flux_engine.core import kernel2
-from flux_engine.core.canonical import canonical_bytes, nfc, sha256_hex
+from flux_engine.core.canonical import canonical_bytes, nfc, sha256_hex, shown_int
 from flux_engine.core.errors import FluxError, register
 from flux_engine.core.kernel2 import CounterStream
 from flux_engine.core.rng import DrawStream
-from flux_engine.core.shown import shown_int
 from flux_stats.integers import is_int_at_least
 
 __all__ = [

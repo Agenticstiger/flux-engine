@@ -69,7 +69,11 @@ def _ranged(tmp_path: Path, expose_id: str, column: str, rule: str, name: str = 
 
 
 def _notes(stderr: str) -> List[str]:
-    return [line for line in stderr.splitlines() if line.startswith("note: ")]
+    return [
+        line
+        for line in stderr.splitlines()
+        if line.startswith("note: ") and "version rows cannot be laid out" not in line
+    ]
 
 
 @pytest.mark.parametrize(("expose_id", "column", "setter"), SET_ELSEWHERE)

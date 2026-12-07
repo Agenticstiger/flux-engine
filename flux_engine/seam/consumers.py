@@ -32,9 +32,8 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, FrozenSet, Iterable, Mapping, Optional, Sequence, Tuple
 
-from flux_engine.core.canonical import nfc
+from flux_engine.core.canonical import nfc, shown_int
 from flux_engine.core.errors import ErrorCode, FluxError, register
-from flux_engine.core.shown import shown_int
 from flux_engine.seam.contract import compile_expose
 from flux_engine.seam.scorecard import _operand
 

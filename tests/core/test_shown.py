@@ -17,7 +17,7 @@ from typing import Iterator
 
 import pytest
 
-from flux_engine.core.shown import shown_int
+from flux_engine.core.canonical import shown_int
 
 pytestmark = pytest.mark.unit
 
