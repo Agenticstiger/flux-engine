@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""``plan`` names the version rows a history's declared versions per entity can add up to.
+"""``plan`` names the version rows a history's declared versions per entity span.
 
 A history's ``versions`` shape gives each class of entities a count from its ``low`` to its ``high`` (an entity
 holds at least one version), and the entities of each class are the Largest Remainder Method's. Those counts
@@ -72,7 +72,7 @@ def test_rows_outside_the_range_get_a_note_that_names_the_table_and_the_rows_tha
     assert note is not None
     assert note.startswith("note: history (membership_version): ")
     assert f"the {rows} version rows cannot be laid out over its 1000 entities" in note
-    assert "which can add up to 1700 to 1900 rows" in note
+    assert "whose declared bins span 1700 to 1900 rows" in note
     assert "\n" not in note
     assert "scales the declared counts to the rows given" in note
 
@@ -80,7 +80,7 @@ def test_rows_outside_the_range_get_a_note_that_names_the_table_and_the_rows_tha
 def test_a_range_of_one_total_says_exactly() -> None:
     levels = ChildShape("levels", ("1", "3"), ("0.5", "0.5"))
     note = history.version_rows_note("plan_version", levels, 21, 10)
-    assert note is not None and "which can add up to exactly 20 rows" in note
+    assert note is not None and "whose declared bins span exactly 20 rows" in note
 
 
 def test_one_entity_is_not_called_entities() -> None:

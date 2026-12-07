@@ -696,7 +696,7 @@ _FEWEST_VERSIONS = 1
 
 
 def version_rows_range(entities: int, versions: ChildShape) -> Tuple[int, int]:
-    """The version rows that *versions* can add up to over *entities* entities: ``(least, most)``.
+    """The version rows that *versions* span over *entities* entities: ``(least, most)``.
 
     Each class of the shape holds the entities the Largest Remainder Method gives it
     (:func:`~flux_engine.generator.counts.class_counts`), and an entity of a class takes a count from
@@ -718,7 +718,7 @@ def version_rows_note(
 
     The counted layout scales the declared counts to the rows it is given (KERNEL-SPEC-2 section 8.1),
     so rows outside :func:`version_rows_range` leave an entity with a count outside its bin: above the
-    top bin, or a class that no entity holds. The sentence names the table, the rows and the rows the declared counts can add up to. Advice only: nothing here changes a count, and no plan document or digest carries it.
+    top bin, or a class that no entity holds. The sentence names the table, the rows and the rows the declared bins span. Advice only: nothing here changes a count, and no plan document or digest carries it.
     """
     if versions is None or entities <= 0:
         return None
@@ -729,7 +729,7 @@ def version_rows_note(
     return (
         f"note: history ({expose_id}): the {rows} version rows cannot be laid out over its "
         f"{entities} {'entity' if entities == 1 else 'entities'} within the declared versions per "
-        f"entity, which can add up to {fit} rows, so the layout scales the declared counts to the rows given "
+        f"entity, whose declared bins span {fit} rows, so the layout scales the declared counts to the rows given "
         "and an entity can take a count outside the declared bins"
     )
 

@@ -7,7 +7,7 @@
 The versions per entity follow ``versions`` class for class, and the counted layout scales the declared counts to
 the rows it is given (KERNEL-SPEC-2 section 8.1). Rows that no counts inside the declared classes add up to leave
 an entity with a count outside its bin (a count above the top bin, or a class that no entity holds), and nothing
-said so. The stage now prints one note on stderr that names the table and the rows the declared counts can add up to. The note is advice
+said so. The stage now prints one note on stderr that names the table and the rows the declared bins span. The note is advice
 only: it is in no plan document, digest or receipt, and a bundle plans to the same digests with or without it.
 """
 
@@ -25,11 +25,11 @@ from tests.stages import _fleet
 
 pytestmark = pytest.mark.integration
 
-#: 60 entities: 30 hold one version, 18 hold two and 12 hold three or four, so 102 to 114 rows can add up from them.
+#: 60 entities: 30 hold one version, 18 hold two and 12 hold three or four, so their bins span 102 to 114 rows.
 VERSIONS: Dict[str, Any] = {
     "versions": {"bins": ["1", "2", "3", "4"], "binWeights": ["0.5", "0.3", "0.2"]}
 }
-HOLDS = "which can add up to 102 to 114 rows"
+HOLDS = "whose declared bins span 102 to 114 rows"
 SAID = (
     "version rows cannot be laid out over its 60 entities within the declared versions per entity"
 )
@@ -68,7 +68,7 @@ def test_plan_json_carries_the_note_beside_the_others_and_not_in_plan_json(
     assert len(notes) == 1 and HOLDS in notes[0]
     assert HOLDS in captured.err
     plan_text = Path(envelope["artifacts"]["plan_path"]).read_text("utf-8")
-    assert "which can add up to" not in plan_text and "version rows cannot" not in plan_text
+    assert "whose declared bins span" not in plan_text and "version rows cannot" not in plan_text
 
 
 def test_the_note_moves_no_digest(

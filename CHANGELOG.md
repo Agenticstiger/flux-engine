@@ -39,11 +39,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   document reads as it did and keeps its digest. No bundle, plan or golden changes.
 - `plan` says so when a history's rows cannot be laid out within its declared `versions` per entity. The entities of
   each class are the Largest Remainder Method's, and an entity takes a count from its class's low to its high, so the
-  rows the classes can add up to run from every entity at its class's low to every entity at its class's high. Rows outside that range
+  bins span from every entity at its class's low to every entity at its class's high. Rows outside that span
   get one note, in the text and in `--json`'s `period_end_notes`, that names the table, its rows, its entities and the
-  rows the classes can add up to: with 1000 entities and bins 1, 2, 3 and 4 at 0.5, 0.3 and 0.2, that is 1700 to 1900
-  rows, and 2000 or 1200 rows each get the note. Inside the range no note is printed, and the layout can still give a
-  count above the top bin near the top of it. Before, 2000 rows left 5 versions on an entity above the top bin and 1200 rows left no
+  rows the bins span: with 1000 entities and bins 1, 2, 3 and 4 at 0.5, 0.3 and 0.2, that is 1700 to 1900
+  rows, and 2000 or 1200 rows each get the note. The span is a bound, not a promise: inside it no note is printed, and
+  the layout can still leave an entity outside its bin, above the top bin or below its class's low. Before, 2000 rows left 5 versions on an entity above the top bin and 1200 rows left no
   entity in the last bin, and nothing said so. The counts, the rows and every digest are the ones before: the note is
   advice only and is in no plan document.
 
