@@ -62,6 +62,12 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   the layout can still leave an entity outside its bin, above the top bin or below its class's low. Before, 2000 rows left 5 versions on an entity above the top bin and 1200 rows left no
   entity in the last bin, and nothing said so. The counts, the rows and every digest are the ones before: the note is
   advice only and is in no plan document.
+- `fluxsim validate --contract C --profile P`, with no bundle, checks the grade floor before one exists: it refuses
+  (`FLX-4005`) with each column the FLUID contract labels with a sensitivity whose minimum grade the profile's grade is
+  below, named, as `plan` does, and says the contract is valid when every labelled column meets its floor. It reads two
+  files and writes nothing. A bundle together with `--contract`, or `--contract` without `--profile`, is a usage error.
+  The same check is `validate_grades(contract, profile)` in `flux_engine.stages.validate` and `flux_engine.engine`.
+  The ceiling on the privacy ledger and a floor a Simulation raises stay with `plan`. No plan, bundle or golden changes.
 
 ### Fixed
 - A refusal that quotes a whole number of hundreds of digits quotes its first and last digits and its digit count

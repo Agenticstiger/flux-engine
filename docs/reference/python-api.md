@@ -233,6 +233,12 @@ One is a profile that is not the pinned one or cannot be read (`FLX-3109`, `FLX-
 names a table or column the profile lacks (`FLX-3105`). The last is a profile that lacks a table or column the
 register cites (`FLX-3113`). Without the keyword, `validate` reads no profile.
 
+`validate_grades(contract, profile)` is `validate` before a bundle exists, as `fluxsim validate --contract C
+--profile P` is: it holds each column the FLUID contract labels with a sensitivity to the minimum grade the
+profile's grade meets, and a profile below one is refused with `FLX-4005`, naming every column below its minimum.
+Its result's `stage` is `"validate"`. The ceiling on the privacy ledger and a floor a Simulation raises are read
+by `plan`.
+
 Two contracts hold on them:
 
 **Frozen kwarg names**, from that module's first release forward. Adding

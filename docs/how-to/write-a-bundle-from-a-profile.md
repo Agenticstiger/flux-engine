@@ -298,6 +298,12 @@ A profile given to a Simulation that pins none, and the grade floor
 ([FLX-4005](../reference/errors/FLX-4005.md)), are left to `plan`. See
 [`validate`](../reference/cli/validate.md).
 
+To learn the grade floor before a bundle exists, give `validate` the contract in place of the
+bundle: `fluxsim validate --contract contract.fluid.yaml --profile profile.json`. It refuses with
+`FLX-4005`, naming each column the contract labels with a sensitivity whose minimum grade the
+profile's grade is below, and says the contract is valid when every labelled column meets its floor.
+It reads the two files and writes nothing.
+
 `fluxsim run --verify --ship` is the one-pass path: one command plans, applies, checks and
 ships, and the rows are drawn once.
 

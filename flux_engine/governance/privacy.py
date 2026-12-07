@@ -87,7 +87,10 @@ FLX_4005 = register(
     "ceiling. "
     "For a grade below a floor, the message names the labelled columns below "
     'their minimum, up to ten and then "and N more", each with the run\'s grade and the minimum. '
-    "Nothing was written. A labelled column of a reference expose is refused at any grade: "
+    "Nothing was written. Before any bundle exists, `fluxsim validate --contract C --profile P` "
+    "holds the contract's labelled columns to the profile's grade and refuses with this code, "
+    "naming every column below its minimum; the ceiling on the privacy ledger and a floor a "
+    "Simulation raises are read by `plan`. A labelled column of a reference expose is refused at any grade: "
     "a reference expose is released whole, with the rows its profile publishes and no noise, so "
     "no grade covers it. Releasing the profile under noise does not help that case; drop the "
     "label if the column holds no personal data, or generate the expose from statistics with a "
