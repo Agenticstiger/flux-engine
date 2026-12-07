@@ -12,10 +12,10 @@ which the engine requires as a range. The workflow builds flux-stats's files at
 the tag's version, so at a release the two are at one version.
 
 A release also goes to PyPI, flux-stats first and then the engine. The
-workflow's `publish-pypi` job uploads them through Trusted Publishing, so no
-API token is stored anywhere.
-The job runs only while the repository variable `PYPI_PUBLISH` is `true` (it
-is), and each upload waits for a maintainer to approve the `pypi` environment.
+workflow's `publish-flux-stats` and `publish-flux-sim-engine` jobs upload them
+through Trusted Publishing, so no API token is stored anywhere.
+The jobs run only while the repository variable `PYPI_PUBLISH` is `true` (it
+is), and each waits for its own approval of the `pypi` environment.
 See "Publishing to PyPI" below.
 
 ## The three version strings that are NOT the package version
@@ -128,7 +128,8 @@ sign or publish.
 | `ci` | `contents: read` | The whole suite, as `ci.yml` runs it on any tag or pull request. |
 | `build` | `contents: read` | Yes, from hashes only. It builds the four distributions, smoke-tests them, writes the SBOM and the release body, and uploads the artifacts `dist` and `release-extras`. |
 | `release` | `contents: write`, `id-token: write`, `attestations: write` | No. It downloads the artifacts, checks them against the digests `build` recorded, attests the four files, verifies the attestation, and creates the GitHub Release. |
-| `publish-pypi` | `id-token: write`, and the `pypi` environment | No. It downloads `dist`, checks the digests again, and uploads. |
+| `publish-flux-stats` | `id-token: write`, and the `pypi` environment | No. It downloads `dist`, checks the digests again, and uploads the flux-stats files. |
+| `publish-flux-sim-engine` | `id-token: write`, and the `pypi` environment | No. It waits for `publish-flux-stats`, downloads `dist`, checks the digests again, and uploads the engine files. |
 
 A package that was compromised at release time therefore runs in `build`, which
 cannot write to the repository, mint a signing token or publish. The signing and
@@ -188,9 +189,13 @@ agrees with the tree and that its commit sits on `main`.
 
 ## Publishing to PyPI
 
-The `publish-pypi` job uses PyPI Trusted Publishing, so no API token is stored
-anywhere. It runs only while the repository variable `PYPI_PUBLISH` is `true`,
-and each upload waits for approval of the `pypi` environment.
+The `publish-flux-stats` and `publish-flux-sim-engine` jobs use PyPI Trusted
+Publishing, so no API token is stored anywhere. They run only while the
+repository variable `PYPI_PUBLISH` is `true`. Each job waits for its own
+approval of the `pypi` environment, so a release asks for two approvals,
+flux-stats first. Trusted Publishing matches the repository, the workflow file
+name and the environment name, not the job name, so the publishers on pypi.org
+need no change for the split.
 
 PyPI refuses a distribution whose dependencies contain a direct reference such
 as `flux-spec @ git+https://...`, so every dependency stays a version range.
@@ -202,7 +207,7 @@ made the name worth taking before that dependency was published. Before the
 first release that carries flux-stats, check its trusted publisher on the
 project's own Publishing page on pypi.org. The publisher must name
 `Agenticstiger`, `flux-engine`, `release.yml` and `pypi`. Without the
-publisher, the job's first upload is refused and nothing reaches PyPI. A fork, or a
+publisher, the first upload is refused and nothing reaches PyPI. A fork, or a
 renamed project, repeats all of it, for each project:
 
 1. On pypi.org, open your account's Publishing page and add a pending publisher
@@ -229,19 +234,30 @@ renamed project, repeats all of it, for each project:
 4. Before the first tag, add a ruleset (Settings, Rules) that limits who may
    create `v*` tags. The "release tags are immutable" ruleset blocks deletion and
    force-moves, not creation. A tag runs the workflow file of the commit it points
-   at, so the `pypi` environment's reviewer and this ruleset are what stop an
-   unreviewed tag from publishing.
+   at, so the `pypi` environment's reviewer, who gives the approval for each of the
+   two publish jobs, and this ruleset are what stop an unreviewed tag from
+   publishing.
 
 The upload carries PEP 740 attestations; the pypa action turns them on by
 default.
 
-flux-stats is uploaded in a step of its own, before the engine, because the
-engine requires it: an engine on PyPI with no flux-stats release inside its
-range would install nowhere. The flux-stats step skips a file PyPI already
-holds, so a re-run after a failed engine upload does not stop at the flux-stats
-files the first attempt uploaded. The engine's step does not skip: a file of its
-name already on PyPI is not one this run attested, so the upload is refused, as
-before.
+flux-stats is uploaded by its own job, before the engine, because the engine
+requires it: an engine on PyPI with no flux-stats release inside its range
+would install nowhere. The engine's job needs the flux-stats job and waits for
+its own approval. Between the two approvals, a host application's canary can
+install the engine at the tagged commit against the published flux-stats. Approve
+the engine's job only once that canary is green.
+
+The hold between the two approvals is bounded by the `dist` artifact's
+retention, 7 days: the engine's job downloads `dist`, so approve or reject it
+within 7 days of the build. On a red downstream check, reject the engine's job
+and release a new patch version. flux-stats at the rejected version stays on
+PyPI, and the engine of the next patch version requires a range that admits it.
+
+The flux-stats job skips a file PyPI already holds, so a re-run of it does not
+stop at files an earlier attempt uploaded. The engine's job does not skip: a
+file of its name already on PyPI is not one this run attested, so the upload is
+refused.
 
 If the upload fails, the GitHub Release already exists, so running the whole
 workflow again is refused by the guard. Fix the cause (the publisher

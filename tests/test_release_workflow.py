@@ -33,6 +33,9 @@ _INSTALL_OR_RUN = re.compile(
     r"|\bmake\b|-m\s+build\b"
 )
 _WRITE_SCOPES = ("id-token", "attestations", "contents")
+_STATS_JOB = "publish-flux-stats"
+_ENGINE_JOB = "publish-flux-sim-engine"
+_PUBLISH_JOBS = (_STATS_JOB, _ENGINE_JOB)
 
 
 def _jobs() -> dict[str, dict[str, Any]]:
@@ -63,7 +66,7 @@ def _is_privileged(job: dict[str, Any]) -> bool:
 
 def _privileged() -> dict[str, dict[str, Any]]:
     found = {name: job for name, job in _jobs().items() if _is_privileged(job)}
-    assert {"release", "publish-pypi"} <= set(found), sorted(found)
+    assert {"release", *_PUBLISH_JOBS} <= set(found), sorted(found)
     return found
 
 
@@ -168,7 +171,9 @@ def test_the_jobs_are_chained_and_the_artifact_names_connect() -> None:
     jobs = _jobs()
     assert {"guard", "ci"} <= set(jobs["build"]["needs"])
     assert {"guard", "ci", "build"} <= set(jobs["release"]["needs"])
-    assert {"guard", "build", "release"} <= set(jobs["publish-pypi"]["needs"])
+    for name in _PUBLISH_JOBS:
+        assert {"guard", "build", "release"} <= set(jobs[name]["needs"]), name
+    assert _STATS_JOB in jobs[_ENGINE_JOB]["needs"]
 
     def artifact_names(job: dict[str, Any], action: str) -> set[str]:
         return {
@@ -180,7 +185,8 @@ def test_the_jobs_are_chained_and_the_artifact_names_connect() -> None:
     uploaded = artifact_names(jobs["build"], "upload-artifact")
     assert uploaded == {"dist", "release-extras"}
     assert artifact_names(jobs["release"], "download-artifact") == uploaded
-    assert artifact_names(jobs["publish-pypi"], "download-artifact") == {"dist"}
+    for name in _PUBLISH_JOBS:
+        assert artifact_names(jobs[name], "download-artifact") == {"dist"}, name
     # The digests the later jobs check against come from the build job.
     assert {"dist_sha256", "sbom_sha256", "notes_sha256"} <= set(jobs["build"]["outputs"])
     text = WORKFLOW.read_text(encoding="utf-8")
@@ -203,3 +209,72 @@ def test_the_attestation_is_written_by_the_release_job_over_the_downloaded_files
         if step.get("uses", "").startswith("actions/attest-build-provenance@")
     ]
     assert attesting == ["release"]
+
+
+def _packages_dirs(job: dict[str, Any]) -> list[str]:
+    return [
+        step["with"]["packages-dir"]
+        for step in job.get("steps", [])
+        if step.get("uses", "").startswith("pypa/gh-action-pypi-publish@")
+    ]
+
+
+def test_no_single_job_uploads_both_distributions() -> None:
+    """One job means one approval of the ``pypi`` environment for both uploads."""
+    jobs = _jobs()
+    uploaders = {name: _packages_dirs(job) for name, job in jobs.items() if _packages_dirs(job)}
+    assert uploaders == {
+        _STATS_JOB: ["dist/flux-stats/"],
+        _ENGINE_JOB: ["dist/flux-sim-engine/"],
+    }, uploaders
+
+
+def test_the_engine_publish_job_needs_the_flux_stats_publish_job() -> None:
+    assert _STATS_JOB in _jobs()[_ENGINE_JOB]["needs"]
+    assert _ENGINE_JOB not in _jobs()[_STATS_JOB]["needs"]
+
+
+def test_both_publish_jobs_are_gated_by_the_pypi_environment_and_hold_only_id_token() -> None:
+    jobs = _jobs()
+    for name in _PUBLISH_JOBS:
+        assert jobs[name]["environment"]["name"] == "pypi", name
+        assert jobs[name]["permissions"] == {"id-token": "write"}, name
+        assert jobs[name]["if"] == "${{ vars.PYPI_PUBLISH == 'true' }}", name
+    assert jobs[_STATS_JOB]["environment"]["url"].startswith("https://pypi.org/project/flux-stats/")
+    assert jobs[_ENGINE_JOB]["environment"]["url"].startswith(
+        "https://pypi.org/project/flux-sim-engine/"
+    )
+    assert "publish-pypi" not in jobs
+
+
+def _publish_step_names(job: dict[str, Any]) -> list[str]:
+    return [step.get("name", step.get("uses", "")) for step in job["steps"]]
+
+
+def _upload_step(job: dict[str, Any]) -> dict[str, Any]:
+    uploads = [
+        step
+        for step in job["steps"]
+        if step.get("uses", "").startswith("pypa/gh-action-pypi-publish@")
+    ]
+    assert len(uploads) == 1, uploads
+    return uploads[0]
+
+
+def test_each_publish_job_checks_the_recorded_digests_before_its_upload() -> None:
+    jobs = _jobs()
+    check = "The downloaded files match the recorded digests"
+    for name in _PUBLISH_JOBS:
+        job = jobs[name]
+        names = _publish_step_names(job)
+        assert check in names, name
+        assert names.index(check) < job["steps"].index(_upload_step(job)), name
+        step = job["steps"][names.index(check)]
+        assert "sha256sum -c" in step["run"], name
+        assert step["env"]["DIGESTS"] == "${{ needs.build.outputs.dist_sha256 }}", name
+
+
+def test_skip_existing_is_set_on_the_flux_stats_upload_only() -> None:
+    jobs = _jobs()
+    assert _upload_step(jobs[_STATS_JOB])["with"].get("skip-existing") is True
+    assert "skip-existing" not in _upload_step(jobs[_ENGINE_JOB])["with"]

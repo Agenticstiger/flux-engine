@@ -27,12 +27,13 @@ name: Release
 # hands the four distributions to the next jobs as artifacts. `release` holds
 # `contents: write`, `id-token: write` and `attestations: write`, runs only
 # pinned actions and the `gh` CLI, and installs and runs no project or
-# third-party Python dependency. `publish-pypi` holds `id-token: write` alone.
-# tests/test_release_workflow.py holds that line.
+# third-party Python dependency. Each of the two PyPI publish jobs holds
+# `id-token: write` alone. tests/test_release_workflow.py holds that line.
 #
-# The `publish-pypi` job at the bottom uploads to PyPI through Trusted
-# Publishing. It runs only while the repository variable PYPI_PUBLISH is "true"
-# and waits for approval of the `pypi` environment.
+# The two publish jobs at the bottom (`publish-flux-stats`, then
+# `publish-flux-sim-engine`) upload to PyPI through Trusted Publishing. They run
+# only while the repository variable PYPI_PUBLISH is "true", and each waits for
+# its own approval of the `pypi` environment.
 #
 # The tag releases two distributions (ADR 0009): flux-sim-engine and flux-stats,
 # which the engine requires as a range. Both are built at the tag's version, and
@@ -423,7 +424,7 @@ jobs:
                   "## Install",
                   "",
                   f"`pip install flux-sim-engine=={version}`, once the",
-                  "`publish-pypi` job of this run has uploaded it to PyPI. It",
+                  "`publish-flux-sim-engine` job of this run has uploaded it to PyPI. It",
                   f"installs flux-stats {version} with it. A profiler that needs",
                   f"only the statistics installs `flux-stats=={version}` alone.",
                   "",
@@ -500,7 +501,7 @@ jobs:
           echo "notes_sha256=$(cd "$RUNNER_TEMP/extras" && sha256sum notes.md | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       # The four files, kept for the `release` job (which attests and attaches
-      # them) and the `publish-pypi` job. `overwrite` lets a re-run of this job
+      # them) and the two publish jobs. `overwrite` lets a re-run of this job
       # replace attempt 1's copy.
       - name: Keep the four files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -723,30 +724,37 @@ jobs:
   # an upload token. pypa/gh-action-pypi-publish attaches PEP 740 attestations
   # by default.
   #
-  # Its own job, holding nothing but `id-token: write`, so the step that talks
-  # to PyPI has no `contents: write` and no `attestations: write`. It uploads
-  # the four files the build job built and the release job attested and
-  # attached; it does not build anything.
+  # Two jobs, so that each upload is its own approval of the `pypi`
+  # environment. Trusted Publishing matches the repository, the workflow file
+  # name (`release.yml`) and the environment name (`pypi`), not the job name, so
+  # the publishers registered on pypi.org need no change.
   #
-  # flux-stats goes first, in a step of its own, and the engine only after it
-  # succeeded: the engine requires flux-stats, so an engine on PyPI with no
-  # flux-stats release inside its range would install nowhere. Each project
-  # trusts this workflow and environment through its own PyPI publisher, so a
-  # release that adds a new project needs a pending publisher for it first
-  # (docs/RELEASING.md).
+  # Each job holds nothing but `id-token: write`, so the step that talks to PyPI
+  # has no `contents: write` and no `attestations: write`. They upload the files
+  # the build job built and the release job attested and attached; they do not
+  # build anything.
+  #
+  # flux-stats goes first, and the engine's job needs it: the engine requires
+  # flux-stats, so an engine on PyPI with no flux-stats release inside its range
+  # would install nowhere. Because the engine's job waits for its own approval,
+  # it can be held while a downstream check runs against the published
+  # flux-stats. Each project trusts this workflow and environment through its
+  # own PyPI publisher, so a release that adds a new project needs a pending
+  # publisher for it first (docs/RELEASING.md).
   #
   # PyPI refuses a distribution whose dependencies contain a direct reference
-  # (`name @ git+https://...`), so a dependency declared that way fails this job
-  # at the upload. Failing there is intended: PyPI is the last line of defence.
-  publish-pypi:
-    name: Publish to PyPI
+  # (`name @ git+https://...`), so a dependency declared that way fails the
+  # engine's job at the upload. Failing there is intended: PyPI is the last line
+  # of defence.
+  publish-flux-stats:
+    name: Publish flux-stats to PyPI
     needs: [guard, build, release]
     if: ${{ vars.PYPI_PUBLISH == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
       name: pypi
-      url: https://pypi.org/project/flux-sim-engine/${{ needs.guard.outputs.version }}/
+      url: https://pypi.org/project/flux-stats/${{ needs.guard.outputs.version }}/
     permissions:
       id-token: write
     steps:
@@ -771,15 +779,49 @@ jobs:
           test "$(find flux-stats -type f | wc -l)" -eq 2
           test "$(find flux-sim-engine -type f | wc -l)" -eq 2
 
-      # flux-stats alone skips a file PyPI already holds, so that "Re-run failed
-      # jobs" after a failed engine upload is not stopped by the flux-stats files
-      # the first attempt uploaded. The engine's step keeps PyPI's refusal, as
-      # before: a file of its name already there is not one this run attested.
+      # Skips a file PyPI already holds, so that a re-run of this job after its
+      # own partial upload (a file uploaded before the job failed) is not stopped
+      # by that file. The engine's job keeps PyPI's refusal: a file of its name
+      # already there is not one this run attested.
       - name: Upload flux-stats
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist/flux-stats/
           skip-existing: true
+
+  # Approved only after flux-stats is on PyPI and any downstream check against
+  # it is green.
+  publish-flux-sim-engine:
+    name: Publish flux-sim-engine to PyPI
+    needs: [guard, build, release, publish-flux-stats]
+    if: ${{ vars.PYPI_PUBLISH == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/flux-sim-engine/${{ needs.guard.outputs.version }}/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+
+      # The same check as in the flux-stats job, over the same recorded digests.
+      - name: The downloaded files match the recorded digests
+        env:
+          DIGESTS: ${{ needs.build.outputs.dist_sha256 }}
+        run: |
+          test -n "$DIGESTS" || { echo "REFUSED: no recorded digests"; exit 1; }
+          cd dist
+          printf '%s\n' "$DIGESTS" | sha256sum -c -
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 4
+          mkdir flux-stats flux-sim-engine
+          mv flux_stats-* flux-stats/
+          mv flux_sim_engine-* flux-sim-engine/
+          test "$(find flux-stats -type f | wc -l)" -eq 2
+          test "$(find flux-sim-engine -type f | wc -l)" -eq 2
 
       - name: Upload flux-sim-engine
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
