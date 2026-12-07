@@ -32,11 +32,13 @@ from flux_stats.definitions import (
     QUANTILE_BINNED,
     SUPPORT,
 )
-from flux_stats.spelling import normal_text, read_decimal, refuse
+from flux_stats.spelling import normal_text, object_with_keys, read_decimal, refuse
 
 __all__ = [
     "Coarsening",
     "Confidentiality",
+    "KIND_DOMAIN",
+    "MOST_LIMIT",
     "SensitiveStatistic",
     "TableConfidentiality",
     "Transform",
@@ -71,8 +73,8 @@ _HIGH = frozenset(("confidential", "restricted"))
 
 _TIERS = frozenset((("full",), ("coarse",), ("distorted",), ("coarse", "distorted")))
 
-#: The domain each transform kind applies to.
-_KIND_DOMAIN: Mapping[str, str] = MappingProxyType(
+#: The domain each transform kind applies to (a request names the same kinds).
+KIND_DOMAIN: Mapping[str, str] = MappingProxyType(
     {"scale": "number", "shift": "timestamp", "permute": "category"}
 )
 
@@ -88,7 +90,8 @@ _UNBINNED = frozenset((QUANTILE.identifier, "quantiles/1", "distinctCount/1"))
 #: The statistics that hold at most ``maxBins`` bins.
 _BINNED = frozenset((MARGINAL_HISTOGRAM.identifier, QUANTILE_BINNED.identifier))
 
-_LIMIT = 1000
+#: The most a ``maxBins`` or ``maxLevels`` may be, the least being 1.
+MOST_LIMIT = 1000
 _HERE = "profile.confidentiality"
 
 
@@ -177,14 +180,7 @@ def _exact(
     value: Any, where: str, required: Sequence[str] = (), optional: Sequence[str] = ()
 ) -> Mapping[str, Any]:
     """An object with exactly these keys; a refusal never spells a key the document invented."""
-    if not isinstance(value, Mapping):
-        raise refuse(where, f"expected an object, got {type(value).__name__}")
-    keys = {str(key) for key in value}
-    if keys - set(required) - set(optional):
-        raise refuse(where, "holds a key the format does not define")
-    if set(required) - keys:
-        raise refuse(where, "misses a key the format requires")
-    return value
+    return object_with_keys(value, where, required, optional, refuse, spell=False)
 
 
 def _text(value: Any, where: str) -> str:
@@ -210,8 +206,8 @@ def _items(value: Any, where: str) -> List[Any]:
 
 
 def _limit(value: Any, where: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= _LIMIT:
-        raise refuse(where, f"is an integer from 1 to {_LIMIT}")
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MOST_LIMIT:
+        raise refuse(where, f"is an integer from 1 to {MOST_LIMIT}")
     return value
 
 
@@ -281,7 +277,7 @@ def _read_tables(
 
 def _read_transform(value: Any, where: str) -> Transform:
     raw = _exact(value, where, required=("table", "column", "kind", "family"))
-    kind = _choice(raw["kind"], f"{where}.kind", sorted(_KIND_DOMAIN))
+    kind = _choice(raw["kind"], f"{where}.kind", sorted(KIND_DOMAIN))
     family = _text(raw["family"], f"{where}.family")
     if _FAMILY.fullmatch(family) is None:
         raise refuse(f"{where}.family", "is an id of 1 to 64 ASCII letters, digits, . _ or -")
@@ -361,7 +357,7 @@ def _check_transform(
     if not _knows(document, item.table, item.column):
         raise refuse(where, "names a table or column the profile does not hold")
     domain = _columns_of(document, item.table)[item.column].get("domain")
-    if domain != _KIND_DOMAIN[item.kind]:
+    if domain != KIND_DOMAIN[item.kind]:
         raise refuse(f"{where}.kind", "does not fit the domain of the column")
     if (item.table, item.column) in seen:
         raise refuse(where, "names a column that an earlier entry names")

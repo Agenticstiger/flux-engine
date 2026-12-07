@@ -26,16 +26,17 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from flux_stats.column_metrics import CATEGORY, DOMAINS, NUMBER, TIMESTAMP
+from flux_stats.confidentiality import KIND_DOMAIN, MOST_LIMIT
 from flux_stats.errors import FluxError, register
 from flux_stats.exact_yaml import ReadBudget, ReadLimits, load_documents
 from flux_stats.fixedpoint import MAX_FRACTIONAL_BITS
 from flux_stats.rank_correlation import RANK_IDENTIFIERS
 from flux_stats.registry import definition, metrics
-from flux_stats.spelling import MAX_SAFE_COUNT
+from flux_stats.spelling import MAX_SAFE_COUNT, object_with_keys, read_decimal
 
 __all__ = [
     "FLX_5038",
@@ -85,6 +86,10 @@ __all__ = [
     "render_request",
     "MOST_CLASS_WEIGHT",
     "REQUEST_SCHEMA_URL_1_4_0",
+    "REQUEST_SCHEMA_URL_1_5_0",
+    "REQUEST_TIERS",
+    "RequestCoarsening",
+    "RequestTransform",
     "WEIGHT_CLASSES",
     "asked_classes",
 ]
@@ -141,6 +146,15 @@ REQUEST_SCHEMA_URL_1_3_0 = (
 REQUEST_SCHEMA_URL_1_4_0 = (
     "https://agenticstiger.github.io/flux/engine/spec/profile-request/1-4-0/FluxProfileRequest.json"
 )
+
+#: Format ``1-5-0`` of the request. It adds ``tier``, ``coarsening`` and ``transforms`` at the top of
+#: the document (PROFILE-REQUEST-SPEC.md section 10); ``1-5-0`` holds everything ``1-4-0`` does.
+REQUEST_SCHEMA_URL_1_5_0 = (
+    "https://agenticstiger.github.io/flux/engine/spec/profile-request/1-5-0/FluxProfileRequest.json"
+)
+
+#: The tiers a request may ask for; absent means the first.
+REQUEST_TIERS: Tuple[str, ...] = ("full", "coarse")
 
 #: The classes of statistics ``weights`` may weigh, in name order, the order a writer lists them in
 #: (PROFILE-REQUEST-SPEC.md section 9; :func:`asked_classes` says which asks each covers). The set
@@ -339,6 +353,27 @@ class RequestFact:
 
 
 @dataclass(frozen=True)
+class RequestCoarsening:
+    """The limits a request asks a coarse release to keep (format 1-5-0); a left-out limit is ``None``.
+
+    ``share_step`` is the exact decimal string of the document, above 0 and at most 1.
+    """
+
+    max_bins: Optional[int] = None
+    max_levels: Optional[int] = None
+    share_step: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class RequestTransform:
+    """A column a request asks to be transformed, by kind and never by parameter (format 1-5-0)."""
+
+    table: str
+    column: str
+    kind: str
+
+
+@dataclass(frozen=True)
 class ProfileRequest:
     """A whole request, read and checked."""
 
@@ -352,6 +387,12 @@ class ProfileRequest:
     #: Format 1-4-0: ``(class, weight)`` for every class asked, in class name order, or empty when
     #: the request leaves the split of the budget to the profiler (:data:`WEIGHT_CLASSES`).
     weights: Tuple[Tuple[str, int], ...] = ()
+    #: Format 1-5-0: the tier asked for, ``full`` when the request names none.
+    tier: str = "full"
+    #: Format 1-5-0: the limits that tighten the profiler's own, only beside ``coarse``.
+    coarsening: Optional[RequestCoarsening] = None
+    #: Format 1-5-0: the columns to transform, sorted by table and then column.
+    transforms: Tuple[RequestTransform, ...] = ()
 
     def table(self, expose_id: str) -> Optional[RequestTable]:
         """One table's entry, or ``None``."""
@@ -366,18 +407,7 @@ class ProfileRequest:
 def _mapping(
     value: Any, where: str, *, required: Sequence[str] = (), optional: Sequence[str] = ()
 ) -> Mapping[str, Any]:
-    if not isinstance(value, Mapping):
-        raise _refuse(where, f"expected a mapping, got {type(value).__name__}")
-    keys = {key for key in value}
-    if not all(isinstance(key, str) for key in keys):
-        raise _refuse(where, "a key is not a string")
-    unknown = sorted(keys - set(required) - set(optional))
-    if unknown:
-        raise _refuse(where, f"unknown key {unknown[0]!r}")
-    missing = sorted(set(required) - keys)
-    if missing:
-        raise _refuse(where, f"missing key {missing[0]!r}")
-    return value
+    return object_with_keys(value, where, required, optional, _refuse, spell=True)
 
 
 def _list(value: Any, where: str, *, most: int) -> List[Any]:
@@ -667,19 +697,28 @@ def parse_request(document: Any) -> ProfileRequest:
         document,
         "request",
         required=("_schemaURL", "tables"),
-        optional=("contract", "encoding", "relationships", "facts", "queries", "weights"),
+        optional=(
+            "contract",
+            "encoding",
+            "relationships",
+            "facts",
+            "queries",
+            "weights",
+            "tier",
+            "coarsening",
+            "transforms",
+        ),
     )
     if raw["_schemaURL"] not in _READ_FORMATS:
         raise _refuse(
             "request._schemaURL",
             "this reader reads " + ", ".join(_READ_FORMATS),
         )
-    from_1_4_0 = raw["_schemaURL"] == REQUEST_SCHEMA_URL_1_4_0
-    from_1_3_0 = raw["_schemaURL"] in (REQUEST_SCHEMA_URL_1_3_0, REQUEST_SCHEMA_URL_1_4_0)
-    from_1_2_0 = raw["_schemaURL"] in (
-        REQUEST_SCHEMA_URL_1_2_0,
-        REQUEST_SCHEMA_URL_1_3_0,
-        REQUEST_SCHEMA_URL_1_4_0,
+    from_1_5_0 = raw["_schemaURL"] == REQUEST_SCHEMA_URL_1_5_0
+    from_1_4_0 = raw["_schemaURL"] in _FROM_1_4_0
+    from_1_3_0 = raw["_schemaURL"] in (REQUEST_SCHEMA_URL_1_3_0,) + _FROM_1_4_0
+    from_1_2_0 = (
+        raw["_schemaURL"] in (REQUEST_SCHEMA_URL_1_2_0, REQUEST_SCHEMA_URL_1_3_0) + _FROM_1_4_0
     )
     dated = raw["_schemaURL"] != REQUEST_SCHEMA_URL
     additions = dated
@@ -740,23 +779,17 @@ def parse_request(document: Any) -> ProfileRequest:
         facts=facts,
         queries=queries,
     )
-    if "weights" not in raw:
-        return request
-    if not from_1_4_0:
-        raise _refuse(
-            "request.weights",
-            "is an addition of format 1-4-0, and this document names an earlier format: "
-            f"name {REQUEST_SCHEMA_URL_1_4_0} in _schemaURL",
+    if "weights" in raw:
+        if not from_1_4_0:
+            raise _refuse(
+                "request.weights",
+                "is an addition of format 1-4-0, and this document names an earlier format: "
+                f"name {REQUEST_SCHEMA_URL_1_4_0} in _schemaURL",
+            )
+        request = replace(
+            request, weights=_weights(raw["weights"], "request.weights", asked_classes(request))
         )
-    return ProfileRequest(
-        contract_digest=request.contract_digest,
-        fractional_bits=request.fractional_bits,
-        tables=request.tables,
-        relationships=request.relationships,
-        facts=request.facts,
-        queries=request.queries,
-        weights=_weights(raw["weights"], "request.weights", asked_classes(request)),
-    )
+    return _with_confidentiality(request, raw, from_1_5_0)
 
 
 def asked_classes(request: ProfileRequest) -> Tuple[str, ...]:
@@ -793,6 +826,114 @@ def asked_classes(request: ProfileRequest) -> Tuple[str, ...]:
         ),
     }
     return tuple(name for name in WEIGHT_CLASSES if asked[name])
+
+
+def _closed(value: Any, where: str, keys: Sequence[str]) -> Mapping[str, Any]:
+    """A mapping whose keys are among *keys*; a stray key is refused without being repeated."""
+    if not isinstance(value, Mapping):
+        raise _refuse(where, "is a mapping")
+    if any(not isinstance(key, str) or key not in keys for key in value):
+        raise _refuse(where, "holds a key that is not one of " + ", ".join(keys))
+    return value
+
+
+def _tier(value: Any) -> str:
+    if not isinstance(value, str) or value not in REQUEST_TIERS:
+        raise _refuse("request.tier", "is one of " + ", ".join(REQUEST_TIERS))
+    return value
+
+
+def _limit(value: Any, where: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MOST_LIMIT:
+        raise _refuse(where, f"is a whole number from 1 to {MOST_LIMIT}")
+    return value
+
+
+def _share_step(value: Any, where: str) -> str:
+    """A decimal string above 0 and at most 1, kept as written."""
+    try:
+        step = read_decimal(value, where)
+    except FluxError:
+        raise _refuse(where, "is a plain decimal string above 0 and at most 1") from None
+    if not 0 < step <= 1:
+        raise _refuse(where, "is a plain decimal string above 0 and at most 1")
+    return str(value)
+
+
+def _coarsening(value: Any, where: str) -> RequestCoarsening:
+    raw = _closed(value, where, ("maxBins", "maxLevels", "shareStep"))
+    return RequestCoarsening(
+        max_bins=_limit(raw["maxBins"], f"{where}.maxBins") if "maxBins" in raw else None,
+        max_levels=_limit(raw["maxLevels"], f"{where}.maxLevels") if "maxLevels" in raw else None,
+        share_step=(
+            _share_step(raw["shareStep"], f"{where}.shareStep") if "shareStep" in raw else None
+        ),
+    )
+
+
+def _transform(value: Any, where: str, tables: Mapping[str, RequestTable]) -> RequestTransform:
+    raw = _closed(value, where, ("table", "column", "kind"))
+    if len(raw) != 3:
+        raise _refuse(where, "holds table, column and kind")
+    table, column, kind = raw["table"], raw["column"], raw["kind"]
+    entry = tables.get(table) if isinstance(table, str) else None
+    if entry is None:
+        raise _refuse(f"{where}.table", "is not a table this request asks about")
+    domains = {item.name: item.domain for item in entry.columns}
+    if not isinstance(column, str) or column not in domains:
+        raise _refuse(f"{where}.column", "names no column of that table")
+    if not isinstance(kind, str) or KIND_DOMAIN.get(kind) != domains[column]:
+        raise _refuse(f"{where}.kind", "does not fit the domain of that column")
+    return RequestTransform(table=table, column=column, kind=kind)
+
+
+def _transforms(
+    value: Any, where: str, tables: Mapping[str, RequestTable]
+) -> Tuple[RequestTransform, ...]:
+    if not isinstance(value, list) or not value:
+        raise _refuse(where, "is a list of at least one transform")
+    found: List[RequestTransform] = []
+    for index, item in enumerate(value):
+        entry = _transform(item, f"{where}[{index}]", tables)
+        if found and (found[-1].table, found[-1].column) >= (entry.table, entry.column):
+            raise _refuse(
+                f"{where}[{index}]",
+                "names a column again or is out of order: one entry per column, "
+                "sorted by table and then column",
+            )
+        found.append(entry)
+    return tuple(found)
+
+
+def _with_confidentiality(
+    request: ProfileRequest, raw: Mapping[str, Any], from_1_5_0: bool
+) -> ProfileRequest:
+    """Add the tier, limits and transforms of format 1-5-0, or refuse them in an earlier one."""
+    keys = [key for key in ("tier", "coarsening", "transforms") if key in raw]
+    if not keys:
+        return request
+    if not from_1_5_0:
+        raise _refuse(
+            f"request.{keys[0]}",
+            "is an addition of format 1-5-0, and this document names an earlier format: "
+            f"name {REQUEST_SCHEMA_URL_1_5_0} in _schemaURL",
+        )
+    tier = _tier(raw["tier"]) if "tier" in raw else "full"
+    if "coarsening" in raw and tier != "coarse":
+        raise _refuse("request.coarsening", "is allowed only with the tier coarse")
+    tables = {entry.expose_id: entry for entry in request.tables}
+    return replace(
+        request,
+        tier=tier,
+        coarsening=(
+            _coarsening(raw["coarsening"], "request.coarsening") if "coarsening" in raw else None
+        ),
+        transforms=(
+            _transforms(raw["transforms"], "request.transforms", tables)
+            if "transforms" in raw
+            else ()
+        ),
+    )
 
 
 def _weights(value: Any, where: str, asked: Sequence[str]) -> Tuple[Tuple[str, int], ...]:
@@ -1052,6 +1193,25 @@ def request_document(request: ProfileRequest) -> Dict[str, Any]:
         document["queries"] = _queries_document(request.queries)
     if request.weights:
         document["weights"] = {name: weight for name, weight in sorted(request.weights)}
+    if request.tier != "full":
+        document["tier"] = request.tier
+    if request.coarsening is not None:
+        limits = request.coarsening
+        coarsening: Dict[str, Any] = {}
+        if limits.max_bins is not None:
+            coarsening["maxBins"] = limits.max_bins
+        if limits.max_levels is not None:
+            coarsening["maxLevels"] = limits.max_levels
+        if limits.share_step is not None:
+            coarsening["shareStep"] = limits.share_step
+        document["coarsening"] = coarsening
+    if request.transforms:
+        document["transforms"] = [
+            {"table": entry.table, "column": entry.column, "kind": entry.kind}
+            for entry in sorted(
+                request.transforms, key=lambda entry: (entry.table, entry.column, entry.kind)
+            )
+        ]
     return document
 
 
@@ -1130,10 +1290,12 @@ class RequestWorkload:
 def _schema_url_of(request: ProfileRequest) -> str:
     """The earliest format that holds every addition the request uses, so one without keeps its text.
 
-    Format 1-4-0 when the request holds ``weights``, 1-3-0 when it holds an addition of
-    :data:`_ADDITIONS_OF_1_3_0`, 1-2-0 when it holds one of :data:`_ADDITIONS_OF_1_2_0`, 1-1-0 when
-    it holds one of that format, and 1-0-0 otherwise.
+    Format 1-5-0 when it asks for a tier, limits or transforms, 1-4-0 when it holds ``weights``,
+    1-3-0 when it holds an addition of :data:`_ADDITIONS_OF_1_3_0`, 1-2-0 when it holds one of
+    :data:`_ADDITIONS_OF_1_2_0`, 1-1-0 when it holds one of that format, and 1-0-0 otherwise.
     """
+    if request.tier != "full" or request.coarsening is not None or request.transforms:
+        return REQUEST_SCHEMA_URL_1_5_0
     if request.weights:
         return REQUEST_SCHEMA_URL_1_4_0
     if any(
@@ -1197,7 +1359,11 @@ _READ_FORMATS: Tuple[str, ...] = (
     REQUEST_SCHEMA_URL_1_2_0,
     REQUEST_SCHEMA_URL_1_3_0,
     REQUEST_SCHEMA_URL_1_4_0,
+    REQUEST_SCHEMA_URL_1_5_0,
 )
+
+#: The formats that hold everything format ``1-4-0`` does.
+_FROM_1_4_0: Tuple[str, ...] = (REQUEST_SCHEMA_URL_1_4_0, REQUEST_SCHEMA_URL_1_5_0)
 
 
 class _Format(NamedTuple):

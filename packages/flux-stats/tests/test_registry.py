@@ -104,6 +104,7 @@ STATS_CLOSURE: FrozenSet[str] = frozenset(
         "flux_stats",
         "flux_stats.canonical",
         "flux_stats.column_metrics",
+        "flux_stats.confidentiality",
         "flux_stats.definitions",
         "flux_stats.errors",
         "flux_stats.exact_yaml",

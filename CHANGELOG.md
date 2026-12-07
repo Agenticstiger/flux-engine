@@ -94,6 +94,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   outside or refused fails neither `verify` nor `ship`, and only a measured `minCredibility` floor and the lines that
   fail the run (a rule, calendar or exposure line) withhold, the last also making `met` false. A run that pins a
   profile is unchanged.
+- `flux-stats` reads profile request format 1-5-0: the `tier` (`full` or `coarse`), the `coarsening` limits and the
+  `transforms` of PROFILE-REQUEST-SPEC.md section 10. A request that breaks their rules is refused with `FLX-5038`,
+  naming where and never repeating a value; a request without the keys reads as it did.
 
 ### Fixed
 - A refusal that quotes a whole number of hundreds of digits quotes its first and last digits and its digit count
