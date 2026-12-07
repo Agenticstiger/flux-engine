@@ -330,7 +330,7 @@ A `counted` member holds:
   recorded a sqlglot version other than the one running, so the query is never compared), or `skipped` (format
   `1-6-0`: the profile the query takes its target from holds a `confidentiality` block (PROFILE-SPEC.md section 5c)
   and the query reads a transformed column in any form other than a provably relative one: a count or share of rows,
-  a ratio of two quantities of one `scale` family, an order comparison between two columns of one `shift` family or a `scale` column set against an average, sum or extreme of a column of its family (a `shift` column against an extreme), with no literal and no arithmetic;
+  a ratio of two quantities of one `scale` family that says `sharedFactor`, an order comparison between two columns of one `shift` family or a `scale` column of such a family set against an average, sum or extreme of a column of its family (a `shift` column against an extreme), with no literal and no arithmetic;
   every other form is skipped, so the rule fails closed. A query is also skipped when it names an exact figure of a
   perturbed statistic and carries no tolerance). A skipped row holds no count, rate, target or gap, `met` is `null`, and its `reason` is
   `names an absolute value of a transformed column <table>.<column>` (`of <table>` when the column cannot be resolved) or `names an exact figure of a perturbed

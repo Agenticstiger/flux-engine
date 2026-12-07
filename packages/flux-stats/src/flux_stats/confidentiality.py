@@ -98,12 +98,17 @@ _HERE = "profile.confidentiality"
 
 @dataclass(frozen=True)
 class Transform:
-    """A column the owner transformed before the release; what was done, never how much."""
+    """A column the owner transformed before the release; what was done, never how much.
+
+    ``shared_factor`` is for a ``scale`` entry: ``True`` says the family's factor is one shared by
+    the whole family, ``False`` that it may be drawn for each contributor.
+    """
 
     table: str
     column: str
     kind: str
     family: str
+    shared_factor: bool = False
 
 
 @dataclass(frozen=True)
@@ -166,6 +171,15 @@ class Confidentiality:
     def transform_of(self, table: str, column: str) -> Optional[Transform]:
         """The transform of a column, or ``None``."""
         return next((t for t in self.transforms if t.table == table and t.column == column), None)
+
+    def shares_factor(self, family: str) -> bool:
+        """Whether every entry of *family* says its scale factor is one shared by the family.
+
+        ``False`` for a family that no entry names, and for one with an entry that says nothing of
+        it, so a family counts as shared only when the profile states so throughout.
+        """
+        entries = [t for t in self.transforms if t.family == family]
+        return bool(entries) and all(t.kind == "scale" and t.shared_factor for t in entries)
 
     def perturbed_at(self) -> FrozenSet[str]:
         """The pointers of the perturbed entries."""
@@ -277,8 +291,15 @@ def _read_tables(
 
 
 def _read_transform(value: Any, where: str) -> Transform:
-    raw = _exact(value, where, required=("table", "column", "kind", "family"))
+    raw = _exact(
+        value, where, required=("table", "column", "kind", "family"), optional=("sharedFactor",)
+    )
     kind = _choice(raw["kind"], f"{where}.kind", sorted(KIND_DOMAIN))
+    if "sharedFactor" in raw:
+        if kind != "scale":
+            raise refuse(f"{where}.sharedFactor", "is for a scale entry only")
+        if not isinstance(raw["sharedFactor"], bool):
+            raise refuse(f"{where}.sharedFactor", "is true or false")
     family = _text(raw["family"], f"{where}.family")
     if _FAMILY.fullmatch(family) is None:
         raise refuse(f"{where}.family", "is an id of 1 to 64 ASCII letters, digits, . _ or -")
@@ -287,6 +308,7 @@ def _read_transform(value: Any, where: str) -> Transform:
         column=normal_text(raw["column"], f"{where}.column"),
         kind=kind,
         family=family,
+        shared_factor=raw.get("sharedFactor") is True,
     )
 
 

@@ -8,7 +8,7 @@ The profile holds a ``confidentiality`` block: the dues amounts were scaled, the
 the dates shifted, and two statistics are marked perturbed. The rule is fail-closed: a question that
 reads a transformed column is not run against that profile, and ``verify`` names it as skipped,
 unless it is one of the provably relative forms (a count or share of rows, a ratio inside one scale
-family, an order comparison inside one shift family). A question whose target is an exact count that a
+family that says its factor is shared, an order comparison inside one shift family). A question whose target is an exact count that a
 perturbed statistic publishes is skipped too, unless it carries a tolerance. The report names the
 column or the pointer and no value.
 """
@@ -71,6 +71,9 @@ def _profile() -> Dict[str, Any]:
     ]
     block = document["confidentiality"]
     block["sensitiveStatistics"] = marked + block["sensitiveStatistics"]
+    for item in block["transforms"]:
+        if item["kind"] == "scale":
+            item["sharedFactor"] = True
     return document
 
 

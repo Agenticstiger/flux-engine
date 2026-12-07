@@ -356,3 +356,48 @@ def test_the_columns_of_an_entry_are_sorted_and_listed_once() -> None:
                 {"table": "dues", "column": "amount"},
             ]
     assert "lists a column once" in _refused(repeated)
+
+
+def _scale_entry(document: Dict[str, Any]) -> Dict[str, Any]:
+    entry: Dict[str, Any] = next(
+        item for item in _block(document)["transforms"] if item["kind"] == "scale"
+    )
+    return entry
+
+
+def test_a_scale_entry_may_say_its_factor_is_shared() -> None:
+    document = _fresh()
+    _scale_entry(document)["sharedFactor"] = True
+    block = parse_profile(document).confidentiality
+    assert block is not None
+    assert block.transform_of("dues", "amount") == Transform(
+        "dues", "amount", "scale", "dues-amounts", shared_factor=True
+    )
+    assert block.shares_factor("dues-amounts") is True
+    assert block.shares_factor("clubs") is False
+    unstated = parse_profile(_fresh()).confidentiality
+    assert unstated is not None and unstated.shares_factor("dues-amounts") is False
+
+
+def test_a_shared_factor_that_is_false_is_read_as_not_stated() -> None:
+    document = _fresh()
+    _scale_entry(document)["sharedFactor"] = False
+    block = parse_profile(document).confidentiality
+    assert block is not None and block.shares_factor("dues-amounts") is False
+
+
+@pytest.mark.parametrize("flag", ["true", 1, None, "yes", [True]])
+def test_a_shared_factor_that_is_not_a_boolean_is_refused_without_quoting_it(flag: Any) -> None:
+    document = _fresh()
+    _scale_entry(document)["sharedFactor"] = flag
+    message = _refused(document)
+    assert "sharedFactor" in message and "yes" not in message
+
+
+@pytest.mark.parametrize("kind", ["shift", "permute"])
+@pytest.mark.parametrize("flag", [True, False])
+def test_a_shared_factor_on_an_entry_that_is_not_a_scale_is_refused(kind: str, flag: bool) -> None:
+    document = _fresh()
+    entry = next(item for item in _block(document)["transforms"] if item["kind"] == kind)
+    entry["sharedFactor"] = flag
+    assert "sharedFactor" in _refused(document)

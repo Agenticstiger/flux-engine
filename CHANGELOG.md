@@ -28,7 +28,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   PROFILE-REQUEST-SPEC.md section 10, SCORECARD-SPEC.md section 5a, `profile-1-7.schema.json`,
   `scorecard-1-6.schema.json` and their examples; ADR 0020 amended). A profile may hold a `confidentiality` block: the
   source's classification, a tier (`full`, `coarse`, `distorted`, or the last two together), each column's sensitivity,
-  the transforms applied before the release (`scale`, `shift` or `permute`, each with a family and never a parameter),
+  the transforms applied before the release (`scale`, `shift` or `permute`, each with a family and never a parameter; a
+  `scale` entry may say `sharedFactor: true`, that the family's positive factor is one factor shared by the family),
   the limits a coarse release kept, and the statistics that involve a sensitive column, with a distortion band for each
   statistic of a scaled column. A profile request may ask for a tier, for limits that tighten the profiler's own, and
   for transforms. The files of a run planned from such a profile carry `flux.classification`, `flux.tier`,
@@ -119,9 +120,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - `verify` does not run a consumer question against a profile that holds a `confidentiality` block when the question
   reads a transformed column (`permute`, `scale` or `shift`) in any form other than a provably relative one, or names
   an exact count that a perturbed statistic publishes and carries no `tolerance`. The relative forms are a count or
-  share of rows, a ratio of two quantities of one `scale` family, an order comparison between two columns of one
-  `shift` family, and a `scale` column set against an average, sum or extreme of a column of its family (a `shift`
-  column against an extreme) with no literal and no arithmetic; a negation, a function, arithmetic, a case, a cast or a form that cannot be resolved is skipped, so
+  share of rows, a ratio of two quantities of one `scale` family that says `sharedFactor: true`, an order comparison
+  between two columns of one `shift` family, and a `scale` column of a family that says `sharedFactor: true` set against
+  an average, sum or extreme of a column of its family (a `shift` column against an extreme) with no literal and no
+  arithmetic; a `scale` family that says nothing of its factor may have one for each contributor, so a ratio or an
+  extreme of its columns is skipped as an absolute question is; a negation, a function, arithmetic, a case, a cast or a form that cannot be resolved is skipped, so
   the rule fails closed. The scorecard's `queries` dimension names it with the new status `skipped` of scorecard
   format 1-6-0 and a note that names the column or the pointer and no value; it is in no share and a scorecard
   without a skipped row keeps its format and bytes. A profile without the block skips nothing.

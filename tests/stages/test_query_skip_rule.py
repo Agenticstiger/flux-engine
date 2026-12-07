@@ -36,6 +36,7 @@ SCHEMA = bundle_schema(
                 ("amount", "DECIMAL(10,2)"),
                 ("cost", "DECIMAL(10,2)"),
                 ("fee", "DECIMAL(10,2)"),
+                ("tip", "DECIMAL(10,2)"),
                 ("paid_on", "DATE"),
                 ("due_on", "DATE"),
                 ("club", "VARCHAR"),
@@ -50,9 +51,10 @@ BLOCK = Confidentiality(
     classification="confidential",
     tier=("distorted",),
     transforms=(
-        Transform("dues", "amount", "scale", "money"),
-        Transform("dues", "cost", "scale", "money"),
+        Transform("dues", "amount", "scale", "money", shared_factor=True),
+        Transform("dues", "cost", "scale", "money", shared_factor=True),
         Transform("dues", "fee", "scale", "fees"),
+        Transform("dues", "tip", "scale", "tips"),
         Transform("dues", "paid_on", "shift", "dates"),
         Transform("dues", "due_on", "shift", "dates"),
         Transform("dues", "club", "permute", "clubs"),
@@ -245,4 +247,66 @@ def test_calibrate_skips_what_verify_skips_and_owes_no_gap_for_it() -> None:
 def test_a_scaled_or_shifted_column_against_a_summary_of_its_family_is_relative(
     sql: str, skipped: bool
 ) -> None:
+    assert (_named(sql) is not None) is skipped
+
+
+#: ``tip`` is a scale family that says nothing of its factor, so it may be drawn for each contributor.
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT SUM(tip) / AVG(tip) FROM dues",
+        "SELECT MAX(tip) / MIN(tip) FROM dues",
+        "SELECT * FROM dues WHERE tip > (SELECT AVG(tip) FROM dues)",
+        "SELECT * FROM dues WHERE tip <= (SELECT MAX(tip) FROM dues)",
+        "SELECT * FROM dues WHERE tip > (SELECT SUM(tip) FROM dues)",
+        "SELECT * FROM dues WHERE (SELECT MAX(tip) FROM dues) > tip",
+    ],
+)
+def test_a_scale_family_without_a_shared_factor_is_skipped_for_a_ratio_and_an_extreme(
+    sql: str,
+) -> None:
+    assert _named(sql) == "dues.tip"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT SUM(amount) / SUM(cost) FROM dues",
+        "SELECT MAX(amount) / MIN(cost) FROM dues",
+        "SELECT * FROM dues WHERE amount > (SELECT AVG(amount) FROM dues)",
+        "SELECT * FROM dues WHERE amount <= (SELECT MAX(cost) FROM dues)",
+        "SELECT * FROM dues WHERE (SELECT MAX(amount) FROM dues) > cost",
+    ],
+)
+def test_a_scale_family_with_a_shared_factor_runs_the_same_questions(sql: str) -> None:
+    assert _named(sql) is None
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT COUNT(tip) FROM dues",
+        "SELECT COUNT(DISTINCT tip) FROM dues",
+        "SELECT * FROM dues WHERE tip IS NOT NULL",
+    ],
+)
+def test_count_forms_of_a_scale_family_stay_relative_whatever_it_says_of_its_factor(
+    sql: str,
+) -> None:
+    assert _named(sql) is None
+
+
+@pytest.mark.parametrize(
+    ("sql", "skipped"),
+    [
+        # A ratio is not invariant under a shift, and an extreme is not invariant under a permutation.
+        ("SELECT SUM(paid_on) / SUM(due_on) FROM dues", True),
+        ("SELECT MAX(club) FROM dues", True),
+        ("SELECT * FROM dues WHERE club > (SELECT MIN(club) FROM dues)", True),
+        # An order comparison within one shift family, and a shift column against an extreme, stay relative.
+        ("SELECT * FROM dues WHERE paid_on < due_on", False),
+        ("SELECT * FROM dues WHERE paid_on > (SELECT MIN(due_on) FROM dues)", False),
+    ],
+)
+def test_shift_and_permute_keep_their_own_rules(sql: str, skipped: bool) -> None:
     assert (_named(sql) is not None) is skipped
