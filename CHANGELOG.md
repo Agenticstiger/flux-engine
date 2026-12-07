@@ -168,10 +168,10 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   program runs and unique exact matches are guarded: it refuses a server that ignores `Range`, an
   archive or member whose size is not its pin, and a program past its time limit, it writes the rows
   scored so far when a run stops, and it compares the unique exact matches of both sides on the same
-  coarse grid. Two `national2019` cells that miss the bar (epsilon 5 and 10, by 90 and 97 points,
+  coarse grid. Two `national2019` cells that miss the bar (epsilon 5 and 10, by 101 and 110 points,
   where AIM clique selection is refused and the route falls back to MST) are listed as known gaps:
-  reported as such with their size and green while they miss, and red once one passes, so the list
-  cannot go stale. Nothing is committed from CI, no CRC data is
+  reported as such with their size (k-marginal or UEM points, by what misses) and green while they
+  miss, and red once one passes, so the list cannot go stale. Nothing is committed from CI, no CRC data is
   kept in the repository (only fetch URLs and sha256 pins), and the engine, its extras and the default test run
   import no SDNist. A pull request that changes the bench or its workflow runs the full matrix on every push to it
   (a newer push cancels the stale run), with read-only permissions and no secrets; other pull requests

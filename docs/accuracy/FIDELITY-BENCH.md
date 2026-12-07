@@ -156,8 +156,10 @@ does not leave that as it is: it scores the unique exact matches itself too, wit
 definition (unique in the target, equal to a deduplicated generated record), after reading the
 target, the AIM rows and the generated rows at the same grid, so the two sides are handicapped
 alike. That share is the one the criterion uses, and the row also shows SDNist's own raw-value
-share. On ma2019 the grid share of the AIM rows is 0.00% at every epsilon, and that of this
-route 0.04%, 0.23% and 0.26% at epsilon 1, 5 and 10, so the bar (AIM plus half a point) holds.
+share. The CI run measures it on all three excerpts. On the grid, this route's share against the AIM
+rows' (0.00% at every cell) is 0.00%, 0.31% and 0.16% on ma2019, 0.01%, 0.26% and 0.47% on
+tx2019, and 0.24%, 0.03% and 0.02% on national2019, at epsilon 1, 5 and 10. The bar (AIM plus half
+a point) holds in every cell. The headroom is thin for tx2019 at epsilon 10 (0.47 against 0.5).
 
 Delta is 1e-9. It sits far below 1/n, where n is the number of rows of the excerpt: 7,634 for
 ma2019 (1/n is about 1.3e-4), 9,276 for tx2019 (about 1.1e-4) and 27,253 for national2019
@@ -168,29 +170,36 @@ epsilon 5 and about 0.98 at epsilon 10.
 
 **Bar.** The k-marginal score is at least the AIM row's less 75 points, and the unique exact
 match share (on the grid, above) at most the AIM row's plus half a point. The margin is a
-proposal read from the first measured rows, which sit 23, 55 and 64 points below the AIM rows
+proposal read from the measured rows, which sit 24, 58 and 62 points below the AIM rows
 at epsilon 1, 5 and 10, not a claim of parity with AIM, and it is meant to tighten as the gap
-closes. The margin was calibrated on ma2019. For `tx2019` and `national2019` the workflow scores
-epsilon 1, 5 and 10 as well, but only epsilon 1 was measured locally (821 against 859 and 786
-against 772); epsilon 5 and 10 of those two were not, so the first Actions run is their
-measurement, and the margin has not been checked against them:
+closes. The margin was calibrated on ma2019 and then confirmed there. The workflow scores ma2019, tx2019
+and national2019 at epsilon 1, 5 and 10, and the CI run is the source of the figures below. They
+vary slightly from run to run: an earlier run on the same code measured 736 and 740 for the two
+known-gap cells. Each cell reads route against AIM, as k-marginal and UEM on the grid.
 
-| ma2019, simple features | AIM row (k-marginal, unique exact matches) | This route (k-marginal, unique exact matches) | Cliques |
-|---|---|---|---|
-| epsilon 1 | 855, 0.00% | 832, 0.01% | AIM |
-| epsilon 5 | 905, 0.11% | 850, 0.10% | MST |
-| epsilon 10 | 918, 0.28% | 854, 0.11% | MST |
+| Excerpt | Epsilon | k-marginal (route / AIM) | UEM on the grid (route / AIM) | Cliques |
+|---|---|---|---|---|
+| ma2019 | 1 | 831 / 855 | 0.00% / 0.00% | AIM |
+| ma2019 | 5 | 847 / 905 | 0.31% / 0.00% | MST |
+| ma2019 | 10 | 856 / 918 | 0.16% / 0.00% | MST |
+| tx2019 | 1 | 825 / 859 | 0.01% / 0.00% | AIM |
+| tx2019 | 5 | 851 / 901 | 0.26% / 0.00% | MST |
+| tx2019 | 10 | 852 / 909 | 0.47% / 0.00% | MST |
+| national2019 | 1 | 788 / 772 | 0.24% / 0.00% | AIM |
+| national2019 | 5 | 728 / 829 (known gap, 101 points below) | 0.03% / 0.00% | MST |
+| national2019 | 10 | 732 / 842 (known gap, 110 points below) | 0.02% / 0.00% | MST |
 
-A run with every clique removed scores 345 at epsilon 1. (The unique exact matches in the table
-above are SDNist's own, on raw values; the criterion uses the grid share described above.)
+A run with every clique removed scores 353 on ma2019, 328 on tx2019 and 18 on national2019 at
+epsilon 1.
 
-**Known gaps.** Two cells miss the bar today: `national2019` at epsilon 5 (this route 739 against
-the AIM row's 829, 90 points below) and at epsilon 10 (745 against 842, 97 points below), both
+**Known gaps.** Two cells miss the bar today: `national2019` at epsilon 5 (this route 728 against
+the AIM row's 829, 101 points below) and at epsilon 10 (732 against 842, 110 points below), both
 made by MST. They are listed in `KNOWN_GAPS` in `tests/accuracy/fidelity/crc_bench.py`, each with
 the reason "AIM clique selection fails in OpenDP 0.16.0 at this rho; the route falls back to MST".
 The bar stays the AIM row less 75 points for every cell. A listed cell that fails the bar is
-reported as `KNOWN GAP` instead of FAIL, with the gap in points in its row and in a summary line
-(`known gaps: 2 (...)`), and the job stays green. The list is strict: a listed cell that
+reported as `KNOWN GAP` instead of FAIL, with the gap in its row and in a summary line
+(`known gaps: 2 (...)`): k-marginal points below AIM, UEM points above AIM (for example
+`0.7 points above AIM on UEM`), or both, and the job stays green. The list is strict: a listed cell that
 passes the bar turns the run red with "known gap closed: remove the entry". To remove an entry,
 delete its line from `KNOWN_GAPS` (and the sentence here). A cell that is not listed and fails
 is a FAIL, as before, and the weakened cells are not affected.
