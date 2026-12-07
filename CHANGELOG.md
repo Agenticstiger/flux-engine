@@ -92,10 +92,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   no threshold, reports its shape flags as `not checked`, and a bundle with nothing to score has no scorecard. `verify` leaves it as `scorecard.json` (or where
   `--scorecard-out` says, which a run that pins no profile may now name), the bytes `ship` packs; `ship` accepts a
   `scorecard.json` in such a run's directory when its bytes are the ones formed and refuses any other (`FLX-8001`).
-  `--profile` is still refused for such a run (`FLX-3109`). The scorecard informs and does not gate: a property
-  outside or refused fails neither `verify` nor `ship`, and only a measured `minCredibility` floor and the lines that
-  fail the run (a rule, calendar or exposure line) withhold, the last also making `met` false. A run that pins a
-  profile is unchanged.
+  `--profile` is still refused for such a run (`FLX-3109`). A property that comes out outside or refused
+  fails neither `verify` nor `ship`. A run that pins a profile is unchanged.
 - `flux-stats` reads profile format 1-7-0 and its `confidentiality` block (PROFILE-SPEC.md section 5c): the
   classification, the tier, each column's sensitivity, the transforms, the coarsening limits and the sensitive
   statistics with their distortion bands or perturbation marker. A document that breaks the rules of the block is
@@ -183,6 +181,10 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - `verify` writes `scorecard.json` into the run directory when it can, and says so on stderr when it cannot. `ship` of
   0.15.0 and earlier refuses a run directory that holds that file (`FLX-8001`), so run `verify` and `ship` from the
   same version.
+- A run that pins no profile is gated by its scorecard where it was not before. A measured `minCredibility` floor that a
+  declared property misses now fails `verify` (exit 1) and withholds `ship`, as do the lines that fail the run (a
+  rule, calendar or exposure line), the last also making `met` false; a bundle that declares a floor and verified
+  green on 0.15.0 can now fail.
 
 ## 0.15.0 - 2026-12-07
 

@@ -163,7 +163,7 @@
         },
         "scorecard": {
           "type": "object",
-          "description": "The scorecard against the pinned profile (docs/spec/SCORECARD-SPEC.md)."
+          "description": "The scorecard of the run: against the pinned profile, or for a run that pins none, against the properties its bundle declares (docs/spec/SCORECARD-SPEC.md)."
         },
         "queries": {
           "type": "object",
