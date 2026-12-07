@@ -94,6 +94,7 @@ from __future__ import annotations
 
 import functools
 import json
+import os
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -133,11 +134,13 @@ from flux_engine.core.trace import (
 from flux_engine.evidence.register import render_register_line
 from flux_engine.governance.gate import run_conformance_vectors
 from flux_engine.safeio import (
+    is_inside,
     is_regular_file,
     json_lines,
     read_bytes_nofollow,
     read_text_nofollow,
     require_real_directory,
+    write_bytes_atomic,
     write_text_atomic,
 )
 from flux_engine.seam.emit import EMIT_LABEL
@@ -155,6 +158,7 @@ from flux_engine.stages.errors import (
     FLX_2110,
     FLX_2114,
     FLX_2124,
+    FLX_2125,
     InputDigestMoved,
     NoAppliedRun,
     RunArtifactsMoved,
@@ -1539,27 +1543,50 @@ def _sampled_outcome(evaluation: "SampledEvaluation") -> Dict[str, Any]:
     }
 
 
-def _unpaired_sample(recorded_plan: Mapping[str, Any]) -> StageResult:
-    """A sample asked for with no profile to compare it with: ``FLX-3109``, as the pairing is.
+def _without_the_profile(
+    recorded_plan: Mapping[str, Any], what_it_does: str, *, nothing_to: str
+) -> StageResult:
+    """An option that reads the pinned profile, asked for with no profile to read: ``FLX-3109``, as the pairing is.
 
-    Refused before any leg runs, not reported as a leg that was not checked.
+    Refused before any leg runs, not reported as a leg that was not checked. *what_it_does* leads
+    the message, and *nothing_to* finishes the sentence for a run whose plan pins no profile.
     """
     from flux_engine.seam.profile import FLX_3109
     from flux_engine.stages._scorecard import plan_pin
 
     pin = plan_pin(recorded_plan)
     reason = (
-        "this run's plan pins no profile, so there is nothing to compare a sample with"
+        f"this run's plan pins no profile, so there is nothing {nothing_to}"
         if pin is None
         else f"this run's plan pins profile {pin}; pass that profile with --profile"
     )
-    refusal = FluxError(FLX_3109, f"--sample compares with the pinned profile: {reason}")
+    return _refused(FluxError(FLX_3109, f"{what_it_does}: {reason}"))
+
+
+def _unpaired_sample(recorded_plan: Mapping[str, Any]) -> StageResult:
+    """A sample asked for with no profile to compare it with: ``FLX-3109``, as the pairing is."""
+    return _without_the_profile(
+        recorded_plan,
+        "--sample compares with the pinned profile",
+        nothing_to="to compare a sample with",
+    )
+
+
+def _unpaired_scorecard_out(recorded_plan: Mapping[str, Any]) -> StageResult:
+    """A scorecard file asked for with no profile to score against: ``FLX-3109``, as the pairing is."""
+    return _without_the_profile(
+        recorded_plan,
+        "--scorecard-out writes the scorecard scored against the pinned profile",
+        nothing_to="to score the run against",
+    )
+
+
+def _sampled_scorecard_out() -> StageResult:
+    """A scorecard file asked for from a sampled verify, which forms no scorecard: a usage error."""
     return StageResult(
         stage="verify",
-        exit_code=1,
-        _artifacts={"code": refusal.code.code},
-        stderr=str(refusal),
-        error_code=refusal.code.code,
+        exit_code=2,
+        stderr="fluxsim verify: error: --scorecard-out writes the scorecard, and a sampled verify forms none",
     )
 
 
@@ -2502,6 +2529,7 @@ def verify(
     max_query_memory: Optional[int] = None,
     statement: Union[str, Path, None] = None,
     statement_key: Union[str, Path, None] = None,
+    scorecard_out: Union[str, Path, None] = None,
 ) -> StageResult:
     """Verify the run recorded at ``<state_dir>/runs/<run_id>/``.
 
@@ -2526,6 +2554,10 @@ def verify(
     emit's ``minCredibility`` fails the stage. A run whose plan pins a
     profile and is handed none reports its scorecard as not checked. A run
     whose plan pins none has no ``scorecard`` key, and nothing else differs.
+
+    The scorecard it forms is also written, whether the run passes or not: to ``scorecard.json``
+    in the run directory, as ``ship`` writes it, or to *scorecard_out* instead; a run that forms
+    none writes none. :func:`_scorecard_target` says what *scorecard_out* is refused for.
 
     With a *sample* (``--sample``) each of those emits is compared with the
     profile on a sample of whole blocks of its records, each mean, histogram and
@@ -2584,7 +2616,11 @@ def verify(
     if refused is not None:
         return refused
     # Leg 0c. The profile the plan pins, paired as `plan` pairs it.
-    paired, refused = _pair_profile(loaded, profile, sample)
+    paired, refused = _pair_profile(loaded, profile, sample, scorecard_out)
+    if refused is not None:
+        return refused
+    # Leg 0c''. Where the scorecard is written: a place it may not go is refused before anything is read.
+    scorecard_file, refused = _scorecard_target(loaded.layout, scorecard_out, paired, sample)
     if refused is not None:
         return refused
     # Leg 0c'. A privacy statement given with the run, checked against it before anything is read.
@@ -2609,6 +2645,10 @@ def verify(
         sample=sample,
         jobs=jobs,
     )
+    # The scorecard the legs formed, whatever the verdict: it is the evidence of a run that fails.
+    refused = _write_scorecard(legs.against, scorecard_file, scorecard_out)
+    if refused is not None:
+        return refused
     if update_golden:
         return _update_golden_baseline(loaded, legs, reason=reason)
     result = _verdict(
@@ -2818,14 +2858,17 @@ def _require_bundle_unmoved(
 
 
 def _pair_profile(
-    loaded: _Loaded, profile: Union[str, Path, None], sample: Optional["SampleRequest"]
+    loaded: _Loaded,
+    profile: Union[str, Path, None],
+    sample: Optional["SampleRequest"],
+    scorecard_out: Union[str, Path, None] = None,
 ) -> Tuple[Optional["PinnedProfile"], Optional[StageResult]]:
     """Step 4: the profile the run's plan pins, paired with the one handed over.
 
     Paired exactly as `plan` pairs them. A profile with no pin, or another profile, is refused
     here, before any leg: scoring the run against a document it was not planned against would
     be a comparison of nothing. A pin with no profile is reported as not checked by the legs
-    below.
+    below, unless a *sample* or a *scorecard_out* asked for what only the profile gives.
     """
     try:
         paired = _paired_profile(loaded.recorded_plan, loaded.receipt, profile)
@@ -2833,7 +2876,79 @@ def _pair_profile(
         return None, _refused(error)
     if sample is not None and paired is None:
         return None, _unpaired_sample(loaded.recorded_plan)
+    if scorecard_out is not None and paired is None:
+        return None, _unpaired_scorecard_out(loaded.recorded_plan)
+    if scorecard_out is not None and sample is not None:
+        return None, _sampled_scorecard_out()
     return paired, None
+
+
+def _scorecard_target(
+    layout: RunLayout, scorecard_out: Union[str, Path, None], paired: object, sample: object
+) -> Tuple[Path, Optional[StageResult]]:
+    """Step 4a: the file the scorecard goes to, or the refusal of a place it may not go.
+
+    Beside the run's records, as ``ship`` writes it, unless *scorecard_out* names another file.
+    Checked before any leg runs, so a bad name costs nothing: a directory that is a link is
+    ``FLX-2118``, and a name that is a directory, or lies inside the state directory (which
+    holds only what the engine writes), is ``FLX-2125``. A link at the name itself is not
+    refused: the write replaces it and never follows it (:func:`write_bytes_atomic`).
+    """
+    from flux_engine.concordance.scorecard import SCORECARD_FILE
+
+    forms = paired is not None and sample is None
+    if scorecard_out is None:
+        default = layout.run_dir / SCORECARD_FILE
+        if forms and not os.access(layout.run_dir, os.W_OK):
+            return default, _refused(
+                FluxError(
+                    FLX_2125,
+                    f"{default} cannot be written, the run directory is read-only; "
+                    "--scorecard-out names another file",
+                )
+            )
+        return default, None
+    target = Path(scorecard_out)
+    try:
+        require_real_directory(target.parent)
+        if not (target.is_symlink() or target.is_file() or not target.exists()):
+            raise FluxError(
+                FLX_2125,
+                f"{target} is not a regular file; name the file the scorecard is written to",
+            )
+        nearest = next(d for d in (target.parent, *target.parent.parents) if d.exists())
+        if not os.access(nearest, os.W_OK):
+            raise FluxError(FLX_2125, f"{nearest} is not writable; name another place")
+        if is_inside(target.parent.resolve() / target.name, layout.state_dir):
+            raise FluxError(
+                FLX_2125,
+                f"{target} is inside the state directory {layout.state_dir}, which holds only "
+                "what the engine writes; name a place outside it, or leave --scorecard-out out "
+                "to write the scorecard beside the run",
+            )
+    except FluxError as error:
+        return target, _refused(error)
+    return target, None
+
+
+def _write_scorecard(
+    against: ProfileLegs, target: Path, scorecard_out: Union[str, Path, None]
+) -> Optional[StageResult]:
+    """Write the scorecard the legs formed to *target*, the bytes ``ship`` writes; nothing when none was formed.
+
+    The write replaces what the name holds and follows no link (:func:`write_bytes_atomic`). A
+    scorecard that cannot be written is ``FLX-2125``, with the cause in the message and, when
+    *scorecard_out* is not given (the run directory), the flag that names another place.
+    """
+    if against.scorecard is None:
+        return None
+    try:
+        write_bytes_atomic(target, against.scorecard.to_bytes())
+    except OSError as error:
+        advice = "" if scorecard_out is not None else "; --scorecard-out names another file"
+        cause = error.strerror or error
+        return _refused(FluxError(FLX_2125, f"{target} was not written ({cause}){advice}"))
+    return None
 
 
 def _prepare_queries(

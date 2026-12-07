@@ -43,8 +43,8 @@ _SHOWN = 80
 _STAGE_DIRNAME = ".stage"
 
 #: Files directly in a run directory that carry no expose id: what ``plan``, ``apply``,
-#: ``ship``, ``run --sink`` and ``calibrate --write`` each write. The ledgers are the
-#: ones :data:`~flux_engine.stages.layout.COMPONENT_LEDGER` names.
+#: ``verify`` (``scorecard.json``), ``ship``, ``run --sink`` and ``calibrate --write`` each
+#: write. The ledgers are the ones :data:`~flux_engine.stages.layout.COMPONENT_LEDGER` names.
 _FIXED_FILES = frozenset(
     {
         "plan.json",

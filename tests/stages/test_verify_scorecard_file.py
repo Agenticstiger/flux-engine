@@ -1,0 +1,552 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""``verify`` leaves the scorecard it forms: ``scorecard.json`` in the run directory, or where ``--scorecard-out`` says.
+
+The bytes are the ones ``ship`` writes for the same run and profile, and the document the
+``--json`` envelope carries. A run that pins no profile gets no file from ``verify``, and ``ship``
+still refuses one it finds there. The path ``--scorecard-out`` names is refused, before any leg
+runs, when no scorecard would be formed for it or when it is not a place the file may go.
+"""
+
+# ruff: noqa: F811
+# The fixtures are the scorecard tests' own, imported by name so a run is built one way.
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import os
+import sys
+import tarfile
+from contextlib import redirect_stderr, redirect_stdout
+from fractions import Fraction
+from pathlib import Path
+from typing import Any, Dict
+
+import pytest
+
+from flux_engine import engine
+from flux_engine.cli import main
+from flux_engine.concordance.sampling import SampleRequest
+from flux_engine.concordance.scorecard import SCORECARD_FILE
+from flux_engine.stages.verify import verify
+
+from .conftest import FIXTURE_BUNDLE
+from .test_scorecard_stages import (  # noqa: F401
+    Pinned,
+    Unpinned,
+    _property,
+    compiled_and_rows,
+    drifted_profile,
+    own_pinned,
+    own_profile,
+    unpinned,
+)
+from .test_ship_no_follow import _plant
+
+pytestmark = pytest.mark.integration
+
+
+def _text_of(document: Dict[str, Any]) -> bytes:
+    """A scorecard document as ``ship`` writes it: sorted keys, two-space indent, a final newline."""
+    return (json.dumps(document, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+
+def _packed(archive: Path, name: str) -> bytes:
+    with tarfile.open(archive) as packed:
+        member = next(item for item in packed.getmembers() if item.name.endswith(f"/run/{name}"))
+        extracted = packed.extractfile(member)
+        assert extracted is not None
+        return extracted.read()
+
+
+@pytest.fixture
+def before_any_leg(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail the test if the stage reads a single emit: the refusal must come first."""
+
+    def refuse(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("a leg ran before the refusal")
+
+    # The package re-exports the stage function under the module's name: look the module up.
+    monkeypatch.setattr(sys.modules["flux_engine.stages.verify"], "_run_legs", refuse)
+
+
+def test_verify_leaves_the_scorecard_ship_writes(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+    assert not (pinned.run_dir / SCORECARD_FILE).exists(), "nothing is written before verify"
+
+    verified = pinned.verify(profile=pinned.profile)
+
+    assert verified.success, verified.stderr
+    written = (pinned.run_dir / SCORECARD_FILE).read_bytes()
+    document = verified.artifacts["scorecard"]["document"]
+    assert json.loads(written) == document
+    assert written == _text_of(document), "the bytes of the scorecard, as ship writes them"
+
+    shipped = pinned.ship(tmp_path / "out", profile=pinned.profile)
+    assert shipped.success, shipped.stderr
+    assert (pinned.run_dir / SCORECARD_FILE).read_bytes() == written, "ship writes the same bytes"
+    assert _packed(Path(shipped.artifacts["archive"]), SCORECARD_FILE) == written
+
+
+def test_verify_leaves_the_scorecard_of_a_run_it_fails(
+    tmp_path: Path, drifted_profile: Dict[str, Any]
+) -> None:
+    pinned = Pinned(tmp_path, drifted_profile)
+
+    verified = pinned.verify(profile=pinned.profile)
+
+    assert verified.exit_code == 1, verified.stderr
+    written = (pinned.run_dir / SCORECARD_FILE).read_bytes()
+    document = verified.artifacts["scorecard"]["document"]
+    assert _property(document, "000:mean:amount")["outcome"] == "outside"
+    assert written == _text_of(document)
+    shipped = pinned.ship(tmp_path / "out", profile=pinned.profile)
+    assert shipped.exit_code == 1 and shipped.error_code == "FLX-8001", shipped.stderr
+    assert shipped.artifacts["scorecard"] == document, "the withheld ship shows the same scores"
+    assert (pinned.run_dir / SCORECARD_FILE).read_bytes() == written, "a withheld ship adds none"
+
+
+@pytest.mark.parametrize("jobs", [1, 4])
+def test_the_file_holds_the_same_bytes_whatever_the_jobs(
+    tmp_path: Path, own_profile: Dict[str, Any], jobs: int
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+    assert pinned.verify(profile=pinned.profile, jobs=1).success
+    one = (pinned.run_dir / SCORECARD_FILE).read_bytes()
+    (pinned.run_dir / SCORECARD_FILE).unlink()
+
+    assert pinned.verify(profile=pinned.profile, jobs=jobs).success
+
+    assert (pinned.run_dir / SCORECARD_FILE).read_bytes() == one
+
+
+def test_the_json_envelope_and_the_file_carry_one_document(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+    out = io.StringIO()
+    with redirect_stdout(out):
+        code = main(
+            [
+                "verify",
+                str(pinned.bundle),
+                "--run-id",
+                pinned.run_id,
+                "--state-dir",
+                str(pinned.state),
+                "--profile",
+                str(pinned.profile),
+                "--json",
+            ]
+        )
+    assert code == 0
+    envelope = json.loads(out.getvalue())
+    written = (pinned.run_dir / SCORECARD_FILE).read_bytes()
+    assert json.loads(written) == envelope["artifacts"]["scorecard"]["document"]
+    assert written == _text_of(envelope["artifacts"]["scorecard"]["document"])
+
+
+def test_run_with_verify_leaves_the_scorecard(tmp_path: Path, own_profile: Dict[str, Any]) -> None:
+    from flux_engine.stages.run import run
+
+    from .test_scorecard_stages import _pinned_bundle
+
+    bundle, profile, _ = _pinned_bundle(tmp_path / "pinned", own_profile)
+    result = run(bundle, state_dir=tmp_path / "state", profile=profile, verify=True)
+    assert result.success, result.stderr
+    run_dir = tmp_path / "state" / "runs" / result.artifacts["plan"]["run_id"]
+    assert json.loads((run_dir / SCORECARD_FILE).read_text("utf-8")) == (
+        result.artifacts["verify"]["scorecard"]["document"]
+    )
+
+
+def test_a_run_that_pins_no_profile_gets_no_file_from_verify(unpinned: Unpinned) -> None:
+    verified = verify(FIXTURE_BUNDLE, run_id=unpinned.run_id, state_dir=unpinned.state)
+
+    assert verified.success, verified.stderr
+    assert "scorecard" not in verified.artifacts
+    assert not (unpinned.run_dir / SCORECARD_FILE).exists()
+
+
+def test_a_pinned_run_handed_no_profile_gets_no_file(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+
+    verified = pinned.verify()
+
+    assert verified.artifacts["scorecard"]["status"] == "not checked"
+    assert not (pinned.run_dir / SCORECARD_FILE).exists()
+
+
+def test_a_sampled_verify_forms_no_scorecard_and_writes_none(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+    sample = SampleRequest(fraction=Fraction(1), block_records=8, seed=0)
+
+    verified = pinned.verify(profile=pinned.profile, sample=sample)
+
+    assert verified.success, verified.stderr
+    assert not (pinned.run_dir / SCORECARD_FILE).exists()
+
+
+def test_verify_replaces_a_link_at_the_scorecard(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+    scorecard = pinned.run_dir / SCORECARD_FILE
+    victim = _plant(scorecard, tmp_path / "outside")
+
+    verified = pinned.verify(profile=pinned.profile)
+
+    assert verified.success, verified.stderr
+    assert victim.read_bytes() == b"original", "the file the link pointed at is untouched"
+    assert scorecard.is_file() and not scorecard.is_symlink()
+    assert json.loads(scorecard.read_text("utf-8"))["overall"]["score"] == "1"
+
+
+def test_scorecard_out_writes_there_and_leaves_the_run_directory_alone(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+    target = tmp_path / "cards" / "card.json"
+
+    verified = pinned.verify(profile=pinned.profile, scorecard_out=target)
+
+    assert verified.success, verified.stderr
+    written = target.read_bytes()
+    assert written == _text_of(verified.artifacts["scorecard"]["document"])
+    assert not (pinned.run_dir / SCORECARD_FILE).exists()
+    shipped = pinned.ship(tmp_path / "out", profile=pinned.profile)
+    assert shipped.success, shipped.stderr
+    assert (pinned.run_dir / SCORECARD_FILE).read_bytes() == written
+
+
+def test_scorecard_out_replaces_a_link_at_its_name(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+    target = tmp_path / "card.json"
+    victim = _plant(target, tmp_path / "outside")
+
+    verified = pinned.verify(profile=pinned.profile, scorecard_out=target)
+
+    assert verified.success, verified.stderr
+    assert victim.read_bytes() == b"original"
+    assert target.is_file() and not target.is_symlink()
+    assert json.loads(target.read_text("utf-8"))["overall"]["score"] == "1"
+
+
+@pytest.mark.usefixtures("before_any_leg")
+def test_scorecard_out_refuses_a_linked_directory_before_any_leg(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+    real = tmp_path / "real"
+    real.mkdir()
+    linked = tmp_path / "linked"
+    linked.symlink_to(real, target_is_directory=True)
+
+    refused = pinned.verify(profile=pinned.profile, scorecard_out=linked / "card.json")
+
+    assert refused.exit_code == 1 and refused.error_code == "FLX-2118", refused.stderr
+    assert list(real.iterdir()) == [], "nothing was written through the link"
+    assert not (pinned.run_dir / SCORECARD_FILE).exists()
+
+
+@pytest.mark.usefixtures("before_any_leg")
+def test_scorecard_out_refuses_a_directory_at_its_name_before_any_leg(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+    target = tmp_path / "card.json"
+    target.mkdir()
+
+    refused = pinned.verify(profile=pinned.profile, scorecard_out=target)
+
+    assert refused.exit_code == 1 and refused.error_code == "FLX-2125", refused.stderr
+    assert "not a regular file" in refused.stderr
+    assert list(target.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "where", ["runs/{run}/receipt.json", "runs/{run}/scorecard.json", "golden/card.json"]
+)
+@pytest.mark.usefixtures("before_any_leg")
+def test_scorecard_out_refuses_a_place_in_the_state_directory_before_any_leg(
+    tmp_path: Path, own_profile: Dict[str, Any], where: str
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+    target = pinned.state / where.format(run=pinned.run_id)
+    kept = target.read_bytes() if target.exists() else None
+
+    refused = pinned.verify(profile=pinned.profile, scorecard_out=target)
+
+    assert refused.exit_code == 1 and refused.error_code == "FLX-2125", refused.stderr
+    assert "state directory" in refused.stderr
+    assert (target.read_bytes() if target.exists() else None) == kept
+
+
+@pytest.mark.usefixtures("before_any_leg")
+def test_scorecard_out_refuses_a_run_that_pins_no_profile_before_any_leg(
+    unpinned: Unpinned, tmp_path: Path
+) -> None:
+    target = tmp_path / "card.json"
+
+    refused = verify(
+        FIXTURE_BUNDLE, run_id=unpinned.run_id, state_dir=unpinned.state, scorecard_out=target
+    )
+
+    assert refused.exit_code == 1 and refused.error_code == "FLX-3109", refused.stderr
+    assert "pins no profile" in refused.stderr
+    assert not target.exists()
+
+
+@pytest.mark.usefixtures("before_any_leg")
+def test_scorecard_out_refuses_a_pinned_run_handed_no_profile_before_any_leg(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+    target = tmp_path / "card.json"
+
+    refused = pinned.verify(scorecard_out=target)
+
+    assert refused.exit_code == 1 and refused.error_code == "FLX-3109", refused.stderr
+    assert "--profile" in refused.stderr
+    assert not target.exists()
+
+
+@pytest.mark.usefixtures("before_any_leg")
+def test_scorecard_out_with_a_sample_is_refused_before_any_leg(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+    target = tmp_path / "card.json"
+
+    refused = pinned.verify(
+        profile=pinned.profile,
+        scorecard_out=target,
+        sample=SampleRequest(fraction=Fraction(1), block_records=8, seed=0),
+    )
+
+    assert refused.exit_code == 2, refused.stderr
+    assert "sample" in refused.stderr and "--scorecard-out" in refused.stderr
+    assert not target.exists()
+
+
+def test_the_cli_refuses_a_sample_with_scorecard_out_as_a_usage_error(tmp_path: Path) -> None:
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err), pytest.raises(SystemExit) as raised:
+        main(
+            [
+                "verify",
+                str(tmp_path),
+                "--run-id",
+                "x",
+                "--sample",
+                "1",
+                "--scorecard-out",
+                str(tmp_path / "card.json"),
+            ]
+        )
+    assert raised.value.code == 2
+    message = err.getvalue() + out.getvalue()
+    assert "unrecognized" not in message
+    assert "a sampled verify forms none" in message
+
+
+def test_the_cli_writes_the_scorecard_where_scorecard_out_says(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+    target = tmp_path / "card.json"
+    out = io.StringIO()
+    with redirect_stdout(out):
+        code = main(
+            [
+                "verify",
+                str(pinned.bundle),
+                "--run-id",
+                pinned.run_id,
+                "--state-dir",
+                str(pinned.state),
+                "--profile",
+                str(pinned.profile),
+                "--scorecard-out",
+                str(target),
+                "--json",
+            ]
+        )
+    assert code == 0
+    document = json.loads(out.getvalue())["artifacts"]["scorecard"]["document"]
+    assert target.read_bytes() == _text_of(document)
+    assert not (pinned.run_dir / SCORECARD_FILE).exists()
+
+
+def test_the_async_api_takes_scorecard_out(tmp_path: Path, own_profile: Dict[str, Any]) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+    target = tmp_path / "card.json"
+
+    result = asyncio.run(
+        engine.verify(
+            pinned.bundle,
+            run_id=pinned.run_id,
+            state_dir=pinned.state,
+            profile=pinned.profile,
+            scorecard_out=target,
+        )
+    )
+
+    assert result.success, result.stderr
+    assert target.read_bytes() == _text_of(result.artifacts["scorecard"]["document"])
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symbolic links")
+def test_a_stray_file_in_an_unpinned_run_still_withholds_the_ship(
+    unpinned: Unpinned, tmp_path: Path
+) -> None:
+    from flux_engine.stages.ship import ship
+
+    verified = verify(FIXTURE_BUNDLE, run_id=unpinned.run_id, state_dir=unpinned.state)
+    assert verified.success, verified.stderr
+    planted = unpinned.run_dir / SCORECARD_FILE
+    planted.write_text('{"met": true}\n', encoding="utf-8")
+    try:
+        stray = ship(
+            FIXTURE_BUNDLE,
+            run_id=unpinned.run_id,
+            out_dir=tmp_path / "out",
+            state_dir=unpinned.state,
+        )
+        assert stray.error_code == "FLX-8001", stray.stderr
+        assert "pins no profile, so no scorecard was formed for it" in stray.stderr
+    finally:
+        planted.unlink()
+
+
+@pytest.mark.usefixtures("before_any_leg")
+def test_scorecard_out_refuses_the_state_directory_under_another_spelling(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+    folded = Path(str(pinned.state).swapcase())
+    if not folded.exists():
+        pytest.skip("the file system tells letter cases apart")
+    target = folded / "runs" / pinned.run_id / "receipt.json"
+    kept = (pinned.run_dir / "receipt.json").read_bytes()
+
+    refused = pinned.verify(profile=pinned.profile, scorecard_out=target)
+
+    assert refused.exit_code == 1 and refused.error_code == "FLX-2125", refused.stderr
+    assert (pinned.run_dir / "receipt.json").read_bytes() == kept
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a user the mode applies to"
+)
+def test_a_run_directory_that_cannot_be_written_names_the_way_out(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+    pinned.run_dir.chmod(0o500)
+    try:
+        refused = pinned.verify(profile=pinned.profile)
+        elsewhere = pinned.verify(profile=pinned.profile, scorecard_out=tmp_path / "card.json")
+    finally:
+        pinned.run_dir.chmod(0o700)
+
+    assert refused.exit_code == 1 and refused.error_code == "FLX-2125", refused.stderr
+    assert "read-only" in refused.stderr and "--scorecard-out" in refused.stderr
+    assert not (pinned.run_dir / SCORECARD_FILE).exists()
+    assert elsewhere.success, elsewhere.stderr
+    assert (tmp_path / "card.json").is_file()
+
+
+def test_a_run_whose_artifacts_moved_writes_no_scorecard_file(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+    emit = next((pinned.run_dir / "emits").iterdir())
+    emit.write_bytes(emit.read_bytes() + b"\n")
+
+    verified = pinned.verify(profile=pinned.profile)
+
+    assert verified.exit_code == 1
+    assert not (pinned.run_dir / SCORECARD_FILE).exists()
+
+
+def test_update_golden_leaves_the_scorecard_file(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+
+    updated = pinned.verify(profile=pinned.profile, update_golden=True, reason="first record")
+
+    assert updated.success, updated.stderr
+    assert (pinned.run_dir / SCORECARD_FILE).is_file()
+
+
+def test_scorecard_out_under_a_file_is_refused_with_the_cause(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+    blocker = tmp_path / "blocker"
+    blocker.write_text("x", encoding="utf-8")
+
+    refused = pinned.verify(profile=pinned.profile, scorecard_out=blocker / "card.json")
+
+    assert refused.exit_code == 1, refused.stderr
+    assert refused.error_code in {"FLX-2118", "FLX-2125"}, refused.stderr
+
+
+def test_scorecard_out_with_dotted_parts_that_leave_the_state_directory_is_written(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+    outside = tmp_path / "out"
+    outside.mkdir()
+    target = pinned.state / ".." / "out" / "card.json"
+
+    written = pinned.verify(profile=pinned.profile, scorecard_out=target)
+
+    assert written.success, written.stderr
+    assert (outside / "card.json").is_file()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="directory modes are not enforced the same way")
+def test_scorecard_out_in_a_directory_that_cannot_be_written_is_refused_before_any_leg(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+    sealed = tmp_path / "sealed"
+    sealed.mkdir()
+    sealed.chmod(0o500)
+    try:
+        refused = pinned.verify(profile=pinned.profile, scorecard_out=sealed / "card.json")
+    finally:
+        sealed.chmod(0o700)
+
+    assert refused.exit_code == 1 and refused.error_code == "FLX-2125", refused.stderr
+    assert "not writable" in refused.stderr
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_scorecard_out_refuses_a_name_that_is_not_a_regular_file(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    pinned = Pinned(tmp_path, own_profile)
+    pipe = tmp_path / "card.json"
+    os.mkfifo(pipe)
+
+    refused = pinned.verify(profile=pinned.profile, scorecard_out=pipe)
+
+    assert refused.exit_code == 1 and refused.error_code == "FLX-2125", refused.stderr
+    assert "not a regular file" in refused.stderr
+    assert not pipe.is_file()

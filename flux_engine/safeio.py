@@ -61,6 +61,7 @@ __all__ = [
     "FLX_2118",
     "UnsafeFileError",
     "append_text",
+    "is_inside",
     "is_regular_file",
     "json_lines",
     "open_append",
@@ -341,6 +342,23 @@ def refuse_links_within(directory: PathLike) -> None:
                 raise FluxError(FLX_2118, f"{entry.path} is a link")
             if entry.is_dir(follow_symlinks=False):
                 pending.append(Path(entry.path))
+
+
+def is_inside(path: PathLike, root: PathLike) -> bool:
+    """Whether *path* is *root* or lies under it, by the file system's own identity of a directory.
+
+    *path* and each of its ancestors are compared with *root* by ``samefile``, so a spelling the
+    file system folds (letter case on macOS) names the same directory, and so does a link that
+    leads into it. A name that is not there yet is judged by the ancestors it would sit under.
+    """
+    here = Path(path)
+    for candidate in (here, *here.parents):
+        try:
+            if candidate == Path(root) or os.path.samefile(candidate, root):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def is_regular_file(path: PathLike) -> bool:

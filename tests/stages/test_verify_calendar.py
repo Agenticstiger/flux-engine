@@ -637,7 +637,9 @@ def test_ship_withholds_a_run_verify_fails_on_a_shaped_calendar_and_names_the_li
     assert shipped.artifacts["scorecard"]["met"] is False
     assert not (tmp_path / "out").exists() or not list((tmp_path / "out").iterdir())
     assert not (pinned.layout.run_dir / "EVIDENCE.md").exists()
-    assert not (pinned.layout.run_dir / "scorecard.json").exists()
+    # The withheld ship wrote nothing: the file there is the one verify left.
+    left = json.loads((pinned.layout.run_dir / "scorecard.json").read_text("utf-8"))
+    assert left == verified.artifacts["scorecard"]["document"]
 
 
 def test_verify_marks_the_scorecard_not_met_for_a_failed_calendar_line(tmp_path: Path) -> None:

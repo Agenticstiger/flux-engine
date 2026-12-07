@@ -41,6 +41,21 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
 }
 
 
+def _add_scorecard_out(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--scorecard-out",
+        default=None,
+        metavar="PATH",
+        help=(
+            "write the scorecard to this file instead of to scorecard.json in the run directory, "
+            "where a verify that scores the run leaves it, the bytes ship writes "
+            "(docs/spec/SCORECARD-SPEC.md); needs --profile, and not --sample, which forms no "
+            "scorecard; refused before anything is read when its directory is a link, when it is "
+            "a directory, and when it lies inside the state directory"
+        ),
+    )
+
+
 def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Add ``fluxsim verify`` to *sub*, the commands of the ``fluxsim`` parser."""
     verify_p = sub.add_parser(
@@ -79,6 +94,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         help=_SLICE_HELP,
     )
     _add_profile(verify_p, scores=True)
+    _add_scorecard_out(verify_p)
     verify_p.add_argument(
         "--sample",
         default=None,
@@ -174,9 +190,14 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
 
 
 def check_sample_options(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
-    """``--sample-block`` and ``--sample-seed`` shape a sample, so they need ``--sample``."""
+    """``--sample-block`` and ``--sample-seed`` shape a sample, so they need ``--sample``.
+
+    A sample forms no scorecard, so ``--sample`` has none for ``--scorecard-out`` to write.
+    """
     if args.sample is None and (args.sample_block is not None or args.sample_seed is not None):
         parser.error("--sample-block and --sample-seed need --sample")
+    if args.sample is not None and args.scorecard_out is not None:
+        parser.error("--scorecard-out writes the scorecard, and a sampled verify forms none")
 
 
 def check_statement_options(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
@@ -220,5 +241,6 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             max_query_memory=args.max_query_memory,
             statement=args.statement,
             statement_key=args.statement_key,
+            scorecard_out=args.scorecard_out,
         )
     return _finish(args, result)
