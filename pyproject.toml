@@ -638,7 +638,7 @@ accuracy = [
 # of `accuracy` because it pulls a TUI stack (textual, libcst) the pull
 # request tier has no use for.
 mutation = [
-  "mutmut==3.8.1",
+  "mutmut==3.9.0",
 ]
 
 # mutmut reads this table; `mutmut run` is driven by the weekly job in
