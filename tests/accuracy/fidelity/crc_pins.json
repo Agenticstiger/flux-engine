@@ -1,0 +1,157 @@
+{
+  "archive": {
+    "bytes": 710065166,
+    "root": "crc_data_and_metric_bundle_1.3",
+    "url": "https://github.com/usnistgov/privacy_collaborative_research_cycle/releases/download/v1.3/crc_data_and_metric_bundle_1.3.zip"
+  },
+  "members": {
+    "deid_data/smartnoise_aim/ma/aim_e_10_simple.csv": {
+      "bytes": 524386,
+      "sha256": "67cd33a60d29fdf63e255e2a5472a1f2685b1d7248d88376825c1e81990495ad"
+    },
+    "deid_data/smartnoise_aim/ma/aim_e_10_simple.json": {
+      "bytes": 1257,
+      "sha256": "c7545b2332c046972d64c600b1ac4d1ed71b7ab720695117c52ac9db551cda94"
+    },
+    "deid_data/smartnoise_aim/ma/aim_e_1_simple.csv": {
+      "bytes": 527555,
+      "sha256": "245d7df9659a5d10f0f4c95ceb981cb03de0675a2af13680e65fd10acb814b45"
+    },
+    "deid_data/smartnoise_aim/ma/aim_e_1_simple.json": {
+      "bytes": 1256,
+      "sha256": "07e0b7a827028c793fc2ea72dcb8b85fd53fe50394bff6d3b7ecc7330fcaccfb"
+    },
+    "deid_data/smartnoise_aim/ma/aim_e_5_simple.csv": {
+      "bytes": 524393,
+      "sha256": "17672ccc5b19ba4cfd35707e8c142c7e57d82a454157b95f2f3023c8f99e59e8"
+    },
+    "deid_data/smartnoise_aim/ma/aim_e_5_simple.json": {
+      "bytes": 1256,
+      "sha256": "b49c5d156f0654e6abc43da21477dc6030448b252d527c2c192343e8b00dc13e"
+    },
+    "deid_data/smartnoise_aim/ma/r_aim_e_10_simple/report.json": {
+      "bytes": 108739,
+      "sha256": "866e31f7c45c6ee278fe357a65f65c7f4c80154e45ba363586592fe7f9c9ed16"
+    },
+    "deid_data/smartnoise_aim/ma/r_aim_e_1_simple/report.json": {
+      "bytes": 251955,
+      "sha256": "34d65512c0f531060fa459b423b8501dbb0da0cfa576956f56dbf1c1e5f6f63e"
+    },
+    "deid_data/smartnoise_aim/ma/r_aim_e_5_simple/report.json": {
+      "bytes": 137608,
+      "sha256": "165821a93c536d7a856925c89d8cdf0fc972b0f31a0cdca8413129ccfd760b0e"
+    },
+    "deid_data/smartnoise_aim/national/aim_e_10_simple.csv": {
+      "bytes": 1688323,
+      "sha256": "1ef1af6c6ef0d721c053cc3ec72bbdd64973b63c890f8ff74827d0977a1b41fd"
+    },
+    "deid_data/smartnoise_aim/national/aim_e_10_simple.json": {
+      "bytes": 1263,
+      "sha256": "4869ca1687772597a2536d12c25ada7b931aa7b48ff474c3a9138b24fb7d9469"
+    },
+    "deid_data/smartnoise_aim/national/aim_e_1_simple.csv": {
+      "bytes": 1698845,
+      "sha256": "4aac8a3f48871ba0321c49cec3d0b67d0ae5654d7513a371baa85bcb73c9a941"
+    },
+    "deid_data/smartnoise_aim/national/aim_e_1_simple.json": {
+      "bytes": 1262,
+      "sha256": "0a28841272c3fbec8e5670ea71f6ce6891bf1272cded0ffcfc9d7367fe5fc840"
+    },
+    "deid_data/smartnoise_aim/national/aim_e_5_simple.csv": {
+      "bytes": 1692395,
+      "sha256": "d4c3c416b54eca43fbe1916090b8e268d76da297752ad5726e1a947efa1938c6"
+    },
+    "deid_data/smartnoise_aim/national/aim_e_5_simple.json": {
+      "bytes": 1262,
+      "sha256": "d4e1ec65dbbe76b752463581ac6ee3003c6f4580cc6ef00945d90a095108821f"
+    },
+    "deid_data/smartnoise_aim/national/r_aim_e_10_simple/report.json": {
+      "bytes": 285409,
+      "sha256": "6f7b1c79e8f11221db4def97abdf0791c75fd7094a232322d71d990ed15151a3"
+    },
+    "deid_data/smartnoise_aim/national/r_aim_e_1_simple/report.json": {
+      "bytes": 446301,
+      "sha256": "29a14706c23dfafef0dc9eb930f552c56cf0c95c047d7d7bfaf46d1c73b2b509"
+    },
+    "deid_data/smartnoise_aim/national/r_aim_e_5_simple/report.json": {
+      "bytes": 290453,
+      "sha256": "78daa33a2d5f690e17cada3ad66754b8243c5c2ee5be91215a67c91da6d70128"
+    },
+    "deid_data/smartnoise_aim/tx/aim_e_10_simple.csv": {
+      "bytes": 568157,
+      "sha256": "b3369e00284914517762165d99e0cbc0d0e154aa7d4c3f2835c4566761a47264"
+    },
+    "deid_data/smartnoise_aim/tx/aim_e_10_simple.json": {
+      "bytes": 1257,
+      "sha256": "7290e5de1e0b7afa9b075f291e688b20d7ad5b9a9bbdb91196a83964a45d3fe6"
+    },
+    "deid_data/smartnoise_aim/tx/aim_e_1_simple.csv": {
+      "bytes": 571641,
+      "sha256": "5e4ae7997b3dd3f668e2419b671eeeab451948c0dc2aa9094372f8fe11381169"
+    },
+    "deid_data/smartnoise_aim/tx/aim_e_1_simple.json": {
+      "bytes": 1256,
+      "sha256": "e5dd16593c2bc60f3ff2c9260412d7556e2fc9005aa533882e4f1f1883954de3"
+    },
+    "deid_data/smartnoise_aim/tx/aim_e_5_simple.csv": {
+      "bytes": 568708,
+      "sha256": "bce7b86c6138c6713b9e55d9aa058609eb89314450aacce77f30ef51dcae421b"
+    },
+    "deid_data/smartnoise_aim/tx/aim_e_5_simple.json": {
+      "bytes": 1256,
+      "sha256": "a6045d1d24a0cfc3ac670b7492c549091222ae11796f80cf5db80c498afade4e"
+    },
+    "deid_data/smartnoise_aim/tx/r_aim_e_10_simple/report.json": {
+      "bytes": 142834,
+      "sha256": "87d22403583565218df5e79be30ee68252d70a08f2cb81823ad40626181d4b96"
+    },
+    "deid_data/smartnoise_aim/tx/r_aim_e_1_simple/report.json": {
+      "bytes": 302159,
+      "sha256": "0ad274c434df89c847e658e4561679b70707e0f2133813ac4f073bd98d8e0a29"
+    },
+    "deid_data/smartnoise_aim/tx/r_aim_e_5_simple/report.json": {
+      "bytes": 152715,
+      "sha256": "5c6b486737315e9cb5aa2f38e7df5bdec90823afe6fdbe55fc69b29d7cf8bd7e"
+    },
+    "diverse_communities_data_excerpts/config.json": {
+      "bytes": 27,
+      "sha256": "ba7fc4f2732321f0be205abccabbac3e85ec288d0a1d449d28dfa858860286de"
+    },
+    "diverse_communities_data_excerpts/data_dictionary.json": {
+      "bytes": 9141,
+      "sha256": "d3f176d2c3a3bb0843656c82803920a47f6b0392ed03bc0432f81a09961d93f0"
+    },
+    "diverse_communities_data_excerpts/mappings.json": {
+      "bytes": 6792,
+      "sha256": "33959705c8e89a659d9e745573593ba770a4677c0c1201f4e673416112655ed5"
+    },
+    "diverse_communities_data_excerpts/massachusetts/ma2019.csv": {
+      "bytes": 562838,
+      "sha256": "4f1e49c938674f6f623a86f6abef75c6c466012cc9296df21c3d678fb08ad0b0"
+    },
+    "diverse_communities_data_excerpts/massachusetts/ma2019.json": {
+      "bytes": 11514,
+      "sha256": "26abc6073e447c05da1cdd98c0e720ea0836bb2322548a83c38c7c5cc74f4cd2"
+    },
+    "diverse_communities_data_excerpts/national/national2019.csv": {
+      "bytes": 1990721,
+      "sha256": "b49ba83e18472b6b76438bb511a01668bdbe2c1ace54521614a32edcc748f79a"
+    },
+    "diverse_communities_data_excerpts/national/national2019.json": {
+      "bytes": 12895,
+      "sha256": "4756ac062b7b9240c32e4dfa648f6f57a873c04c49a91eb097b8355183ed5426"
+    },
+    "diverse_communities_data_excerpts/texas/tx2019.csv": {
+      "bytes": 672219,
+      "sha256": "33b17bc20ea97c7b1752e1d42cd90dbd1b368700c88ea4273b0b95466e9a579f"
+    },
+    "diverse_communities_data_excerpts/texas/tx2019.json": {
+      "bytes": 11973,
+      "sha256": "18218755ba8afb2290c575126bcdca74a8f7f091a56a4152ffeeaa6d369f9a4d"
+    },
+    "diverse_communities_data_excerpts/version.json": {
+      "bytes": 32,
+      "sha256": "6ac3f9d6d4289faa63ce2fbe68485ae9fe954e15d473ae9dca51eb37bc4f8216"
+    }
+  }
+}
