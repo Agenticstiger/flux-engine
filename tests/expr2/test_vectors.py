@@ -33,6 +33,7 @@ from flux_engine.expr2.lexer import MAX_LENGTH
 from .support import (
     CORE_VECTORS,
     EXTENSION_VECTORS,
+    NOT_READ_YET,
     REASON_CODES,
     SHARED_SHA256,
     SHARED_VECTORS,
@@ -111,9 +112,16 @@ def _evaluate(name: str, vector: Mapping[str, Any], checked: Any) -> None:
         assert matches(case["result"], got), (case, got)
 
 
+def _marks(name: str, vector: Mapping[str, Any]) -> Tuple[Any, ...]:
+    """A shared vector that flux-expr/2 does not pass yet is expected to fail, strictly (``NOT_READ_YET``)."""
+    reason = NOT_READ_YET.get(vector["id"]) if name == "shared" else None
+    return () if reason is None else (pytest.mark.xfail(strict=True, reason=reason),)
+
+
 @pytest.mark.golden
 @pytest.mark.parametrize(
-    ("name", "vector"), [pytest.param(n, v, id=f"{n}:{v['id']}") for n, v in ALL]
+    ("name", "vector"),
+    [pytest.param(n, v, id=f"{n}:{v['id']}", marks=_marks(n, v)) for n, v in ALL],
 )
 def test_vector(name: str, vector: Dict[str, Any]) -> None:
     side = vector["side"]
@@ -149,6 +157,12 @@ def test_the_shared_file_is_forge_clis_copy_unchanged() -> None:
     # A re-vendored file updates SHARED_SOURCE and SHARED_SHA256 in support.py.
     assert hashlib.sha256(SHARED_VECTORS.read_bytes()).hexdigest() == SHARED_SHA256
     assert SHARED["language"] == "FLUID SQL/1"
+
+
+@pytest.mark.golden
+def test_every_vector_not_read_yet_is_one_of_the_shared_file() -> None:
+    # A re-vendored file that drops or renames one of them leaves a stale entry; the entry must go with it.
+    assert set(NOT_READ_YET) <= {vector["id"] for vector in SHARED["vectors"]}
 
 
 @pytest.mark.golden

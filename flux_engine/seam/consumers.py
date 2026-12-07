@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, FrozenSet, Iterable, Mapping, Optional, Sequence, Tuple
 
-from flux_engine.core.canonical import nfc
+from flux_engine.core.canonical import nfc, shown_int
 from flux_engine.core.errors import ErrorCode, FluxError, register
 from flux_engine.seam.contract import compile_expose
 from flux_engine.seam.scorecard import _operand
@@ -614,7 +614,8 @@ def _limits(raw: Any, at: str, ceilings: Ceilings) -> Limits:
         seconds = _whole(mapping["seconds"], f"{at}.seconds", 1, None, FLX_3611)
         if seconds > ceilings.seconds:
             raise FluxError(
-                FLX_3614, f"{at}.seconds is {seconds}; the ceiling is {ceilings.seconds} seconds"
+                FLX_3614,
+                f"{at}.seconds is {shown_int(seconds)}; the ceiling is {ceilings.seconds} seconds",
             )
     if "memory" in mapping:
         text = mapping["memory"]
@@ -656,7 +657,8 @@ def _evaluations(mapping: Mapping[str, Any], at: str, ceilings: Ceilings) -> int
         if evaluations > ceilings.evaluations:
             raise FluxError(
                 FLX_3616,
-                f"{at}.evaluations is {evaluations}; the ceiling is {ceilings.evaluations}",
+                f"{at}.evaluations is {shown_int(evaluations)}; the ceiling is "
+                f"{ceilings.evaluations}",
             )
     return evaluations
 

@@ -179,7 +179,12 @@ def test_plan_notes_the_cut_of_each_column_once(tmp_path: Path) -> None:
         _visits(tmp_path), state_dir=tmp_path / "state", kernel=KERNEL_V2.version, stage=False
     )
     assert planned.success, planned.stderr
-    notes = [line for line in planned.stderr.splitlines() if line.startswith("note: ")]
+    # The history's own note on its version rows is not about a column's range.
+    notes = [
+        line
+        for line in planned.stderr.splitlines()
+        if line.startswith("note: ") and "version rows cannot be laid out" not in line
+    ]
     assert notes == [
         "note: service_visit.visited_on is drawn inside the contract's range "
         f"{LOW} to {HIGH}: its declared bins reach beyond it, so each bin is cut at the range "
@@ -257,7 +262,11 @@ def test_a_bundle_with_bins_inside_its_range_keeps_its_rows_and_its_verify_outpu
     plan_text = plan_module.plan(
         target, state_dir=tmp_path / "again", kernel=KERNEL_V2.version, stage=False
     )
-    assert not [line for line in plan_text.stderr.splitlines() if line.startswith("note: ")]
+    assert not [
+        line
+        for line in plan_text.stderr.splitlines()
+        if line.startswith("note: ") and "version rows cannot be laid out" not in line
+    ]
     verified = _verified(target, state, layout)
     assert verified.success, verified.stderr
     assert verified.stdout == FLEET_VERIFY.format(periods=1487)

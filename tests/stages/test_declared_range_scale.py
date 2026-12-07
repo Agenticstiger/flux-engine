@@ -58,7 +58,11 @@ def _ranges(stdout: str, prefix: Optional[str] = None) -> list[str]:
 def test_a_key_column_the_scale_widens_is_not_checked_and_plan_says_so(tmp_path: Path) -> None:
     target = _ranged(tmp_path, DEPOT, "depot_id", KEY_RANGE)
     planned, verified = _run(target, tmp_path / "state", "2")
-    assert [line for line in planned.stderr.splitlines() if line.startswith("note: ")] == [
+    assert [
+        line
+        for line in planned.stderr.splitlines()
+        if line.startswith("note: ") and "version rows cannot be laid out" not in line
+    ] == [
         "note: depot.depot_id's contract range (>= 1 and <= 50) is not checked at --scale 2: "
         "the scale widens the column's keys"
     ]

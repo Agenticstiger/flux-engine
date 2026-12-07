@@ -46,7 +46,7 @@ from enum import Enum
 from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple, Union
 
 from flux_engine.core import kernel2
-from flux_engine.core.canonical import canonical_bytes, nfc, sha256_hex
+from flux_engine.core.canonical import canonical_bytes, nfc, sha256_hex, shown_int
 from flux_engine.core.errors import FluxError, register
 from flux_engine.core.kernel2 import CounterStream
 from flux_engine.core.rng import DrawStream
@@ -383,7 +383,11 @@ def _checked_int64(seed: int, what: str) -> int:
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise FluxError(FLX_2202, f"{what} must be an integer, got {type(seed).__name__}")
     if not _INT64_MIN <= seed <= _INT64_MAX:
-        raise FluxError(FLX_2202, f"{what} {seed} is outside the int64 range")
+        # A seed of hundreds of digits is quoted by its ends and its length, so the line stays short.
+        raise FluxError(
+            FLX_2202,
+            f"{what} {shown_int(seed)} is outside the int64 range, {_INT64_MIN} to {_INT64_MAX}",
+        )
     return seed
 
 

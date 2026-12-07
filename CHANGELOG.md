@@ -53,6 +53,31 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   (`FLX-2118`), and when its name is not a regular file, lies inside the state directory or sits in a directory that cannot be written (`FLX-2125`, new); with `--sample`
   it is a usage error. A link at the name itself is replaced and never followed. The Python facade's `verify` gains
   `scorecard_out`.
+- `plan` says so when a history's rows cannot be laid out within its declared `versions` per entity. The entities of
+  each class are the Largest Remainder Method's, and an entity takes a count from its class's low to its high, so the
+  bins span from every entity at its class's low to every entity at its class's high. Rows outside that span
+  get one note, in the text and in `--json`'s `period_end_notes`, that names the table, its rows, its entities and the
+  rows the bins span: with 1000 entities and bins 1, 2, 3 and 4 at 0.5, 0.3 and 0.2, that is 1700 to 1900
+  rows, and 2000 or 1200 rows each get the note. The span is a bound, not a promise: inside it no note is printed, and
+  the layout can still leave an entity outside its bin, above the top bin or below its class's low. Before, 2000 rows left 5 versions on an entity above the top bin and 1200 rows left no
+  entity in the last bin, and nothing said so. The counts, the rows and every digest are the ones before: the note is
+  advice only and is in no plan document.
+
+### Fixed
+- A refusal that quotes a whole number of hundreds of digits quotes its first and last digits and its digit count
+  instead of every digit: a seed of 400 digits made `FLX-2202` a line of 499 characters, and a `limits.seconds` or
+  `calibration.evaluations` of that length did the same to `FLX-3614` and `FLX-3616`. A number of 40 characters or
+  fewer is quoted whole, as before. `FLX-2202` now also states the range, `-9223372036854775808 to
+  9223372036854775807`. A number past the interpreter's limit on integer text is named by that limit, where a
+  message could have raised. No run, digest or byte changes.
+
+### Changed
+- The vendored FLUID SQL/1 conformance vectors are the forge-cli file at its latest commit, vectors 1.2.0 with 327
+  vectors where the copy had 1.1.0 with 318, and the test pins the file by its digest and its commit as before. Nine
+  vectors are new, for a relationship to a table with a validity window read by its entity or as of a date column.
+  flux-expr/2 refuses a path across such a relationship, so the three of them that expect that refusal pass, and the
+  other six are listed as expected failures that each leave the list when flux-expr/2 reads them (EXPR-SPEC-2
+  sections 11 and 13). No expression, run or digest changes.
 
 ## 0.15.0 - 2026-12-07
 

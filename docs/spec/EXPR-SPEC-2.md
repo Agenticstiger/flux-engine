@@ -835,8 +835,12 @@ requires one, as it does of every column (`FLX-3402`).
   flux-expr/1; only `ROUND`'s places are read as the integer they name (`02` is `2`).
 - The core's conformance vectors are forge-cli's `fluid-sql-vectors.json` (RFC §2.9). flux-engine vendors it unchanged
   as `tests/vectors/fluid-sql-vectors.json`, pinned by its digest, and runs every vector through flux-expr/2's parser,
-  checker and evaluator, and every vector must pass: the vectors define the subset, and neither parser does. A
-  refusal's reason maps to a code of §12, and three reasons to two codes: `syntax` is `FLX-6103`, or `FLX-6104` for a
+  checker and evaluator, and every vector must pass: the vectors define the subset, and neither parser does. One
+  group is not read yet: the vectors that reach a table with a validity window through a relationship, by its entity
+  or as of a date column (the file's `naturalKey`, `stableColumns`, `toColumns` and `asOf`, from vectors 1.2.0).
+  flux-expr/2 refuses a path across such a relationship (`FLX-6106`), so the six of them that expect an accepted text
+  or an unknown column are expected to fail, listed in `tests/expr2/support.py`, and each leaves the list when
+  flux-expr/2 reads it. A refusal's reason maps to a code of §12, and three reasons to two codes: `syntax` is `FLX-6103`, or `FLX-6104` for a
   keyword where a name belongs, and `type-mismatch` and `derive-type` are `FLX-6109` and `FLX-6110`, or `FLX-6206`
   where a bool is needed. `tests/vectors/expr2-core-vectors.json` holds flux-engine's further core vectors in the same
   shape, each refusal also naming its code. `expr2-vectors.json` holds the extensions' vectors, in the shape of
@@ -894,6 +898,8 @@ the FLUX-side texts.
 - in the extensions: explicit frames and running totals, aggregates written as windows, `NTH_VALUE`, `NTILE` and the
   percent ranks. They go to `flux-expr/3`;
 - rules generated from any form but the four of §6, and both-ways dependencies over more than one column a side;
+- a path across a relationship to a table with a validity window, read by its entity or as of a date column (the
+  FLUID SQL/1 vectors from 1.2.0): flux-expr/2 refuses it (`FLX-6106`), as section 11 says;
 - flux-expr/2 at today's flux-expr/1 sites, which needs a change to the FLUX specification;
 - how a catalogue is declared, the planner's column order and the cycles that run through the key graph alone, and how
   generation is partitioned across roots, each defined with its own feature.

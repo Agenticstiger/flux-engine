@@ -94,6 +94,32 @@ def test_effective_seed_refuses_what_it_cannot_derive_from() -> None:
 
 
 @pytest.mark.unit
+def test_a_seed_of_hundreds_of_digits_is_refused_in_one_short_line_that_states_the_range() -> None:
+    seed = 7 * (10**400 - 1) // 9
+    for refuse in (
+        lambda: st_mod.effective_seed(seed, None),
+        lambda: st_mod.effective_seed(None, -seed),
+        lambda: st_mod.sweep_effective_seed(seed, 1),
+        lambda: st_mod.derive_root(b"\x01" * 32, seed),
+    ):
+        with pytest.raises(FluxError) as caught:
+            refuse()
+        message = str(caught.value)
+        assert caught.value.code.code == "FLX-2202"
+        assert "\n" not in message and len(message) < 260
+        assert "(400 digits)" in message
+        assert "7777777777" in message
+        assert "is outside the int64 range, -9223372036854775808 to 9223372036854775807" in message
+
+
+@pytest.mark.unit
+def test_a_seed_just_outside_the_range_is_still_quoted_whole() -> None:
+    with pytest.raises(FluxError) as caught:
+        st_mod.effective_seed(2**63, None)
+    assert "effective seed 9223372036854775808 is outside the int64 range" in str(caught.value)
+
+
+@pytest.mark.unit
 def test_h_bytes_is_the_digest_itself_for_one_emit_and_a_fold_for_several() -> None:
     single = st_mod.seam_bytes([CONTRACT_DIGEST])
     assert single == st_mod.digest_bytes(CONTRACT_DIGEST)

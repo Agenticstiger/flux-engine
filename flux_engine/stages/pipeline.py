@@ -140,6 +140,7 @@ from flux_engine.generator.history import (
     end_share_note,
     fit_fallback_note,
     parent_bound_notes,
+    version_rows_note,
 )
 from flux_engine.generator.plugin import PluginExpose, check_rows, generate_values, request_of
 from flux_engine.generator.projection_cycles import refuse_self_reads
@@ -374,6 +375,7 @@ __all__ = [
     "parameter_register_of",
     "parse_declared_fidelity",
     "require_supported_fidelity",
+    "version_rows_notes",
 ]
 
 
@@ -824,6 +826,16 @@ def fit_fallback_notes(plans: Sequence[GeneratorPlan]) -> Tuple[str, ...]:
     return tuple(note for note in notes if note is not None)
 
 
+def version_rows_notes(plans: Sequence[GeneratorPlan]) -> Tuple[str, ...]:
+    """The note of each shaped history whose rows no counts inside its declared versions per entity add up to."""
+    notes = (
+        version_rows_note(plan.expose.expose_id, pick.entry.versions, pick.laid_rows, pick.entities)
+        for plan, pick in ((plan, history_pick_of(plan)) for plan in plans)
+        if pick is not None
+    )
+    return tuple(note for note in notes if note is not None)
+
+
 def _ends(pick: HistoryPick) -> bool:
     """Whether *pick*'s history declares an ``end``."""
     return pick.entry.end is not None
@@ -873,7 +885,7 @@ def _layouts_of(plans: Sequence[GeneratorPlan], root: SeedTreeRoot) -> Dict[str,
 
 
 def advice_notes(result: PipelineResult) -> Tuple[str, ...]:
-    """The advice a plan prints, one sentence each: period ends, end shares, parent bounds, associations and range cuts."""
+    """The advice a plan prints, one sentence each: period ends, end shares, parent bounds, version rows, associations and range cuts."""
     outcomes: List[Union[EmitOutcome, HiddenOutcome]] = [*result.emits, *result.hidden_emits]
     plans = _plans_of(result.emits, result.hidden_emits)
     emits = [outcome.resolved for outcome in outcomes]
@@ -882,6 +894,7 @@ def advice_notes(result: PipelineResult) -> Tuple[str, ...]:
         + end_share_notes(plans, result.root, result.history_layouts)
         + parent_bound_history_notes(plans, result.root, result.history_layouts)
         + fit_fallback_notes(plans)
+        + version_rows_notes(plans)
         + association_notes(plans, result.root, result.pairings)
         + tuple(note for plan in plans for note in fallback_notes(plan))
         + tuple(
