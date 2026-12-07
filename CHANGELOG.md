@@ -37,6 +37,12 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   declares and says so in a `reference` member. A key's range is closed, so a range of one key has `min` equal to `max`.
   The grade reads none of the block. The readers, `init`, the sinks and `verify` follow in later changes; every earlier
   document reads as it did and keeps its digest. No bundle, plan or golden changes.
+- Profile format 1-7-0 gains a statistic-level perturbation marker (PROFILE-SPEC.md section 5c,
+  `profile-1-7.schema.json` and its example; no new format number, since 1-7-0 is not yet read). An entry of
+  `confidentiality.sensitiveStatistics` may hold `"perturbed": true`, which says that the cells the statistic publishes
+  carry keyed cell perturbation. It marks the statistic and no cell, and records no parameter, key or table. A perturbed
+  entry holds no `distortion`, needs a tier that names `distorted`, and lets that tier go without `transforms`; a
+  distorted profile holds a non-empty `transforms` or a perturbed entry. The reader follows in a later change.
 
 ## 0.15.0 - 2026-12-07
 
