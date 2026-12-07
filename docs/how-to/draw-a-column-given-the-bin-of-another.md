@@ -169,6 +169,9 @@ $ fluxsim verify . --run-id $(ls -t .flux/runs | head -1) --committed-slice paym
 reproducible: not checked | validity: not asserted
 ...
   fidelity payment_recovery_moment: passed
+  scorecard: overall not measured against what the bundle declares (covers 0 of 4 columns, 0 of 0 relationships)
+    dimensions: no dimension was measured; not measured: structure, marginals, joint, crossTable, temporal, invariants, queries, defects
+    table payment_recovery_moment: not measured (0 of 1 property scored, 1 censored); covers 0 of 4 columns, 0 of 0 relationships
 ```
 
 ## See the check catch a missing link
@@ -243,6 +246,9 @@ reproducible: not checked | validity: not asserted
 ...
   fidelity payment_recovery_moment: failed
     property 000:levelHistogram:market@amount#bins (levelHistogram of market, grouped by the bins of amount): outside the declared margin (margin 0.0999908447265625) in groups #0, #1, #2
+  scorecard: overall not measured against what the bundle declares (covers 0 of 4 columns, 0 of 0 relationships)
+    dimensions: no dimension was measured; not measured: structure, marginals, joint, crossTable, temporal, invariants, queries, defects
+    table payment_recovery_moment: not measured (0 of 1 property scored, 1 censored); covers 0 of 4 columns, 0 of 0 relationships
 payment_recovery_moment: fidelity check failed
   property 000:levelHistogram:market@amount#bins (levelHistogram of market, grouped by the bins of amount): outside the declared margin (margin 0.0999908447265625) in groups #0, #1, #2
 ```

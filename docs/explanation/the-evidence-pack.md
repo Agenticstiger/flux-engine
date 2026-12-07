@@ -50,6 +50,9 @@ A run whose Simulation pins a profile, shipped with `--profile`, also carries
 dimension and overall, how much of the contract those scores cover, any declared
 thresholds, and the shape flags of every profiled column ([SCORECARD-SPEC.md](../spec/SCORECARD-SPEC.md)). The pack holds the bytes `ship`
 computed: the scores the gate decided on, and beside them the shape flags, which gate nothing.
+A run whose Simulation pins no profile carries `run/scorecard.json` too when its bundle declares a
+property to score: the run's scores against what the bundle declares, which inform and withhold
+nothing by themselves.
 
 A run whose Simulation declares a parameter register also carries
 `run/parameter-register.json`: every number the register counts, each with what it rests on, a
