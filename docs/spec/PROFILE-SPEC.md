@@ -39,7 +39,7 @@ Normative files beside this page:
   release (sections 3a, 5 and 5b).
   [`profile-1-7-confidentiality-example.json`](profile-1-7-confidentiality-example.json) is a profile of format `1-7-0`
   of a confidential source, released coarse and distorted, with the sensitivity of its columns, a scale, a shift and a
-  permutation, and the statistics that involve a sensitive column (section 5c). The tests read all ten and validate them
+  permutation, a perturbed statistic, and the statistics that involve a sensitive column (section 5c). The tests read all ten and validate them
   against the schemas.
 
 Every statistic in a profile is an instance of a registered definition
@@ -65,7 +65,7 @@ A profile is one JSON object (RFC 8259) in UTF-8.
 | `invariants` | no | The share of rows on which each declared fact holds (§5). Format `1-2-0`. |
 | `references` | no | The rows of a table the owner releases whole, one entry per `exposeId` (§5b). Format `1-3-0`. |
 | `privacy` | no | The release-level account of a profile released under differential privacy: the measure, the total privacy loss and the unit of privacy, which in format `1-4-0` may follow child rows (§3a). Format `1-2-0`. |
-| `confidentiality` | no | What the owner states of the source's confidentiality and of what was done to the numbers: the classification, the tier, the sensitivities, the transforms, the coarsening and the statistics that involve a sensitive column (§5c). Format `1-7-0`. |
+| `confidentiality` | no | What the owner states of the source's confidentiality and of what was done to the numbers: the classification, the tier, the sensitivities, the transforms, the coarsening and the statistics that involve a sensitive column, and which of them are perturbed (§5c). Format `1-7-0`. |
 
 `_producer` and `_schemaURL` are the OpenLineage facet envelope (`BaseFacet`).
 The format version is part of the schema URL, so a later format has a new
@@ -1122,7 +1122,7 @@ it. The `confidentiality` block is optional. It sits at the top level of the doc
 | `classification` | Required. The classification of the source the profile was made from: `public`, `internal`, `confidential` or `restricted`, in rising order. When the profile covers tables of different classifications, the highest of them. |
 | `tier` | Required. The tier of the release, as a list: `["full"]`, `["coarse"]`, `["distorted"]` or `["coarse", "distorted"]`. |
 | `tables` | Optional. A map from the `exposeId` of a table of the `tables` section to an entry that holds, each optional, `classification`, that table's own and never above the block's, and `columns`, a map from a column name to its sensitivity. |
-| `transforms` | The transforms applied before the release, a list. Required when `tier` names `distorted`, and refused otherwise. |
+| `transforms` | The transforms applied before the release, a list. Required when `tier` names `distorted` and no entry is perturbed, and refused when it does not name `distorted`. |
 | `coarsening` | The limits the release kept. Required when `tier` names `coarse`, and refused otherwise. |
 | `sensitiveStatistics` | The statistics and column metrics that involve a sensitive column. In effect required whenever a sensitive column has any statistic or metric, since each one needs an entry (below). |
 
@@ -1137,9 +1137,11 @@ transform was applied. It is not a grade. A profile earns its grade from its sta
 states, and a tier never relaxes a rule of this page: what a disclosure rule or the `privacy` block withholds stays
 withheld.
 
-**The tiers.** `full` is alone: no limit and no transform, the statistics as the disclosure rules, and the noise of a
+**The tiers.** `full` is alone: no limit, no transform and no perturbed entry, the statistics as the disclosure rules, and the noise of a
 private release, leave them. `coarse` holds the sensitive columns to the limits of `coarsening`. `distorted` says that
-the owner transformed columns before releasing them, and `transforms` lists them. A release may be coarse and distorted.
+the owner transformed columns before releasing them, and/or perturbed the cells of statistics: `transforms` lists the
+columns, and a `perturbed` entry of `sensitiveStatistics` marks a statistic (below). A distorted profile holds at least one
+of a `transforms` list and a perturbed entry. A release may be coarse and distorted.
 
 **Coarsening.** `coarsening` holds exactly `maxBins`, `maxLevels` and `shareStep`:
 
@@ -1191,13 +1193,14 @@ that names one of them is not run against the profile, `verify` names it as skip
 terms runs.
 
 **The statistics.** `sensitiveStatistics` lists the statistics and column metrics that involve a sensitive column. An
-entry holds `at` and `columns`, and `distortion` where this section says so:
+entry holds `at` and `columns`, and `distortion` or `perturbed` where this section says so:
 
 | Key | Holds |
 |---|---|
 | `at` | An RFC 6901 JSON Pointer from the root of the document to a statistic or a column metric: an object that holds `definition`. |
 | `columns` | The sensitive columns the statistic involves: one or more `{ "table", "column" }`, sorted by `table` and then `column` by code point, each once. |
 | `distortion` | `under2`, `2to5` or `5andOver`: how far the released quantities lie from the measured ones (below). |
+| `perturbed` | `true`, or absent: the published cells of the statistic carry keyed cell perturbation (below). `false` is refused. |
 
 A statistic involves the column whose list holds it, the other column of a `columnPairs` entry or a clique, and the
 column that its `groupBy`, `groupByBins`, `per` or `groupByLink` names. A writer lists each statistic and metric that
@@ -1207,7 +1210,8 @@ no statistic or metric, one that lists a column that is not sensitive, and a pro
 the own list of a sensitive column has no entry that lists that column.
 
 `distortion` is on the entries whose `at` points into the `statistics` or `metrics` of a column that carries a `scale`
-transform, and on no other. It is the band of the largest relative distance `|released - measured| / |measured|` over the
+transform, and on no other, except a perturbed entry, which holds none. It is the band of the largest relative
+distance `|released - measured| / |measured|` over the
 quantities in the column's units that the statistic releases: `under2` below 0.02, `2to5` from 0.02 to below 0.05, and
 `5andOver` from 0.05. A statistic with no such quantity, a count for instance, is `under2`. A measured value of zero is a
 distance of 0 when the released value is zero and of 1 otherwise. A release may also round to the column's grid, clip, or use a factor for each contributor, so the
@@ -1216,16 +1220,41 @@ factor publishes a single band for the whole column, or none below `5andOver`. A
 more: the profile holds neither the distance nor the measured value, and the disclosure rules stay a second layer, since
 a cell that a rule withholds is withheld whatever its band.
 
+**Perturbed statistics.** An entry that holds `"perturbed": true` says that the cells the statistic publishes carry keyed
+cell perturbation: the owner released them with noise. It is the statistic's own marker and nothing finer. No cell,
+group or bin is flagged, banded or marked as perturbed, since a mark on a cell would show which cells a contributor
+dominates, and no parameter, key, secret or table of the perturbation is recorded in a profile, in a file a run writes
+from it, or in what `verify` reports. A writer chooses `perturbed` by the kind of statistic and by the column, never by
+whether any cell is dominated: a statistic marked in one column and left unmarked in another would show that the first
+holds a dominated cell. A writer that perturbs one statistic of a kind in a column marks each statistic of that kind in
+that column, and an owner who cannot say so leaves the statistic unmarked and unperturbed. The marker changes no rule of
+this page. A cell that a disclosure rule withholds is withheld, with the status the rule gives it, whether or not the
+statistic is marked, and a marked statistic has no status of its own. A statistic that the writer perturbs and whose
+cells and totals the profile publishes publishes totals that are perturbed, or reconciled with the cells after the
+noise, since a total that is exact beside noisy cells would show, in the gap between them, where the noise is larger. A
+writer applies the share step (above) after the perturbation. A perturbed entry holds no `distortion`: a band driven by
+the extra noise on dominated cells could show that some cell is dominated, and a per-contributor factor of a `scale`
+transform has the same effect on a band, so an owner who uses one publishes a single band for the column or none below
+`5andOver`. A profile that holds a perturbed entry names `distorted` in its `tier`, whether or not it holds
+`transforms`. The cells of a perturbed statistic need not add up to its published total. A reader takes the numbers as
+the profile's own. A consumer question (CONSUMER-QUERIES-SPEC) that names an exact amount or count that a perturbed
+statistic publishes is not run against the profile, `verify` names it as skipped, and a question that carries a
+tolerance runs. A statistic marked perturbed earns no grade for that mark (ADR 0020).
+
 **What is a reader rule and what a writer's.** The reader refuses, with `FLX-5036`, a `transforms` list that is not
 sorted by `table` and then `column`, or that names a column twice, a `sensitiveStatistics` list that is not sorted by
 `at` or that repeats an `at`, and a `columns` list that is not sorted or that repeats a column. That each published count
 is a multiple of the share step is a duty of the writer, and the reader does not check it. When present,
-`tables.<id>.columns` holds at least one entry, and `transforms` and `sensitiveStatistics` hold at least one entry.
+`tables.<id>.columns` holds at least one entry, and `transforms` and `sensitiveStatistics` hold at least one entry. A
+`perturbed` that is not `true` is refused by the schema. The reader refuses a perturbed entry that also holds a
+`distortion`, and a perturbed entry in a profile whose `tier` does not name `distorted`.
 
 **What the reader refuses.** With `FLX-5036`, a document that holds the block and names an earlier format; a table of
 the block that is not a table of the profile, a column that is not a column of its table, a classification above the
 block's, a sensitivity that is not one of the values above; a family that is not an id as above, a `transforms` or `coarsening` that the `tier` does not
-call for, or a `tier` that names one without the other key; a transform that breaks a rule above; a coarse profile that
+call for, or a `tier` that names `coarse` without `coarsening`; a `tier` that names `distorted` with neither a non-empty
+`transforms` nor a perturbed entry; a perturbed entry in a profile whose `tier` does not name `distorted`, or one that
+holds a `distortion`; a transform that breaks a rule above; a coarse profile that
 exceeds its limits where the reader checks them, or that holds a statistic or metric that is not binned or involves two sensitive columns where the reader checks them; and an entry of `sensitiveStatistics` that breaks a rule above. The
 refusal names where in the document the problem is, and never quotes a value.
 
@@ -1235,8 +1264,8 @@ each file the Parquet and the Arrow IPC sinks write, `flux.classification` (the 
 `flux.transforms` (the RFC 8785 canonical JSON of its entries as `{ "column", "family", "kind" }`, sorted by column), and
 on each column the block gives a sensitivity, `flux.sensitivity`. These keys are their own: `flux.header` stays the four
 fields KERNEL-SPEC §8 gives it, and `outputDigest` does not cover them. A run planned from a profile without the block
-writes none of them, and its files are what they were. `verify` reports the classification, the tier and the transforms
-of the profile it scores against, beside its grade, and a run is not scored differently for them.
+writes none of them, and its files are what they were. `verify` reports the classification, the tier, the transforms
+and the pointers of the perturbed statistics of the profile it scores against, beside its grade, and a run is not scored differently for them.
 
 ## 6. Pinning a profile
 
@@ -1442,7 +1471,8 @@ them reads as it did and keeps its digest. The schema `profile-1-6.schema.json` 
 Format `1-7-0` adds the top-level `confidentiality` block (§5c), optional and additive. A document that holds it names
 `1-7-0`, and one that names an earlier format and holds it is refused (`FLX-5036`). A document that holds none reads as
 it did and keeps its digest. The schema `profile-1-7.schema.json` validates documents of formats `1-0-0` to `1-7-0`,
-and the earlier schemas are kept as published. The readers follow in a later change.
+and the earlier schemas are kept as published. The same block may mark a statistic `perturbed` (§5c), which lets a
+distorted tier go without `transforms`. The readers follow in a later change.
 
 Every addition is an aggregate that a profiler computes where the data
 lives. The engine still reads no record, and `flux_stats` still imports

@@ -3129,7 +3129,7 @@
           ]
         },
         "tier": {
-          "description": "The tier of the release, as a list: full alone, coarse, distorted, or coarse with distorted, in that order. transforms is required when the tier names distorted and refused otherwise; coarsening is required when it names coarse and refused otherwise.",
+          "description": "The tier of the release, as a list: full alone, coarse, distorted, or coarse with distorted, in that order. distorted says that columns were transformed and/or the cells of statistics were perturbed: it needs at least one of a non-empty transforms or a perturbed entry of sensitiveStatistics. transforms is refused unless the tier names distorted, and so is a perturbed entry; coarsening is required when the tier names coarse and refused otherwise.",
           "enum": [
             [
               "full"
@@ -3193,7 +3193,7 @@
           }
         },
         "transforms": {
-          "description": "The transforms applied before the release. The reader enforces that the table and column exist, that the kind fits the column's domain (scale a number, shift a timestamp, permute a category), at most one entry per column, a sensitive column, one kind per family, and the order by table and then column by code point. An entry records what was done and never how much.",
+          "description": "The transforms applied before the release. Required when the tier names distorted and no entry of sensitiveStatistics is perturbed, and refused unless it names distorted. The reader enforces that the table and column exist, that the kind fits the column's domain (scale a number, shift a timestamp, permute a category), at most one entry per column, a sensitive column, one kind per family, and the order by table and then column by code point. An entry records what was done and never how much.",
           "type": "array",
           "minItems": 1,
           "items": {
@@ -3258,7 +3258,7 @@
           }
         },
         "sensitiveStatistics": {
-          "description": "The statistics and column metrics that involve a sensitive column. The reader enforces that each pointer resolves to a statistic or metric, that the entries are sorted by at and unique, that each column is sensitive, that distortion is present exactly where at points into a scale-transformed column, and that every statistic of a sensitive column has an entry.",
+          "description": "The statistics and column metrics that involve a sensitive column. The reader enforces that each pointer resolves to a statistic or metric, that the entries are sorted by at and unique, that each column is sensitive, that distortion is present exactly where at points into a scale-transformed column, except on a perturbed entry, which holds none, and that every statistic of a sensitive column has an entry.",
           "type": "array",
           "items": {
             "type": "object",
@@ -3296,11 +3296,27 @@
                 }
               },
               "distortion": {
-                "description": "How far the released quantities lie from the measured ones: under2 below 0.02, 2to5 from 0.02 to below 0.05, 5andOver from 0.05. Present exactly on entries that point into a scale-transformed column (the reader checks).",
+                "description": "How far the released quantities lie from the measured ones: under2 below 0.02, 2to5 from 0.02 to below 0.05, 5andOver from 0.05. Present exactly on entries that point into a scale-transformed column, except a perturbed entry, which holds none (the reader checks the pointer; the schema checks the exception).",
                 "enum": [
                   "under2",
                   "2to5",
                   "5andOver"
+                ]
+              },
+              "perturbed": {
+                "description": "true when the published cells of the statistic carry keyed cell perturbation. Absent means not perturbed, and false is refused. It is the statistic's own marker: no cell is marked, and no parameter, key or table is recorded. A perturbed entry holds no distortion and needs the tier to name distorted.",
+                "const": true
+              }
+            },
+            "if": {
+              "required": [
+                "perturbed"
+              ]
+            },
+            "then": {
+              "not": {
+                "required": [
+                  "distortion"
                 ]
               }
             }
@@ -3323,14 +3339,50 @@
             }
           },
           "then": {
-            "required": [
-              "transforms"
+            "anyOf": [
+              {
+                "required": [
+                  "transforms"
+                ]
+              },
+              {
+                "required": [
+                  "sensitiveStatistics"
+                ],
+                "properties": {
+                  "sensitiveStatistics": {
+                    "contains": {
+                      "required": [
+                        "perturbed"
+                      ]
+                    }
+                  }
+                }
+              }
             ]
           },
           "else": {
             "not": {
-              "required": [
-                "transforms"
+              "anyOf": [
+                {
+                  "required": [
+                    "transforms"
+                  ]
+                },
+                {
+                  "required": [
+                    "sensitiveStatistics"
+                  ],
+                  "properties": {
+                    "sensitiveStatistics": {
+                      "contains": {
+                        "required": [
+                          "perturbed"
+                        ]
+                      }
+                    }
+                  }
+                }
               ]
             }
           }
