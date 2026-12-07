@@ -58,8 +58,11 @@ ran.
 
 Pass criterion for a scored row: the k-marginal score is at least the AIM
 row's less ``--margin`` points, and the unique exact matches share is at most
-the AIM row's plus ``--uem-margin`` points. The default margin, 75, is read from the first
-measured rows, which sit 23 (epsilon 1), 55 (epsilon 5) and 64 (epsilon 10) points below the AIM
+the AIM row's plus the tolerance of the route the release used (0.86 points for MST, a fallback
+included, and 0.56 for AIM: the 0.5 point margin plus three measured spreads of that route's
+noise, see docs/accuracy/FIDELITY-BENCH.md); ``--uem-margin`` sets one value for every cell
+instead. The default margin, 75, is read from the first
+measured rows, which sit 24 (epsilon 1), 58 (epsilon 5) and 62 (epsilon 10) points below the AIM
 rows; it is a proposal to tighten as that gap closes, not a claim of parity. SDNist's k-marginal runs from 0 to
 1000 (higher is better); a unique exact match is a generated record equal to
 a target record that is unique in the target (lower is better).
@@ -75,7 +78,7 @@ same definition as SDNist's) is the one the pass criterion uses; SDNist's own sh
 reported beside it.
 
 Known gaps. ``KNOWN_GAPS`` lists, by (excerpt, feature set, epsilon), the cells that miss the bar
-today and why. A listed cell that fails is reported as ``KNOWN GAP`` with its size in points and
+today and why. A listed cell that fails is reported as ``KNOWN GAP`` with its size (k-marginal points below AIM, UEM points above it, or both) and
 does not fail the run; a listed cell that passes fails the run ("known gap closed: remove the
 entry"), so the list cannot go stale. The bar itself is never widened for a cell.
 
@@ -99,6 +102,7 @@ import io
 import json
 import math
 import os
+import random
 import re
 import shutil
 import signal
@@ -154,6 +158,22 @@ KNOWN_GAPS: Mapping[Tuple[str, str, int], str] = {
 }
 DEFAULT_MARGIN = 75
 DEFAULT_UEM_MARGIN = 0.5
+#: The spread of the unique exact matches share on the grid from one release to the next, in
+#: points: the standard deviation of that share over repeated releases of one cell, by the route
+#: that made the release (docs/accuracy/FIDELITY-BENCH.md, "Spread of the unique exact matches
+#: share"). An MST release draws fresh noise each time, so the share moves by about this much with
+#: nothing changed; AIM releases (epsilon 1) were measured at far less.
+UEM_NOISE_SD_MST = 0.12
+UEM_NOISE_SD_AIM = 0.02
+#: How many of those spreads the gate allows above its margin.
+UEM_NOISE_Z = 3.0
+#: Highest share on the grid seen in the repeated draws of the MST cells (tx2019 and ma2019 at
+#: epsilon 5 and 10), in percent. The MST tolerance must let every one of these pass.
+WORST_MEASURED_UEM: Tuple[float, ...] = (0.62, 0.53, 0.54, 0.62)
+#: The same for the AIM cells (ma2019, tx2019 and national2019 at epsilon 1).
+WORST_MEASURED_UEM_AIM: Tuple[float, ...] = (0.01, 0.02, 0.31)
+#: The share of the real rows the memorising self-test copies into the generated rows.
+MEMORISED_SHARE = 0.02
 ATTEMPTS = 3
 #: Forge's default clique selection (AIM) is tried first only at or below this rho. OpenDP 0.16.0's
 #: AIM released a table of this width at rho 0.0118 and refused it at rho 0.27 and 0.98, after
@@ -161,6 +181,36 @@ ATTEMPTS = 3
 AIM_RHO_LIMIT = Decimal("0.1")
 #: Run by the SDNist environment's own Python to name the version that scored.
 SDNIST_VERSION_PROGRAM = "import importlib.metadata as m; print(m.version('sdnist'))"
+
+
+def uem_tolerance(
+    margin: float = DEFAULT_UEM_MARGIN, sd: float = UEM_NOISE_SD_MST, z: float = UEM_NOISE_Z
+) -> float:
+    """The points above the AIM row that the unique exact matches share may sit: *margin* plus *z*
+    spreads of *sd* points, to two decimals. The margin is what the route may truly exceed AIM by;
+    the spread terms keep a single draw of the release's noise from turning the run red."""
+    return round(margin + z * sd, 2)
+
+
+UEM_TOLERANCE_MST = uem_tolerance(DEFAULT_UEM_MARGIN, UEM_NOISE_SD_MST)
+UEM_TOLERANCE_AIM = uem_tolerance(DEFAULT_UEM_MARGIN, UEM_NOISE_SD_AIM)
+
+
+def route_tolerance(cliques: str) -> float:
+    """The tolerance for a release made by the route named by *cliques* (a ``Release.label``):
+    AIM has its own measured spread; MST, a fallback to it included, has the larger one. A label
+    the bench does not make is refused, so no cell is ever given the wider bar by accident."""
+    if cliques == "AIM":
+        return UEM_TOLERANCE_AIM
+    if cliques in ("MST", FALLBACK_LABEL):
+        return UEM_TOLERANCE_MST
+    raise ValueError(f"no measured noise for the route {cliques!r}: AIM, MST or {FALLBACK_LABEL!r}")
+
+
+def cell_uem_margin(override: Optional[float], cliques: str) -> float:
+    """The points above the AIM row a cell may sit: an explicit ``--uem-margin`` for every cell,
+    else the tolerance of the cell's route."""
+    return route_tolerance(cliques) if override is None else override
 
 
 @dataclass(frozen=True)
@@ -191,8 +241,9 @@ class Case:
     criterion: str
     #: The clique method that ran: AIM, MST, the fallback label, "none" or "-" (not released).
     cliques: str = "-"
-    #: For a known gap, the k-marginal points below the AIM row.
-    gap: Optional[int] = None
+    #: For a known gap, its size as text: the k-marginal points below the AIM row, the UEM points
+    #: above it, or both.
+    gap: Optional[str] = None
 
     @property
     def failed(self) -> bool:
@@ -680,6 +731,51 @@ def grid_score(
     return replace(score, grid_uem_percent=unique_exact_match_percent(target, rows, features))
 
 
+def memorised_rows(
+    real: Sequence[Mapping[str, str]],
+    generated: Sequence[Mapping[str, str]],
+    share: float,
+    seed: int = 0,
+) -> List[Mapping[str, str]]:
+    """*generated* with *share* of its rows replaced by rows drawn from *real*: a route that
+    memorises. The draw is seeded, so the same inputs give the same rows."""
+    count = min(len(generated), len(real), round(share * len(generated)))
+    chosen = random.Random(seed).sample(range(len(real)), count)
+    mixed = list(generated)
+    for offset, index in enumerate(chosen):
+        mixed[len(mixed) - count + offset] = real[index]
+    return mixed
+
+
+def memorising_case(
+    name: str,
+    rows: Sequence[Mapping[str, str]],
+    generated: Sequence[Mapping[str, str]],
+    features: Sequence[str],
+    aim: Score,
+    criterion: str,
+    *,
+    margin: int,
+    uem_margin: float,
+    share: float = MEMORISED_SHARE,
+) -> Case:
+    """The self-test row for a route that copies *share* of the real rows: the gate must fail it.
+
+    Only the unique exact matches share can catch it, so the k-marginal is held at the AIM row's.
+    """
+    leaked = unique_exact_match_percent(rows, memorised_rows(rows, generated, share), features)
+    score = Score(aim.k_marginal, leaked, len(generated), leaked)
+    caught = not _verdict(score, aim, margin, uem_margin)
+    return Case(
+        f"{name} memorising ({share:.0%} of the real rows copied)",
+        len(generated),
+        CAUGHT if caught else "FAIL",
+        f"UEM on the grid={leaked:.2f}% (AIM {aim.uem:.2f}%)",
+        "the bench must report FAIL for this cell: " + criterion,
+        "none",
+    )
+
+
 def _verdict(measured: Score, aim: Score, margin: int, uem_margin: float) -> bool:
     return measured.k_marginal >= aim.k_marginal - margin and measured.uem <= aim.uem + uem_margin
 
@@ -716,7 +812,8 @@ def judge_cell(
     """The case for one scored cell, with ``KNOWN_GAPS`` applied.
 
     An unlisted cell is ``pass`` or ``FAIL``. A listed cell that fails the bar is a ``KNOWN GAP``
-    with its size in k-marginal points; a listed cell that passes is a ``FAIL`` that says the entry
+    with its size in k-marginal points below AIM, UEM points above AIM, or both, by what it
+    misses; a listed cell that passes is a ``FAIL`` that says the entry
     is to be removed.
     """
     ok = _verdict(measured, aim, margin, uem_margin)
@@ -728,10 +825,13 @@ def judge_cell(
         return Case(
             name, n, "FAIL", f"known gap closed: remove the entry ({text})", criterion, cliques
         )
-    gap = aim.k_marginal - measured.k_marginal
-    return Case(
-        name, n, KNOWN_GAP, f"{reason}; {gap} points below AIM ({text})", criterion, cliques, gap
-    )
+    parts = []
+    if measured.k_marginal < aim.k_marginal - margin:
+        parts.append(f"{aim.k_marginal - measured.k_marginal} points below AIM")
+    if measured.uem > aim.uem + uem_margin:
+        parts.append(f"{measured.uem - aim.uem:.1f} points above AIM on UEM")
+    gap = "; ".join(parts)
+    return Case(name, n, KNOWN_GAP, f"{reason}; {gap} ({text})", criterion, cliques, gap)
 
 
 def known_gap_summary(cases: Sequence[Case]) -> str:
@@ -739,7 +839,7 @@ def known_gap_summary(cases: Sequence[Case]) -> str:
     gaps = [case for case in cases if case.result == KNOWN_GAP]
     if not gaps:
         return ""
-    listed = ", ".join(f"{case.case}: {case.gap} points" for case in gaps)
+    listed = ", ".join(f"{case.case}: {case.gap}" for case in gaps)
     return f"known gaps: {len(gaps)} ({listed})"
 
 
@@ -942,9 +1042,15 @@ def _score_cases(
             data_root.parent
             / f"deid_data/smartnoise_aim/{excerpt.short}/r_aim_e_{epsilon}_{FEATURE_SET}/report.json"
         )
-        criterion = (
-            f"k-marginal >= AIM - {options.margin}, "
-            f"UEM on the grid <= AIM + {options.uem_margin} points"
+        override = options.uem_margin
+
+        def criterion_for(uem: str) -> str:
+            return f"k-marginal >= AIM - {options.margin}, UEM on the grid <= AIM + {uem} points"
+
+        criterion = criterion_for(
+            str(override)
+            if override is not None
+            else f"{UEM_TOLERANCE_AIM} (AIM) or {UEM_TOLERANCE_MST} (MST)"
         )
         if rho > RHO_CEILING:
             cases.append(
@@ -979,6 +1085,8 @@ def _score_cases(
             options, excerpt, work, log, contract, source, request, release, rho
         )
         timings[f"release-eps{epsilon}"] = time.monotonic() - started
+        uem_margin = cell_uem_margin(override, released.label)
+        criterion = criterion_for(str(uem_margin))
         generated = _generate(
             options, excerpt, features, work, log, release, f"{release}/profile.json", "generated"
         )
@@ -1008,7 +1116,7 @@ def _score_cases(
                 criterion,
                 released.label,
                 margin=options.margin,
-                uem_margin=options.uem_margin,
+                uem_margin=uem_margin,
             )
         )
         if not weakened_done:
@@ -1041,7 +1149,7 @@ def _score_cases(
                 features,
                 rows,
             )
-            caught = not _verdict(weak_score, aim, options.margin, options.uem_margin)
+            caught = not _verdict(weak_score, aim, options.margin, uem_margin)
             cases.append(
                 Case(
                     f"{name} weakened (cliques removed)",
@@ -1050,6 +1158,18 @@ def _score_cases(
                     _describe(weak_score, aim, None),
                     "the bench must report FAIL for this cell: " + criterion,
                     "none",
+                )
+            )
+            cases.append(
+                memorising_case(
+                    name,
+                    rows,
+                    read_excerpt(generated[0], features),
+                    features,
+                    aim,
+                    criterion,
+                    margin=options.margin,
+                    uem_margin=uem_margin,
                 )
             )
 
@@ -1079,7 +1199,11 @@ def _write_artifacts(
         "excerpt": excerpt.name,
         "delta": DELTA,
         "margin": options.margin,
-        "uemMargin": options.uem_margin,
+        "uemMargin": (
+            options.uem_margin
+            if options.uem_margin is not None
+            else {"AIM": UEM_TOLERANCE_AIM, "MST": UEM_TOLERANCE_MST}
+        ),
         "cliqueSummary": clique_summary(cases),
         "knownGapSummary": known_gap_summary(cases),
         "timingsSeconds": {key: round(value, 1) for key, value in timings.items()},
@@ -1141,7 +1265,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "--sdnist-python", default="python", help="the Python of the SDNist environment"
     )
     parser.add_argument("--margin", type=int, default=DEFAULT_MARGIN)
-    parser.add_argument("--uem-margin", type=float, default=DEFAULT_UEM_MARGIN)
+    parser.add_argument(
+        "--uem-margin",
+        type=float,
+        default=None,
+        help="points above the AIM row the unique exact matches share on the grid may sit, for "
+        f"every cell (default: by route, {UEM_TOLERANCE_AIM} for AIM and {UEM_TOLERANCE_MST} for MST)",
+    )
     parser.add_argument(
         "--refresh-pins", action="store_true", help="print pins read from the archive"
     )

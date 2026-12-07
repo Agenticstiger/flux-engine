@@ -20,6 +20,24 @@ a release.
 
 Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
+## Unreleased
+
+### Changed
+
+- The fidelity bench page quotes the CI run's figures for all three CRC excerpts at epsilon 1, 5 and 10, and the
+  two `national2019` known gaps read 101 and 110 points below the AIM rows. A known gap reports the size of what it
+  misses: k-marginal points below AIM, unique-exact-match points above it, or both, in the row, the `known gaps:`
+  summary line and the JSON `gap` field (now a string).
+
+### Fixed
+
+- The fidelity bench's unique exact matches gate on the grid sits above the measured run-to-run spread of the
+  release's noise, by route: AIM plus 0.86 points for an MST release (the 0.5 margin plus three standard deviations
+  of 0.12) and plus 0.56 for an AIM release (three of 0.02), where the old bar of 0.5 sat at the mean of one MST cell
+  and turned a run red on noise alone. A route label the bench does not make is refused. A memorising self-test row
+  (2% of the real rows copied in) must fail it; a 0.5% copy on tx2019 is below the MST bar (the gate catches 1% or
+  more there). The k-marginal bar and the two known gaps are unchanged. No run, plan or digest changes.
+
 ## 0.16.0 - 2026-12-07
 
 Confidentiality profiles, a contract check, and scorecards for runs without a profile. Profile format 1-7-0 carries a

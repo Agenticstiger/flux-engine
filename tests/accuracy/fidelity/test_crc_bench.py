@@ -440,7 +440,11 @@ def test_a_failure_partway_still_writes_the_rows_scored_so_far(
         crc_bench.bench(options)
     document = json.loads((options.out / "crc-ma2019.json").read_text(encoding="utf-8"))
     assert "boom" in document["error"]
-    assert [case["result"] for case in document["cases"]] == ["pass", "caught"]
+    assert [case["result"] for case in document["cases"]] == [
+        "pass",
+        "caught",
+        "caught",
+    ]
     table = (options.out / "crc-ma2019.md").read_text(encoding="utf-8")
     assert "Verdict: **FAILED**." in table and "boom" in table
     assert "| ma2019 simple eps=1 |" in table
@@ -457,6 +461,139 @@ def test_the_grid_unique_exact_matches_count_unique_target_rows_a_row_matches() 
     synthetic = [{"A": "1"}, {"A": "2"}, {"A": "2"}]
     assert crc_bench.unique_exact_match_percent(target, synthetic, ["A"]) == pytest.approx(33.33)
     assert crc_bench.unique_exact_match_percent([{"A": "1"}] * 2, synthetic, ["A"]) == 0.0
+
+
+# ---------------------------------------------------------------------------
+# the unique exact matches gate sits above the draw-to-draw spread
+# ---------------------------------------------------------------------------
+
+
+def _world(count: int, offset: int = 0) -> list:
+    """*count* distinct records over two columns, so each is unique in itself."""
+    return [{"A": str(offset + index), "B": str(index % 7)} for index in range(count)]
+
+
+def test_the_uem_tolerance_is_the_margin_plus_a_number_of_spreads() -> None:
+    assert crc_bench.uem_tolerance(0.5, 0.1, 3.0) == pytest.approx(0.8)
+    assert crc_bench.uem_tolerance(0.5, 0.0, 3.0) == pytest.approx(0.5)
+    assert crc_bench.uem_tolerance(0.5, 0.117, 2.0) == pytest.approx(0.73)
+
+
+def test_each_route_has_the_tolerance_its_own_measured_spread_gives() -> None:
+    assert crc_bench.DEFAULT_UEM_MARGIN == 0.5
+    assert crc_bench.UEM_NOISE_Z >= 2
+    assert 0 < crc_bench.UEM_NOISE_SD_AIM < crc_bench.UEM_NOISE_SD_MST
+    assert crc_bench.UEM_TOLERANCE_MST == crc_bench.uem_tolerance(
+        crc_bench.DEFAULT_UEM_MARGIN, crc_bench.UEM_NOISE_SD_MST, crc_bench.UEM_NOISE_Z
+    )
+    assert crc_bench.UEM_TOLERANCE_AIM == crc_bench.uem_tolerance(
+        crc_bench.DEFAULT_UEM_MARGIN, crc_bench.UEM_NOISE_SD_AIM, crc_bench.UEM_NOISE_Z
+    )
+    assert crc_bench.UEM_TOLERANCE_MST == 0.86 and crc_bench.UEM_TOLERANCE_AIM == 0.56
+
+
+def test_the_tolerance_follows_the_route_the_release_used() -> None:
+    assert crc_bench.route_tolerance("AIM") == crc_bench.UEM_TOLERANCE_AIM
+    assert crc_bench.route_tolerance("MST") == crc_bench.UEM_TOLERANCE_MST
+    assert crc_bench.route_tolerance(crc_bench.FALLBACK_LABEL) == crc_bench.UEM_TOLERANCE_MST
+
+
+@pytest.mark.parametrize("label", ["-", "", "aim", "none", "AIM (x)"])
+def test_a_route_the_bench_does_not_know_is_refused_not_given_the_wider_bar(label: str) -> None:
+    with pytest.raises(ValueError, match="route"):
+        crc_bench.route_tolerance(label)
+
+
+def test_a_share_of_0_60_fails_an_aim_cell_and_passes_an_mst_cell() -> None:
+    aim = Score(901, 0.0, 9275, 0.0)
+    measured = Score(900, 0.0, 9275, 0.60)
+    for route, expected in (("AIM", "FAIL"), ("MST", "pass"), (crc_bench.FALLBACK_LABEL, "pass")):
+        case = crc_bench.judge_cell(
+            "ma2019", 1, "ma2019 simple eps=1", 100, measured, aim, None, "bar", route,
+            margin=75, uem_margin=crc_bench.route_tolerance(route),
+        )  # fmt: skip
+        assert case.result == expected, route
+
+
+def test_an_explicit_uem_margin_overrides_both_routes() -> None:
+    assert crc_bench.cell_uem_margin(0.3, "AIM") == 0.3
+    assert crc_bench.cell_uem_margin(0.3, "MST") == 0.3
+    assert crc_bench.cell_uem_margin(None, "AIM") == crc_bench.UEM_TOLERANCE_AIM
+    assert crc_bench.cell_uem_margin(None, "MST") == crc_bench.UEM_TOLERANCE_MST
+
+
+def test_the_worst_measured_draws_pass_the_mst_tolerance() -> None:
+    # Highest grid shares seen in the repeated draws of an MST cell (tx2019 and ma2019 at
+    # epsilon 5 and 10), against AIM rows that sit at 0.00%.
+    aim = Score(901, 0.07, 9275, 0.0)
+    for worst in crc_bench.WORST_MEASURED_UEM:
+        measured = Score(850, 0.06, 9275, worst)
+        assert crc_bench._verdict(measured, aim, 75, crc_bench.UEM_TOLERANCE_MST), worst
+    # The draw that turned a run red before the tolerance followed the spread.
+    assert 0.54 in crc_bench.WORST_MEASURED_UEM
+    assert not crc_bench._verdict(
+        Score(852, 0.07, 9275, 0.54), aim, 75, crc_bench.DEFAULT_UEM_MARGIN
+    )
+    # The highest AIM-route draws (ma2019, tx2019, national2019 at epsilon 1) pass the AIM bar.
+    for worst in crc_bench.WORST_MEASURED_UEM_AIM:
+        assert crc_bench._verdict(
+            Score(850, 0.0, 9275, worst), aim, 75, crc_bench.UEM_TOLERANCE_AIM
+        )
+
+
+def test_the_tolerance_keeps_the_k_marginal_bar_at_75() -> None:
+    assert crc_bench.DEFAULT_MARGIN == 75
+    aim = Score(901, 0.07, 9275, 0.0)
+    assert crc_bench._verdict(Score(826, 0.0, 9275, 0.0), aim, 75, crc_bench.UEM_TOLERANCE_MST)
+    assert not crc_bench._verdict(Score(825, 0.0, 9275, 0.0), aim, 75, crc_bench.UEM_TOLERANCE_MST)
+
+
+def test_memorised_rows_copy_a_share_of_the_real_rows_into_the_generated_rows() -> None:
+    real, generated = _world(1000), _world(1000, offset=5000)
+    mixed = crc_bench.memorised_rows(real, generated, 0.02)
+    assert len(mixed) == len(generated)
+    copied = [row for row in mixed if row in real]
+    assert len(copied) == 20
+    assert [row for row in mixed if row not in real] == generated[:980]
+    # The same inputs give the same rows.
+    assert crc_bench.memorised_rows(real, generated, 0.02) == mixed
+    assert crc_bench.memorised_rows(real, generated, 0.0) == generated
+
+
+def test_a_memorising_route_fails_the_default_gate_and_a_clean_one_passes() -> None:
+    real, clean = _world(2000), _world(2000, offset=9000)
+    features = ["A", "B"]
+    aim = Score(900, 0.0, 2000, 0.0)
+    share = crc_bench.MEMORISED_SHARE
+    clean_share = crc_bench.unique_exact_match_percent(real, clean, features)
+    assert clean_share == 0.0
+    mixed = crc_bench.memorised_rows(real, clean, share)
+    leaked = crc_bench.unique_exact_match_percent(real, mixed, features)
+    assert leaked == pytest.approx(share * 100)
+    for tolerance in (crc_bench.UEM_TOLERANCE_AIM, crc_bench.UEM_TOLERANCE_MST):
+        assert crc_bench._verdict(Score(900, 0.0, 2000, clean_share), aim, 75, tolerance)
+        assert not crc_bench._verdict(Score(900, 0.0, 2000, leaked), aim, 75, tolerance)
+        # The share is what the gate must catch: above the tolerance with room to spare.
+        assert share * 100 >= 2 * tolerance
+
+
+def test_the_memorising_row_is_caught_by_the_gate_and_fails_a_gate_that_cannot_see_it() -> None:
+    real, clean = _world(2000), _world(2000, offset=9000)
+    aim = Score(900, 0.0, 2000, 0.0)
+
+    def case(uem_margin: float) -> Case:
+        return crc_bench.memorising_case(
+            "ma2019 simple eps=1", real, clean, ["A", "B"], aim, "bar",
+            margin=75, uem_margin=uem_margin,
+        )  # fmt: skip
+
+    for route in ("AIM", "MST"):
+        caught = case(crc_bench.route_tolerance(route))
+        assert caught.result == crc_bench.CAUGHT and not caught.failed, route
+        assert "memorising" in caught.case and "2% of the real rows copied" in caught.case
+        assert caught.cliques == "none"
+    blind = case(100.0)
+    assert blind.result == "FAIL" and blind.failed
 
 
 # ---------------------------------------------------------------------------
@@ -640,9 +777,32 @@ def test_a_listed_cell_that_fails_the_bar_is_a_known_gap_and_not_a_failure() -> 
         margin=75, uem_margin=0.5,
     )  # fmt: skip
     assert case.result == "KNOWN GAP" and not case.failed
-    assert case.gap == 90
-    assert GAP_REASON in case.measured and "90 points" in case.measured
-    assert case.to_json()["gap"] == 90
+    assert case.gap == "90 points below AIM"
+    assert GAP_REASON in case.measured and "90 points below AIM" in case.measured
+    assert case.to_json()["gap"] == "90 points below AIM"
+
+
+def test_a_listed_cell_that_misses_on_uem_only_reports_the_gap_in_uem_points() -> None:
+    aim, measured = Score(829, 0.0, 27253, 0.0), Score(800, 0.0, 27253, 0.7)
+    case = crc_bench.judge_cell(
+        "national2019", 5, "national2019 simple eps=5", 27253, measured, aim, None, "bar", "MST",
+        margin=75, uem_margin=0.5,
+    )  # fmt: skip
+    assert case.result == "KNOWN GAP" and case.gap == "0.7 points above AIM on UEM"
+    assert "points below AIM" not in case.measured and case.gap in case.measured
+    assert case.to_json()["gap"] == "0.7 points above AIM on UEM"
+    assert case.gap in crc_bench.known_gap_summary([case])
+    assert "points below" not in crc_bench.known_gap_summary([case])
+
+
+def test_a_listed_cell_that_misses_on_both_reports_both_gaps() -> None:
+    aim, measured = Score(829, 0.0, 27253, 0.0), Score(739, 0.0, 27253, 0.7)
+    case = crc_bench.judge_cell(
+        "national2019", 10, "national2019 simple eps=10", 27253, measured, aim, None, "bar", "MST",
+        margin=75, uem_margin=0.5,
+    )  # fmt: skip
+    assert case.gap == "90 points below AIM; 0.7 points above AIM on UEM"
+    assert case.to_json()["gap"] == case.gap
 
 
 def test_a_listed_cell_that_passes_the_bar_turns_the_run_red() -> None:
@@ -675,18 +835,19 @@ def test_the_table_and_summary_show_a_known_gap_and_the_run_stays_green() -> Non
         Case("national2019 simple eps=1", 27253, "pass", "k=786", "bar", cliques="AIM"),
         Case(
             "national2019 simple eps=5", 27253, "KNOWN GAP", f"{GAP_REASON}; 90 points", "bar",
-            cliques="MST", gap=90,
+            cliques="MST", gap="90 points below AIM",
         ),
         Case(
             "national2019 simple eps=10", 27253, "KNOWN GAP", f"{GAP_REASON}; 97 points", "bar",
-            cliques="MST", gap=97,
+            cliques="MST", gap="97 points below AIM",
         ),
     ]  # fmt: skip
     assert crc_bench.known_gap_summary(cases) == (
-        "known gaps: 2 (national2019 simple eps=5: 90 points, national2019 simple eps=10: 97 points)"
+        "known gaps: 2 (national2019 simple eps=5: 90 points below AIM, "
+        "national2019 simple eps=10: 97 points below AIM)"
     )
     assert crc_bench.known_gap_summary(cases[:1]) == ""
     table = render_markdown("CRC bench", cases)
     assert "Verdict: **passed**." in table
-    assert "known gaps: 2 (national2019 simple eps=5: 90 points" in table
+    assert "known gaps: 2 (national2019 simple eps=5: 90 points below AIM" in table
     assert "| national2019 simple eps=5 | 27,253 | MST | KNOWN GAP |" in table

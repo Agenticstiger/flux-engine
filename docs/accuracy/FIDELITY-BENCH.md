@@ -63,6 +63,66 @@ package's output, and a column with missing values is refused rather than scored
 Every row of the table also shows the ceiling: the score a second draw of the same world earns
 against the first. A world too small for the bar would show a ceiling under it.
 
+**Spread of the unique exact matches share.** A release draws fresh noise each time, so the share on the
+grid of an MST cell moves from run to run with nothing changed (tx2019 at epsilon 5 read 0.26% and
+0.54% in two runs of the same code). Generation is seeded (`seed: 42` in the bundle), so this spread
+comes from the release; a different generation seed from one release adds a smaller spread of its
+own (mean standard deviation 0.05 to 0.08 points). The AIM rows read 0.00% in every cell, so the
+share is the route's excess over AIM. Measured over the four earlier CI runs (one draw each) and
+repeated local releases (up to five of each of ma2019 and tx2019 at epsilon 5 and 10, two of
+national2019, each read at the bundle's seed and at two more):
+
+| Cell | Draws | Mean | Standard deviation | Min | Max |
+|---|---|---|---|---|---|
+| ma2019 eps 5 (MST) | 9 | 0.36 | 0.14 | 0.21 | 0.62 |
+| ma2019 eps 10 (MST) | 8 | 0.35 | 0.13 | 0.16 | 0.53 |
+| tx2019 eps 5 (MST) | 10 | 0.36 | 0.09 | 0.26 | 0.54 |
+| tx2019 eps 10 (MST) | 9 | 0.46 | 0.10 | 0.30 | 0.62 |
+| national2019 eps 5 (MST) | 6 | 0.03 | 0.01 | 0.02 | 0.05 |
+| national2019 eps 10 (MST) | 6 | 0.03 | 0.01 | 0.02 | 0.05 |
+| eps 1, AIM (ma2019, tx2019) | 4 each | 0.00 to 0.01 | at most 0.01 | 0.00 | 0.02 |
+| national2019 eps 1 (AIM, one MST fallback run) | 4 | 0.21 | 0.12 | 0.04 | 0.31 |
+
+The pooled standard deviation of one draw over the four ma2019 and tx2019 MST cells is 0.116
+points (32 degrees of freedom). The k-marginal moves by 1 to 5 points (standard deviation) in the
+same cells, far inside its 75-point margin, so its bar is unchanged.
+
+The AIM-route cells (epsilon 1) were measured at far less: the pooled standard deviation of
+ma2019 and tx2019 at epsilon 1 and of the three `national2019` epsilon 1 draws that AIM made
+(0.31, 0.24, 0.24) is 0.02 points, and their highest draws are 0.01, 0.02 and 0.31.
+
+The old bar (AIM plus 0.5) sits at the mean of tx2019 at epsilon 10 (0.46), so a single draw
+crossed it about one time in three there, and a draw of 0.54 turned a run red. Averaging
+over several releases per cell would cost a release, a generation and a scoring each (about
+2 minutes per cell per draw) and still sits at the mean, so the bench widens its tolerance from
+the measured spread instead, per route, as the margin (0.5) plus 3 standard deviations:
+
+| Route of the release | sd | Tolerance above the AIM row |
+|---|---|---|
+| MST (a fallback after an AIM refusal included) | 0.12 | **0.86 points** (0.5 + 3 x 0.12) |
+| AIM | 0.02 | **0.56 points** (0.5 + 3 x 0.02) |
+
+They are `UEM_NOISE_SD_MST`, `UEM_NOISE_SD_AIM`, `UEM_NOISE_Z` and `uem_tolerance` in
+`crc_bench.py`; the route is the one the cell's release used, as the table's `Cliques` column
+names it. `--uem-margin` overrides both with one explicit margin. The highest MST draw seen, 0.62,
+is 0.24 under its bar, and the MST cell with the highest mean (0.46) is 3.5 standard deviations
+under it; the highest AIM draw, 0.31, is 0.25 under its. The k-marginal bar (AIM less 75) and the
+two strict known gaps (`national2019` at epsilon 5 and 10) are unchanged.
+
+**Memorising cell.** Beside the weakened cell, the bench scores a route that copies 2% of the
+real rows into the generated rows (`MEMORISED_SHARE`, drawn with a fixed seed, from the first
+scored cell's generated rows) and must report FAIL for it; the row reads `caught` when the gate
+failed it. Copying a share of the rows adds about that share to the unique exact matches share, in
+points. Measured on real generated rows of tx2019 and ma2019 against the MST bar of 0.86, a 1% copy was
+caught on tx2019 (1.30% and 1.32%) and a 0.5% copy was caught on ma2019 (0.92%), while a 0.2% copy
+(0.51% to 0.65%) and a 0.5% copy on tx2019 (0.79% and 0.81%) were not. 2% reads 2.3% to 2.4%, more than twice the tolerance, so
+the self-test row does not depend on the draw. To be plain about what the MST bar does not see: a 0.5%
+copy on tx2019 (0.79% to 0.81%) is below it, and the gate catches a copy of 1% or more there (0.5% or
+more on ma2019).
+At epsilon 1 on the AIM route the base share is near zero, so the AIM bar (0.56) catches a copy of
+about 0.6% or more (not measured on real rows). The row's k-marginal is held at the AIM row's, so only
+the unique exact matches share can catch it, and no SDNist run is added for it.
+
 **Weakened cell.** The same rows are profiled with every dependency between columns and tables
 left out. Each column keeps its own histogram, and the relations are gone. The bench must pass
 the real run and report FAIL for this one (`--self-test`, and
@@ -156,8 +216,11 @@ does not leave that as it is: it scores the unique exact matches itself too, wit
 definition (unique in the target, equal to a deduplicated generated record), after reading the
 target, the AIM rows and the generated rows at the same grid, so the two sides are handicapped
 alike. That share is the one the criterion uses, and the row also shows SDNist's own raw-value
-share. On ma2019 the grid share of the AIM rows is 0.00% at every epsilon, and that of this
-route 0.04%, 0.23% and 0.26% at epsilon 1, 5 and 10, so the bar (AIM plus half a point) holds.
+share. The CI run measures it on all three excerpts. On the grid, this route's share against the AIM
+rows' (0.00% at every cell) is 0.00%, 0.31% and 0.16% on ma2019, 0.01%, 0.26% and 0.47% on
+tx2019, and 0.24%, 0.03% and 0.02% on national2019, at epsilon 1, 5 and 10. The bar (AIM plus half
+a point) held in those runs, with thin headroom for tx2019 at epsilon 10 (0.47 against 0.5); the gate
+the bench uses now is the one set out under "Spread of the unique exact matches share" above.
 
 Delta is 1e-9. It sits far below 1/n, where n is the number of rows of the excerpt: 7,634 for
 ma2019 (1/n is about 1.3e-4), 9,276 for tx2019 (about 1.1e-4) and 27,253 for national2019
@@ -167,30 +230,38 @@ choice. Epsilon becomes rho by the formula above: rho about 0.0118 at epsilon 1,
 epsilon 5 and about 0.98 at epsilon 10.
 
 **Bar.** The k-marginal score is at least the AIM row's less 75 points, and the unique exact
-match share (on the grid, above) at most the AIM row's plus half a point. The margin is a
-proposal read from the first measured rows, which sit 23, 55 and 64 points below the AIM rows
+match share (on the grid, above) at most the AIM row's plus 0.56 points for an AIM release and 0.86 for an MST release (half a
+point plus three spreads of the route's noise, see above). The margin is a
+proposal read from the measured rows, which sit 24, 58 and 62 points below the AIM rows
 at epsilon 1, 5 and 10, not a claim of parity with AIM, and it is meant to tighten as the gap
-closes. The margin was calibrated on ma2019. For `tx2019` and `national2019` the workflow scores
-epsilon 1, 5 and 10 as well, but only epsilon 1 was measured locally (821 against 859 and 786
-against 772); epsilon 5 and 10 of those two were not, so the first Actions run is their
-measurement, and the margin has not been checked against them:
+closes. The margin was calibrated on ma2019 and then confirmed there. The workflow scores ma2019, tx2019
+and national2019 at epsilon 1, 5 and 10, and the CI run is the source of the figures below. They
+vary slightly from run to run: an earlier run on the same code measured 736 and 740 for the two
+known-gap cells. Each cell reads route against AIM, as k-marginal and UEM on the grid.
 
-| ma2019, simple features | AIM row (k-marginal, unique exact matches) | This route (k-marginal, unique exact matches) | Cliques |
-|---|---|---|---|
-| epsilon 1 | 855, 0.00% | 832, 0.01% | AIM |
-| epsilon 5 | 905, 0.11% | 850, 0.10% | MST |
-| epsilon 10 | 918, 0.28% | 854, 0.11% | MST |
+| Excerpt | Epsilon | k-marginal (route / AIM) | UEM on the grid (route / AIM) | Cliques |
+|---|---|---|---|---|
+| ma2019 | 1 | 831 / 855 | 0.00% / 0.00% | AIM |
+| ma2019 | 5 | 847 / 905 | 0.31% / 0.00% | MST |
+| ma2019 | 10 | 856 / 918 | 0.16% / 0.00% | MST |
+| tx2019 | 1 | 825 / 859 | 0.01% / 0.00% | AIM |
+| tx2019 | 5 | 851 / 901 | 0.26% / 0.00% | MST |
+| tx2019 | 10 | 852 / 909 | 0.47% / 0.00% | MST |
+| national2019 | 1 | 788 / 772 | 0.24% / 0.00% | AIM |
+| national2019 | 5 | 728 / 829 (known gap, 101 points below) | 0.03% / 0.00% | MST |
+| national2019 | 10 | 732 / 842 (known gap, 110 points below) | 0.02% / 0.00% | MST |
 
-A run with every clique removed scores 345 at epsilon 1. (The unique exact matches in the table
-above are SDNist's own, on raw values; the criterion uses the grid share described above.)
+A run with every clique removed scores 353 on ma2019, 328 on tx2019 and 18 on national2019 at
+epsilon 1.
 
-**Known gaps.** Two cells miss the bar today: `national2019` at epsilon 5 (this route 739 against
-the AIM row's 829, 90 points below) and at epsilon 10 (745 against 842, 97 points below), both
+**Known gaps.** Two cells miss the bar today: `national2019` at epsilon 5 (this route 728 against
+the AIM row's 829, 101 points below) and at epsilon 10 (732 against 842, 110 points below), both
 made by MST. They are listed in `KNOWN_GAPS` in `tests/accuracy/fidelity/crc_bench.py`, each with
 the reason "AIM clique selection fails in OpenDP 0.16.0 at this rho; the route falls back to MST".
 The bar stays the AIM row less 75 points for every cell. A listed cell that fails the bar is
-reported as `KNOWN GAP` instead of FAIL, with the gap in points in its row and in a summary line
-(`known gaps: 2 (...)`), and the job stays green. The list is strict: a listed cell that
+reported as `KNOWN GAP` instead of FAIL, with the gap in its row and in a summary line
+(`known gaps: 2 (...)`): k-marginal points below AIM, UEM points above AIM (for example
+`0.7 points above AIM on UEM`), or both, and the job stays green. The list is strict: a listed cell that
 passes the bar turns the run red with "known gap closed: remove the entry". To remove an entry,
 delete its line from `KNOWN_GAPS` (and the sentence here). A cell that is not listed and fails
 is a FAIL, as before, and the weakened cells are not affected.
