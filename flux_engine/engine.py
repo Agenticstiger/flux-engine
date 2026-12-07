@@ -329,6 +329,7 @@ async def verify(
     max_query_memory: Optional[int] = None,
     statement: Union[str, Path, None] = None,
     statement_key: Union[str, Path, None] = None,
+    scorecard_out: Union[str, Path, None] = None,
     timeout: Optional[float] = None,
 ) -> StageResult:
     """``fluxsim verify``, off the event loop.
@@ -336,6 +337,7 @@ async def verify(
     *held_out* is the held-out profile of the consumer queries, and *max_query_seconds* and
     *max_query_memory* raise the runtime ceilings of the query process (ADR 0028). *statement* is
     a signed privacy statement checked against the run with the public key at *statement_key*.
+    *scorecard_out* is the file the scorecard is written to, instead of the run directory.
     """
     return await _call(
         _verify_stage,
@@ -359,6 +361,7 @@ async def verify(
         max_query_memory=max_query_memory,
         statement=statement,
         statement_key=statement_key,
+        scorecard_out=scorecard_out,
     )
 
 

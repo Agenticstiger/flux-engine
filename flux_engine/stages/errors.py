@@ -40,6 +40,7 @@ __all__ = [
     "FLX_2122",
     "FLX_2123",
     "FLX_2124",
+    "FLX_2125",
     "FLX_4103",
     "FLX_4104",
     "ColumnProvenanceMoved",
@@ -224,7 +225,7 @@ FLX_2123: ErrorCode = register(
     "a committed run directory holds a file the run does not account for",
     "`fluxsim ship` packs the whole run directory, and `fluxsim verify` reads the emit "
     "streams in it, so every file there has to be one the run itself wrote: the files "
-    "`apply`, `ship` and `calibrate --write` write, the shares `apply --shard` "
+    "`apply`, `verify`, `ship` and `calibrate --write` write, the shares `apply --shard` "
     "writes, and, for each emit the receipt names, its stream, seam attestation, fidelity "
     "input and fidelity record. A stream file for an emit the receipt does not name (an "
     "extra `emits/<id>.ndjson`, for example), or any other file or directory the engine "
@@ -259,6 +260,21 @@ FLX_2124: ErrorCode = register(
     "has `parentWhen`, the parents outside it get no children by design: the contract asks "
     "more than the layout gives, so widen `parentWhen` or lower the contract's `minChildren`. "
     "A parent row whose key is NULL is no parent of any child and is not held to the minimum.",
+)
+
+FLX_2125: ErrorCode = register(
+    "FLX-2125",
+    "the scorecard cannot be written where it was asked to go",
+    "`fluxsim verify` writes the scorecard it forms to `scorecard.json` in the run directory, "
+    "the same bytes `fluxsim ship` writes for that run and profile, or to the file "
+    "`--scorecard-out` names instead. Before it reads a row it refuses a name that is a "
+    "directory, and a name inside the run-state directory, which holds only what the engine "
+    "writes: a scorecard written there could take the place of a receipt, a record or a "
+    "golden baseline. It refuses with the same code a scorecard that could not be written "
+    "after the legs ran, and the message names the cause. A link at the name is replaced and "
+    "never followed, and a directory that is a link is refused (`FLX-2118`). Name a file in a "
+    "directory of your own, outside the state directory, or leave `--scorecard-out` out to "
+    "write the scorecard beside the run.",
 )
 
 

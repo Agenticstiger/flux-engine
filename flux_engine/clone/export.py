@@ -113,7 +113,8 @@ __all__ = [
     "render_history",
 ]
 
-#: Files ``ship``, ``run --sink`` and ``calibrate --write`` put in a run directory: never copied.
+#: Files ``ship``, ``verify`` (``scorecard.json``), ``run --sink`` and ``calibrate --write`` put in a
+#: run directory: never copied.
 _SHIP_OUTPUTS = frozenset(
     {
         "sink-receipts.json",

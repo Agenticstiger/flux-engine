@@ -96,7 +96,7 @@ In an emit's entry:
 | `decisions.ndjson`, `decisions.meta.ndjson`, `suppressions.ndjson`, `lineage.ndjson` | `apply` | The run's decision log, its metadata, the suppressed rows and the lineage records. |
 | `run-digest.json`, `receipt.json` | `apply` | The run digest, and the receipt that names the digests of the run. The run digest carries `privacyReceipt` when the plan does. |
 
-The set of files can grow with the sinks and the plugins a run uses. `fluxsim verify` and `fluxsim ship` read the
+The set of files can grow with the sinks and the plugins a run uses. `fluxsim verify` (which adds `scorecard.json`) and `fluxsim ship` read the
 directory, so do not edit a file in it.
 
 ## The ledger in `init --json`

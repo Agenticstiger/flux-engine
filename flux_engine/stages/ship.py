@@ -155,6 +155,7 @@ from flux_engine.evidence.report import (
     render_evidence_report,
 )
 from flux_engine.safeio import (
+    is_inside,
     is_regular_file,
     json_lines,
     read_text_nofollow,
@@ -1957,18 +1958,6 @@ def _sha256_of(path: Path) -> str:
         return sha256_hex_chunks(iter(lambda: handle.read(1 << 20), b""))
 
 
-def _inside(path: Path, root: Path) -> bool:
-    """Whether *path* is *root* or lies under it, by the file system's own identity of a directory
-    (``samefile``), so a spelling the file system folds (case on macOS) is the same directory."""
-    for here in (path, *path.parents):
-        try:
-            if here == root or os.path.samefile(here, root):
-                return True
-        except OSError:
-            continue
-    return False
-
-
 def _refuse_packed_records(slices: Mapping[str, str], bundle_dir: Path, layout: RunLayout) -> None:
     """Refuse (``FLX-8003``) a pack that would carry a committed slice's records.
 
@@ -1982,7 +1971,7 @@ def _refuse_packed_records(slices: Mapping[str, str], bundle_dir: Path, layout: 
     bundle = bundle_dir.resolve()
     run = layout.run_dir.resolve()
     state = layout.state_dir
-    if _inside(bundle, state.resolve()) and _inside(state.resolve(), bundle):
+    if is_inside(bundle, state.resolve()) and is_inside(state.resolve(), bundle):
         raise FluxError(
             FLX_8003,
             f"the state directory {state} is the bundle directory, so ship would pack it; keep "
@@ -1998,14 +1987,14 @@ def _refuse_packed_records(slices: Mapping[str, str], bundle_dir: Path, layout: 
         return
 
     def packed(path: Path) -> bool:
-        if _inside(path, run):
+        if is_inside(path, run):
             return True
-        if not _inside(path, bundle):
+        if not is_inside(path, bundle):
             return False
         return not any(
             left_out_directory(above, state)
             for above in path.parents
-            if above != bundle and _inside(above, bundle)
+            if above != bundle and is_inside(above, bundle)
         )
 
     sizes: Dict[int, List[Tuple[str, str]]] = {}
@@ -2032,7 +2021,7 @@ def _refuse_packed_records(slices: Mapping[str, str], bundle_dir: Path, layout: 
             directories[:] = [
                 name
                 for name in directories
-                if _inside(here / name, run) or not left_out_directory(here / name, state)
+                if is_inside(here / name, run) or not left_out_directory(here / name, state)
             ]
             for name in names:
                 candidate = here / name
