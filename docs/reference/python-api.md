@@ -220,7 +220,7 @@ from flux_engine.engine import envelope
 from flux_engine.result_format import FORMAT_VERSION, result_schema
 
 document = envelope(result)
-assert document["formatVersion"] == FORMAT_VERSION == "1.2"
+assert document["formatVersion"] == FORMAT_VERSION == "1.3"
 Draft202012Validator(result_schema("run")).validate(document)
 ```
 
@@ -232,6 +232,17 @@ refuses what `plan` refuses about that profile, as `fluxsim validate --profile F
 One is a profile that is not the pinned one or cannot be read (`FLX-3109`, `FLX-3110`). Another is an overlay that
 names a table or column the profile lacks (`FLX-3105`). The last is a profile that lacks a table or column the
 register cites (`FLX-3113`). Without the keyword, `validate` reads no profile.
+
+`validate_grades(contract, profile)` is `validate` before a bundle exists, as `fluxsim validate --contract C
+--profile P` is: it holds each column the FLUID contract labels with a sensitivity to the minimum grade the
+profile's grade meets, and a profile below one is refused with `FLX-4005`, naming at most ten columns below its
+minimum, then "and N more". The contract is first held to the FLUID schema as a bundle's is (`FLX-3105`). Its
+result's `stage` is `"validate"`. A pass does not cover the ceiling on the privacy ledger, a floor a Simulation
+raises, a labelled column of a reference expose or a generator plugin that lowers the grade, which need a
+Simulation and are read by `plan`; the artifacts `ledgerCeilingChecked`, `raisedFloorsChecked`,
+`referenceExposesChecked` and `generatorGradesChecked` are false. Every expose in the contract is held to
+the floor, because with no bundle the set a Simulation emits is unknown (`plan` checks only the exposes it
+emits), so a contract whose unemitted exposes `plan` would never grade can be refused here.
 
 Two contracts hold on them:
 

@@ -104,7 +104,7 @@ from flux_engine.cli.commands.run import _cmd_run
 from flux_engine.cli.commands.sample import _cmd_sample
 from flux_engine.cli.commands.ship import _cmd_ship
 from flux_engine.cli.commands.story import _cmd_story
-from flux_engine.cli.commands.validate import _cmd_validate
+from flux_engine.cli.commands.validate import _cmd_validate, check_validate_options
 from flux_engine.cli.commands.verify import (
     _cmd_verify,
     check_sample_options,
@@ -279,6 +279,8 @@ def _check_options(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
     if args.command == "verify":
         check_sample_options(args, _children(parser)["verify"])
         check_statement_options(args, _children(parser)["verify"])
+    if args.command == "validate":
+        check_validate_options(args, _children(parser)["validate"])
     if args.command == "calibrate":
         check_fit_options(args, _children(parser)["calibrate"])
 

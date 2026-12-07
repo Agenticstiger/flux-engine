@@ -62,7 +62,7 @@ def test_the_json_document_matches_its_schema_and_the_facade(
     assert status == 0
     printed = json.loads(out)
     _validate(printed)
-    assert printed["stage"] == "sample" and printed["formatVersion"] == "1.2"
+    assert printed["stage"] == "sample" and printed["formatVersion"] == "1.3"
     result = asyncio.run(engine.sample(fixture_text(name), rows=20, seed="s", as_of=AS_OF))
     assert out == json.dumps(engine.envelope(result), indent=2, sort_keys=True) + "\n"
 

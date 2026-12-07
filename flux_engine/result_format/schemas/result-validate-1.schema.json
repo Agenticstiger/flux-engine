@@ -54,7 +54,7 @@
     },
     "validateArtifacts": {
       "type": "object",
-      "description": "What a bundle holds, after every check passed.",
+      "description": "What a bundle holds, after every check passed; or, for `validate --contract C --profile P`, what the one contract held, with `simulations` empty and the grade keys below present.",
       "required": [
         "documents",
         "fluxDocuments",
@@ -80,6 +80,31 @@
         "simulations": {
           "type": "object",
           "description": "What each Simulation was checked against, by id."
+        },
+        "grade": {
+          "type": "string",
+          "description": "The privacy grade the profile has, such as `P3`; present only for a contract checked with a profile."
+        },
+        "labelledColumns": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The columns the contract labels with a sensitivity that has a floor; present only for a contract checked with a profile."
+        },
+        "ledgerCeilingChecked": {
+          "type": "boolean",
+          "description": "Whether the privacy ledger ceiling was checked; false for a contract checked with a profile, as it needs a Simulation."
+        },
+        "raisedFloorsChecked": {
+          "type": "boolean",
+          "description": "Whether the floors a Simulation raises (minimumGrade) were checked; false for a contract checked with a profile."
+        },
+        "referenceExposesChecked": {
+          "type": "boolean",
+          "description": "Whether a labelled column of a reference expose was checked; false for a contract checked with a profile."
+        },
+        "generatorGradesChecked": {
+          "type": "boolean",
+          "description": "Whether a generator plugin that lowers the grade was checked; false for a contract checked with a profile."
         },
         "warnings": {
           "type": "array",
