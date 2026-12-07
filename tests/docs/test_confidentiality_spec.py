@@ -124,8 +124,19 @@ def check_confidentiality(doc: Doc) -> list[str]:
         return level in HIGH_SENSITIVITY or table_class(table) in HIGH_SENSITIVITY
 
     # the tier calls for transforms and coarsening
-    if ("distorted" in tier) != ("transforms" in block):
+    perturbed_at = [
+        i
+        for i, item in enumerate(block.get("sensitiveStatistics", []))
+        if item.get("perturbed") is True
+    ]
+    if "transforms" in block and "distorted" not in tier:
         problems.append("tier-transforms: /confidentiality/transforms")
+    if perturbed_at and "distorted" not in tier:
+        problems.append(
+            f"perturbed-needs-distorted: /confidentiality/sensitiveStatistics/{perturbed_at[0]}/perturbed"
+        )
+    if "distorted" in tier and not block.get("transforms") and not perturbed_at:
+        problems.append("distorted-empty: /confidentiality/tier")
     if ("coarse" in tier) != ("coarsening" in block):
         problems.append("tier-coarsening: /confidentiality/coarsening")
 
@@ -244,9 +255,11 @@ def check_confidentiality(doc: Doc) -> list[str]:
             and names[4] in ("statistics", "metrics")
             and (names[1], names[3]) in scaled
         )
-        if into_scaled and "distortion" not in item:
+        if item.get("perturbed") is True and "distortion" in item:
+            problems.append(f"perturbed-with-distortion: {where}/distortion")
+        elif into_scaled and "distortion" not in item and item.get("perturbed") is not True:
             problems.append(f"distortion-missing: {where}")
-        if not into_scaled and "distortion" in item:
+        elif not into_scaled and "distortion" in item:
             problems.append(f"distortion-unexpected: {where}/distortion")
 
     # every statistic and metric in the own list of a sensitive column has an entry
@@ -320,6 +333,8 @@ def test_each_single_tier_needs_only_its_own_key() -> None:
     block = coarse["confidentiality"]
     block["tier"] = ["coarse"]
     del block["transforms"]
+    for item in block["sensitiveStatistics"]:
+        item.pop("perturbed", None)
     assert errors(coarse) == []
     distorted = example()
     block = distorted["confidentiality"]
@@ -339,6 +354,47 @@ def test_the_example_uses_all_three_distortion_bands_and_only_on_the_scaled_colu
     assert all("/columns/amount/" in e["at"] for e in entries if "distortion" in e)
 
 
+def test_the_example_holds_a_perturbed_entry_with_no_band_on_a_column_that_is_not_scaled() -> None:
+    entries = example()["confidentiality"]["sensitiveStatistics"]
+    perturbed = [e for e in entries if "perturbed" in e]
+    assert [e["at"] for e in perturbed] == [PERTURBED_AT]
+    assert all(e["perturbed"] is True and "distortion" not in e for e in perturbed)
+
+
+def test_the_schema_accepts_perturbed_true() -> None:
+    assert errors(example()) == []
+
+
+def test_a_distorted_tier_with_a_perturbed_entry_and_no_transforms_validates() -> None:
+    document = example()
+    block = block_of(document)
+    block["tier"] = ["distorted"]
+    del block["coarsening"]
+    del block["transforms"]
+    for item in block["sensitiveStatistics"]:
+        item.pop("distortion", None)
+    assert errors(document) == []
+    assert check_confidentiality(document) == []
+
+
+def test_a_distorted_tier_with_transforms_and_no_perturbed_entry_validates() -> None:
+    document = example()
+    for item in block_of(document)["sensitiveStatistics"]:
+        item.pop("perturbed", None)
+    assert errors(document) == []
+    assert check_confidentiality(document) == []
+
+
+def test_a_perturbed_entry_beside_a_scaled_column_needs_no_band() -> None:
+    document = example()
+    at = AMOUNT_AT_SUM
+    entry = entry_for(document, at)
+    del entry["distortion"]
+    entry["perturbed"] = True
+    assert errors(document) == []
+    assert check_confidentiality(document) == []
+
+
 Mutator = Callable[[Doc], None]
 SCHEMA_CASES: dict[str, Mutator] = {}
 
@@ -349,6 +405,9 @@ def schema_case(name: str) -> Callable[[Mutator], Mutator]:
         return mutator
 
     return register
+
+
+PERTURBED_AT = "/tables/dues/columns/club/statistics/0"
 
 
 def block_of(document: Doc) -> Doc:
@@ -387,9 +446,35 @@ def _transforms_with_full(doc: Doc) -> None:
     del block_of(doc)["coarsening"]
 
 
-@schema_case("distorted without transforms")
+@schema_case("distorted with neither transforms nor a perturbed entry")
 def _distorted_without_transforms(doc: Doc) -> None:
     del block_of(doc)["transforms"]
+    for item in block_of(doc)["sensitiveStatistics"]:
+        item.pop("perturbed", None)
+
+
+@schema_case("perturbed false")
+def _perturbed_false(doc: Doc) -> None:
+    entry_for(doc, PERTURBED_AT)["perturbed"] = False
+
+
+@schema_case("perturbed as a string")
+def _perturbed_string(doc: Doc) -> None:
+    entry_for(doc, PERTURBED_AT)["perturbed"] = "yes"
+
+
+@schema_case("perturbed with a distortion")
+def _perturbed_with_band(doc: Doc) -> None:
+    entry_for(doc, PERTURBED_AT)["distortion"] = "under2"
+
+
+@schema_case("perturbed entry in a tier that is not distorted")
+def _perturbed_in_coarse(doc: Doc) -> None:
+    block = block_of(doc)
+    block["tier"] = ["coarse"]
+    del block["transforms"]
+    for item in block["sensitiveStatistics"]:
+        item.pop("distortion", None)
 
 
 @schema_case("coarsening with a tier that is not coarse")
@@ -726,6 +811,7 @@ def entry_for(doc: Doc, at: str) -> Doc:
 
 
 AMOUNT = "/tables/dues/columns/amount/"
+AMOUNT_AT_SUM = AMOUNT + "metrics/sum"
 
 
 @checker_case("table-unknown")
@@ -789,9 +875,42 @@ def transforms_without_distorted(doc: Doc) -> None:
     block_of(doc)["tier"] = ["coarse"]
 
 
-@checker_case("tier-transforms")
+@checker_case("distorted-empty")
 def distorted_without_transforms(doc: Doc) -> None:
     del block_of(doc)["transforms"]
+    entry_for(doc, PERTURBED_AT).pop("perturbed")
+
+
+@checker_case("distorted-empty")
+def distorted_with_an_empty_transforms_list(doc: Doc) -> None:
+    block_of(doc)["transforms"] = []
+    entry_for(doc, PERTURBED_AT).pop("perturbed")
+
+
+@checker_case("perturbed-needs-distorted")
+def perturbed_in_a_coarse_tier(doc: Doc) -> None:
+    block = block_of(doc)
+    block["tier"] = ["coarse"]
+    del block["transforms"]
+
+
+@checker_case("perturbed-needs-distorted")
+def perturbed_in_the_full_tier(doc: Doc) -> None:
+    block = block_of(doc)
+    block["tier"] = ["full"]
+    del block["transforms"]
+    del block["coarsening"]
+
+
+@checker_case("perturbed-with-distortion")
+def perturbed_with_a_band(doc: Doc) -> None:
+    entry_for(doc, PERTURBED_AT)["distortion"] = "under2"
+
+
+@checker_case("perturbed-with-distortion")
+def perturbed_scaled_entry_with_a_band(doc: Doc) -> None:
+    entry = entry_for(doc, AMOUNT + "metrics/sum")
+    entry["perturbed"] = True
 
 
 @checker_case("tier-coarsening")
@@ -1003,7 +1122,9 @@ def scaled_entry_without_a_band(doc: Doc) -> None:
 
 @checker_case("distortion-unexpected")
 def band_on_a_permuted_column(doc: Doc) -> None:
-    entry_for(doc, "/tables/dues/columns/club/statistics/0")["distortion"] = "under2"
+    entry = entry_for(doc, PERTURBED_AT)
+    del entry["perturbed"]
+    entry["distortion"] = "under2"
 
 
 @checker_case("distortion-unexpected")
@@ -1085,6 +1206,9 @@ def test_each_reader_rule_has_a_case() -> None:
         "distortion-missing",
         "distortion-unexpected",
         "statistic-missing-entry",
+        "perturbed-needs-distorted",
+        "perturbed-with-distortion",
+        "distorted-empty",
     }
 
 

@@ -133,7 +133,8 @@
             "table": "dues",
             "column": "club"
           }
-        ]
+        ],
+        "perturbed": true
       },
       {
         "at": "/tables/dues/columns/paid_on/metrics/max",
