@@ -78,13 +78,19 @@ def _scale_family(
 ) -> Optional[str]:
     """The family of the ``scale`` column that *side* aggregates, or ``None``."""
     found = _kind_family(block, scope, schema, _summed(side))
-    return found[1] if found is not None and found[0] == "scale" else None
+    if found is None or found[0] != "scale" or not block.shares_factor(found[1]):
+        return None
+    return found[1]
 
 
 def _is_ratio(
     block: Confidentiality, scope: Scope, schema: BundleSchema, column: exp.Column
 ) -> bool:
-    """Whether *column* sits in ``AGG(a) / AGG(b)`` with a and b columns of one ``scale`` family."""
+    """Whether *column* sits in ``AGG(a) / AGG(b)`` with a and b columns of one ``scale`` family.
+
+    Only a family that says its factor is one shared factor: a factor drawn for each contributor
+    moves a sum and an average of a column by different amounts, so the ratio is not the source's.
+    """
     node: exp.Expr = column
     while node.parent is not None and not isinstance(node.parent, exp.Div):
         parent = node.parent
@@ -105,8 +111,10 @@ def _is_ratio(
 def _summarised(side: exp.Expr, kind: str) -> Optional[exp.Select]:
     """The select of a subquery *side* that is one summary of one column: ``(SELECT AVG(col) ...)``.
 
-    A ``scale`` column may be set against an average, a sum, an extreme or a quantile; a ``shift``
-    column against an extreme only; any other kind (a permutation) against none.
+    A ``scale`` column may be set against an average, a sum, an extreme or a quantile, when its
+    family says its factor is one shared factor (a factor drawn for each contributor, or a negative
+    one, would not keep the order of a summary); a ``shift`` column against an extreme only; any
+    other kind (a permutation) against none.
     """
     while isinstance(side, exp.Paren):
         side = side.this
@@ -147,6 +155,8 @@ def _is_order(
         return False
     if isinstance(other, exp.Column):
         return mine[0] == "shift" and mine == _kind_family(block, scope, schema, other)
+    if mine[0] == "scale" and not block.shares_factor(mine[1]):
+        return False
     chosen = _summarised(other, mine[0])
     inner = _inner_scope(scope, chosen) if chosen is not None else None
     if chosen is None or inner is None:
@@ -183,6 +193,8 @@ def _summary_is_relative(
     outer = scope.parent
     mine = _kind_family(block, scope, schema, column)
     if outer is None or mine is None or not isinstance(other, exp.Column):
+        return False
+    if mine[0] == "scale" and not block.shares_factor(mine[1]):
         return False
     if _summarised(holder, mine[0]) is not select:
         return False

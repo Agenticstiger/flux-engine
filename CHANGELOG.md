@@ -28,12 +28,13 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   PROFILE-REQUEST-SPEC.md section 10, SCORECARD-SPEC.md section 5a, `profile-1-7.schema.json`,
   `scorecard-1-6.schema.json` and their examples; ADR 0020 amended). A profile may hold a `confidentiality` block: the
   source's classification, a tier (`full`, `coarse`, `distorted`, or the last two together), each column's sensitivity,
-  the transforms applied before the release (`scale`, `shift` or `permute`, each with a family and never a parameter),
+  the transforms applied before the release (`scale`, `shift` or `permute`, each with a family and never a parameter; a
+  `scale` entry may say `sharedFactor: true`, that the family's positive factor is one factor shared by the family),
   the limits a coarse release kept, and the statistics that involve a sensitive column, with a distortion band for each
   statistic of a scaled column. A profile request may ask for a tier, for limits that tighten the profiler's own, and
   for transforms. The files of a run planned from such a profile carry `flux.classification`, `flux.tier`,
-  `flux.transforms` and `flux.sensitivity` in their schema metadata, apart from `flux.header`, with `outputDigest`
-  unchanged, and `verify` reports them. A scorecard of a run that pins no profile is scored against what its bundle
+  `flux.transforms` and `flux.sensitivity` in their schema metadata, apart from `flux.header`, for the columns the
+  file holds and no other, with `outputDigest` unchanged, and `verify` reports them. A scorecard of a run that pins no profile is scored against what its bundle
   declares and says so in a `reference` member. A key's range is closed, so a range of one key has `min` equal to `max`.
   The grade reads none of the block. Every earlier
   document reads as it did and keeps its digest. No bundle, plan or golden changes.
@@ -47,11 +48,14 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `scorecard.json` in its run directory whether it passes or not: the document `--json` carries as
   `artifacts.scorecard.document`, written as `ship` writes it, so the file holds the bytes `ship` packs for the same
   run and profile, at every `--jobs`. `--scorecard-out PATH` writes it there instead and leaves the run directory as
-  it was. A run handed none of the profile it pins and a sampled verify form no scorecard and write none. `--scorecard-out` is
+  it was. A run directory that cannot be written is no refusal when no name is given: the write is skipped, one note on
+  stderr names the directory, and verify exits as it otherwise would. A run handed none of the profile it pins and a sampled verify form no scorecard and write none. `--scorecard-out` is
   refused before any leg runs when no scorecard would be formed for it (a run that pins a profile it was handed none of, or a run that pins none whose bundle has no property to score) (`FLX-3109`), when its directory is a link
-  (`FLX-2118`), and when its name is not a regular file, lies inside the state directory or sits in a directory that cannot be written (`FLX-2125`, new); with `--sample`
-  it is a usage error. A link at the name itself is replaced and never followed. The Python facade's `verify` gains
-  `scorecard_out`.
+  (`FLX-2118`), and when its name is not a regular file, lies inside the state directory, sits in a directory that cannot be written, or sits in a directory the filesystem cannot examine (a part of the path that is a file, a loop of links, a name that is too long) (`FLX-2125`, new); with `--sample`
+  it is a usage error. A link at the name itself is replaced and never followed, unless it links to the state or the
+  bundle directory, which is refused. The Python facade's `verify` gains
+  `scorecard_out`. A name inside the bundle directory is refused (`FLX-2125`). A name given is checked again just before the write, so a path changed while the legs ran is
+  refused.
 - `plan` says so when a history's rows cannot be laid out within its declared `versions` per entity. The entities of
   each class are the Largest Remainder Method's, and an entity takes a count from its class's low to its high, so the
   bins span from every entity at its class's low to every entity at its class's high. Rows outside that span
@@ -66,7 +70,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   below, as `plan` does (at most ten named, then "and N more"), and says the contract is valid when every labelled
   column meets its floor. The contract is first held to the FLUID schema as a bundle's is, so a label FLUID does not
   define (`PII`) or a malformed expose is refused with `FLX-3105`, and a contract of another shape is a refusal and not a
-  traceback. It reads two files and writes nothing. It holds every expose in the contract to the floor, because with
+  traceback. A `--profile` that cannot be read or is not a profile gets the profile reader's own refusal (`FLX-5036`).
+  It compiles every expose, labelled or not, so an expose `plan` would refuse is refused here too and is
+  not called valid. It reads two files and writes nothing. It holds every expose in the contract to the floor, because with
   no bundle the set a Simulation emits is unknown (`plan` checks only the exposes it emits), so it can refuse a
   contract whose unemitted exposes `plan` would never grade. A column name is read in NFC as `plan` reads it, so a
   label on a name written in decomposed form is refused (`FLX-4005`) here as it is there. A pass does not cover the ceiling on the privacy ledger, a floor a
@@ -90,10 +96,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   no threshold, reports its shape flags as `not checked`, and a bundle with nothing to score has no scorecard. `verify` leaves it as `scorecard.json` (or where
   `--scorecard-out` says, which a run that pins no profile may now name), the bytes `ship` packs; `ship` accepts a
   `scorecard.json` in such a run's directory when its bytes are the ones formed and refuses any other (`FLX-8001`).
-  `--profile` is still refused for such a run (`FLX-3109`). The scorecard informs and does not gate: a property
-  outside or refused fails neither `verify` nor `ship`, and only a measured `minCredibility` floor and the lines that
-  fail the run (a rule, calendar or exposure line) withhold, the last also making `met` false. A run that pins a
-  profile is unchanged.
+  `--profile` is still refused for such a run (`FLX-3109`). A property that comes out outside or refused
+  fails neither `verify` nor `ship`. A run that pins a profile is unchanged.
 - `flux-stats` reads profile format 1-7-0 and its `confidentiality` block (PROFILE-SPEC.md section 5c): the
   classification, the tier, each column's sensitivity, the transforms, the coarsening limits and the sensitive
   statistics with their distortion bands or perturbation marker. A document that breaks the rules of the block is
@@ -106,8 +110,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   naming where and never repeating a value; a request without the keys reads as it did.
 - A plan from a profile that holds a `confidentiality` block records it under `confidentiality`: the classification,
   the tier, and for each table its class, its transforms (column, family, kind) and the sensitivity of its columns,
-  never a factor, an offset or a measured value. The Parquet and Arrow IPC sinks read that key from the recorded plan
-  and write `flux.classification`, `flux.tier`, `flux.transforms` and `flux.sensitivity` into each file's schema
+  for the columns the plan writes and no other, never a factor, an offset or a measured value. A column the profile
+  names and the contract leaves out has no transform or sensitivity entry in the plan or an evidence pack, and a table
+  the plan writes no column of keeps its class only. The Parquet and Arrow IPC sinks read that key from the recorded
+  plan and write
+  `flux.classification`, `flux.tier`, `flux.transforms` and `flux.sensitivity` into each file's schema
   metadata, apart from `flux.header`; `outputDigest` is unchanged. A plan from a profile without the block has no key,
   and every file is what it was.
 - `verify` reports the classification, the tier, the transforms (table, column, kind and family) and the JSON pointers
@@ -117,9 +124,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - `verify` does not run a consumer question against a profile that holds a `confidentiality` block when the question
   reads a transformed column (`permute`, `scale` or `shift`) in any form other than a provably relative one, or names
   an exact count that a perturbed statistic publishes and carries no `tolerance`. The relative forms are a count or
-  share of rows, a ratio of two quantities of one `scale` family, an order comparison between two columns of one
-  `shift` family, and a `scale` column set against an average, sum or extreme of a column of its family (a `shift`
-  column against an extreme) with no literal and no arithmetic; a negation, a function, arithmetic, a case, a cast or a form that cannot be resolved is skipped, so
+  share of rows, a ratio of two quantities of one `scale` family that says `sharedFactor: true`, an order comparison
+  between two columns of one `shift` family, and a `scale` column of a family that says `sharedFactor: true` set against
+  an average, sum or extreme of a column of its family (a `shift` column against an extreme) with no literal and no
+  arithmetic; a `scale` family that says nothing of its factor may have one for each contributor, so a ratio or an
+  extreme of its columns is skipped as an absolute question is; a negation, a function, arithmetic, a case, a cast or a form that cannot be resolved is skipped, so
   the rule fails closed. The scorecard's `queries` dimension names it with the new status `skipped` of scorecard
   format 1-6-0 and a note that names the column or the pointer and no value; it is in no share and a scorecard
   without a skipped row keeps its format and bytes. A profile without the block skips nothing.
@@ -178,6 +187,13 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   do not run it. Every row of the CRC table names the clique method that ran, and a fallback from AIM
   to
   MST is counted in a summary line. No run, plan or digest changes.
+- `verify` writes `scorecard.json` into the run directory when it can, and says so on stderr when it cannot. `ship` of
+  0.15.0 and earlier refuses a run directory that holds that file (`FLX-8001`), so run `verify` and `ship` from the
+  same version.
+- A run that pins no profile is gated by its scorecard where it was not before. A measured `minCredibility` floor that a
+  declared property misses now fails `verify` (exit 1) and withholds `ship`, as do the lines that fail the run (a
+  rule, calendar or exposure line), the last also making `met` false; a bundle that declares a floor and verified
+  green on 0.15.0 can now fail.
 
 ## 0.15.0 - 2026-12-07
 

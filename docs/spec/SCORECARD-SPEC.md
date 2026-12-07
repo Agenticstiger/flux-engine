@@ -330,7 +330,7 @@ A `counted` member holds:
   recorded a sqlglot version other than the one running, so the query is never compared), or `skipped` (format
   `1-6-0`: the profile the query takes its target from holds a `confidentiality` block (PROFILE-SPEC.md section 5c)
   and the query reads a transformed column in any form other than a provably relative one: a count or share of rows,
-  a ratio of two quantities of one `scale` family, an order comparison between two columns of one `shift` family or a `scale` column set against an average, sum or extreme of a column of its family (a `shift` column against an extreme), with no literal and no arithmetic;
+  a ratio of two quantities of one `scale` family that says `sharedFactor`, an order comparison between two columns of one `shift` family or a `scale` column of such a family set against an average, sum or extreme of a column of its family (a `shift` column against an extreme), with no literal and no arithmetic;
   every other form is skipped, so the rule fails closed. A query is also skipped when it names an exact figure of a
   perturbed statistic and carries no tolerance). A skipped row holds no count, rate, target or gap, `met` is `null`, and its `reason` is
   `names an absolute value of a transformed column <table>.<column>` (`of <table>` when the column cannot be resolved) or `names an exact figure of a perturbed
@@ -550,8 +550,15 @@ scorecard is formed. The write replaces what the name holds and follows no link.
 for it (a run that pins a profile it was handed none of, or a run that pins none
 whose bundle has no property to score: `FLX-3109`; and a usage error with
 `--sample`), when its directory is a link (`FLX-2118`), and when its name is not a
-regular file, lies inside the state directory or sits in a directory that cannot be
-written (`FLX-2125`).
+regular file, lies inside the state directory or the bundle directory, sits in a
+directory that cannot be written, or sits in a directory the filesystem cannot
+examine (a part of the path that is a file, a loop of links, a name that is too
+long) (`FLX-2125`). The name is checked again just before
+the write, so a path changed while the legs ran is refused too. A write that fails
+for a name given with `--scorecard-out` is `FLX-2125`. The default write into the run
+directory is best effort: when the run directory cannot be written, the write is
+skipped, one note on stderr says so, and the verdict and the exit code are those the
+verify would have had.
 
 **The consumers' queries.** A bundle that declares `consumers` has its queries counted by `verify`
 whether or not the plan pins a profile (§3a): `artifacts["queries"]` holds the `queries` member, and its lines

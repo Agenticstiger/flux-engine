@@ -258,3 +258,146 @@ def test_a_coarse_profile_with_a_pair_of_sensitive_columns_is_refused() -> None:
 
 def test_a_pair_of_sensitive_columns_is_allowed_outside_the_coarse_tier() -> None:
     assert parse_profile(_with_block(["payment"], ["full"])).confidentiality is not None
+
+
+def test_a_pointer_index_longer_than_python_converts_is_a_refusal() -> None:
+    document = _fresh()
+    statistics = _block(document)["sensitiveStatistics"]
+    index = next(
+        i for i, item in enumerate(statistics) if item["at"].endswith("/amount/statistics/1")
+    )
+    statistics[index]["at"] += "0" * 5000
+    message = _refused(document)
+    assert "0" * 40 not in message
+
+
+# The coarse limits and the entry rules below, each tried on a copy of the example with one change.
+
+
+def _dues(document: Dict[str, Any], column: str) -> Dict[str, Any]:
+    body: Dict[str, Any] = document["tables"]["dues"]["columns"][column]
+    return body
+
+
+def _entry(at: str, *columns: str) -> Dict[str, Any]:
+    return {"at": at, "columns": [{"table": "dues", "column": name} for name in columns]}
+
+
+def _with_entry(document: Dict[str, Any], entry: Dict[str, Any]) -> Dict[str, Any]:
+    entries = _block(document)["sensitiveStatistics"]
+    entries.append(entry)
+    entries.sort(key=lambda item: str(item["at"]))
+    return document
+
+
+def test_a_binned_statistic_of_a_sensitive_column_with_too_many_bins_is_refused() -> None:
+    document = _fresh()
+    histogram = _dues(document, "amount")["statistics"][1]
+    histogram["bins"] = ["20", "40", "60", "80", "100", "120"]
+    histogram["groups"][0]["binCounts"] = [40, 40, 40, 40, 40]
+    assert "more bins than the coarsening allows" in _refused(document)
+
+
+def test_a_level_histogram_with_more_levels_than_the_coarsening_allows_is_refused() -> None:
+    document = _fresh()
+    histogram = _dues(document, "club")["statistics"][0]
+    histogram["levels"] = ["a", "b", "c", "d", "e"]
+    histogram["groups"][0]["levelCounts"] = [40, 40, 40, 40, 40]
+    assert "more levels than the coarsening allows" in _refused(document)
+
+
+def test_a_statistic_grouped_by_too_many_bins_of_a_sensitive_column_is_refused() -> None:
+    document = _fresh()
+    edges = ["10", "20", "30", "40", "50", "60"]
+    _dues(document, "paid_on")["statistics"] = [
+        {
+            "definition": "marginalHistogram/1",
+            "sampleSize": {"min": 100, "max": 999},
+            "disclosure": "base",
+            "bins": ["1751328000000", "1755000000000", "1759276799000"],
+            "groupByBins": {"column": "amount", "bins": edges},
+            "groups": [
+                {"group": edge, "k": 40, "status": "F", "binCounts": [20, 20]}
+                for edge in edges[:-1]
+            ],
+        }
+    ]
+    message = _refused(document)
+    assert "groupByBins" in message and "more bins than the coarsening allows" in message
+
+
+def test_a_pointer_that_reaches_no_statistic_or_metric_is_refused() -> None:
+    document = _with_entry(_fresh(), _entry("/tables/dues/columns/amount/metrics", "amount"))
+    assert "reaches no statistic or metric" in _refused(document)
+
+
+def _distorted_only() -> Dict[str, Any]:
+    """The example under the distorted tier alone, where an entry may name several columns."""
+    document = _fresh()
+    _block(document)["tier"] = ["distorted"]
+    del _block(document)["coarsening"]
+    return document
+
+
+def test_the_columns_of_an_entry_are_sorted_and_listed_once() -> None:
+    unsorted = _distorted_only()
+    for entry in _block(unsorted)["sensitiveStatistics"]:
+        if entry["at"].endswith("/amount/metrics/max"):
+            entry["columns"] = [
+                {"table": "dues", "column": "club"},
+                {"table": "dues", "column": "amount"},
+            ]
+    assert "is sorted by table and then column" in _refused(unsorted)
+    repeated = _distorted_only()
+    for entry in _block(repeated)["sensitiveStatistics"]:
+        if entry["at"].endswith("/amount/metrics/max"):
+            entry["columns"] = [
+                {"table": "dues", "column": "amount"},
+                {"table": "dues", "column": "amount"},
+            ]
+    assert "lists a column once" in _refused(repeated)
+
+
+def _scale_entry(document: Dict[str, Any]) -> Dict[str, Any]:
+    entry: Dict[str, Any] = next(
+        item for item in _block(document)["transforms"] if item["kind"] == "scale"
+    )
+    return entry
+
+
+def test_a_scale_entry_may_say_its_factor_is_shared() -> None:
+    document = _fresh()
+    _scale_entry(document)["sharedFactor"] = True
+    block = parse_profile(document).confidentiality
+    assert block is not None
+    assert block.transform_of("dues", "amount") == Transform(
+        "dues", "amount", "scale", "dues-amounts", shared_factor=True
+    )
+    assert block.shares_factor("dues-amounts") is True
+    assert block.shares_factor("clubs") is False
+    unstated = parse_profile(_fresh()).confidentiality
+    assert unstated is not None and unstated.shares_factor("dues-amounts") is False
+
+
+def test_a_shared_factor_that_is_false_is_read_as_not_stated() -> None:
+    document = _fresh()
+    _scale_entry(document)["sharedFactor"] = False
+    block = parse_profile(document).confidentiality
+    assert block is not None and block.shares_factor("dues-amounts") is False
+
+
+@pytest.mark.parametrize("flag", ["true", 1, None, "yes", [True]])
+def test_a_shared_factor_that_is_not_a_boolean_is_refused_without_quoting_it(flag: Any) -> None:
+    document = _fresh()
+    _scale_entry(document)["sharedFactor"] = flag
+    message = _refused(document)
+    assert "sharedFactor" in message and "yes" not in message
+
+
+@pytest.mark.parametrize("kind", ["shift", "permute"])
+@pytest.mark.parametrize("flag", [True, False])
+def test_a_shared_factor_on_an_entry_that_is_not_a_scale_is_refused(kind: str, flag: bool) -> None:
+    document = _fresh()
+    entry = next(item for item in _block(document)["transforms"] if item["kind"] == kind)
+    entry["sharedFactor"] = flag
+    assert "sharedFactor" in _refused(document)

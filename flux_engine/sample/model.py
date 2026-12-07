@@ -405,7 +405,7 @@ def _scalar(declared: str, where: str) -> Scalar:
     if kind is LogicalKind.DECIMAL:
         parts = [p.strip() for p in (params or "").split(",")]
         if len(parts) not in (1, 2) or not all(
-            _ASCII_INT.fullmatch(p) and len(p.lstrip("0")) <= 4 for p in parts
+            _ASCII_INT.fullmatch(p) and len(p) <= 32 and len(p.lstrip("0")) <= 4 for p in parts
         ):
             raise FluxError(
                 FLX_3412,

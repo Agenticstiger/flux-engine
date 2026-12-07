@@ -384,12 +384,18 @@ def _require_decimal_parameters(declared: str, raw_params: Optional[str]) -> Tup
 def _type_parameter(text: str) -> Optional[int]:
     """A type parameter's value: ASCII digits, at most eighteen once leading zeros go, else ``None``.
 
+    The whole token is bounded too (thirty-two characters), so a long run of zeros is no number.
+
     A precision or a scale is an unsigned integer. A very wide decimal is planned (its grid is
     only too fine to draw on), so the bound is a run of digits no type could mean, which keeps a
     long digit run from ``int``; a digit of another script is no number.
     """
     digits = text.strip()
-    if not (digits.isascii() and digits.isdigit()) or len(digits.lstrip("0")) > 18:
+    if (
+        not (digits.isascii() and digits.isdigit())
+        or len(digits) > 32
+        or len(digits.lstrip("0")) > 18
+    ):
         return None
     return int(digits)
 

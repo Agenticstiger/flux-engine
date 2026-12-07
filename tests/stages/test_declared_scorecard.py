@@ -473,15 +473,16 @@ def test_a_numeric_column_declared_by_levels_is_scored_on_its_mean_and_histogram
 @pytest.mark.skipif(
     not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a user the mode applies to"
 )
-def test_a_run_directory_that_cannot_be_written_is_refused_before_any_leg_runs(gym: Gym) -> None:
+def test_a_run_directory_that_cannot_be_written_is_skipped_with_one_note(gym: Gym) -> None:
     gym.run_dir.chmod(0o500)
     try:
         refused = gym.verify()
     finally:
         gym.run_dir.chmod(0o700)
 
-    assert refused.exit_code == 1 and refused.error_code == "FLX-2125", refused.stderr
-    assert "read-only" in refused.stderr and "--scorecard-out" in refused.stderr
+    assert refused.success, refused.stderr
+    assert refused.stderr.count("note:") == 1
+    assert "carries on" in refused.stderr and "--scorecard-out" in refused.stderr
     assert not (gym.run_dir / SCORECARD_FILE).exists()
 
 
@@ -720,3 +721,124 @@ def test_the_evidence_report_of_a_declared_run_says_no_population_chart_is_drawn
     assert "scored against what its bundle declares" in population
     assert "no population chart is drawn" in population
     assert "against the profile" not in population
+
+
+#: A mean the rows cannot meet to this many decimal places, so the property comes out outside.
+_TIGHT_MEAN = """
+            - property: mean
+              column: fee
+              tolerance: { type: absolute, value: "0.0001" }
+"""
+
+
+def _outcomes(document: Dict[str, Any]) -> Dict[str, str]:
+    (table,) = document["tables"]
+    return {row["propertyId"]: row["outcome"] for row in table["properties"]}
+
+
+def test_a_property_that_comes_out_outside_leaves_verify_and_ship_passing(
+    tmp_path: Path,
+) -> None:
+    gym = Gym(tmp_path, properties=_TIGHT_MEAN)
+
+    verified = gym.verify()
+
+    assert verified.success, verified.stderr
+    assert set(_outcomes(_document(verified)).values()) == {"outside"}
+    uri = _committed_slice(gym, tmp_path / "slice.ndjson")
+    shipped = gym.ship(tmp_path / "out", committed_slice={EXPOSE: uri})
+    assert shipped.success, shipped.stderr
+
+
+def test_a_property_that_is_refused_leaves_verify_and_ship_passing(
+    gym: Gym, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.concordance import declared
+    from flux_engine.concordance.errors import FLX_8001
+    from flux_engine.core.errors import FluxError
+
+    def refuse(*args: Any, **kwargs: Any) -> Any:
+        raise FluxError(FLX_8001, "the gym's declarations cannot be read")
+
+    monkeypatch.setattr(declared, "reference_group", refuse)
+
+    verified = gym.verify()
+
+    assert verified.success, verified.stderr
+    assert _document(verified)["tables"][0]["counts"]["refused"] >= 1
+    uri = _committed_slice(gym, tmp_path / "slice.ndjson")
+    shipped = gym.ship(tmp_path / "out", committed_slice={EXPOSE: uri})
+    assert shipped.success, shipped.stderr
+
+
+_PLAYBACK = """fluxVersion: "0.5.0"
+kind: Playback
+id: pb-gym
+name: Gym history
+metadata:
+  owner:
+    team: gym
+spec:
+  worldRef: world-gym
+  sourceStream: kafka://gym.visits.v1
+  personaMapping:
+    - behaviorPattern: "visits >= 2"
+      mapToPersona: persona-gym
+  calibration:
+    targets: [population.lifecycleMix]
+    window: P90D
+    method: mle
+  drift: { metric: psi, threshold: 0.2, onBreach: warn }
+  scorecard:
+    backtestWindow: P90D
+    grade: B
+    intervalCoverage: 0.92
+    credibility: 0.995
+"""
+
+#: Tolerances so tight that the properties come out outside, which leaves the score a little below 1.
+_TIGHT_PROPERTIES = """
+            - property: mean
+              column: fee
+              tolerance: { type: absolute, value: "0.0001" }
+            - property: marginalHistogram
+              column: minutes
+              bins: ['0', '30', '60', '120']
+              tolerance: { type: distance, measure: totalVariation, max: "0.0001" }
+"""
+
+
+def _gym_with_a_floor(root: Path, floor: str) -> Gym:
+    """A gym that declares *floor* and pins no profile, with a Playback whose credibility allows it."""
+    simulation = _SIMULATION.replace(
+        "      exposeId: visit\n", f"      exposeId: visit\n      minCredibility: {floor}\n"
+    )
+    bundle = write_gym(root, _TIGHT_PROPERTIES, simulation_text=simulation)
+    (bundle / "playback.flux.yml").write_text(_PLAYBACK, "utf-8")
+    state = root / "state"
+    applied = run(bundle, state_dir=state)
+    assert applied.success, applied.stderr
+    made = Gym.__new__(Gym)
+    made.bundle, made.state = bundle, state
+    made.run_id = applied.artifacts["plan"]["run_id"]
+    made.run_dir = state / "runs" / made.run_id
+    return made
+
+
+def test_a_declared_floor_the_measured_score_misses_fails_a_run_that_pins_no_profile(
+    tmp_path: Path,
+) -> None:
+    """The floor is read against the score the run measures, not only against the Playback's claim."""
+    missed = _gym_with_a_floor(tmp_path / "missed", "0.99")
+    met = _gym_with_a_floor(tmp_path / "met", "0.95")
+
+    failed = missed.verify()
+    passed = met.verify()
+
+    assert failed.exit_code == 1, failed.stderr
+    assert "is below minCredibility 0.99" in failed.stderr
+    assert _document(failed)["met"] is False
+    assert json.loads((missed.run_dir / SCORECARD_FILE).read_bytes())["met"] is False
+    assert passed.success, passed.stderr
+    assert "meets minCredibility 0.95" in passed.stdout
+    assert _document(passed)["met"] is True

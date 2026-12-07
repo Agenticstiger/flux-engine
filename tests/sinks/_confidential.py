@@ -26,10 +26,25 @@ def profile_document(*, block: bool) -> Dict[str, Any]:
     return document
 
 
-def written(tmp_path: Path, *, block: bool) -> Path:
-    """Write the bundle ``fluxsim init`` makes from the gym contract and that profile; its path."""
+def contract_without_club() -> str:
+    """The gym contract with the ``club`` column left out of the dues table."""
+    kept = [
+        line
+        for line in CONTRACT.read_text(encoding="utf-8").splitlines()
+        if "name: club" not in line
+    ]
+    return "\n".join(kept) + "\n"
+
+
+def written(tmp_path: Path, *, block: bool, without_club: bool = False) -> Path:
+    """Write the bundle ``fluxsim init`` makes from the gym contract and that profile; its path.
+
+    With *without_club* the contract leaves the dues ``club`` column out, though the profile still
+    names it.
+    """
     tmp_path.mkdir(parents=True, exist_ok=True)
-    (tmp_path / "gym.fluid.yml").write_text(CONTRACT.read_text(encoding="utf-8"), encoding="utf-8")
+    text = contract_without_club() if without_club else CONTRACT.read_text(encoding="utf-8")
+    (tmp_path / "gym.fluid.yml").write_text(text, encoding="utf-8")
     (tmp_path / PROFILE).write_text(json.dumps(profile_document(block=block)), encoding="utf-8")
     run_init(
         str(tmp_path / "bundle"),
