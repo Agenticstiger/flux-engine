@@ -9,7 +9,7 @@ versioned, and the schemas a caller can validate it against.
 
 | Key | Holds |
 |---|---|
-| `formatVersion` | The version of this shape, a `major.minor` string (section 2). `"1.3"` in this release: 1.1 added the `sample` stage's schema, 1.2 added the sample's protected view: the `view`, `principal` and `protection` keys, a `change` on a changed column, a port's `protection`, and a `rowCount` that may be 0, and 1.3 added the `validate` stage's `grade`, `labelledColumns`, `ledgerCeilingChecked`, `raisedFloorsChecked`, `referenceExposesChecked` and `generatorGradesChecked` artifacts, which a validate of a contract and a profile reports. |
+| `formatVersion` | The version of this shape, a `major.minor` string (section 2). `"1.3"` in this release: 1.1 added the `sample` stage's schema, 1.2 added the sample's protected view: the `view`, `principal` and `protection` keys, a `change` on a changed column, a port's `protection`, and a `rowCount` that may be 0, and 1.3 added the `validate` stage's `grade`, `labelledColumns`, `ledgerCeilingChecked`, `raisedFloorsChecked`, `referenceExposesChecked` and `generatorGradesChecked` artifacts, which a validate of a contract and a profile reports, and the `verify` stage's `confidentiality` artifact, also under a `run`'s `verify`, which a verify against a profile that holds a confidentiality block reports. |
 | `stage` | The command that produced the document: `validate`, `plan`, `apply`, `run`, `verify`, `ship`, `replay`, `sample`, or the name of another command. A failed command carries the same value, a usage error included. |
 | `exitCode` | The process's exit status: `0` on success, a positive status otherwise. A usage error is `2`. |
 | `ok` | `true` exactly when `exitCode` is `0`. |

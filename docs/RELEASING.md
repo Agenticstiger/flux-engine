@@ -71,6 +71,10 @@ The package version is the set of strings below, and only that set.
      with the package, so the CI gate fails while the requirement names the line before. The comment in the
      `Makefile` that names the engine's line moves with them.
    - `SECURITY.md`: the supported-versions table, to `X.Y.x` yes and every earlier line no.
+   - `tests/result_format/released_keys.json`: when it does not hold the release's `--json` result format
+     (`flux_engine.result_format.FORMAT_VERSION`), add that version with its keys. Running
+     `python tests/result_format/test_format_version_keys.py` prints the entry. A key added after the release then
+     fails the tests until the minor is raised (RESULT-SPEC.md section 2).
    - The two places the docs tests compare with the output of
      `fluxsim --version`: the console block in
      `docs/tutorial/first-evidence-pack.md` and its fixture in
