@@ -51,8 +51,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   it was. A run directory that cannot be written is no refusal when no name is given: the write is skipped, one note on
   stderr names the directory, and verify exits as it otherwise would. A run handed none of the profile it pins and a sampled verify form no scorecard and write none. `--scorecard-out` is
   refused before any leg runs when no scorecard would be formed for it (a run that pins a profile it was handed none of, or a run that pins none whose bundle has no property to score) (`FLX-3109`), when its directory is a link
-  (`FLX-2118`), and when its name is not a regular file, lies inside the state directory sits in a directory that cannot be written, or sits in a directory the filesystem cannot examine (a part of the path that is a file, a loop of links, a name that is too long) (`FLX-2125`, new); with `--sample`
-  it is a usage error. A link at the name itself is replaced and never followed. The Python facade's `verify` gains
+  (`FLX-2118`), and when its name is not a regular file, lies inside the state directory, sits in a directory that cannot be written, or sits in a directory the filesystem cannot examine (a part of the path that is a file, a loop of links, a name that is too long) (`FLX-2125`, new); with `--sample`
+  it is a usage error. A link at the name itself is replaced and never followed, unless it links to the state or the
+  bundle directory, which is refused. The Python facade's `verify` gains
   `scorecard_out`. A name inside the bundle directory is refused (`FLX-2125`). A name given is checked again just before the write, so a path changed while the legs ran is
   refused.
 - `plan` says so when a history's rows cannot be laid out within its declared `versions` per entity. The entities of
@@ -110,8 +111,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - A plan from a profile that holds a `confidentiality` block records it under `confidentiality`: the classification,
   the tier, and for each table its class, its transforms (column, family, kind) and the sensitivity of its columns,
   for the columns the plan writes and no other, never a factor, an offset or a measured value. A column the profile
-  names and the contract leaves out is in neither the plan nor an evidence pack, and a table the plan writes no column
-  of keeps its class only. The Parquet and Arrow IPC sinks read that key from the recorded plan and write
+  names and the contract leaves out has no transform or sensitivity entry in the plan or an evidence pack, and a table
+  the plan writes no column of keeps its class only. The Parquet and Arrow IPC sinks read that key from the recorded
+  plan and write
   `flux.classification`, `flux.tier`, `flux.transforms` and `flux.sensitivity` into each file's schema
   metadata, apart from `flux.header`; `outputDigest` is unchanged. A plan from a profile without the block has no key,
   and every file is what it was.
