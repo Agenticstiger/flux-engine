@@ -32,8 +32,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   the limits a coarse release kept, and the statistics that involve a sensitive column, with a distortion band for each
   statistic of a scaled column. A profile request may ask for a tier, for limits that tighten the profiler's own, and
   for transforms. The files of a run planned from such a profile carry `flux.classification`, `flux.tier`,
-  `flux.transforms` and `flux.sensitivity` in their schema metadata, apart from `flux.header`, with `outputDigest`
-  unchanged, and `verify` reports them. A scorecard of a run that pins no profile is scored against what its bundle
+  `flux.transforms` and `flux.sensitivity` in their schema metadata, apart from `flux.header`, for the columns the
+  file holds and no other, with `outputDigest` unchanged, and `verify` reports them. A scorecard of a run that pins no profile is scored against what its bundle
   declares and says so in a `reference` member. A key's range is closed, so a range of one key has `min` equal to `max`.
   The grade reads none of the block. Every earlier
   document reads as it did and keeps its digest. No bundle, plan or golden changes.

@@ -105,10 +105,12 @@ class _Writing:
     rows: int = 0
 
 
-def _schema_metadata(context: StreamContext) -> Dict[str, str]:
+def _schema_metadata(context: StreamContext, columns: Sequence[str]) -> Dict[str, str]:
     """The schema metadata of every file: the run's, and the table's confidentiality if stated.
 
-    ``flux.header`` is not here and stays the four fields KERNEL-SPEC section 8 gives it.
+    ``flux.transforms`` keeps the transforms of the columns the file holds (*columns*), as
+    ``flux.sensitivity`` does: a column the file does not hold, hidden or left out of the contract,
+    is named in no metadata. ``flux.header`` is not here and stays the four fields KERNEL-SPEC section 8 gives it.
     """
     found = {
         "flux.synthetic": "true",
@@ -119,9 +121,11 @@ def _schema_metadata(context: StreamContext) -> Dict[str, str]:
     if stated is not None:
         found["flux.classification"] = stated["classification"]
         found["flux.tier"] = ",".join(stated["tier"])
-        if stated["transforms"]:
+        held = set(columns)
+        transforms = [item for item in stated["transforms"] if item["column"] in held]
+        if transforms:
             found["flux.transforms"] = canonical_bytes(
-                sorted(stated["transforms"], key=lambda item: item["column"])
+                sorted(transforms, key=lambda item: item["column"])
             ).decode("utf-8")
     return found
 
@@ -212,7 +216,7 @@ class ColumnarFileSink:
         self._builder = BatchBuilder(
             header,
             batch_size=self.batch_size,
-            metadata=_schema_metadata(self.context),
+            metadata=_schema_metadata(self.context, header.columns),
             declared_types=self.context.declared_types,
             sensitivity=(self.context.confidentiality or {}).get("sensitivity"),
         )

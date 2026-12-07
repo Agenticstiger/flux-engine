@@ -1263,7 +1263,7 @@ refusal names where in the document the problem is, and never quotes a value.
 **What a run says of the block.** A run planned from a profile that holds the block writes, into the schema metadata of
 each file the Parquet and the Arrow IPC sinks write, `flux.classification` (the classification of the file's table),
 `flux.tier` (the tier's names joined by a comma, such as `coarse,distorted`), for a table that has entries
-`flux.transforms` (the RFC 8785 canonical JSON of its entries as `{ "column", "family", "kind" }`, sorted by column), and
+`flux.transforms` (the RFC 8785 canonical JSON of its entries for the columns the file holds, as `{ "column", "family", "kind" }`, sorted by column; a column the file does not hold, hidden or left out of the contract, is named in no key), and
 on each column the block gives a sensitivity, `flux.sensitivity`. These keys are their own: `flux.header` stays the four
 fields KERNEL-SPEC §8 gives it, and `outputDigest` does not cover them. A run planned from a profile without the block
 writes none of them, and its files are what they were. `verify` reports the classification, the tier, the transforms

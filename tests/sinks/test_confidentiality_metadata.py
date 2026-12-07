@@ -50,8 +50,10 @@ def _schemas(path: Path, sink: str) -> Dict[str, Any]:
     return found
 
 
-def _delivered(tmp_path: Path, sink: str, *, block: bool) -> Tuple[Dict[str, Any], Any]:
-    bundle = written(tmp_path, block=block)
+def _delivered(
+    tmp_path: Path, sink: str, *, block: bool, without_club: bool = False
+) -> Tuple[Dict[str, Any], Any]:
+    bundle = written(tmp_path, block=block, without_club=without_club)
     out = tmp_path / sink
     done = run(
         bundle,
@@ -88,6 +90,60 @@ def test_a_file_states_the_class_the_tier_and_the_transforms_of_its_table(
     assert account[b"flux.tier"] == b"coarse,distorted"
     assert b"flux.transforms" not in account
     assert all(b"flux.sensitivity" not in (field.metadata or {}) for field in schemas["account"])
+
+
+def _every_byte(schema: Any) -> bytes:
+    """Everything a file's schema holds in metadata, its own and its fields'."""
+    return b"\n".join(
+        [*schema.metadata.keys(), *schema.metadata.values()]
+        + [v for f in schema for v in (*(f.metadata or {}).keys(), *(f.metadata or {}).values())]
+    )
+
+
+@pytest.mark.parametrize("sink", ["parquet", "arrow-ipc"])
+def test_a_column_the_file_does_not_hold_is_named_nowhere_in_its_metadata(
+    tmp_path: Path, sink: str
+) -> None:
+    schemas, _ = _delivered(tmp_path, sink, block=True, without_club=True)
+    dues = schemas["dues"]
+    assert [field.name for field in dues] == ["dues_id", "amount", "paid_on"]
+    assert json.loads(dues.metadata[b"flux.transforms"]) == [
+        item for item in DUES_TRANSFORMS if item["column"] != "club"
+    ]
+    for schema in schemas.values():
+        assert b"club" not in _every_byte(schema)
+        assert b"clubs" not in _every_byte(schema)
+
+
+def test_transforms_are_kept_to_the_columns_the_stream_declares() -> None:
+    from flux_engine.core.digest import DigestDomain, DigestRef
+    from flux_engine.sinks._columnar import _schema_metadata
+    from flux_engine.sinks.receipts import StreamContext
+
+    context = StreamContext(
+        run_id="run-1",
+        expose_id="dues",
+        rows=0,
+        output_digest=DigestRef(
+            "sha256:" + "0" * 64, DigestDomain.JCS_DOCUMENT, "outputDigest:dues"
+        ),
+        confidentiality={
+            "classification": "confidential",
+            "tier": ["coarse"],
+            "transforms": [
+                {"column": "amount", "family": "dues-amounts", "kind": "scale"},
+                {"column": "renewal_note", "family": "notes", "kind": "permute"},
+            ],
+            "sensitivity": {},
+        },
+    )
+    found = _schema_metadata(context, ("dues_id", "amount"))
+    assert json.loads(found["flux.transforms"]) == [
+        {"column": "amount", "family": "dues-amounts", "kind": "scale"}
+    ]
+    assert "renewal_note" not in "".join(found.values())
+    none_left = _schema_metadata(context, ("dues_id",))
+    assert "flux.transforms" not in none_left
 
 
 @pytest.mark.parametrize("sink", ["parquet", "arrow-ipc"])
