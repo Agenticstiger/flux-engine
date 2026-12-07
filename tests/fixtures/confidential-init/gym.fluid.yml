@@ -1,0 +1,44 @@
+# A gym's accounts and their dues. The profile that goes with it is built in
+# tests/author/test_init_confidential_profile.py, from a 1-7-0 profile whose columns were
+# transformed before release.
+fluidVersion: "0.7.7"
+kind: DataProduct
+id: gym.dues
+name: Gym dues
+metadata:
+  owner:
+    team: gym-team
+exposes:
+  - exposeId: account
+    kind: table
+    binding:
+      platform: local
+      format: parquet
+      location: { path: ./out/account.parquet }
+    contract:
+      schema:
+        - { name: account_id, type: INT, required: true }
+        - { name: plan, type: STRING, required: true }
+    semantics:
+      entities:
+        - { name: account, type: primary, expr: account_id }
+      dimensions:
+        - { name: plan, type: categorical }
+  - exposeId: dues
+    kind: table
+    binding:
+      platform: local
+      format: parquet
+      location: { path: ./out/dues.parquet }
+    contract:
+      schema:
+        - { name: dues_id, type: INT, required: true }
+        - { name: amount, type: "DECIMAL(10,2)", required: true }
+        - { name: paid_on, type: DATE, required: true }
+        - { name: club, type: STRING, required: true }
+    semantics:
+      entities:
+        - { name: dues, type: primary, expr: dues_id }
+      dimensions:
+        - { name: paid_on, type: time }
+        - { name: club, type: categorical }

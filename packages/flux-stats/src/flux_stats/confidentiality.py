@@ -25,6 +25,13 @@ from fractions import Fraction
 from types import MappingProxyType
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple
 
+from flux_stats.definitions import (
+    LEVEL_HISTOGRAM,
+    MARGINAL_HISTOGRAM,
+    QUANTILE,
+    QUANTILE_BINNED,
+    SUPPORT,
+)
 from flux_stats.spelling import normal_text, read_decimal, refuse
 
 __all__ = [
@@ -76,10 +83,10 @@ _INDEX = re.compile(r"0|[1-9][0-9]*")
 
 #: A statistic or metric that is not binned: it gives a finer curve, or the true count of levels,
 #: than a coarse release's limits allow.
-_UNBINNED = frozenset(("quantile/1", "quantiles/1", "distinctCount/1"))
+_UNBINNED = frozenset((QUANTILE.identifier, "quantiles/1", "distinctCount/1"))
 
 #: The statistics that hold at most ``maxBins`` bins.
-_BINNED = frozenset(("marginalHistogram/1", "quantile/2"))
+_BINNED = frozenset((MARGINAL_HISTOGRAM.identifier, QUANTILE_BINNED.identifier))
 
 _LIMIT = 1000
 _HERE = "profile.confidentiality"
@@ -391,9 +398,9 @@ def _check_own_limits(coarsening: Coarsening, stat: Any, where: str) -> None:
         raise refuse(where, "a coarse profile holds no unbinned statistic of a sensitive column")
     if definition in _BINNED and len(stat.get("bins", ())) - 1 > coarsening.max_bins:
         raise refuse(where, "holds more bins than the coarsening allows")
-    if definition == "levelHistogram/1":
+    if definition == LEVEL_HISTOGRAM.identifier:
         _check_levels(stat.get("levels"), coarsening.max_levels, where)
-    if definition == "support/1":
+    if definition == SUPPORT.identifier:
         for group in stat.get("groups", ()):
             _check_levels(group.get("support", []), coarsening.max_levels, where)
 

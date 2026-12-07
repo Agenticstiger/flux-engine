@@ -60,8 +60,9 @@ from flux_engine.evidence.provenance import quoted_name
 from flux_stats.errors import FluxError
 from flux_stats.profile import (
     FROM_1_5_0,
+    FROM_1_6_0,
     SCHEMA_URL_1_4_0,
-    SCHEMA_URL_1_6_0,
+    SCHEMA_URL_1_7_0,
     Profile,
     parse_profile,
 )
@@ -94,6 +95,9 @@ GRADED_TOP_LEVEL_MEMBERS = frozenset(
 )
 #: The top-level members that carry no statistic: the producer, the format, the grid and the rules.
 STRUCTURAL_TOP_LEVEL_MEMBERS = frozenset({"_producer", "_schemaURL", "encoding", "disclosureRules"})
+#: The member format 1-7-0 adds: the ``confidentiality`` block. It classifies columns and names what
+#: was transformed before release, and carries no statistic.
+_CONFIDENTIALITY_MEMBERS = frozenset({"confidentiality"})
 #: The members of the ``privacy`` block, none of which carries a statistic.
 STRUCTURAL_PRIVACY_MEMBERS = frozenset({"measure", "privacyLoss", "privacyUnit", "publicStructure"})
 #: The members format 1-6-0 adds to the ``privacy`` block: the release's cover (ADR 0041). They carry
@@ -431,7 +435,7 @@ def _fixed_references(
     reader refuses reaches nothing it can show, so none of its entries is fixed.
     """
     references = profile.get("references")
-    if profile.get("_schemaURL") != SCHEMA_URL_1_6_0 or not reach:
+    if profile.get("_schemaURL") not in FROM_1_6_0 or not reach:
         return ()
     if not isinstance(references, Mapping):
         return ()
@@ -748,13 +752,12 @@ def grade_profile(profile: Optional[Mapping[str, Any]], *, pinned: bool) -> Prof
         "history": False,
     }
     sections: List[str] = []
-    unknown: List[str] = [
-        _named(key)
-        for key in profile
-        if key not in GRADED_TOP_LEVEL_MEMBERS | STRUCTURAL_TOP_LEVEL_MEMBERS
-    ]
+    known = GRADED_TOP_LEVEL_MEMBERS | STRUCTURAL_TOP_LEVEL_MEMBERS
+    if profile.get("_schemaURL") == SCHEMA_URL_1_7_0:
+        known |= _CONFIDENTIALITY_MEMBERS
+    unknown: List[str] = [_named(key) for key in profile if key not in known]
     privacy = profile.get("privacy")
-    from_1_6 = profile.get("_schemaURL") == SCHEMA_URL_1_6_0
+    from_1_6 = profile.get("_schemaURL") in FROM_1_6_0
     unknown += [
         f"privacy.{_named(key)}"
         for key in (privacy if isinstance(privacy, Mapping) else ())

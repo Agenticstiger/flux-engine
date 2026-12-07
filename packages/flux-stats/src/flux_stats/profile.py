@@ -173,6 +173,7 @@ __all__ = [
     "SCHEMA_URL_1_2_0",
     "SCHEMA_URL_1_3_0",
     "SCHEMA_URL_1_4_0",
+    "FROM_1_6_0",
     "NULL_COUNT_2",
     "SCHEMA_URL_1_5_0",
     "SCHEMA_URL_1_6_0",
@@ -327,7 +328,7 @@ _FROM_1_4_0 = (SCHEMA_URL_1_4_0, SCHEMA_URL_1_5_0, SCHEMA_URL_1_6_0, SCHEMA_URL_
 FROM_1_5_0 = (SCHEMA_URL_1_5_0, SCHEMA_URL_1_6_0, SCHEMA_URL_1_7_0)
 
 #: The formats that hold the forms of format ``1-6-0``.
-_FROM_1_6_0 = (SCHEMA_URL_1_6_0, SCHEMA_URL_1_7_0)
+FROM_1_6_0 = (SCHEMA_URL_1_6_0, SCHEMA_URL_1_7_0)
 
 #: The most columns a ``per`` names (PROFILE-SPEC.md section 3).
 MAX_PER_COLUMNS = 8
@@ -3461,9 +3462,7 @@ def parse_profile(document: Any, *, allow_emptied_entries: bool = False) -> Prof
         raise refuse("profile._schemaURL", "this reader reads " + ", ".join(_READ_FORMATS))
     _require_format_of_sections(raw)
     accounting = (
-        read_accounting(
-            raw["privacy"], "profile.privacy", from_1_6=raw["_schemaURL"] in _FROM_1_6_0
-        )
+        read_accounting(raw["privacy"], "profile.privacy", from_1_6=raw["_schemaURL"] in FROM_1_6_0)
         if "privacy" in raw
         else None
     )
@@ -3488,7 +3487,7 @@ def parse_profile(document: Any, *, allow_emptied_entries: bool = False) -> Prof
         from_1_3=raw["_schemaURL"] in _FROM_1_3_0,
         from_1_4=raw["_schemaURL"] in _FROM_1_4_0,
         from_1_5=raw["_schemaURL"] in FROM_1_5_0,
-        from_1_6=raw["_schemaURL"] in _FROM_1_6_0,
+        from_1_6=raw["_schemaURL"] in FROM_1_6_0,
         allow_emptied_entries=allow_emptied_entries,
     )
     if accounting is not None and accounting.follows:
