@@ -7,7 +7,8 @@ when the run's plan pins a profile and the profile is handed to them with
 `--profile`. A run that pins no profile is scored against what its bundle
 declares (format `1-6-0`, §5a). A Simulation can declare thresholds on the scores, and `ship`
 withholds a run that misses one. A shipped run carries its scorecard in the
-evidence pack as `run/scorecard.json`.
+evidence pack as `run/scorecard.json`, and `verify` leaves the scorecard it
+forms as `scorecard.json` in the run directory (§5).
 
 Normative files beside this page:
 
@@ -518,6 +519,21 @@ shape limit (§4), when more flags than `maxFlags` fail the stage, and the
 scorecard's `met` is false, with a line that counts the flags and names each
 flagged column.
 
+**The scorecard file.** `verify` also writes the scorecard it forms, whether
+the run passes or not, as `scorecard.json` in the run directory: the document
+of `artifacts["scorecard"]` in the bytes `ship` writes (§1), so one run and one
+profile give the same file from either stage and at every `--jobs`.
+`--scorecard-out PATH` writes it there instead and leaves the run directory as
+it was. A verify that forms no scorecard writes none: a run whose plan pins no
+profile, a run handed none, a sampled verify and a run whose artifacts have
+moved. `ship` still refuses (`FLX-8001`) a `scorecard.json` it finds in the run
+directory of a run whose plan pins none. The write replaces what the name holds
+and follows no link. `--scorecard-out` is refused before any leg runs when no
+scorecard would be formed for it (`FLX-3109`, and a usage error with
+`--sample`), when its directory is a link (`FLX-2118`), and when its name is not a
+regular file, lies inside the state directory or sits in a directory that cannot be
+written (`FLX-2125`).
+
 **The consumers' queries.** A bundle that declares `consumers` has its queries counted by `verify`
 whether or not the plan pins a profile (§3a): `artifacts["queries"]` holds the `queries` member, and its lines
 follow the legs, inside the scorecard's when one is formed. `--held-out FILE` gives the held-out profile. A
@@ -569,7 +585,7 @@ document so the reader sees every score. A ship that passes writes
 whatever the file holds by the time the directory is copied. The comparison
 with a profile writes no fidelity record, and the scorecard is not signed:
 the pack's manifest digests it with every other file, and a reader who holds
-the profile forms it again with `fluxsim verify --profile`. A fidelity record
+the profile forms it again with `fluxsim verify --profile`, which writes it. A fidelity record
 already in the run directory for an emit this ship gave no committed slice (an
 earlier ship's, say) is packed as the directory holds it: this ship never
 reads it, so `EVIDENCE.md` names it on that emit's line and attributes it to

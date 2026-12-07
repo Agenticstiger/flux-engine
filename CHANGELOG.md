@@ -37,6 +37,16 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   declares and says so in a `reference` member. A key's range is closed, so a range of one key has `min` equal to `max`.
   The grade reads none of the block. The readers, `init`, the sinks and `verify` follow in later changes; every earlier
   document reads as it did and keeps its digest. No bundle, plan or golden changes.
+- `fluxsim verify` leaves the scorecard it forms. A run whose plan pins a profile, verified with that profile, gets
+  `scorecard.json` in its run directory whether it passes or not: the document `--json` carries as
+  `artifacts.scorecard.document`, written as `ship` writes it, so the file holds the bytes `ship` packs for the same
+  run and profile, at every `--jobs`. `--scorecard-out PATH` writes it there instead and leaves the run directory as
+  it was. A run that pins no profile, a run handed none and a sampled verify form no scorecard and write none, and
+  `ship` still refuses a `scorecard.json` it finds in the run directory of a run that pins none. `--scorecard-out` is
+  refused before any leg runs when no scorecard would be formed for it (`FLX-3109`), when its directory is a link
+  (`FLX-2118`), and when its name is not a regular file, lies inside the state directory or sits in a directory that cannot be written (`FLX-2125`, new); with `--sample`
+  it is a usage error. A link at the name itself is replaced and never followed. The Python facade's `verify` gains
+  `scorecard_out`.
 
 ## 0.15.0 - 2026-12-07
 
