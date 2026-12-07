@@ -586,3 +586,25 @@ def test_scorecard_out_is_checked_again_just_before_the_write(
 
     assert refused.exit_code == 1 and refused.error_code == "FLX-2118", refused.stderr
     assert not (runs / "card.json").exists()
+
+
+def test_scorecard_out_inside_the_bundle_is_refused_before_any_leg(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    """The bundle holds only the Simulation's own files, so a scorecard there would spoil it."""
+    from flux_engine.stages.validate import validate
+
+    pinned = Pinned(tmp_path, own_profile)
+    before = sorted(path.name for path in pinned.bundle.iterdir())
+
+    refused = pinned.verify(profile=pinned.profile, scorecard_out=pinned.bundle / SCORECARD_FILE)
+    nested = pinned.verify(
+        profile=pinned.profile, scorecard_out=pinned.bundle / "new" / SCORECARD_FILE
+    )
+
+    for answer in (refused, nested):
+        assert answer.exit_code == 1 and answer.error_code == "FLX-2125", answer.stderr
+        assert "bundle directory" in answer.stderr and "outside it" in answer.stderr
+    assert sorted(path.name for path in pinned.bundle.iterdir()) == before
+    assert not (pinned.bundle / "new").exists()
+    assert validate(pinned.bundle).success

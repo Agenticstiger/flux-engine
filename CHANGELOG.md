@@ -52,7 +52,7 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   refused before any leg runs when no scorecard would be formed for it (a run that pins a profile it was handed none of, or a run that pins none whose bundle has no property to score) (`FLX-3109`), when its directory is a link
   (`FLX-2118`), and when its name is not a regular file, lies inside the state directory or sits in a directory that cannot be written (`FLX-2125`, new); with `--sample`
   it is a usage error. A link at the name itself is replaced and never followed. The Python facade's `verify` gains
-  `scorecard_out`. A name given is checked again just before the write, so a path changed while the legs ran is
+  `scorecard_out`. A name inside the bundle directory is refused (`FLX-2125`). A name given is checked again just before the write, so a path changed while the legs ran is
   refused.
 - `plan` says so when a history's rows cannot be laid out within its declared `versions` per entity. The entities of
   each class are the Largest Remainder Method's, and an entity takes a count from its class's low to its high, so the

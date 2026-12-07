@@ -2824,7 +2824,7 @@ def verify(
         return refused
     # Leg 0c''. Where the scorecard is written: a place it may not go is refused before anything is read.
     scorecard_file, refused, scorecard_note = _scorecard_target(
-        loaded, scorecard_out, paired, sample
+        loaded, scorecard_out, paired, sample, bundle_directory
     )
     if refused is not None:
         return refused
@@ -2852,7 +2852,7 @@ def verify(
     )
     # The scorecard the legs formed, whatever the verdict: it is the evidence of a run that fails.
     refused, written_note = _write_scorecard(
-        legs.against, scorecard_file, scorecard_out, loaded.layout.state_dir
+        legs.against, scorecard_file, scorecard_out, loaded.layout.state_dir, Path(bundle_directory)
     )
     if refused is not None:
         return refused
@@ -3135,7 +3135,11 @@ def _forms_declared_scorecard(loaded: _Loaded) -> bool:
 
 
 def _scorecard_target(
-    loaded: _Loaded, scorecard_out: Union[str, Path, None], paired: object, sample: object
+    loaded: _Loaded,
+    scorecard_out: Union[str, Path, None],
+    paired: object,
+    sample: object,
+    bundle_directory: Union[str, Path],
 ) -> Tuple[Path, Optional[StageResult], Optional[str]]:
     """Step 4a: the file the scorecard goes to, a refusal of a place it may not go, or a note.
 
@@ -3159,7 +3163,7 @@ def _scorecard_target(
         return default, None, None
     target = Path(scorecard_out)
     try:
-        _check_scorecard_out(target, layout.state_dir)
+        _check_scorecard_out(target, layout.state_dir, Path(bundle_directory))
     except FluxError as error:
         return target, _refused(error), None
     return target, None, None
@@ -3172,12 +3176,13 @@ def _unwritten_note(run_dir: Path) -> str:
     )
 
 
-def _check_scorecard_out(target: Path, state_dir: Path) -> None:
+def _check_scorecard_out(target: Path, state_dir: Path, bundle_directory: Path) -> None:
     """Refuse (``FLX-2125``, or ``FLX-2118`` for a linked directory) a place the scorecard may not go.
 
     A directory that is a link is ``FLX-2118``, and a name that is a directory, that cannot be
     written, or that lies inside the state directory (which holds only what the engine writes), is
-    ``FLX-2125``. A link at the name itself is not refused: the write replaces it and never
+    ``FLX-2125``, as is a name inside the bundle directory, which holds only the Simulation's own
+    files. A link at the name itself is not refused: the write replaces it and never
     follows it (:func:`write_bytes_atomic`). Run before the legs and again just before the write,
     so a path changed while the legs ran is refused too.
     """
@@ -3197,6 +3202,12 @@ def _check_scorecard_out(target: Path, state_dir: Path) -> None:
             "what the engine writes; name a place outside it, or leave --scorecard-out out "
             "to write the scorecard beside the run",
         )
+    if is_inside(target.parent.resolve() / target.name, bundle_directory.resolve()):
+        raise FluxError(
+            FLX_2125,
+            f"{target} is inside the bundle directory {bundle_directory}, which holds only the "
+            "Simulation's own files; name a place outside it",
+        )
 
 
 def _write_scorecard(
@@ -3204,6 +3215,7 @@ def _write_scorecard(
     target: Path,
     scorecard_out: Union[str, Path, None],
     state_dir: Path,
+    bundle_directory: Path,
 ) -> Tuple[Optional[StageResult], Optional[str]]:
     """Write the scorecard the legs formed to *target*, the bytes ``ship`` writes; nothing when none was formed.
 
@@ -3216,7 +3228,7 @@ def _write_scorecard(
         return None, None
     try:
         if scorecard_out is not None:
-            _check_scorecard_out(target, state_dir)
+            _check_scorecard_out(target, state_dir, bundle_directory)
         write_bytes_atomic(target, against.scorecard.to_bytes())
     except FluxError as error:
         return _refused(error), None
