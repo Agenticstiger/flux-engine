@@ -721,3 +721,51 @@ def test_the_evidence_report_of_a_declared_run_says_no_population_chart_is_drawn
     assert "scored against what its bundle declares" in population
     assert "no population chart is drawn" in population
     assert "against the profile" not in population
+
+
+#: A mean the rows cannot meet to this many decimal places, so the property comes out outside.
+_TIGHT_MEAN = """
+            - property: mean
+              column: fee
+              tolerance: { type: absolute, value: "0.0001" }
+"""
+
+
+def _outcomes(document: Dict[str, Any]) -> Dict[str, str]:
+    (table,) = document["tables"]
+    return {row["propertyId"]: row["outcome"] for row in table["properties"]}
+
+
+def test_a_property_that_comes_out_outside_leaves_verify_and_ship_passing(
+    tmp_path: Path,
+) -> None:
+    gym = Gym(tmp_path, properties=_TIGHT_MEAN)
+
+    verified = gym.verify()
+
+    assert verified.success, verified.stderr
+    assert set(_outcomes(_document(verified)).values()) == {"outside"}
+    uri = _committed_slice(gym, tmp_path / "slice.ndjson")
+    shipped = gym.ship(tmp_path / "out", committed_slice={EXPOSE: uri})
+    assert shipped.success, shipped.stderr
+
+
+def test_a_property_that_is_refused_leaves_verify_and_ship_passing(
+    gym: Gym, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.concordance import declared
+    from flux_engine.concordance.errors import FLX_8001
+    from flux_engine.core.errors import FluxError
+
+    def refuse(*args: Any, **kwargs: Any) -> Any:
+        raise FluxError(FLX_8001, "the gym's declarations cannot be read")
+
+    monkeypatch.setattr(declared, "reference_group", refuse)
+
+    verified = gym.verify()
+
+    assert verified.success, verified.stderr
+    assert _document(verified)["tables"][0]["counts"]["refused"] >= 1
+    uri = _committed_slice(gym, tmp_path / "slice.ndjson")
+    shipped = gym.ship(tmp_path / "out", committed_slice={EXPOSE: uri})
+    assert shipped.success, shipped.stderr
