@@ -679,3 +679,27 @@ def test_scorecard_out_that_links_to_a_file_in_the_bundle_replaces_the_link(
     assert written.success, written.stderr
     assert not name.is_symlink() and name.is_file()
     assert kept.read_bytes() == before
+
+
+def test_the_note_comes_from_the_attempted_write_only(
+    tmp_path: Path, own_profile: Dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run directory the access check calls unwritable, which the write finds writable, gets no note."""
+    import importlib
+
+    pinned = Pinned(tmp_path, own_profile)
+    run_dir = pinned.run_dir
+    real_access = os.access
+
+    def doubtful(path: Any, mode: int, *args: Any, **kwargs: Any) -> bool:
+        if Path(path) == run_dir:
+            return False
+        return real_access(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(importlib.import_module("flux_engine.stages.verify").os, "access", doubtful)
+
+    written = pinned.verify(profile=pinned.profile)
+
+    assert written.success, written.stderr
+    assert "note:" not in written.stderr
+    assert (run_dir / SCORECARD_FILE).is_file()

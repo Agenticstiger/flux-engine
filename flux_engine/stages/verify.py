@@ -2823,9 +2823,7 @@ def verify(
     if refused is not None:
         return refused
     # Leg 0c''. Where the scorecard is written: a place it may not go is refused before anything is read.
-    scorecard_file, refused, scorecard_note = _scorecard_target(
-        loaded, scorecard_out, paired, sample, bundle_directory
-    )
+    scorecard_file, refused = _scorecard_target(loaded, scorecard_out, bundle_directory)
     if refused is not None:
         return refused
     # Leg 0c'. A privacy statement given with the run, checked against it before anything is read.
@@ -2856,11 +2854,8 @@ def verify(
     )
     if refused is not None:
         return refused
-    scorecard_note = (
-        (written_note or scorecard_note) if legs.against.scorecard is not None else None
-    )
     if update_golden:
-        return _with_note(_update_golden_baseline(loaded, legs, reason=reason), scorecard_note)
+        return _with_note(_update_golden_baseline(loaded, legs, reason=reason), written_note)
     result = _verdict(
         loaded,
         legs,
@@ -2871,7 +2866,7 @@ def verify(
     if statement is not None:
         # The statement passed every rule; a reader still says what limits it (section 5).
         result._artifacts["statement"] = {"verified": True, "notes": statement_notes}
-    return _with_note(result, scorecard_note)
+    return _with_note(result, written_note)
 
 
 def _refused(error: FluxError, *, exit_code: int = 1) -> StageResult:
@@ -3137,36 +3132,27 @@ def _forms_declared_scorecard(loaded: _Loaded) -> bool:
 def _scorecard_target(
     loaded: _Loaded,
     scorecard_out: Union[str, Path, None],
-    paired: object,
-    sample: object,
     bundle_directory: Union[str, Path],
-) -> Tuple[Path, Optional[StageResult], Optional[str]]:
-    """Step 4a: the file the scorecard goes to, a refusal of a place it may not go, or a note.
+) -> Tuple[Path, Optional[StageResult]]:
+    """Step 4a: the file the scorecard goes to, or a refusal of a place it may not go.
 
     Beside the run's records, as ``ship`` writes it, unless *scorecard_out* names another file.
     A name given is checked before any leg runs, so a bad name costs nothing
-    (:func:`_check_scorecard_out`). With no name, the file is best effort: a run directory that
-    cannot be written is no refusal, the write is skipped and the third member is the one note
-    that says so, and verify carries on as it would have.
+    (:func:`_check_scorecard_out`). With no name, the file is best effort and nothing is checked
+    here: a write into a run directory that cannot be written is skipped, with the one note that
+    says so, by :func:`_write_scorecard`, which has tried it.
     """
     from flux_engine.concordance.scorecard import SCORECARD_FILE
 
     layout = loaded.layout
-    forms = sample is None and (
-        paired is not None
-        or (not _pins_a_profile(loaded.recorded_plan) and _forms_declared_scorecard(loaded))
-    )
     if scorecard_out is None:
-        default = layout.run_dir / SCORECARD_FILE
-        if forms and not os.access(layout.run_dir, os.W_OK):
-            return default, None, _unwritten_note(layout.run_dir)
-        return default, None, None
+        return layout.run_dir / SCORECARD_FILE, None
     target = Path(scorecard_out)
     try:
         _check_scorecard_out(target, layout.state_dir, Path(bundle_directory))
     except FluxError as error:
-        return target, _refused(error), None
-    return target, None, None
+        return target, _refused(error)
+    return target, None
 
 
 def _unwritten_note(run_dir: Path) -> str:
