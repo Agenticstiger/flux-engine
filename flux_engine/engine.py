@@ -61,6 +61,7 @@ from flux_engine.stages.run import run as _run_stage
 from flux_engine.stages.sample import sample as _sample_stage
 from flux_engine.stages.ship import ship as _ship_stage
 from flux_engine.stages.validate import validate as _validate_stage
+from flux_engine.stages.validate import validate_grades as _validate_grades_stage
 from flux_engine.stages.verify import verify as _verify_stage
 
 if TYPE_CHECKING:
@@ -85,6 +86,7 @@ __all__ = [
     "sample",
     "ship",
     "validate",
+    "validate_grades",
     "verify",
 ]
 
@@ -129,6 +131,18 @@ async def validate(
         bundle_directory=bundle_directory,
         tolerate_additive=tolerate_additive,
         profile=profile,
+    )
+
+
+async def validate_grades(
+    contract: Union[str, Path],
+    profile: Union[str, Path],
+    *,
+    timeout: Optional[float] = None,
+) -> StageResult:
+    """``fluxsim validate --contract C --profile P``, off the event loop: the grade floor, before any bundle."""
+    return await _call(
+        _validate_grades_stage, timeout, "validate", contract=contract, profile=profile
     )
 
 

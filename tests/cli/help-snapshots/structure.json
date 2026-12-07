@@ -436,7 +436,7 @@
     "class": "_FluxArgumentParser",
     "prog": "fluxsim validate",
     "usage": null,
-    "description": "Check a bundle against the FLUX schema and its cross-document rules. Reads only; writes nothing.",
+    "description": "Check a bundle against the FLUX schema and its cross-document rules. Reads only; writes nothing. With --contract and --profile and no bundle, check instead whether the profile's grade meets the floor of every column the contract labels with a sensitivity (FLX-4005), before any bundle exists.",
     "epilog": null,
     "formatter_class": "_HelpFormatter",
     "defaults": {
@@ -450,6 +450,10 @@
       {
         "command": "fluxsim validate ./bundle --profile profile.json",
         "note": "also refuse what plan refuses about the profile the bundle pins (FLX-3105, 3109, 3110, 3113)"
+      },
+      {
+        "command": "fluxsim validate --contract contract.fluid.yaml --profile profile.json",
+        "note": "before any bundle exists: refuse a profile whose grade is below a labelled column's floor (FLX-4005)"
       }
     ],
     "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/validate.html",
@@ -475,13 +479,28 @@
         "class": "_StoreAction",
         "option_strings": [],
         "dest": "bundle",
+        "nargs": "?",
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "path to the FLUX bundle directory; not given when --contract is",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--contract"
+        ],
+        "dest": "contract",
         "nargs": null,
         "const": "None",
         "default": "None",
         "type": null,
-        "required": true,
-        "help": "path to the FLUX bundle directory",
-        "metavar": null,
+        "required": false,
+        "help": "a FLUID contract, to check without a bundle: refuse (FLX-4005) each column it labels with a sensitivity whose minimum grade the --profile is below; takes the place of the bundle and needs --profile",
+        "metavar": "PATH",
         "choices": null
       },
       {
@@ -495,7 +514,7 @@
         "default": "None",
         "type": null,
         "required": false,
-        "help": "the profile document the Simulation pins (docs/spec/PROFILE-SPEC.md): also refuse, as plan does, an overlay or a parameter of the register that names a table or column it does not describe, and a profile that is not the pinned one (FLX-3105, 3109, 3110, 3113); a profile given to a Simulation that pins none and the grade floor (FLX-4005) are left to plan; without it no profile is read",
+        "help": "the profile document the Simulation pins (docs/spec/PROFILE-SPEC.md): also refuse, as plan does, an overlay or a parameter of the register that names a table or column it does not describe, and a profile that is not the pinned one (FLX-3105, 3109, 3110, 3113); a profile given to a Simulation that pins none and the grade floor (FLX-4005) are left to plan; without it no profile is read; with --contract, the profile whose grade the floors are held to",
         "metavar": "PATH",
         "choices": null
       },

@@ -8,12 +8,12 @@ editLink: false
 
 # `fluxsim validate`
 
-Check a bundle against the FLUX schema and its cross-document rules. Reads only; writes nothing.
+Check a bundle against the FLUX schema and its cross-document rules. Reads only; writes nothing. With --contract and --profile and no bundle, check instead whether the profile's grade meets the floor of every column the contract labels with a sensitivity (FLX-4005), before any bundle exists.
 
 ## Synopsis
 
 ```text
-fluxsim validate [options] <bundle>
+fluxsim validate [options] [<bundle>]
 ```
 
 ## Examples
@@ -24,19 +24,23 @@ fluxsim validate ./bundle
 
 # also refuse what plan refuses about the profile the bundle pins (FLX-3105, 3109, 3110, 3113)
 fluxsim validate ./bundle --profile profile.json
+
+# before any bundle exists: refuse a profile whose grade is below a labelled column's floor (FLX-4005)
+fluxsim validate --contract contract.fluid.yaml --profile profile.json
 ```
 
 ## Arguments
 
 | Argument | Description |
 |---|---|
-| `bundle` | path to the FLUX bundle directory |
+| `bundle` (optional) | path to the FLUX bundle directory; not given when --contract is |
 
 ## Options
 
 | Option | Value | Description |
 |---|---|---|
-| `--profile` | `PATH` | the profile document the Simulation pins (docs/spec/PROFILE-SPEC.md): also refuse, as plan does, an overlay or a parameter of the register that names a table or column it does not describe, and a profile that is not the pinned one (FLX-3105, 3109, 3110, 3113); a profile given to a Simulation that pins none and the grade floor (FLX-4005) are left to plan; without it no profile is read |
+| `--contract` | `PATH` | a FLUID contract, to check without a bundle: refuse (FLX-4005) each column it labels with a sensitivity whose minimum grade the --profile is below; takes the place of the bundle and needs --profile |
+| `--profile` | `PATH` | the profile document the Simulation pins (docs/spec/PROFILE-SPEC.md): also refuse, as plan does, an overlay or a parameter of the register that names a table or column it does not describe, and a profile that is not the pinned one (FLX-3105, 3109, 3110, 3113); a profile given to a Simulation that pins none and the grade floor (FLX-4005) are left to plan; without it no profile is read; with --contract, the profile whose grade the floors are held to |
 | `-j, --json` |  | emit machine-readable JSON |
 
 [All commands](./README.md)

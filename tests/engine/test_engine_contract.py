@@ -40,6 +40,7 @@ from flux_engine.stages.run import run as run_stage
 from flux_engine.stages.sample import sample as sample_stage
 from flux_engine.stages.ship import ship as ship_stage
 from flux_engine.stages.validate import validate as validate_stage
+from flux_engine.stages.validate import validate_grades as validate_grades_stage
 from flux_engine.stages.verify import verify as verify_stage
 
 #: The facade callable that wraps each stage function.
@@ -52,6 +53,7 @@ _PAIRS: Dict[str, Any] = {
     "ship": ship_stage,
     "replay": replay_stage,
     "sample": sample_stage,
+    "validate_grades": validate_grades_stage,
 }
 
 
@@ -68,6 +70,7 @@ def _keywords(fn: Any) -> Set[str]:
 def test_every_stage_has_a_facade_callable() -> None:
     """One coroutine per stage, and the one function that renders their results.
 
+    ``validate_grades`` is ``validate`` before a bundle exists: it reads a contract and a profile.
     ``sample`` is a stage outside the loop that :data:`StageName` names: it reads a contract's
     text, not a bundle, so the loop's closed tuple does not carry it. The clone callables are
     outside it too: their results are named ``clone-<verb>``.
@@ -84,8 +87,10 @@ def test_every_stage_has_a_facade_callable() -> None:
         "clone_try",
         "clone_up",
     ]
-    assert sorted(engine.__all__) == sorted([*StageName, "sample", *clones, "envelope"])
-    for name in (*StageName, "sample", *clones):
+    assert sorted(engine.__all__) == sorted(
+        [*StageName, "sample", "validate_grades", *clones, "envelope"]
+    )
+    for name in (*StageName, "sample", "validate_grades", *clones):
         assert asyncio.iscoroutinefunction(getattr(engine, name)), name
 
 

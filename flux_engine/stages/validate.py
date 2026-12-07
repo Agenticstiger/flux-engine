@@ -94,7 +94,7 @@ from flux_engine.stages.pipeline import (
 from flux_engine.stages.plan import check_simulation_against_profile
 from flux_engine.verticals import pack_of_world
 
-__all__ = ["validate"]
+__all__ = ["check_contract_grades", "validate", "validate_grades"]
 
 
 def _check_emit(
@@ -332,5 +332,93 @@ def validate(
             f"{directory}: valid -- {len(loaded.flux_documents)} FLUX document(s), "
             f"{len(loaded.fluid_documents)} FLUID contract(s), "
             f"{len(simulations)} Simulation(s)" + "".join(f"\nwarning: {line}" for line in warnings)
+        ),
+    )
+
+
+def check_contract_grades(contract: Union[str, Path], profile: Union[str, Path]) -> Tuple[str, int]:
+    """Refuse (``FLX-4005``) a profile whose grade is below a labelled column's floor; no bundle needed.
+
+    The contract is a FLUID contract, read as ``init`` reads it, and the profile is read as
+    ``plan`` reads the one a Simulation pins (ADR 0020). Each column the contract labels with a
+    sensitivity that has a floor is held to the built-in floor, through the check ``plan`` runs
+    (:func:`flux_engine.governance.privacy.enforce_minimum_grades`), so the refusal is the same
+    one and names every column below its minimum. A Simulation may raise a floor, and none exists
+    here, so a Simulation's raised floor is still left to ``plan``. Returns the grade and the
+    number of labelled columns checked. Reads two files and writes nothing.
+    """
+    from flux_engine.author.bundle import _read_contract
+    from flux_engine.evidence.grades import grade_profile
+    from flux_engine.governance.privacy import (
+        effective_floors,
+        enforce_minimum_grades,
+        sensitivities_of,
+    )
+    from flux_engine.seam.keys import declared_exposes
+    from flux_engine.seam.profile import load_profile
+
+    document, _ = _read_contract(Path(contract))
+    pinned = load_profile(Path(profile))
+    graded = grade_profile(pinned.document, pinned=True)
+    exposes = declared_exposes(document)
+    floors = effective_floors(None)
+    labels = {
+        key: label
+        for key, label in sensitivities_of(
+            [(name, exposes[name]) for name in sorted(exposes)]
+        ).items()
+        if label in floors
+    }
+    columns = [
+        (expose_id, str(column["name"]))
+        for expose_id, expose in sorted(exposes.items())
+        for column in ((expose.get("contract") or {}).get("schema") or ())
+        if isinstance(column, Mapping) and isinstance(column.get("name"), str)
+    ]
+    if labels:
+        fixed = (
+            graded.accounting.unreached({name for name, _ in columns}) if graded.accounting else ()
+        )
+        enforce_minimum_grades(
+            graded.pattern, labels, floors, columns, grade_of="the profile's grade", fixed=fixed
+        )
+    return graded.pattern.value, len(labels)
+
+
+def validate_grades(contract: Union[str, Path], profile: Union[str, Path]) -> StageResult:
+    """Check *contract* against *profile* for the grade floor before any bundle exists.
+
+    The result is a ``validate`` result: ``FLX-4005`` and exit 1 when the profile's grade is
+    below the floor of a labelled column (see :func:`check_contract_grades`), exit 0 and the
+    grade otherwise. Never writes anything.
+    """
+    from flux_engine.author.bundle import AuthorError
+
+    try:
+        grade, labelled = check_contract_grades(contract, profile)
+    except FluxError as error:
+        return StageResult(
+            stage="validate",
+            exit_code=1,
+            _artifacts={"code": error.code.code},
+            stderr=str(error),
+            error_code=error.code.code,
+        )
+    except AuthorError as error:
+        return StageResult(stage="validate", exit_code=1, _artifacts={}, stderr=str(error))
+    return StageResult(
+        stage="validate",
+        exit_code=0,
+        _artifacts={
+            "documents": 1,
+            "fluxDocuments": 0,
+            "fluidDocuments": 1,
+            "simulations": {},
+            "grade": grade,
+            "labelledColumns": labelled,
+        },
+        stdout=(
+            f"{contract}: valid; the profile grades {grade}, which meets the floor of each of "
+            f"the {labelled} labelled column(s)"
         ),
     )
