@@ -440,7 +440,11 @@ def test_a_failure_partway_still_writes_the_rows_scored_so_far(
         crc_bench.bench(options)
     document = json.loads((options.out / "crc-ma2019.json").read_text(encoding="utf-8"))
     assert "boom" in document["error"]
-    assert [case["result"] for case in document["cases"]] == ["pass", "caught"]
+    assert [case["result"] for case in document["cases"]] == [
+        "pass",
+        "caught",
+        "caught",
+    ]
     table = (options.out / "crc-ma2019.md").read_text(encoding="utf-8")
     assert "Verdict: **FAILED**." in table and "boom" in table
     assert "| ma2019 simple eps=1 |" in table
@@ -457,6 +461,98 @@ def test_the_grid_unique_exact_matches_count_unique_target_rows_a_row_matches() 
     synthetic = [{"A": "1"}, {"A": "2"}, {"A": "2"}]
     assert crc_bench.unique_exact_match_percent(target, synthetic, ["A"]) == pytest.approx(33.33)
     assert crc_bench.unique_exact_match_percent([{"A": "1"}] * 2, synthetic, ["A"]) == 0.0
+
+
+# ---------------------------------------------------------------------------
+# the unique exact matches gate sits above the draw-to-draw spread
+# ---------------------------------------------------------------------------
+
+
+def _world(count: int, offset: int = 0) -> list:
+    """*count* distinct records over two columns, so each is unique in itself."""
+    return [{"A": str(offset + index), "B": str(index % 7)} for index in range(count)]
+
+
+def test_the_uem_tolerance_is_the_margin_plus_a_number_of_spreads() -> None:
+    assert crc_bench.uem_tolerance(0.5, 0.1, 3.0) == pytest.approx(0.8)
+    assert crc_bench.uem_tolerance(0.5, 0.0, 3.0) == pytest.approx(0.5)
+    assert crc_bench.uem_tolerance(0.5, 0.117, 2.0) == pytest.approx(0.73)
+
+
+def test_the_default_tolerance_is_what_the_stated_spread_gives() -> None:
+    assert crc_bench.DEFAULT_UEM_MARGIN == 0.5
+    assert crc_bench.UEM_NOISE_SD > 0 and crc_bench.UEM_NOISE_Z >= 2
+    assert crc_bench.DEFAULT_UEM_TOLERANCE == crc_bench.uem_tolerance(
+        crc_bench.DEFAULT_UEM_MARGIN, crc_bench.UEM_NOISE_SD, crc_bench.UEM_NOISE_Z
+    )
+    assert crc_bench.DEFAULT_UEM_TOLERANCE > crc_bench.DEFAULT_UEM_MARGIN
+
+
+def test_the_worst_measured_draws_pass_the_default_tolerance() -> None:
+    # Highest grid shares seen in the repeated draws of an MST cell (tx2019 at epsilon 5 and 10,
+    # ma2019 at epsilon 5 and 10), against AIM rows that sit at 0.00%.
+    aim = Score(901, 0.07, 9275, 0.0)
+    for worst in crc_bench.WORST_MEASURED_UEM:
+        measured = Score(850, 0.06, 9275, worst)
+        assert crc_bench._verdict(measured, aim, 75, crc_bench.DEFAULT_UEM_TOLERANCE), worst
+    # The draw that turned a run red before the tolerance followed the spread.
+    assert 0.54 in crc_bench.WORST_MEASURED_UEM
+    assert not crc_bench._verdict(
+        Score(852, 0.07, 9275, 0.54), aim, 75, crc_bench.DEFAULT_UEM_MARGIN
+    )
+
+
+def test_the_default_tolerance_keeps_the_k_marginal_bar_at_75() -> None:
+    assert crc_bench.DEFAULT_MARGIN == 75
+    aim = Score(901, 0.07, 9275, 0.0)
+    assert crc_bench._verdict(Score(826, 0.0, 9275, 0.0), aim, 75, crc_bench.DEFAULT_UEM_TOLERANCE)
+    assert not crc_bench._verdict(
+        Score(825, 0.0, 9275, 0.0), aim, 75, crc_bench.DEFAULT_UEM_TOLERANCE
+    )
+
+
+def test_memorised_rows_copy_a_share_of_the_real_rows_into_the_generated_rows() -> None:
+    real, generated = _world(1000), _world(1000, offset=5000)
+    mixed = crc_bench.memorised_rows(real, generated, 0.02)
+    assert len(mixed) == len(generated)
+    copied = [row for row in mixed if row in real]
+    assert len(copied) == 20
+    assert [row for row in mixed if row not in real] == generated[:980]
+    # The same inputs give the same rows.
+    assert crc_bench.memorised_rows(real, generated, 0.02) == mixed
+    assert crc_bench.memorised_rows(real, generated, 0.0) == generated
+
+
+def test_a_memorising_route_fails_the_default_gate_and_a_clean_one_passes() -> None:
+    real, clean = _world(2000), _world(2000, offset=9000)
+    features = ["A", "B"]
+    aim = Score(900, 0.0, 2000, 0.0)
+    share = crc_bench.MEMORISED_SHARE
+    clean_share = crc_bench.unique_exact_match_percent(real, clean, features)
+    assert clean_share == 0.0
+    mixed = crc_bench.memorised_rows(real, clean, share)
+    leaked = crc_bench.unique_exact_match_percent(real, mixed, features)
+    assert leaked == pytest.approx(share * 100)
+    tolerance = crc_bench.DEFAULT_UEM_TOLERANCE
+    assert crc_bench._verdict(Score(900, 0.0, 2000, clean_share), aim, 75, tolerance)
+    assert not crc_bench._verdict(Score(900, 0.0, 2000, leaked), aim, 75, tolerance)
+    # The share is what the gate must catch: it is above the tolerance with room to spare.
+    assert share * 100 >= 2 * tolerance
+
+
+def test_the_memorising_row_is_caught_by_the_gate_and_fails_a_gate_that_cannot_see_it() -> None:
+    real, clean = _world(2000), _world(2000, offset=9000)
+    aim = Score(900, 0.0, 2000, 0.0)
+    common = dict(  # noqa: C408
+        name="ma2019 simple eps=1", rows=real, generated=clean, features=["A", "B"], aim=aim,
+        criterion="bar", margin=75,
+    )  # fmt: skip
+    caught = crc_bench.memorising_case(uem_margin=crc_bench.DEFAULT_UEM_TOLERANCE, **common)
+    assert caught.result == crc_bench.CAUGHT and not caught.failed
+    assert "memorising" in caught.case and "2% of the real rows copied" in caught.case
+    assert caught.cliques == "none"
+    blind = crc_bench.memorising_case(uem_margin=100.0, **common)
+    assert blind.result == "FAIL" and blind.failed
 
 
 # ---------------------------------------------------------------------------

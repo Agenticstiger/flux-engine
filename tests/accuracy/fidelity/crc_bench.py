@@ -99,6 +99,7 @@ import io
 import json
 import math
 import os
+import random
 import re
 import shutil
 import signal
@@ -154,6 +155,18 @@ KNOWN_GAPS: Mapping[Tuple[str, str, int], str] = {
 }
 DEFAULT_MARGIN = 75
 DEFAULT_UEM_MARGIN = 0.5
+#: The spread of the unique exact matches share on the grid from one release to the next, in
+#: points: the standard deviation of that share over repeated releases of one MST cell
+#: (docs/accuracy/FIDELITY-BENCH.md, "Spread of the unique exact matches share"). MST releases
+#: draw fresh noise each time, so the share moves by about this much with nothing changed.
+UEM_NOISE_SD = 0.12
+#: How many of those spreads the gate allows above its margin.
+UEM_NOISE_Z = 3.0
+#: Highest share on the grid seen in the repeated draws of the MST cells (tx2019 and ma2019 at
+#: epsilon 5 and 10), in percent. The default tolerance must let every one of these pass.
+WORST_MEASURED_UEM: Tuple[float, ...] = (0.62, 0.53, 0.54, 0.62)
+#: The share of the real rows the memorising self-test copies into the generated rows.
+MEMORISED_SHARE = 0.02
 ATTEMPTS = 3
 #: Forge's default clique selection (AIM) is tried first only at or below this rho. OpenDP 0.16.0's
 #: AIM released a table of this width at rho 0.0118 and refused it at rho 0.27 and 0.98, after
@@ -161,6 +174,18 @@ ATTEMPTS = 3
 AIM_RHO_LIMIT = Decimal("0.1")
 #: Run by the SDNist environment's own Python to name the version that scored.
 SDNIST_VERSION_PROGRAM = "import importlib.metadata as m; print(m.version('sdnist'))"
+
+
+def uem_tolerance(
+    margin: float = DEFAULT_UEM_MARGIN, sd: float = UEM_NOISE_SD, z: float = UEM_NOISE_Z
+) -> float:
+    """The points above the AIM row that the unique exact matches share may sit: *margin* plus *z*
+    spreads of *sd* points, to two decimals. The margin is what the route may truly exceed AIM by;
+    the spread terms keep a single draw of the release's noise from turning the run red."""
+    return round(margin + z * sd, 2)
+
+
+DEFAULT_UEM_TOLERANCE = uem_tolerance()
 
 
 @dataclass(frozen=True)
@@ -681,6 +706,51 @@ def grid_score(
     return replace(score, grid_uem_percent=unique_exact_match_percent(target, rows, features))
 
 
+def memorised_rows(
+    real: Sequence[Mapping[str, str]],
+    generated: Sequence[Mapping[str, str]],
+    share: float,
+    seed: int = 0,
+) -> List[Mapping[str, str]]:
+    """*generated* with *share* of its rows replaced by rows drawn from *real*: a route that
+    memorises. The draw is seeded, so the same inputs give the same rows."""
+    count = min(len(generated), len(real), round(share * len(generated)))
+    chosen = random.Random(seed).sample(range(len(real)), count)
+    mixed = list(generated)
+    for offset, index in enumerate(chosen):
+        mixed[len(mixed) - count + offset] = real[index]
+    return mixed
+
+
+def memorising_case(
+    name: str,
+    rows: Sequence[Mapping[str, str]],
+    generated: Sequence[Mapping[str, str]],
+    features: Sequence[str],
+    aim: Score,
+    criterion: str,
+    *,
+    margin: int,
+    uem_margin: float,
+    share: float = MEMORISED_SHARE,
+) -> Case:
+    """The self-test row for a route that copies *share* of the real rows: the gate must fail it.
+
+    Only the unique exact matches share can catch it, so the k-marginal is held at the AIM row's.
+    """
+    leaked = unique_exact_match_percent(rows, memorised_rows(rows, generated, share), features)
+    score = Score(aim.k_marginal, leaked, len(generated), leaked)
+    caught = not _verdict(score, aim, margin, uem_margin)
+    return Case(
+        f"{name} memorising ({share:.0%} of the real rows copied)",
+        len(generated),
+        CAUGHT if caught else "FAIL",
+        f"UEM on the grid={leaked:.2f}% (AIM {aim.uem:.2f}%)",
+        "the bench must report FAIL for this cell: " + criterion,
+        "none",
+    )
+
+
 def _verdict(measured: Score, aim: Score, margin: int, uem_margin: float) -> bool:
     return measured.k_marginal >= aim.k_marginal - margin and measured.uem <= aim.uem + uem_margin
 
@@ -1057,6 +1127,18 @@ def _score_cases(
                     "none",
                 )
             )
+            cases.append(
+                memorising_case(
+                    name,
+                    rows,
+                    read_excerpt(generated[0], features),
+                    features,
+                    aim,
+                    criterion,
+                    margin=options.margin,
+                    uem_margin=options.uem_margin,
+                )
+            )
 
 
 def _write_artifacts(
@@ -1146,7 +1228,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "--sdnist-python", default="python", help="the Python of the SDNist environment"
     )
     parser.add_argument("--margin", type=int, default=DEFAULT_MARGIN)
-    parser.add_argument("--uem-margin", type=float, default=DEFAULT_UEM_MARGIN)
+    parser.add_argument(
+        "--uem-margin",
+        type=float,
+        default=DEFAULT_UEM_TOLERANCE,
+        help="points above the AIM row the unique exact matches share on the grid may sit",
+    )
     parser.add_argument(
         "--refresh-pins", action="store_true", help="print pins read from the archive"
     )

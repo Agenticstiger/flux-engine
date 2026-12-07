@@ -63,6 +63,50 @@ package's output, and a column with missing values is refused rather than scored
 Every row of the table also shows the ceiling: the score a second draw of the same world earns
 against the first. A world too small for the bar would show a ceiling under it.
 
+**Spread of the unique exact matches share.** A release draws fresh noise each time, so the share on the
+grid of an MST cell moves from run to run with nothing changed (tx2019 at epsilon 5 read 0.26% and
+0.54% in two runs of the same code). Generation is seeded (`seed: 42` in the bundle), so this spread
+comes from the release; a different generation seed from one release adds a smaller spread of its
+own (mean standard deviation 0.05 to 0.08 points). The AIM rows read 0.00% in every cell, so the
+share is the route's excess over AIM. Measured over the four earlier CI runs (one draw each) and
+repeated local releases (up to five of each of ma2019 and tx2019 at epsilon 5 and 10, two of
+national2019, each read at the bundle's seed and at two more):
+
+| Cell | Draws | Mean | Standard deviation | Min | Max |
+|---|---|---|---|---|---|
+| ma2019 eps 5 (MST) | 9 | 0.36 | 0.14 | 0.21 | 0.62 |
+| ma2019 eps 10 (MST) | 8 | 0.35 | 0.13 | 0.16 | 0.53 |
+| tx2019 eps 5 (MST) | 10 | 0.36 | 0.09 | 0.26 | 0.54 |
+| tx2019 eps 10 (MST) | 9 | 0.46 | 0.10 | 0.30 | 0.62 |
+| national2019 eps 5 (MST) | 6 | 0.03 | 0.01 | 0.02 | 0.05 |
+| national2019 eps 10 (MST) | 6 | 0.03 | 0.01 | 0.02 | 0.05 |
+| eps 1, AIM (ma2019, tx2019) | 4 each | 0.00 to 0.01 | at most 0.01 | 0.00 | 0.02 |
+| national2019 eps 1 (AIM, one MST fallback run) | 4 | 0.21 | 0.12 | 0.04 | 0.31 |
+
+The pooled standard deviation of one draw over the four ma2019 and tx2019 MST cells is 0.116
+points (32 degrees of freedom). The k-marginal moves by 1 to 5 points (standard deviation) in the
+same cells, far inside its 75-point margin, so its bar is unchanged.
+
+The old bar (AIM plus 0.5) sits at the mean of tx2019 at epsilon 10 (0.46), so a single draw
+crossed it about one time in three there, and a draw of 0.54 turned a run red. Averaging
+over several releases per cell would cost a release, a generation and a scoring each (about
+2 minutes per cell per draw) and still sits at the mean, so the bench widens its tolerance from
+the measured spread instead: the margin (0.5) plus 3 standard deviations of 0.12 points, which is
+**0.86 points above the AIM row** (`UEM_NOISE_SD`, `UEM_NOISE_Z` and `uem_tolerance` in
+`crc_bench.py`; `--uem-margin` still overrides it). The highest draw seen, 0.62, is 0.24 under it,
+and the cell with the highest mean (0.46) is 3.4 standard deviations under it. The k-marginal bar
+(AIM less 75) and the two strict known gaps (`national2019` at epsilon 5 and 10) are unchanged.
+
+**Memorising cell.** Beside the weakened cell, the bench scores a route that copies 2% of the
+real rows into the generated rows (`MEMORISED_SHARE`, drawn with a fixed seed, from the first
+scored cell's generated rows) and must report FAIL for it; the row reads `caught` when the gate
+failed it. Copying a share of the rows adds about that share to the unique exact matches share, in
+points. Measured on real generated rows of tx2019 and ma2019 at the 0.86 tolerance, a 1% copy was
+caught on tx2019 (1.30% and 1.32%) and a 0.5% copy was caught on ma2019 (0.92%), while a 0.2% copy
+(0.51% to 0.65%) and a 0.5% copy on tx2019 (0.79% and 0.81%) were not. 2% reads 2.3% to 2.4%, more than twice the tolerance, so
+the self-test row does not depend on the draw. Its k-marginal is held at the AIM row's, so only
+the unique exact matches share can catch it, and no SDNist run is added for it.
+
 **Weakened cell.** The same rows are profiled with every dependency between columns and tables
 left out. Each column keeps its own histogram, and the relations are gone. The bench must pass
 the real run and report FAIL for this one (`--self-test`, and
@@ -159,7 +203,8 @@ alike. That share is the one the criterion uses, and the row also shows SDNist's
 share. The CI run measures it on all three excerpts. On the grid, this route's share against the AIM
 rows' (0.00% at every cell) is 0.00%, 0.31% and 0.16% on ma2019, 0.01%, 0.26% and 0.47% on
 tx2019, and 0.24%, 0.03% and 0.02% on national2019, at epsilon 1, 5 and 10. The bar (AIM plus half
-a point) holds in every cell. The headroom is thin for tx2019 at epsilon 10 (0.47 against 0.5).
+a point) held in those runs, with thin headroom for tx2019 at epsilon 10 (0.47 against 0.5); the gate
+the bench uses now is the one set out under "Spread of the unique exact matches share" below.
 
 Delta is 1e-9. It sits far below 1/n, where n is the number of rows of the excerpt: 7,634 for
 ma2019 (1/n is about 1.3e-4), 9,276 for tx2019 (about 1.1e-4) and 27,253 for national2019
@@ -169,7 +214,8 @@ choice. Epsilon becomes rho by the formula above: rho about 0.0118 at epsilon 1,
 epsilon 5 and about 0.98 at epsilon 10.
 
 **Bar.** The k-marginal score is at least the AIM row's less 75 points, and the unique exact
-match share (on the grid, above) at most the AIM row's plus half a point. The margin is a
+match share (on the grid, above) at most the AIM row's plus 0.86 points (half a point plus three
+spreads of the release's noise, see below). The margin is a
 proposal read from the measured rows, which sit 24, 58 and 62 points below the AIM rows
 at epsilon 1, 5 and 10, not a claim of parity with AIM, and it is meant to tighten as the gap
 closes. The margin was calibrated on ma2019 and then confirmed there. The workflow scores ma2019, tx2019
