@@ -1,0 +1,573 @@
+{
+  "_producer": "https://github.com/Agenticstiger/flux-engine",
+  "_schemaURL": "https://agenticstiger.github.io/flux/engine/spec/scorecard/1-6-0/FluxScorecard.json",
+  "coverage": {
+    "columns": {
+      "covered": 3,
+      "of": 6,
+      "share": "0.5"
+    },
+    "relationships": {
+      "covered": 0,
+      "of": 0,
+      "share": null
+    },
+    "tables": {
+      "counted": 2,
+      "total": 2
+    }
+  },
+  "dimensions": [
+    {
+      "counts": {
+        "censored": 0,
+        "properties": 0,
+        "refused": 0,
+        "scored": 0
+      },
+      "dimension": "structure",
+      "score": null,
+      "status": "not measured",
+      "weight": "1"
+    },
+    {
+      "counts": {
+        "censored": 0,
+        "properties": 4,
+        "refused": 0,
+        "scored": 4
+      },
+      "dimension": "marginals",
+      "score": "0.9998958051204681396484375",
+      "status": "measured",
+      "weight": "1"
+    },
+    {
+      "counts": {
+        "censored": 0,
+        "properties": 0,
+        "refused": 0,
+        "scored": 0
+      },
+      "dimension": "joint",
+      "score": null,
+      "status": "not measured",
+      "weight": "1"
+    },
+    {
+      "counts": {
+        "censored": 0,
+        "properties": 0,
+        "refused": 0,
+        "scored": 0
+      },
+      "dimension": "crossTable",
+      "score": null,
+      "status": "not measured",
+      "weight": "1"
+    },
+    {
+      "counts": {
+        "censored": 0,
+        "properties": 0,
+        "refused": 0,
+        "scored": 0
+      },
+      "dimension": "temporal",
+      "score": null,
+      "status": "not measured",
+      "weight": "1"
+    },
+    {
+      "counts": {
+        "censored": 0,
+        "properties": 0,
+        "refused": 0,
+        "scored": 0
+      },
+      "dimension": "invariants",
+      "score": null,
+      "status": "not measured",
+      "weight": "1"
+    },
+    {
+      "counts": {
+        "censored": 4,
+        "properties": 6,
+        "refused": 0,
+        "scored": 2
+      },
+      "dimension": "queries",
+      "queries": {
+        "grades": {
+          "heldOut": null,
+          "pinned": "P1"
+        },
+        "queries": [
+          {
+            "digest": "sha256:309057a6dec7eaf0e0835e596b7fc21c94d28c854cc8f46606dbf568574a4b8a",
+            "gap": null,
+            "met": null,
+            "name": "club-level",
+            "rate": null,
+            "reason": "names an absolute value of a transformed column dues.club",
+            "rows": null,
+            "set": "calibration",
+            "status": "skipped",
+            "target": null,
+            "tolerance": null,
+            "unitRows": null
+          },
+          {
+            "digest": "sha256:5ccf4dd0b33ce614567e9fa8015bd521446edeb60a2d5117bfdffcf359dfbe6f",
+            "gap": null,
+            "met": null,
+            "name": "big-amount",
+            "rate": null,
+            "reason": "names an absolute value of a transformed column dues.amount",
+            "rows": null,
+            "set": "calibration",
+            "status": "skipped",
+            "target": null,
+            "tolerance": null,
+            "unitRows": null
+          },
+          {
+            "digest": "sha256:a96c520dd1a7d6bda6a604919b11f3923fa20723e0aa0518f3238acc9f141f37",
+            "gap": null,
+            "met": null,
+            "name": "late-date",
+            "rate": null,
+            "reason": "names an absolute value of a transformed column dues.paid_on",
+            "rows": null,
+            "set": "calibration",
+            "status": "skipped",
+            "target": null,
+            "tolerance": null,
+            "unitRows": null
+          },
+          {
+            "digest": "sha256:7eb860351e1306376581ba0f09589ce06294be10a9c63d6a147f57e777980e66",
+            "gap": "-0.05",
+            "met": true,
+            "name": "above-average",
+            "rate": "0.35",
+            "reason": null,
+            "rows": 70,
+            "set": "calibration",
+            "status": "measured",
+            "target": "0.4",
+            "tolerance": "0.5",
+            "unitRows": 200
+          },
+          {
+            "digest": "sha256:b95d72637f44d27fc1fe3177b034f0874f91bd9a1cbca03d1817d4862ad5eb8c",
+            "gap": null,
+            "met": null,
+            "name": "accounts-exact",
+            "rate": null,
+            "reason": "names an exact figure of a perturbed statistic /queries/1/statistics/0",
+            "rows": null,
+            "set": "calibration",
+            "status": "skipped",
+            "target": null,
+            "tolerance": null,
+            "unitRows": null
+          },
+          {
+            "digest": "sha256:b95d72637f44d27fc1fe3177b034f0874f91bd9a1cbca03d1817d4862ad5eb8c",
+            "gap": "0.25",
+            "met": true,
+            "name": "accounts-tolerant",
+            "rate": "1",
+            "reason": null,
+            "rows": 100,
+            "set": "calibration",
+            "status": "measured",
+            "target": "0.75",
+            "tolerance": "0.5",
+            "unitRows": 100
+          }
+        ],
+        "requirements": [
+          {
+            "column": "club",
+            "description": "the level 'uptown'",
+            "exposeId": "dues",
+            "kind": "level",
+            "met": true,
+            "query": "club-level",
+            "status": "met"
+          },
+          {
+            "column": "amount",
+            "description": "the range '>100'",
+            "exposeId": "dues",
+            "kind": "range",
+            "met": false,
+            "query": "big-amount",
+            "status": "unmet"
+          },
+          {
+            "column": "paid_on",
+            "description": "the range '>=2025-03-01'",
+            "exposeId": "dues",
+            "kind": "range",
+            "met": true,
+            "query": "late-date",
+            "status": "met"
+          }
+        ],
+        "shares": {
+          "calibration": {
+            "covered": 2,
+            "of": 2,
+            "share": "1"
+          },
+          "heldOut": {
+            "covered": 0,
+            "of": 0,
+            "share": null
+          }
+        },
+        "status": "counted",
+        "versions": {
+          "duckdb": "2.0.1",
+          "pyarrow": "26.0.1",
+          "sqlglot": "30.33.0"
+        }
+      },
+      "score": "1",
+      "status": "measured",
+      "weight": "1"
+    },
+    {
+      "counts": {
+        "censored": 0,
+        "properties": 0,
+        "refused": 0,
+        "scored": 0
+      },
+      "dimension": "defects",
+      "score": null,
+      "status": "not measured",
+      "weight": "1"
+    }
+  ],
+  "intervals": {
+    "status": "not computed"
+  },
+  "met": true,
+  "overall": {
+    "counts": {
+      "censored": 0,
+      "properties": 4,
+      "refused": 0,
+      "scored": 4
+    },
+    "score": "0.99994790256023406982421875",
+    "status": "measured"
+  },
+  "profile": {
+    "digest": "sha256:e9c5ab5938cdf4609e104e986406c65286baa029a2b8d6b9cf235174394da5af"
+  },
+  "run": {
+    "planDigest": "sha256:b06adc368aa7c5b94e55565a617ac8d9ea0a71349f1af78904d3030c3cac81e0",
+    "runDigest": "sha256:091ed01b9574d7335895d4b2430967acb03aa2301a0d61f79f0fca0680db4bb5",
+    "runId": "b06adc368aa7c5b9"
+  },
+  "shapeFlags": {
+    "level": "1/1000",
+    "status": "checked",
+    "tables": [
+      {
+        "columns": [
+          {
+            "column": "plan",
+            "distinct": 3,
+            "flags": [],
+            "records": 100,
+            "status": "checked"
+          }
+        ],
+        "exposeId": "account",
+        "status": "checked"
+      },
+      {
+        "columns": [
+          {
+            "column": "amount",
+            "distinct": 191,
+            "flags": [],
+            "records": 200,
+            "status": "checked"
+          },
+          {
+            "column": "club",
+            "distinct": 4,
+            "flags": [],
+            "records": 200,
+            "status": "checked"
+          },
+          {
+            "column": "paid_on",
+            "distinct": 80,
+            "flags": [],
+            "records": 200,
+            "status": "checked"
+          }
+        ],
+        "exposeId": "dues",
+        "status": "checked"
+      }
+    ],
+    "testLevel": "1/25000",
+    "tests": 25
+  },
+  "tables": [
+    {
+      "counts": {
+        "censored": 0,
+        "properties": 1,
+        "refused": 0,
+        "scored": 1
+      },
+      "coverage": {
+        "columns": {
+          "covered": 1,
+          "of": 2,
+          "share": "0.5"
+        },
+        "relationships": {
+          "covered": 0,
+          "of": 0,
+          "share": null
+        }
+      },
+      "dataQualityAssertions": {
+        "_producer": "https://github.com/Agenticstiger/flux-engine",
+        "_schemaURL": "https://openlineage.io/spec/facets/1-1-0/DataQualityAssertionsDatasetFacet.json#/$defs/DataQualityAssertionsDatasetFacet",
+        "assertions": [
+          {
+            "assertion": "levelHistogram/1",
+            "column": "plan",
+            "name": "000:levelHistogram:plan",
+            "params": {
+              "dimension": "marginals",
+              "outcome": "within",
+              "score": "1",
+              "tolerance": {
+                "max": "0.10",
+                "measure": "totalVariation",
+                "sampling": "true",
+                "type": "distance"
+              }
+            },
+            "severity": "error",
+            "success": true
+          }
+        ]
+      },
+      "declaresFidelity": true,
+      "exposeId": "account",
+      "properties": [
+        {
+          "columns": [
+            "plan"
+          ],
+          "dimension": "marginals",
+          "groups": {
+            "censored": 0,
+            "outside": [],
+            "scored": 1
+          },
+          "margin": "0.0999908447265625",
+          "outcome": "within",
+          "property": "levelHistogram",
+          "propertyId": "000:levelHistogram:plan",
+          "refusals": [],
+          "score": "1",
+          "statistic": "levelHistogram/1",
+          "tolerance": {
+            "max": "0.10",
+            "measure": "totalVariation",
+            "sampling": "true",
+            "type": "distance"
+          },
+          "weight": "1",
+          "widening": {
+            "sampling": "0.015"
+          }
+        }
+      ],
+      "refusals": [],
+      "score": "1",
+      "status": "measured"
+    },
+    {
+      "counts": {
+        "censored": 0,
+        "properties": 3,
+        "refused": 0,
+        "scored": 3
+      },
+      "coverage": {
+        "columns": {
+          "covered": 2,
+          "of": 4,
+          "share": "0.5"
+        },
+        "relationships": {
+          "covered": 0,
+          "of": 0,
+          "share": null
+        }
+      },
+      "dataQualityAssertions": {
+        "_producer": "https://github.com/Agenticstiger/flux-engine",
+        "_schemaURL": "https://openlineage.io/spec/facets/1-1-0/DataQualityAssertionsDatasetFacet.json#/$defs/DataQualityAssertionsDatasetFacet",
+        "assertions": [
+          {
+            "assertion": "marginalHistogram/1",
+            "column": "amount",
+            "name": "000:marginalHistogram:amount",
+            "params": {
+              "dimension": "marginals",
+              "outcome": "within",
+              "score": "1",
+              "tolerance": {
+                "max": "0.10",
+                "measure": "totalVariation",
+                "sampling": "true",
+                "type": "distance"
+              }
+            },
+            "severity": "error",
+            "success": true
+          },
+          {
+            "assertion": "mean/1",
+            "column": "amount",
+            "name": "001:mean:amount",
+            "params": {
+              "dimension": "marginals",
+              "outcome": "within",
+              "score": "0.99958322048187255859375",
+              "tolerance": {
+                "type": "relative",
+                "value": "0.10"
+              }
+            },
+            "severity": "error",
+            "success": true
+          },
+          {
+            "assertion": "levelHistogram/1",
+            "column": "club",
+            "name": "002:levelHistogram:club",
+            "params": {
+              "dimension": "marginals",
+              "outcome": "within",
+              "score": "1",
+              "tolerance": {
+                "max": "0.10",
+                "measure": "totalVariation",
+                "sampling": "true",
+                "type": "distance"
+              }
+            },
+            "severity": "error",
+            "success": true
+          }
+        ]
+      },
+      "declaresFidelity": true,
+      "exposeId": "dues",
+      "properties": [
+        {
+          "columns": [
+            "amount"
+          ],
+          "dimension": "marginals",
+          "groups": {
+            "censored": 0,
+            "outside": [],
+            "scored": 1
+          },
+          "margin": "0.0999908447265625",
+          "outcome": "within",
+          "property": "marginalHistogram",
+          "propertyId": "000:marginalHistogram:amount",
+          "refusals": [],
+          "score": "1",
+          "statistic": "marginalHistogram/1",
+          "tolerance": {
+            "max": "0.10",
+            "measure": "totalVariation",
+            "sampling": "true",
+            "type": "distance"
+          },
+          "weight": "1",
+          "widening": {
+            "sampling": "0.01"
+          }
+        },
+        {
+          "columns": [
+            "amount"
+          ],
+          "dimension": "marginals",
+          "groups": {
+            "censored": 0,
+            "outside": [],
+            "scored": 1
+          },
+          "margin": "0.0999908447265625",
+          "outcome": "within",
+          "property": "mean",
+          "propertyId": "001:mean:amount",
+          "refusals": [],
+          "score": "0.99958322048187255859375",
+          "statistic": "mean/1",
+          "tolerance": {
+            "type": "relative",
+            "value": "0.10"
+          },
+          "weight": "1"
+        },
+        {
+          "columns": [
+            "club"
+          ],
+          "dimension": "marginals",
+          "groups": {
+            "censored": 0,
+            "outside": [],
+            "scored": 1
+          },
+          "margin": "0.0999908447265625",
+          "outcome": "within",
+          "property": "levelHistogram",
+          "propertyId": "002:levelHistogram:club",
+          "refusals": [],
+          "score": "1",
+          "statistic": "levelHistogram/1",
+          "tolerance": {
+            "max": "0.10",
+            "measure": "totalVariation",
+            "sampling": "true",
+            "type": "distance"
+          },
+          "weight": "1",
+          "widening": {
+            "sampling": "0.01"
+          }
+        }
+      ],
+      "refusals": [],
+      "score": "0.99986107349395751953125",
+      "status": "measured"
+    }
+  ],
+  "thresholds": []
+}

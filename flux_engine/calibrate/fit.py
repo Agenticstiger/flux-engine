@@ -210,6 +210,8 @@ class _Counted:
     requests: Tuple[Any, ...]
     registry: ConsumerRegistry
     digests: Mapping[str, str]
+    #: The note of each query the profile's confidentiality block keeps from being run, by id.
+    skips: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -270,6 +272,7 @@ class _Evaluator:
         held_out: Optional[Mapping[str, Tuple[QueryTarget, ...]]],
     ) -> Tuple[QueryRow, ...]:
         from flux_engine.stages._queries import run_tables
+        from flux_engine.stages._query_skips import skip_rows
         from flux_engine.stages.layout import RunLayout
         from flux_engine.stages.run import run_on_common_draws
 
@@ -293,7 +296,8 @@ class _Evaluator:
         layout = RunLayout.for_state_dir(state, applied.artifacts["plan"]["run_id"])
         self.runner.load(run_tables(self.plan, layout, _receipt(layout)))
         batch = self.runner.count(counted.requests)
-        return query_rows(counted.registry, counted.digests, list(batch.queries), pinned, held_out)
+        rows = query_rows(counted.registry, counted.digests, list(batch.queries), pinned, held_out)
+        return skip_rows(rows, counted.skips)
 
     def _write_candidate(self, bundle: Path, values: Tuple[Fraction, ...]) -> None:
         """Write the bundle with *values* spliced in at their pointers, and every other byte as it was.
@@ -646,8 +650,16 @@ def _operations(
 def _counted(prepared: _Prepared, held_out: bool) -> _Counted:
     """The calibration queries, or the held-out ones, as requests, with the registry that holds only them."""
     from flux_engine.consumers.runner import CountRequest
+    from flux_engine.stages._query_skips import skipped_queries
 
     wanted = {query.id for query in prepared.registry.queries if query.held_out == held_out}
+    skips = skipped_queries(
+        prepared.registry,
+        prepared.checked.queries,
+        prepared.plan.schema,
+        prepared.pinned.profile,
+        None,
+    )
     queries = [query for query in prepared.checked.queries if query.id in wanted]
     return _Counted(
         requests=tuple(
@@ -665,6 +677,7 @@ def _counted(prepared: _Prepared, held_out: bool) -> _Counted:
             queries=tuple(q for q in prepared.registry.queries if q.id in wanted),
         ),
         digests={query.id: query.digest for query in queries},
+        skips={name: note for name, note in skips.items() if name in wanted},
     )
 
 
@@ -712,12 +725,20 @@ def _check_held_out(
 
     Called only once the patch is written and its digest taken: the fit never saw this profile.
     """
+    from flux_engine.stages._query_skips import skip_rows, skipped_queries
+
     assert request.held_out is not None
     held = load_profile(request.held_out)
     require_apart(prepared.registry, prepared.pinned.profile, held.profile)
     targets = profile_targets(held.profile)
     stated = stated_queries((q for q in prepared.registry.queries if q.held_out), targets)
-    judged, untargeted = judge(evaluator.held_out_rows(values, targets), stated)
+    rows = skip_rows(
+        evaluator.held_out_rows(values, targets),
+        skipped_queries(
+            prepared.registry, prepared.checked.queries, prepared.plan.schema, None, held.profile
+        ),
+    )
+    judged, untargeted = judge(rows, stated)
     return GateReport(
         profile=held.digest.value,
         grade=_grade_of(held.document),

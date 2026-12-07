@@ -62,7 +62,8 @@ INSTALL_COMMAND = "pip install 'flux-sim-engine[sql]'"
 _COMPARED = "measured"
 #: The statuses of a query whose count did not finish or was not compared.
 _NOT_ANSWERED = frozenset({"timedOut", "outOfMemory", "crashed", "error", "versionsDiffer"})
-_NO_TARGET = frozenset({"noTarget", "withheld"})
+_SKIPPED = "skipped"
+_NO_TARGET = frozenset({"noTarget", "withheld", _SKIPPED})
 
 
 def _exact(value: Optional[Fraction]) -> Optional[str]:
@@ -240,7 +241,8 @@ class QueriesDimension:
         """The counts behind the dimension's score, in the shape every dimension states them.
 
         ``properties`` is the queries, ``scored`` those compared with a target and a tolerance,
-        ``censored`` those with no target to compare with, and ``refused`` those whose count did not
+        ``censored`` those with no target to compare with (or skipped: they name a figure the profile's
+        release moved), and ``refused`` those whose count did not
         finish or was not compared (``timedOut``, ``outOfMemory``, ``crashed``, ``error``, ``versionsDiffer``).
         """
         return {
@@ -286,6 +288,9 @@ class QueriesDimension:
             )
         met, decided = self.requirements_met()
         first = f"queries: {', '.join(parts)}; requirements {met} of {decided} met"
+        skipped = sum(1 for row in self.queries if row.status == _SKIPPED)
+        if skipped:
+            first += f"; {skipped} skipped"
         if self.pinned_grade is not None or self.held_out_grade is not None:
             first += (
                 f"; profile grade {self.pinned_grade or 'not read'}, "
@@ -314,7 +319,7 @@ def _display(value: Optional[Fraction]) -> str:
 def _query_line(row: QueryRow) -> str:
     where = "held-out" if row.set == HELD_OUT else "calibration"
     if row.status != _COMPARED and row.rate is None and row.target is None:
-        extra = f" ({row.reason})" if row.reason else ""
+        extra = f" ({printable(row.reason)})" if row.reason else ""
         return f"query {row.name} ({where}): {row.status}{extra}"
     line = f"query {row.name} ({where}): rate {_display(row.rate)}"
     if row.target is not None:

@@ -1592,7 +1592,8 @@
             "outOfMemory",
             "error",
             "crashed",
-            "versionsDiffer"
+            "versionsDiffer",
+            "skipped"
           ]
         },
         "met": {
@@ -1697,7 +1698,8 @@
             "outOfMemory",
             "error",
             "crashed",
-            "versionsDiffer"
+            "versionsDiffer",
+            "skipped"
           ]
         },
         "met": {

@@ -119,3 +119,8 @@ def test_a_query_is_stated_when_a_statistic_grouped_as_it_is_gives_a_rate() -> N
         targets,
     )
     assert found == {"plain", "grouped"}
+
+
+def test_a_skipped_query_is_owed_no_gap_though_the_profile_states_a_rate() -> None:
+    evaluation = score([row("a", status="skipped")], {"a"})
+    assert evaluation.objective == 0
