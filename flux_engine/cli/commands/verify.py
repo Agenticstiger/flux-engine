@@ -54,7 +54,9 @@ def _add_scorecard_out(parser: argparse.ArgumentParser) -> None:
             "directory is a link, when it is a directory, and when it lies inside the state "
             "directory or the bundle directory, and checked again just before the write; a "
             "run directory that cannot be written is skipped with one note on stderr, and a "
-            "write that fails for a name given here is refused"
+            "write that fails for a name given here is refused; the path must lie outside the "
+            "bundle directory at any depth, so where the bundle is the current directory, as "
+            "in a project fluxsim init made, give ../scorecard.json or an absolute path"
         ),
     )
 
