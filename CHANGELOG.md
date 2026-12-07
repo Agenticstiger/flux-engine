@@ -68,7 +68,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   below, as `plan` does (at most ten named, then "and N more"), and says the contract is valid when every labelled
   column meets its floor. The contract is first held to the FLUID schema as a bundle's is, so a label FLUID does not
   define (`PII`) or a malformed expose is refused with `FLX-3105`, and a contract of another shape is a refusal and not a
-  traceback. It compiles every expose, labelled or not, so an expose `plan` would refuse is refused here too and is
+  traceback. A `--profile` that cannot be read or is not a profile gets the profile reader's own refusal (`FLX-5036`).
+  It compiles every expose, labelled or not, so an expose `plan` would refuse is refused here too and is
   not called valid. It reads two files and writes nothing. It holds every expose in the contract to the floor, because with
   no bundle the set a Simulation emits is unknown (`plan` checks only the exposes it emits), so it can refuse a
   contract whose unemitted exposes `plan` would never grade. A column name is read in NFC as `plan` reads it, so a

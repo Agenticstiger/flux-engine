@@ -393,3 +393,20 @@ def test_an_expose_plan_would_refuse_is_refused_when_no_column_is_labelled(
     assert result.exit_code == 1, result.stdout
     assert result.error_code == "FLX-3001", result.stderr
     assert "valid" not in result.stdout
+
+
+def test_a_profile_that_cannot_be_read_is_the_readers_refusal(tmp_path: Path) -> None:
+    result = validate_grades(GYM / "contract.fluid.yaml", tmp_path)
+    assert result.exit_code == 1
+    assert result.error_code == "FLX-5036", result.stderr
+    assert "do not pair" not in result.stderr
+
+
+@pytest.mark.parametrize("text", ["{", "[]", '{"_schemaURL": 3}'])
+def test_a_malformed_profile_is_the_readers_refusal(tmp_path: Path, text: str) -> None:
+    broken = tmp_path / "broken.profile.json"
+    broken.write_text(text, encoding="utf-8")
+    result = validate_grades(GYM / "contract.fluid.yaml", broken)
+    assert result.exit_code == 1
+    assert result.error_code == "FLX-5036", result.stderr
+    assert "do not pair" not in result.stderr
