@@ -222,3 +222,30 @@ def test_deliver_run_refuses_a_plan_that_does_not_check_and_writes_no_file(
     with pytest.raises(FluxError):
         deliver_run(layout, bundle, target=open_target(f"parquet:{out}"))
     assert not out.exists() or not [path for path in out.rglob("*") if path.is_file()]
+
+
+@pytest.mark.parametrize("sink", ["parquet", "arrow-ipc"])
+def test_the_plan_names_no_column_it_does_not_write(tmp_path: Path, sink: str) -> None:
+    """The profile names ``club``, the contract leaves it out: the recorded plan has neither it nor
+    its family, and so neither has the run directory that a shipped pack copies whole."""
+    _, done = _delivered(tmp_path, sink, block=True, without_club=True)
+    run_id = done.artifacts["plan"]["run_id"]
+    plan_file = tmp_path / "state" / "runs" / run_id / "plan.json"
+    plan = json.loads(plan_file.read_text(encoding="utf-8"))
+
+    dues = plan["confidentiality"]["exposes"]["dues"]
+    assert dues["transforms"] == [item for item in DUES_TRANSFORMS if item["column"] != "club"]
+    assert "club" not in dues["sensitivity"]
+    assert dues["sensitivity"]["amount"] == "confidential"
+    for text in (plan_file.read_bytes(), json.dumps(plan["confidentiality"]).encode("utf-8")):
+        assert b"club" not in text
+        assert b"clubs" not in text
+
+
+def test_the_plan_keeps_every_column_the_expose_writes(tmp_path: Path) -> None:
+    _, done = _delivered(tmp_path, "parquet", block=True)
+    run_id = done.artifacts["plan"]["run_id"]
+    plan = json.loads(
+        (tmp_path / "state" / "runs" / run_id / "plan.json").read_text(encoding="utf-8")
+    )
+    assert plan["confidentiality"]["exposes"]["dues"]["transforms"] == DUES_TRANSFORMS

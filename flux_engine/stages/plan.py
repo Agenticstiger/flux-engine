@@ -1000,7 +1000,16 @@ def plan_with_result(
                 confidentiality_document,
             )
 
-            stated = confidentiality_document(pinned.profile)
+            stated = confidentiality_document(
+                pinned.profile,
+                {
+                    outcome.resolved.expose_id: [
+                        item.column.name for item in outcome.plan.columns if not item.column.hidden
+                    ]
+                    for outcome in result.emits
+                    if outcome.plan is not None
+                },
+            )
             if stated is not None:
                 document[CONFIDENTIALITY_PLAN_KEY] = stated
         if pinned is not None or declared_generators(
