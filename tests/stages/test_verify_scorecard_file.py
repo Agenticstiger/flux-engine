@@ -455,7 +455,7 @@ def test_scorecard_out_refuses_the_state_directory_under_another_spelling(
 @pytest.mark.skipif(
     not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a user the mode applies to"
 )
-def test_a_run_directory_that_cannot_be_written_names_the_way_out(
+def test_a_run_directory_that_cannot_be_written_is_skipped_with_one_note(
     tmp_path: Path, own_profile: Dict[str, Any]
 ) -> None:
     pinned = Pinned(tmp_path, own_profile)
@@ -466,10 +466,13 @@ def test_a_run_directory_that_cannot_be_written_names_the_way_out(
     finally:
         pinned.run_dir.chmod(0o700)
 
-    assert refused.exit_code == 1 and refused.error_code == "FLX-2125", refused.stderr
-    assert "read-only" in refused.stderr and "--scorecard-out" in refused.stderr
+    assert refused.success, refused.stderr
+    assert refused.stderr.count("note:") == 1
+    assert str(pinned.run_dir) in refused.stderr
+    assert "carries on" in refused.stderr and "--scorecard-out" in refused.stderr
     assert not (pinned.run_dir / SCORECARD_FILE).exists()
     assert elsewhere.success, elsewhere.stderr
+    assert "note:" not in elsewhere.stderr
     assert (tmp_path / "card.json").is_file()
 
 
@@ -554,3 +557,149 @@ def test_scorecard_out_refuses_a_name_that_is_not_a_regular_file(
     assert refused.exit_code == 1 and refused.error_code == "FLX-2125", refused.stderr
     assert "not a regular file" in refused.stderr
     assert not pipe.is_file()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links are not made the same way")
+def test_scorecard_out_is_checked_again_just_before_the_write(
+    tmp_path: Path, own_profile: Dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A directory that becomes a link while the legs run is refused, and nothing is written."""
+    import importlib
+
+    verify_stage = importlib.import_module("flux_engine.stages.verify")
+
+    pinned = Pinned(tmp_path, own_profile)
+    out = tmp_path / "out"
+    out.mkdir()
+    runs = pinned.state / "runs"
+    legs = verify_stage._run_legs
+
+    def swapped(*args: Any, **kwargs: Any) -> Any:
+        found = legs(*args, **kwargs)
+        out.rmdir()
+        out.symlink_to(runs, target_is_directory=True)
+        return found
+
+    monkeypatch.setattr(verify_stage, "_run_legs", swapped)
+
+    refused = pinned.verify(profile=pinned.profile, scorecard_out=out / "card.json")
+
+    assert refused.exit_code == 1 and refused.error_code == "FLX-2118", refused.stderr
+    assert not (runs / "card.json").exists()
+
+
+def test_scorecard_out_inside_the_bundle_is_refused_before_any_leg(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    """The bundle holds only the Simulation's own files, so a scorecard there would spoil it."""
+    from flux_engine.stages.validate import validate
+
+    pinned = Pinned(tmp_path, own_profile)
+    before = sorted(path.name for path in pinned.bundle.iterdir())
+
+    refused = pinned.verify(profile=pinned.profile, scorecard_out=pinned.bundle / SCORECARD_FILE)
+    nested = pinned.verify(
+        profile=pinned.profile, scorecard_out=pinned.bundle / "new" / SCORECARD_FILE
+    )
+
+    for answer in (refused, nested):
+        assert answer.exit_code == 1 and answer.error_code == "FLX-2125", answer.stderr
+        assert "bundle directory" in answer.stderr and "outside it" in answer.stderr
+    assert sorted(path.name for path in pinned.bundle.iterdir()) == before
+    assert not (pinned.bundle / "new").exists()
+    assert validate(pinned.bundle).success
+
+
+def _file_as_a_parent(root: Path) -> Path:
+    blocker = root / "blocker"
+    blocker.write_text("x", encoding="utf-8")
+    return blocker / "sub" / SCORECARD_FILE
+
+
+def _a_name_too_long(root: Path) -> Path:
+    return root / ("n" * 300) / SCORECARD_FILE
+
+
+def _a_loop_of_links(root: Path) -> Path:
+    (root / "loop-a").symlink_to(root / "loop-b")
+    (root / "loop-b").symlink_to(root / "loop-a")
+    return root / "loop-a" / "sub" / SCORECARD_FILE
+
+
+@pytest.mark.parametrize("make", [_file_as_a_parent, _a_name_too_long, _a_loop_of_links])
+@pytest.mark.usefixtures("before_any_leg")
+def test_scorecard_out_whose_directory_cannot_be_examined_is_refused_before_any_leg(
+    tmp_path: Path, own_profile: Dict[str, Any], make: Any
+) -> None:
+    """A path part that is a file, a loop of links or too long is a refusal, never a crash."""
+    pinned = Pinned(tmp_path, own_profile)
+    target = make(tmp_path)
+
+    refused = pinned.verify(profile=pinned.profile, scorecard_out=target)
+
+    assert refused.exit_code == 1 and refused.error_code == "FLX-2125", refused.stderr
+    assert "cannot be examined" in refused.stderr
+    assert "Traceback" not in refused.stderr
+    assert not (pinned.run_dir / SCORECARD_FILE).exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links are not made the same way")
+@pytest.mark.parametrize("held_by", ["bundle", "state"])
+@pytest.mark.usefixtures("before_any_leg")
+def test_scorecard_out_that_links_to_the_bundle_or_state_directory_says_so(
+    tmp_path: Path, own_profile: Dict[str, Any], held_by: str
+) -> None:
+    """The name, or the directory it links to, is inside the directory: refused, link kept."""
+    pinned = Pinned(tmp_path, own_profile)
+    directory = pinned.bundle if held_by == "bundle" else pinned.state
+    name = tmp_path / "card.json"
+    name.symlink_to(directory, target_is_directory=True)
+
+    refused = pinned.verify(profile=pinned.profile, scorecard_out=name)
+
+    assert refused.exit_code == 1 and refused.error_code == "FLX-2125", refused.stderr
+    assert "or the directory it links to" in refused.stderr
+    assert f"inside the {held_by} directory" in refused.stderr
+    assert name.is_symlink()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links are not made the same way")
+def test_scorecard_out_that_links_to_a_file_in_the_bundle_replaces_the_link(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    """A link to a file there is no place inside the bundle: the write replaces it, never follows."""
+    pinned = Pinned(tmp_path, own_profile)
+    kept = next(path for path in sorted(pinned.bundle.iterdir()) if path.is_file())
+    before = kept.read_bytes()
+    name = tmp_path / "card.json"
+    name.symlink_to(kept)
+
+    written = pinned.verify(profile=pinned.profile, scorecard_out=name)
+
+    assert written.success, written.stderr
+    assert not name.is_symlink() and name.is_file()
+    assert kept.read_bytes() == before
+
+
+def test_the_note_comes_from_the_attempted_write_only(
+    tmp_path: Path, own_profile: Dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run directory the access check calls unwritable, which the write finds writable, gets no note."""
+    import importlib
+
+    pinned = Pinned(tmp_path, own_profile)
+    run_dir = pinned.run_dir
+    real_access = os.access
+
+    def doubtful(path: Any, mode: int, *args: Any, **kwargs: Any) -> bool:
+        if Path(path) == run_dir:
+            return False
+        return real_access(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(importlib.import_module("flux_engine.stages.verify").os, "access", doubtful)
+
+    written = pinned.verify(profile=pinned.profile)
+
+    assert written.success, written.stderr
+    assert "note:" not in written.stderr
+    assert (run_dir / SCORECARD_FILE).is_file()

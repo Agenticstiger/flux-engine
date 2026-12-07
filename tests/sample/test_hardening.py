@@ -830,6 +830,9 @@ def test_a_regex_map_key_makes_distinct_keys(sample: Any) -> None:
         "decimal(" + "9" * 4301 + ",2)",
         "numeric(5," + "1" * 5000 + ")",
         "array<decimal(" + "9" * 5000 + ",1)>",
+        "decimal(" + "0" * 5000 + "10,2)",
+        "decimal(10," + "0" * 5000 + "2)",
+        "decimal(" + "0" * 5000 + "10)",
     ],
 )
 def test_a_decimal_parameter_with_thousands_of_digits_is_refused(

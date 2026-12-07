@@ -52,7 +52,9 @@ def _add_scorecard_out(parser: argparse.ArgumentParser) -> None:
             "(docs/spec/SCORECARD-SPEC.md); needs --profile when the run pins one, and not "
             "--sample, which forms no scorecard; refused before anything is read when its "
             "directory is a link, when it is a directory, and when it lies inside the state "
-            "directory"
+            "directory or the bundle directory, and checked again just before the write; a "
+            "run directory that cannot be written is skipped with one note on stderr, and a "
+            "write that fails for a name given here is refused"
         ),
     )
 

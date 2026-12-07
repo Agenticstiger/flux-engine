@@ -1165,11 +1165,11 @@ profile, none of which lists more than one column, and on each `columnPairs` ent
 are all sensitive. That a statistic does not involve a second sensitive column through its `groupBy`,
 `groupByBins`, `per` or `groupByLink` is the writer's duty, and the writer lists that involvement in the entry's `columns`.
 
-**Transforms.** An entry of `transforms` is exactly `{ "table", "column", "kind", "family" }`. `table` is a key of the
+**Transforms.** An entry of `transforms` is `{ "table", "column", "kind", "family" }`, and an entry of kind `scale` may also hold `"sharedFactor"` (below). `table` is a key of the
 `tables` section and `column` a key of that table's `columns`. A column has at most one entry, and a transformed column
 is sensitive. `kind` is `scale` for a `number` column, `shift` for a `timestamp` column and `permute` for a `category`
 column. `family` is an id: 1 to 64 ASCII characters, starting with a letter, then letters, digits, `.`, `_` or `-`. It names a
-group and says nothing of any parameter. The columns of one family share one parameter, so all its entries name one `kind`,
+group and says nothing of any parameter. The columns of one family are moved by one transform kind, so all its entries name one `kind` (`sharedFactor` says whether a scale factor is shared),
 and every column of a family is sensitive: a released column that a family relates to a transformed one but leaves
 unmoved would give the factor away. A writer marks every member of a family `confidential` or `restricted`, or its table so. A
 writer forms a family from the contract: the number columns a derive expression relates, the dates whose order a rule or
@@ -1177,7 +1177,11 @@ a relationship fixes, and the categories that share levels. The list is sorted b
 point.
 
 - `scale`: each quantity of the column in its own units that the profile releases, such as a sum, a mean, a minimum, a
-  maximum, a quantile and a bin edge, is the measured quantity times a factor, one per family, or one per contributor. A count and a share
+  maximum, a quantile and a bin edge, is the measured quantity times a factor, and every scale factor MUST be positive,
+  whether the family shares it or draws it for each contributor. A family's
+  factor is one shared by the whole family, or drawn for each contributor. An entry that holds `"sharedFactor": true`
+  says the family's factor is one shared factor; `sharedFactor` absent or `false` means it may be drawn for each
+  contributor. The key is for an entry of kind `scale` only, and a family counts as shared when each of its entries says so. A count and a share
   were not moved. A release may also round the quantity to the column's grid or clip it, so the
   statistics of one column may fall in different bands (below).
 - `shift`: each timestamp of the column that the profile releases was moved by the same whole number of days, one for
@@ -1190,8 +1194,8 @@ from, is in a profile, in a file a run writes from it, or in what `verify` repor
 transformed column as the profile's own. Nothing in them is the source's, so the engine assumes nothing about the
 absolute value, the calendar anchor or the level names of such a column. A consumer's question (CONSUMER-QUERIES-SPEC)
 that reads one of them is not run against the profile and `verify` names it as skipped, unless it is one of these
-relative forms: a count or share of rows, a ratio of two quantities of one `scale` family, or an order comparison
-between two columns of one `shift` family or a `scale` column set against an average, sum or extreme of a column of its family (a `shift` column against an extreme), with no literal and no arithmetic. The rule is fail-closed: a negation, a function, arithmetic, a case, a cast
+relative forms: a count or share of rows, a ratio of two quantities of one `scale` family that says `sharedFactor`, or an order comparison
+between two columns of one `shift` family or a `scale` column of a family that says `sharedFactor` set against an average, sum or extreme of a column of its family (a `shift` column against an extreme), with no literal and no arithmetic. A `scale` family that does not say `sharedFactor` may have a factor for each contributor, under which a sum and an average, or a column and a summary of it, are not moved alike, so a ratio or an extreme of its columns is not relative and the question is skipped as an absolute one is. The rule is fail-closed: a negation, a function, arithmetic, a case, a cast
 or a form the engine cannot resolve skips the question too.
 
 **The statistics.** `sensitiveStatistics` lists the statistics and column metrics that involve a sensitive column. An
@@ -1245,7 +1249,8 @@ tolerance is not skipped for that reason (the rule for a transformed column in s
 
 **What is a reader rule and what a writer's.** The reader refuses, with `FLX-5036`, a `transforms` list that is not
 sorted by `table` and then `column`, or that names a column twice, a `sensitiveStatistics` list that is not sorted by
-`at` or that repeats an `at`, and a `columns` list that is not sorted or that repeats a column. That each published count
+`at` or that repeats an `at`, and a `columns` list that is not sorted or that repeats a column. It also refuses a
+`sharedFactor` that is not a boolean, and one on an entry whose `kind` is not `scale`. That each published count
 is a multiple of the share step is a duty of the writer, and the reader does not check it. When present,
 `tables.<id>.columns` holds at least one entry, and `transforms` and `sensitiveStatistics` hold at least one entry. A
 `perturbed` that is not `true` is refused by the schema. The reader refuses a perturbed entry that also holds a
@@ -1263,7 +1268,7 @@ refusal names where in the document the problem is, and never quotes a value.
 **What a run says of the block.** A run planned from a profile that holds the block writes, into the schema metadata of
 each file the Parquet and the Arrow IPC sinks write, `flux.classification` (the classification of the file's table),
 `flux.tier` (the tier's names joined by a comma, such as `coarse,distorted`), for a table that has entries
-`flux.transforms` (the RFC 8785 canonical JSON of its entries as `{ "column", "family", "kind" }`, sorted by column), and
+`flux.transforms` (the RFC 8785 canonical JSON of its entries for the columns the file holds, as `{ "column", "family", "kind" }`, sorted by column; a column the file does not hold, hidden or left out of the contract, is named in no key), and
 on each column the block gives a sensitivity, `flux.sensitivity`. These keys are their own: `flux.header` stays the four
 fields KERNEL-SPEC §8 gives it, and `outputDigest` does not cover them. A run planned from a profile without the block
 writes none of them, and its files are what they were. `verify` reports the classification, the tier, the transforms

@@ -177,6 +177,20 @@ def test_a_type_the_set_has_no_member_for_is_refused(declared: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "declared",
+    [
+        "decimal(" + "0" * 5000 + "10,2)",
+        "decimal(10," + "0" * 5000 + "2)",
+        "decimal(" + "0" * 5000 + "10)",
+    ],
+)
+def test_a_long_run_of_zeros_in_a_decimal_parameter_is_refused_by_name(declared: str) -> None:
+    with pytest.raises(FluxError) as error:
+        parse_logical_type(declared)
+    assert error.value.code.code == "FLX-3001"
+
+
+@pytest.mark.parametrize(
     ("declared", "expected"),
     [
         ("decimal(10)", "DECIMAL(10,0)"),

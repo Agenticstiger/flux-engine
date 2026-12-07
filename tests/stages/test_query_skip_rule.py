@@ -36,6 +36,7 @@ SCHEMA = bundle_schema(
                 ("amount", "DECIMAL(10,2)"),
                 ("cost", "DECIMAL(10,2)"),
                 ("fee", "DECIMAL(10,2)"),
+                ("tip", "DECIMAL(10,2)"),
                 ("paid_on", "DATE"),
                 ("due_on", "DATE"),
                 ("club", "VARCHAR"),
@@ -50,9 +51,10 @@ BLOCK = Confidentiality(
     classification="confidential",
     tier=("distorted",),
     transforms=(
-        Transform("dues", "amount", "scale", "money"),
-        Transform("dues", "cost", "scale", "money"),
+        Transform("dues", "amount", "scale", "money", shared_factor=True),
+        Transform("dues", "cost", "scale", "money", shared_factor=True),
         Transform("dues", "fee", "scale", "fees"),
+        Transform("dues", "tip", "scale", "tips"),
         Transform("dues", "paid_on", "shift", "dates"),
         Transform("dues", "due_on", "shift", "dates"),
         Transform("dues", "club", "permute", "clubs"),
@@ -65,12 +67,12 @@ def _quiet_sqlglot() -> None:
     logging.getLogger("sqlglot").setLevel(logging.ERROR)
 
 
-def _named(sql: str) -> Optional[str]:
+def _named(sql: str, block: Confidentiality = BLOCK) -> Optional[str]:
     registry = read_consumers_block(
         {"queries": [{"id": "q", "sql": sql}]}, emits=frozenset({"dues", "account"}), where="c"
     )
     query = check_registry(registry, SCHEMA).queries[0]
-    return _absolute_value_of(BLOCK, query, SCHEMA)
+    return _absolute_value_of(block, query, SCHEMA)
 
 
 @pytest.mark.parametrize(
@@ -246,3 +248,140 @@ def test_a_scaled_or_shifted_column_against_a_summary_of_its_family_is_relative(
     sql: str, skipped: bool
 ) -> None:
     assert (_named(sql) is not None) is skipped
+
+
+#: ``tip`` is a scale family that says nothing of its factor, so it may be drawn for each contributor.
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT SUM(tip) / AVG(tip) FROM dues",
+        "SELECT MAX(tip) / MIN(tip) FROM dues",
+        "SELECT * FROM dues WHERE tip > (SELECT AVG(tip) FROM dues)",
+        "SELECT * FROM dues WHERE tip <= (SELECT MAX(tip) FROM dues)",
+        "SELECT * FROM dues WHERE tip > (SELECT SUM(tip) FROM dues)",
+        "SELECT * FROM dues WHERE (SELECT MAX(tip) FROM dues) > tip",
+    ],
+)
+def test_a_scale_family_without_a_shared_factor_is_skipped_for_a_ratio_and_an_extreme(
+    sql: str,
+) -> None:
+    assert _named(sql) == "dues.tip"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT SUM(amount) / SUM(cost) FROM dues",
+        "SELECT MAX(amount) / MIN(cost) FROM dues",
+        "SELECT * FROM dues WHERE amount > (SELECT AVG(amount) FROM dues)",
+        "SELECT * FROM dues WHERE amount <= (SELECT MAX(cost) FROM dues)",
+        "SELECT * FROM dues WHERE (SELECT MAX(amount) FROM dues) > cost",
+    ],
+)
+def test_a_scale_family_with_a_shared_factor_runs_the_same_questions(sql: str) -> None:
+    assert _named(sql) is None
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT COUNT(tip) FROM dues",
+        "SELECT COUNT(DISTINCT tip) FROM dues",
+        "SELECT * FROM dues WHERE tip IS NOT NULL",
+    ],
+)
+def test_count_forms_of_a_scale_family_stay_relative_whatever_it_says_of_its_factor(
+    sql: str,
+) -> None:
+    assert _named(sql) is None
+
+
+@pytest.mark.parametrize(
+    ("sql", "skipped"),
+    [
+        # A ratio is not invariant under a shift, and an extreme is not invariant under a permutation.
+        ("SELECT SUM(paid_on) / SUM(due_on) FROM dues", True),
+        ("SELECT MAX(club) FROM dues", True),
+        ("SELECT * FROM dues WHERE club > (SELECT MIN(club) FROM dues)", True),
+        # An order comparison within one shift family, and a shift column against an extreme, stay relative.
+        ("SELECT * FROM dues WHERE paid_on < due_on", False),
+        ("SELECT * FROM dues WHERE paid_on > (SELECT MIN(due_on) FROM dues)", False),
+    ],
+)
+def test_shift_and_permute_keep_their_own_rules(sql: str, skipped: bool) -> None:
+    assert (_named(sql) is not None) is skipped
+
+
+#: ``amount`` says its factor is shared and ``cost`` says nothing, though both are of one family.
+MIXED = Confidentiality(
+    classification="confidential",
+    tier=("distorted",),
+    transforms=(
+        Transform("dues", "amount", "scale", "money", shared_factor=True),
+        Transform("dues", "cost", "scale", "money"),
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT SUM(amount) / SUM(cost) FROM dues",
+        "SELECT SUM(cost) / SUM(amount) FROM dues",
+        "SELECT MAX(amount) / MIN(cost) FROM dues",
+        "SELECT * FROM dues WHERE amount > (SELECT AVG(amount) FROM dues)",
+        "SELECT * FROM dues WHERE cost > (SELECT AVG(cost) FROM dues)",
+        "SELECT * FROM dues WHERE amount <= (SELECT MAX(cost) FROM dues)",
+        "SELECT * FROM dues WHERE (SELECT MAX(amount) FROM dues) > cost",
+    ],
+)
+def test_a_scale_family_that_mixes_a_shared_entry_and_an_unstated_one_is_skipped(sql: str) -> None:
+    """A family counts as shared only when each of its entries says so."""
+    assert _named(sql, MIXED) is not None
+    assert _named(sql) is None, "the same question runs when each entry says so"
+
+
+def test_every_entry_of_the_family_saying_so_makes_it_shared() -> None:
+    sql = "SELECT SUM(amount) / SUM(cost) FROM dues"
+    assert _named(sql, MIXED) is not None
+    assert _named(sql) is None
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM dues WHERE tip >= (SELECT MIN(tip) FROM dues)",
+        "SELECT * FROM dues WHERE tip < (SELECT MAX(tip) FROM dues)",
+        "SELECT * FROM dues WHERE (SELECT MIN(tip) FROM dues) <= tip",
+    ],
+)
+def test_an_extreme_form_against_an_unshared_scale_family_is_skipped(sql: str) -> None:
+    assert _named(sql) == "dues.tip"
+
+
+def _with_quantile(sql: str, column: str) -> Optional[str]:
+    """The rule's answer for *sql* with its ``MAX(column)`` made ``QUANTILE(column, 0.5)``.
+
+    The registry admits no quantile function today, so the tree of the checked query is rewritten:
+    the rule reads the tree, and a quantile is a form it names beside the extremes.
+    """
+    import dataclasses
+
+    from sqlglot import exp
+
+    registry = read_consumers_block(
+        {"queries": [{"id": "q", "sql": sql}]}, emits=frozenset({"dues", "account"}), where="c"
+    )
+    query = check_registry(registry, SCHEMA).queries[0]
+    tree = query.tree.copy()
+    extreme = next(tree.find_all(exp.Max))
+    extreme.replace(exp.Quantile(this=extreme.this.copy(), quantile=exp.Literal.number("0.5")))
+    assert not list(tree.find_all(exp.Max))
+    return _absolute_value_of(BLOCK, dataclasses.replace(query, tree=tree), SCHEMA)
+
+
+def test_a_quantile_form_follows_the_familys_factor() -> None:
+    shared = "SELECT * FROM dues WHERE amount > (SELECT MAX(amount) FROM dues)"
+    unshared = "SELECT * FROM dues WHERE tip > (SELECT MAX(tip) FROM dues)"
+    assert _with_quantile(shared, "amount") is None
+    assert _with_quantile(unshared, "tip") == "dues.tip"

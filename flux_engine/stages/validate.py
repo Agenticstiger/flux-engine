@@ -340,14 +340,16 @@ def check_contract_grades(contract: Union[str, Path], profile: Union[str, Path])
     """Refuse (``FLX-4005``) a profile whose grade is below a labelled column's floor; no bundle needed.
 
     The contract is a FLUID contract, read as ``init`` reads it, and the profile is read as
-    ``plan`` reads the one a Simulation pins (ADR 0020). Each column the contract labels with a
+    ``plan`` reads the one a Simulation pins (ADR 0020), and one that cannot be read or is not a
+    profile gets the profile reader's own refusal (``FLX-5036``). Each column the contract labels with a
     sensitivity that has a floor is held to the built-in floor, through the check ``plan`` runs
     (:func:`flux_engine.governance.privacy.enforce_minimum_grades`), so the refusal is the same
     one and names at most ten columns below their minimum, then "and N more". The contract is
     first held to the FLUID schema as a bundle's is (:func:`flux_engine.seam.resolve.check_fluid_file`,
     ``FLX-3105``). A Simulation may raise a floor, a reference expose's labelled column is refused
     at any grade, and a generator plugin may lower the grade; none of those exists here, so
-    ``plan`` is left to check them. Every expose of the contract is held to the floor, because with
+    ``plan`` is left to check them. Every expose of the contract is compiled, so one that ``plan``
+    would refuse is refused here whether or not it labels a column, and every expose is held to the floor, because with
     no bundle the set a Simulation emits is unknown (``plan`` checks only the exposes it emits), so
     a contract with an unemitted expose that labels a column can be refused here where ``plan``
     would never grade it. Column names are built as ``plan`` builds them, NFC-normalised through
@@ -364,13 +366,21 @@ def check_contract_grades(contract: Union[str, Path], profile: Union[str, Path])
     )
     from flux_engine.seam.contract import compile_expose
     from flux_engine.seam.keys import declared_exposes
-    from flux_engine.seam.profile import load_profile
     from flux_engine.seam.resolve import check_fluid_file
+    from flux_stats.profile import load_profile_text
+    from flux_stats.spelling import refuse
 
     document, _ = _read_contract(Path(contract))
     check_fluid_file(Path(contract))
-    pinned = load_profile(Path(profile))
-    graded = grade_profile(pinned.document, pinned=True)
+    # No Simulation pins this profile, so a file that cannot be read or is not a profile is the
+    # profile reader's own refusal, and no question of which profile a Simulation pins.
+    try:
+        text = Path(profile).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        reason = exc.strerror if isinstance(exc, OSError) else "it is not UTF-8"
+        raise refuse("profile", f"the file at {profile} could not be read: {reason}") from exc
+    _, profile_document = load_profile_text(text, allow_emptied_entries=True)
+    graded = grade_profile(profile_document, pinned=True)
     exposes = declared_exposes(document)
     floors = effective_floors(None)
     labels = {
@@ -380,12 +390,13 @@ def check_contract_grades(contract: Union[str, Path], profile: Union[str, Path])
         ).items()
         if label in floors
     }
+    # Every expose is compiled, labelled or not, so one that plan would refuse is refused here.
+    columns = [
+        (expose_id, name)
+        for expose_id, expose in sorted(exposes.items())
+        for name in compile_expose(expose).column_names
+    ]
     if labels:
-        columns = [
-            (expose_id, name)
-            for expose_id, expose in sorted(exposes.items())
-            for name in compile_expose(expose).column_names
-        ]
         fixed = (
             graded.accounting.unreached({name for name, _ in columns}) if graded.accounting else ()
         )
