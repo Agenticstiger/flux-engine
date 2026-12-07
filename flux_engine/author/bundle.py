@@ -4596,6 +4596,7 @@ def author_bundle(inputs: AuthorInputs) -> AuthoredBundle:
             last_was_trial = True
             fallbacks.declined.update(fewer.reasons)
             fallbacks.unrated.update(fewer.rates)
+            fallbacks.pairs.clear()  # the pairs were counted on a draft that held the entries
         except _PeriodsCounted as counted:
             last_was_trial = True
             fallbacks.pairs.update(counted.pairs)
@@ -4620,9 +4621,9 @@ def _author_counting_pairs(inputs: AuthorInputs, fallbacks: _Fallbacks) -> Autho
     """:func:`_author_with_fallbacks`, written again once a plan has counted its periodic emits' pairs.
 
     The pass that counts is not one of :data:`_MOST_WIDENINGS`: it changes no range and no entry,
-    only the kinds of a periods entry. A pass that widens a range or leaves a date undated clears
-    the pairs, since the window and the history they were counted on may move, so they are
-    counted again on the bundle that pass writes.
+    only the kinds of a periods entry. A pass that widens a range, leaves a date undated or
+    declines an exposure or a rates entry clears the pairs, since the window, the history or the
+    draft they were counted on moves, so they are counted again on the bundle that pass writes.
     """
     try:
         return _author_with_fallbacks(inputs, fallbacks)
