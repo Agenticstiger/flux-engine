@@ -37,7 +37,8 @@ rendering for.
 precision and a scale, and "DECIMAL -> string at scale ``s``" has no
 meaning without one. Choosing a default scale here would quietly decide
 how every number in the stream is spelled, so an unparameterised decimal
-is refused by name.
+is refused by name. ``DECIMAL(p)`` is ``DECIMAL(p,0)``, as the SQL
+standard and FLUID SQL/1 read it: its scale is declared, as zero.
 """
 
 from __future__ import annotations
@@ -351,6 +352,11 @@ def _require_decimal_parameters(declared: str, raw_params: Optional[str]) -> Tup
     leaves the rendering scale undecided, and a default chosen here would
     silently fix the spelling of every number in the stream, so it is
     refused by name.
+
+    ``DECIMAL(p)`` is ``DECIMAL(p,0)``. That is no default chosen here: the
+    SQL standard sets an omitted scale to zero, and FLUID SQL/1 reads the
+    one-parameter form the same way, so the declaration already decides the
+    scale. The contract keeps its own spelling, and its digest is unchanged.
     """
     if raw_params is None:
         raise FluxError(
@@ -358,13 +364,34 @@ def _require_decimal_parameters(declared: str, raw_params: Optional[str]) -> Tup
             f"declared type {declared!r} carries no precision and scale; the closed set's "
             "member is DECIMAL(p,s), as in DECIMAL(18,4)",
         )
-    parts = [part.strip() for part in raw_params.split(",")]
-    if len(parts) != 2 or not all(part.isdigit() for part in parts):
+    parts = [_type_parameter(part) for part in raw_params.split(",")]
+    if len(parts) == 1:
+        if parts[0] is None or parts[0] < 1:
+            raise FluxError(
+                FLX_3001,
+                f"declared type {declared!r} does not carry a precision of at least 1, as in "
+                "DECIMAL(10), which reads as DECIMAL(10,0)",
+            )
+        return parts[0], 0
+    if len(parts) != 2 or parts[0] is None or parts[1] is None:
         raise FluxError(
             FLX_3001,
             f"declared type {declared!r} does not carry two integer parameters (p,s)",
         )
-    return int(parts[0]), int(parts[1])
+    return parts[0], parts[1]
+
+
+def _type_parameter(text: str) -> Optional[int]:
+    """A type parameter's value: ASCII digits, at most eighteen once leading zeros go, else ``None``.
+
+    A precision or a scale is an unsigned integer. A very wide decimal is planned (its grid is
+    only too fine to draw on), so the bound is a run of digits no type could mean, which keeps a
+    long digit run from ``int``; a digit of another script is no number.
+    """
+    digits = text.strip()
+    if not (digits.isascii() and digits.isdigit()) or len(digits.lstrip("0")) > 18:
+        return None
+    return int(digits)
 
 
 @dataclass(frozen=True)

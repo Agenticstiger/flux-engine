@@ -335,7 +335,8 @@ expose with no key and no relationship has no entry, and its digest does not mov
 ## 9. Value rendering (`seam/conform.py`)
 
 Closed `LogicalType` set: `STRING, INT, DECIMAL(p,s), BOOL, DATE, TIMESTAMP, JSON, BYTES`. FLUID types are
-normalised case-insensitively; anything outside the set fails by name (`FLX-3001`). Rendering: STRING → NFC string;
+normalised case-insensitively; anything outside the set fails by name (`FLX-3001`). `DECIMAL(p)` is `DECIMAL(p,0)`, as
+the SQL standard reads an omitted scale, and a `DECIMAL` with no parameter is refused. Rendering: STRING → NFC string;
 INT → JSON integer; DECIMAL → string at scale `s`; BOOL → JSON bool; DATE → `YYYY-MM-DD`; TIMESTAMP → RFC 3339 UTC
 with millisecond precision and `Z`; JSON → canonical JSON string; BYTES → base64 string. `float` → `FLX-3002`.
 
