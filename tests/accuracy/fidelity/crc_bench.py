@@ -58,7 +58,10 @@ ran.
 
 Pass criterion for a scored row: the k-marginal score is at least the AIM
 row's less ``--margin`` points, and the unique exact matches share is at most
-the AIM row's plus ``--uem-margin`` points. The default margin, 75, is read from the first
+the AIM row's plus the tolerance of the route the release used (0.86 points for MST, a fallback
+included, and 0.56 for AIM: the 0.5 point margin plus three measured spreads of that route's
+noise, see docs/accuracy/FIDELITY-BENCH.md); ``--uem-margin`` sets one value for every cell
+instead. The default margin, 75, is read from the first
 measured rows, which sit 24 (epsilon 1), 58 (epsilon 5) and 62 (epsilon 10) points below the AIM
 rows; it is a proposal to tighten as that gap closes, not a claim of parity. SDNist's k-marginal runs from 0 to
 1000 (higher is better); a unique exact match is a generated record equal to
@@ -195,8 +198,13 @@ UEM_TOLERANCE_AIM = uem_tolerance(DEFAULT_UEM_MARGIN, UEM_NOISE_SD_AIM)
 
 def route_tolerance(cliques: str) -> float:
     """The tolerance for a release made by the route named by *cliques* (a ``Release.label``):
-    AIM has its own measured spread; MST, a fallback to it included, has the larger one."""
-    return UEM_TOLERANCE_AIM if cliques == "AIM" else UEM_TOLERANCE_MST
+    AIM has its own measured spread; MST, a fallback to it included, has the larger one. A label
+    the bench does not make is refused, so no cell is ever given the wider bar by accident."""
+    if cliques == "AIM":
+        return UEM_TOLERANCE_AIM
+    if cliques in ("MST", FALLBACK_LABEL):
+        return UEM_TOLERANCE_MST
+    raise ValueError(f"no measured noise for the route {cliques!r}: AIM, MST or {FALLBACK_LABEL!r}")
 
 
 def cell_uem_margin(override: Optional[float], cliques: str) -> float:

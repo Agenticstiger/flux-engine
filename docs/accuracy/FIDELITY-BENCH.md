@@ -105,7 +105,7 @@ the measured spread instead, per route, as the margin (0.5) plus 3 standard devi
 They are `UEM_NOISE_SD_MST`, `UEM_NOISE_SD_AIM`, `UEM_NOISE_Z` and `uem_tolerance` in
 `crc_bench.py`; the route is the one the cell's release used, as the table's `Cliques` column
 names it. `--uem-margin` overrides both with one explicit margin. The highest MST draw seen, 0.62,
-is 0.24 under its bar, and the MST cell with the highest mean (0.46) is 3.4 standard deviations
+is 0.24 under its bar, and the MST cell with the highest mean (0.46) is 3.5 standard deviations
 under it; the highest AIM draw, 0.31, is 0.25 under its. The k-marginal bar (AIM less 75) and the
 two strict known gaps (`national2019` at epsilon 5 and 10) are unchanged.
 
@@ -220,7 +220,7 @@ share. The CI run measures it on all three excerpts. On the grid, this route's s
 rows' (0.00% at every cell) is 0.00%, 0.31% and 0.16% on ma2019, 0.01%, 0.26% and 0.47% on
 tx2019, and 0.24%, 0.03% and 0.02% on national2019, at epsilon 1, 5 and 10. The bar (AIM plus half
 a point) held in those runs, with thin headroom for tx2019 at epsilon 10 (0.47 against 0.5); the gate
-the bench uses now is the one set out under "Spread of the unique exact matches share" below.
+the bench uses now is the one set out under "Spread of the unique exact matches share" above.
 
 Delta is 1e-9. It sits far below 1/n, where n is the number of rows of the excerpt: 7,634 for
 ma2019 (1/n is about 1.3e-4), 9,276 for tx2019 (about 1.1e-4) and 27,253 for national2019
@@ -231,7 +231,7 @@ epsilon 5 and about 0.98 at epsilon 10.
 
 **Bar.** The k-marginal score is at least the AIM row's less 75 points, and the unique exact
 match share (on the grid, above) at most the AIM row's plus 0.56 points for an AIM release and 0.86 for an MST release (half a
-point plus three spreads of the route's noise, see below). The margin is a
+point plus three spreads of the route's noise, see above). The margin is a
 proposal read from the measured rows, which sit 24, 58 and 62 points below the AIM rows
 at epsilon 1, 5 and 10, not a claim of parity with AIM, and it is meant to tighten as the gap
 closes. The margin was calibrated on ma2019 and then confirmed there. The workflow scores ma2019, tx2019

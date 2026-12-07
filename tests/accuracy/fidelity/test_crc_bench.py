@@ -496,7 +496,12 @@ def test_the_tolerance_follows_the_route_the_release_used() -> None:
     assert crc_bench.route_tolerance("AIM") == crc_bench.UEM_TOLERANCE_AIM
     assert crc_bench.route_tolerance("MST") == crc_bench.UEM_TOLERANCE_MST
     assert crc_bench.route_tolerance(crc_bench.FALLBACK_LABEL) == crc_bench.UEM_TOLERANCE_MST
-    assert crc_bench.route_tolerance("-") == crc_bench.UEM_TOLERANCE_MST
+
+
+@pytest.mark.parametrize("label", ["-", "", "aim", "none", "AIM (x)"])
+def test_a_route_the_bench_does_not_know_is_refused_not_given_the_wider_bar(label: str) -> None:
+    with pytest.raises(ValueError, match="route"):
+        crc_bench.route_tolerance(label)
 
 
 def test_a_share_of_0_60_fails_an_aim_cell_and_passes_an_mst_cell() -> None:
