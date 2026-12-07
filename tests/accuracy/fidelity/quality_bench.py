@@ -280,8 +280,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     _write(options.out, stem, title, cases, options.seed, options.weaken)
     print(render_markdown(title, cases))
-    failed = any(not case.passed for case in cases)
-    return (0 if failed else 1) if options.weaken else (1 if failed else 0)
+    if options.weaken:
+        # Caught means the relating properties fail in every world, not that some case failed.
+        return 0 if weakness_caught(cases, names) else 1
+    return 1 if any(not case.passed for case in cases) else 0
 
 
 if __name__ == "__main__":

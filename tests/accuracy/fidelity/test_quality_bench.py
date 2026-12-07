@@ -102,3 +102,23 @@ def test_self_test_exits_zero_and_writes_both_tables(tmp_path: Path) -> None:
     table = (tmp_path / "quality.md").read_text(encoding="utf-8")
     assert "| Case | n | Result | Measured | Criterion |" in table
     assert f"score >= {QUALITY_BAR:.2f}" in table
+
+
+def test_a_weaken_run_alone_exits_zero_only_when_the_weakening_is_caught(
+    weakened_run: List[Case], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.accuracy.fidelity import quality_bench
+
+    monkeypatch.setattr(quality_bench, "_run", lambda names, seed, weaken: weakened_run)
+    assert main(["--weaken", "--world", "gym", "--out", str(tmp_path)]) == 0
+    # One unrelated case failing is not a caught weakening.
+    only_one = [
+        Case(c.case, c.n, not c.case.endswith("Cardinality"), c.measured, c.criterion)
+        for c in weakened_run
+    ]
+    monkeypatch.setattr(quality_bench, "_run", lambda names, seed, weaken: only_one)
+    assert main(["--weaken", "--world", "gym", "--out", str(tmp_path)]) == 1
+    # Nothing failing is not caught either.
+    passing = [Case(c.case, c.n, True, c.measured, c.criterion) for c in weakened_run]
+    monkeypatch.setattr(quality_bench, "_run", lambda names, seed, weaken: passing)
+    assert main(["--weaken", "--world", "gym", "--out", str(tmp_path)]) == 1
