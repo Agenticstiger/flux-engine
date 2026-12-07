@@ -2,9 +2,16 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""SDMetrics' fidelity metrics, computed from the profile S alone.
+"""SDMetrics' fidelity metrics: the first half from the profile S alone, the second from records.
 
-SDMetrics 0.33.0 (MIT, https://github.com/sdv-dev/SDMetrics) defines the
+The first half ports SDMetrics 0.33.0 and the second half SDMetrics 0.33.1 (both MIT,
+https://github.com/sdv-dev/SDMetrics). The two halves are separate: the first never reads a
+record, and the second reads nothing else.
+
+SDMetrics is not a dependency. Its ``copulas`` dependency is under the Business Source License
+1.1, which this project cannot depend on, and it reads records through pandas and scikit-learn.
+
+First half: from S alone. SDMetrics 0.33.0 defines the
 single-column and column-pair fidelity metrics a synthetic-data practitioner
 reads first. It computes them from DataFrames of records. The fidelity check
 never holds records on the committed side -- only S
@@ -37,7 +44,7 @@ Exact where the definition allows it: TV, KS and contingency are
 ``Fraction``\\ s; Pearson's ``r`` needs one square root and is evaluated in
 ``decimal`` at 50 digits.
 
-The second half of this module scores two worlds of records, a real one and a
+Second half: from records. This half scores two worlds of records, a real one and a
 synthetic one, the way SDMetrics 0.33.1 (MIT) scores a multi-table quality
 report and a diagnostic report. A world is a mapping of table name to a
 mapping of column name to a list of values, so the scores need NumPy and

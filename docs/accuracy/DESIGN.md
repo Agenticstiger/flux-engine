@@ -125,9 +125,12 @@ property reads, and `packages/flux-stats/src/flux_stats/definitions.py` holds
 one definition per statistic).
 Family 1 scores the same comparison with the metrics a synthetic-data
 practitioner already reads, and computes them from S alone. It never reads a
-record.
+record. (`tests/accuracy/fidelity/s_metrics.py` also has a second half that does
+read records, for the fidelity bench: it ports the SDMetrics 0.33.1 report
+properties and is described in [FIDELITY-BENCH.md](FIDELITY-BENCH.md). Family 1
+itself uses only the first half.)
 
-The definitions are borrowed from SDMetrics 0.33.0 (MIT): KSComplement,
+The definitions of Family 1 are borrowed from SDMetrics 0.33.0 (MIT): KSComplement,
 TVComplement, CorrelationSimilarity and ContingencySimilarity. SDMetrics
 computes them from DataFrames. Here they are reimplemented on aggregates
 (`tests/accuracy/fidelity/s_metrics.py`):
@@ -603,13 +606,18 @@ ADR 0003 holds throughout. Calibration and fidelity work from aggregates.
 Every record set in this program is synthetic, drawn by NumPy or by the
 engine itself from stated parameters. No test fits anything to record-level
 real data, and nothing imports SDV, which is BUSL-1.1. SDMetrics contributes
-definitions, not code.
+definitions, not code. The one exception is bar 1 of the fidelity bench
+([FIDELITY-BENCH.md](FIDELITY-BENCH.md)), which profiles public American Community
+Survey excerpts read from the NIST archive at run time; it sits outside the default
+test run, and no record of it is kept in the repository.
 
 ## Borrowed, not built
 
 | Component | Choice | Licence | Notes |
 |---|---|---|---|
-| Fidelity metric definitions | SDMetrics 0.33.0 | MIT | Definitions only, reimplemented on S. SDMetrics itself needs pandas and scikit-learn and reads records. |
+| Fidelity metric definitions | SDMetrics 0.33.0 (Family 1, on S) and 0.33.1 (the report properties of the fidelity bench, on records) | MIT | Definitions only, reimplemented in `s_metrics.py`. Not a dependency: SDMetrics requires `copulas`, which is under BUSL-1.1, and it reads records through pandas and scikit-learn. |
+| Utility and privacy scores of the fidelity bench | SDNist 2.4, latest release (built February 2024) | Public domain (NIST) | Run as a program in its own virtual environment, never imported: it pins old NumPy and pandas. |
+| Reference data and reference rows of the fidelity bench | NIST CRC Data and Metrics Archive 1.3 | Distributed by NIST | Read by range requests and checked against sha256 pins; no data is kept in the repository. |
 | Hypothesis tests, FDR control, exact intervals | scipy (`kstest`, `cramervonmises`, `anderson`, `chisquare`, `binomtest`, `ks_2samp`, `anderson_ksamp`, `false_discovery_control`) | BSD-3-Clause | scipy 1.17 added the `method` that gives `anderson` a p-value. |
 | Jensen-Shannon distance | `scipy.spatial.distance.jensenshannon` | BSD-3-Clause | |
 | ROC area | Mann-Whitney U from scipy, as `U / (n_pos * n_neg)` | BSD-3-Clause | No scikit-learn dependency for one number. |

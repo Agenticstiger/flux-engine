@@ -8,8 +8,9 @@ name: Fidelity bench
 # was profiled from (docs/accuracy/FIDELITY-BENCH.md). It is outside the
 # core install: nothing here is a required check, and nothing it installs
 # reaches a release. A pull request that changes the bench itself (its
-# directory or this file) runs the full matrix once, so a change to the bench
-# is measured before it merges; every other pull request skips it.
+# directory or this file) runs the full matrix on every push to it, a newer
+# push cancelling the stale run, so a change to the bench is measured before
+# it merges; every other pull request skips it.
 #
 #   quality   neutral multi-table worlds (a gym, a library, a garden) scored
 #             by the SDMetrics 0.33.1 report properties, reimplemented in
