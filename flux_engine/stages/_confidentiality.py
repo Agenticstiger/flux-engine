@@ -17,10 +17,13 @@ The key holds names and classes only: never a factor, an offset, a permutation o
 
 from __future__ import annotations
 
-from typing import Any, Collection, Dict, List, Mapping, Optional
+from typing import TYPE_CHECKING, Any, Collection, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from flux_stats.confidentiality import Confidentiality
 from flux_stats.profile import Profile
+
+if TYPE_CHECKING:
+    from flux_engine.stages.pipeline import EmitOutcome
 
 __all__ = [
     "CONFIDENTIALITY_PLAN_KEY",
@@ -28,9 +31,16 @@ __all__ = [
     "report_lines",
     "stream_confidentiality",
     "verify_report",
+    "written_columns",
 ]
 
 CONFIDENTIALITY_PLAN_KEY = "confidentiality"
+
+
+def written_columns(emits: Iterable["EmitOutcome"]) -> Dict[str, Tuple[str, ...]]:
+    """By expose, the columns each emit writes: every emit, drawn by the generator or by the
+    scenario, and its compiled columns without the hidden ones, which no stream writes."""
+    return {emit.resolved.expose_id: emit.expose.written.column_names for emit in emits}
 
 
 def _expose_entry(block: Confidentiality, table: str, written: Collection[str]) -> Dict[str, Any]:

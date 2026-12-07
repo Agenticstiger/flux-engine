@@ -998,17 +998,10 @@ def plan_with_result(
             from flux_engine.stages._confidentiality import (
                 CONFIDENTIALITY_PLAN_KEY,
                 confidentiality_document,
+                written_columns,
             )
 
-            stated = confidentiality_document(
-                pinned.profile,
-                {
-                    outcome.resolved.expose_id: [
-                        column.name for column in outcome.expose.columns if not column.hidden
-                    ]
-                    for outcome in result.emits
-                },
-            )
+            stated = confidentiality_document(pinned.profile, written_columns(result.emits))
             if stated is not None:
                 document[CONFIDENTIALITY_PLAN_KEY] = stated
         if pinned is not None or declared_generators(

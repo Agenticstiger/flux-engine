@@ -264,3 +264,42 @@ def test_a_table_the_plan_writes_nothing_of_keeps_its_class_and_no_column() -> N
     assert stated is not None
     for name, entry in stated["exposes"].items():
         assert set(entry) == {"classification"}, name
+
+
+def _column(name: str, *, hidden: bool = False) -> Any:
+    from flux_engine.seam.contract import CompiledColumn, parse_logical_type
+
+    return CompiledColumn(
+        name=name,
+        logical_type=parse_logical_type("TEXT"),
+        required=False,
+        declared_type="TEXT",
+        hidden=hidden,
+    )
+
+
+def test_every_emit_says_the_columns_it_writes_and_a_hidden_column_is_not_one() -> None:
+    """An emit drawn by the generator and one whose rows come from the scenario each say their
+    written columns; a hidden column, which no stream writes, is left out."""
+    from types import SimpleNamespace
+
+    from flux_engine.seam.contract import CompiledExpose
+    from flux_engine.stages._confidentiality import written_columns
+
+    drawn = SimpleNamespace(
+        plan=object(),
+        resolved=SimpleNamespace(expose_id="dues"),
+        expose=CompiledExpose(
+            expose_id="dues",
+            columns=(_column("dues_id"), _column("club"), _column("member", hidden=True)),
+        ),
+    )
+    scenario = SimpleNamespace(
+        plan=None,
+        resolved=SimpleNamespace(expose_id="visits"),
+        expose=CompiledExpose(expose_id="visits", columns=(_column("visit_id"),)),
+    )
+    assert written_columns([drawn, scenario]) == {
+        "dues": ("dues_id", "club"),
+        "visits": ("visit_id",),
+    }
