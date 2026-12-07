@@ -1,4 +1,4 @@
-# Profile request: normative specification (formats 1-0-0, 1-1-0, 1-2-0, 1-3-0 and 1-4-0)
+# Profile request: normative specification (formats 1-0-0, 1-1-0, 1-2-0, 1-3-0, 1-4-0 and 1-5-0)
 
 A profile request lists what a profiler must measure for a bundle. `fluxsim init`, given a
 FLUID contract and no profile, writes one (ADR 0018). A profiler reads it, measures exactly
@@ -11,7 +11,7 @@ with a table's `rowCount` and the metrics and statistics of the columns it names
 relationship and no fact.
 
 A request holds names and registered identifiers and, from format 1-4-0, whole numbers that weigh
-them against each other (section 9), and nothing else. It carries no record, no value of the data,
+them against each other (section 9) and, from format 1-5-0, a decimal share step (section 10), and nothing else. It carries no record, no value of the data,
 no budget and no answer: it is the list of questions. It is not one of the bundle's
 documents, as a profile is not, so it is not an input of `inputDigest` (ADR 0006): the one `init`
 writes with a bundle sits in the `requests/` subdirectory, which the loader does not read.
@@ -30,7 +30,7 @@ the document and opens no file: reading a file, and holding it to a size, is the
 
 | Key | Required | Holds |
 |---|---|---|
-| `_schemaURL` | yes | `https://agenticstiger.github.io/flux/engine/spec/profile-request/1-0-0/FluxProfileRequest.json`, or, for a request that asks for date pairs, a calendar or an exposure (sections 2 and 3) or uses an addition of section 6, `https://agenticstiger.github.io/flux/engine/spec/profile-request/1-1-0/FluxProfileRequest.json`, or, for a request that uses an addition of section 7, `https://agenticstiger.github.io/flux/engine/spec/profile-request/1-2-0/FluxProfileRequest.json`, or, for a request that uses an addition of section 8, `https://agenticstiger.github.io/flux/engine/spec/profile-request/1-3-0/FluxProfileRequest.json`, or, for a request that holds `weights` (section 9), `https://agenticstiger.github.io/flux/engine/spec/profile-request/1-4-0/FluxProfileRequest.json`. Any other string is refused. It names the format and its version, as a profile's names its own; the reader compares the string, and no JSON Schema document is published for a request's format. |
+| `_schemaURL` | yes | `https://agenticstiger.github.io/flux/engine/spec/profile-request/1-0-0/FluxProfileRequest.json`, or, for a request that asks for date pairs, a calendar or an exposure (sections 2 and 3) or uses an addition of section 6, `https://agenticstiger.github.io/flux/engine/spec/profile-request/1-1-0/FluxProfileRequest.json`, or, for a request that uses an addition of section 7, `https://agenticstiger.github.io/flux/engine/spec/profile-request/1-2-0/FluxProfileRequest.json`, or, for a request that uses an addition of section 8, `https://agenticstiger.github.io/flux/engine/spec/profile-request/1-3-0/FluxProfileRequest.json`, or, for a request that holds `weights` (section 9), `https://agenticstiger.github.io/flux/engine/spec/profile-request/1-4-0/FluxProfileRequest.json`, or, for a request that holds `tier`, `coarsening` or `transforms` (section 10), `https://agenticstiger.github.io/flux/engine/spec/profile-request/1-5-0/FluxProfileRequest.json`. Any other string is refused. It names the format and its version, as a profile's names its own; the reader compares the string, and no JSON Schema document is published for a request's format. |
 | `contract` | no | `{ digest }`: the `jcs-document` digest of the contract the request was made from, so a profiler and `init` can tell that a request and a contract belong together. |
 | `encoding` | no | `{ fractionalBits, rounding }`: the grid the profile's encoded quantities are formed on (PROFILE-SPEC.md section 2). `rounding` is `floor`. Absent means 16 fractional bits. |
 | `tables` | yes | One entry per table, keyed by the FLUID `exposeId` (section 2). |
@@ -38,6 +38,9 @@ the document and opens no file: reading a file, and holding it to a size, is the
 | `facts` | no | The fact shares asked of the rules of the contract (section 4). |
 | `queries` | no | Format 1-1-0: the consumers' queries a profiler answers (section 6). |
 | `weights` | no | Format 1-4-0: how a profiler that releases under differential privacy should divide its budget among the classes of statistics asked, relative to each other (section 9). |
+| `tier` | no | Format 1-5-0: `full` or `coarse`, how coarsely a profiler releases the sensitive columns (section 10). |
+| `coarsening` | no | Format 1-5-0: limits that tighten the profiler's own for a coarse release (section 10). |
+| `transforms` | no | Format 1-5-0: the columns a profiler transforms before it releases them, and how (section 10). |
 
 A name (a table, a column, a rule, a fact) is a non-empty string of at most 512 characters, in
 Unicode Normalization Form C, with no control, format or separator character. The one
@@ -104,7 +107,7 @@ and `workload` additions of section 6, all optional, and changes nothing 1-0-0 s
 asks for none of them is written as 1-0-0, byte for byte as before, so a profiler that reads only
 1-0-0 reads every request that asks for none. A document that names 1-0-0 and holds an addition of
 1-1-0 is refused with `FLX-5038`, naming the addition, since a reader of 1-0-0 would otherwise
-ignore what it does not know. A request that names 1-0-0 or 1-1-0 and holds an addition of 1-2-0 is refused with `FLX-5038`, naming the addition and the format to name. A request that asks for none of the additions of 1-2-0 keeps the format it named before and its bytes. A request that names 1-0-0, 1-1-0 or 1-2-0 and holds an addition of 1-3-0 is refused with `FLX-5038`, naming the addition and the format to name, and a request that asks for none of the additions of 1-3-0 keeps the format it named before and its bytes. A request that names 1-0-0, 1-1-0, 1-2-0 or 1-3-0 and holds `weights` is refused with `FLX-5038`, naming the addition and the format to name, and a request that holds no `weights` keeps the format it named before and its bytes. A reader of format 1-4-0 reads formats 1-0-0, 1-1-0, 1-2-0, 1-3-0 and 1-4-0 and refuses any other URL. The reader `flux_stats.request` reads formats 1-0-0 to 1-4-0 and refuses any other URL.
+ignore what it does not know. A request that names 1-0-0 or 1-1-0 and holds an addition of 1-2-0 is refused with `FLX-5038`, naming the addition and the format to name. A request that asks for none of the additions of 1-2-0 keeps the format it named before and its bytes. A request that names 1-0-0, 1-1-0 or 1-2-0 and holds an addition of 1-3-0 is refused with `FLX-5038`, naming the addition and the format to name, and a request that asks for none of the additions of 1-3-0 keeps the format it named before and its bytes. A request that names 1-0-0, 1-1-0, 1-2-0 or 1-3-0 and holds `weights` is refused with `FLX-5038`, naming the addition and the format to name, and a request that holds no `weights` keeps the format it named before and its bytes. A request that names an earlier format and holds `tier`, `coarsening` or `transforms` is refused with `FLX-5038`, naming the addition and the format to name, and a request that holds none of them keeps the format it named before and its bytes. A reader of format 1-5-0 reads formats 1-0-0, 1-1-0, 1-2-0, 1-3-0, 1-4-0 and 1-5-0 and refuses any other URL. Format 1-5-0 is defined here; the reader `flux_stats.request` reads formats 1-0-0 to 1-4-0 until its reader follows, and refuses any other URL.
 
 ## 6. Format 1-1-0: consumer queries and a column workload
 
@@ -326,3 +329,53 @@ statistic in every class asked, more when it releases none in some): each class 
 A first request for a contract whose versioned table also asks for rank correlations and clique columns holds
 `weights: { cliques: 1, columns: 1, history: 3, rankCorrelations: 1 }`. Any other request `init` writes holds
 no weights, and keeps the format and the bytes it had.
+
+## 10. Format 1-5-0: a tier and transforms
+
+Format 1-5-0 holds everything 1-4-0 does and adds three optional keys at the top of the document: `tier`, `coarsening`
+and `transforms`. A request that holds any of them names
+`https://agenticstiger.github.io/flux/engine/spec/profile-request/1-5-0/FluxProfileRequest.json`. They ask a profiler how
+confidential its release should be (PROFILE-SPEC.md section 5c). They ask for no statistic of their own, and they mean
+nothing to a profiler that releases nothing about a sensitive column.
+
+**`tier`** is `full` or `coarse`. Absent means `full`. A profiler that cannot release the tier refuses such a request before
+it reads a record.
+
+**`coarsening`** holds `maxBins`, `maxLevels` and `shareStep`, each optional, with the bounds and the meaning they have
+in PROFILE-SPEC.md section 5c. It is allowed only with `tier: coarse`. A profiler has limits of its own and applies the
+stricter of its own and a request's: a request tightens a limit and never loosens it, and a limit it leaves out is
+the profiler's. For `maxBins` and `maxLevels` a smaller value is stricter, and for `shareStep` a larger one.
+
+**`transforms`** is a list of one or more `{ table, column, kind }`. `table` is a key of `tables`, and `column` a column
+that entry names. `kind` is `scale` for a `number` column, `shift` for a `timestamp` column and `permute` for a
+`category` column. A column is named once, and the list is sorted by `table` and then by `column`. A request names a
+transform and never its parameter: no factor, no offset, no permutation and no secret. A profiler forms the families
+from the contract and draws each parameter from a secret that stays with its owner (PROFILE-SPEC.md section 5c).
+
+A profiler that answers writes a `confidentiality` block that names the tier it released, and holds each transform it
+applied. It may state more than a request asks for and never less: a profile that answers a coarse request is coarse,
+and each transform a request names is in the profile's `transforms`. A profiler that answers a transform states, for
+that column, a sensitivity of `confidential` or `restricted`, or its table's classification is one of them, since a
+transformed column is sensitive (PROFILE-SPEC.md section 5c). The reader refuses with `FLX-5038`: a tier that is
+neither `full` nor `coarse`, a `coarsening` beside any other tier, a limit outside its bounds, a transform of a column that
+`tables` does not name or whose kind does not fit its domain, a column named twice, and a `transforms` list that is
+empty or not sorted.
+
+```yaml
+_schemaURL: https://agenticstiger.github.io/flux/engine/spec/profile-request/1-5-0/FluxProfileRequest.json
+tables:
+  dues:
+    rowCount: true
+    columns:
+      amount: { domain: number, metrics: [sum], statistics: [marginalHistogram/1] }
+      paid_on: { domain: timestamp, metrics: [min, max] }
+tier: coarse
+coarsening:
+  maxBins: 4
+transforms:
+  - { table: dues, column: amount, kind: scale }
+  - { table: dues, column: paid_on, kind: shift }
+```
+
+**What a request still does not hold.** No factor, offset or permutation, no secret and no value of the data. The tier and
+the transforms are a consumer's ask, chosen from the contract and from public information, before any record is read.
