@@ -416,9 +416,11 @@ def validate_grades(contract: Union[str, Path], profile: Union[str, Path]) -> St
             "simulations": {},
             "grade": grade,
             "labelledColumns": labelled,
+            "ledgerCeilingChecked": False,
         },
         stdout=(
             f"{contract}: valid; the profile grades {grade}, which meets the floor of each of "
-            f"the {labelled} labelled column(s)"
+            f"the {labelled} labelled column(s); the privacy ledger ceiling was not checked, "
+            "because it needs a Simulation"
         ),
     )

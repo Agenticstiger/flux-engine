@@ -94,6 +94,14 @@ def test_a_private_release_that_meets_the_floor_passes(tmp_path: Path) -> None:
     assert _listing(tmp_path) == before
 
 
+def test_a_pass_says_the_ledger_ceiling_was_not_checked(tmp_path: Path) -> None:
+    contract = _labelled(tmp_path, {"tier": "restricted", "plan": "pii"})
+    result = validate_grades(contract, _private_profile(tmp_path))
+    assert result.exit_code == 0, result.stderr
+    assert result.artifacts["ledgerCeilingChecked"] is False
+    assert "privacy ledger ceiling was not checked, because it needs a Simulation" in result.stdout
+
+
 def test_a_contract_that_labels_nothing_passes_at_any_grade(tmp_path: Path) -> None:
     result = validate_grades(GYM / "contract.fluid.yaml", GYM / "profile.json")
     assert result.exit_code == 0, result.stderr
@@ -124,7 +132,8 @@ def test_the_command_says_valid_for_a_private_release(
     contract = _labelled(tmp_path, {"tier": "restricted"})
     profile = _private_profile(tmp_path)
     assert main(["validate", "--contract", str(contract), "--profile", str(profile)]) == 0
-    assert "valid" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "valid" in out and "privacy ledger ceiling was not checked" in out
 
 
 def test_the_command_prints_the_validate_envelope_as_json(
@@ -138,6 +147,7 @@ def test_the_command_prints_the_validate_envelope_as_json(
     assert document["ok"] is True
     assert document["artifacts"]["grade"] == "P3"
     assert document["artifacts"]["fluidDocuments"] == 1
+    assert document["artifacts"]["ledgerCeilingChecked"] is False
 
 
 def test_a_bundle_and_a_contract_together_are_refused(
