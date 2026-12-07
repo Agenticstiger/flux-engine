@@ -24,7 +24,6 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, List
 
-import pyarrow.parquet as pq
 import pytest
 import yaml
 
@@ -34,6 +33,7 @@ from flux_engine.stages.plan import plan as plan_stage
 from flux_engine.stages.verify import verify as verify_stage
 from flux_stats.fidelity import expose_from_contract
 from tests.cli.test_init_dates import Written
+from tests.pyarrow_gate import pyarrow_or_skip
 
 pytestmark = pytest.mark.integration
 
@@ -171,6 +171,9 @@ def test_init_declares_a_one_value_key_over_that_one_key(written: Written) -> No
 def test_the_one_key_generates_and_every_child_points_at_it(
     written: Written, tmp_path: Path
 ) -> None:
+    pyarrow_or_skip()
+    import pyarrow.parquet as pq
+
     state, out = tmp_path / "state", tmp_path / "pq"
     run_id = _planned(written, state)
     applied = apply_stage(written.directory, state_dir=state, run_id=run_id, sink=f"parquet:{out}")

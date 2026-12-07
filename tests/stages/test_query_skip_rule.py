@@ -6,7 +6,8 @@
 
 A question that references a transformed column is skipped unless it is one of the provably relative
 forms: a count or a share of rows, a ratio of two quantities of one scale family, or an order
-comparison between two columns of one shift family. Everything else that reads such a column (a
+comparison between two columns of one shift family. A scale family counts as relative only when every
+entry of the family says ``sharedFactor: true``. Everything else that reads such a column (a
 negation, a function, arithmetic, a case, a cast, a window, a form that cannot be resolved) is skipped.
 """
 

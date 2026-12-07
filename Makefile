@@ -567,7 +567,7 @@ test-stats-alone:
 # `python -m pytest`, because the suite's conftest imports the `tests` package from the current
 # directory: the tests' own process then holds the engine's source tree, while every `fluxsim`
 # they start, and the distribution they check, are the installed wheels. The wheels
-# are named on the install line, so the 0.15 line of the engine and flux-stats that the
+# are named on the install line, so the 0.16 line of the engine and flux-stats that the
 # package requires resolves from them and not from an index. The package goes in with its
 # `model-signing` extra, the library that checks a model's signature bundle, and the package's
 # tests run under FLUX_MODEL_SIGNING_REQUIRED=1, which turns a signature test's skip into a

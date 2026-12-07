@@ -41,7 +41,7 @@ def __getattr__(name: str) -> Any:
         try:
             __version__ = metadata.version("flux-engine-agentic")
         except metadata.PackageNotFoundError:  # pragma: no cover - a source tree
-            __version__ = "0.15.0"
+            __version__ = "0.16.0"
         globals()["__version__"] = __version__
         return __version__
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
