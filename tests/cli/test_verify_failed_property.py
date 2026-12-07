@@ -125,7 +125,16 @@ def test_an_ungrouped_property_outside_its_margin_is_named(
     assert exit_code == 1
     assert stderr.splitlines() == [f"{EXPOSE_ID}: fidelity check failed", f"  {line}"]
     leg = stdout.splitlines().index(f"  fidelity {EXPOSE_ID}: failed")
-    assert stdout.splitlines()[leg + 1 :] == [f"    {line}"]
+    assert stdout.splitlines()[leg + 1 :] == [
+        f"    {line}",
+        "  scorecard: overall 1 against what the bundle declares "
+        "(covers 1 of 4 columns, 0 of 0 relationships)",
+        "    dimensions: structure 1; not measured: marginals, joint, crossTable, temporal, "
+        "invariants, queries, defects",
+        "    table payment_recovery_moment: 1 (1 of 2 properties scored, 1 censored); "
+        "covers 1 of 4 columns, 0 of 0 relationships",
+        "    credibility payment_recovery_moment: measured 1 meets minCredibility 0.7",
+    ]
 
     exit_code, stdout, _ = _verify(applied, slice_rows, tmp_path, capsys, "--json")
     outcome, error = _fidelity_json(stdout)

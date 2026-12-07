@@ -146,7 +146,7 @@ def test_a_threshold_that_could_never_be_read_as_written_is_refused(
 
 def test_a_scorecard_needs_a_pinned_profile() -> None:
     detail = _refusal({"thresholds": {"overall": {"mustBeGreaterThan": "0.5"}}}, pinned=False)
-    assert "formed against a pinned profile" in detail
+    assert "read only against a pinned profile" in detail
 
 
 def test_the_plan_records_the_thresholds_and_reads_them_back() -> None:

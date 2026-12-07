@@ -228,6 +228,15 @@ def test_a_profiled_run_with_no_scored_histogram_says_so() -> None:
     assert "nothing to draw" in render_population_section([])
 
 
+def test_a_run_scored_against_its_declarations_says_no_chart_is_drawn() -> None:
+    text = render_population_section([], declared=True)
+    assert text == (
+        "This run was scored against what its bundle declares, so no population chart is drawn."
+    )
+    assert "profile" not in text
+    _gated(text)
+
+
 def _gated(text: str) -> None:
     """The report's own refusal of a reserved word, over a rendered section."""
     from flux_engine.evidence.report import require_no_banned_words
