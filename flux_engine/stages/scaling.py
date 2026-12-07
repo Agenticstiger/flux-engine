@@ -48,7 +48,7 @@ from flux_engine.core.sizing import (
 )
 from flux_engine.generator.conditions import scaled_counts
 from flux_engine.seam.conditions import CONDITIONS_KEY
-from flux_engine.seam.contract import LogicalKind
+from flux_engine.seam.contract import LogicalKind, LogicalType
 from flux_engine.seam.history import HISTORY_KEY
 from flux_engine.seam.resolve import ResolvedEmit
 
@@ -150,9 +150,17 @@ def _range_bounds(declared_range: Mapping[str, Any]) -> Optional[Tuple[Decimal, 
 
 
 def _scale_column(
-    name: str, declared: Mapping[str, Any], kind: LogicalKind, scale: Decimal
+    name: str, declared: Mapping[str, Any], logical: LogicalType, scale: Decimal
 ) -> Mapping[str, Any]:
-    """One key column's declaration with its range and bins grown from their low end."""
+    """One key column's declaration with its range and bins grown from their low end.
+
+    A scaled table keeps at least one row, so a scale that cuts a range to its low end or below
+    leaves the range of one value, declared alone, since bins are strictly increasing and one
+    value has no width to bin. Only a whole key's range may be one value (its range is closed,
+    SEAM-FIDELITY-SPEC section 1): :func:`_scaled_columns` refuses any other column so cut.
+    A decimal range of one value grows by whole steps of its grid, as an integer one does.
+    """
+    kind = logical.kind
     if kind not in (LogicalKind.INT, LogicalKind.DECIMAL):
         return declared
     whole = kind is LogicalKind.INT
@@ -163,14 +171,17 @@ def _scale_column(
         if ends is None:
             return declared
         low, high = ends
-        end = _scaled_span(low, high, scale, whole=whole)
-        if end <= low:
-            raise FluxError(
-                FLX_3405,
-                f"{scale_text(scale)} leaves the key column {name} (range {declared_range['min']} "
-                f"to {declared_range['max']}) with fewer than two values; use a larger --scale",
-            )
+        if low == high and not whole:
+            step = Decimal((0, (1,), -(logical.scale or 0)))
+            end = low + (scale.to_integral_value(ROUND_HALF_UP) - 1) * step
+        else:
+            end = _scaled_span(low, high, scale, whole=whole)
+        end = max(end, low)
         result["range"] = {**declared_range, "max": format(end, "f")}
+        if end == low:
+            result.pop("bins", None)
+            result.pop("binWeights", None)
+            return result
         bins = declared.get("bins")
         if isinstance(bins, list):
             edges = _scaled_bins(name, bins, (low, high, end), scale, whole)
@@ -178,6 +189,16 @@ def _scale_column(
                 return declared
             result["bins"] = edges
     return result
+
+
+def _refuse_one_value(name: str, declared: Mapping[str, Any], scale: Decimal) -> None:
+    """Refuse (``FLX-3405``) a scale that leaves a column that is no whole key one value."""
+    declared_range = declared["range"]
+    raise FluxError(
+        FLX_3405,
+        f"{scale_text(scale)} leaves the key column {name} (range {declared_range['min']} "
+        f"to {declared_range['max']}) with fewer than two values; use a larger --scale",
+    )
 
 
 def child_rows_note(scale: Decimal) -> str:
@@ -282,18 +303,27 @@ def _scaled_columns(
     """The declarations of *columns* with each key column's range and bins grown (:func:`_scale_column`)."""
     from flux_engine.generator.relations import related_columns
 
-    kinds: Dict[str, LogicalKind] = {
-        column.name: column.logical_type.kind for column in resolved.compile().columns
+    kinds: Dict[str, LogicalType] = {
+        column.name: column.logical_type for column in resolved.compile().columns
     }
     keyed = related_columns(resolved.keys) | _natural_columns(resolved)
-    return {
-        name: (
-            _scale_column(name, declared, kinds[name], scale)
-            if name in keyed and name in kinds and isinstance(declared, Mapping)
-            else declared
-        )
-        for name, declared in columns.items()
-    }
+    whole_keys = resolved.keys.one_column_keys if resolved.keys is not None else frozenset()
+    scaled: Dict[str, Any] = {}
+    for name, declared in columns.items():
+        if name not in keyed or name not in kinds or not isinstance(declared, Mapping):
+            scaled[name] = declared
+            continue
+        scaled[name] = _scale_column(name, declared, kinds[name], scale)
+        cut = scaled[name].get("range")
+        if name not in whole_keys and cut is not declared.get("range") and _one_value(cut):
+            _refuse_one_value(name, declared, scale)
+    return scaled
+
+
+def _one_value(declared_range: Any) -> bool:
+    """Whether a scaled range holds one value: its ``max`` is its ``min``."""
+    ends = _range_bounds(declared_range) if isinstance(declared_range, Mapping) else None
+    return ends is not None and ends[0] == ends[1]
 
 
 def widened_columns(resolved: ResolvedEmit, scale: Decimal) -> FrozenSet[str]:
@@ -418,7 +448,7 @@ def _scaled_width(low: int, high: int, declared: int, rows: int) -> Optional[int
     if _scaled_rows(declared, scale) != rows:
         return None
     end = _scaled_span(Decimal(low), Decimal(high), scale, whole=True)
-    return int(end) - low + 1 if end > low else None
+    return int(end) - low + 1 if end >= low else None
 
 
 def floored_rows(

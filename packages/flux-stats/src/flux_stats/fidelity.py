@@ -154,7 +154,8 @@ FLX_3001: ErrorCode = register(
     "to use it. Binary floating-point types (float, double, real) are "
     "refused deliberately: no float may appear in a hashed value, so a "
     "column of them has no rendering. A decimal must carry its precision "
-    "and scale, as DECIMAL(18,4) does.",
+    "and scale, as DECIMAL(18,4) does; DECIMAL(10) carries scale 0, as SQL "
+    "reads it.",
 )
 
 FLX_5030: ErrorCode = register(
@@ -454,6 +455,91 @@ class DeclaredExpose:
     #: The names of the relationships the expose declares as the child
     #: (``semantics.relationships``), which a ``groupBy`` may reach a linked row's column through.
     relationship_names: Tuple[str, ...] = ()
+    #: The columns that are a whole key on their own, sorted: a ``primary`` or ``unique``
+    #: entity's column, the one ``toColumns`` column of a relationship that targets the expose,
+    #: and the one ``fromColumns`` column of a ``one_to_one`` relationship it declares, the last
+    #: two unless the expose declares a validity window. A key's range is closed, so its
+    #: ``min`` may equal its ``max`` (SEAM-FIDELITY-SPEC section 1).
+    key_columns: Tuple[str, ...] = ()
+
+
+def _entries(holder: Any, name: str) -> Tuple[Mapping[str, Any], ...]:
+    """The mappings of the list *holder* names *name*; none when it is not a list."""
+    listed = holder.get(name) if isinstance(holder, Mapping) else None
+    if not isinstance(listed, Sequence) or isinstance(listed, (str, bytes)):
+        return ()
+    return tuple(entry for entry in listed if isinstance(entry, Mapping))
+
+
+#: The FLUID versions whose contracts declare keys, as the engine's key compiler reads them.
+KEYED_FLUID_VERSIONS: Tuple[str, ...] = ("0.7.7",)
+
+
+def _one_column(columns: Any) -> Optional[str]:
+    """The column of a one-column list of names, else ``None``."""
+    if isinstance(columns, Sequence) and not isinstance(columns, (str, bytes)):
+        if len(columns) == 1 and isinstance(columns[0], str):
+            return nfc(columns[0])
+    return None
+
+
+def _has_validity_window(semantics: Any) -> bool:
+    """Whether *semantics* declares a start or an end of a validity window."""
+    for dimension in _entries(semantics, "dimensions"):
+        params = dimension.get("typeParams")
+        validity = params.get("validityParams") if isinstance(params, Mapping) else None
+        if isinstance(validity, Mapping) and (validity.get("isStart") or validity.get("isEnd")):
+            return True
+    return False
+
+
+def _first_exposes(document: Mapping[str, Any]) -> Dict[str, Mapping[str, Any]]:
+    """Each expose with a string ``exposeId``, by NFC id; the first of a repeated id wins."""
+    found: Dict[str, Mapping[str, Any]] = {}
+    for entry in _entries(document, "exposes"):
+        if isinstance(entry.get("exposeId"), str):
+            found.setdefault(nfc(entry["exposeId"]), entry)
+    return found
+
+
+def _entity_keys(semantics: Any) -> List[Optional[str]]:
+    """The columns of the expose's ``primary`` and ``unique`` entities."""
+    found: List[Optional[str]] = []
+    for entity in _entries(semantics, "entities"):
+        expr = entity.get("expr", entity.get("name"))
+        if entity.get("type") in ("primary", "unique") and isinstance(expr, str):
+            found.append(nfc(expr))
+    return found
+
+
+def _linked_keys(exposes: Mapping[str, Mapping[str, Any]], wanted: str) -> List[Optional[str]]:
+    """The one column a relationship targets on *wanted*, and its own ``one_to_one`` columns."""
+    found: List[Optional[str]] = []
+    for expose_id, entry in exposes.items():
+        for link in _entries(entry.get("semantics"), "relationships"):
+            target = link.get("to")
+            if isinstance(target, str) and nfc(target) == wanted:
+                found.append(_one_column(link.get("toColumns")))
+            own = expose_id == wanted and link.get("cardinality") == "one_to_one"
+            if own and isinstance(target, str) and nfc(target) in exposes:
+                found.append(_one_column(link.get("fromColumns")))
+    return found
+
+
+def _key_columns(document: Mapping[str, Any], wanted: str, names: Sequence[str]) -> Tuple[str, ...]:
+    """The columns of expose *wanted* that are a whole key on their own (see ``key_columns``).
+
+    The rule of the engine's key compiler: nothing for a FLUID version that declares no keys,
+    and the first expose of a repeated id.
+    """
+    if document.get("fluidVersion") not in KEYED_FLUID_VERSIONS:
+        return ()
+    exposes = _first_exposes(document)
+    semantics = exposes.get(wanted, {}).get("semantics")
+    keys = _entity_keys(semantics)
+    if not _has_validity_window(semantics):
+        keys += _linked_keys(exposes, wanted)
+    return tuple(sorted({key for key in keys if key is not None and key in names}))
 
 
 def expose_from_contract(document: Mapping[str, Any], expose_id: str) -> DeclaredExpose:
@@ -502,6 +588,7 @@ def expose_from_contract(document: Mapping[str, Any], expose_id: str) -> Declare
             column_names=tuple(names),
             column_types=MappingProxyType(dict(sorted(types.items()))),
             relationship_names=links,
+            key_columns=_key_columns(document, wanted, names),
         )
     raise FluxError(FLX_5030, f"contract declares no expose {expose_id!r}")
 
@@ -1255,8 +1342,12 @@ def _parse_column(
     expose_columns: Tuple[str, ...],
     declared_type: str = "",
     relationships: Sequence[str] = (),
+    key: bool = False,
 ) -> Optional[ColumnDeclaration]:
     """Parse one ``fidelity.columns`` entry, or return ``None``.
+
+    *key* says the column is a whole key on its own: its range is closed, so a ``min``
+    equal to its ``max`` is a range of one key (SEAM-FIDELITY-SPEC section 1).
 
     ``None`` means "this entry declares nothing the *check* consumes" --
     the shared key set (:data:`COLUMN_KEYS`) also carries the generator's
@@ -1330,7 +1421,7 @@ def _parse_column(
                 FLX_5030,
                 f"fidelity.columns.{name}.range mixes a decimal bound with a timestamp bound",
             )
-        if upper <= lower:
+        if upper < lower or (upper == lower and not key):
             raise FluxError(FLX_5030, f"fidelity.columns.{name}.range is empty or inverted")
         if "maxCardinality" in mapping:
             raise FluxError(
@@ -1873,6 +1964,7 @@ def parse_fidelity_block(
         raise FluxError(FLX_5034, "fidelity.columns declares no column")
     expose_columns = tuple(nfc(name) for name in expose.column_names)
     relationships = tuple(nfc(name) for name in getattr(expose, "relationship_names", ()))
+    keys = frozenset(nfc(name) for name in getattr(expose, "key_columns", ()))
     declared_types = {
         nfc(str(name)): str(spelling)
         for name, spelling in getattr(expose, "column_types", {}).items()
@@ -1881,7 +1973,12 @@ def parse_fidelity_block(
     for key in sorted(nfc(str(name)) for name in raw_columns):
         original = next(name for name in raw_columns if nfc(str(name)) == key)
         declaration = _parse_column(
-            key, raw_columns[original], expose_columns, declared_types.get(key, ""), relationships
+            key,
+            raw_columns[original],
+            expose_columns,
+            declared_types.get(key, ""),
+            relationships,
+            key=key in keys,
         )
         # A column declared only with the generator's draw parameters is
         # legal and has nothing for the check to compare; it is simply

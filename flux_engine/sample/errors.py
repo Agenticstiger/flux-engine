@@ -50,11 +50,12 @@ FLX_3411: ErrorCode = register(
 FLX_3412: ErrorCode = register(
     "FLX-3412",
     "a column's type is one fluxsim sample does not make values for",
-    "A sample makes values for the scalar FLUID types (text, integers, `decimal(p, s)`, binary "
+    "A sample makes values for the scalar FLUID types (text, integers, `decimal(p, s)` and "
+    "`decimal(p)`, which is `decimal(p, 0)`, binary "
     "floating point drawn as decimals, booleans, dates, timestamps, uuids and bytes) and for "
     "structs, arrays and maps in either notation, the column-object one (`fields`, `element`, "
     "`key`, `value`) or the type string (`ARRAY<STRUCT<a INT>>`). It refuses a time of day, an "
-    "interval, a geospatial type and a sketch, a `decimal` without a precision and a scale or "
+    "interval, a geospatial type and a sketch, a `decimal` without a precision or "
     "with a scale outside `0 <= s <= p`, a type string it cannot read, and a column name holding "
     "a control separator. The message names the column, by its path, and the type as written.",
 )

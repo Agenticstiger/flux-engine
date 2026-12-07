@@ -211,11 +211,17 @@ def test_a_key_left_short_by_a_scale_is_told_which_way_to_move_it(scale: str, wa
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    ("scale", "column"), [("0.002", "i_item_sk"), ("0.005", "i_item_sk"), ("0.0001", "d_date_sk")]
+    ("scale", "column"),
+    [
+        ("0.002", "ss_sold_date_sk"),
+        ("0.005", "sr_returned_date_sk"),
+        ("0.0001", "sr_returned_date_sk"),
+    ],
 )
 def test_a_scale_that_leaves_a_key_column_under_two_values_is_refused_naming_scale_and_column(
     scale: str, column: str
 ) -> None:
+    """A column of a relationship that is no whole key keeps two values, or the scale is refused."""
     refusals = []
     for emit in _emits(FIXTURE).values():
         try:
@@ -224,6 +230,29 @@ def test_a_scale_that_leaves_a_key_column_under_two_values_is_refused_naming_sca
             refusals.append(refused)
     assert {refused.code.code for refused in refusals} == {"FLX-3405"}
     assert any("--scale" in str(r) and f"key column {column} " in str(r) for r in refusals)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("scale", "expose_id", "column"),
+    [
+        ("0.002", "item", "i_item_sk"),
+        ("0.005", "item", "i_item_sk"),
+        ("0.0001", "date_dim", "d_date_sk"),
+    ],
+)
+def test_a_scale_that_cuts_a_whole_key_to_its_low_end_keeps_that_one_key(
+    scale: str, expose_id: str, column: str
+) -> None:
+    """A whole key's range is closed, so a scale that cuts it to its low end keeps one key."""
+    emit = _emits(FIXTURE)[expose_id]
+    declared = emit.extension["fidelity"]["columns"][column]
+    scaled = scale_emit(emit, Decimal(scale)).extension["fidelity"]["columns"][column]
+    low = str(declared["range"]["min"])
+    assert scaled == {
+        **{k: v for k, v in declared.items() if k not in ("bins", "binWeights")},
+        "range": {**declared["range"], "max": low},
+    }
 
 
 @pytest.mark.unit
