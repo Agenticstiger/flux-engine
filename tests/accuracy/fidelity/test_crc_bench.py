@@ -479,36 +479,68 @@ def test_the_uem_tolerance_is_the_margin_plus_a_number_of_spreads() -> None:
     assert crc_bench.uem_tolerance(0.5, 0.117, 2.0) == pytest.approx(0.73)
 
 
-def test_the_default_tolerance_is_what_the_stated_spread_gives() -> None:
+def test_each_route_has_the_tolerance_its_own_measured_spread_gives() -> None:
     assert crc_bench.DEFAULT_UEM_MARGIN == 0.5
-    assert crc_bench.UEM_NOISE_SD > 0 and crc_bench.UEM_NOISE_Z >= 2
-    assert crc_bench.DEFAULT_UEM_TOLERANCE == crc_bench.uem_tolerance(
-        crc_bench.DEFAULT_UEM_MARGIN, crc_bench.UEM_NOISE_SD, crc_bench.UEM_NOISE_Z
+    assert crc_bench.UEM_NOISE_Z >= 2
+    assert 0 < crc_bench.UEM_NOISE_SD_AIM < crc_bench.UEM_NOISE_SD_MST
+    assert crc_bench.UEM_TOLERANCE_MST == crc_bench.uem_tolerance(
+        crc_bench.DEFAULT_UEM_MARGIN, crc_bench.UEM_NOISE_SD_MST, crc_bench.UEM_NOISE_Z
     )
-    assert crc_bench.DEFAULT_UEM_TOLERANCE > crc_bench.DEFAULT_UEM_MARGIN
+    assert crc_bench.UEM_TOLERANCE_AIM == crc_bench.uem_tolerance(
+        crc_bench.DEFAULT_UEM_MARGIN, crc_bench.UEM_NOISE_SD_AIM, crc_bench.UEM_NOISE_Z
+    )
+    assert crc_bench.UEM_TOLERANCE_MST == 0.86 and crc_bench.UEM_TOLERANCE_AIM == 0.56
 
 
-def test_the_worst_measured_draws_pass_the_default_tolerance() -> None:
-    # Highest grid shares seen in the repeated draws of an MST cell (tx2019 at epsilon 5 and 10,
-    # ma2019 at epsilon 5 and 10), against AIM rows that sit at 0.00%.
+def test_the_tolerance_follows_the_route_the_release_used() -> None:
+    assert crc_bench.route_tolerance("AIM") == crc_bench.UEM_TOLERANCE_AIM
+    assert crc_bench.route_tolerance("MST") == crc_bench.UEM_TOLERANCE_MST
+    assert crc_bench.route_tolerance(crc_bench.FALLBACK_LABEL) == crc_bench.UEM_TOLERANCE_MST
+    assert crc_bench.route_tolerance("-") == crc_bench.UEM_TOLERANCE_MST
+
+
+def test_a_share_of_0_60_fails_an_aim_cell_and_passes_an_mst_cell() -> None:
+    aim = Score(901, 0.0, 9275, 0.0)
+    measured = Score(900, 0.0, 9275, 0.60)
+    for route, expected in (("AIM", "FAIL"), ("MST", "pass"), (crc_bench.FALLBACK_LABEL, "pass")):
+        case = crc_bench.judge_cell(
+            "ma2019", 1, "ma2019 simple eps=1", 100, measured, aim, None, "bar", route,
+            margin=75, uem_margin=crc_bench.route_tolerance(route),
+        )  # fmt: skip
+        assert case.result == expected, route
+
+
+def test_an_explicit_uem_margin_overrides_both_routes() -> None:
+    assert crc_bench.cell_uem_margin(0.3, "AIM") == 0.3
+    assert crc_bench.cell_uem_margin(0.3, "MST") == 0.3
+    assert crc_bench.cell_uem_margin(None, "AIM") == crc_bench.UEM_TOLERANCE_AIM
+    assert crc_bench.cell_uem_margin(None, "MST") == crc_bench.UEM_TOLERANCE_MST
+
+
+def test_the_worst_measured_draws_pass_the_mst_tolerance() -> None:
+    # Highest grid shares seen in the repeated draws of an MST cell (tx2019 and ma2019 at
+    # epsilon 5 and 10), against AIM rows that sit at 0.00%.
     aim = Score(901, 0.07, 9275, 0.0)
     for worst in crc_bench.WORST_MEASURED_UEM:
         measured = Score(850, 0.06, 9275, worst)
-        assert crc_bench._verdict(measured, aim, 75, crc_bench.DEFAULT_UEM_TOLERANCE), worst
+        assert crc_bench._verdict(measured, aim, 75, crc_bench.UEM_TOLERANCE_MST), worst
     # The draw that turned a run red before the tolerance followed the spread.
     assert 0.54 in crc_bench.WORST_MEASURED_UEM
     assert not crc_bench._verdict(
         Score(852, 0.07, 9275, 0.54), aim, 75, crc_bench.DEFAULT_UEM_MARGIN
     )
+    # The highest AIM-route draws (ma2019, tx2019, national2019 at epsilon 1) pass the AIM bar.
+    for worst in crc_bench.WORST_MEASURED_UEM_AIM:
+        assert crc_bench._verdict(
+            Score(850, 0.0, 9275, worst), aim, 75, crc_bench.UEM_TOLERANCE_AIM
+        )
 
 
-def test_the_default_tolerance_keeps_the_k_marginal_bar_at_75() -> None:
+def test_the_tolerance_keeps_the_k_marginal_bar_at_75() -> None:
     assert crc_bench.DEFAULT_MARGIN == 75
     aim = Score(901, 0.07, 9275, 0.0)
-    assert crc_bench._verdict(Score(826, 0.0, 9275, 0.0), aim, 75, crc_bench.DEFAULT_UEM_TOLERANCE)
-    assert not crc_bench._verdict(
-        Score(825, 0.0, 9275, 0.0), aim, 75, crc_bench.DEFAULT_UEM_TOLERANCE
-    )
+    assert crc_bench._verdict(Score(826, 0.0, 9275, 0.0), aim, 75, crc_bench.UEM_TOLERANCE_MST)
+    assert not crc_bench._verdict(Score(825, 0.0, 9275, 0.0), aim, 75, crc_bench.UEM_TOLERANCE_MST)
 
 
 def test_memorised_rows_copy_a_share_of_the_real_rows_into_the_generated_rows() -> None:
@@ -533,11 +565,11 @@ def test_a_memorising_route_fails_the_default_gate_and_a_clean_one_passes() -> N
     mixed = crc_bench.memorised_rows(real, clean, share)
     leaked = crc_bench.unique_exact_match_percent(real, mixed, features)
     assert leaked == pytest.approx(share * 100)
-    tolerance = crc_bench.DEFAULT_UEM_TOLERANCE
-    assert crc_bench._verdict(Score(900, 0.0, 2000, clean_share), aim, 75, tolerance)
-    assert not crc_bench._verdict(Score(900, 0.0, 2000, leaked), aim, 75, tolerance)
-    # The share is what the gate must catch: it is above the tolerance with room to spare.
-    assert share * 100 >= 2 * tolerance
+    for tolerance in (crc_bench.UEM_TOLERANCE_AIM, crc_bench.UEM_TOLERANCE_MST):
+        assert crc_bench._verdict(Score(900, 0.0, 2000, clean_share), aim, 75, tolerance)
+        assert not crc_bench._verdict(Score(900, 0.0, 2000, leaked), aim, 75, tolerance)
+        # The share is what the gate must catch: above the tolerance with room to spare.
+        assert share * 100 >= 2 * tolerance
 
 
 def test_the_memorising_row_is_caught_by_the_gate_and_fails_a_gate_that_cannot_see_it() -> None:
@@ -550,10 +582,11 @@ def test_the_memorising_row_is_caught_by_the_gate_and_fails_a_gate_that_cannot_s
             margin=75, uem_margin=uem_margin,
         )  # fmt: skip
 
-    caught = case(crc_bench.DEFAULT_UEM_TOLERANCE)
-    assert caught.result == crc_bench.CAUGHT and not caught.failed
-    assert "memorising" in caught.case and "2% of the real rows copied" in caught.case
-    assert caught.cliques == "none"
+    for route in ("AIM", "MST"):
+        caught = case(crc_bench.route_tolerance(route))
+        assert caught.result == crc_bench.CAUGHT and not caught.failed, route
+        assert "memorising" in caught.case and "2% of the real rows copied" in caught.case
+        assert caught.cliques == "none"
     blind = case(100.0)
     assert blind.result == "FAIL" and blind.failed
 

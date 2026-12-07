@@ -187,10 +187,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   do not run it. Every row of the CRC table names the clique method that ran, and a fallback from AIM
   to
   MST is counted in a summary line. The unique exact matches gate on the grid sits above the measured
-  run-to-run spread of the release's noise: AIM plus 0.86 points (the 0.5 margin plus three standard
-  deviations of 0.12, from repeated local releases and four CI runs), where the old bar sat at the mean of
-  one cell. A memorising self-test row (2% of the real rows copied in) must fail it, and the
-  k-marginal bar and the two known gaps are unchanged. No run, plan or digest changes.
+  run-to-run spread of the release's noise, by route: AIM plus 0.86 points for an MST release (the 0.5 margin plus
+  three standard deviations of 0.12) and plus 0.56 for an AIM release (three of 0.02), where the old bar sat at
+  the mean of one MST cell. A memorising self-test row (2% of the real rows copied in) must fail it, a 0.5% copy
+  on tx2019 is below the MST bar (the gate catches 1% or more), and the k-marginal bar and the two known gaps are
+  unchanged. No run, plan or digest changes.
 - `verify` writes `scorecard.json` into the run directory when it can, and says so on stderr when it cannot. `ship` of
   0.15.0 and earlier refuses a run directory that holds that file (`FLX-8001`), so run `verify` and `ship` from the
   same version.

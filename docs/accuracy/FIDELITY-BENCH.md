@@ -87,24 +87,40 @@ The pooled standard deviation of one draw over the four ma2019 and tx2019 MST ce
 points (32 degrees of freedom). The k-marginal moves by 1 to 5 points (standard deviation) in the
 same cells, far inside its 75-point margin, so its bar is unchanged.
 
+The AIM-route cells (epsilon 1) were measured at far less: the pooled standard deviation of
+ma2019 and tx2019 at epsilon 1 and of the three `national2019` epsilon 1 draws that AIM made
+(0.31, 0.24, 0.24) is 0.02 points, and their highest draws are 0.01, 0.02 and 0.31.
+
 The old bar (AIM plus 0.5) sits at the mean of tx2019 at epsilon 10 (0.46), so a single draw
 crossed it about one time in three there, and a draw of 0.54 turned a run red. Averaging
 over several releases per cell would cost a release, a generation and a scoring each (about
 2 minutes per cell per draw) and still sits at the mean, so the bench widens its tolerance from
-the measured spread instead: the margin (0.5) plus 3 standard deviations of 0.12 points, which is
-**0.86 points above the AIM row** (`UEM_NOISE_SD`, `UEM_NOISE_Z` and `uem_tolerance` in
-`crc_bench.py`; `--uem-margin` still overrides it). The highest draw seen, 0.62, is 0.24 under it,
-and the cell with the highest mean (0.46) is 3.4 standard deviations under it. The k-marginal bar
-(AIM less 75) and the two strict known gaps (`national2019` at epsilon 5 and 10) are unchanged.
+the measured spread instead, per route, as the margin (0.5) plus 3 standard deviations:
+
+| Route of the release | sd | Tolerance above the AIM row |
+|---|---|---|
+| MST (a fallback after an AIM refusal included) | 0.12 | **0.86 points** (0.5 + 3 x 0.12) |
+| AIM | 0.02 | **0.56 points** (0.5 + 3 x 0.02) |
+
+They are `UEM_NOISE_SD_MST`, `UEM_NOISE_SD_AIM`, `UEM_NOISE_Z` and `uem_tolerance` in
+`crc_bench.py`; the route is the one the cell's release used, as the table's `Cliques` column
+names it. `--uem-margin` overrides both with one explicit margin. The highest MST draw seen, 0.62,
+is 0.24 under its bar, and the MST cell with the highest mean (0.46) is 3.4 standard deviations
+under it; the highest AIM draw, 0.31, is 0.25 under its. The k-marginal bar (AIM less 75) and the
+two strict known gaps (`national2019` at epsilon 5 and 10) are unchanged.
 
 **Memorising cell.** Beside the weakened cell, the bench scores a route that copies 2% of the
 real rows into the generated rows (`MEMORISED_SHARE`, drawn with a fixed seed, from the first
 scored cell's generated rows) and must report FAIL for it; the row reads `caught` when the gate
 failed it. Copying a share of the rows adds about that share to the unique exact matches share, in
-points. Measured on real generated rows of tx2019 and ma2019 at the 0.86 tolerance, a 1% copy was
+points. Measured on real generated rows of tx2019 and ma2019 against the MST bar of 0.86, a 1% copy was
 caught on tx2019 (1.30% and 1.32%) and a 0.5% copy was caught on ma2019 (0.92%), while a 0.2% copy
 (0.51% to 0.65%) and a 0.5% copy on tx2019 (0.79% and 0.81%) were not. 2% reads 2.3% to 2.4%, more than twice the tolerance, so
-the self-test row does not depend on the draw. Its k-marginal is held at the AIM row's, so only
+the self-test row does not depend on the draw. To be plain about what the MST bar does not see: a 0.5%
+copy on tx2019 (0.79% to 0.81%) is below it, and the gate catches a copy of 1% or more there (0.5% or
+more on ma2019).
+At epsilon 1 on the AIM route the base share is near zero, so the AIM bar (0.56) catches a copy of
+about 0.6% or more (not measured on real rows). The row's k-marginal is held at the AIM row's, so only
 the unique exact matches share can catch it, and no SDNist run is added for it.
 
 **Weakened cell.** The same rows are profiled with every dependency between columns and tables
@@ -214,8 +230,8 @@ choice. Epsilon becomes rho by the formula above: rho about 0.0118 at epsilon 1,
 epsilon 5 and about 0.98 at epsilon 10.
 
 **Bar.** The k-marginal score is at least the AIM row's less 75 points, and the unique exact
-match share (on the grid, above) at most the AIM row's plus 0.86 points (half a point plus three
-spreads of the release's noise, see below). The margin is a
+match share (on the grid, above) at most the AIM row's plus 0.56 points for an AIM release and 0.86 for an MST release (half a
+point plus three spreads of the route's noise, see below). The margin is a
 proposal read from the measured rows, which sit 24, 58 and 62 points below the AIM rows
 at epsilon 1, 5 and 10, not a claim of parity with AIM, and it is meant to tighten as the gap
 closes. The margin was calibrated on ma2019 and then confirmed there. The workflow scores ma2019, tx2019

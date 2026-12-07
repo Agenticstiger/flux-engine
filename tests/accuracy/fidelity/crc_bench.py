@@ -156,15 +156,19 @@ KNOWN_GAPS: Mapping[Tuple[str, str, int], str] = {
 DEFAULT_MARGIN = 75
 DEFAULT_UEM_MARGIN = 0.5
 #: The spread of the unique exact matches share on the grid from one release to the next, in
-#: points: the standard deviation of that share over repeated releases of one MST cell
-#: (docs/accuracy/FIDELITY-BENCH.md, "Spread of the unique exact matches share"). MST releases
-#: draw fresh noise each time, so the share moves by about this much with nothing changed.
-UEM_NOISE_SD = 0.12
+#: points: the standard deviation of that share over repeated releases of one cell, by the route
+#: that made the release (docs/accuracy/FIDELITY-BENCH.md, "Spread of the unique exact matches
+#: share"). An MST release draws fresh noise each time, so the share moves by about this much with
+#: nothing changed; AIM releases (epsilon 1) were measured at far less.
+UEM_NOISE_SD_MST = 0.12
+UEM_NOISE_SD_AIM = 0.02
 #: How many of those spreads the gate allows above its margin.
 UEM_NOISE_Z = 3.0
 #: Highest share on the grid seen in the repeated draws of the MST cells (tx2019 and ma2019 at
-#: epsilon 5 and 10), in percent. The default tolerance must let every one of these pass.
+#: epsilon 5 and 10), in percent. The MST tolerance must let every one of these pass.
 WORST_MEASURED_UEM: Tuple[float, ...] = (0.62, 0.53, 0.54, 0.62)
+#: The same for the AIM cells (ma2019, tx2019 and national2019 at epsilon 1).
+WORST_MEASURED_UEM_AIM: Tuple[float, ...] = (0.01, 0.02, 0.31)
 #: The share of the real rows the memorising self-test copies into the generated rows.
 MEMORISED_SHARE = 0.02
 ATTEMPTS = 3
@@ -177,7 +181,7 @@ SDNIST_VERSION_PROGRAM = "import importlib.metadata as m; print(m.version('sdnis
 
 
 def uem_tolerance(
-    margin: float = DEFAULT_UEM_MARGIN, sd: float = UEM_NOISE_SD, z: float = UEM_NOISE_Z
+    margin: float = DEFAULT_UEM_MARGIN, sd: float = UEM_NOISE_SD_MST, z: float = UEM_NOISE_Z
 ) -> float:
     """The points above the AIM row that the unique exact matches share may sit: *margin* plus *z*
     spreads of *sd* points, to two decimals. The margin is what the route may truly exceed AIM by;
@@ -185,7 +189,20 @@ def uem_tolerance(
     return round(margin + z * sd, 2)
 
 
-DEFAULT_UEM_TOLERANCE = uem_tolerance()
+UEM_TOLERANCE_MST = uem_tolerance(DEFAULT_UEM_MARGIN, UEM_NOISE_SD_MST)
+UEM_TOLERANCE_AIM = uem_tolerance(DEFAULT_UEM_MARGIN, UEM_NOISE_SD_AIM)
+
+
+def route_tolerance(cliques: str) -> float:
+    """The tolerance for a release made by the route named by *cliques* (a ``Release.label``):
+    AIM has its own measured spread; MST, a fallback to it included, has the larger one."""
+    return UEM_TOLERANCE_AIM if cliques == "AIM" else UEM_TOLERANCE_MST
+
+
+def cell_uem_margin(override: Optional[float], cliques: str) -> float:
+    """The points above the AIM row a cell may sit: an explicit ``--uem-margin`` for every cell,
+    else the tolerance of the cell's route."""
+    return route_tolerance(cliques) if override is None else override
 
 
 @dataclass(frozen=True)
@@ -1017,9 +1034,15 @@ def _score_cases(
             data_root.parent
             / f"deid_data/smartnoise_aim/{excerpt.short}/r_aim_e_{epsilon}_{FEATURE_SET}/report.json"
         )
-        criterion = (
-            f"k-marginal >= AIM - {options.margin}, "
-            f"UEM on the grid <= AIM + {options.uem_margin} points"
+        override = options.uem_margin
+
+        def criterion_for(uem: str) -> str:
+            return f"k-marginal >= AIM - {options.margin}, UEM on the grid <= AIM + {uem} points"
+
+        criterion = criterion_for(
+            str(override)
+            if override is not None
+            else f"{UEM_TOLERANCE_AIM} (AIM) or {UEM_TOLERANCE_MST} (MST)"
         )
         if rho > RHO_CEILING:
             cases.append(
@@ -1054,6 +1077,8 @@ def _score_cases(
             options, excerpt, work, log, contract, source, request, release, rho
         )
         timings[f"release-eps{epsilon}"] = time.monotonic() - started
+        uem_margin = cell_uem_margin(override, released.label)
+        criterion = criterion_for(str(uem_margin))
         generated = _generate(
             options, excerpt, features, work, log, release, f"{release}/profile.json", "generated"
         )
@@ -1083,7 +1108,7 @@ def _score_cases(
                 criterion,
                 released.label,
                 margin=options.margin,
-                uem_margin=options.uem_margin,
+                uem_margin=uem_margin,
             )
         )
         if not weakened_done:
@@ -1116,7 +1141,7 @@ def _score_cases(
                 features,
                 rows,
             )
-            caught = not _verdict(weak_score, aim, options.margin, options.uem_margin)
+            caught = not _verdict(weak_score, aim, options.margin, uem_margin)
             cases.append(
                 Case(
                     f"{name} weakened (cliques removed)",
@@ -1136,7 +1161,7 @@ def _score_cases(
                     aim,
                     criterion,
                     margin=options.margin,
-                    uem_margin=options.uem_margin,
+                    uem_margin=uem_margin,
                 )
             )
 
@@ -1166,7 +1191,11 @@ def _write_artifacts(
         "excerpt": excerpt.name,
         "delta": DELTA,
         "margin": options.margin,
-        "uemMargin": options.uem_margin,
+        "uemMargin": (
+            options.uem_margin
+            if options.uem_margin is not None
+            else {"AIM": UEM_TOLERANCE_AIM, "MST": UEM_TOLERANCE_MST}
+        ),
         "cliqueSummary": clique_summary(cases),
         "knownGapSummary": known_gap_summary(cases),
         "timingsSeconds": {key: round(value, 1) for key, value in timings.items()},
@@ -1231,8 +1260,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--uem-margin",
         type=float,
-        default=DEFAULT_UEM_TOLERANCE,
-        help="points above the AIM row the unique exact matches share on the grid may sit",
+        default=None,
+        help="points above the AIM row the unique exact matches share on the grid may sit, for "
+        f"every cell (default: by route, {UEM_TOLERANCE_AIM} for AIM and {UEM_TOLERANCE_MST} for MST)",
     )
     parser.add_argument(
         "--refresh-pins", action="store_true", help="print pins read from the archive"
