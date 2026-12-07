@@ -151,6 +151,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   flux-expr/2 refuses a path across such a relationship, so the three of them that expect that refusal pass, and the
   other six are listed as expected failures that each leave the list when flux-expr/2 reads them (EXPR-SPEC-2
   sections 11 and 13). No expression, run or digest changes.
+- The `--json` result format is 1.3, one minor version above 0.15.0's 1.2 (RESULT-SPEC.md section 2): it adds the
+  `validate` artifacts above and the `confidentiality` artifact of `verify`, also under a `run`'s `verify`, present
+  only for a profile that holds a confidentiality block. A consumer of format 1 reads both as before, since it ignores
+  a key it does not know. A test now holds every result schema's keys to the last released format version, so a key
+  added without raising the minor, or one removed within a major, fails it.
 
 ## 0.15.0 - 2026-12-07
 
