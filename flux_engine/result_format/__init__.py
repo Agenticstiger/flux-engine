@@ -49,7 +49,7 @@ __all__ = [
 ]
 
 #: The version of the ``--json`` result document. See the module docstring.
-FORMAT_VERSION = "1.2"
+FORMAT_VERSION = "1.3"
 
 #: The stages the facade :mod:`flux_engine.engine` exposes, each with a schema of its own.
 #: Every other command prints the same envelope, with artifacts of its own that no schema

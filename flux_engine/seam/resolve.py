@@ -1229,6 +1229,28 @@ def _load_bundle_once(directory: Path, *, tolerate_additive: bool = True) -> Loa
 _MAX_REPORTED_ERRORS = 10
 
 
+def check_fluid_file(path: Path) -> None:
+    """Refuse (``FLX-3105``) a FLUID file the bundle load would refuse, without a bundle.
+
+    The file is read and checked as :func:`load_bundle` reads a ``.fluid.yml`` of a bundle: the same
+    read, the same document checks and the same check against the vendored FLUID schema of its
+    declared ``fluidVersion``, so the refusal has the same code and the same lines. What needs the
+    other documents of a bundle (a Simulation's reference to it) is not checked, as there are none.
+    """
+    bundle = SeamBundle(path.parent, flux_schema_validator())
+    _refuse_what_no_read_can_form(path, bundle.read_budget)
+    docs, load_error = load_yaml_docs(path)
+    if load_error:
+        bundle.err(path.name, _with_yaml_mark(path, load_error))
+    for doc in docs:
+        bundle._load_fluid_document(path, doc)
+    bundle.load_errors = tuple(bundle.errors)
+    if not bundle.errors:
+        bundle.check_fluid_documents()
+    if bundle.errors:
+        raise FluxError(FLX_3105, _validation_detail(bundle.errors, bundle.load_errors))
+
+
 def _validation_detail(errors: Sequence[str], load_errors: Sequence[str]) -> str:
     """Render a bundle's validation errors: one per line, causes only.
 

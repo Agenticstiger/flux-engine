@@ -63,11 +63,20 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   entity in the last bin, and nothing said so. The counts, the rows and every digest are the ones before: the note is
   advice only and is in no plan document.
 - `fluxsim validate --contract C --profile P`, with no bundle, checks the grade floor before one exists: it refuses
-  (`FLX-4005`) with each column the FLUID contract labels with a sensitivity whose minimum grade the profile's grade is
-  below, named, as `plan` does, and says the contract is valid when every labelled column meets its floor. It reads two
-  files and writes nothing. A bundle together with `--contract`, or `--contract` without `--profile`, is a usage error.
-  The same check is `validate_grades(contract, profile)` in `flux_engine.stages.validate` and `flux_engine.engine`.
-  The ceiling on the privacy ledger and a floor a Simulation raises stay with `plan`. No plan, bundle or golden changes.
+  (`FLX-4005`) with the columns the FLUID contract labels with a sensitivity whose minimum grade the profile's grade is
+  below, as `plan` does (at most ten named, then "and N more"), and says the contract is valid when every labelled
+  column meets its floor. The contract is first held to the FLUID schema as a bundle's is, so a label FLUID does not
+  define (`PII`) or a malformed expose is refused with `FLX-3105`, and a contract of another shape is a refusal and not a
+  traceback. It reads two files and writes nothing. A pass does not cover the ceiling on the privacy ledger, a floor a
+  Simulation raises (`minimumGrade`), a labelled column of a reference expose or a generator plugin that lowers the
+  grade, all of which need a Simulation and stay with `plan`; the result says so with `ledgerCeilingChecked`,
+  `raisedFloorsChecked`, `referenceExposesChecked` and `generatorGradesChecked`, each false. A bundle together with
+  `--contract`, or `--contract` without `--profile`, is a usage error, and `fluxsim validate` with no bundle and no
+  `--contract` now says `give a bundle directory, or --contract and --profile` (exit 2 as before) in place of
+  argparse's required-argument text. The same check is `validate_grades(contract, profile)` in
+  `flux_engine.stages.validate` and `flux_engine.engine`. The `validate` result schema lists the new artifacts `grade`,
+  `labelledColumns` and those four keys, and `formatVersion` is `"1.3"` (RESULT-SPEC.md section 5). No plan, bundle or
+  golden changes.
 
 ### Fixed
 - A refusal that quotes a whole number of hundreds of digits quotes its first and last digits and its digit count

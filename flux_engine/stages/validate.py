@@ -336,6 +336,13 @@ def validate(
     )
 
 
+def _schema_columns(expose: Mapping[str, Any]) -> List[Any]:
+    """The entries of an expose's ``contract.schema``, or none when the expose holds another shape."""
+    block = expose.get("contract") if isinstance(expose, Mapping) else None
+    schema = block.get("schema") if isinstance(block, Mapping) else None
+    return list(schema) if isinstance(schema, list) else []
+
+
 def check_contract_grades(contract: Union[str, Path], profile: Union[str, Path]) -> Tuple[str, int]:
     """Refuse (``FLX-4005``) a profile whose grade is below a labelled column's floor; no bundle needed.
 
@@ -343,8 +350,11 @@ def check_contract_grades(contract: Union[str, Path], profile: Union[str, Path])
     ``plan`` reads the one a Simulation pins (ADR 0020). Each column the contract labels with a
     sensitivity that has a floor is held to the built-in floor, through the check ``plan`` runs
     (:func:`flux_engine.governance.privacy.enforce_minimum_grades`), so the refusal is the same
-    one and names every column below its minimum. A Simulation may raise a floor, and none exists
-    here, so a Simulation's raised floor is still left to ``plan``. Returns the grade and the
+    one and names at most ten columns below their minimum, then "and N more". The contract is
+    first held to the FLUID schema as a bundle's is (:func:`flux_engine.seam.resolve.check_fluid_file`,
+    ``FLX-3105``). A Simulation may raise a floor, a reference expose's labelled column is refused
+    at any grade, and a generator plugin may lower the grade; none of those exists here, so
+    ``plan`` is left to check them. Returns the grade and the
     number of labelled columns checked. Reads two files and writes nothing.
     """
     from flux_engine.author.bundle import _read_contract
@@ -356,8 +366,10 @@ def check_contract_grades(contract: Union[str, Path], profile: Union[str, Path])
     )
     from flux_engine.seam.keys import declared_exposes
     from flux_engine.seam.profile import load_profile
+    from flux_engine.seam.resolve import check_fluid_file
 
     document, _ = _read_contract(Path(contract))
+    check_fluid_file(Path(contract))
     pinned = load_profile(Path(profile))
     graded = grade_profile(pinned.document, pinned=True)
     exposes = declared_exposes(document)
@@ -372,7 +384,7 @@ def check_contract_grades(contract: Union[str, Path], profile: Union[str, Path])
     columns = [
         (expose_id, str(column["name"]))
         for expose_id, expose in sorted(exposes.items())
-        for column in ((expose.get("contract") or {}).get("schema") or ())
+        for column in _schema_columns(expose)
         if isinstance(column, Mapping) and isinstance(column.get("name"), str)
     ]
     if labels:
@@ -417,10 +429,15 @@ def validate_grades(contract: Union[str, Path], profile: Union[str, Path]) -> St
             "grade": grade,
             "labelledColumns": labelled,
             "ledgerCeilingChecked": False,
+            "raisedFloorsChecked": False,
+            "referenceExposesChecked": False,
+            "generatorGradesChecked": False,
         },
         stdout=(
             f"{contract}: valid; the profile grades {grade}, which meets the floor of each of "
             f"the {labelled} labelled column(s); the privacy ledger ceiling was not checked, "
-            "because it needs a Simulation"
+            "because it needs a Simulation, and neither are the floors a Simulation raises "
+            "(minimumGrade), a labelled column of a reference expose or a generator plugin that "
+            "lowers the grade"
         ),
     )

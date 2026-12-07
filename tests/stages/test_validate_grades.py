@@ -66,7 +66,7 @@ def test_an_ordinary_profile_is_refused_for_a_restricted_column(tmp_path: Path) 
 
 
 def test_every_column_below_its_floor_is_named(tmp_path: Path) -> None:
-    contract = _labelled(tmp_path, {"tier": "restricted", "plan": "pii", "is_current": "public"})
+    contract = _labelled(tmp_path, {"tier": "restricted", "plan": "pii", "is_current": "none"})
     result = validate_grades(contract, GYM / "profile.json")
     assert result.error_code == "FLX-4005"
     assert "membership_version.tier" in result.stderr
@@ -100,6 +100,79 @@ def test_a_pass_says_the_ledger_ceiling_was_not_checked(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.stderr
     assert result.artifacts["ledgerCeilingChecked"] is False
     assert "privacy ledger ceiling was not checked, because it needs a Simulation" in result.stdout
+
+
+def test_a_pass_says_what_a_simulation_would_still_check(tmp_path: Path) -> None:
+    contract = _labelled(tmp_path, {"tier": "restricted"})
+    result = validate_grades(contract, _private_profile(tmp_path))
+    assert result.exit_code == 0, result.stderr
+    for key in ("raisedFloorsChecked", "referenceExposesChecked", "generatorGradesChecked"):
+        assert result.artifacts[key] is False
+    assert "the floors a Simulation raises" in result.stdout
+    assert "a labelled column of a reference expose" in result.stdout
+    assert "a generator plugin that lowers the grade" in result.stdout
+
+
+def test_a_pass_validates_against_the_result_schema(tmp_path: Path) -> None:
+    from jsonschema import Draft202012Validator
+
+    from flux_engine.engine import envelope
+    from flux_engine.result_format import result_schema
+
+    contract = _labelled(tmp_path, {"tier": "restricted"})
+    document = envelope(validate_grades(contract, _private_profile(tmp_path)))
+    Draft202012Validator(result_schema("validate")).validate(document)
+    assert document["artifacts"]["labelledColumns"] == 1
+    bad = json.loads(json.dumps(document))
+    bad["artifacts"]["grade"] = 3
+    assert list(Draft202012Validator(result_schema("validate")).iter_errors(bad))
+
+
+@pytest.mark.parametrize("label", ["PII", "'pii '", "secret"])
+def test_a_label_fluid_does_not_define_is_refused_as_a_bundle_refuses_it(
+    tmp_path: Path, label: str
+) -> None:
+    contract = _labelled(tmp_path, {"tier": label})
+    result = validate_grades(contract, _private_profile(tmp_path))
+    assert result.exit_code == 1
+    assert result.error_code == "FLX-3105"
+    assert "sensitivity" in result.stderr
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    shutil.copy(contract, bundle / "gym.fluid.yaml")
+    from flux_engine.seam.resolve import load_bundle
+
+    with pytest.raises(FluxError) as refused:
+        load_bundle(bundle)
+    assert refused.value.code.code == "FLX-3105"
+    assert "fails FLUID 0.7.7" in str(refused.value) and "fails FLUID 0.7.7" in result.stderr
+
+
+def test_a_non_string_expose_id_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "c.fluid.yaml"
+    text = (GYM / "contract.fluid.yaml").read_text(encoding="utf-8")
+    path.write_text(text.replace("- exposeId: membership_version", "- exposeId: 5", 1), "utf-8")
+    result = validate_grades(path, GYM / "profile.json")
+    assert result.exit_code == 1
+    assert result.error_code == "FLX-3105"
+
+
+@pytest.mark.parametrize(
+    "head",
+    ["  contract: abc\n", "  contract: [1]\n", "  contract:\n    schema: 5\n"],
+    ids=["a string", "a list", "a schema that is a number"],
+)
+def test_a_malformed_expose_shape_is_a_refusal(tmp_path: Path, head: str) -> None:
+    path = tmp_path / "c.fluid.yaml"
+    text = (GYM / "contract.fluid.yaml").read_text(encoding="utf-8")
+    marker = "  contract:\n    schema:\n"
+    assert marker in text
+    path.write_text(text.replace(marker, f"{head}  zz:\n    schema:\n", 1), encoding="utf-8")
+    result = validate_grades(path, GYM / "profile.json")
+    assert result.exit_code == 1
+    assert result.stderr
+    with pytest.raises(FluxError):
+        check_contract_grades(path, GYM / "profile.json")
 
 
 def test_a_contract_that_labels_nothing_passes_at_any_grade(tmp_path: Path) -> None:
@@ -172,4 +245,4 @@ def test_neither_a_bundle_nor_a_contract_is_refused(capsys: pytest.CaptureFixtur
     with pytest.raises(SystemExit) as stopped:
         main(["validate"])
     assert stopped.value.code != 0
-    assert "bundle" in capsys.readouterr().err
+    assert "give a bundle directory, or --contract and --profile" in capsys.readouterr().err
