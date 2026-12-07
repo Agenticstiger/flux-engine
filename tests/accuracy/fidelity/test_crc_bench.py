@@ -640,9 +640,32 @@ def test_a_listed_cell_that_fails_the_bar_is_a_known_gap_and_not_a_failure() -> 
         margin=75, uem_margin=0.5,
     )  # fmt: skip
     assert case.result == "KNOWN GAP" and not case.failed
-    assert case.gap == 90
-    assert GAP_REASON in case.measured and "90 points" in case.measured
-    assert case.to_json()["gap"] == 90
+    assert case.gap == "90 points below AIM"
+    assert GAP_REASON in case.measured and "90 points below AIM" in case.measured
+    assert case.to_json()["gap"] == "90 points below AIM"
+
+
+def test_a_listed_cell_that_misses_on_uem_only_reports_the_gap_in_uem_points() -> None:
+    aim, measured = Score(829, 0.0, 27253, 0.0), Score(800, 0.0, 27253, 0.7)
+    case = crc_bench.judge_cell(
+        "national2019", 5, "national2019 simple eps=5", 27253, measured, aim, None, "bar", "MST",
+        margin=75, uem_margin=0.5,
+    )  # fmt: skip
+    assert case.result == "KNOWN GAP" and case.gap == "0.7 points above AIM on UEM"
+    assert "points below AIM" not in case.measured and case.gap in case.measured
+    assert case.to_json()["gap"] == "0.7 points above AIM on UEM"
+    assert case.gap in crc_bench.known_gap_summary([case])
+    assert "points below" not in crc_bench.known_gap_summary([case])
+
+
+def test_a_listed_cell_that_misses_on_both_reports_both_gaps() -> None:
+    aim, measured = Score(829, 0.0, 27253, 0.0), Score(739, 0.0, 27253, 0.7)
+    case = crc_bench.judge_cell(
+        "national2019", 10, "national2019 simple eps=10", 27253, measured, aim, None, "bar", "MST",
+        margin=75, uem_margin=0.5,
+    )  # fmt: skip
+    assert case.gap == "90 points below AIM; 0.7 points above AIM on UEM"
+    assert case.to_json()["gap"] == case.gap
 
 
 def test_a_listed_cell_that_passes_the_bar_turns_the_run_red() -> None:
@@ -675,18 +698,19 @@ def test_the_table_and_summary_show_a_known_gap_and_the_run_stays_green() -> Non
         Case("national2019 simple eps=1", 27253, "pass", "k=786", "bar", cliques="AIM"),
         Case(
             "national2019 simple eps=5", 27253, "KNOWN GAP", f"{GAP_REASON}; 90 points", "bar",
-            cliques="MST", gap=90,
+            cliques="MST", gap="90 points below AIM",
         ),
         Case(
             "national2019 simple eps=10", 27253, "KNOWN GAP", f"{GAP_REASON}; 97 points", "bar",
-            cliques="MST", gap=97,
+            cliques="MST", gap="97 points below AIM",
         ),
     ]  # fmt: skip
     assert crc_bench.known_gap_summary(cases) == (
-        "known gaps: 2 (national2019 simple eps=5: 90 points, national2019 simple eps=10: 97 points)"
+        "known gaps: 2 (national2019 simple eps=5: 90 points below AIM, "
+        "national2019 simple eps=10: 97 points below AIM)"
     )
     assert crc_bench.known_gap_summary(cases[:1]) == ""
     table = render_markdown("CRC bench", cases)
     assert "Verdict: **passed**." in table
-    assert "known gaps: 2 (national2019 simple eps=5: 90 points" in table
+    assert "known gaps: 2 (national2019 simple eps=5: 90 points below AIM" in table
     assert "| national2019 simple eps=5 | 27,253 | MST | KNOWN GAP |" in table

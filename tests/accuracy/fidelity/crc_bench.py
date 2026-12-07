@@ -59,7 +59,7 @@ ran.
 Pass criterion for a scored row: the k-marginal score is at least the AIM
 row's less ``--margin`` points, and the unique exact matches share is at most
 the AIM row's plus ``--uem-margin`` points. The default margin, 75, is read from the first
-measured rows, which sit 23 (epsilon 1), 55 (epsilon 5) and 64 (epsilon 10) points below the AIM
+measured rows, which sit 24 (epsilon 1), 58 (epsilon 5) and 62 (epsilon 10) points below the AIM
 rows; it is a proposal to tighten as that gap closes, not a claim of parity. SDNist's k-marginal runs from 0 to
 1000 (higher is better); a unique exact match is a generated record equal to
 a target record that is unique in the target (lower is better).
@@ -75,7 +75,7 @@ same definition as SDNist's) is the one the pass criterion uses; SDNist's own sh
 reported beside it.
 
 Known gaps. ``KNOWN_GAPS`` lists, by (excerpt, feature set, epsilon), the cells that miss the bar
-today and why. A listed cell that fails is reported as ``KNOWN GAP`` with its size in points and
+today and why. A listed cell that fails is reported as ``KNOWN GAP`` with its size (k-marginal points below AIM, UEM points above it, or both) and
 does not fail the run; a listed cell that passes fails the run ("known gap closed: remove the
 entry"), so the list cannot go stale. The bar itself is never widened for a cell.
 
@@ -191,8 +191,9 @@ class Case:
     criterion: str
     #: The clique method that ran: AIM, MST, the fallback label, "none" or "-" (not released).
     cliques: str = "-"
-    #: For a known gap, the k-marginal points below the AIM row.
-    gap: Optional[int] = None
+    #: For a known gap, its size as text: the k-marginal points below the AIM row, the UEM points
+    #: above it, or both.
+    gap: Optional[str] = None
 
     @property
     def failed(self) -> bool:
@@ -716,7 +717,8 @@ def judge_cell(
     """The case for one scored cell, with ``KNOWN_GAPS`` applied.
 
     An unlisted cell is ``pass`` or ``FAIL``. A listed cell that fails the bar is a ``KNOWN GAP``
-    with its size in k-marginal points; a listed cell that passes is a ``FAIL`` that says the entry
+    with its size in k-marginal points below AIM, UEM points above AIM, or both, by what it
+    misses; a listed cell that passes is a ``FAIL`` that says the entry
     is to be removed.
     """
     ok = _verdict(measured, aim, margin, uem_margin)
@@ -728,10 +730,13 @@ def judge_cell(
         return Case(
             name, n, "FAIL", f"known gap closed: remove the entry ({text})", criterion, cliques
         )
-    gap = aim.k_marginal - measured.k_marginal
-    return Case(
-        name, n, KNOWN_GAP, f"{reason}; {gap} points below AIM ({text})", criterion, cliques, gap
-    )
+    parts = []
+    if measured.k_marginal < aim.k_marginal - margin:
+        parts.append(f"{aim.k_marginal - measured.k_marginal} points below AIM")
+    if measured.uem > aim.uem + uem_margin:
+        parts.append(f"{measured.uem - aim.uem:.1f} points above AIM on UEM")
+    gap = "; ".join(parts)
+    return Case(name, n, KNOWN_GAP, f"{reason}; {gap} ({text})", criterion, cliques, gap)
 
 
 def known_gap_summary(cases: Sequence[Case]) -> str:
@@ -739,7 +744,7 @@ def known_gap_summary(cases: Sequence[Case]) -> str:
     gaps = [case for case in cases if case.result == KNOWN_GAP]
     if not gaps:
         return ""
-    listed = ", ".join(f"{case.case}: {case.gap} points" for case in gaps)
+    listed = ", ".join(f"{case.case}: {case.gap}" for case in gaps)
     return f"known gaps: {len(gaps)} ({listed})"
 
 
