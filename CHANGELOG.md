@@ -51,7 +51,7 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   it was. A run directory that cannot be written is no refusal when no name is given: the write is skipped, one note on
   stderr names the directory, and verify exits as it otherwise would. A run handed none of the profile it pins and a sampled verify form no scorecard and write none. `--scorecard-out` is
   refused before any leg runs when no scorecard would be formed for it (a run that pins a profile it was handed none of, or a run that pins none whose bundle has no property to score) (`FLX-3109`), when its directory is a link
-  (`FLX-2118`), and when its name is not a regular file, lies inside the state directory or sits in a directory that cannot be written (`FLX-2125`, new); with `--sample`
+  (`FLX-2118`), and when its name is not a regular file, lies inside the state directory sits in a directory that cannot be written, or sits in a directory the filesystem cannot examine (a part of the path that is a file, a loop of links, a name that is too long) (`FLX-2125`, new); with `--sample`
   it is a usage error. A link at the name itself is replaced and never followed. The Python facade's `verify` gains
   `scorecard_out`. A name inside the bundle directory is refused (`FLX-2125`). A name given is checked again just before the write, so a path changed while the legs ran is
   refused.

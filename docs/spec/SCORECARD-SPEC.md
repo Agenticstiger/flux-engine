@@ -550,8 +550,10 @@ scorecard is formed. The write replaces what the name holds and follows no link.
 for it (a run that pins a profile it was handed none of, or a run that pins none
 whose bundle has no property to score: `FLX-3109`; and a usage error with
 `--sample`), when its directory is a link (`FLX-2118`), and when its name is not a
-regular file, lies inside the state directory or the bundle directory, or sits in a
-directory that cannot be written (`FLX-2125`). The name is checked again just before
+regular file, lies inside the state directory or the bundle directory, sits in a
+directory that cannot be written, or sits in a directory the filesystem cannot
+examine (a part of the path that is a file, a loop of links, a name that is too
+long) (`FLX-2125`). The name is checked again just before
 the write, so a path changed while the legs ran is refused too. A write that fails
 for a name given with `--scorecard-out` is `FLX-2125`. The default write into the run
 directory is best effort: when the run directory cannot be written, the write is

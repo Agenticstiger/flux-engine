@@ -3185,7 +3185,21 @@ def _check_scorecard_out(target: Path, state_dir: Path, bundle_directory: Path) 
     files. A link at the name itself is not refused: the write replaces it and never
     follows it (:func:`write_bytes_atomic`). Run before the legs and again just before the write,
     so a path changed while the legs ran is refused too.
+
+    A place the filesystem cannot examine (a part of the path that is a file, a loop of links,
+    a name that is too long) is ``FLX-2125`` too, naming only the system's reason.
     """
+    try:
+        _check_scorecard_out_place(target, state_dir, bundle_directory)
+    except OSError as error:
+        raise FluxError(
+            FLX_2125,
+            f"{target} cannot be examined ({error.strerror or 'unreadable'}); name another place",
+        ) from error
+
+
+def _check_scorecard_out_place(target: Path, state_dir: Path, bundle_directory: Path) -> None:
+    """The checks of :func:`_check_scorecard_out`, which turns an ``OSError`` of theirs into a refusal."""
     require_real_directory(target.parent)
     if not (target.is_symlink() or target.is_file() or not target.exists()):
         raise FluxError(

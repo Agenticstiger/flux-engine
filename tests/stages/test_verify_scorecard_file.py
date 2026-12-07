@@ -608,3 +608,36 @@ def test_scorecard_out_inside_the_bundle_is_refused_before_any_leg(
     assert sorted(path.name for path in pinned.bundle.iterdir()) == before
     assert not (pinned.bundle / "new").exists()
     assert validate(pinned.bundle).success
+
+
+def _file_as_a_parent(root: Path) -> Path:
+    blocker = root / "blocker"
+    blocker.write_text("x", encoding="utf-8")
+    return blocker / "sub" / SCORECARD_FILE
+
+
+def _a_name_too_long(root: Path) -> Path:
+    return root / ("n" * 300) / SCORECARD_FILE
+
+
+def _a_loop_of_links(root: Path) -> Path:
+    (root / "loop-a").symlink_to(root / "loop-b")
+    (root / "loop-b").symlink_to(root / "loop-a")
+    return root / "loop-a" / "sub" / SCORECARD_FILE
+
+
+@pytest.mark.parametrize("make", [_file_as_a_parent, _a_name_too_long, _a_loop_of_links])
+@pytest.mark.usefixtures("before_any_leg")
+def test_scorecard_out_whose_directory_cannot_be_examined_is_refused_before_any_leg(
+    tmp_path: Path, own_profile: Dict[str, Any], make: Any
+) -> None:
+    """A path part that is a file, a loop of links or too long is a refusal, never a crash."""
+    pinned = Pinned(tmp_path, own_profile)
+    target = make(tmp_path)
+
+    refused = pinned.verify(profile=pinned.profile, scorecard_out=target)
+
+    assert refused.exit_code == 1 and refused.error_code == "FLX-2125", refused.stderr
+    assert "cannot be examined" in refused.stderr
+    assert "Traceback" not in refused.stderr
+    assert not (pinned.run_dir / SCORECARD_FILE).exists()
