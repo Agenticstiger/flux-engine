@@ -178,7 +178,10 @@ statistic of a column; each says how many rows hold something.
   `censored`, when none does. The outcome is `within` when every check holds on every
   row it covers, and `outside` when any does not, so a single broken key shows as a
   share under 1. The definition of `found` is SDMetrics' `ReferentialIntegrity`
-  (sdv-dev/SDMetrics 0.33.0, MIT), used as a pattern and never as a dependency.
+  (sdv-dev/SDMetrics 0.33.0, MIT), used as a pattern and never as a dependency. The scorecard
+  is the profile-only half of this project's use of SDMetrics, so every version named in this
+  document is 0.33.0; the records half (report properties, version 0.33.1) belongs to the
+  fidelity bench in `docs/accuracy/FIDELITY-BENCH.md`.
 
 **Children per parent (format `1-4-0`).** A third kind of row sits in the table of the
 child, for each relationship the profile describes with a `marginalHistogram/1` of

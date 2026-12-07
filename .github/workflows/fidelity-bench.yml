@@ -1,0 +1,191 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: Fidelity bench
+
+# An optional weekly bench of how closely generated data follows the data it
+# was profiled from (docs/accuracy/FIDELITY-BENCH.md). It is outside the
+# core install: nothing here is a required check, and nothing it installs
+# reaches a release. A pull request that changes the bench itself (its
+# directory or this file) runs the full matrix on every push to it, a newer
+# push cancelling the stale run, so a change to the bench is measured before
+# it merges; every other pull request skips it.
+#
+#   quality   neutral multi-table worlds (a gym, a library, a garden) scored
+#             by the SDMetrics 0.33.1 report properties, reimplemented in
+#             tests/accuracy/fidelity/s_metrics.py. The bench carries a
+#             deliberately weakened generator setting and must report FAIL
+#             for it.
+#   crc       NIST CRC excerpts scored by SDNist against the CRC's AIM rows.
+#             SDNist pins old NumPy and pandas, so it runs in a virtual
+#             environment of its own, never in the engine's install. Forge's
+#             private release comes from PyPI (`data-product-forge[privacy]`,
+#             the latest release) and runs in a third environment. The
+#             archive rows are re-scored with the same SDNist in the same
+#             job. A scheduled run and a pull-request run score all three
+#             excerpts (ma2019, tx2019, national2019); a manual run scores
+#             ma2019 alone unless `weekly` is set.
+#
+# Each job writes a scored table (Markdown and JSON) and uploads it as an
+# artifact. Nothing is committed back to the repository. The pull-request
+# trigger is `pull_request`, never `pull_request_target`: a run from a fork
+# gets a read-only token and no secrets, and the workflow holds `contents:
+# read` only, so a pull-request run cannot push, tag, comment or publish.
+# Its only output is the artifact and the job summary. A first-time
+# contributor's run waits for a maintainer's approval, as GitHub's default.
+#
+# The crc job reads from the network, and only from the places the bench
+# names: the NIST CRC archive on GitHub (a few megabytes of a 710 MB zip, by
+# range requests, each member checked against the sha256 in
+# tests/accuracy/fidelity/crc_pins.json) and the Python package index.
+on:
+  pull_request:
+    paths:
+      - "tests/accuracy/fidelity/**"
+      - ".github/workflows/fidelity-bench.yml"
+  schedule:
+    # Sundays at 03:17 UTC: off-peak, and a minute no other workflow here uses.
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      weekly:
+        description: "Also score tx2019 and national2019"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # Naming bash is what turns on `-o pipefail` (see ci.yml).
+    shell: bash
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+concurrency:
+  group: fidelity-bench-${{ github.ref }}
+  # A newer push to a pull request replaces its stale run; a scheduled or
+  # dispatched run is never cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  quality:
+    name: Quality bench (neutral worlds)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            packages/flux-stats/pyproject.toml
+      - name: Install flux_engine and flux-stats
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e packages/flux-stats -e .
+      # The real rows of each world are drawn at a seed from the date, so a
+      # night is reproducible from its log and the next night is a fresh draw.
+      - name: Quality bench, with its self-test
+        run: |
+          seed="$(date -u +%Y%m%d)"
+          mkdir -p out
+          python -m tests.accuracy.fidelity.quality_bench --self-test --seed "${seed}" --out out
+      - name: Table in the job summary
+        if: always()
+        run: |
+          for table in out/quality.md out/quality-weakened.md; do
+            if [[ -f "${table}" ]]; then cat "${table}" >> "${GITHUB_STEP_SUMMARY}"; fi
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: fidelity-bench-quality
+          path: out/
+          if-no-files-found: error
+          # A re-run of a failed job uploads again into the same run.
+          overwrite: true
+
+  crc:
+    name: CRC bench (SDNist)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Two interpreters: 3.12 for the engine and forge, 3.11 for SDNist, whose
+      # pins (NumPy 1.24, pandas 2.0) have wheels up to 3.11.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: |
+            3.12
+            3.11
+      - name: Excerpts for this run
+        id: excerpts
+        env:
+          WEEKLY_INPUT: ${{ inputs.weekly }}
+        run: |
+          excerpts="ma2019"
+          if [[ "${GITHUB_EVENT_NAME}" == "schedule" ]]; then
+            excerpts="ma2019 tx2019 national2019"
+          fi
+          if [[ "${WEEKLY_INPUT}" == "true" || "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+            excerpts="ma2019 tx2019 national2019"
+          fi
+          echo "excerpts=${excerpts}" >> "${GITHUB_OUTPUT}"
+          echo "Excerpts: ${excerpts}" >> "${GITHUB_STEP_SUMMARY}"
+      - name: Engine environment
+        run: |
+          python3.12 -m venv "${RUNNER_TEMP}/engine"
+          "${RUNNER_TEMP}/engine/bin/pip" install --upgrade pip
+          "${RUNNER_TEMP}/engine/bin/pip" install -e packages/flux-stats -e .
+      - name: Forge environment (latest release, private release extra)
+        run: |
+          python3.12 -m venv "${RUNNER_TEMP}/forge"
+          "${RUNNER_TEMP}/forge/bin/pip" install --upgrade pip
+          "${RUNNER_TEMP}/forge/bin/pip" install "data-product-forge[privacy]"
+          "${RUNNER_TEMP}/forge/bin/fluid" --version
+      - name: SDNist environment (2.4, on its own)
+        run: |
+          python3.11 -m venv "${RUNNER_TEMP}/sdnist"
+          "${RUNNER_TEMP}/sdnist/bin/pip" install --upgrade pip
+          "${RUNNER_TEMP}/sdnist/bin/pip" install "sdnist==2.4"
+      - name: CRC bench
+        env:
+          EXCERPTS: ${{ steps.excerpts.outputs.excerpts }}
+        run: |
+          status=0
+          mkdir -p out
+          for excerpt in ${EXCERPTS}; do
+            "${RUNNER_TEMP}/engine/bin/python" -m tests.accuracy.fidelity.crc_bench \
+              --excerpt "${excerpt}" \
+              --workdir "${RUNNER_TEMP}/crc-${excerpt}" \
+              --out out \
+              --fluxsim "${RUNNER_TEMP}/engine/bin/fluxsim" \
+              --forge "${RUNNER_TEMP}/forge/bin/fluid" \
+              --sdnist-python "${RUNNER_TEMP}/sdnist/bin/python" || status=1
+            cp "${RUNNER_TEMP}/crc-${excerpt}/bench.log" "out/bench-${excerpt}.log" || true
+          done
+          exit "${status}"
+      - name: Table in the job summary
+        if: always()
+        run: |
+          for table in out/crc-*.md; do
+            if [[ -f "${table}" ]]; then cat "${table}" >> "${GITHUB_STEP_SUMMARY}"; fi
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: fidelity-bench-crc
+          path: out/
+          if-no-files-found: error
+          # A re-run of a failed job uploads again into the same run.
+          overwrite: true
