@@ -264,8 +264,8 @@ On the target machine, before anything is installed:
 1. Compare the sha256 of `KIT.json` with the one the builder printed, received through a channel the person trusts.
    The manifest is the root of everything after it.
 2. Compare the sha256 of `verify_kit.py` with its entry in `KIT.json` (for example with `shasum -a 256` or
-   `sha256sum`), and only then run it from outside the kit with an isolated interpreter, `python3 -I
-   <kit>/verify_kit.py <kit>`, so no file in the kit can stand in for a module of the standard library. It first
+   `sha256sum`), and only then run it from outside the kit with an isolated interpreter,
+   `python3 -I <kit>/verify_kit.py <kit>`, so no file in the kit can stand in for a module of the standard library. It first
    checks `KIT.json` itself as a schema cannot: every path against the manifest's path rule and its role's place,
    the order of paths, which refuses a repeated one, two paths that differ only in letter case, and any path that
    would resolve outside the kit; only then does it open a file. It then checks, with the standard library alone,
@@ -273,8 +273,8 @@ On the target machine, before anything is installed:
    kit holds no unlisted file and no symbolic link or junction, that every wheel is named in `requirements.txt` with its hash, and that
    every file the lock names is listed with the same sha256. It prints each failure by path and exits non-zero on
    any.
-3. `python3 -I -m pip install --no-index --find-links <kit>/wheelhouse --require-hashes -r
-   <kit>/wheelhouse/requirements.txt`, with `<kit>` an absolute path and run from outside the kit, installs from the
+3. `python3 -I -m pip install --no-index --find-links <kit>/wheelhouse --require-hashes -r <kit>/wheelhouse/requirements.txt`,
+   with `<kit>` an absolute path and run from outside the kit, installs from the
    kit alone; the isolated interpreter keeps the current directory off `sys.path`, as in step 2.
 4. `fluxsim offline-kit verify <kit>` repeats the checks with the installed engine, validates `KIT.json` against its
    schema, and checks the lock as section 3.3 does. It exits 0 on a pass and 1 on any failure.
