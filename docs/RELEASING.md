@@ -234,8 +234,9 @@ renamed project, repeats all of it, for each project:
 4. Before the first tag, add a ruleset (Settings, Rules) that limits who may
    create `v*` tags. The "release tags are immutable" ruleset blocks deletion and
    force-moves, not creation. A tag runs the workflow file of the commit it points
-   at, so the `pypi` environment's reviewer, who approves each of the two publish
-   jobs, and this ruleset are what stop an unreviewed tag from publishing.
+   at, so the `pypi` environment's reviewer, who gives the approval for each of the
+   two publish jobs, and this ruleset are what stop an unreviewed tag from
+   publishing.
 
 The upload carries PEP 740 attestations; the pypa action turns them on by
 default.
