@@ -65,8 +65,8 @@ Open `.flux/runs/<runId>/EVIDENCE.md` first: its last section, "What Was Not Pro
 
 ## Roadmap
 
-- **Faster on many cores.** The 0.11.0 changelog names the causes, and they are still open after 0.14.0: no work on them shipped in 0.12, 0.13 or 0.14. The target, with no date, is about 8 times faster at 16 jobs, with every run still byte for byte the same.
-- **A living clone (in progress).** The contract's world kept running on a clock and replayable to the byte. Built: `fluxsim clone try` on a built-in demo world, `clone up`, `pause`, `resume`, `speed` and `stop` while it runs, `status`, and `step`, `replay` and `verify`, with checkpoints, and a Python API. Next: a terminal view and MCP tools ([ADR 0045](docs/adr/0045-a-living-clone-is-reached-through-one-api.md)), then Kafka.
+- **Faster on many cores.** The 0.11.0 changelog names the causes. 0.15.0 starts the worker pool right after the load, hands a slice back as one block and imports only the stages a run calls, and the rest are still open. The target, with no date, is about 8 times faster at 16 jobs, with every run still byte for byte the same.
+- **A living clone (in progress).** The contract's world kept running on a clock and replayable to the byte. Built in 0.15.0: `fluxsim clone try` on a built-in demo world, `clone up`, `pause`, `resume`, `speed` and `stop` while it runs, `status`, `step`, `replay` and `verify`, with checkpoints, `export`, `fork` and `gc`, a terminal view (`clone tui`), an MCP server (`fluxsim mcp`) and a Python API ([ADR 0045](docs/adr/0045-a-living-clone-is-reached-through-one-api.md)). Next: a Kafka target, scenarios on a running clone, and the model-assisted mode.
 - **Learned generators (designed, build deferred).** `flux-learned`, a separate plugin that trains inside the data owner's own environment under differential privacy.
 
 [Where FLUX fits](docs/explanation/compared.md) says what FLUX is good at, where it is not, how it compares with other synthetic data tools, and gives the details of this roadmap.

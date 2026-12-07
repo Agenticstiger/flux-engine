@@ -16,7 +16,7 @@ build-backend = "setuptools.build_meta"
 name = "flux-engine-agentic"
 # The engine's own version for now. It is not released yet; when it is, the release
 # guard and the release workflow take it in with the other two distributions.
-version = "0.14.0"
+version = "0.15.0"
 description = "FLUX engine, groundwork for a planned model-assisted mode in no release: finds the model servers on this machine. Loopback only, downloads nothing, reports nothing."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -38,7 +38,7 @@ classifiers = [
 # The engine and nothing else: this package imports the standard library,
 # flux_engine and flux_stats (which the engine depends on), and
 # tests/test_no_network_but_loopback.py reads every module of it and fails on any other import. The range is the engine line it is tested with.
-dependencies = ["flux-sim-engine>=0.14,<0.15"]
+dependencies = ["flux-sim-engine>=0.15,<0.16"]
 
 # Checking a model-signing bundle (`fluxsim models check --verify-signatures`) needs the
 # model-signing library, which is not a dependency of the package and is imported only by

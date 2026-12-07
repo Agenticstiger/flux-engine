@@ -20,7 +20,29 @@ a release.
 
 Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
-## Unreleased
+## 0.15.0 - 2026-12-07
+
+Living clones, a privacy ledger, generator plugins in their own directory, and a quicker start. A bundle's world can be
+kept running on a clock: `fluxsim clone start`, `step`, `resume`, `up` and `replay` run a history's continuation one
+tick at a time past the end of its recorded history, with checkpoints, `clone verify` reads a clone back, `clone export`
+writes it as a run, `clone fork` and `clone gc` branch and collect clones, and `fluxsim mcp` and `fluxsim clone tui` show
+them to a connected program and in a terminal. The profile reader reads format 1-6-0 and flux-stats reads profile
+request format 1-4-0; `fluxsim init` writes histories and periodic tables from a profile, and a clone's continuation.
+A run keeps a privacy ledger that composes the loss over a set of records into one total and holds a run that meets a
+floor of P3 or P4 to a ceiling, `plan` writes a privacy receipt, and `verify` checks a signed privacy statement offline.
+A generator plugin is installed into a plugin directory of its own and runs in a worker process under a sandbox. A bundle
+may keep a blob too big for its YAML in an artefact store, `fluxsim sample` has a protected view, every `--json` result
+carries a format version, and `plan`, `apply`, `run` and `replay` report their progress as events. A run starts its
+worker pool right after the load, takes each slice back as one block, imports only the stages it calls, and can check
+every memo it keeps. The entries below state each limit. flux-stats 0.15.0 adds noise merging and the privacy statement
+reader and writer.
+
+Breaking for earlier runs: a contract that holds a decimal is now digested as the specification digests it, so the
+output and run digests of an unpinned emit differ from 0.14.0 and a run recorded earlier does not replay to its digest;
+a reference expose whose contract does not declare it Public is refused (`FLX-3105`) by `validate`, `apply --run-id`
+and `replay` as well as `plan`; a pinned release that spends more than rho 1 is refused (`FLX-4010`); and a generator
+plugin installed in the engine's own environment is refused (`FLX-3117`), so it must be installed into a plugin
+directory with `--generator-path`.
 
 ### Changed
 
@@ -113,7 +135,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   profile reader already refuses such a profile: a ledger unit names each step by its child table alone.
 - `init` writes a reference expose (a table copied whole from a profile's `references`) only where the contract's
   own expose declares `policy.classification: Public`, and generates any other from its statistics; `plan` refuses
-  `reference: true` on an expose the contract does not declare public (`FLX-3105`). `ship` refuses (`FLX-8003`),
+  `reference: true` on an expose the contract does not declare public (`FLX-3105`), and so do `validate`,
+  `apply --run-id` and `replay`, since they read the same rule. 0.14.0's `init` wrote such bundles, so a recorded
+  run of one no longer replays; give its expose the classification and the bundle makes a new run. `ship` refuses (`FLX-8003`),
   before it commits or packs anything, a pack that would carry the committed slice: a slice inside the bundle or the
   run directory, or a file there with a slice's bytes (ADR 0023, the amendment of 2026-12-03).
 - Ship leaves the state directory out of the evidence pack, and any state directory an earlier run kept inside the
@@ -121,6 +145,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   earlier run used as its state directory.
 - The privacy ledger keeps the Laplace curve of each scale it has computed, so a plan that composes the same entries
   more than once computes each curve once. The values are the same to the last digit, and no plan or golden moves.
+- `fluxsim plugins --json` no longer gives each generator the `editable` and `outside` keys, and gives it `refusal`
+  instead: the reason the plugin is refused, empty when it is not. The text marks a refused plugin
+  `(refused: REASON)`, and an empty list reads "none found".
 
 ### Fixed
 
@@ -301,7 +328,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   scheduling calls only for the worker itself. The plan records,
   for each plugin, the mechanism, the digest of its path-free policy and the limits
   (`generators.<expose>.sandbox`), and `EVIDENCE.md` says it. A bundle that declares no plugin keeps
-  every byte.
+  every byte. The Python functions take no sandbox keyword, so a caller on Windows, or anywhere no sandbox can be
+  applied, gets `FLX-3126` for a plugin; pass `AllowedGenerators(names, sandbox="none")` (from
+  `flux_engine.generators.sandbox`) as `allow_generators` to run it unconfined.
 
 ### Added
 
@@ -345,7 +374,7 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - `EVIDENCE.md` names, under "Reproducibility", the media type, digest and size of each blob a shipped run read
   from its bundle's store. A run that read none has the section as before.
 
-- Every `--json` envelope carries `formatVersion`, the version of its shape (`"1.0"`), and the result of each of
+- Every `--json` envelope carries `formatVersion`, the version of its shape (`"1.2"` in this release), and the result of each of
   `validate`, `plan`, `apply`, `run`, `verify`, `ship` and `replay` has a JSON Schema (Draft 2020-12). A minor
   version only adds keys; a major version is the only one that removes, renames or retypes one, so a caller rejects
   an unknown major and ignores keys it does not recognise (docs/spec/RESULT-SPEC.md). The schemas ship in the
@@ -360,7 +389,7 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   that leaves out an input its build reads. The pipeline reads the variable once, when it is imported, and hands it to
   its workers; it is off by default, and no plan, digest or receipt records it; the rows and every digest are the same
   with it on. A new CI job runs the generation suites and the golden fixtures with it on (`make test-memo-check`).
-- The arithmetic of a privacy ledger (ADR 0041), in `flux_engine.governance.ledger`, which no command reads yet. It
+- The arithmetic of a privacy ledger (ADR 0041), in `flux_engine.governance.ledger`, which a run's lifetime budget, above, reads. It
   reads a release's account as dp-accounting's events (zCDP, Gaussian, discrete Gaussian, Laplace, a Poisson-sampled
   Gaussian, and their compositions), turns each into a Renyi curve at the library's 156 default orders, composes the
   curves and converts once to an epsilon at a delta by Canonne, Kamath and Steinke's bound, in 60-digit `decimal` with
@@ -368,7 +397,7 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   off, and a zCDP account at a finer unit takes `rho k^2`. An account it cannot recompute, a unit it cannot convert, a
   stated loss below its recomputation and a delta split with nothing left are refused (`FLX-4006` to `FLX-4009`).
   `tests/vectors/privacy-ledger-vectors.json` pins the figures, and `tests/vectors/privacy-ledger-oracle.json` holds
-  dp-accounting 0.7.0's, run apart by `scripts/ledger_oracle.py`. No plan, run or golden moves.
+  dp-accounting 0.7.0's, run apart by `scripts/ledger_oracle.py`. The arithmetic alone moves no plan, run or golden.
 - Profile format 1-6-0 (`PROFILE-SPEC.md`, `profile-1-6.schema.json` and `profile-1-6-history-example.json`). The
   `privacy` block gains `records` (an identifier the owner chooses for the set of records the release is made from),
   `covers` (`full` or `partial`, required in a 1-6-0 document that holds a `privacy` block) and `leavesOut` (the parts
@@ -397,8 +426,7 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   read, the owner's total stays the only bound, and the owner may follow, replace or set aside the weights. A request
   still holds no total, scale or absolute share. The specification has `fluxsim init` write weights in a first
   request that asks a history, and beside a bundle of a private release when it asks one, giving the history at least
-  half of the budget, and every other request keep its format and its bytes; the reader and `init` follow in a later
-  change. No profile format, bundle, plan or golden changes.
+  half of the budget, and every other request keep its format and its bytes; the reader and `init` are entries below. No profile format, bundle, plan or golden changes.
 
 - A clone keeps checkpoints, and `fluxsim clone resume [--from genesis]` resumes one. A checkpoint is a header and a
   gzip NDJSON body in an artefact store at `checkpoints/` in the clone directory, committed by `checkpoints.json`
@@ -428,7 +456,7 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   statement writes), the ledger's entry for the release, its unit and its `complete`, and each check's result. A ledger
   event is checked against the shape of its dp-accounting class, a formal statement must state its cover, and the
   measure and the ledger fix the conversion method: pure DP is stated as approximate DP with delta 0, and a ledger's
-  delta is at most 0.000001. No command writes or reads one yet.
+  delta is at most 0.000001. `fluxsim verify --statement` reads one, below.
 - `docs/spec/MODEL-LOCK-SPEC.md` fixes, before any of it is built, what the model-assisted mode needs to know
   about a local model and how a person carries one to a machine with no network: model servers on a literal
   loopback address only, with a probe whose ports are configuration (no server's default port is fixed); a model
@@ -448,7 +476,7 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   records and clone callables on `flux_engine.engine`) under every surface, the clone verbs and a built-in demo world,
   a control file for pausing, resuming, changing the pace and stopping a running clone outside every digest, a
   terminal view and MCP tools in extras, and one privacy badge. ADR 0043 gains an amendment: `--until` becomes the
-  stop flag of the clone commands. Nothing of it is built yet. The README's roadmap says what of the clone is built.
+  stop flag of the clone commands. The README's roadmap says what of the clone is built.
 
 - A privacy statement of an output-checked release names the profile alone: such a release writes no record of the
   release, so only a statement under a formal guarantee names the owner's record beside the profile, and `nonDp` with
