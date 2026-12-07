@@ -1,4 +1,4 @@
-# Profile document: normative specification (format 1-6-0)
+# Profile document: normative specification (format 1-7-0)
 
 A profile is a JSON document of aggregate statistics about the data a bundle
 imitates. A profiler computes it where the data lives and lets out only
@@ -9,10 +9,10 @@ of from a committed slice (§7).
 
 Normative files beside this page:
 
-- [`profile-1-6.schema.json`](profile-1-6.schema.json): the JSON Schema, whose
-  `$id` is `https://agenticstiger.github.io/flux/engine/spec/profile/1-6-0/FluxProfile.json`.
-  It validates format `1-0-0` to `1-5-0` documents too. The schemas of
-  [`1-5-0`](profile-1-5.schema.json), [`1-4-0`](profile-1-4.schema.json), [`1-3-0`](profile-1-3.schema.json), [`1-2-0`](profile-1-2.schema.json),
+- [`profile-1-7.schema.json`](profile-1-7.schema.json): the JSON Schema, whose
+  `$id` is `https://agenticstiger.github.io/flux/engine/spec/profile/1-7-0/FluxProfile.json`.
+  It validates format `1-0-0` to `1-6-0` documents too. The schemas of
+  [`1-6-0`](profile-1-6.schema.json), [`1-5-0`](profile-1-5.schema.json), [`1-4-0`](profile-1-4.schema.json), [`1-3-0`](profile-1-3.schema.json), [`1-2-0`](profile-1-2.schema.json),
   [`1-1-0`](profile-1.schema.json) and [`1-0-0`](profile-1-0.schema.json) are kept as published.
   The schema checks the shape. The rules it cannot express are stated here,
   and the reader (`flux_stats.profile`, in the flux-stats distribution the
@@ -36,7 +36,11 @@ Normative files beside this page:
   history and two noisy null counts (section 3a).
   [`profile-1-6-history-example.json`](profile-1-6-history-example.json) is a profile of format `1-6-0` with a noisy
   history whose tracked column has structural moves, a reference table the unit does not reach, and the cover of its
-  release (sections 3a, 5 and 5b). The tests read all nine and validate them against the schemas.
+  release (sections 3a, 5 and 5b).
+  [`profile-1-7-confidentiality-example.json`](profile-1-7-confidentiality-example.json) is a profile of format `1-7-0`
+  of a confidential source, released coarse and distorted, with the sensitivity of its columns, a scale, a shift and a
+  permutation, and the statistics that involve a sensitive column (section 5c). The tests read all ten and validate them
+  against the schemas.
 
 Every statistic in a profile is an instance of a registered definition
 (`flux_stats`, one definition per statistic). The statistics that the
@@ -52,7 +56,7 @@ A profile is one JSON object (RFC 8259) in UTF-8.
 | Key | Required | Holds |
 |---|---|---|
 | `_producer` | yes | A URI naming the tool that wrote the profile. |
-| `_schemaURL` | yes | The `$id` of the format the document is written in. This engine reads formats `1-0-0` to `1-6-0` (§8) and refuses any other URL. |
+| `_schemaURL` | yes | The `$id` of the format the document is written in. This engine reads formats `1-0-0` to `1-6-0` today, and `1-7-0` once its reader follows (§8, §5c). It refuses any other URL. |
 | `encoding` | yes | The grid that encoded quantities were formed on (§2). |
 | `disclosureRules` | yes | The disclosure rules, by name (§2). |
 | `tables` | yes | One entry per table, keyed by the FLUID `exposeId` it conforms to (§5). |
@@ -61,6 +65,7 @@ A profile is one JSON object (RFC 8259) in UTF-8.
 | `invariants` | no | The share of rows on which each declared fact holds (§5). Format `1-2-0`. |
 | `references` | no | The rows of a table the owner releases whole, one entry per `exposeId` (§5b). Format `1-3-0`. |
 | `privacy` | no | The release-level account of a profile released under differential privacy: the measure, the total privacy loss and the unit of privacy, which in format `1-4-0` may follow child rows (§3a). Format `1-2-0`. |
+| `confidentiality` | no | What the owner states of the source's confidentiality and of what was done to the numbers: the classification, the tier, the sensitivities, the transforms, the coarsening and the statistics that involve a sensitive column (§5c). Format `1-7-0`. |
 
 `_producer` and `_schemaURL` are the OpenLineage facet envelope (`BaseFacet`).
 The format version is part of the schema URL, so a later format has a new
@@ -308,7 +313,7 @@ how the loss is accounted for.
 | `privacyUnit` | `{ "expose": id }`: the unit of privacy is one row of that expose. In format `1-4-0` it may also hold `follows`, and the unit is then one row with the child rows it takes with it (below). Neighbouring data sets differ by adding or removing one unit (OpenDP's symmetric distance at distance one). |
 | `publicStructure` | Optional boolean. `true` declares that the structure of the release was chosen without the data, or is part of it. See below. |
 | `records` | Format `1-6-0`, optional. An identifier the owner chooses for the set of records the release is made from, 1 to 256 characters of ASCII letters, digits and `.`, `_`, `:`, `/` and `-`, starting with a letter or a digit. Two releases are kept in separate ledgers only when both carry `records` and the values differ; a release without it is counted with the profile a run pins (ADR 0041). It is never a digest of the records' content. |
-| `covers` | Format `1-6-0`: `full` when the release's noise bounds everything it published from the records, `partial` when it published more than that. Required in a document that names `1-6-0` and holds a `privacy` block. |
+| `covers` | Format `1-6-0`: `full` when the release's noise bounds everything it published from the records, `partial` when it published more than that. Required in a document that names `1-6-0` or a later format and holds a `privacy` block. |
 | `leavesOut` | Format `1-6-0`: a list of 1 to 64 distinct texts, each 1 to 256 characters with no control character, naming a part of the release its noise does not bound, such as an exact one-way count. Present exactly when `covers` is `partial`. Its order carries no meaning. |
 
 **The `noise` block** of a statistic or a clique holds exactly `mechanism`, `scale` and
@@ -1106,6 +1111,133 @@ A table may hold `cliqueSelection`, which says how its cliques were chosen and r
 
 [clique-selection-for-profilers.md](./clique-selection-for-profilers.md) is a note for the authors of a profiler.
 
+## 5c. Confidentiality (format `1-7-0`)
+
+Format `1-7-0` lets a profile state how confidential its source is and what its owner did to the numbers before
+releasing them, so that the tools downstream of a profile can carry the statement into the files of a run and report
+it. The `confidentiality` block is optional. It sits at the top level of the document and holds exactly:
+
+| Key | Holds |
+|---|---|
+| `classification` | Required. The classification of the source the profile was made from: `public`, `internal`, `confidential` or `restricted`, in rising order. When the profile covers tables of different classifications, the highest of them. |
+| `tier` | Required. The tier of the release, as a list: `["full"]`, `["coarse"]`, `["distorted"]` or `["coarse", "distorted"]`. |
+| `tables` | Optional. A map from the `exposeId` of a table of the `tables` section to an entry that holds, each optional, `classification`, that table's own and never above the block's, and `columns`, a map from a column name to its sensitivity. |
+| `transforms` | The transforms applied before the release, a list. Required when `tier` names `distorted`, and refused otherwise. |
+| `coarsening` | The limits the release kept. Required when `tier` names `coarse`, and refused otherwise. |
+| `sensitiveStatistics` | The statistics and column metrics that involve a sensitive column. In effect required whenever a sensitive column has any statistic or metric, since each one needs an entry (below). |
+
+A **sensitivity** is a value of FLUID's `sensitivityLevel`: `none`, `internal`, `confidential`, `restricted`, `pii`,
+`phi`, `cleartext`, `treated`, `anonymized`, `pseudonymized`, `tokenized` or `encrypted`. A table's classification is its
+entry's `classification`, or the block's when the entry holds none, and the block's classification is at least the
+highest of its tables'; the reader refuses a table above it. A column is **sensitive** when its sensitivity is
+`confidential` or `restricted`, or when its table's classification is. A column of sensitivity `pii`, `phi` or
+`pseudonymized` is not sensitive in this block's sense: its floor is the grade's (ADR 0020). The block is the owner's statement, as the cover
+of a release is (§3a): a reader checks that the document is consistent with it, as below, and cannot check that a
+transform was applied. It is not a grade. A profile earns its grade from its statistics (ADR 0020) whatever the block
+states, and a tier never relaxes a rule of this page: what a disclosure rule or the `privacy` block withholds stays
+withheld.
+
+**The tiers.** `full` is alone: no limit and no transform, the statistics as the disclosure rules, and the noise of a
+private release, leave them. `coarse` holds the sensitive columns to the limits of `coarsening`. `distorted` says that
+the owner transformed columns before releasing them, and `transforms` lists them. A release may be coarse and distorted.
+
+**Coarsening.** `coarsening` holds exactly `maxBins`, `maxLevels` and `shareStep`:
+
+| Key | Holds | What it limits, and what the reader checks |
+|---|---|---|
+| `maxBins` | An integer from 1 to 1000. | A `marginalHistogram/1` and a `quantile/2` of a sensitive column, and a `groupByBins` over one, hold at most that many bins, so at most one edge more. The reader checks the edges. |
+| `maxLevels` | An integer from 1 to 1000. | A `levelHistogram/1` of a sensitive column lists at most that many levels and one more, named `other`, which stands for the rest, so a list of more than `maxLevels` holds `other`. A declared level named `other` is refused in a coarse profile, a
+writer's duty. `other` sorts among the levels by code point like any level. A `support/1` of one lists members under the same rule in each group. The reader checks the lists, and that their levels are distinct and sorted. |
+| `shareStep` | A decimal string above 0 and at most 1. | Each published count of a sensitive column's histogram is a multiple of `max(roundingBase, ceil(shareStep * k))`, `k` the group's published count, so that no share is finer than the step. Counts keep the threshold and the base of their disclosure rule (§2). The reader does not check this, and a writer keeps it. |
+
+The reader checks the limits for the places listed above. The groups of a `groupBy` or a `groupByLink` over a sensitive
+column, the bins and levels of a `cliqueMarginal/2`, and the histograms of `datePairs` are not checked by it, and a
+writer keeps the same limits there.
+
+A coarse profile holds no `quantile/1` statistic, no `quantiles/1` metric and no `distinctCount` metric of a sensitive
+column, since they give a finer curve, or the true count of levels, than the limits allow. The reader checks the own
+list and the metrics of each sensitive column (`coarse-unbinned`).
+
+No statistic involves two sensitive columns. The reader checks this only on the `sensitiveStatistics` entries of a coarse
+profile, none of which lists more than one column, and on the `columnPairs` entries and the cliques of a table whose
+columns are all sensitive. That a statistic does not involve a second sensitive column through its `groupBy`,
+`groupByBins`, `per` or `groupByLink` is the writer's duty, and the writer lists that involvement in the entry's `columns`.
+
+**Transforms.** An entry of `transforms` is exactly `{ "table", "column", "kind", "family" }`. `table` is a key of the
+`tables` section and `column` a key of that table's `columns`. A column has at most one entry, and a transformed column
+is sensitive. `kind` is `scale` for a `number` column, `shift` for a `timestamp` column and `permute` for a `category`
+column. `family` is an id: 1 to 64 ASCII characters, starting with a letter, then letters, digits, `.`, `_` or `-`. It names a
+group and says nothing of any parameter. The columns of one family share one parameter, so all its entries name one `kind`,
+and every column of a family is sensitive: a released column that a family relates to a transformed one but leaves
+unmoved would give the factor away. A writer marks every member of a family `confidential` or `restricted`, or its table so. A
+writer forms a family from the contract: the number columns a derive expression relates, the dates whose order a rule or
+a relationship fixes, and the categories that share levels. The list is sorted by `table` and then by `column`, by code
+point.
+
+- `scale`: each quantity of the column in its own units that the profile releases, such as a sum, a mean, a minimum, a
+  maximum, a quantile and a bin edge, is the measured quantity times a factor, one per family, or one per contributor. A count and a share
+  were not moved. A release may also round the quantity to the column's grid or clip it, so the
+  statistics of one column may fall in different bands (below).
+- `shift`: each timestamp of the column that the profile releases was moved by the same whole number of days, one for
+  the family, so the days between two columns of a family are those of the source.
+- `permute`: the levels of the column were renamed by one permutation of its declared levels, the same for the family.
+  A level's counts stand under another level's name.
+
+An entry records what was done and never how much. No factor, offset or permutation, and no secret they were drawn
+from, is in a profile, in a file a run writes from it, or in what `verify` reports. A reader takes the numbers of a
+transformed column as the profile's own. Nothing in them is the source's, so the engine assumes nothing about the
+absolute value, the calendar anchor or the level names of such a column. A consumer's question (CONSUMER-QUERIES-SPEC)
+that names one of them is not run against the profile, `verify` names it as skipped, and a question stated in relative
+terms runs.
+
+**The statistics.** `sensitiveStatistics` lists the statistics and column metrics that involve a sensitive column. An
+entry holds `at` and `columns`, and `distortion` where this section says so:
+
+| Key | Holds |
+|---|---|
+| `at` | An RFC 6901 JSON Pointer from the root of the document to a statistic or a column metric: an object that holds `definition`. |
+| `columns` | The sensitive columns the statistic involves: one or more `{ "table", "column" }`, sorted by `table` and then `column` by code point, each once. |
+| `distortion` | `under2`, `2to5` or `5andOver`: how far the released quantities lie from the measured ones (below). |
+
+A statistic involves the column whose list holds it, the other column of a `columnPairs` entry or a clique, and the
+column that its `groupBy`, `groupByBins`, `per` or `groupByLink` names. A writer lists each statistic and metric that
+involves a sensitive column once, sorted by the `at` pointer string in code point order, and the reader refuses entries that are not so
+sorted or that repeat an `at`. It refuses an entry whose pointer reaches
+no statistic or metric, one that lists a column that is not sensitive, and a profile in which a statistic or metric in
+the own list of a sensitive column has no entry that lists that column.
+
+`distortion` is on the entries whose `at` points into the `statistics` or `metrics` of a column that carries a `scale`
+transform, and on no other. It is the band of the largest relative distance `|released - measured| / |measured|` over the
+quantities in the column's units that the statistic releases: `under2` below 0.02, `2to5` from 0.02 to below 0.05, and
+`5andOver` from 0.05. A statistic with no such quantity, a count for instance, is `under2`. A measured value of zero is a
+distance of 0 when the released value is zero and of 1 otherwise. A release may also round to the column's grid, clip, or use a factor for each contributor, so the
+statistics of one column may fall in different bands. A band is a deliberate disclosure of a bound on how far a figure was moved, so an owner who must hide the size of a
+factor publishes a single band for the whole column, or none below `5andOver`. A band says how far a figure may be trusted and no
+more: the profile holds neither the distance nor the measured value, and the disclosure rules stay a second layer, since
+a cell that a rule withholds is withheld whatever its band.
+
+**What is a reader rule and what a writer's.** The reader refuses, with `FLX-5036`, a `transforms` list that is not
+sorted by `table` and then `column`, or that names a column twice, a `sensitiveStatistics` list that is not sorted by
+`at` or that repeats an `at`, and a `columns` list that is not sorted or that repeats a column. That each published count
+is a multiple of the share step is a duty of the writer, and the reader does not check it. When present,
+`tables.<id>.columns` holds at least one entry, and `transforms` and `sensitiveStatistics` hold at least one entry.
+
+**What the reader refuses.** With `FLX-5036`, a document that holds the block and names an earlier format; a table of
+the block that is not a table of the profile, a column that is not a column of its table, a classification above the
+block's, a sensitivity that is not one of the values above; a family that is not an id as above, a `transforms` or `coarsening` that the `tier` does not
+call for, or a `tier` that names one without the other key; a transform that breaks a rule above; a coarse profile that
+exceeds its limits where the reader checks them, or that holds a statistic or metric that is not binned or involves two sensitive columns where the reader checks them; and an entry of `sensitiveStatistics` that breaks a rule above. The
+refusal names where in the document the problem is, and never quotes a value.
+
+**What a run says of the block.** A run planned from a profile that holds the block writes, into the schema metadata of
+each file the Parquet and the Arrow IPC sinks write, `flux.classification` (the classification of the file's table),
+`flux.tier` (the tier's names joined by a comma, such as `coarse,distorted`), for a table that has entries
+`flux.transforms` (the RFC 8785 canonical JSON of its entries as `{ "column", "family", "kind" }`, sorted by column), and
+on each column the block gives a sensitivity, `flux.sensitivity`. These keys are their own: `flux.header` stays the four
+fields KERNEL-SPEC §8 gives it, and `outputDigest` does not cover them. A run planned from a profile without the block
+writes none of them, and its files are what they were. `verify` reports the classification, the tier and the transforms
+of the profile it scores against, beside its grade, and a run is not scored differently for them.
+
 ## 6. Pinning a profile
 
 A Simulation pins a profile under the top-level `profile` key of this
@@ -1298,7 +1430,7 @@ The schema `profile-1-5.schema.json` validates documents of formats `1-0-0` to `
 kept as published.
 
 Format `1-6-0` adds `records` and `leavesOut` in the `privacy` block, both optional, and `covers`, which a document
-that names `1-6-0` and holds a `privacy` block must hold (ADR 0041, section 6): the one key a format requires in the
+that names `1-6-0` or a later format and holds a `privacy` block must hold (ADR 0041, section 6): the one key a format requires in the
 documents that name it. It also adds `structural` on a tracked column of a table's `history` (§3a, §5), optional.
 Nothing that names an earlier format changes. In a
 document that names `1-6-0`, a `references` entry whose table the unit does not reach, and that relates into no
@@ -1306,6 +1438,11 @@ reached table, no longer keeps a profile from P3 (§3a); a document of an earlie
 `1-6-0`, and one that names an earlier format and holds one is refused (`FLX-5036`). A document that holds none of
 them reads as it did and keeps its digest. The schema `profile-1-6.schema.json` validates documents of formats
 `1-0-0` to `1-6-0`, and the earlier schemas are kept as published.
+
+Format `1-7-0` adds the top-level `confidentiality` block (§5c), optional and additive. A document that holds it names
+`1-7-0`, and one that names an earlier format and holds it is refused (`FLX-5036`). A document that holds none reads as
+it did and keeps its digest. The schema `profile-1-7.schema.json` validates documents of formats `1-0-0` to `1-7-0`,
+and the earlier schemas are kept as published. The readers follow in a later change.
 
 Every addition is an aggregate that a profiler computes where the data
 lives. The engine still reads no record, and `flux_stats` still imports
@@ -1358,3 +1495,12 @@ that rule as follows. Format `1-0-0` implements none of them.
 - **ACRO** 1.1.0: the disclosure-rule parameters and their defaults.
 - **Deequ** 2.1.0: one analyzer per statistic, feeding both its profiles and
   its checks. Here this is `flux_stats`.
+- **FLUID** 0.7.7: the vocabularies of a column's `sensitivity` and of a source's `classification` (§5c). The profile
+  writes a classification in lower case.
+- **Apache Parquet** (key-value metadata of a file and of a column) and **OpenLineage** (`TagsDatasetFacet`, with
+  `key`, `value`, `source` and `field`): the carriers the `flux.` keys of §5c follow. A key is namespaced, as no
+  convention exists for a column's sensitivity in either.
+- **US Census Bureau**, County Business Patterns and Quarterly Workforce Indicators: the three bands of `distortion`
+  follow the flags a published cell carries for the size of the noise infused into it. Only the flags are borrowed,
+  and nothing of a method's code or parameters.
+- **RFC 6901** (JSON Pointer), the address of a statistic in `sensitiveStatistics`.
