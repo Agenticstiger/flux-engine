@@ -1169,7 +1169,7 @@ are all sensitive. That a statistic does not involve a second sensitive column t
 `tables` section and `column` a key of that table's `columns`. A column has at most one entry, and a transformed column
 is sensitive. `kind` is `scale` for a `number` column, `shift` for a `timestamp` column and `permute` for a `category`
 column. `family` is an id: 1 to 64 ASCII characters, starting with a letter, then letters, digits, `.`, `_` or `-`. It names a
-group and says nothing of any parameter. The columns of one family share one parameter, so all its entries name one `kind`,
+group and says nothing of any parameter. The columns of one family are moved by one transform kind, so all its entries name one `kind` (`sharedFactor` says whether a scale factor is shared),
 and every column of a family is sensitive: a released column that a family relates to a transformed one but leaves
 unmoved would give the factor away. A writer marks every member of a family `confidential` or `restricted`, or its table so. A
 writer forms a family from the contract: the number columns a derive expression relates, the dates whose order a rule or
@@ -1177,7 +1177,8 @@ a relationship fixes, and the categories that share levels. The list is sorted b
 point.
 
 - `scale`: each quantity of the column in its own units that the profile releases, such as a sum, a mean, a minimum, a
-  maximum, a quantile and a bin edge, is the measured quantity times a factor, and every factor is positive. A family's
+  maximum, a quantile and a bin edge, is the measured quantity times a factor, and every scale factor MUST be positive,
+  whether the family shares it or draws it for each contributor. A family's
   factor is one shared by the whole family, or drawn for each contributor. An entry that holds `"sharedFactor": true`
   says the family's factor is one shared factor; `sharedFactor` absent or `false` means it may be drawn for each
   contributor. The key is for an entry of kind `scale` only, and a family counts as shared when each of its entries says so. A count and a share

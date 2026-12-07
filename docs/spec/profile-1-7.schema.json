@@ -3221,12 +3221,12 @@
                 ]
               },
               "family": {
-                "description": "The id of the family of columns that share one parameter: 1 to 64 ASCII characters, a letter first, then letters, digits, dot, underscore or hyphen. It names a group and says nothing of any parameter.",
+                "description": "The id of the family of columns that one transform kind moves (sharedFactor says whether a scale factor is shared): 1 to 64 ASCII characters, a letter first, then letters, digits, dot, underscore or hyphen. It names a group and says nothing of any parameter.",
                 "type": "string",
                 "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,63}$"
               },
               "sharedFactor": {
-                "description": "For a scale entry only: true says the family's factor, which is positive, is one factor shared by the whole family; absent or false means it may be drawn for each contributor. The reader refuses it on an entry of another kind and when it is not a boolean.",
+                "description": "For a scale entry only: true says the family's factor is one factor shared by the whole family; absent or false means it may be drawn for each contributor. Every scale factor MUST be positive, shared or not. The reader refuses it on an entry of another kind and when it is not a boolean.",
                 "type": "boolean"
               }
             }
