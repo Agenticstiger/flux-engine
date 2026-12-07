@@ -9,7 +9,7 @@ weakened setting: the generator is fed a profile of the same rows with every
 dependency between columns and tables left out. Each column keeps its own
 shape, so Column Shapes stays high, and everything that relates one column to
 another drops. The bench must report FAIL for that run and pass for the real
-one. One world (the gym) keeps this to a few seconds; the nightly job runs all
+one. One world (the gym) keeps this to a few seconds; the weekly job runs all
 three through ``python -m tests.accuracy.fidelity.quality_bench --self-test``.
 """
 

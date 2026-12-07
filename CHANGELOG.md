@@ -156,17 +156,27 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   only for a profile that holds a confidentiality block. A consumer of format 1 reads both as before, since it ignores
   a key it does not know. A test now holds every result schema's keys to the last released format version, so a key
   added without raising the minor, or one removed within a major, fails it.
-- A nightly fidelity bench, outside the required checks and outside the engine's install
+- A weekly fidelity bench (Sundays, 03:17 UTC, and on dispatch), outside the required checks and outside the engine's
+  install
   (`.github/workflows/fidelity-bench.yml`, `docs/accuracy/FIDELITY-BENCH.md`). Its `quality` job scores generated
   multi-table worlds (a gym, a library and a garden) by the SDMetrics 0.33.1 report properties, reimplemented with
   NumPy in `tests/accuracy/fidelity/s_metrics.py` (SDMetrics is MIT licensed and is not a dependency), against a bar
   of 0.90 for each quality property and 1.0 for each diagnostic. Its `crc` job scores excerpts of the NIST CRC archive
   with SDNist in a virtual environment of its own, against the archive's AIM rows re-scored by the same SDNist, on a
   release that forge makes at the rho each epsilon needs. Each job carries a deliberately weakened generator setting
-  and must report FAIL for it, and uploads a scored table as an artifact. The CRC job's range reads, program runs and unique exact matches are guarded: it refuses a server that ignores `Range`, an archive or member whose size is not its pin, and a program past its time limit, it writes the rows scored so far when a run stops, and it compares the unique exact matches of both sides on the same coarse grid. Two `national2019` cells that miss the bar (epsilon 5 and 10, by 90 and 97 points, where AIM clique selection is refused and the route falls back to MST) are listed as known gaps: reported as such with their size and green while they miss, and red once one passes, so the list cannot go stale. Nothing is committed from CI, no CRC data is
+  and must report FAIL for it, and uploads a scored table as an artifact. The CRC job's range reads,
+  program runs and unique exact matches are guarded: it refuses a server that ignores `Range`, an
+  archive or member whose size is not its pin, and a program past its time limit, it writes the rows
+  scored so far when a run stops, and it compares the unique exact matches of both sides on the same
+  coarse grid. Two `national2019` cells that miss the bar (epsilon 5 and 10, by 90 and 97 points,
+  where AIM clique selection is refused and the route falls back to MST) are listed as known gaps:
+  reported as such with their size and green while they miss, and red once one passes, so the list
+  cannot go stale. Nothing is committed from CI, no CRC data is
   kept in the repository (only fetch URLs and sha256 pins), and the engine, its extras and the default test run
   import no SDNist. A pull request that changes the bench or its workflow runs the full matrix on every push to it
-  (a newer push cancels the stale run), with read-only permissions and no secrets; other pull requests do not run it. Every row of the CRC table names the clique method that ran, and a fallback from AIM to
+  (a newer push cancels the stale run), with read-only permissions and no secrets; other pull requests
+  do not run it. Every row of the CRC table names the clique method that ran, and a fallback from AIM
+  to
   MST is counted in a summary line. No run, plan or digest changes.
 
 ## 0.15.0 - 2026-12-07

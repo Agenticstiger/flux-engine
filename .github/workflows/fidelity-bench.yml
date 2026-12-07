@@ -4,7 +4,7 @@
 
 name: Fidelity bench
 
-# An optional nightly bench of how closely generated data follows the data it
+# An optional weekly bench of how closely generated data follows the data it
 # was profiled from (docs/accuracy/FIDELITY-BENCH.md). It is outside the
 # core install: nothing here is a required check, and nothing it installs
 # reaches a release. A pull request that changes the bench itself (its
@@ -23,9 +23,9 @@ name: Fidelity bench
 #             private release comes from PyPI (`data-product-forge[privacy]`,
 #             the latest release) and runs in a third environment. The
 #             archive rows are re-scored with the same SDNist in the same
-#             job. ma2019 runs every night; tx2019 and national2019 run on
-#             Mondays (UTC), on dispatch with `weekly`, and on every
-#             pull-request run.
+#             job. A scheduled run and a pull-request run score all three
+#             excerpts (ma2019, tx2019, national2019); a manual run scores
+#             ma2019 alone unless `weekly` is set.
 #
 # Each job writes a scored table (Markdown and JSON) and uploads it as an
 # artifact. Nothing is committed back to the repository. The pull-request
@@ -45,8 +45,8 @@ on:
       - "tests/accuracy/fidelity/**"
       - ".github/workflows/fidelity-bench.yml"
   schedule:
-    # 04:53 UTC daily: off-peak, and a minute no other workflow here uses.
-    - cron: "53 4 * * *"
+    # Sundays at 03:17 UTC: off-peak, and a minute no other workflow here uses.
+    - cron: "17 3 * * 0"
   workflow_dispatch:
     inputs:
       weekly:
@@ -134,7 +134,7 @@ jobs:
           WEEKLY_INPUT: ${{ inputs.weekly }}
         run: |
           excerpts="ma2019"
-          if [[ "$(date -u +%u)" == "1" && "${GITHUB_EVENT_NAME}" == "schedule" ]]; then
+          if [[ "${GITHUB_EVENT_NAME}" == "schedule" ]]; then
             excerpts="ma2019 tx2019 national2019"
           fi
           if [[ "${WEEKLY_INPUT}" == "true" || "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then

@@ -5,7 +5,7 @@ fidelity check are right. The fidelity bench asks a different question, from the
 when the engine generates data from a profile of some real data, how close is that data to
 what it was profiled from, scored by tools other people built and use?
 
-It runs once a night, on its own workflow (`.github/workflows/fidelity-bench.yml`), and it is
+It runs once a week (Sundays, 03:17 UTC), on its own workflow (`.github/workflows/fidelity-bench.yml`), and it is
 optional: no job of it is a required check. It also runs on a pull request that changes
 `tests/accuracy/fidelity/` or the workflow file, on every push to that pull request (a newer
 push cancels the stale run), and by hand. A pull request that touches neither does not run it.
@@ -215,10 +215,10 @@ command's output is logged as it ends, whether it passed or failed. A run that s
 still writes the table and the JSON with the rows scored so far and the error, so the artifact
 and the job summary show where it stopped.
 
-**Schedule and cost.** `ma2019`, the smallest excerpt, runs every night. `tx2019` and
-`national2019` run on Mondays (UTC), on a manual run with `weekly` set, and on a pull request
-that changes `tests/accuracy/fidelity/` or the workflow file, where both jobs run in full, all
-three excerpts included. That run has read-only permissions and no secrets, so it can neither
+**Schedule and cost.** The scheduled run (weekly, Sundays 03:17 UTC) scores all three
+excerpts, as does a pull request that changes `tests/accuracy/fidelity/` or the workflow file,
+where both jobs run in full. A manual run scores `ma2019`, the smallest excerpt, alone unless
+`weekly` is set, so a release check can dispatch it on a candidate commit. That run has read-only permissions and no secrets, so it can neither
 push nor publish, and a fork's pull request runs the same way; its output is the artifact and
 the job summary. Each job has a timeout (20 minutes for `quality`, 60 for `crc`), and a newer
 push to the pull request cancels the older run. A scheduled or manual run is never cancelled. Measured on one laptop with other work running
