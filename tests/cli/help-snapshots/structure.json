@@ -1743,6 +1743,21 @@
       {
         "class": "_StoreAction",
         "option_strings": [
+          "--scorecard-out"
+        ],
+        "dest": "scorecard_out",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "write the scorecard to this file instead of to scorecard.json in the run directory, where a verify that scores the run leaves it, the bytes ship writes (docs/spec/SCORECARD-SPEC.md); needs --profile, and not --sample, which forms no scorecard; refused before anything is read when its directory is a link, when it is a directory, and when it lies inside the state directory",
+        "metavar": "PATH",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
           "--sample"
         ],
         "dest": "sample",
