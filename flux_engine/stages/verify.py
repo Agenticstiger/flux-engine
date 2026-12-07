@@ -3182,9 +3182,13 @@ def _check_scorecard_out(target: Path, state_dir: Path, bundle_directory: Path) 
     A directory that is a link is ``FLX-2118``, and a name that is a directory, that cannot be
     written, or that lies inside the state directory (which holds only what the engine writes), is
     ``FLX-2125``, as is a name inside the bundle directory, which holds only the Simulation's own
-    files. A link at the name itself is not refused: the write replaces it and never
-    follows it (:func:`write_bytes_atomic`). Run before the legs and again just before the write,
-    so a path changed while the legs ran is refused too.
+    files. A link at the name is refused when it leads to the state or the bundle directory
+    itself, which puts the name inside it; a link to anything else is not refused, since the
+    write replaces it and never follows it (:func:`write_bytes_atomic`). Run before the legs
+    and again just before the write, so a path changed while the legs ran is refused too. The
+    window that remains is the one between this check and the write: the directory is checked
+    by name and the file written by name, so a directory swapped for a link in between is
+    followed.
 
     A place the filesystem cannot examine (a part of the path that is a file, a loop of links,
     a name that is too long) is ``FLX-2125`` too, naming only the system's reason.
@@ -3212,15 +3216,17 @@ def _check_scorecard_out_place(target: Path, state_dir: Path, bundle_directory: 
     if is_inside(target.parent.resolve() / target.name, state_dir):
         raise FluxError(
             FLX_2125,
-            f"{target} is inside the state directory {state_dir}, which holds only "
+            f"{target}, or the directory it links to, is inside the state directory {state_dir}, "
+            "which holds only "
             "what the engine writes; name a place outside it, or leave --scorecard-out out "
             "to write the scorecard beside the run",
         )
     if is_inside(target.parent.resolve() / target.name, bundle_directory.resolve()):
         raise FluxError(
             FLX_2125,
-            f"{target} is inside the bundle directory {bundle_directory}, which holds only the "
-            "Simulation's own files; name a place outside it",
+            f"{target}, or the directory it links to, is inside the bundle directory "
+            f"{bundle_directory}, which holds only the Simulation's own files; name a place "
+            "outside it",
         )
 
 

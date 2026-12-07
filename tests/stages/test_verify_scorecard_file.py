@@ -641,3 +641,41 @@ def test_scorecard_out_whose_directory_cannot_be_examined_is_refused_before_any_
     assert "cannot be examined" in refused.stderr
     assert "Traceback" not in refused.stderr
     assert not (pinned.run_dir / SCORECARD_FILE).exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links are not made the same way")
+@pytest.mark.parametrize("held_by", ["bundle", "state"])
+@pytest.mark.usefixtures("before_any_leg")
+def test_scorecard_out_that_links_to_the_bundle_or_state_directory_says_so(
+    tmp_path: Path, own_profile: Dict[str, Any], held_by: str
+) -> None:
+    """The name, or the directory it links to, is inside the directory: refused, link kept."""
+    pinned = Pinned(tmp_path, own_profile)
+    directory = pinned.bundle if held_by == "bundle" else pinned.state
+    name = tmp_path / "card.json"
+    name.symlink_to(directory, target_is_directory=True)
+
+    refused = pinned.verify(profile=pinned.profile, scorecard_out=name)
+
+    assert refused.exit_code == 1 and refused.error_code == "FLX-2125", refused.stderr
+    assert "or the directory it links to" in refused.stderr
+    assert f"inside the {held_by} directory" in refused.stderr
+    assert name.is_symlink()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links are not made the same way")
+def test_scorecard_out_that_links_to_a_file_in_the_bundle_replaces_the_link(
+    tmp_path: Path, own_profile: Dict[str, Any]
+) -> None:
+    """A link to a file there is no place inside the bundle: the write replaces it, never follows."""
+    pinned = Pinned(tmp_path, own_profile)
+    kept = next(path for path in sorted(pinned.bundle.iterdir()) if path.is_file())
+    before = kept.read_bytes()
+    name = tmp_path / "card.json"
+    name.symlink_to(kept)
+
+    written = pinned.verify(profile=pinned.profile, scorecard_out=name)
+
+    assert written.success, written.stderr
+    assert not name.is_symlink() and name.is_file()
+    assert kept.read_bytes() == before
