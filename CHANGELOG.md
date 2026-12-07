@@ -20,7 +20,15 @@ a release.
 
 Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
-## Unreleased
+## 0.16.0 - 2026-12-07
+
+Confidentiality profiles, a contract check, and scorecards for runs without a profile. Profile format 1-7-0 carries a
+classification, a tier, each column's sensitivity and the transforms applied before a release (`scale`, `shift` or
+`permute`), and the engine plans, runs and verifies from such a profile. `fluxsim validate --contract C --profile P`
+checks the grade floor before a bundle exists. `verify` and `ship` score a run that pins no profile against what its
+bundle declares, and `verify` leaves the scorecard as `scorecard.json` or where `--scorecard-out` says. The `--json`
+result format is 1.3, a DECIMAL written with a precision alone reads with a scale of 0, and a weekly fidelity bench scores generated
+worlds. No performance work shipped in this release.
 
 ### Added
 
@@ -54,7 +62,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   (`FLX-2118`), and when its name is not a regular file, lies inside the state directory, sits in a directory that cannot be written, or sits in a directory the filesystem cannot examine (a part of the path that is a file, a loop of links, a name that is too long) (`FLX-2125`, new); with `--sample`
   it is a usage error. A link at the name itself is replaced and never followed, unless it links to the state or the
   bundle directory, which is refused. The Python facade's `verify` gains
-  `scorecard_out`. A name inside the bundle directory is refused (`FLX-2125`). A name given is checked again just before the write, so a path changed while the legs ran is
+  `scorecard_out`. A name inside the bundle directory is refused (`FLX-2125`), at any depth, so the path has to lie
+  outside it: in a project that `fluxsim init` made, where the bundle is `.`, write `--scorecard-out ../scorecard.json`
+  or an absolute path, not `out/scorecard.json`. A name given is checked again just before the write, so a path changed while the legs ran is
   refused.
 - `plan` says so when a history's rows cannot be laid out within its declared `versions` per entity. The entities of
   each class are the Largest Remainder Method's, and an entity takes a count from its class's low to its high, so the
@@ -150,7 +160,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - `DECIMAL(p)` reads as `DECIMAL(p,0)`, as the SQL standard and FLUID SQL/1 read an omitted scale, instead of being
   refused with `FLX-3001` (and with `FLX-3412` by `fluxsim sample`). The contract keeps its own spelling and its
   digest. A bare `DECIMAL` is still refused, and so is a precision or scale that is not ASCII digits or that runs past
-  eighteen digits once leading zeros go, with `FLX-3001` rather than an uncoded error. Nothing that planned before moves:
+  eighteen digits once leading zeros go, or whose parameter is longer than thirty-two characters, leading zeros
+  included, with `FLX-3001` rather than an uncoded error. Nothing that planned before moves:
   recorded plans and goldens keep their bytes.
 
 ### Changed
