@@ -12,7 +12,7 @@ import pytest
 
 from flux_engine.core.errors import FluxError
 from flux_engine.generator.counts import check_minimum
-from flux_engine.seam.contract import LogicalKind
+from flux_engine.seam.contract import LogicalKind, LogicalType
 from flux_engine.stages.scaling import _scale_column
 
 pytestmark = pytest.mark.unit
@@ -39,7 +39,7 @@ def test_one_bin_reads_in_the_singular() -> None:
         _scale_column(
             "id",
             {"range": {"min": "1", "max": "100"}, "bins": ["1", "2"]},
-            LogicalKind.INT,
+            LogicalType(kind=LogicalKind.INT),
             Decimal("0.3"),
         )
     message = str(caught.value)

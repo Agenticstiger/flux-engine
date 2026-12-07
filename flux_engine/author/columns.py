@@ -2838,6 +2838,9 @@ def _key_range(ctx: ColumnContext, plan: ColumnPlan, *, beyond: bool) -> None:
         first = _Point(Fraction(0), Decimal(str(low)), metrics + ("min",), _MIN)
         last = _Point(Fraction(1), Decimal(str(high)), metrics + ("max",), _MAX)
         span = (Fraction(last.value) - Fraction(first.value)) / Fraction(_grid(ctx))
+        if first.value == last.value and ctx.rows == 1 and ctx.key and ctx.foreign is None:
+            _one_key(ctx, plan, first, last)
+            return
         if first.value < last.value and span + 1 >= ctx.rows:
             plan.declaration["bins"] = [_spell(kind, first.value), _spell(kind, last.value)]
             plan.declaration["binWeights"] = ["1"]
@@ -2863,6 +2866,28 @@ def _key_range(ctx: ColumnContext, plan: ColumnPlan, *, beyond: bool) -> None:
     plan.key_span = True
     _check_key_layout(ctx, plan)
     _check_key_mean_declared(ctx, plan)
+
+
+#: How a key whose published min and max are one value draws.
+_ONE_KEY = "its one row takes the value the published min and max both give."
+
+
+def _one_key(ctx: ColumnContext, plan: ColumnPlan, first: "_Point", last: "_Point") -> None:
+    """A one-row key whose published ``min`` equals its ``max``: a range of one key.
+
+    A whole key's range is closed (SEAM-FIDELITY-SPEC section 1), so the range holds that one
+    value and the row takes it. The declaration is the range alone: bins are strictly
+    increasing, and one value has no width to bin. Only a whole key that is no foreign key
+    takes it: a column of a key of several, or one a parent's keys decide, keeps the span the
+    other keys take.
+    """
+    _range(ctx, plan, first, last)
+    layout = f"{_key_noun(ctx)}: {_ONE_KEY}"
+    plan.how = "a key the contract declares, at the one value its published min and max give"
+    plan.assumptions.append(layout)
+    plan.choices.append(layout)
+    _check_key_mean(ctx, plan, Fraction(first.value), Fraction(last.value))
+    _check_key_layout(ctx, plan)
 
 
 #: How a key centred on its published mean draws.
@@ -2954,9 +2979,19 @@ def _check_key_mean(ctx: ColumnContext, plan: ColumnPlan, low: Fraction, high: F
         _key_note(plan, False, tokens, why)
 
 
+def _key_span(plan: ColumnPlan) -> Any:
+    """The edges a key is laid over: its bins, or both ends of a range of one key."""
+    declared = plan.declaration.get("range")
+    if "bins" not in plan.declaration and isinstance(declared, dict):
+        ends = _numbers([declared.get("min"), declared.get("max")])
+        if len(ends) == 2 and ends[0] == ends[1]:
+            return [declared["min"], declared["max"]]
+    return plan.declaration.get("bins")
+
+
 def _key_counts_below(plan: ColumnPlan, rows: int, edge: Fraction) -> Optional[Fraction]:
     """How many of a key's *rows* values lie below *edge* when they are laid evenly."""
-    bins = plan.declaration.get("bins")
+    bins = _key_span(plan)
     if not isinstance(bins, list) or len(bins) < 2 or rows < 1:
         return None
     low, high = Fraction(Decimal(str(bins[0]))), Fraction(Decimal(str(bins[-1])))
@@ -3001,7 +3036,7 @@ def _check_key_layout(ctx: ColumnContext, plan: ColumnPlan) -> None:
 
 def _check_key_mean_declared(ctx: ColumnContext, plan: ColumnPlan) -> None:
     """Check a published mean against the even layout over the span the key is declared over."""
-    bins = plan.declaration.get("bins")
+    bins = _key_span(plan)
     if isinstance(bins, list) and len(bins) >= 2:
         _check_key_mean(
             ctx, plan, Fraction(Decimal(str(bins[0]))), Fraction(Decimal(str(bins[-1])))

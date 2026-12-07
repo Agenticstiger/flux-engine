@@ -168,9 +168,48 @@ def test_binary_float_columns_are_refused_at_the_declaration(declared: str) -> N
 
 @pytest.mark.parametrize(
     "declared",
-    ["", "   ", "MYSTERY_TYPE", "decimal(18)", "decimal(a,b)", "decimal(18,4,2)", "int(", "42"],
+    ["", "   ", "MYSTERY_TYPE", "decimal(a,b)", "decimal(18,4,2)", "int(", "42"],
 )
 def test_a_type_the_set_has_no_member_for_is_refused(declared: str) -> None:
+    with pytest.raises(FluxError) as error:
+        parse_logical_type(declared)
+    assert error.value.code.code == "FLX-3001"
+
+
+@pytest.mark.parametrize(
+    ("declared", "expected"),
+    [
+        ("decimal(10)", "DECIMAL(10,0)"),
+        ("NUMERIC(1)", "DECIMAL(1,0)"),
+        ("decimal( 38 )", "DECIMAL(38,0)"),
+        ("dec(18)", "DECIMAL(18,0)"),
+        ("decimal(0010)", "DECIMAL(10,0)"),
+        ("decimal(0012, 02)", "DECIMAL(12,2)"),
+    ],
+)
+def test_a_decimal_with_a_precision_alone_has_scale_zero(declared: str, expected: str) -> None:
+    """``DECIMAL(p)`` is ``DECIMAL(p,0)``, as the SQL standard and FLUID SQL/1 read it."""
+    assert str(parse_logical_type(declared)) == expected
+
+
+@pytest.mark.parametrize(
+    "declared",
+    [
+        "decimal(0)",
+        "decimal(-1)",
+        "decimal()",
+        "decimal( )",
+        "decimal(1.5)",
+        "decimal(\u0661\u0660)",
+        "decimal(\u0661\u0660,0)",
+        "decimal(\u00b2,0)",
+        "decimal(1000000000000000000)",
+        "decimal(" + "1" * 5000 + ")",
+        "decimal(" + "1" * 5000 + ",2)",
+    ],
+)
+def test_a_parameter_that_is_no_short_ascii_whole_number_is_refused(declared: str) -> None:
+    """A precision or scale is ASCII digits, at most eighteen once leading zeros go, else FLX-3001."""
     with pytest.raises(FluxError) as error:
         parse_logical_type(declared)
     assert error.value.code.code == "FLX-3001"

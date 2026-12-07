@@ -12,7 +12,7 @@ from typing import Any, Callable
 import pytest
 
 from flux_engine.core.errors import FluxError
-from tests.sample.conftest import contract, fixture_text
+from tests.sample.conftest import contract, fixture_text, rows_of
 
 pytestmark = pytest.mark.unit
 
@@ -280,3 +280,12 @@ def test_every_sample_code_has_an_explain_page() -> None:
         "FLX-3419",
     ):
         assert get(code).title
+
+
+@pytest.mark.parametrize("declared", ["decimal(6)", "NUMERIC(4)", "decimal(00006,0)"])
+def test_a_decimal_with_a_precision_alone_samples_whole_numbers(sample: Any, declared: str) -> None:
+    """``decimal(p)`` is ``decimal(p,0)``, as the engine reads it."""
+    document = sample(contract([{"name": "fee", "type": declared}]), rows=5)
+    for row in rows_of(document):
+        value = row[0] if isinstance(row, list) else row["fee"]
+        assert "." not in str(value)

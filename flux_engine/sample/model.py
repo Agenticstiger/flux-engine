@@ -404,12 +404,15 @@ def _scalar(declared: str, where: str) -> Scalar:
         )
     if kind is LogicalKind.DECIMAL:
         parts = [p.strip() for p in (params or "").split(",")]
-        if len(parts) != 2 or not all(_ASCII_INT.fullmatch(p) and len(p) <= 4 for p in parts):
+        if len(parts) not in (1, 2) or not all(
+            _ASCII_INT.fullmatch(p) and len(p.lstrip("0")) <= 4 for p in parts
+        ):
             raise FluxError(
                 FLX_3412,
-                f"{where}: type {declared!r} needs a precision and a scale, as in decimal(18,2)",
+                f"{where}: type {declared!r} needs a precision and a scale, as in decimal(18,2), "
+                "or a precision alone, as in decimal(10), whose scale is 0",
             )
-        precision, scale = int(parts[0]), int(parts[1])
+        precision, scale = int(parts[0]), int(parts[1]) if len(parts) == 2 else 0
         if precision < 1 or not 0 <= scale <= precision or precision > 76:
             raise FluxError(
                 FLX_3412,

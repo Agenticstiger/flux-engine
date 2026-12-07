@@ -88,6 +88,18 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   fewer is quoted whole, as before. `FLX-2202` now also states the range, `-9223372036854775808 to
   9223372036854775807`. A number past the interpreter's limit on integer text is named by that limit, where a
   message could have raised. No run, digest or byte changes.
+- A key's range is closed. `fluxsim init` declares a one-row table whose profile publishes its key's `min` and `max` as
+  one value over that one key, instead of assuming the key spans 1 to the row count: the row takes the value and every
+  foreign key that points at the table takes it too. `flux_stats` reads a one-column key's range with `min` equal to
+  `max` as one key (an expose read from a contract names its whole keys in `key_columns`), and any other column's
+  range still needs `max` above `min`. `--scale` below 1 keeps such a key's one value instead of refusing it with
+  `FLX-3405`, and above 1 grows the range from it by whole steps of the column's grid. A column of a key of several
+  columns, and a key that is also a foreign key, keep the span `init` gave them before.
+- `DECIMAL(p)` reads as `DECIMAL(p,0)`, as the SQL standard and FLUID SQL/1 read an omitted scale, instead of being
+  refused with `FLX-3001` (and with `FLX-3412` by `fluxsim sample`). The contract keeps its own spelling and its
+  digest. A bare `DECIMAL` is still refused, and so is a precision or scale that is not ASCII digits or that runs past
+  eighteen digits once leading zeros go, with `FLX-3001` rather than an uncoded error. Nothing that planned before moves:
+  recorded plans and goldens keep their bytes.
 
 ### Changed
 - The vendored FLUID SQL/1 conformance vectors are the forge-cli file at its latest commit, vectors 1.2.0 with 327
