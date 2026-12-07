@@ -455,7 +455,7 @@ def test_scorecard_out_refuses_the_state_directory_under_another_spelling(
 @pytest.mark.skipif(
     not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a user the mode applies to"
 )
-def test_a_run_directory_that_cannot_be_written_names_the_way_out(
+def test_a_run_directory_that_cannot_be_written_is_skipped_with_one_note(
     tmp_path: Path, own_profile: Dict[str, Any]
 ) -> None:
     pinned = Pinned(tmp_path, own_profile)
@@ -466,10 +466,13 @@ def test_a_run_directory_that_cannot_be_written_names_the_way_out(
     finally:
         pinned.run_dir.chmod(0o700)
 
-    assert refused.exit_code == 1 and refused.error_code == "FLX-2125", refused.stderr
-    assert "read-only" in refused.stderr and "--scorecard-out" in refused.stderr
+    assert refused.success, refused.stderr
+    assert refused.stderr.count("note:") == 1
+    assert str(pinned.run_dir) in refused.stderr
+    assert "carries on" in refused.stderr and "--scorecard-out" in refused.stderr
     assert not (pinned.run_dir / SCORECARD_FILE).exists()
     assert elsewhere.success, elsewhere.stderr
+    assert "note:" not in elsewhere.stderr
     assert (tmp_path / "card.json").is_file()
 
 
@@ -554,3 +557,32 @@ def test_scorecard_out_refuses_a_name_that_is_not_a_regular_file(
     assert refused.exit_code == 1 and refused.error_code == "FLX-2125", refused.stderr
     assert "not a regular file" in refused.stderr
     assert not pipe.is_file()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links are not made the same way")
+def test_scorecard_out_is_checked_again_just_before_the_write(
+    tmp_path: Path, own_profile: Dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A directory that becomes a link while the legs run is refused, and nothing is written."""
+    import importlib
+
+    verify_stage = importlib.import_module("flux_engine.stages.verify")
+
+    pinned = Pinned(tmp_path, own_profile)
+    out = tmp_path / "out"
+    out.mkdir()
+    runs = pinned.state / "runs"
+    legs = verify_stage._run_legs
+
+    def swapped(*args: Any, **kwargs: Any) -> Any:
+        found = legs(*args, **kwargs)
+        out.rmdir()
+        out.symlink_to(runs, target_is_directory=True)
+        return found
+
+    monkeypatch.setattr(verify_stage, "_run_legs", swapped)
+
+    refused = pinned.verify(profile=pinned.profile, scorecard_out=out / "card.json")
+
+    assert refused.exit_code == 1 and refused.error_code == "FLX-2118", refused.stderr
+    assert not (runs / "card.json").exists()

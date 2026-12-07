@@ -2823,7 +2823,9 @@ def verify(
     if refused is not None:
         return refused
     # Leg 0c''. Where the scorecard is written: a place it may not go is refused before anything is read.
-    scorecard_file, refused = _scorecard_target(loaded, scorecard_out, paired, sample)
+    scorecard_file, refused, scorecard_note = _scorecard_target(
+        loaded, scorecard_out, paired, sample
+    )
     if refused is not None:
         return refused
     # Leg 0c'. A privacy statement given with the run, checked against it before anything is read.
@@ -2849,11 +2851,16 @@ def verify(
         jobs=jobs,
     )
     # The scorecard the legs formed, whatever the verdict: it is the evidence of a run that fails.
-    refused = _write_scorecard(legs.against, scorecard_file, scorecard_out)
+    refused, written_note = _write_scorecard(
+        legs.against, scorecard_file, scorecard_out, loaded.layout.state_dir
+    )
     if refused is not None:
         return refused
+    scorecard_note = (
+        (written_note or scorecard_note) if legs.against.scorecard is not None else None
+    )
     if update_golden:
-        return _update_golden_baseline(loaded, legs, reason=reason)
+        return _with_note(_update_golden_baseline(loaded, legs, reason=reason), scorecard_note)
     result = _verdict(
         loaded,
         legs,
@@ -2864,7 +2871,7 @@ def verify(
     if statement is not None:
         # The statement passed every rule; a reader still says what limits it (section 5).
         result._artifacts["statement"] = {"verified": True, "notes": statement_notes}
-    return result
+    return _with_note(result, scorecard_note)
 
 
 def _refused(error: FluxError, *, exit_code: int = 1) -> StageResult:
@@ -3129,14 +3136,14 @@ def _forms_declared_scorecard(loaded: _Loaded) -> bool:
 
 def _scorecard_target(
     loaded: _Loaded, scorecard_out: Union[str, Path, None], paired: object, sample: object
-) -> Tuple[Path, Optional[StageResult]]:
-    """Step 4a: the file the scorecard goes to, or the refusal of a place it may not go.
+) -> Tuple[Path, Optional[StageResult], Optional[str]]:
+    """Step 4a: the file the scorecard goes to, a refusal of a place it may not go, or a note.
 
     Beside the run's records, as ``ship`` writes it, unless *scorecard_out* names another file.
-    Checked before any leg runs, so a bad name costs nothing: a directory that is a link is
-    ``FLX-2118``, and a name that is a directory, or lies inside the state directory (which
-    holds only what the engine writes), is ``FLX-2125``. A link at the name itself is not
-    refused: the write replaces it and never follows it (:func:`write_bytes_atomic`).
+    A name given is checked before any leg runs, so a bad name costs nothing
+    (:func:`_check_scorecard_out`). With no name, the file is best effort: a run directory that
+    cannot be written is no refusal, the write is skipped and the third member is the one note
+    that says so, and verify carries on as it would have.
     """
     from flux_engine.concordance.scorecard import SCORECARD_FILE
 
@@ -3148,55 +3155,84 @@ def _scorecard_target(
     if scorecard_out is None:
         default = layout.run_dir / SCORECARD_FILE
         if forms and not os.access(layout.run_dir, os.W_OK):
-            return default, _refused(
-                FluxError(
-                    FLX_2125,
-                    f"{default} cannot be written, the run directory is read-only; "
-                    "--scorecard-out names another file",
-                )
-            )
-        return default, None
+            return default, None, _unwritten_note(layout.run_dir)
+        return default, None, None
     target = Path(scorecard_out)
     try:
-        require_real_directory(target.parent)
-        if not (target.is_symlink() or target.is_file() or not target.exists()):
-            raise FluxError(
-                FLX_2125,
-                f"{target} is not a regular file; name the file the scorecard is written to",
-            )
-        nearest = next(d for d in (target.parent, *target.parent.parents) if d.exists())
-        if not os.access(nearest, os.W_OK):
-            raise FluxError(FLX_2125, f"{nearest} is not writable; name another place")
-        if is_inside(target.parent.resolve() / target.name, layout.state_dir):
-            raise FluxError(
-                FLX_2125,
-                f"{target} is inside the state directory {layout.state_dir}, which holds only "
-                "what the engine writes; name a place outside it, or leave --scorecard-out out "
-                "to write the scorecard beside the run",
-            )
+        _check_scorecard_out(target, layout.state_dir)
     except FluxError as error:
-        return target, _refused(error)
-    return target, None
+        return target, _refused(error), None
+    return target, None, None
+
+
+def _unwritten_note(run_dir: Path) -> str:
+    return (
+        f"fluxsim verify: note: {run_dir} cannot be written, so scorecard.json was not left "
+        "there; verify carries on, and --scorecard-out writes it to another file"
+    )
+
+
+def _check_scorecard_out(target: Path, state_dir: Path) -> None:
+    """Refuse (``FLX-2125``, or ``FLX-2118`` for a linked directory) a place the scorecard may not go.
+
+    A directory that is a link is ``FLX-2118``, and a name that is a directory, that cannot be
+    written, or that lies inside the state directory (which holds only what the engine writes), is
+    ``FLX-2125``. A link at the name itself is not refused: the write replaces it and never
+    follows it (:func:`write_bytes_atomic`). Run before the legs and again just before the write,
+    so a path changed while the legs ran is refused too.
+    """
+    require_real_directory(target.parent)
+    if not (target.is_symlink() or target.is_file() or not target.exists()):
+        raise FluxError(
+            FLX_2125,
+            f"{target} is not a regular file; name the file the scorecard is written to",
+        )
+    nearest = next(d for d in (target.parent, *target.parent.parents) if d.exists())
+    if not os.access(nearest, os.W_OK):
+        raise FluxError(FLX_2125, f"{nearest} is not writable; name another place")
+    if is_inside(target.parent.resolve() / target.name, state_dir):
+        raise FluxError(
+            FLX_2125,
+            f"{target} is inside the state directory {state_dir}, which holds only "
+            "what the engine writes; name a place outside it, or leave --scorecard-out out "
+            "to write the scorecard beside the run",
+        )
 
 
 def _write_scorecard(
-    against: ProfileLegs, target: Path, scorecard_out: Union[str, Path, None]
-) -> Optional[StageResult]:
+    against: ProfileLegs,
+    target: Path,
+    scorecard_out: Union[str, Path, None],
+    state_dir: Path,
+) -> Tuple[Optional[StageResult], Optional[str]]:
     """Write the scorecard the legs formed to *target*, the bytes ``ship`` writes; nothing when none was formed.
 
     The write replaces what the name holds and follows no link (:func:`write_bytes_atomic`). A
-    scorecard that cannot be written is ``FLX-2125``, with the cause in the message and, when
-    *scorecard_out* is not given (the run directory), the flag that names another place.
+    name given is checked again first, and a scorecard that cannot be written there is
+    ``FLX-2125`` with the cause in the message. With no name given (the run directory) a write
+    that fails is skipped, with the note that says so as the second member, and no refusal.
     """
     if against.scorecard is None:
-        return None
+        return None, None
     try:
+        if scorecard_out is not None:
+            _check_scorecard_out(target, state_dir)
         write_bytes_atomic(target, against.scorecard.to_bytes())
+    except FluxError as error:
+        return _refused(error), None
     except OSError as error:
-        advice = "" if scorecard_out is not None else "; --scorecard-out names another file"
+        if scorecard_out is None:
+            return None, _unwritten_note(target.parent)
         cause = error.strerror or error
-        return _refused(FluxError(FLX_2125, f"{target} was not written ({cause}){advice}"))
-    return None
+        return _refused(FluxError(FLX_2125, f"{target} was not written ({cause})")), None
+    return None, None
+
+
+def _with_note(result: StageResult, note: Optional[str]) -> StageResult:
+    """*result* with *note* added to its stderr, or *result* when there is none."""
+    if note is None:
+        return result
+    return replace(result, stderr="\n".join(part for part in (result.stderr, note) if part))
 
 
 def _prepare_queries(

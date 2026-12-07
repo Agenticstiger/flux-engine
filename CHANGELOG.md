@@ -47,11 +47,13 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `scorecard.json` in its run directory whether it passes or not: the document `--json` carries as
   `artifacts.scorecard.document`, written as `ship` writes it, so the file holds the bytes `ship` packs for the same
   run and profile, at every `--jobs`. `--scorecard-out PATH` writes it there instead and leaves the run directory as
-  it was. A run handed none of the profile it pins and a sampled verify form no scorecard and write none. `--scorecard-out` is
+  it was. A run directory that cannot be written is no refusal when no name is given: the write is skipped, one note on
+  stderr names the directory, and verify exits as it otherwise would. A run handed none of the profile it pins and a sampled verify form no scorecard and write none. `--scorecard-out` is
   refused before any leg runs when no scorecard would be formed for it (a run that pins a profile it was handed none of, or a run that pins none whose bundle has no property to score) (`FLX-3109`), when its directory is a link
   (`FLX-2118`), and when its name is not a regular file, lies inside the state directory or sits in a directory that cannot be written (`FLX-2125`, new); with `--sample`
   it is a usage error. A link at the name itself is replaced and never followed. The Python facade's `verify` gains
-  `scorecard_out`.
+  `scorecard_out`. A name given is checked again just before the write, so a path changed while the legs ran is
+  refused.
 - `plan` says so when a history's rows cannot be laid out within its declared `versions` per entity. The entities of
   each class are the Largest Remainder Method's, and an entity takes a count from its class's low to its high, so the
   bins span from every entity at its class's low to every entity at its class's high. Rows outside that span
@@ -178,6 +180,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   do not run it. Every row of the CRC table names the clique method that ran, and a fallback from AIM
   to
   MST is counted in a summary line. No run, plan or digest changes.
+- `verify` writes `scorecard.json` into the run directory when it can, and says so on stderr when it cannot. `ship` of
+  0.15.0 and earlier refuses a run directory that holds that file (`FLX-8001`), so run `verify` and `ship` from the
+  same version.
 
 ## 0.15.0 - 2026-12-07
 

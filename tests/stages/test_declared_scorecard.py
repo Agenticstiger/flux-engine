@@ -473,15 +473,16 @@ def test_a_numeric_column_declared_by_levels_is_scored_on_its_mean_and_histogram
 @pytest.mark.skipif(
     not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a user the mode applies to"
 )
-def test_a_run_directory_that_cannot_be_written_is_refused_before_any_leg_runs(gym: Gym) -> None:
+def test_a_run_directory_that_cannot_be_written_is_skipped_with_one_note(gym: Gym) -> None:
     gym.run_dir.chmod(0o500)
     try:
         refused = gym.verify()
     finally:
         gym.run_dir.chmod(0o700)
 
-    assert refused.exit_code == 1 and refused.error_code == "FLX-2125", refused.stderr
-    assert "read-only" in refused.stderr and "--scorecard-out" in refused.stderr
+    assert refused.success, refused.stderr
+    assert refused.stderr.count("note:") == 1
+    assert "carries on" in refused.stderr and "--scorecard-out" in refused.stderr
     assert not (gym.run_dir / SCORECARD_FILE).exists()
 
 
