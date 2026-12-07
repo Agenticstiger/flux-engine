@@ -50,6 +50,7 @@ from typing import (
 )
 
 from flux_engine.api.emit import EmitHeader
+from flux_engine.core.canonical import canonical_bytes
 from flux_engine.core.digest import digest_of_bytes
 from flux_engine.core.errors import FluxError
 from flux_engine.core.target_label import target_label
@@ -102,6 +103,27 @@ class _Writing:
 
     writer: Any
     rows: int = 0
+
+
+def _schema_metadata(context: StreamContext) -> Dict[str, str]:
+    """The schema metadata of every file: the run's, and the table's confidentiality if stated.
+
+    ``flux.header`` is not here and stays the four fields KERNEL-SPEC section 8 gives it.
+    """
+    found = {
+        "flux.synthetic": "true",
+        "flux.runId": context.run_id,
+        "flux.outputDigest": context.output_digest.value,
+    }
+    stated = context.confidentiality
+    if stated is not None:
+        found["flux.classification"] = stated["classification"]
+        found["flux.tier"] = ",".join(stated["tier"])
+        if stated["transforms"]:
+            found["flux.transforms"] = canonical_bytes(
+                sorted(stated["transforms"], key=lambda item: item["column"])
+            ).decode("utf-8")
+    return found
 
 
 class ColumnarFileSink:
@@ -190,12 +212,9 @@ class ColumnarFileSink:
         self._builder = BatchBuilder(
             header,
             batch_size=self.batch_size,
-            metadata={
-                "flux.synthetic": "true",
-                "flux.runId": self.context.run_id,
-                "flux.outputDigest": self.context.output_digest.value,
-            },
+            metadata=_schema_metadata(self.context),
             declared_types=self.context.declared_types,
+            sensitivity=(self.context.confidentiality or {}).get("sensitivity"),
         )
         if self.location is not None:
             # A name nobody else can guess, made here and only here, owner-only.

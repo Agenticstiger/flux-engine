@@ -99,6 +99,13 @@ class StreamContext:
         sink that commits what it sends, as receipt documents of the stream so far (any sink,
         any target), or empty. A receipt of the whole stream replaces its entry there.
         Every other sink ignores it. No digest covers it.
+    confidentiality
+        What the run's recorded plan says of this stream's table when the pinned profile holds a
+        ``confidentiality`` block, or ``None``: ``classification`` (the table's), ``tier`` (the
+        names), ``transforms`` (``{column, family, kind}`` entries sorted by column) and
+        ``sensitivity`` (a word for each column the block gives one). Never a factor, an offset
+        or a measured value. A Parquet or an Arrow IPC sink states it in the file's schema
+        metadata; every other sink ignores it. No digest covers it.
     record_committed
         Keeps a receipt of the stream so far in the run's ``sink-receipts.json``, or ``None``
         when the caller keeps no record. A sink that commits what it sends calls it after each
@@ -116,6 +123,7 @@ class StreamContext:
     simulation_id: Optional[str] = None
     delivered: Tuple[Mapping[str, Any], ...] = ()
     committed: Tuple[Mapping[str, Any], ...] = ()
+    confidentiality: Optional[Mapping[str, Any]] = None
     record_committed: Optional[Callable[["SinkReceipt"], object]] = field(
         default=None, compare=False, repr=False
     )

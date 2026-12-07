@@ -121,6 +121,17 @@ from flux_engine.stages.scaling import optional_scale, scale_text
 from flux_engine.stages.staging import STAGE_DIRNAME, discard_stage, stage_execution
 from flux_engine.stages.timings import lap, timed
 
+
+def __getattr__(name: str) -> str:
+    """``CONFIDENTIALITY_PLAN_KEY`` is read from its module when asked for, so a run without a profile
+    never loads it."""
+    if name == "CONFIDENTIALITY_PLAN_KEY":
+        from flux_engine.stages._confidentiality import CONFIDENTIALITY_PLAN_KEY
+
+        return CONFIDENTIALITY_PLAN_KEY
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 __all__ = [
     "DATE_RANGES_CUT",
     "DATE_RANGES_PLAN_KEY",
@@ -983,6 +994,15 @@ def plan_with_result(
         # generates it (ADR 0020, flux_engine.governance.privacy), refused here beside sovereignty.
         grade = _profile_grade(result, pinned)
         document = build_plan_document(result)
+        if pinned is not None:
+            from flux_engine.stages._confidentiality import (
+                CONFIDENTIALITY_PLAN_KEY,
+                confidentiality_document,
+            )
+
+            stated = confidentiality_document(pinned.profile)
+            if stated is not None:
+                document[CONFIDENTIALITY_PLAN_KEY] = stated
         if pinned is not None or declared_generators(
             result.cast.simulation, where=result.cast.simulation_id
         ):

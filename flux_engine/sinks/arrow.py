@@ -94,6 +94,7 @@ __all__ = [
     "DEFAULT_BATCH_SIZE",
     "HEADER_KEY",
     "TEXT_RENDERED",
+    "SENSITIVITY_KEY",
     "TYPE_KEY",
     "BatchBuilder",
     "ColumnLayout",
@@ -114,6 +115,8 @@ HEADER_KEY = b"flux.header"
 
 #: Field metadata key holding the column's logical type spelling.
 TYPE_KEY = b"flux.type"
+#: A column the owner of a profile gave a sensitivity (PROFILE-SPEC section 5c); never in the header.
+SENSITIVITY_KEY = b"flux.sensitivity"
 
 _DECIMAL128_MAX_PRECISION = 38
 _DECIMAL256_MAX_PRECISION = 76
@@ -255,13 +258,22 @@ def column_layouts(
     return tuple(layouts)
 
 
+def _field_metadata(layout: ColumnLayout, sensitivity: Mapping[str, str]) -> Dict[bytes, bytes]:
+    found = {TYPE_KEY: layout.spelling.encode()}
+    if layout.name in sensitivity:
+        found[SENSITIVITY_KEY] = sensitivity[layout.name].encode("utf-8")
+    return found
+
+
 def _schema_of(
     header: EmitHeader,
     layouts: Sequence[ColumnLayout],
     metadata: Optional[Mapping[str, str]],
+    sensitivity: Optional[Mapping[str, str]] = None,
 ) -> "pyarrow.Schema":
+    held = sensitivity or {}
     fields = [
-        pa.field(layout.name, layout.arrow_type, metadata={TYPE_KEY: layout.spelling.encode()})
+        pa.field(layout.name, layout.arrow_type, metadata=_field_metadata(layout, held))
         for layout in layouts
     ]
     schema_metadata: Dict[bytes, bytes] = {HEADER_KEY: canonical_bytes(header_document(header))}
@@ -357,6 +369,7 @@ class BatchBuilder:
         decimal_text_above: Optional[int] = None,
         metadata: Optional[Mapping[str, str]] = None,
         declared_types: Sequence[str] = (),
+        sensitivity: Optional[Mapping[str, str]] = None,
     ) -> None:
         if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
             raise ValueError(f"batch_size must be a positive integer, got {batch_size!r}")
@@ -368,7 +381,7 @@ class BatchBuilder:
             decimal_text_above=decimal_text_above,
             declared_types=declared_types,
         )
-        self.schema = _schema_of(header, self.layouts, metadata)
+        self.schema = _schema_of(header, self.layouts, metadata, sensitivity)
         self._pending: List[Sequence[Any]] = []
         self._rows = 0
         self._flushed = 0

@@ -322,6 +322,26 @@ def _graded(
     return RecordedGrade(grade=grade.value, profile_grade=derived.value)
 
 
+def _stated(plan_document: Mapping[str, Any], expose_id: str) -> Optional[Dict[str, Any]]:
+    """What the recorded plan says of one expose's file; its module is read when a stream needs it."""
+    from flux_engine.stages._confidentiality import stream_confidentiality
+
+    return stream_confidentiality(plan_document, expose_id)
+
+
+def _recorded_plan(layout: Optional[RunLayout]) -> Mapping[str, Any]:
+    """The run's recorded plan, which says what a file states of its table's confidentiality.
+
+    Empty when there is no run directory. With one, the plan must check: a plan that does not load
+    is refused here, so no file is written with the statements it holds left out.
+    """
+    if layout is None:
+        return {}
+    from flux_engine.stages.apply import load_recorded_plan
+
+    return load_recorded_plan(layout)
+
+
 def _grade_for(
     layout: Optional[RunLayout], bundle_directory: Optional[Path], profile: Union[str, Path, None]
 ) -> Optional[RecordedGrade]:
@@ -362,6 +382,7 @@ def deliver(
     grade = _grade_for(layout, bundle_directory, profile)
     document = _recorded_document(layout) if layout is not None else {}
     recorded, progress = _entries(document, "receipts"), _entries(document, "progress")
+    plan_document = _recorded_plan(layout)
     contexts = [
         StreamContext(
             run_id=run_id,
@@ -374,6 +395,7 @@ def deliver(
             simulation_id=getattr(outcome.resolved, "simulation_id", None),
             delivered=_delivered_of(recorded, outcome.resolved.expose_id),
             committed=_delivered_of(progress, outcome.resolved.expose_id),
+            confidentiality=_stated(plan_document, outcome.resolved.expose_id),
             record_committed=record_committed,
         )
         for outcome in result.emits
@@ -453,6 +475,7 @@ def deliver_run(
     grade = privacy_grade_of(layout, bundle_directory, profile=profile, receipt=run_receipt)
     document = _recorded_document(layout)
     recorded, progress = _entries(document, "receipts"), _entries(document, "progress")
+    plan_document = _recorded_plan(layout)
     streams = []
     for expose_id in sorted(reported):
         entry = resolved.get(expose_id)
@@ -496,6 +519,7 @@ def deliver_run(
             simulation_id=simulation_id,
             delivered=_delivered_of(recorded, expose_id),
             committed=_delivered_of(progress, expose_id),
+            confidentiality=_stated(plan_document, expose_id),
             record_committed=record_committed,
         )
         streams.append((header, data, context))
