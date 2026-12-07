@@ -82,6 +82,7 @@ _DISTORTIONS = frozenset(("under2", "2to5", "5andOver"))
 _FAMILY = re.compile(r"[A-Za-z][A-Za-z0-9._-]{0,63}")
 _POINTER = re.compile(r"(?:[^~]|~[01])*")
 _INDEX = re.compile(r"0|[1-9][0-9]*")
+_INDEX_DIGITS = 18
 
 #: A statistic or metric that is not binned: it gives a finer curve, or the true count of levels,
 #: than a coarse release's limits allow.
@@ -480,7 +481,13 @@ def _resolve(document: Any, pointer: str) -> Any:
                 return _MISSING
             current = current[token]
         elif isinstance(current, list):
-            if _INDEX.fullmatch(token) is None or int(token) >= len(current):
+            # No list holds a number of items that takes more digits than this, and a longer
+            # run is refused before it reaches int, which would raise past its own limit.
+            if (
+                _INDEX.fullmatch(token) is None
+                or len(token) > _INDEX_DIGITS
+                or int(token) >= len(current)
+            ):
                 return _MISSING
             current = current[int(token)]
         else:

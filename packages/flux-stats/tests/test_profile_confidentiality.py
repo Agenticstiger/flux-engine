@@ -258,3 +258,14 @@ def test_a_coarse_profile_with_a_pair_of_sensitive_columns_is_refused() -> None:
 
 def test_a_pair_of_sensitive_columns_is_allowed_outside_the_coarse_tier() -> None:
     assert parse_profile(_with_block(["payment"], ["full"])).confidentiality is not None
+
+
+def test_a_pointer_index_longer_than_python_converts_is_a_refusal() -> None:
+    document = _fresh()
+    statistics = _block(document)["sensitiveStatistics"]
+    index = next(
+        i for i, item in enumerate(statistics) if item["at"].endswith("/amount/statistics/1")
+    )
+    statistics[index]["at"] += "0" * 5000
+    message = _refused(document)
+    assert "0" * 40 not in message
