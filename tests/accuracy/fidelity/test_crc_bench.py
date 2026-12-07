@@ -543,15 +543,18 @@ def test_a_memorising_route_fails_the_default_gate_and_a_clean_one_passes() -> N
 def test_the_memorising_row_is_caught_by_the_gate_and_fails_a_gate_that_cannot_see_it() -> None:
     real, clean = _world(2000), _world(2000, offset=9000)
     aim = Score(900, 0.0, 2000, 0.0)
-    common = dict(  # noqa: C408
-        name="ma2019 simple eps=1", rows=real, generated=clean, features=["A", "B"], aim=aim,
-        criterion="bar", margin=75,
-    )  # fmt: skip
-    caught = crc_bench.memorising_case(uem_margin=crc_bench.DEFAULT_UEM_TOLERANCE, **common)
+
+    def case(uem_margin: float) -> Case:
+        return crc_bench.memorising_case(
+            "ma2019 simple eps=1", real, clean, ["A", "B"], aim, "bar",
+            margin=75, uem_margin=uem_margin,
+        )  # fmt: skip
+
+    caught = case(crc_bench.DEFAULT_UEM_TOLERANCE)
     assert caught.result == crc_bench.CAUGHT and not caught.failed
     assert "memorising" in caught.case and "2% of the real rows copied" in caught.case
     assert caught.cliques == "none"
-    blind = crc_bench.memorising_case(uem_margin=100.0, **common)
+    blind = case(100.0)
     assert blind.result == "FAIL" and blind.failed
 
 
