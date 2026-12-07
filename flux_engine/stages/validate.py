@@ -336,13 +336,6 @@ def validate(
     )
 
 
-def _schema_columns(expose: Mapping[str, Any]) -> List[Any]:
-    """The entries of an expose's ``contract.schema``, or none when the expose holds another shape."""
-    block = expose.get("contract") if isinstance(expose, Mapping) else None
-    schema = block.get("schema") if isinstance(block, Mapping) else None
-    return list(schema) if isinstance(schema, list) else []
-
-
 def check_contract_grades(contract: Union[str, Path], profile: Union[str, Path]) -> Tuple[str, int]:
     """Refuse (``FLX-4005``) a profile whose grade is below a labelled column's floor; no bundle needed.
 
@@ -354,7 +347,12 @@ def check_contract_grades(contract: Union[str, Path], profile: Union[str, Path])
     first held to the FLUID schema as a bundle's is (:func:`flux_engine.seam.resolve.check_fluid_file`,
     ``FLX-3105``). A Simulation may raise a floor, a reference expose's labelled column is refused
     at any grade, and a generator plugin may lower the grade; none of those exists here, so
-    ``plan`` is left to check them. Returns the grade and the
+    ``plan`` is left to check them. Every expose of the contract is held to the floor, because with
+    no bundle the set a Simulation emits is unknown (``plan`` checks only the exposes it emits), so
+    a contract with an unemitted expose that labels a column can be refused here where ``plan``
+    would never grade it. Column names are built as ``plan`` builds them, NFC-normalised through
+    :func:`flux_engine.seam.contract.compile_expose`, so a label on a name spelled in another
+    Unicode form is refused here as ``plan`` refuses it. Returns the grade and the
     number of labelled columns checked. Reads two files and writes nothing.
     """
     from flux_engine.author.bundle import _read_contract
@@ -364,6 +362,7 @@ def check_contract_grades(contract: Union[str, Path], profile: Union[str, Path])
         enforce_minimum_grades,
         sensitivities_of,
     )
+    from flux_engine.seam.contract import compile_expose
     from flux_engine.seam.keys import declared_exposes
     from flux_engine.seam.profile import load_profile
     from flux_engine.seam.resolve import check_fluid_file
@@ -381,13 +380,12 @@ def check_contract_grades(contract: Union[str, Path], profile: Union[str, Path])
         ).items()
         if label in floors
     }
-    columns = [
-        (expose_id, str(column["name"]))
-        for expose_id, expose in sorted(exposes.items())
-        for column in _schema_columns(expose)
-        if isinstance(column, Mapping) and isinstance(column.get("name"), str)
-    ]
     if labels:
+        columns = [
+            (expose_id, name)
+            for expose_id, expose in sorted(exposes.items())
+            for name in compile_expose(expose).column_names
+        ]
         fixed = (
             graded.accounting.unreached({name for name, _ in columns}) if graded.accounting else ()
         )

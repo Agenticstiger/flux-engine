@@ -12,12 +12,15 @@ contract and the profile alone: no bundle is read, nothing is written, and the r
 
 from __future__ import annotations
 
+import copy
 import json
 import shutil
+import unicodedata
 from pathlib import Path
 from typing import Dict, List
 
 import pytest
+import yaml
 
 from flux_engine.cli import main
 from flux_engine.core.errors import FluxError
@@ -246,3 +249,131 @@ def test_neither_a_bundle_nor_a_contract_is_refused(capsys: pytest.CaptureFixtur
         main(["validate"])
     assert stopped.value.code != 0
     assert "give a bundle directory, or --contract and --profile" in capsys.readouterr().err
+
+
+def _rewritten(tmp_path: Path, name: str, change) -> Path:  # type: ignore[no-untyped-def]
+    """The gym contract, parsed, changed by *change* and written back."""
+    document = yaml.safe_load((GYM / "contract.fluid.yaml").read_text(encoding="utf-8"))
+    change(document)
+    path = tmp_path / name
+    path.write_text(yaml.safe_dump(document, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    return path
+
+
+def _plan_side(contract: Path, profile: Path) -> str:
+    """What ``plan``'s check says about *contract*: the gate fed the compiled column names."""
+    from flux_engine.author.bundle import _read_contract
+    from flux_engine.evidence.grades import grade_profile
+    from flux_engine.governance.privacy import (
+        effective_floors,
+        enforce_minimum_grades,
+        sensitivities_of,
+    )
+    from flux_engine.seam.contract import compile_expose
+    from flux_engine.seam.keys import declared_exposes
+    from flux_engine.seam.profile import load_profile
+
+    document, _ = _read_contract(contract)
+    exposes = declared_exposes(document)
+    floors = effective_floors(None)
+    labels = sensitivities_of([(name, exposes[name]) for name in sorted(exposes)])
+    columns = [
+        (name, c) for name in sorted(exposes) for c in compile_expose(exposes[name]).column_names
+    ]
+    graded = grade_profile(load_profile(profile).document, pinned=True)
+    with pytest.raises(FluxError) as refused:
+        enforce_minimum_grades(
+            graded.pattern, labels, floors, columns, grade_of="the profile's grade"
+        )
+    assert refused.value.code.code == "FLX-4005"
+    return str(refused.value)
+
+
+def _tiered(tmp_path: Path, name: str) -> Path:
+    def change(document: Dict[str, object]) -> None:
+        schema = document["exposes"][0]["contract"]["schema"]  # type: ignore[index]
+        schema.append({"name": name, "type": "string", "sensitivity": "pii"})
+
+    return _rewritten(tmp_path, "tiered.fluid.yaml", change)
+
+
+def test_a_decomposed_column_name_is_refused_as_plan_refuses_it(tmp_path: Path) -> None:
+    decomposed = unicodedata.normalize("NFD", "ti\u00e9r")
+    assert decomposed != unicodedata.normalize("NFC", decomposed)
+    contract = _tiered(tmp_path, decomposed)
+    profile = _private_profile(tmp_path)
+    expected = _plan_side(contract, profile)
+    assert "is labelled pii and is not a column the run emits" in expected
+    result = validate_grades(contract, profile)
+    assert result.exit_code == 1
+    assert result.error_code == "FLX-4005"
+    assert result.stderr == expected
+    with pytest.raises(FluxError) as refused:
+        check_contract_grades(contract, profile)
+    assert str(refused.value) == expected
+
+
+def test_a_composed_column_name_is_graded_as_before(tmp_path: Path) -> None:
+    composed = unicodedata.normalize("NFC", "ti\u00e9r")
+    contract = _tiered(tmp_path, composed)
+    passed = validate_grades(contract, _private_profile(tmp_path))
+    assert passed.exit_code == 0, passed.stderr
+    assert passed.artifacts["labelledColumns"] == 1
+    refused = validate_grades(contract, GYM / "profile.json")
+    assert refused.error_code == "FLX-4005"
+    assert f"membership_version.{composed} is pii" in refused.stderr
+
+
+def test_twelve_labelled_columns_name_ten_and_then_two_more(tmp_path: Path) -> None:
+    def change(document: Dict[str, object]) -> None:
+        schema = document["exposes"][0]["contract"]["schema"]  # type: ignore[index]
+        for index in range(12):
+            schema.append({"name": f"extra{index:02d}", "type": "string", "sensitivity": "pii"})
+
+    contract = _rewritten(tmp_path, "twelve.fluid.yaml", change)
+    result = validate_grades(contract, GYM / "profile.json")
+    assert result.error_code == "FLX-4005"
+    for index in range(10):
+        assert f"membership_version.extra{index:02d} is pii" in result.stderr
+    assert "extra10" not in result.stderr and "extra11" not in result.stderr
+    assert "; and 2 more;" in result.stderr
+    with pytest.raises(FluxError) as refused:
+        check_contract_grades(contract, GYM / "profile.json")
+    assert "and 2 more" in str(refused.value)
+
+
+def test_a_none_label_is_not_a_labelled_column(tmp_path: Path) -> None:
+    contract = _labelled(tmp_path, {"tier": "none", "plan": "pii"})
+    result = validate_grades(contract, _private_profile(tmp_path))
+    assert result.exit_code == 0, result.stderr
+    assert result.artifacts["labelledColumns"] == 1
+    only_none = _labelled(tmp_path, {"tier": "none"})
+    result = validate_grades(only_none, GYM / "profile.json")
+    assert result.exit_code == 0, result.stderr
+    assert result.artifacts["labelledColumns"] == 0
+
+
+def test_an_expose_the_profile_cannot_reach_is_refused_and_named(tmp_path: Path) -> None:
+    profile = (
+        Path(__file__).resolve().parents[2] / "docs" / "spec" / "profile-1-4-follows-example.json"
+    )
+
+    def change(document: Dict[str, object]) -> None:
+        first = document["exposes"][0]  # type: ignore[index]
+        first["exposeId"] = "account"
+        invoice = copy.deepcopy(first)
+        invoice["exposeId"] = "invoice"
+        other = copy.deepcopy(first)
+        other["exposeId"] = "other"
+        for column in other["contract"]["schema"]:
+            if column["name"] == "tier":
+                column["sensitivity"] = "pii"
+        document["exposes"] = [first, invoice, other]  # type: ignore[index]
+
+    contract = _rewritten(tmp_path, "three.fluid.yaml", change)
+    result = validate_grades(contract, profile)
+    assert result.exit_code == 1
+    assert result.error_code == "FLX-4005"
+    assert "other.tier" in result.stderr
+    assert "does not reach other" in result.stderr
+    assert "account.tier" not in result.stderr and "invoice.tier" not in result.stderr

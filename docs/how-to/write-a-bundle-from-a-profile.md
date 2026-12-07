@@ -304,7 +304,10 @@ bundle: `fluxsim validate --contract contract.fluid.yaml --profile profile.json`
 profile's grade is below (up to ten, then "and N more"), and says the contract is valid when every
 labelled column meets its floor. A pass does not cover the ceiling on the privacy ledger, a floor a
 Simulation raises, a labelled column of a reference expose or a generator plugin that lowers the
-grade: those need a Simulation, and `plan` checks them. It reads the two files and writes nothing.
+grade: those need a Simulation, and `plan` checks them. It holds every expose in the contract to the
+floor, because with no bundle the set a Simulation emits is unknown (`plan` checks only the exposes it
+emits), so it can refuse a contract whose unemitted exposes `plan` would never grade. It reads the two
+files and writes nothing.
 
 `fluxsim run --verify --ship` is the one-pass path: one command plans, applies, checks and
 ships, and the rows are drawn once.

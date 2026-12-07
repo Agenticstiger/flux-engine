@@ -92,7 +92,10 @@ FLX_4005 = register(
     'naming at most ten columns below their minimum, then "and N more"; a pass does not cover '
     "the ceiling on the privacy ledger, a floor a Simulation raises, a labelled column of a "
     "reference expose or a generator plugin that lowers the grade, which need a Simulation and "
-    "are read by `plan`. A labelled column of a reference expose is refused at any grade: "
+    "are read by `plan`. That check holds every expose of the contract to the floor, because with "
+    "no bundle the exposes a Simulation emits are unknown while `plan` checks only the exposes it "
+    "emits, so it can refuse a contract whose unemitted exposes `plan` would never grade. "
+    "A labelled column of a reference expose is refused at any grade: "
     "a reference expose is released whole, with the rows its profile publishes and no noise, so "
     "no grade covers it. Releasing the profile under noise does not help that case; drop the "
     "label if the column holds no personal data, or generate the expose from statistics with a "

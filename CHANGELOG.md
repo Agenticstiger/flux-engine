@@ -67,7 +67,10 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   below, as `plan` does (at most ten named, then "and N more"), and says the contract is valid when every labelled
   column meets its floor. The contract is first held to the FLUID schema as a bundle's is, so a label FLUID does not
   define (`PII`) or a malformed expose is refused with `FLX-3105`, and a contract of another shape is a refusal and not a
-  traceback. It reads two files and writes nothing. A pass does not cover the ceiling on the privacy ledger, a floor a
+  traceback. It reads two files and writes nothing. It holds every expose in the contract to the floor, because with
+  no bundle the set a Simulation emits is unknown (`plan` checks only the exposes it emits), so it can refuse a
+  contract whose unemitted exposes `plan` would never grade. A column name is read in NFC as `plan` reads it, so a
+  label on a name written in decomposed form is refused (`FLX-4005`) here as it is there. A pass does not cover the ceiling on the privacy ledger, a floor a
   Simulation raises (`minimumGrade`), a labelled column of a reference expose or a generator plugin that lowers the
   grade, all of which need a Simulation and stay with `plan`; the result says so with `ledgerCeilingChecked`,
   `raisedFloorsChecked`, `referenceExposesChecked` and `generatorGradesChecked`, each false. A bundle together with

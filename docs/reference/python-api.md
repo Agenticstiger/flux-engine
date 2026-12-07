@@ -240,7 +240,9 @@ minimum, then "and N more". The contract is first held to the FLUID schema as a 
 result's `stage` is `"validate"`. A pass does not cover the ceiling on the privacy ledger, a floor a Simulation
 raises, a labelled column of a reference expose or a generator plugin that lowers the grade, which need a
 Simulation and are read by `plan`; the artifacts `ledgerCeilingChecked`, `raisedFloorsChecked`,
-`referenceExposesChecked` and `generatorGradesChecked` are false.
+`referenceExposesChecked` and `generatorGradesChecked` are false. Every expose in the contract is held to
+the floor, because with no bundle the set a Simulation emits is unknown (`plan` checks only the exposes it
+emits), so a contract whose unemitted exposes `plan` would never grade can be refused here.
 
 Two contracts hold on them:
 
