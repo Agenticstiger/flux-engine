@@ -109,9 +109,10 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   naming where and never repeating a value; a request without the keys reads as it did.
 - A plan from a profile that holds a `confidentiality` block records it under `confidentiality`: the classification,
   the tier, and for each table its class, its transforms (column, family, kind) and the sensitivity of its columns,
-  for the columns the plan writes and no other (a column the profile names and the contract leaves out is in neither the
-  plan nor an evidence pack), never a factor, an offset or a measured value. The Parquet and Arrow IPC sinks read that key from the recorded plan
-  and write `flux.classification`, `flux.tier`, `flux.transforms` and `flux.sensitivity` into each file's schema
+  for the columns the plan writes and no other, never a factor, an offset or a measured value. A column the profile
+  names and the contract leaves out is in neither the plan nor an evidence pack, and a table the plan writes no column
+  of keeps its class only. The Parquet and Arrow IPC sinks read that key from the recorded plan and write
+  `flux.classification`, `flux.tier`, `flux.transforms` and `flux.sensitivity` into each file's schema
   metadata, apart from `flux.header`; `outputDigest` is unchanged. A plan from a profile without the block has no key,
   and every file is what it was.
 - `verify` reports the classification, the tier, the transforms (table, column, kind and family) and the JSON pointers

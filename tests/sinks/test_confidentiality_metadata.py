@@ -249,3 +249,18 @@ def test_the_plan_keeps_every_column_the_expose_writes(tmp_path: Path) -> None:
         (tmp_path / "state" / "runs" / run_id / "plan.json").read_text(encoding="utf-8")
     )
     assert plan["confidentiality"]["exposes"]["dues"]["transforms"] == DUES_TRANSFORMS
+
+
+def test_a_table_the_plan_writes_nothing_of_keeps_its_class_and_no_column() -> None:
+    """An expose the plan does not say it writes, such as one whose rows come from the scenario or
+    one the contract leaves out, keeps its class and names no transform and no column."""
+    from flux_engine.stages._confidentiality import confidentiality_document
+    from flux_stats.profile import parse_profile
+
+    from ._confidential import profile_document
+
+    profile = parse_profile(profile_document(block=True))
+    stated = confidentiality_document(profile, {})
+    assert stated is not None
+    for name, entry in stated["exposes"].items():
+        assert set(entry) == {"classification"}, name

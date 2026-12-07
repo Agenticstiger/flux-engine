@@ -33,38 +33,32 @@ __all__ = [
 CONFIDENTIALITY_PLAN_KEY = "confidentiality"
 
 
-def _expose_entry(
-    block: Confidentiality, table: str, written: Optional[Collection[str]] = None
-) -> Dict[str, Any]:
+def _expose_entry(block: Confidentiality, table: str, written: Collection[str]) -> Dict[str, Any]:
     entry: Dict[str, Any] = {"classification": block.table_classification(table)}
     transforms: List[Dict[str, str]] = [
         {"column": item.column, "family": item.family, "kind": item.kind}
         for item in block.transforms
-        if item.table == table and (written is None or item.column in written)
+        if item.table == table and item.column in written
     ]
     if transforms:
         entry["transforms"] = sorted(transforms, key=lambda item: item["column"])
     declared = block.tables.get(table)
     if declared is not None and declared.columns:
-        kept = {
-            name: label
-            for name, label in declared.columns.items()
-            if written is None or name in written
-        }
+        kept = {name: label for name, label in declared.columns.items() if name in written}
         if kept:
             entry["sensitivity"] = dict(sorted(kept.items()))
     return entry
 
 
 def confidentiality_document(
-    profile: Profile, written: Optional[Mapping[str, Collection[str]]] = None
+    profile: Profile, written: Mapping[str, Collection[str]]
 ) -> Optional[Dict[str, Any]]:
     """The plan's value of the key for *profile*, or ``None`` when it holds no block.
 
     Every table of the profile has an entry: every file states its class. *written* says, by
-    expose, the columns the plan writes; an expose it holds keeps the transforms and the
-    sensitivity of those columns only, so the plan names no column that no file holds. An expose
-    it does not hold keeps every entry the profile has for the table.
+    expose, the columns the plan writes; an entry keeps the transforms and the sensitivity of
+    those columns only, so the plan names no column that no file holds. A table *written* does
+    not hold keeps its class and names no column.
     """
     block = profile.confidentiality
     if block is None:
@@ -73,7 +67,7 @@ def confidentiality_document(
         "classification": block.classification,
         "tier": list(block.tier),
         "exposes": {
-            name: _expose_entry(block, name, (written or {}).get(name))
+            name: _expose_entry(block, name, written.get(name, ()))
             for name in sorted(profile.tables)
         },
     }

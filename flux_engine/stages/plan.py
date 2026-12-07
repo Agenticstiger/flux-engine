@@ -1004,10 +1004,9 @@ def plan_with_result(
                 pinned.profile,
                 {
                     outcome.resolved.expose_id: [
-                        item.column.name for item in outcome.plan.columns if not item.column.hidden
+                        column.name for column in outcome.expose.columns if not column.hidden
                     ]
                     for outcome in result.emits
-                    if outcome.plan is not None
                 },
             )
             if stated is not None:
