@@ -475,7 +475,7 @@ def read_scorecard_block(
     if not pinned:
         raise _refuse(
             code,
-            f"{where} declares thresholds on a scorecard, and a scorecard is formed "
+            f"{where} declares thresholds on a scorecard, and thresholds are read only "
             "against a pinned profile; pin one under profile, or remove the block",
         )
     _keys(root, ("thresholds", "coverage", "shape"), where, code)

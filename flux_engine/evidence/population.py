@@ -91,6 +91,8 @@ _NOTHING_SCORED = (
     "No histogram property was scored against the profile, so there is nothing to draw."
 )
 
+_DECLARED = "This run was scored against what its bundle declares, so no population chart is drawn."
+
 _INTRO = (
     "Each chart draws the population of the profile the run was scored against as bars and this "
     "run's as a line, over the cells the fidelity score was computed over. A cell the profile withheld is left out."
@@ -281,16 +283,21 @@ def _charted_block(prop: PopulationProperty, outside: str) -> str:
     return f"{head}.\n\n{_chart(prop)}"
 
 
-def render_population_section(properties: Optional[Sequence[PopulationProperty]]) -> str:
+def render_population_section(
+    properties: Optional[Sequence[PopulationProperty]], *, declared: bool = False
+) -> str:
     """The body of the "Population" section.
 
-    ``None`` is a run shipped without a profile: one sentence. Otherwise one chart per property that
+    A run *declared* (scored against what its bundle declares) has no population to draw: one
+    sentence. ``None`` is a run shipped without a profile: one sentence. Otherwise one chart per property that
     has cells, in order, at most :data:`MAX_CHARTS`, none for a property of more than
     :data:`MAX_CELLS` cells (that one is listed with its score). Every scored property that is not
     charted is counted in the closing line against the total the scorecard scores, and one that is
     outside its tolerance is named there with its distance and tolerance, so a failing property is
     never hidden by being left out.
     """
+    if declared:
+        return _DECLARED
     if properties is None:
         return _NO_PROFILE
     if not properties:

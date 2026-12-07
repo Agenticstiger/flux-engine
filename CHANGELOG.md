@@ -47,9 +47,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `scorecard.json` in its run directory whether it passes or not: the document `--json` carries as
   `artifacts.scorecard.document`, written as `ship` writes it, so the file holds the bytes `ship` packs for the same
   run and profile, at every `--jobs`. `--scorecard-out PATH` writes it there instead and leaves the run directory as
-  it was. A run that pins no profile, a run handed none and a sampled verify form no scorecard and write none, and
-  `ship` still refuses a `scorecard.json` it finds in the run directory of a run that pins none. `--scorecard-out` is
-  refused before any leg runs when no scorecard would be formed for it (`FLX-3109`), when its directory is a link
+  it was. A run handed none of the profile it pins and a sampled verify form no scorecard and write none. `--scorecard-out` is
+  refused before any leg runs when no scorecard would be formed for it (a run that pins a profile it was handed none of, or a run that pins none whose bundle has no property to score) (`FLX-3109`), when its directory is a link
   (`FLX-2118`), and when its name is not a regular file, lies inside the state directory or sits in a directory that cannot be written (`FLX-2125`, new); with `--sample`
   it is a usage error. A link at the name itself is replaced and never followed. The Python facade's `verify` gains
   `scorecard_out`.
@@ -80,6 +79,21 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `flux_engine.stages.validate` and `flux_engine.engine`. The `validate` result schema lists the new artifacts `grade`,
   `labelledColumns` and those four keys, and `formatVersion` is `"1.3"` (RESULT-SPEC.md section 5). No plan, bundle or
   golden changes.
+- `fluxsim verify` and `fluxsim ship` score a run that pins no profile against what its bundle declares (scorecard
+  format 1-6-0, SCORECARD-SPEC.md section 5a). Each property of the `fidelity` blocks is compared with the statistic
+  its column's declarations fix, formed in exact arithmetic as the generator forms the draw: the mean and the
+  `marginalHistogram` of an integer or decimal column declared by bins and weights or by levels, the mean of an
+  integer column declared by a range alone (drawn uniformly), and the `levelHistogram` and `support` of a column
+  declared by levels. Any other property is `censored`, including the properties of a decimal column declared by a
+  range alone (a bounded normal) and of a column whose range bound or bin edge is not a point of the column's own grid
+  (an integer edge of 2.5, a DECIMAL(8,2) edge of 2.505), which the draw rounds onto the grid. The scorecard names `reference: {"kind": "declarations"}`, holds no `profile` and
+  no threshold, reports its shape flags as `not checked`, and a bundle with nothing to score has no scorecard. `verify` leaves it as `scorecard.json` (or where
+  `--scorecard-out` says, which a run that pins no profile may now name), the bytes `ship` packs; `ship` accepts a
+  `scorecard.json` in such a run's directory when its bytes are the ones formed and refuses any other (`FLX-8001`).
+  `--profile` is still refused for such a run (`FLX-3109`). The scorecard informs and does not gate: a property
+  outside or refused fails neither `verify` nor `ship`, and only a measured `minCredibility` floor and the lines that
+  fail the run (a rule, calendar or exposure line) withhold, the last also making `met` false. A run that pins a
+  profile is unchanged.
 
 ### Fixed
 - A refusal that quotes a whole number of hundreds of digits quotes its first and last digits and its digit count

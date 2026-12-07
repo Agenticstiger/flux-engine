@@ -936,6 +936,23 @@ def _reach(variance: Fraction, cells: int, group: ProfileGroup) -> Fraction:
     return widening(variance, cells, total, group.statistic.k)
 
 
+def width_units_of(compiled: CompiledFidelity, entry: CompiledProperty) -> Optional[int]:
+    """The declared range's width on the block's grid, for a mean or a quantile.
+
+    Both ends are placed on the grid the way a value is (floored), so the
+    width is in the units the two sides' sums and witnesses are in.
+    """
+    declaration = entry.declaration
+    if declaration.kind not in (PropertyKind.MEAN, PropertyKind.QUANTILE):
+        return None
+    column = compiled.block.columns[declaration.columns[0]]
+    interval = column.interval
+    grid = compiled.block.encoding.grid
+    return grid.quantise(interval.hi, subject="range max") - grid.quantise(
+        interval.lo, subject="range min"
+    )
+
+
 @dataclass(frozen=True)
 class ClearProfile:
     """The profile path: each property's reference is read from a profile.
@@ -1357,20 +1374,8 @@ class ClearProfile:
         return (WITHIN if within else OUTSIDE), score, widened, sampled, drawn
 
     def _width_units(self, entry: CompiledProperty) -> Optional[int]:
-        """The declared range's width on the block's grid, for a mean or a quantile.
-
-        Both ends are placed on the grid the way a value is (floored), so the
-        width is in the units the two sides' sums and witnesses are in.
-        """
-        declaration = entry.declaration
-        if declaration.kind not in (PropertyKind.MEAN, PropertyKind.QUANTILE):
-            return None
-        column = self.compiled.block.columns[declaration.columns[0]]
-        interval = column.interval
-        grid = self.compiled.block.encoding.grid
-        return grid.quantise(interval.hi, subject="range max") - grid.quantise(
-            interval.lo, subject="range min"
-        )
+        """The declared range's width on the block's grid, for a mean or a quantile."""
+        return width_units_of(self.compiled, entry)
 
     def _evaluate_property(
         self, entry: CompiledProperty, table: TableEntry

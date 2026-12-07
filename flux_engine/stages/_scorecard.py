@@ -19,7 +19,18 @@ from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Dict,
+    FrozenSet,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+    Union,
+)
 
 from flux_engine.core.errors import FluxError
 from flux_engine.seam.overlay import Overlay, overlay_from_plan
@@ -40,15 +51,20 @@ if TYPE_CHECKING:
         TableInput,
     )
     from flux_engine.concordance.verifier import FidelityEvaluation, Row
+    from flux_engine.generator.declared_distribution import DeclaredDraw
     from flux_engine.stages._module_checks import ModuleChecks
     from flux_stats.profile import LinkGrouping
 
 __all__ = [
+    "DeclaredRun",
     "LineFailure",
+    "build_declared_scorecard",
     "build_run_scorecard",
     "children_failures",
     "contract_shape",
     "copula_alphas",
+    "declared_draws",
+    "declared_run",
     "line_failures",
     "refused_evaluation",
     "evaluate_against_profile",
@@ -451,3 +467,138 @@ def build_run_scorecard(
         module_rows=rows or None,
         queries=queries,
     )
+
+
+@dataclass(frozen=True)
+class DeclaredRun:
+    """What scoring a run that pins no profile against its declarations needs of the run.
+
+    ``determined`` holds, for each emit, the columns the run's column record says were drawn from
+    their own entry under the fidelity block and from nothing else (SEAM-FIDELITY-SPEC section 1,
+    coverage): a column a rule, a relationship, a key, a projection or a plugin decides is not one.
+    """
+
+    determined: Mapping[str, FrozenSet[str]]
+
+
+def declared_run(layout: Any, plan_document: Mapping[str, Any]) -> DeclaredRun:
+    """The columns of each emit that their own declarations decide, read through the plan's digest.
+
+    A plan that binds no column record vouches for no column, so nothing is determined and every
+    property is censored.
+    """
+    from flux_engine.seam.coverage import Origin
+    from flux_engine.stages.plan import read_column_provenance
+
+    bound = read_column_provenance(layout, plan_document)
+    if bound is None:
+        return DeclaredRun(determined={})
+    return DeclaredRun(
+        determined={
+            coverage.expose_id: frozenset(
+                row.column
+                for row in coverage.columns
+                if row.origin is Origin.DECLARED and row.decided_by == "fidelity"
+            )
+            for coverage in bound.coverages
+        }
+    )
+
+
+def _row_shaping_keys() -> FrozenSet[str]:
+    """The members of an emit's bound extension that change what its columns hold.
+
+    They change it beyond what each column's own draw gives.
+    """
+    from flux_engine.seam.asof import ASOF_KEY
+    from flux_engine.seam.associations import ASSOCIATIONS_KEY
+    from flux_engine.seam.bridges import BRIDGES_KEY
+    from flux_engine.seam.conditions import CONDITIONS_KEY
+    from flux_engine.seam.copies import COPIES_KEY
+    from flux_engine.seam.dates import LIFETIMES_KEY, RATES_KEY, WITHIN_KEY
+    from flux_engine.seam.generators import GENERATORS_KEY
+    from flux_engine.seam.history import HISTORY_KEY
+    from flux_engine.seam.projections import EVENTS_KEY, PERIODS_KEY, PROJECTS_KEY, SNAPSHOTS_KEY
+
+    return frozenset(
+        {
+            ASOF_KEY,
+            ASSOCIATIONS_KEY,
+            BRIDGES_KEY,
+            CONDITIONS_KEY,
+            COPIES_KEY,
+            EVENTS_KEY,
+            GENERATORS_KEY,
+            HISTORY_KEY,
+            LIFETIMES_KEY,
+            PERIODS_KEY,
+            PROJECTS_KEY,
+            RATES_KEY,
+            SNAPSHOTS_KEY,
+            WITHIN_KEY,
+        }
+    )
+
+
+def declared_draws(
+    fidelity_input: Mapping[str, Any], expose_id: str, determined: FrozenSet[str]
+) -> Mapping[str, "DeclaredDraw"]:
+    """The distribution each *determined* column's declarations describe, by column.
+
+    Only the columns whose declarations fix a distribution are returned.
+
+    An emit whose bound extension holds something that reshapes its rows (conditions, a history, a
+    projection, associations and the like) has no column whose own declaration decides its values,
+    so it has none here. A record that cannot be read has none either: its properties are censored.
+    """
+    from flux_engine.concordance.compiler import EXTENSION_TRANSPORT_KEY, FIDELITY_BLOCK_KEY
+    from flux_engine.generator.declared_distribution import declared_draw
+    from flux_engine.generator.statistics import statistics_for
+    from flux_engine.seam.contract import compile_expose
+    from flux_engine.seam.hidden import fidelity_without_hidden
+
+    try:
+        extension = fidelity_input["emit"][EXTENSION_TRANSPORT_KEY]
+        if not isinstance(extension, Mapping) or _row_shaping_keys() & set(extension):
+            return {}
+        fidelity = fidelity_without_hidden(extension[FIDELITY_BLOCK_KEY], extension)
+        document = fidelity_input["contract"]
+        entry = next(item for item in document["exposes"] if item.get("exposeId") == expose_id)
+        expose = compile_expose(entry)
+        known = set(expose.column_names)
+        found: Dict[str, "DeclaredDraw"] = {}
+        for column in expose.columns:
+            if column.name not in determined:
+                continue
+            draw = declared_draw(column, statistics_for(column, fidelity, known))
+            if draw is not None:
+                found[column.name] = draw
+        return found
+    except (FluxError, KeyError, StopIteration, TypeError, AttributeError):
+        return {}
+
+
+def build_declared_scorecard(
+    *,
+    plan_document: Mapping[str, Any],
+    run_id: str,
+    run_digest: str,
+    tables: Sequence["TableInput"],
+) -> Optional["Scorecard"]:
+    """The scorecard of a run that pins no profile, scored against what its bundle declares.
+
+    SCORECARD-SPEC.md section 5a: only the properties of the fidelity blocks are rows, and the
+    scorecard names ``reference: {"kind": "declarations"}`` and no profile. ``None`` for a run with
+    no property to score and no table refused: such a run has no scorecard.
+    """
+    from flux_engine.concordance.scorecard import build_scorecard
+
+    scorecard = build_scorecard(
+        run_id=run_id,
+        plan_digest=str(plan_document.get("planDigest")),
+        run_digest=run_digest,
+        profile_digest=None,
+        tables=tables,
+    )
+    held = any(table.properties or table.refusals for table in scorecard.tables)
+    return scorecard if held else None
