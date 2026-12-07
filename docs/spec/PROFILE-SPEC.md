@@ -56,7 +56,7 @@ A profile is one JSON object (RFC 8259) in UTF-8.
 | Key | Required | Holds |
 |---|---|---|
 | `_producer` | yes | A URI naming the tool that wrote the profile. |
-| `_schemaURL` | yes | The `$id` of the format the document is written in. This engine reads formats `1-0-0` to `1-6-0` today, and `1-7-0` once its reader follows (§8, §5c). It refuses any other URL. |
+| `_schemaURL` | yes | The `$id` of the format the document is written in. This engine reads formats `1-0-0` to `1-7-0` (§8, §5c). It refuses any other URL. |
 | `encoding` | yes | The grid that encoded quantities were formed on (§2). |
 | `disclosureRules` | yes | The disclosure rules, by name (§2). |
 | `tables` | yes | One entry per table, keyed by the FLUID `exposeId` it conforms to (§5). |
@@ -1161,8 +1161,8 @@ column, since they give a finer curve, or the true count of levels, than the lim
 list and the metrics of each sensitive column (`coarse-unbinned`).
 
 No statistic involves two sensitive columns. The reader checks this only on the `sensitiveStatistics` entries of a coarse
-profile, none of which lists more than one column, and on the `columnPairs` entries and the cliques of a table whose
-columns are all sensitive. That a statistic does not involve a second sensitive column through its `groupBy`,
+profile, none of which lists more than one column, and on each `columnPairs` entry and each clique whose columns
+are all sensitive. That a statistic does not involve a second sensitive column through its `groupBy`,
 `groupByBins`, `per` or `groupByLink` is the writer's duty, and the writer lists that involvement in the entry's `columns`.
 
 **Transforms.** An entry of `transforms` is exactly `{ "table", "column", "kind", "family" }`. `table` is a key of the
@@ -1472,7 +1472,7 @@ Format `1-7-0` adds the top-level `confidentiality` block (§5c), optional and a
 `1-7-0`, and one that names an earlier format and holds it is refused (`FLX-5036`). A document that holds none reads as
 it did and keeps its digest. The schema `profile-1-7.schema.json` validates documents of formats `1-0-0` to `1-7-0`,
 and the earlier schemas are kept as published. The same block may mark a statistic `perturbed` (§5c), which lets a
-distorted tier go without `transforms`. The readers follow in a later change.
+distorted tier go without `transforms`. The profile reader reads format `1-7-0`.
 
 Every addition is an aggregate that a profiler computes where the data
 lives. The engine still reads no record, and `flux_stats` still imports
