@@ -159,6 +159,9 @@ $ fluxsim verify . --run-id $(ls -t .flux/runs | head -1) --committed-slice paym
 reproducible: not checked | validity: not asserted
 ...
   fidelity payment_recovery_moment: passed
+  scorecard: overall 1 against what the bundle declares (covers 1 of 4 columns, 0 of 0 relationships)
+    dimensions: structure 1; not measured: marginals, joint, crossTable, temporal, invariants, queries, defects
+    table payment_recovery_moment: 1 (1 of 2 properties scored, 1 censored); covers 1 of 4 columns, 0 of 0 relationships
 ```
 
 ## See the check catch a missing link
@@ -235,6 +238,9 @@ $ fluxsim ship . --run-id $(ls -t .flux/runs | head -1) -o ../out --committed-sl
 withheld: payment_recovery_moment
   - properties.outcomes: 1 of 2 declared properties are outside their margins
   - property 000:marginalHistogram:amount@market (marginalHistogram of amount): outside the declared margin ...
+scorecard: overall 1 against what the bundle declares (covers 1 of 4 columns, 0 of 0 relationships)
+  dimensions: structure 1; not measured: marginals, joint, crossTable, temporal, invariants, queries, defects
+  table payment_recovery_moment: 1 (1 of 2 properties scored, 1 censored); covers 1 of 4 columns, 0 of 0 relationships
 nothing was written to the output directory
 FLX-8001: withheld payment_recovery_moment: properties.outcomes: ...; to fix: ...
 more: fluxsim explain FLX-8001  https://agenticstiger.github.io/flux/engine/reference/errors/FLX-8001.html
@@ -248,6 +254,9 @@ reproducible: not checked | validity: not asserted
 ...
   fidelity payment_recovery_moment: failed
     property 000:marginalHistogram:amount@market (marginalHistogram of amount, grouped by market): outside the declared margin in group...
+  scorecard: overall 1 against what the bundle declares (covers 1 of 4 columns, 0 of 0 relationships)
+    dimensions: structure 1; not measured: marginals, joint, crossTable, temporal, invariants, queries, defects
+    table payment_recovery_moment: 1 (1 of 2 properties scored, 1 censored); covers 1 of 4 columns, 0 of 0 relationships
 payment_recovery_moment: fidelity check failed
   property 000:marginalHistogram:amount@market (marginalHistogram of amount, grouped by market): outside the declared margin in group...
 ```

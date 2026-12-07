@@ -335,7 +335,8 @@ def test_run_again_still_verifies_and_delivers_the_kept_run(
     assert _calls() == [(0, 64)]
     assert any(target.rglob("*.parquet"))
     changed = {name for name, data in _snapshot(tmp_path).items() if before.get(name) != data}
-    assert changed == {f"runs/{run_id}/sink-receipts.json"}
+    # verify on an unpinned run now leaves the scorecard formed against its declarations.
+    assert changed == {f"runs/{run_id}/sink-receipts.json", f"runs/{run_id}/scorecard.json"}
 
 
 def test_apply_run_id_with_a_sink_retries_a_delivery_from_the_committed_run(

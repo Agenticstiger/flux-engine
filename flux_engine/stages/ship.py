@@ -158,6 +158,7 @@ from flux_engine.safeio import (
     is_inside,
     is_regular_file,
     json_lines,
+    read_bytes_nofollow,
     read_text_nofollow,
     require_real_directory,
     write_text_atomic,
@@ -192,6 +193,7 @@ from flux_engine.stages.stored import declared_for_run, stored_generators
 from flux_engine.stages.verify import (
     ProfileCheck,
     component_mismatches,
+    declared_scorecard,
     evaluate_profile_rows,
     packed_emit,
     recompute_input_digest,
@@ -1106,8 +1108,14 @@ def _score_and_gate(
     calendar: Optional["CalendarChecks"] = None,
     queries: Optional["QueriesDimension"] = None,
     failed: Sequence["LineFailure"] = (),
+    declared: Optional["Scorecard"] = None,
 ) -> Tuple[Optional["Scorecard"], Dict[str, GateDecision]]:
-    """The run's scorecard and the decisions it gates, or no scorecard for a run that pins none.
+    """The run's scorecard and the decisions it gates.
+
+    A run that pins no profile has the scorecard scored against what its bundle declares
+    (*declared*, formed by :func:`~flux_engine.stages.verify.declared_scorecard`), or none when it
+    has no property to score. Its floors gate as a profile's do, and the lines that fail the run
+    fail it as they fail ``verify``: its ``met`` is false for them.
 
     The scorecard is formed from every emit's comparison with the pinned
     profile, then its missed thresholds and floors withhold the emits they
@@ -1115,14 +1123,19 @@ def _score_and_gate(
     lines *failed* withhold the emits they are about too (:func:`_gate_on_lines`),
     as they fail ``verify``, and the scorecard's ``met`` is false for them.
     """
-    decisions = {expose_id: outcome.decision for expose_id, outcome in outcomes.items()}
-    if pinned is None:
-        return None, _gate_on_lines(decisions, failed)
     from flux_engine.stages._scorecard import (
         build_run_scorecard,
         children_failures,
         with_line_failures,
     )
+
+    decisions = {expose_id: outcome.decision for expose_id, outcome in outcomes.items()}
+    if pinned is None:
+        if declared is None:
+            return None, _gate_on_lines(decisions, failed)
+        failed = [*failed, *children_failures(module, declared)]
+        scored = with_line_failures(declared, failed) if failed else declared
+        return scored, _gate_on_lines(_gate_on_scorecard(decisions, scored), failed)
 
     scorecard = build_run_scorecard(
         plan_document=plan_document,
@@ -1142,23 +1155,34 @@ def _score_and_gate(
     return scorecard, _gate_on_lines(_gate_on_scorecard(decisions, scorecard), failed)
 
 
-def _refuse_unformed_scorecard(layout: RunLayout) -> None:
-    """Refuse a ``scorecard.json`` in the run directory of a run that pins no profile.
+def _refuse_stray_scorecard(layout: RunLayout, scorecard: Optional["Scorecard"]) -> None:
+    """Refuse a ``scorecard.json`` in the run directory that is not the one this run's scorecard is.
 
-    The pack copies the run directory whole, and ``run/scorecard.json`` reads
-    as the gate's scorecard. A run whose plan pins no profile has none, so a
-    file of that name was put there by something other than this stage, and
-    is refused (``FLX-8001``) rather than shipped as if it had been decided on.
+    The pack copies the run directory whole, and ``run/scorecard.json`` reads as the gate's
+    scorecard. For a run that pins no profile it is the scorecard scored against what the bundle
+    declares, so a file of that name is accepted when its bytes are the ones that scorecard is
+    written as, and refused (``FLX-8001``) otherwise: it was put there by something other than this
+    stage. A run with no property to score has none, so any file of that name is refused.
     """
     from flux_engine.concordance.scorecard import SCORECARD_FILE
 
     stray = layout.run_dir / SCORECARD_FILE
-    if stray.exists() or stray.is_symlink():
-        raise FluxError(
-            FLX_8001,
-            f"nothing packed -- {stray} is in the run directory, but this run's plan pins no "
-            "profile, so no scorecard was formed for it; remove the file",
-        )
+    if not (stray.exists() or stray.is_symlink()):
+        return
+    if scorecard is not None:
+        expected = scorecard.to_bytes()
+        try:
+            same = read_bytes_nofollow(stray, limit=len(expected) + 1) == expected
+        except OSError:
+            # An unreadable file cannot be shown to be this run's scorecard, so it is refused.
+            same = False
+        if same:
+            return
+    raise FluxError(
+        FLX_8001,
+        f"nothing packed -- {stray} is in the run directory, but it is not the scorecard formed "
+        "for this run, whose plan pins no profile; remove the file",
+    )
 
 
 def _register_files(layout: RunLayout, register: Optional[BoundRegister]) -> Dict[str, bytes]:
@@ -1177,7 +1201,7 @@ def _register_line(summary: Optional[RegisterSummary]) -> str:
 
 
 def _scorecard_artifact(scorecard: Optional["Scorecard"]) -> Dict[str, Any]:
-    """The ``scorecard`` artifact key, or nothing for a run that pins no profile."""
+    """The ``scorecard`` artifact key, or nothing for a run that forms no scorecard."""
     return {"scorecard": scorecard.to_document()} if scorecard is not None else {}
 
 
@@ -1186,7 +1210,8 @@ def _write_scorecard(layout: RunLayout, scorecard: Optional["Scorecard"]) -> Dic
 
     The pack takes the bytes computed here rather than the file read back
     off the disk (``verified_run_files``), so it holds exactly the scorecard
-    this gate decided on. A run that pins no profile writes nothing.
+    this gate decided on. A run that forms no scorecard (it pins no profile and has no property to
+    score) writes nothing.
     """
     if scorecard is None:
         return {}
@@ -1442,9 +1467,13 @@ def _scorecard_summary_text(
     """The scorecard's paragraph under ``EVIDENCE.md``'s Fidelity section."""
     from flux_engine.concordance.scorecard import SCORECARD_FILE, display
 
+    against = (
+        "what the bundle declares"
+        if scorecard.declared
+        else f"the pinned profile `{scorecard.profile_digest}`" + _overlay_clause(scorecard)
+    )
     lines = [
-        f"\n\nScorecard (`run/{SCORECARD_FILE}`), against the pinned profile "
-        f"`{scorecard.profile_digest}`" + _overlay_clause(scorecard) + ":",
+        f"\n\nScorecard (`run/{SCORECARD_FILE}`), against {against}:",
         "",
         f"- overall: {display(scorecard.overall.score)} ({scorecard.coverage.text()})",
     ]
@@ -1498,6 +1527,19 @@ def _overlay_clause(scorecard: "Scorecard") -> str:
 def _scorecard_not_proven(scorecard: "Scorecard") -> str:
     """What the scorecard does not show, for ``EVIDENCE.md``'s last section."""
     unmeasured = [name for name, aggregate in scorecard.dimensions if aggregate.score is None]
+    if scorecard.declared:
+        return (
+            "The scorecard compares this run with what its bundle declares, property by "
+            "property, and with nothing else: no data was read. A property whose statistic no "
+            "declaration fixes is censored: it was not scored. A score says how close the run "
+            "is to the assumptions declared, not that they describe any source. The shape "
+            "flags were not checked."
+            + (
+                " These dimensions were not measured at all: " + ", ".join(unmeasured) + "."
+                if unmeasured
+                else ""
+            )
+        )
     text = (
         "The scorecard compares this run with the pinned profile's published aggregates, "
         "under the properties this bundle declares, and with nothing else. A property the "
@@ -1568,9 +1610,9 @@ def _signature_text(
 ) -> str:
     """``EVIDENCE.md``'s Signature sentence, or nothing when this ship signed no record.
 
-    A run that pins no profile keeps the sentence it always had. A run scored
-    against its profile attributes only the records this ship signed: one
-    scored against the profile alone signed none, and a record an earlier
+    A run that forms no scorecard keeps the sentence it always had. A run scored
+    against its profile, or against what its bundle declares, attributes only the records this
+    ship signed: one scored against the profile alone signed none, and a record an earlier
     ship left is named, unattributed, on its emit's line.
     """
     if scored is None:
@@ -1921,6 +1963,7 @@ def _write_evidence_report(
         privacy=privacy,
         reference_exposes=reference_exposes,
         population=_population(scored),
+        population_declared=scored is not None and scored.scorecard.declared,
         conditioned=conditioned,
         forecast_accuracy=forecast_accuracy,
         held_out_grade=held_out_grade,
@@ -2244,12 +2287,10 @@ def ship(
     # emit is decided: a pinned run is gated and scored against exactly the
     # document it was planned against, or not shipped at all.
     from flux_engine.stages._queries import prepare_queries
-    from flux_engine.stages._scorecard import pair_run_profile
+    from flux_engine.stages._scorecard import pair_run_profile, plan_pin
 
     try:
         paired = pair_run_profile(plan_document, profile, where=simulation_id)
-        if paired is None:
-            _refuse_unformed_scorecard(layout)
         # The consumers' registry and the held-out profile, with the refusals that need no run.
         queries_plan = prepare_queries(
             directory, receipt, plan_document, pinned=paired, held_out=held_out, ceilings=ceilings
@@ -2305,6 +2346,17 @@ def ship(
             if paired is not None
             else None
         )
+        declared = (
+            declared_scorecard(
+                layout,
+                receipt,
+                plan_document,
+                run_id,
+                digest_of_document(run_digest_document, subject="runDigest").value,
+            )
+            if paired is None and plan_pin(plan_document) is None
+            else None
+        )
         scorecard, decisions = _score_and_gate(
             plan_document,
             run_id,
@@ -2315,7 +2367,10 @@ def ship(
             calendar,
             _queries_dimension(queries_plan, layout, receipt, plan_document, paired),
             line_failures(module, calendar, exposure),
+            declared,
         )
+        if paired is None:
+            _refuse_stray_scorecard(layout, scorecard)
         if scorecard is not None and paired is not None:
             # The shape flags join the scorecard after the thresholds have gated. They inform
             # and withhold nothing, unless the Simulation declares `shape.maxFlags`: then the

@@ -83,6 +83,7 @@ __all__ = [
     "SCHEMA_URL_1_3_0",
     "SCHEMA_URL_1_4_0",
     "SCHEMA_URL_1_5_0",
+    "SCHEMA_URL_1_6_0",
     "SCORECARD_FILE",
     "Aggregate",
     "ContractShape",
@@ -124,6 +125,15 @@ SCHEMA_URL_1_4_0 = (
 SCHEMA_URL_1_5_0 = (
     "https://agenticstiger.github.io/flux/engine/spec/scorecard/1-5-0/FluxScorecard.json"
 )
+
+#: Format ``1-6-0``, written only by a scorecard that holds the ``reference`` member, which a run
+#: that pins no profile has in place of ``profile`` (SCORECARD-SPEC.md §5a).
+SCHEMA_URL_1_6_0 = (
+    "https://agenticstiger.github.io/flux/engine/spec/scorecard/1-6-0/FluxScorecard.json"
+)
+
+#: The ``reference`` member of a scorecard formed against what the run's bundle declares.
+REFERENCE_DECLARATIONS = {"kind": "declarations"}
 
 #: The ``property`` of the rows that make a scorecard format ``1-4-0``.
 _FORMAT_1_4_0_ROWS = frozenset({"childrenPerParent", "calendar"})
@@ -647,7 +657,9 @@ class Scorecard:
     run_id: str
     plan_digest: str
     run_digest: str
-    profile_digest: str
+    #: The digest of the pinned profile the run was scored against, or ``None`` for a run scored
+    #: against what its bundle declares (format 1-6-0, SCORECARD-SPEC.md §5a).
+    profile_digest: Optional[str]
     tables: Tuple[TableScore, ...]
     dimensions: Tuple[Tuple[str, Aggregate], ...]
     overall: Aggregate
@@ -670,6 +682,11 @@ class Scorecard:
     #: The rule, calendar and exposure lines that fail the run, as ``verify`` prints them. They are
     #: not scores, so no threshold reads them, but a run with one is not met.
     line_failures: Tuple[str, ...] = ()
+
+    @property
+    def declared(self) -> bool:
+        """Whether the run was scored against what its bundle declares, and no profile."""
+        return self.profile_digest is None
 
     @property
     def met(self) -> bool:
@@ -804,9 +821,14 @@ class Scorecard:
 
     def summary_lines(self) -> List[str]:
         """What a person reads: the run, then each dimension, table, threshold and floor."""
+        against = (
+            "what the bundle declares"
+            if self.profile_digest is None
+            else f"profile {self.profile_digest}{self._with_overlay()}"
+        )
         return [
-            f"scorecard: overall {display(self.overall.score)} against profile "
-            f"{self.profile_digest}{self._with_overlay()} ({self.coverage.text()})",
+            f"scorecard: overall {display(self.overall.score)} against {against} "
+            f"({self.coverage.text()})",
             *(f"  {line}" for line in self.detail_lines()),
         ]
 
@@ -843,6 +865,8 @@ class Scorecard:
     def _format(self) -> str:
         """The schema the document names: the oldest format that can hold every row it has."""
         rows = [prop for table in self.tables for prop in table.properties]
+        if self.profile_digest is None:
+            return SCHEMA_URL_1_6_0
         if any(_holds_1_5_0(prop) for prop in rows):
             return SCHEMA_URL_1_5_0
         if (
@@ -893,7 +917,11 @@ class Scorecard:
                 "planDigest": self.plan_digest,
                 "runDigest": self.run_digest,
             },
-            "profile": {"digest": self.profile_digest},
+            **(
+                {"reference": dict(REFERENCE_DECLARATIONS)}
+                if self.profile_digest is None
+                else {"profile": {"digest": self.profile_digest}}
+            ),
             "met": self.met,
             "overall": {
                 "status": self.overall.status,
@@ -1143,7 +1171,7 @@ def build_scorecard(
     run_id: str,
     plan_digest: str,
     run_digest: str,
-    profile_digest: str,
+    profile_digest: Optional[str],
     tables: Sequence[TableInput],
     declaration: Optional[ScorecardDeclaration] = None,
     profile: Optional[Profile] = None,
@@ -1154,6 +1182,7 @@ def build_scorecard(
 ) -> Scorecard:
     """Score a run from its per-emit evaluations against the pinned profile.
 
+    A *profile_digest* of ``None`` scores the run against what its bundle declares (format 1-6-0).
     *tables* is one entry per emit the run wrote, in any order; the
     scorecard lists them by ``exposeId``. *declaration* holds the
     Simulation's thresholds, or ``None`` when it declares none. The run's

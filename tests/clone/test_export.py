@@ -166,7 +166,11 @@ def test_the_run_id_is_the_new_plans_and_is_stable(
     }
     again = export_clone(clone, to=tmp_path / "again", state_dir=recorded.state)
     assert again.run_id == exported.run_id
-    assert _tree(_run_dir(again)) == _tree(_run_dir(exported))
+    # An earlier test in this module verified the first export, and an unpinned run's verify now
+    # leaves the scorecard formed against its declarations; an export never carries that file.
+    assert "scorecard.json" not in _tree(_run_dir(again))
+    kept = {k: v for k, v in _tree(_run_dir(exported)).items() if k != "scorecard.json"}
+    assert _tree(_run_dir(again)) == kept
 
 
 def test_the_receipt_and_the_run_digest_name_the_new_run(

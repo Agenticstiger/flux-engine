@@ -49,9 +49,10 @@ def _add_scorecard_out(parser: argparse.ArgumentParser) -> None:
         help=(
             "write the scorecard to this file instead of to scorecard.json in the run directory, "
             "where a verify that scores the run leaves it, the bytes ship writes "
-            "(docs/spec/SCORECARD-SPEC.md); needs --profile, and not --sample, which forms no "
-            "scorecard; refused before anything is read when its directory is a link, when it is "
-            "a directory, and when it lies inside the state directory"
+            "(docs/spec/SCORECARD-SPEC.md); needs --profile when the run pins one, and not "
+            "--sample, which forms no scorecard; refused before anything is read when its "
+            "directory is a link, when it is a directory, and when it lies inside the state "
+            "directory"
         ),
     )
 

@@ -5,9 +5,10 @@
 """``verify`` leaves the scorecard it forms: ``scorecard.json`` in the run directory, or where ``--scorecard-out`` says.
 
 The bytes are the ones ``ship`` writes for the same run and profile, and the document the
-``--json`` envelope carries. A run that pins no profile gets no file from ``verify``, and ``ship``
-still refuses one it finds there. The path ``--scorecard-out`` names is refused, before any leg
-runs, when no scorecard would be formed for it or when it is not a place the file may go.
+``--json`` envelope carries. A run that pins no profile is scored against what its bundle declares
+and gets that scorecard as its file; ``ship`` accepts a file of those bytes and refuses any other.
+The path ``--scorecard-out`` names is refused, before any leg runs, when the run pins a profile it
+was handed none of, or when it is not a place the file may go.
 """
 
 # ruff: noqa: F811
@@ -166,12 +167,15 @@ def test_run_with_verify_leaves_the_scorecard(tmp_path: Path, own_profile: Dict[
     )
 
 
-def test_a_run_that_pins_no_profile_gets_no_file_from_verify(unpinned: Unpinned) -> None:
+def test_a_run_that_pins_no_profile_gets_the_declared_scorecard_as_its_file(
+    unpinned: Unpinned,
+) -> None:
     verified = verify(FIXTURE_BUNDLE, run_id=unpinned.run_id, state_dir=unpinned.state)
 
     assert verified.success, verified.stderr
-    assert "scorecard" not in verified.artifacts
-    assert not (unpinned.run_dir / SCORECARD_FILE).exists()
+    document = verified.artifacts["scorecard"]["document"]
+    assert document["reference"] == {"kind": "declarations"}
+    assert (unpinned.run_dir / SCORECARD_FILE).read_bytes() == _text_of(document)
 
 
 def test_a_pinned_run_handed_no_profile_gets_no_file(
@@ -294,19 +298,19 @@ def test_scorecard_out_refuses_a_place_in_the_state_directory_before_any_leg(
     assert (target.read_bytes() if target.exists() else None) == kept
 
 
-@pytest.mark.usefixtures("before_any_leg")
-def test_scorecard_out_refuses_a_run_that_pins_no_profile_before_any_leg(
+def test_scorecard_out_writes_the_declared_scorecard_of_a_run_that_pins_no_profile(
     unpinned: Unpinned, tmp_path: Path
 ) -> None:
     target = tmp_path / "card.json"
+    (unpinned.run_dir / SCORECARD_FILE).unlink(missing_ok=True)
 
-    refused = verify(
+    verified = verify(
         FIXTURE_BUNDLE, run_id=unpinned.run_id, state_dir=unpinned.state, scorecard_out=target
     )
 
-    assert refused.exit_code == 1 and refused.error_code == "FLX-3109", refused.stderr
-    assert "pins no profile" in refused.stderr
-    assert not target.exists()
+    assert verified.success, verified.stderr
+    assert target.read_bytes() == _text_of(verified.artifacts["scorecard"]["document"])
+    assert not (unpinned.run_dir / SCORECARD_FILE).exists()
 
 
 @pytest.mark.usefixtures("before_any_leg")
@@ -409,7 +413,7 @@ def test_the_async_api_takes_scorecard_out(tmp_path: Path, own_profile: Dict[str
 
 
 @pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symbolic links")
-def test_a_stray_file_in_an_unpinned_run_still_withholds_the_ship(
+def test_a_stray_file_in_an_unpinned_run_that_is_not_its_scorecard_withholds_the_ship(
     unpinned: Unpinned, tmp_path: Path
 ) -> None:
     from flux_engine.stages.ship import ship
@@ -426,7 +430,7 @@ def test_a_stray_file_in_an_unpinned_run_still_withholds_the_ship(
             state_dir=unpinned.state,
         )
         assert stray.error_code == "FLX-8001", stray.stderr
-        assert "pins no profile, so no scorecard was formed for it" in stray.stderr
+        assert "not the scorecard formed for this run" in stray.stderr
     finally:
         planted.unlink()
 

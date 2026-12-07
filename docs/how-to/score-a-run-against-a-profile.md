@@ -329,6 +329,47 @@ extensions:
       - { emit: orders, rule: paid_after_placed, tolerance: "0.02" }
 ```
 
+## 7. A run that pins no profile
+
+A Simulation that pins no profile has no profile to be close to, and `--profile` is still
+refused for it ([FLX-3109](#flx-3109-the-pin-and-the-profile-do-not-pair)). `verify` scores
+such a run against what its bundle declares instead. Each property of its `fidelity` blocks
+is compared with the statistic that the declarations of its column fix, under the same
+similarity and tolerance as against a profile, and the scorecard says so:
+
+```text
+  scorecard: overall 0.9637 against what the bundle declares (covers 2 of 4 columns, 0 of 0 relationships)
+```
+
+The document names `reference: {"kind": "declarations"}` and holds no `profile`. It is
+written to `scorecard.json` beside the run, or to the file `--scorecard-out` names, and
+`ship` packs the same bytes. It measures how close the run is to the assumptions the bundle
+declares, not to any data, so it is no claim about a source.
+
+A declaration fixes the statistic of a property only for these columns, where the column's
+draw is its own declared distribution and nothing else:
+
+| Property | Scored when the column |
+|---|---|
+| `mean` | is an integer or a decimal that declares `bins` with `binWeights`, or levels, or is an integer that declares a range alone (drawn uniformly) |
+| `marginalHistogram` | is an integer or a decimal that declares `bins` with `binWeights`, or levels |
+| `levelHistogram` | declares `levels` and a `support` |
+| `support` | declares `levels` and a `support` |
+
+Every other property is `censored`: a decimal column drawn from a range alone (a bounded
+normal), a rate, a column drawn given another, a date or a timestamp, an identifier, a key or a column
+that a rule decides, a column whose range bound or bin edge is not a point of the column's own
+grid (an integer edge of 2.5, a DECIMAL(8,2) edge of 2.505), a `quantile`, a `correlation`, a
+`rankCorrelation`, a property grouped by another column, and every property of an emit whose rows a condition, a history, a
+projection, an association or the like reshapes. A censored property is left out of the
+score, and the scorecard's coverage says how much of the contract the declarations let it
+score. No fact row or relationship row is formed, the Simulation's `scorecard` thresholds are
+still refused, the shape flags read `not checked`, and a bundle with no property to score has
+no `scorecard` key. The scorecard informs and does not gate: a property outside or refused
+fails neither `verify` nor `ship`; only a measured `minCredibility` floor and the lines that
+fail the run (a rule, calendar or exposure line, which also make `met` false) do. The statistic is formed in exact arithmetic; the rounding of the 53-bit
+uniform a draw reads, below one part in 2^53 of a share, is not modelled.
+
 ## Troubleshooting
 
 ### FLX-3109: the pin and the profile do not pair

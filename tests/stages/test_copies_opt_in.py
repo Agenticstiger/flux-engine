@@ -57,6 +57,7 @@ MAIN_VERIFY_ARTIFACTS = [
     "reproducibility",
     "rfc04",
     "rowConformance",
+    "scorecard",
     "validity",
     "verdict",
 ]
@@ -187,7 +188,8 @@ def test_verify_scores_and_reports_no_copy_without_copies(columns: Path, tmp_pat
         columns, run_id=layout.run_id, state_dir=state, allow_declared_baseline_drift=True
     )
     assert verified.success, verified.stderr
-    # No rule line at all, scored or reported: the artifacts are the keys origin/main gives.
+    # No rule line at all, scored or reported. The artifacts are the keys origin/main gives, plus
+    # the scorecard an unpinned run now carries, formed against its declarations.
     assert sorted(verified.artifacts) == MAIN_VERIFY_ARTIFACTS
     assert "shared" not in verified.stdout and "not enforced" not in verified.stdout
 

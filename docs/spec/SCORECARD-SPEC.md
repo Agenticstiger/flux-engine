@@ -524,12 +524,17 @@ the run passes or not, as `scorecard.json` in the run directory: the document
 of `artifacts["scorecard"]` in the bytes `ship` writes (§1), so one run and one
 profile give the same file from either stage and at every `--jobs`.
 `--scorecard-out PATH` writes it there instead and leaves the run directory as
-it was. A verify that forms no scorecard writes none: a run whose plan pins no
-profile, a run handed none, a sampled verify and a run whose artifacts have
-moved. `ship` still refuses (`FLX-8001`) a `scorecard.json` it finds in the run
-directory of a run whose plan pins none. The write replaces what the name holds
-and follows no link. `--scorecard-out` is refused before any leg runs when no
-scorecard would be formed for it (`FLX-3109`, and a usage error with
+it was. A run whose plan pins no profile writes the scorecard scored against its
+bundle's declarations (§5a). A verify that forms no scorecard writes none: a run
+whose plan pins a profile and is handed none, a run whose plan pins none and whose
+bundle has no property to score, a sampled verify and a run whose artifacts have
+moved. `ship` accepts a `scorecard.json` it finds in the run directory of a run
+whose plan pins none when its bytes are the ones that scorecard is written as, and
+refuses any other (`FLX-8001`), as it refuses any file of that name where no
+scorecard is formed. The write replaces what the name holds and follows no link.
+`--scorecard-out` is refused before any leg runs when no scorecard would be formed
+for it (a run that pins a profile it was handed none of, or a run that pins none
+whose bundle has no property to score: `FLX-3109`; and a usage error with
 `--sample`), when its directory is a link (`FLX-2118`), and when its name is not a
 regular file, lies inside the state directory or sits in a directory that cannot be
 written (`FLX-2125`).
@@ -604,16 +609,23 @@ Format `1-6-0` scores such a run against what its bundle declares. The scorecard
   statistic that the declarations of its column determine: the statistic of the distribution the declared parameters
   describe, formed in exact arithmetic as the generator forms its draw (SEAM-FIDELITY-SPEC §1), under the similarity,
   the tolerance and the rows that §2 and §3 give a profile's. A property that no declaration determines has nothing to
-  score, and its row is `censored`, as a property a profile holds no statistic for is. Only the properties of the
+  score, and its row is `censored`, as a property a profile holds no statistic for is. So is a property of a column
+  whose declared range bound or bin edge is not a point of the column's own grid (a whole number for an integer
+  column, a multiple of 10^-scale for a decimal one): the draw rounds it onto the grid, so the points the declaration
+  names are not the ones drawn. Only the properties of the
   fidelity blocks are scored: no fact row and no relationship row is formed, since each reads a profile, and the
   `invariants`, `crossTable` and `queries` dimensions are not scored.
 - **What it means.** The score measures how close the run is to the assumptions its bundle declares, and not to any
   data. It is no claim about a source. Its `coverage` says how much of the contract the declarations let it score, and
-  its dimensions, its thresholds and its shape flags are those of §3, §4 and §6.
+  its dimensions and its thresholds are those of §3 and §4. Its shape flags are reported as `not checked`,
+  since §6 reads the count tables of a profile and a run that pins none has none to read.
 - **Thresholds.** A Simulation's `scorecard` thresholds block is still refused for a run that pins no profile (§4), so
   the scorecard of such a run holds no threshold and its `thresholds` list is empty.
 - **When there is one.** A run with no property to score has no `scorecard` key. A run that pins a profile is scored
   against the profile, as before, and a scorecard never holds both references.
+- **It informs and does not gate.** A property `outside` or `refused` fails neither `verify` nor `ship`. Only a measured
+  `minCredibility` floor (§4) and the lines that fail the run (a rule, calendar or exposure line, §5) do: the
+  scorecard's `met` is false for them, in the file `verify` leaves and in the one `ship` packs.
 - **Where it goes.** `ship` packs it as it packs any scorecard (§5).
 
 ## 6. Shape flags

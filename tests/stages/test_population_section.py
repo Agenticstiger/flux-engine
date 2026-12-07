@@ -243,7 +243,10 @@ def test_a_run_shipped_without_a_profile_has_nothing_to_draw(tmp_path: Path) -> 
     assert shipped.success, shipped.stderr
     text = (state / "runs" / run_id / "EVIDENCE.md").read_text(encoding="utf-8")
     section = text.split("## Population\n", 1)[1].split("\n## ", 1)[0].strip()
-    assert section == "There is no target to draw: this run was shipped without a profile."
+    # An unpinned run whose bundle declares fidelity properties is scored against them.
+    assert section == (
+        "This run was scored against what its bundle declares, so no population chart is drawn."
+    )
 
 
 def test_a_cell_the_profile_withheld_is_left_out_of_the_chart_as_it_is_of_the_score(

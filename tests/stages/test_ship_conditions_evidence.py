@@ -35,8 +35,9 @@ pytestmark = pytest.mark.integration
 ship_module = importlib.import_module("flux_engine.stages.ship")
 
 #: The SHA-256 of ``EVIDENCE.md`` for ``telco-fidelity-small``, shipped at a fixed instant with a
-#: fixed signing key, computed with the code this change was made on, before it.
-NO_CONDITIONS_SHA256 = "04fee632b640bbd135f16ad3b685b28a64c81c1c8ce3c99277da6687a1a39bc5"
+#: fixed signing key. Re-pinned where an unpinned run now carries the scorecard formed against its
+#: declarations (a scorecard section, a changed Population sentence and a note on what it compares).
+NO_CONDITIONS_SHA256 = "ca40db3e623bac3ff1bb05cef0f0426cf606015998cbefd9e260476a2e8b2074"
 _KEY = bytes(range(64, 96))
 
 

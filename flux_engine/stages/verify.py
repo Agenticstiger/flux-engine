@@ -194,6 +194,7 @@ if TYPE_CHECKING:
         ModulePlan,
     )
     from flux_engine.stages._queries import QueriesLeg, QueriesPlan
+    from flux_engine.stages._scorecard import DeclaredRun
     from flux_stats.profile import LinkGrouping
 
 __all__ = [
@@ -519,6 +520,8 @@ class _EmitTask:
     hidden_columns: Tuple[str, ...] = ()
     #: The ranges the contract declares for the emit's columns, whose rows are counted against them.
     ranges: Tuple["ColumnRange", ...] = ()
+    #: For a run that pins no profile: what scoring the emit against its declarations needs.
+    declared: Optional["DeclaredRun"] = None
 
 
 @dataclass(frozen=True)
@@ -547,7 +550,12 @@ def _emit_pass(task: _EmitTask) -> _EmitPass:
     outside = _range_pass(task, reader) if not problems else []
     module = _module_pass(reader, task.expose_id, task.module) if task.module is not None else None
     if task.pinned is None:
-        return _EmitPass(task.expose_id, problems, module=module, range_problems=outside)
+        declared = (
+            _declared_check(task.layout, task.expose_id, task.entry, task.declared, reader)
+            if task.declared is not None
+            else None
+        )
+        return _EmitPass(task.expose_id, problems, declared, module=module, range_problems=outside)
     return _EmitPass(
         task.expose_id,
         problems,
@@ -665,6 +673,8 @@ class _EmitReads:
     passes: Tuple[_EmitPass, ...]
     #: Whether the emits were also compared with the pinned profile and counted for shape.
     profiled: bool
+    #: Whether the emits were compared with what their declarations describe (no profile pinned).
+    declared: bool = False
 
     def row_problems(self) -> List[str]:
         return [problem for each in self.passes for problem in each.row_problems]
@@ -731,8 +741,13 @@ def _read_emits(
     module: Optional["ModulePlan"] = None,
     hidden_columns: Optional[Mapping[str, Tuple[str, ...]]] = None,
     ranges: Optional[Mapping[str, Tuple["ColumnRange", ...]]] = None,
+    declared: Optional["DeclaredRun"] = None,
 ) -> _EmitReads:
-    """Read every emit once, in parallel when *jobs* allows (see :func:`_emit_pass`)."""
+    """Read every emit once, in parallel when *jobs* allows (see :func:`_emit_pass`).
+
+    With a *declared* run (a run that pins no profile) each emit that declares a fidelity block is
+    also compared with what its declarations describe.
+    """
     tasks = [
         _EmitTask(
             layout,
@@ -742,12 +757,17 @@ def _read_emits(
             module.jobs.get(expose_id) if module else None,
             (hidden_columns or {}).get(expose_id, ()),
             (ranges or {}).get(expose_id, ()),
+            declared if pinned is None else None,
         )
         for expose_id, entry in sorted(receipt.get("emits", {}).items())
     ]
     if not _pool_pays(tasks):
         jobs = 1
-    return _EmitReads(tuple(_map_in_pool(_emit_pass, tasks, jobs)), pinned is not None)
+    return _EmitReads(
+        tuple(_map_in_pool(_emit_pass, tasks, jobs)),
+        pinned is not None,
+        pinned is None and declared is not None,
+    )
 
 
 def _conformance_problems(
@@ -1207,26 +1227,26 @@ class ProfileCheck:
         }
 
 
-def _profile_check(
+def _checked_emit(
     layout: RunLayout,
     expose_id: str,
     entry: Mapping[str, Any],
-    pinned: "PinnedProfile",
-    reader: Optional[RunRows] = None,
+    reader: Optional[RunRows],
+    gather: Callable[[Mapping[str, Any], "CompiledFidelity", Any, Any, Any], Tuple[Any, Any]],
+    assess: Callable[..., ProfileCheck],
 ) -> ProfileCheck:
-    """One emit compared with the pinned profile (the body of :func:`_profile_checks`)."""
+    """The part of one emit's comparison that does not depend on what it is compared with.
+
+    It lists an emit that declares no fidelity block, refuses one whose record is missing or cannot
+    be read, and otherwise reads the record, compiles its block and loads the emit's rows. *gather*
+    runs inside the same guard with ``(fidelity_input, compiled, expose, rows, problem)`` and
+    returns the rows to compare and anything else *assess* needs; *assess* then returns the check
+    from ``(compiled, floor, shape, rows, problem, extra)``.
+    """
     from flux_engine.concordance.compiler import compile_fidelity
     from flux_engine.concordance.errors import FLX_8001
-    from flux_engine.concordance.linked import join_linked_columns, link_groupings
     from flux_engine.concordance.predicate import expose_from_contract
-    from flux_engine.stages._scorecard import (
-        contract_shape,
-        evaluate_against_profile,
-        min_credibility,
-        refused_evaluation,
-        unscored_note,
-        unused_statistics,
-    )
+    from flux_engine.stages._scorecard import contract_shape, min_credibility, refused_evaluation
 
     fidelity_input_path = layout.fidelity_input_path(expose_id)
     if not entry.get("declaresFidelity"):
@@ -1250,11 +1270,7 @@ def _profile_check(
         )
         floor = min_credibility(fidelity_input)
         synthetic_rows, problem = _table_of(layout, expose_id, reader)
-        links = link_groupings(contract_document, expose_id, compiled.block, expose.column_names)
-        if problem is None:
-            synthetic_rows = join_linked_columns(
-                synthetic_rows, links, lambda parent: _table_of(layout, parent, reader)
-            )
+        synthetic_rows, extra = gather(fidelity_input, compiled, expose, synthetic_rows, problem)
     except FluxError as error:
         return ProfileCheck(
             expose_id=expose_id,
@@ -1269,20 +1285,119 @@ def _profile_check(
             evaluation=refused_evaluation(expose_id, FLX_8001.code, reason),
             contract=shape,
         )
-    unread = unused_statistics(expose_id, pinned) if not compiled.properties else ()
-    return ProfileCheck(
-        expose_id=expose_id,
-        compiled=compiled,
-        evaluation=(
-            refused_evaluation(expose_id, *problem)
-            if problem is not None
-            else evaluate_against_profile(compiled, pinned, synthetic_rows, links)
-        ),
-        min_credibility=floor,
-        contract=shape,
-        links=links,
-        notes=(unscored_note(unread),) if unread else (),
+    return assess(compiled, floor, shape, synthetic_rows, problem, extra)
+
+
+def _profile_check(
+    layout: RunLayout,
+    expose_id: str,
+    entry: Mapping[str, Any],
+    pinned: "PinnedProfile",
+    reader: Optional[RunRows] = None,
+) -> ProfileCheck:
+    """One emit compared with the pinned profile (the body of :func:`_profile_checks`)."""
+    from flux_engine.concordance.linked import join_linked_columns, link_groupings
+    from flux_engine.stages._scorecard import (
+        evaluate_against_profile,
+        refused_evaluation,
+        unscored_note,
+        unused_statistics,
     )
+
+    def gather(
+        fidelity_input: Mapping[str, Any],
+        compiled: "CompiledFidelity",
+        expose: Any,
+        rows: Any,
+        problem: Any,
+    ) -> Tuple[Any, Any]:
+        links = link_groupings(
+            fidelity_input["contract"], expose_id, compiled.block, expose.column_names
+        )
+        if problem is None:
+            rows = join_linked_columns(
+                rows, links, lambda parent: _table_of(layout, parent, reader)
+            )
+        return rows, links
+
+    def assess(
+        compiled: "CompiledFidelity",
+        floor: Any,
+        shape: Optional["ContractShape"],
+        rows: Any,
+        problem: Any,
+        links: Any,
+    ) -> ProfileCheck:
+        unread = unused_statistics(expose_id, pinned) if not compiled.properties else ()
+        return ProfileCheck(
+            expose_id=expose_id,
+            compiled=compiled,
+            evaluation=(
+                refused_evaluation(expose_id, *problem)
+                if problem is not None
+                else evaluate_against_profile(compiled, pinned, rows, links)
+            ),
+            min_credibility=floor,
+            contract=shape,
+            links=links,
+            notes=(unscored_note(unread),) if unread else (),
+        )
+
+    return _checked_emit(layout, expose_id, entry, reader, gather, assess)
+
+
+def _declared_check(
+    layout: RunLayout,
+    expose_id: str,
+    entry: Mapping[str, Any],
+    declared: "DeclaredRun",
+    reader: Optional[RunRows] = None,
+) -> ProfileCheck:
+    """One emit compared with what its declarations describe (SCORECARD-SPEC.md section 5a).
+
+    The counterpart of :func:`_profile_check` for a run that pins no profile. An emit that declares
+    no fidelity block is listed and not scored; one whose record cannot be read is refused, as the
+    profile path refuses it. A property no declaration fixes the statistic of is censored.
+    """
+    from flux_engine.concordance.declared import ClearDeclarations
+    from flux_engine.stages._scorecard import declared_draws, refused_evaluation
+
+    def gather(
+        fidelity_input: Mapping[str, Any],
+        compiled: "CompiledFidelity",
+        expose: Any,
+        rows: Any,
+        problem: Any,
+    ) -> Tuple[Any, Any]:
+        draws = declared_draws(
+            fidelity_input, expose_id, declared.determined.get(expose_id, frozenset())
+        )
+        return rows, draws
+
+    def assess(
+        compiled: "CompiledFidelity",
+        floor: Any,
+        shape: Optional["ContractShape"],
+        rows: Any,
+        problem: Any,
+        draws: Any,
+    ) -> ProfileCheck:
+        if problem is not None:
+            evaluation = refused_evaluation(expose_id, *problem)
+        else:
+            try:
+                evaluation = ClearDeclarations(compiled, draws, rows).evaluate()
+            except FluxError as error:
+                evaluation = refused_evaluation(expose_id, error.code.code, error.detail)
+        return ProfileCheck(
+            expose_id=expose_id,
+            compiled=compiled,
+            evaluation=evaluation,
+            min_credibility=floor,
+            contract=shape,
+        )
+
+    return _checked_emit(layout, expose_id, entry, reader, gather, assess)
 
 
 def evaluate_profile_rows(
@@ -1573,11 +1688,25 @@ def _unpaired_sample(recorded_plan: Mapping[str, Any]) -> StageResult:
 
 
 def _unpaired_scorecard_out(recorded_plan: Mapping[str, Any]) -> StageResult:
-    """A scorecard file asked for with no profile to score against: ``FLX-3109``, as the pairing is."""
-    return _without_the_profile(
-        recorded_plan,
-        "--scorecard-out writes the scorecard scored against the pinned profile",
-        nothing_to="to score the run against",
+    """A scorecard file asked for where none would be formed: ``FLX-3109``, as the pairing is.
+
+    A run that pins a profile it was handed none of, or one that pins none whose bundle has no
+    property to score.
+    """
+    from flux_engine.seam.profile import FLX_3109
+
+    if _pins_a_profile(recorded_plan):
+        return _without_the_profile(
+            recorded_plan,
+            "--scorecard-out writes the scorecard scored against the pinned profile",
+            nothing_to="to score the run against",
+        )
+    return _refused(
+        FluxError(
+            FLX_3109,
+            "--scorecard-out writes the scorecard: no scorecard would be formed for this run, "
+            "whose plan pins no profile and whose bundle declares no property to score",
+        )
     )
 
 
@@ -1657,7 +1786,7 @@ def _not_checked(expose_id: str, pinned: Optional[str]) -> Dict[str, Any]:
 
 @dataclass(frozen=True)
 class ProfileLegs:
-    """What a run whose plan pins a profile adds to ``verify``.
+    """What a run's scorecard adds to ``verify``: its profile's legs or its declarations'.
 
     ``pinned`` is the digest the plan pins (``None``: nothing is added).
     ``checks`` holds every emit compared with the profile and ``scorecard``
@@ -1748,7 +1877,7 @@ class ProfileLegs:
         return found + (self.exposure.failures() if self.exposure is not None else [])
 
     def artifact(self) -> Dict[str, Any]:
-        """The ``scorecard`` artifact key, or nothing for a run that pins no profile."""
+        """The ``scorecard`` artifact key, or nothing for a run that forms no scorecard."""
         extra: Dict[str, Any] = {"scorecard": self.leg} if self.leg is not None else {}
         if self.module is not None:
             extra.update(self.module.artifact())
@@ -1949,7 +2078,9 @@ def _profile_legs(
 
     pinned = plan_pin(plan_document)
     if pinned is None:
-        return ProfileLegs()
+        if not artifacts_ok or sample is not None:
+            return ProfileLegs()
+        return _declared_legs(layout, receipt, plan_document, run_id, run_digest, emits)
     if paired is None:
         return ProfileLegs(
             pinned=pinned, leg={"status": "not checked", "detail": unpaired_detail(pinned)}
@@ -1993,6 +2124,60 @@ def _profile_legs(
         scorecard=scorecard,
         leg={"status": "computed", "met": scorecard.met, "document": scorecard.to_document()},
         calendar=calendar,
+    )
+
+
+def declared_scorecard(
+    layout: RunLayout,
+    receipt: Mapping[str, Any],
+    plan_document: Mapping[str, Any],
+    run_id: str,
+    run_digest: str,
+    emits: Optional[_EmitReads] = None,
+) -> Optional["Scorecard"]:
+    """The scorecard of a run that pins no profile, scored against what its bundle declares.
+
+    SCORECARD-SPEC.md section 5a. Formed here for ``verify`` and for ``ship``, so the file one
+    writes is the file the other writes. *emits* are the emits ``verify`` already read; with none,
+    each is read here. ``None`` when the run has no property to score.
+    """
+    from flux_engine.stages._scorecard import build_declared_scorecard, declared_run
+
+    if emits is not None and emits.declared:
+        checks = emits.checks()
+    else:
+        declared = declared_run(layout, plan_document)
+        checks = {
+            expose_id: _declared_check(layout, expose_id, entry, declared)
+            for expose_id, entry in sorted(receipt.get("emits", {}).items())
+        }
+    return build_declared_scorecard(
+        plan_document=plan_document,
+        run_id=run_id,
+        run_digest=run_digest,
+        tables=[check.table_input() for check in checks.values()],
+    )
+
+
+def _declared_legs(
+    layout: RunLayout,
+    receipt: Mapping[str, Any],
+    plan_document: Mapping[str, Any],
+    run_id: str,
+    run_digest: str,
+    emits: Optional[_EmitReads],
+) -> ProfileLegs:
+    """Leg 4b for a run that pins no profile: its scorecard against its declarations, if it has one.
+
+    Each emit's fidelity leg is left as it was for such a run (a committed slice, or not
+    checked): only the scorecard is added.
+    """
+    scorecard = declared_scorecard(layout, receipt, plan_document, run_id, run_digest, emits)
+    if scorecard is None:
+        return ProfileLegs()
+    return ProfileLegs(
+        scorecard=scorecard,
+        leg={"status": "computed", "met": scorecard.met, "document": scorecard.to_document()},
     )
 
 
@@ -2553,7 +2738,9 @@ def verify(
     holds the document, and a missed threshold or a measured score below an
     emit's ``minCredibility`` fails the stage. A run whose plan pins a
     profile and is handed none reports its scorecard as not checked. A run
-    whose plan pins none has no ``scorecard`` key, and nothing else differs.
+    whose plan pins none is scored against what its bundle declares
+    (docs/spec/SCORECARD-SPEC.md section 5a), and has no ``scorecard`` key when it has no
+    property to score.
 
     The scorecard it forms is also written, whether the run passes or not: to ``scorecard.json``
     in the run directory, as ``ship`` writes it, or to *scorecard_out* instead; a run that forms
@@ -2620,7 +2807,7 @@ def verify(
     if refused is not None:
         return refused
     # Leg 0c''. Where the scorecard is written: a place it may not go is refused before anything is read.
-    scorecard_file, refused = _scorecard_target(loaded.layout, scorecard_out, paired, sample)
+    scorecard_file, refused = _scorecard_target(loaded, scorecard_out, paired, sample)
     if refused is not None:
         return refused
     # Leg 0c'. A privacy statement given with the run, checked against it before anything is read.
@@ -2857,6 +3044,20 @@ def _require_bundle_unmoved(
     return None
 
 
+def _declared_run_of(layout: RunLayout, plan_document: Mapping[str, Any]) -> "DeclaredRun":
+    """What scoring a run that pins no profile against its declarations needs of the run."""
+    from flux_engine.stages._scorecard import declared_run
+
+    return declared_run(layout, plan_document)
+
+
+def _pins_a_profile(recorded_plan: Mapping[str, Any]) -> bool:
+    """Whether the run's plan pins a profile."""
+    from flux_engine.stages._scorecard import plan_pin
+
+    return plan_pin(recorded_plan) is not None
+
+
 def _pair_profile(
     loaded: _Loaded,
     profile: Union[str, Path, None],
@@ -2868,7 +3069,9 @@ def _pair_profile(
     Paired exactly as `plan` pairs them. A profile with no pin, or another profile, is refused
     here, before any leg: scoring the run against a document it was not planned against would
     be a comparison of nothing. A pin with no profile is reported as not checked by the legs
-    below, unless a *sample* or a *scorecard_out* asked for what only the profile gives.
+    below, unless a *sample* or a *scorecard_out* asked for what only the profile gives. A run
+    that pins none is scored against what its bundle declares, so it may be asked for a
+    *scorecard_out* when its bundle has a property to score, and not for a *sample*.
     """
     try:
         paired = _paired_profile(loaded.recorded_plan, loaded.receipt, profile)
@@ -2876,15 +3079,40 @@ def _pair_profile(
         return None, _refused(error)
     if sample is not None and paired is None:
         return None, _unpaired_sample(loaded.recorded_plan)
-    if scorecard_out is not None and paired is None:
+    if (
+        scorecard_out is not None
+        and paired is None
+        and (_pins_a_profile(loaded.recorded_plan) or not _forms_declared_scorecard(loaded))
+    ):
         return None, _unpaired_scorecard_out(loaded.recorded_plan)
     if scorecard_out is not None and sample is not None:
         return None, _sampled_scorecard_out()
     return paired, None
 
 
+def _forms_declared_scorecard(loaded: _Loaded) -> bool:
+    """Whether a run that pins no profile has a property its bundle's declarations would score.
+
+    An emit that declares a fidelity block whose record holds at least one property, or whose
+    record cannot be read (that emit is then a refused table, which is also a scorecard).
+    """
+    from flux_engine.concordance.compiler import EXTENSION_TRANSPORT_KEY, FIDELITY_BLOCK_KEY
+
+    for expose_id, entry in sorted(loaded.receipt.get("emits", {}).items()):
+        if not entry.get("declaresFidelity"):
+            continue
+        try:
+            recorded = _read_json(loaded.layout.fidelity_input_path(expose_id))
+            block = recorded["emit"][EXTENSION_TRANSPORT_KEY][FIDELITY_BLOCK_KEY]
+            if block.get("properties"):
+                return True
+        except (FluxError, *_UNREADABLE):
+            return True
+    return False
+
+
 def _scorecard_target(
-    layout: RunLayout, scorecard_out: Union[str, Path, None], paired: object, sample: object
+    loaded: _Loaded, scorecard_out: Union[str, Path, None], paired: object, sample: object
 ) -> Tuple[Path, Optional[StageResult]]:
     """Step 4a: the file the scorecard goes to, or the refusal of a place it may not go.
 
@@ -2896,7 +3124,11 @@ def _scorecard_target(
     """
     from flux_engine.concordance.scorecard import SCORECARD_FILE
 
-    forms = paired is not None and sample is None
+    layout = loaded.layout
+    forms = sample is None and (
+        paired is not None
+        or (not _pins_a_profile(loaded.recorded_plan) and _forms_declared_scorecard(loaded))
+    )
     if scorecard_out is None:
         default = layout.run_dir / SCORECARD_FILE
         if forms and not os.access(layout.run_dir, os.W_OK):
@@ -3072,6 +3304,11 @@ def _run_legs(
     range_checks = _plan_range_checks(
         bundle_directory, loaded, artifacts_ok=not artifact_mismatches
     )
+    declares = (
+        _declared_run_of(layout, loaded.recorded_plan)
+        if sample is None and not artifact_mismatches and not _pins_a_profile(loaded.recorded_plan)
+        else None
+    )
     emits = _read_emits(
         layout,
         receipt,
@@ -3080,6 +3317,7 @@ def _run_legs(
         module=module_plan,
         hidden_columns=_hidden_columns_of(loaded.recorded_plan) if scored is not None else None,
         ranges=range_checks.found,
+        declared=declares,
     )
     row_problems = emits.row_problems()
     range_problems = emits.range_problems()
@@ -3133,9 +3371,9 @@ def _run_legs(
         "ok": not artifact_mismatches,
         "movedComponents": list(artifact_mismatches),
     }
-    # Leg 4b. The scorecard, for a run whose plan pins a profile: every emit scored against
-    # it, with the plan's thresholds and each emit's minCredibility read against the
-    # computed scores.
+    # Leg 4b. The scorecard: every emit scored against the profile the plan pins, or, for a run
+    # that pins none, against what its bundle declares, with the plan's thresholds and each emit's
+    # minCredibility read against the computed scores.
     scorecard_failures = against.failures()
     if queries is not None and queries.failure:
         scorecard_failures = [*scorecard_failures, queries.failure]
@@ -3498,8 +3736,11 @@ def _queries_artifact(queries: Optional["QueriesLeg"]) -> Dict[str, Any]:
 
 
 def _queries_lines(queries: Optional["QueriesLeg"], against: ProfileLegs) -> List[str]:
-    """The queries' lines under the legs, unless the scorecard's own lines already hold them."""
-    if queries is None or against.scorecard is not None:
+    """The queries' lines under the legs, unless the scorecard's own lines already hold them.
+
+    A declared scorecard's lines do not.
+    """
+    if queries is None or (against.scorecard is not None and not against.scorecard.declared):
         return []
     return [f"  {line}" for line in queries.dimension.lines()]
 

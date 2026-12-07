@@ -151,6 +151,25 @@ def _verified(target: Path, state: Path, layout: RunLayout) -> Any:
     return verify_module.verify(target, run_id=layout.run_id, state_dir=state)
 
 
+def _without_scorecard(stdout: str) -> str:
+    """The verify text with the scorecard lines left out.
+
+    An unpinned run now carries the scorecard formed against its declarations; these tests are
+    about the rows and the rest of the output, so that part is not compared.
+    """
+    kept: list[str] = []
+    skipping = False
+    for line in stdout.splitlines(keepends=True):
+        if line.startswith("  scorecard:"):
+            skipping = True
+        elif skipping and line.startswith("    "):
+            pass
+        else:
+            skipping = False
+            kept.append(line)
+    return "".join(kept).rstrip("\n")
+
+
 def _dates(layout: RunLayout) -> List[str]:
     return [row["visited_on"] for row in rows(layout, VISIT)]
 
@@ -170,7 +189,7 @@ def test_a_date_column_whose_bins_pass_its_range_is_drawn_inside_it(tmp_path: Pa
     assert min(dates) < "2001-03-01" and max(dates) > "2005-10-01"
     verified = _verified(target, state, layout)
     assert verified.success, verified.stderr
-    assert verified.stdout == FLEET_VERIFY.format(periods=1523)
+    assert _without_scorecard(verified.stdout) == FLEET_VERIFY.format(periods=1523)
     assert "rangeConformance" not in verified.artifacts
 
 
@@ -269,7 +288,7 @@ def test_a_bundle_with_bins_inside_its_range_keeps_its_rows_and_its_verify_outpu
     ]
     verified = _verified(target, state, layout)
     assert verified.success, verified.stderr
-    assert verified.stdout == FLEET_VERIFY.format(periods=1487)
+    assert _without_scorecard(verified.stdout) == FLEET_VERIFY.format(periods=1487)
 
 
 def test_a_bundle_with_no_declared_range_keeps_its_verify_output(tmp_path: Path) -> None:
@@ -278,7 +297,7 @@ def test_a_bundle_with_no_declared_range_keeps_its_verify_output(tmp_path: Path)
     layout = run_bundle(target, state)
     verified = _verified(target, state, layout)
     assert verified.success, verified.stderr
-    assert verified.stdout == FLEET_VERIFY.format(periods=1659)
+    assert _without_scorecard(verified.stdout) == FLEET_VERIFY.format(periods=1659)
     assert "rangeConformance" not in verified.artifacts
 
 

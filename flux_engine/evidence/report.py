@@ -1078,6 +1078,7 @@ def render_evidence_report(
     privacy: Optional[RunGrade] = None,
     reference_exposes: Sequence[str] = (),
     population: Optional[Sequence[PopulationProperty]] = None,
+    population_declared: bool = False,
     stored_generators: Sequence[StoredGenerator] = (),
     conditioned: Sequence[ConditionedEmit] = (),
     forecast_accuracy: Optional[ForecastAccuracy] = None,
@@ -1098,6 +1099,8 @@ def render_evidence_report(
     *population* is the scored histogram properties with the cells their scores were computed
     over (:mod:`flux_engine.evidence.population`): drawn under "Population". ``None``, the
     default, says the run was shipped without a profile, and the section says so.
+    *population_declared* is a run scored against what its bundle declares: no chart is drawn, and
+    the section says that.
 
     *privacy* is the run's grade (:func:`flux_engine.evidence.grades.grade_profile`): the pattern its
     numbers rest on, per column and for the run, and the guarantee that pattern carries
@@ -1176,7 +1179,7 @@ def render_evidence_report(
             if forecast_accuracy is not None
             else ""
         ),
-        "Population": render_population_section(population),
+        "Population": render_population_section(population, declared=population_declared),
         "Privacy Grade": "\n\n".join(part for part in privacy_parts if part),
         "Column Provenance": render_provenance_section(coverage),
         "What Was Not Proven": _render_not_proven_section(

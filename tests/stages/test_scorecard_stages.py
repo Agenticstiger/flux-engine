@@ -349,16 +349,18 @@ def test_a_pinned_run_needs_its_own_profile(
     assert not out.exists()
 
 
-def test_a_run_that_pins_no_profile_has_no_scorecard(tmp_path: Path, unpinned: Unpinned) -> None:
+def test_a_run_that_pins_no_profile_is_scored_against_its_declarations(
+    tmp_path: Path, unpinned: Unpinned
+) -> None:
     state, run_id = unpinned.state, unpinned.run_id
     verified = verify(FIXTURE_BUNDLE, run_id=run_id, state_dir=state)
-    assert "scorecard" not in verified.artifacts
+    assert verified.artifacts["scorecard"]["document"]["reference"] == {"kind": "declarations"}
     assert verified.artifacts["fidelity"][EXPOSE] == {
         "status": "declared, not checked",
         "detail": "declares a fidelity block; pass --committed-slice "
         f"{EXPOSE}=file://<path> to run the check",
     }
-    assert "scorecard" not in verified.stdout
+    assert "against what the bundle declares" in verified.stdout
     profile = tmp_path / "stray.profile.json"
     profile.write_text(json.dumps({"_producer": "urn:x"}), encoding="utf-8")
     out = tmp_path / "out"
@@ -369,13 +371,13 @@ def test_a_run_that_pins_no_profile_has_no_scorecard(tmp_path: Path, unpinned: U
         assert refused.error_code == "FLX-3109", refused.stderr
     assert not out.exists()
 
-    # A scorecard.json nothing formed would be packed as the gate's: refused.
+    # A scorecard.json that is not the one formed for the run would be packed as the gate's: refused.
     planted = unpinned.run_dir / SCORECARD_FILE
     planted.write_text('{"met": true}\n', encoding="utf-8")
     try:
         stray = ship(FIXTURE_BUNDLE, run_id=run_id, out_dir=out, state_dir=state)
         assert stray.error_code == "FLX-8001", stray.stderr
-        assert "pins no profile, so no scorecard was formed for it" in stray.stderr
+        assert "not the scorecard formed for this run" in stray.stderr
         assert not out.exists()
     finally:
         planted.unlink()
