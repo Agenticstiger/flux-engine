@@ -22,7 +22,13 @@ from typing import Any, Dict, List, Mapping, Optional
 from flux_stats.confidentiality import Confidentiality
 from flux_stats.profile import Profile
 
-__all__ = ["CONFIDENTIALITY_PLAN_KEY", "confidentiality_document", "stream_confidentiality"]
+__all__ = [
+    "CONFIDENTIALITY_PLAN_KEY",
+    "confidentiality_document",
+    "report_lines",
+    "stream_confidentiality",
+    "verify_report",
+]
 
 CONFIDENTIALITY_PLAN_KEY = "confidentiality"
 
@@ -78,3 +84,39 @@ def stream_confidentiality(
         "transforms": list(entry.get("transforms", ())),
         "sensitivity": dict(entry.get("sensitivity", {})),
     }
+
+
+def verify_report(profile: Profile) -> Optional[Dict[str, Any]]:
+    """What ``verify`` reports of the block of the profile it scores against, or ``None``.
+
+    The classification, the tier, the transforms as table, column, kind and family, and the RFC 6901
+    pointers of the perturbed statistics. ``None`` when the profile holds no block, so a verify of
+    such a profile has no key and no line for it. Names, classes and pointers only.
+    """
+    block = profile.confidentiality
+    if block is None:
+        return None
+    return {
+        "classification": block.classification,
+        "tier": list(block.tier),
+        "transforms": [
+            {"table": item.table, "column": item.column, "kind": item.kind, "family": item.family}
+            for item in block.transforms
+        ],
+        "perturbed": sorted(block.perturbed_at()),
+    }
+
+
+def report_lines(report: Mapping[str, Any]) -> List[str]:
+    """The lines a person reads for :func:`verify_report`, under the stage's legs."""
+    from flux_engine.seam.coverage import printable
+
+    lines = [f"  confidentiality: {report['classification']}, tier {','.join(report['tier'])}"]
+    for item in report["transforms"]:
+        lines.append(
+            f"    transform {printable(item['table'])}.{printable(item['column'])}: "
+            f"{item['kind']}, family {printable(item['family'])}"
+        )
+    for pointer in report["perturbed"]:
+        lines.append(f"    perturbed statistic {printable(pointer)}")
+    return lines

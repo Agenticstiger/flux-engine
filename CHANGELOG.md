@@ -110,6 +110,10 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - `fluxsim init`, `plan`, `run` and `verify` take a 1-7-0 profile whose columns were transformed before release. The
   engine assumes nothing about the absolute values, the calendar or the level names of a scaled, shifted or permuted
   column, and plans from the profile as it stands. No bundle, plan or golden changes for a profile without the block.
+- `verify` reports the classification, the tier, the transforms (table, column, kind and family) and the JSON pointers
+  of the perturbed statistics of a profile that holds a `confidentiality` block, beside the grade and under a
+  `confidentiality` key of `--json`. It names no factor, offset, permutation or value, the run is scored as before,
+  and a verify of a profile without the block prints and emits what it did.
 
 ### Fixed
 - A refusal that quotes a whole number of hundreds of digits quotes its first and last digits and its digit count
