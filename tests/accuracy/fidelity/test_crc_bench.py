@@ -90,9 +90,12 @@ def _archive(members: Dict[str, bytes]) -> bytes:
 
 
 class _Response:
-    def __init__(self, data: bytes, total: int, url: str) -> None:
-        self._data, self._url = data, url
-        self.headers = {"Content-Range": f"bytes 0-{len(data) - 1}/{total}"}
+    def __init__(
+        self, data: bytes, total: int, url: str, *, first: int = 0, status: int = 206
+    ) -> None:
+        self._data, self._url, self.status = data, url, status
+        self.headers = {"Content-Range": f"bytes {first}-{first + len(data) - 1}/{total}"}
+        self.reads: list[Optional[int]] = []
 
     def __enter__(self) -> "_Response":
         return self
@@ -100,8 +103,9 @@ class _Response:
     def __exit__(self, *exc: Any) -> None:
         return None
 
-    def read(self) -> bytes:
-        return self._data
+    def read(self, amount: Optional[int] = None) -> bytes:
+        self.reads.append(amount)
+        return self._data if amount is None else self._data[:amount]
 
     def geturl(self) -> str:
         return self._url
@@ -113,7 +117,9 @@ def _opener(blob: bytes, calls: list[str]) -> Any:
         assert match is not None
         first, last = int(match.group(1)), int(match.group(2))
         calls.append(request.headers["Range"])
-        return _Response(blob[first : last + 1], len(blob), "https://example.invalid/blob")
+        return _Response(
+            blob[first : last + 1], len(blob), "https://example.invalid/blob", first=first
+        )
 
     return open_
 
@@ -181,6 +187,9 @@ def test_the_bar_is_the_archive_row_less_a_margin() -> None:
     assert crc_bench._verdict(Score(830, 0.0, 7600), aim, 30, 0.5)
     assert not crc_bench._verdict(Score(820, 0.0, 7600), aim, 30, 0.5)
     assert not crc_bench._verdict(Score(900, 1.2, 7600), aim, 30, 0.5)
+    # On the bench's own grid the unique exact matches are compared there, when it is known.
+    assert not crc_bench._verdict(Score(900, 0.0, 7600, 1.2), Score(855, 0.0, 7634, 0.2), 30, 0.5)
+    assert crc_bench._verdict(Score(900, 9.0, 7600, 0.4), Score(855, 0.0, 7634, 0.2), 30, 0.5)
 
 
 def test_strip_cliques_leaves_the_rest_of_the_profile(tmp_path: Path) -> None:
@@ -314,7 +323,7 @@ def _cases() -> list[Case]:
         Case(
             "ma2019 simple eps=1 weakened (cliques removed)",
             7660,
-            "pass",
+            "caught",
             "k=345",
             "bar",
             cliques="none",
@@ -343,3 +352,267 @@ def test_the_json_carries_the_method_of_every_case() -> None:
     rows = [case.to_json() for case in _cases()]
     assert [row["cliques"] for row in rows][:3] == ["AIM", "MST (after AIM refusal)", "MST"]
     assert rows[4]["cliques"] == "-"
+
+
+# ---------------------------------------------------------------------------
+# a program that hangs or fails leaves its log
+# ---------------------------------------------------------------------------
+
+
+def test_a_command_past_its_timeout_is_killed_and_its_output_logged(tmp_path: Path) -> None:
+    log = tmp_path / "bench.log"
+    code = "import time; print('partial output', flush=True); time.sleep(60)"
+    with pytest.raises(crc_bench.CommandFailed, match="timed out after 1"):
+        crc_bench.run([sys.executable, "-c", code], tmp_path, log, label="sleeper", timeout=1)
+    assert "partial output" in log.read_text(encoding="utf-8")
+
+
+def test_a_failed_command_is_logged_and_so_is_one_that_succeeded(tmp_path: Path) -> None:
+    log = tmp_path / "bench.log"
+    crc_bench.run([sys.executable, "-c", "print('fine')"], tmp_path, log, label="ok")
+    assert "fine" in log.read_text(encoding="utf-8")
+    with pytest.raises(crc_bench.CommandFailed):
+        crc_bench.run(
+            [sys.executable, "-c", "import sys; print('bad'); sys.exit(3)"],
+            tmp_path,
+            log,
+            label="bad",
+        )
+    assert "bad" in log.read_text(encoding="utf-8")
+
+
+def test_the_default_timeouts_follow_the_kind_of_command() -> None:
+    assert crc_bench.default_timeout("release eps1 (aim)") == 25 * 60
+    assert crc_bench.default_timeout("sdnist aim_e_1_simple.csv") == 10 * 60
+    assert crc_bench.default_timeout("init generated") == 10 * 60
+
+
+def test_tool_version_refuses_an_empty_output() -> None:
+    with pytest.raises(RuntimeError, match="printed no version"):
+        crc_bench.tool_version([sys.executable, "-c", "pass"])
+    assert crc_bench.tool_version([sys.executable, "-c", "print('a'); print('1.2.3')"]) == "1.2.3"
+
+
+def _bench_options(tmp_path: Path) -> argparse.Namespace:
+    return argparse.Namespace(
+        excerpt="ma2019",
+        eps=[1, 5],
+        workdir=tmp_path / "work",
+        out=tmp_path / "out",
+        fluxsim="fluxsim",
+        forge="fluid",
+        sdnist_python="python",
+        margin=75,
+        uem_margin=0.5,
+    )
+
+
+def test_a_failure_partway_still_writes_the_rows_scored_so_far(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    rows = [{"A": "1"}, {"A": "2"}]
+    monkeypatch.setattr(crc_bench, "fetch_members", lambda *a, **k: None)
+    monkeypatch.setattr(crc_bench, "load_pins", lambda: {})
+    monkeypatch.setattr(crc_bench, "features_of", lambda cache, excerpt: ["A"])
+    monkeypatch.setattr(crc_bench, "read_excerpt", lambda path, features: rows)
+    monkeypatch.setattr(crc_bench, "run", lambda *a, **k: None)
+    monkeypatch.setattr(crc_bench, "tool_version", lambda command: "1.0")
+    monkeypatch.setattr(crc_bench, "read_report", lambda path: Score(900, 0.0, 2))
+    monkeypatch.setattr(crc_bench, "strip_cliques", lambda *a, **k: None)
+    monkeypatch.setattr(
+        crc_bench, "release_profile", lambda *a, **k: crc_bench.Release("aim", False)
+    )
+    monkeypatch.setattr(crc_bench, "_generate", lambda *a, **k: (tmp_path / "g.csv", 2, 0.1))
+    monkeypatch.setattr(crc_bench, "grid_score", lambda score, *a, **k: score)
+    calls: list[int] = []
+
+    def fake_score(*args: Any, **kwargs: Any) -> Score:
+        calls.append(1)
+        # AIM row, generated row and the weakened row of epsilon 1 score; epsilon 5 then fails
+        # at its generated row, the fifth call (the fourth is its AIM row).
+        if len(calls) > 4:
+            raise crc_bench.CommandFailed("sdnist exited 1: boom", "boom")
+        return Score(100 if len(calls) == 3 else 900, 0.0, 2)
+
+    monkeypatch.setattr(crc_bench, "sdnist_score", fake_score)
+    options = _bench_options(tmp_path)
+    with pytest.raises(crc_bench.CommandFailed, match="boom"):
+        crc_bench.bench(options)
+    document = json.loads((options.out / "crc-ma2019.json").read_text(encoding="utf-8"))
+    assert "boom" in document["error"]
+    assert [case["result"] for case in document["cases"]] == ["pass", "caught"]
+    table = (options.out / "crc-ma2019.md").read_text(encoding="utf-8")
+    assert "Verdict: **FAILED**." in table and "boom" in table
+    assert "| ma2019 simple eps=1 |" in table
+
+
+# ---------------------------------------------------------------------------
+# the unique exact matches on the bench's own grid
+# ---------------------------------------------------------------------------
+
+
+def test_the_grid_unique_exact_matches_count_unique_target_rows_a_row_matches() -> None:
+    target = [{"A": "1"}, {"A": "2"}, {"A": "2"}, {"A": "3"}, {"A": "4"}]
+    # Unique in the target: 1, 3, 4. Generated rows hold 1 and 2 and 2 again.
+    synthetic = [{"A": "1"}, {"A": "2"}, {"A": "2"}]
+    assert crc_bench.unique_exact_match_percent(target, synthetic, ["A"]) == pytest.approx(33.33)
+    assert crc_bench.unique_exact_match_percent([{"A": "1"}] * 2, synthetic, ["A"]) == 0.0
+
+
+# ---------------------------------------------------------------------------
+# the range reads check what the server answered
+# ---------------------------------------------------------------------------
+
+URL = "https://example.invalid/archive.zip"
+
+
+def _fast(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(crc_bench.time, "sleep", lambda seconds: None)
+
+
+def test_a_server_that_ignores_range_is_refused_before_the_body_is_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _fast(monkeypatch)
+    blob = b"0123456789" * 100
+    seen: list[_Response] = []
+
+    def opener(request: Any, timeout: Optional[float] = None) -> _Response:
+        response = _Response(blob, len(blob), URL, status=200)
+        response.headers = {}
+        seen.append(response)
+        return response
+
+    with pytest.raises(RuntimeError, match="206"):
+        crc_bench.RangeFile(URL, opener=opener)
+    assert seen and all(not response.reads for response in seen)
+
+
+def test_a_read_that_answers_a_different_range_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _fast(monkeypatch)
+    blob = bytes(range(256)) * 4
+    good = _opener(blob, [])
+
+    def opener(request: Any, timeout: Optional[float] = None) -> _Response:
+        if request.headers["Range"] == "bytes=0-0":
+            return good(request, timeout)
+        return _Response(blob[:10], len(blob), URL, first=5)
+
+    file = crc_bench.RangeFile(URL, opener=opener)
+    with pytest.raises(RuntimeError, match="Content-Range"):
+        file.read(10)
+
+
+def test_a_body_longer_than_the_request_is_refused_after_reading_one_byte_more(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _fast(monkeypatch)
+    blob = bytes(range(256)) * 4
+    good = _opener(blob, [])
+    responses: list[_Response] = []
+
+    def opener(request: Any, timeout: Optional[float] = None) -> _Response:
+        if request.headers["Range"] == "bytes=0-0":
+            return good(request, timeout)
+        response = _Response(blob[:20], len(blob), URL, first=0)
+        response.headers = {"Content-Range": f"bytes 0-9/{len(blob)}"}
+        responses.append(response)
+        return response
+
+    file = crc_bench.RangeFile(URL, opener=opener)
+    buffer = bytearray(10)
+    with pytest.raises(RuntimeError, match="more than"):
+        file.readinto(buffer)
+    assert responses[0].reads == [11]
+
+
+def test_the_first_probe_is_retried_and_an_incomplete_read_is_too(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import http.client
+
+    _fast(monkeypatch)
+    blob = bytes(range(256)) * 4
+    good = _opener(blob, [])
+    attempts = {"probe": 0, "read": 0}
+
+    def opener(request: Any, timeout: Optional[float] = None) -> _Response:
+        if request.headers["Range"] == "bytes=0-0":
+            attempts["probe"] += 1
+            if attempts["probe"] < 3:
+                raise OSError("reset")
+            return good(request, timeout)
+        attempts["read"] += 1
+        if attempts["read"] == 1:
+            raise http.client.IncompleteRead(b"", 5)
+        return good(request, timeout)
+
+    file = crc_bench.RangeFile(URL, opener=opener)
+    assert file.size == len(blob) and attempts["probe"] == 3
+    assert file.read(10) == blob[:10] and attempts["read"] == 2
+
+
+def test_a_retry_after_an_http_error_starts_again_from_the_original_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import urllib.error
+
+    _fast(monkeypatch)
+    blob = bytes(range(256)) * 4
+    urls: list[str] = []
+
+    def opener(request: Any, timeout: Optional[float] = None) -> _Response:
+        urls.append(request.full_url)
+        first, last = (int(n) for n in request.headers["Range"][6:].split("-"))
+        if request.full_url == URL:
+            return _Response(
+                blob[first : last + 1], len(blob), "https://signed.invalid/blob?sig=1", first=first
+            )
+        raise urllib.error.HTTPError(request.full_url, 403, "expired", {}, None)  # type: ignore[arg-type]
+
+    file = crc_bench.RangeFile(URL, opener=opener)
+    urls.clear()
+    assert file.read(4) == blob[:4]
+    # The signed address answers 403 once it has gone stale; the next attempt resolves afresh.
+    assert urls == ["https://signed.invalid/blob?sig=1", URL]
+
+
+def test_an_archive_of_another_size_than_the_pin_is_refused(tmp_path: Path) -> None:
+    members = {"a/one.csv": b"x,y\n1,2\n"}
+    blob = _archive(members)
+    pins = _pins(members, blob)
+    pins["archive"]["bytes"] = len(blob) + 1
+    with pytest.raises(RuntimeError, match="archive is"):
+        fetch_members(["a/one.csv"], tmp_path, pins, opener=_opener(blob, []))
+
+
+def test_a_member_whose_size_is_not_its_pin_is_refused_before_it_is_decompressed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    members = {"a/one.csv": b"x,y\n1,2\n" * 20}
+    blob = _archive(members)
+    pins = _pins(members, blob)
+    pins["members"]["a/one.csv"]["bytes"] = 5
+    reads: list[str] = []
+    original = zipfile.ZipFile.read
+
+    def spy(self: zipfile.ZipFile, name: Any, pwd: Any = None) -> bytes:
+        reads.append(str(name))
+        return original(self, name, pwd)
+
+    monkeypatch.setattr(zipfile.ZipFile, "read", spy)
+    with pytest.raises(RuntimeError, match="bytes"):
+        fetch_members(["a/one.csv"], tmp_path, pins, opener=_opener(blob, []))
+    assert reads == []
+
+
+def test_a_member_path_that_escapes_the_cache_is_refused(tmp_path: Path) -> None:
+    members = {"../outside.csv": b"x"}
+    blob = _archive({"b/ok.csv": b"x"})
+    pins = _pins(members, blob)
+    cache = tmp_path / "cache"
+    with pytest.raises(RuntimeError, match="outside the cache"):
+        fetch_members(["../outside.csv"], cache, pins, opener=_opener(blob, []))
+    assert not (tmp_path / "outside.csv").exists()

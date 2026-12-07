@@ -12,8 +12,13 @@ project's route, scores the result with the same SDNist, and compares it with
 the AIM row scored by that same SDNist in the same job:
 
 1. read the pinned archive members by HTTP range requests (the archive is
-   about 710 MB; the bench reads a few megabytes of it) and check each
-   member against its sha256 in ``crc_pins.json``;
+   about 710 MB; the bench reads a few megabytes of it). Every read must be
+   answered 206 with a Content-Range that is the range asked for (a server that
+   ignores ``Range`` is refused before its body is read) and no longer than the
+   request; the archive's size must be the pinned ``archive.bytes``; each member's
+   size in the zip must be its pinned ``bytes`` (checked before it is decompressed)
+   and its sha256 its pin in ``crc_pins.json``; a member path may not leave the
+   cache directory. A failed read is tried again up to ``ATTEMPTS`` times;
 2. write a FLUID contract for the excerpt's columns (the archive's own
    "simple" feature set), the excerpt coarsened as stated under
    ``COARSE``, and the profile request ``fluxsim init --contract`` writes;
@@ -24,6 +29,12 @@ the AIM row scored by that same SDNist in the same job:
 5. SDNist (its own virtual environment, a subprocess: no SDNist is imported
    here) scores that CSV and the archive's AIM CSV, and the bench reads the
    k-marginal score and the unique exact matches from each ``report.json``.
+
+Every program the bench starts has a time limit (``default_timeout``: 25 minutes for a
+release, 10 for SDNist and for the rest); one past it is killed, its output so far is
+appended to ``bench.log`` and the run stops with an error. Each command's output is written
+to the log as the command ends, whether it passed, failed or timed out, and a run that stops
+partway still writes the rows it scored, and the error, to its table and JSON.
 
 This module imports the standard library and nothing else, so it runs in any
 Python. The engine, forge and SDNist are programs it starts by path.
@@ -48,15 +59,26 @@ ran.
 Pass criterion for a scored row: the k-marginal score is at least the AIM
 row's less ``--margin`` points, and the unique exact matches share is at most
 the AIM row's plus ``--uem-margin`` points. The default margin, 75, is read from the first
-measured rows, which sit 24 (epsilon 1) to 61 (epsilon 10) points below the AIM rows; it is a
-proposal to tighten as that gap closes, not a claim of parity. SDNist's k-marginal runs from 0 to
+measured rows, which sit 23 (epsilon 1), 55 (epsilon 5) and 64 (epsilon 10) points below the AIM
+rows; it is a proposal to tighten as that gap closes, not a claim of parity. SDNist's k-marginal runs from 0 to
 1000 (higher is better); a unique exact match is a generated record equal to
 a target record that is unique in the target (lower is better).
 
+The unique exact matches compare raw values: SDNist 2.4 passes its cleaned, unbinned frames to
+``unique_exact_matches`` (``report/score/privacy.py`` line 23; ``metrics/unique_exact_matches.py``
+line 10), and bins only for the k-marginal. The archive's AIM rows are not on this bench's coarse
+grid (their ``AGEP`` takes 89 distinct values, their ``PINCP`` 100), so a generated record on
+the grid can equal fewer raw target records than an AIM record can, which flatters the
+generated side. The bench therefore also scores the unique exact matches itself on the grid:
+the target, the AIM rows and the generated rows are all read at ``COARSE``, and that share (the
+same definition as SDNist's) is the one the pass criterion uses; SDNist's own share is
+reported beside it.
+
 Weakened cell. After the first scored row the bench regenerates from the same
 release with every clique removed, so the generator holds each column on its
-own and no relation between two columns. That cell passes when the bench
-reports FAIL for it; if it does not fail, the bench has no bar.
+own and no relation between two columns. That cell is marked
+``caught`` when the bench reports FAIL for it, and FAIL when it does not, because then the
+bench has no bar.
 
 Sources and credit: SDNist (public domain, NIST), the NIST CRC Data and
 Metrics Archive (https://doi.org/10.18434/MDS2-3024, NIST).
@@ -67,16 +89,21 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import http.client
 import io
 import json
 import math
+import os
+import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import ROUND_FLOOR, Decimal
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -171,6 +198,13 @@ class Score:
     k_marginal: int
     uem_percent: float
     records: int
+    #: The unique exact matches share on the bench's grid (``COARSE``), when it has been computed.
+    grid_uem_percent: Optional[float] = None
+
+    @property
+    def uem(self) -> float:
+        """The share the pass criterion uses: the grid share when known, else SDNist's own."""
+        return self.uem_percent if self.grid_uem_percent is None else self.grid_uem_percent
 
 
 # ---------------------------------------------------------------------------
@@ -192,16 +226,65 @@ def eps_to_rho(epsilon: float, delta: float = DELTA) -> Decimal:
 # ---------------------------------------------------------------------------
 
 
+_CONTENT_RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+)")
+
+
 class RangeFile(io.RawIOBase):
-    """A read-only seekable file over an HTTP resource that honours ``Range``."""
+    """A read-only seekable file over an HTTP resource that honours ``Range``.
+
+    Every read, and the first probe, is a ``Range`` request. What is checked on each answer:
+    the status is 206 (a 200 means the server ignores ``Range`` and is refused before the body
+    is read), the Content-Range names the first and last byte asked for, and the body is read
+    up to one byte past the length asked for and refused if it is longer. A read that fails
+    with ``OSError`` (an ``HTTPError`` included) or ``http.client.IncompleteRead``, or that
+    comes back shorter than asked, is tried again up to ``ATTEMPTS`` times; after an
+    ``HTTPError`` the next try starts from the original URL again, since a redirect to a signed
+    address may have expired. The archive's total size is read from the probe's Content-Range
+    and is ``size``.
+    """
 
     def __init__(self, url: str, *, opener: Any = None) -> None:
         self._open = opener or urllib.request.urlopen
+        self._origin = self._url = url
         self._pos = 0
-        request = urllib.request.Request(url, headers={"Range": "bytes=0-0"})
-        with self._open(request, timeout=60) as response:
-            self.size = int(response.headers["Content-Range"].rsplit("/", 1)[1])
-            self._url = response.geturl()
+        _, self.size = self._request(0, 0)
+
+    def _request(self, first: int, last: int) -> Tuple[bytes, int]:
+        """The bytes ``first`` to ``last`` and the resource's total size, checked."""
+        wanted = last - first + 1
+        for attempt in range(ATTEMPTS):
+            try:
+                request = urllib.request.Request(
+                    self._url, headers={"Range": f"bytes={first}-{last}"}
+                )
+                with self._open(request, timeout=120) as response:
+                    status = getattr(response, "status", None)
+                    if status != 206:
+                        raise RuntimeError(
+                            f"{self._url} answered {status} to a range request, not 206: "
+                            "the server does not honour Range"
+                        )
+                    match = _CONTENT_RANGE.fullmatch(response.headers.get("Content-Range") or "")
+                    if match is None or (int(match[1]), int(match[2])) != (first, last):
+                        raise RuntimeError(
+                            f"Content-Range {response.headers.get('Content-Range')!r} is not "
+                            f"bytes {first}-{last}"
+                        )
+                    data = response.read(wanted + 1)
+                    resolved = response.geturl()
+                if len(data) > wanted:
+                    raise RuntimeError(f"{self._url} sent more than the {wanted} bytes asked for")
+                if len(data) < wanted:
+                    raise http.client.IncompleteRead(data, wanted - len(data))
+                self._url = resolved
+                return data, int(match[3])
+            except (OSError, http.client.IncompleteRead) as error:
+                if isinstance(error, urllib.error.HTTPError):
+                    self._url = self._origin
+                if attempt == ATTEMPTS - 1:
+                    raise
+                time.sleep(2 * (attempt + 1))
+        raise AssertionError("unreachable")
 
     def seekable(self) -> bool:
         return True
@@ -226,16 +309,9 @@ class RangeFile(io.RawIOBase):
         if wanted == 0 or self._pos >= self.size:
             return 0
         last = min(self._pos + wanted, self.size) - 1
-        request = urllib.request.Request(self._url, headers={"Range": f"bytes={self._pos}-{last}"})
-        for attempt in range(ATTEMPTS):
-            try:
-                with self._open(request, timeout=120) as response:
-                    data = response.read()
-                break
-            except OSError:
-                if attempt == ATTEMPTS - 1:
-                    raise
-                time.sleep(2 * (attempt + 1))
+        data, total = self._request(self._pos, last)
+        if total != self.size:
+            raise RuntimeError(f"the resource is now {total} bytes, not the {self.size} first read")
         buffer[: len(data)] = data
         self._pos += len(data)
         return len(data)
@@ -272,26 +348,48 @@ def fetch_members(
     *,
     opener: Any = None,
 ) -> None:
-    """Read each member of the pinned archive into *cache*, checking its sha256 and size."""
+    """Read each member of the pinned archive into *cache*, checking its sizes and sha256.
+
+    The archive's size must be the pinned ``archive.bytes``, each member's size in the zip its
+    pinned ``bytes`` (checked before the member is decompressed) and its sha256 the pinned one,
+    and no member may be written outside *cache*.
+    """
     missing = [name for name in names if name not in pins["members"]]
     if missing:
         raise RuntimeError(f"no pin for {missing[0]}; refresh crc_pins.json")
-    pending = [name for name in names if not _cached(cache / name, pins["members"][name])]
+    targets = {name: _member_path(cache, name) for name in names}
+    pending = [name for name in names if not _cached(targets[name], pins["members"][name])]
     if not pending:
         return
     root = pins["archive"]["root"]
-    archive = zipfile.ZipFile(
-        io.BufferedReader(RangeFile(pins["archive"]["url"], opener=opener), buffer_size=1 << 16)
-    )
+    remote = RangeFile(pins["archive"]["url"], opener=opener)
+    if remote.size != pins["archive"]["bytes"]:
+        raise RuntimeError(
+            f"the archive is {remote.size} bytes, not the pinned {pins['archive']['bytes']}"
+        )
+    archive = zipfile.ZipFile(io.BufferedReader(remote, buffer_size=1 << 16))
     for name in pending:
-        data = archive.read(f"{root}/{name}")
         pin = pins["members"][name]
+        try:
+            info = archive.getinfo(f"{root}/{name}")
+        except KeyError:
+            raise RuntimeError(f"{name} is not in the archive") from None
+        if info.file_size != pin["bytes"]:
+            raise RuntimeError(f"{name}: {info.file_size} bytes, not the pinned {pin['bytes']}")
+        data = archive.read(info)
         digest = hashlib.sha256(data).hexdigest()
         if digest != pin["sha256"]:
             raise RuntimeError(f"{name}: sha256 {digest} is not the pinned {pin['sha256']}")
-        target = cache / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
+        targets[name].parent.mkdir(parents=True, exist_ok=True)
+        targets[name].write_bytes(data)
+
+
+def _member_path(cache: Path, name: str) -> Path:
+    """``cache / name``, refused when it resolves to somewhere outside *cache*."""
+    target = (cache / name).resolve()
+    if not target.is_relative_to(cache.resolve()):
+        raise RuntimeError(f"{name} resolves outside the cache directory")
+    return target
 
 
 def _cached(path: Path, pin: Mapping[str, Any]) -> bool:
@@ -401,21 +499,66 @@ class CommandFailed(RuntimeError):
         self.output = output
 
 
-def run(
-    command: Sequence[str], cwd: Path, log: Path, *, label: str
-) -> "subprocess.CompletedProcess[str]":
-    started = time.monotonic()
-    result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, check=False)
+RELEASE_TIMEOUT_SECONDS = 25 * 60
+OTHER_TIMEOUT_SECONDS = 10 * 60
+
+
+def default_timeout(label: str) -> float:
+    """The time limit of a command by its label: a release 25 minutes, SDNist and the rest 10."""
+    return RELEASE_TIMEOUT_SECONDS if label.startswith("release") else OTHER_TIMEOUT_SECONDS
+
+
+def _append_log(log: Path, command: Sequence[str], output: str, note: str = "") -> None:
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("a", encoding="utf-8") as handle:
-        handle.write(f"$ {' '.join(command)}\n{result.stdout}{result.stderr}\n")
-    print(f"{label}: {time.monotonic() - started:.1f}s", file=sys.stderr)
-    if result.returncode != 0:
-        tail = (result.stdout + result.stderr)[-800:]
+        handle.write(f"$ {' '.join(command)}\n{output}{note}\n")
+
+
+def run(
+    command: Sequence[str],
+    cwd: Path,
+    log: Path,
+    *,
+    label: str,
+    timeout: Optional[float] = None,
+) -> "subprocess.CompletedProcess[str]":
+    """Run a program, append its output to *log* as it ends (pass, fail or timeout), and raise
+    ``CommandFailed`` for a non-zero exit or for a run past *timeout* (default by ``label``),
+    which is killed, process group included."""
+    limit = default_timeout(label) if timeout is None else timeout
+    started = time.monotonic()
+    process = subprocess.Popen(
+        command,
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        stdout, stderr = process.communicate(timeout=limit)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except OSError:
+            process.kill()
+        stdout, stderr = process.communicate()
+        output = (stdout or "") + (stderr or "")
+        _append_log(log, command, output, f"[killed after {limit:g}s]\n")
+        print(f"{label}: timed out after {limit:g}s", file=sys.stderr)
         raise CommandFailed(
-            f"{label} exited {result.returncode}: {tail}", result.stdout + result.stderr
-        )
-    return result
+            f"{label} timed out after {limit:g}s: {output[-800:]}", output
+        ) from None
+    except BaseException:
+        process.kill()
+        process.communicate()
+        raise
+    output = stdout + stderr
+    _append_log(log, command, output)
+    print(f"{label}: {time.monotonic() - started:.1f}s", file=sys.stderr)
+    if process.returncode != 0:
+        raise CommandFailed(f"{label} exited {process.returncode}: {output[-800:]}", output)
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
 def sdnist_score(
@@ -451,12 +594,14 @@ def read_report(path: Path) -> Score:
 
 
 def tool_version(command: Sequence[str]) -> str:
+    """The last line a version command prints; an empty output is an error, never an IndexError."""
     result = subprocess.run(command, capture_output=True, text=True, check=False)
-    return (
-        (result.stdout or result.stderr).strip().splitlines()[-1]
-        if result.returncode == 0
-        else "unknown"
-    )
+    if result.returncode != 0:
+        return "unknown"
+    lines = (result.stdout or result.stderr).strip().splitlines()
+    if not lines:
+        raise RuntimeError(f"`{' '.join(command)}` printed no version")
+    return lines[-1]
 
 
 def export_rows(run_dir: Path, excerpt: Excerpt, features: Sequence[str], target: Path) -> int:
@@ -485,11 +630,41 @@ def strip_cliques(profile: Path, target: Path, expose: str) -> None:
 # ---------------------------------------------------------------------------
 
 
+def unique_exact_match_percent(
+    target: Sequence[Mapping[str, str]],
+    synthetic: Sequence[Mapping[str, str]],
+    features: Sequence[str],
+) -> float:
+    """SDNist's unique exact matches share, over rows already read at the bench's grid.
+
+    The share of the target's records that are unique in the target (the whole record) and equal
+    a record of *synthetic* (``metrics/unique_exact_matches.py`` in SDNist 2.4), in percent, to two
+    decimals.
+    """
+    counts: Dict[Tuple[str, ...], int] = {}
+    for row in target:
+        key = tuple(row[column] for column in features)
+        counts[key] = counts.get(key, 0) + 1
+    unique = {key for key, count in counts.items() if count == 1}
+    if not unique:
+        return 0.0
+    seen = {tuple(row[column] for column in features) for row in synthetic}
+    return round(len(unique & seen) / len(unique) * 100, 2)
+
+
+def grid_score(
+    score: Score,
+    csv_path: Path,
+    features: Sequence[str],
+    target: Sequence[Mapping[str, str]],
+) -> Score:
+    """*score* with the unique exact matches share on the bench's grid, of the CSV at *csv_path*."""
+    rows = read_excerpt(csv_path, features)
+    return replace(score, grid_uem_percent=unique_exact_match_percent(target, rows, features))
+
+
 def _verdict(measured: Score, aim: Score, margin: int, uem_margin: float) -> bool:
-    return (
-        measured.k_marginal >= aim.k_marginal - margin
-        and measured.uem_percent <= aim.uem_percent + uem_margin
-    )
+    return measured.k_marginal >= aim.k_marginal - margin and measured.uem <= aim.uem + uem_margin
 
 
 def _describe(measured: Score, aim: Score, archived: Optional[Score]) -> str:
@@ -497,6 +672,11 @@ def _describe(measured: Score, aim: Score, archived: Optional[Score]) -> str:
         f"k-marginal={measured.k_marginal} (AIM {aim.k_marginal}), "
         f"UEM={measured.uem_percent:.2f}% (AIM {aim.uem_percent:.2f}%)"
     )
+    if measured.grid_uem_percent is not None and aim.grid_uem_percent is not None:
+        text += (
+            f", UEM on the grid={measured.grid_uem_percent:.2f}% "
+            f"(AIM {aim.grid_uem_percent:.2f}%)"
+        )
     if archived is not None and archived.k_marginal != aim.k_marginal:
         text += f", archive's own report {archived.k_marginal}"
     return text
@@ -510,10 +690,15 @@ def clique_summary(cases: Sequence[Case]) -> str:
     return f"cliques: {aim} AIM, {mst} MST (fallback after refusal: {fallback})"
 
 
-def render_markdown(title: str, cases: Sequence[Case], notes: Sequence[str] = ()) -> str:
+def render_markdown(
+    title: str, cases: Sequence[Case], notes: Sequence[str] = (), error: Optional[str] = None
+) -> str:
     scored = [case for case in cases if case.result != "outside the release range"]
-    verdict = "FAILED" if any(case.failed for case in scored) else "passed"
-    lines = [f"## {title}", "", f"Verdict: **{verdict}**.", "", clique_summary(cases), ""]
+    failed = error is not None or any(case.failed for case in scored)
+    lines = [f"## {title}", "", f"Verdict: **{'FAILED' if failed else 'passed'}**.", ""]
+    if error is not None:
+        lines += [f"The run stopped before it finished: {error}", ""]
+    lines += [clique_summary(cases), ""]
     for note in notes:
         lines += [note, ""]
     lines += ["| Case | n | Cliques | Result | Measured | Criterion |", "|---|---|---|---|---|---|"]
@@ -527,6 +712,9 @@ def render_markdown(title: str, cases: Sequence[Case], notes: Sequence[str] = ()
 
 SELECTION_REFUSED = "profile_release_selection_failed"
 
+
+#: The table's result for a weakened cell the bench failed, as it must.
+CAUGHT = "caught"
 
 #: The table's label for a release made by MST because AIM refused it: never silent.
 FALLBACK_LABEL = "MST (after AIM refusal)"
@@ -597,14 +785,42 @@ def release_profile(
 
 def bench(options: argparse.Namespace) -> int:
     excerpt = EXCERPTS[options.excerpt]
+    cases: List[Case] = []
+    timings: Dict[str, float] = {}
+    versions: List[str] = []
+    features: List[str] = []
+    failure: Optional[str] = None
+    try:
+        _prepare_and_score(options, excerpt, cases, timings, versions, features)
+    except BaseException as error:
+        failure = " ".join(str(error).split())[:800] or type(error).__name__
+        raise
+    finally:
+        # The rows scored before a failure, and the failure, are still a result.
+        _write_artifacts(options, excerpt, features, cases, timings, versions, failure)
+    return 1 if any(case.failed for case in cases) else 0
+
+
+def _prepare_and_score(
+    options: argparse.Namespace,
+    excerpt: Excerpt,
+    cases: List[Case],
+    timings: Dict[str, float],
+    versions: List[str],
+    features: List[str],
+) -> None:
     pins = load_pins()
     work = options.workdir.resolve()
     cache = work / "cache"
     log = work / "bench.log"
     work.mkdir(parents=True, exist_ok=True)
+    versions.append(
+        f"Epsilon to rho at delta {DELTA:g}; forge {tool_version([options.forge, '--version'])}; "
+        f"SDNist {tool_version([options.sdnist_python, '-c', SDNIST_VERSION_PROGRAM])}."
+    )
     fetch_members(member_names(excerpt), cache, pins)
     data_root = cache / "diverse_communities_data_excerpts"
-    features = features_of(cache, excerpt)
+    features.extend(features_of(cache, excerpt))
     rows = read_excerpt(data_root / excerpt.directory / f"{excerpt.name}.csv", features)
     levels = levels_of(rows, features)
     source = f"{excerpt.name}.csv"
@@ -622,9 +838,37 @@ def bench(options: argparse.Namespace) -> int:
         log,
         label="request",
     )
+    _score_cases(
+        options,
+        excerpt,
+        features,
+        rows,
+        work,
+        log,
+        data_root,
+        contract,
+        source,
+        request,
+        cases,
+        timings,
+    )
 
-    cases: List[Case] = []
-    timings: Dict[str, float] = {}
+
+def _score_cases(
+    options: argparse.Namespace,
+    excerpt: Excerpt,
+    features: Sequence[str],
+    rows: Sequence[Mapping[str, str]],
+    work: Path,
+    log: Path,
+    data_root: Path,
+    contract: str,
+    source: str,
+    request: str,
+    cases: List[Case],
+    timings: Dict[str, float],
+) -> None:
+    """Score each epsilon in turn, appending a case to *cases* as soon as it is scored."""
     weakened_done = False
     for epsilon in options.eps:
         rho = eps_to_rho(epsilon)
@@ -636,7 +880,8 @@ def bench(options: argparse.Namespace) -> int:
             / f"deid_data/smartnoise_aim/{excerpt.short}/r_aim_e_{epsilon}_{FEATURE_SET}/report.json"
         )
         criterion = (
-            f"k-marginal >= AIM - {options.margin}, UEM <= AIM + {options.uem_margin} points"
+            f"k-marginal >= AIM - {options.margin}, "
+            f"UEM on the grid <= AIM + {options.uem_margin} points"
         )
         if rho > RHO_CEILING:
             cases.append(
@@ -650,13 +895,18 @@ def bench(options: argparse.Namespace) -> int:
             )
             continue
         started = time.monotonic()
-        aim = sdnist_score(
-            options.sdnist_python,
+        aim = grid_score(
+            sdnist_score(
+                options.sdnist_python,
+                archive_csv,
+                excerpt.target,
+                data_root,
+                work / f"sdnist-aim-{epsilon}",
+                log,
+            ),
             archive_csv,
-            excerpt.target,
-            data_root,
-            work / f"sdnist-aim-{epsilon}",
-            log,
+            features,
+            rows,
         )
         timings[f"aim-eps{epsilon}-sdnist"] = time.monotonic() - started
         release = f"eps{epsilon}"
@@ -670,13 +920,18 @@ def bench(options: argparse.Namespace) -> int:
             options, excerpt, features, work, log, release, f"{release}/profile.json", "generated"
         )
         timings[f"generate-eps{epsilon}"] = generated[2]
-        measured = sdnist_score(
-            options.sdnist_python,
+        measured = grid_score(
+            sdnist_score(
+                options.sdnist_python,
+                generated[0],
+                excerpt.target,
+                data_root,
+                work / f"sdnist-{release}",
+                log,
+            ),
             generated[0],
-            excerpt.target,
-            data_root,
-            work / f"sdnist-{release}",
-            log,
+            features,
+            rows,
         )
         ok = _verdict(measured, aim, options.margin, options.uem_margin)
         cases.append(
@@ -706,37 +961,52 @@ def bench(options: argparse.Namespace) -> int:
                 f"{release}/profile-weakened.json",
                 "weakened",
             )
-            weak_score = sdnist_score(
-                options.sdnist_python,
+            weak_score = grid_score(
+                sdnist_score(
+                    options.sdnist_python,
+                    weak[0],
+                    excerpt.target,
+                    data_root,
+                    work / f"sdnist-{release}-weakened",
+                    log,
+                ),
                 weak[0],
-                excerpt.target,
-                data_root,
-                work / f"sdnist-{release}-weakened",
-                log,
+                features,
+                rows,
             )
             caught = not _verdict(weak_score, aim, options.margin, options.uem_margin)
             cases.append(
                 Case(
                     f"{name} weakened (cliques removed)",
                     weak[1],
-                    "pass" if caught else "FAIL",
+                    CAUGHT if caught else "FAIL",
                     _describe(weak_score, aim, None),
                     "the bench must report FAIL for this cell: " + criterion,
                     "none",
                 )
             )
+
+
+def _write_artifacts(
+    options: argparse.Namespace,
+    excerpt: Excerpt,
+    features: Sequence[str],
+    cases: Sequence[Case],
+    timings: Mapping[str, float],
+    versions: Sequence[str],
+    failure: Optional[str],
+) -> None:
+    """Write the table and the JSON of the rows scored so far, with the error when the run stopped."""
     out = options.out
     out.mkdir(parents=True, exist_ok=True)
     notes = [
         f"Excerpt {excerpt.name}, the archive's {FEATURE_SET} feature set ({len(features)} columns), coarsened at {dict(COARSE)}.",
-        f"Epsilon to rho at delta {DELTA:g}; forge {tool_version([options.forge, '--version'])}; "
-        f"SDNist {tool_version([options.sdnist_python, '-c', SDNIST_VERSION_PROGRAM])}.",
+        *versions,
         "Data and reference rows: NIST CRC Data and Metrics Archive 1.3 (https://doi.org/10.18434/MDS2-3024). Scores: SDNist (NIST).",
     ]
     title = f"CRC bench: {excerpt.name}"
-    (out / f"crc-{excerpt.name}.md").write_text(
-        render_markdown(title, cases, notes), encoding="utf-8"
-    )
+    table = render_markdown(title, cases, notes, failure)
+    (out / f"crc-{excerpt.name}.md").write_text(table, encoding="utf-8")
     document = {
         "schema": SCHEMA,
         "excerpt": excerpt.name,
@@ -746,12 +1016,12 @@ def bench(options: argparse.Namespace) -> int:
         "cliqueSummary": clique_summary(cases),
         "timingsSeconds": {key: round(value, 1) for key, value in timings.items()},
         "cases": [case.to_json() for case in cases],
+        "error": failure,
     }
     (out / f"crc-{excerpt.name}.json").write_text(
         json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
-    print(render_markdown(title, cases, notes))
-    return 1 if any(case.failed for case in cases) else 0
+    print(table)
 
 
 def _generate(
