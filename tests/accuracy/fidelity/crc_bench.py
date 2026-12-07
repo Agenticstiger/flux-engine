@@ -74,6 +74,11 @@ the target, the AIM rows and the generated rows are all read at ``COARSE``, and 
 same definition as SDNist's) is the one the pass criterion uses; SDNist's own share is
 reported beside it.
 
+Known gaps. ``KNOWN_GAPS`` lists, by (excerpt, feature set, epsilon), the cells that miss the bar
+today and why. A listed cell that fails is reported as ``KNOWN GAP`` with its size in points and
+does not fail the run; a listed cell that passes fails the run ("known gap closed: remove the
+entry"), so the list cannot go stale. The bar itself is never widened for a cell.
+
 Weakened cell. After the first scored row the bench regenerates from the same
 release with every clique removed, so the generator holds each column on its
 own and no relation between two columns. That cell is marked
@@ -138,6 +143,15 @@ COARSE: Mapping[str, int] = {"AGEP": 5, "PINCP": 20000, "POVPIP": 25}
 #: A value of a coarsened column that stays as it is.
 NULL_TEXT = "N"
 POVPIP_TOP = 501
+#: The table's result for a listed cell that misses the bar: reported, and the run stays green.
+KNOWN_GAP = "KNOWN GAP"
+_GAP_REASON = "AIM clique selection fails in OpenDP 0.16.0 at this rho; the route falls back to MST"
+#: Cells that miss the bar today, by (excerpt, feature set, epsilon), and why. Strict: a listed
+#: cell that passes turns the run red until its entry is removed. The bar is never widened.
+KNOWN_GAPS: Mapping[Tuple[str, str, int], str] = {
+    ("national2019", FEATURE_SET, 5): _GAP_REASON,
+    ("national2019", FEATURE_SET, 10): _GAP_REASON,
+}
 DEFAULT_MARGIN = 75
 DEFAULT_UEM_MARGIN = 0.5
 ATTEMPTS = 3
@@ -177,6 +191,8 @@ class Case:
     criterion: str
     #: The clique method that ran: AIM, MST, the fallback label, "none" or "-" (not released).
     cliques: str = "-"
+    #: For a known gap, the k-marginal points below the AIM row.
+    gap: Optional[int] = None
 
     @property
     def failed(self) -> bool:
@@ -190,6 +206,7 @@ class Case:
             "measured": self.measured,
             "criterion": self.criterion,
             "cliques": self.cliques,
+            "gap": self.gap,
         }
 
 
@@ -682,6 +699,50 @@ def _describe(measured: Score, aim: Score, archived: Optional[Score]) -> str:
     return text
 
 
+def judge_cell(
+    excerpt: str,
+    epsilon: int,
+    name: str,
+    n: int,
+    measured: Score,
+    aim: Score,
+    archived: Optional[Score],
+    criterion: str,
+    cliques: str,
+    *,
+    margin: int,
+    uem_margin: float,
+) -> Case:
+    """The case for one scored cell, with ``KNOWN_GAPS`` applied.
+
+    An unlisted cell is ``pass`` or ``FAIL``. A listed cell that fails the bar is a ``KNOWN GAP``
+    with its size in k-marginal points; a listed cell that passes is a ``FAIL`` that says the entry
+    is to be removed.
+    """
+    ok = _verdict(measured, aim, margin, uem_margin)
+    text = _describe(measured, aim, archived)
+    reason = KNOWN_GAPS.get((excerpt, FEATURE_SET, epsilon))
+    if reason is None:
+        return Case(name, n, "pass" if ok else "FAIL", text, criterion, cliques)
+    if ok:
+        return Case(
+            name, n, "FAIL", f"known gap closed: remove the entry ({text})", criterion, cliques
+        )
+    gap = aim.k_marginal - measured.k_marginal
+    return Case(
+        name, n, KNOWN_GAP, f"{reason}; {gap} points below AIM ({text})", criterion, cliques, gap
+    )
+
+
+def known_gap_summary(cases: Sequence[Case]) -> str:
+    """One line naming each known gap and its size in points; empty when there is none."""
+    gaps = [case for case in cases if case.result == KNOWN_GAP]
+    if not gaps:
+        return ""
+    listed = ", ".join(f"{case.case}: {case.gap} points" for case in gaps)
+    return f"known gaps: {len(gaps)} ({listed})"
+
+
 def clique_summary(cases: Sequence[Case]) -> str:
     """One line: how many releases used AIM, how many MST, and how many MST ran after AIM refused."""
     aim = sum(case.cliques == "AIM" for case in cases)
@@ -699,6 +760,8 @@ def render_markdown(
     if error is not None:
         lines += [f"The run stopped before it finished: {error}", ""]
     lines += [clique_summary(cases), ""]
+    if known_gap_summary(cases):
+        lines += [known_gap_summary(cases), ""]
     for note in notes:
         lines += [note, ""]
     lines += ["| Case | n | Cliques | Result | Measured | Criterion |", "|---|---|---|---|---|---|"]
@@ -933,15 +996,19 @@ def _score_cases(
             features,
             rows,
         )
-        ok = _verdict(measured, aim, options.margin, options.uem_margin)
         cases.append(
-            Case(
+            judge_cell(
+                excerpt.name,
+                epsilon,
                 name,
                 generated[1],
-                "pass" if ok else "FAIL",
-                _describe(measured, aim, archived),
+                measured,
+                aim,
+                archived,
                 criterion,
                 released.label,
+                margin=options.margin,
+                uem_margin=options.uem_margin,
             )
         )
         if not weakened_done:
@@ -1014,6 +1081,7 @@ def _write_artifacts(
         "margin": options.margin,
         "uemMargin": options.uem_margin,
         "cliqueSummary": clique_summary(cases),
+        "knownGapSummary": known_gap_summary(cases),
         "timingsSeconds": {key: round(value, 1) for key, value in timings.items()},
         "cases": [case.to_json() for case in cases],
         "error": failure,

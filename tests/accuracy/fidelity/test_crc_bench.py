@@ -616,3 +616,77 @@ def test_a_member_path_that_escapes_the_cache_is_refused(tmp_path: Path) -> None
     with pytest.raises(RuntimeError, match="outside the cache"):
         fetch_members(["../outside.csv"], cache, pins, opener=_opener(blob, []))
     assert not (tmp_path / "outside.csv").exists()
+
+
+# ---------------------------------------------------------------------------
+# known gaps: a listed cell that fails is reported, and one that passes is an error
+# ---------------------------------------------------------------------------
+
+GAP_REASON = "AIM clique selection fails in OpenDP 0.16.0 at this rho; the route falls back to MST"
+
+
+def test_the_known_gaps_name_exactly_the_two_national_cells() -> None:
+    assert set(crc_bench.KNOWN_GAPS) == {
+        ("national2019", "simple", 5),
+        ("national2019", "simple", 10),
+    }
+    assert set(crc_bench.KNOWN_GAPS.values()) == {GAP_REASON}
+
+
+def test_a_listed_cell_that_fails_the_bar_is_a_known_gap_and_not_a_failure() -> None:
+    aim, measured = Score(829, 0.0, 27253), Score(739, 0.0, 27253)
+    case = crc_bench.judge_cell(
+        "national2019", 5, "national2019 simple eps=5", 27253, measured, aim, None, "bar", "MST",
+        margin=75, uem_margin=0.5,
+    )  # fmt: skip
+    assert case.result == "KNOWN GAP" and not case.failed
+    assert case.gap == 90
+    assert GAP_REASON in case.measured and "90 points" in case.measured
+    assert case.to_json()["gap"] == 90
+
+
+def test_a_listed_cell_that_passes_the_bar_turns_the_run_red() -> None:
+    aim, measured = Score(829, 0.0, 27253), Score(800, 0.0, 27253)
+    case = crc_bench.judge_cell(
+        "national2019", 10, "national2019 simple eps=10", 27253, measured, aim, None, "bar", "MST",
+        margin=75, uem_margin=0.5,
+    )  # fmt: skip
+    assert case.failed and case.result == "FAIL"
+    assert "known gap closed: remove the entry" in case.measured
+
+
+def test_an_unlisted_cell_that_fails_is_still_a_failure() -> None:
+    aim, measured = Score(829, 0.0, 27253), Score(739, 0.0, 27253)
+    for excerpt, epsilon in (("national2019", 1), ("ma2019", 5), ("tx2019", 10)):
+        case = crc_bench.judge_cell(
+            excerpt, epsilon, f"{excerpt} simple eps={epsilon}", 100, measured, aim, None, "bar",
+            "MST", margin=75, uem_margin=0.5,
+        )  # fmt: skip
+        assert case.result == "FAIL" and case.failed and case.gap is None
+    ok = crc_bench.judge_cell(
+        "ma2019", 5, "ma2019 simple eps=5", 100, Score(800, 0.0, 1), aim, None, "bar", "MST",
+        margin=75, uem_margin=0.5,
+    )  # fmt: skip
+    assert ok.result == "pass"
+
+
+def test_the_table_and_summary_show_a_known_gap_and_the_run_stays_green() -> None:
+    cases = [
+        Case("national2019 simple eps=1", 27253, "pass", "k=786", "bar", cliques="AIM"),
+        Case(
+            "national2019 simple eps=5", 27253, "KNOWN GAP", f"{GAP_REASON}; 90 points", "bar",
+            cliques="MST", gap=90,
+        ),
+        Case(
+            "national2019 simple eps=10", 27253, "KNOWN GAP", f"{GAP_REASON}; 97 points", "bar",
+            cliques="MST", gap=97,
+        ),
+    ]  # fmt: skip
+    assert crc_bench.known_gap_summary(cases) == (
+        "known gaps: 2 (national2019 simple eps=5: 90 points, national2019 simple eps=10: 97 points)"
+    )
+    assert crc_bench.known_gap_summary(cases[:1]) == ""
+    table = render_markdown("CRC bench", cases)
+    assert "Verdict: **passed**." in table
+    assert "known gaps: 2 (national2019 simple eps=5: 90 points" in table
+    assert "| national2019 simple eps=5 | 27,253 | MST | KNOWN GAP |" in table
