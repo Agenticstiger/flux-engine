@@ -209,7 +209,10 @@ over a low coverage is a high score about little, so declare a property for each
 that matters, and see [SCORECARD-SPEC.md](../spec/SCORECARD-SPEC.md) §4 to floor the
 coverage.
 
-`ship` needs the profile too, and packs the scores as `run/scorecard.json`. A property
+`verify` leaves the scores as `scorecard.json` in the run's directory, whether the run
+passes or not, in the bytes `ship` packs for the same run and profile; `--scorecard-out PATH`
+writes them to a file of your own instead. `ship` needs the profile too, and packs the scores
+as `run/scorecard.json`. A property
 outside its margin withholds the ship ([Ship with
 evidence](./ship-with-evidence.md#score-against-a-pinned-profile) has thresholds on the
 scores).

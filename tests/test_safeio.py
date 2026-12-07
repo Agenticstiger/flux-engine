@@ -14,6 +14,7 @@ import pytest
 from flux_engine.core.errors import FluxError
 from flux_engine.safeio import (
     append_text,
+    is_inside,
     is_regular_file,
     open_append,
     read_bytes_nofollow,
@@ -239,6 +240,41 @@ def _event():
         job_namespace="flux://x",
         job_name="j",
     )
+
+
+def test_a_path_is_inside_a_directory_by_its_ancestors(tmp_path: Path) -> None:
+    root = tmp_path / "state"
+    (root / "runs").mkdir(parents=True)
+
+    assert is_inside(root, root)
+    assert is_inside(root / "runs", root)
+    assert is_inside(root / "runs" / "card.json", root), "a name that is not there yet"
+    assert is_inside(root / "runs" / "missing" / "deep" / "card.json", root)
+    assert not is_inside(tmp_path / "other" / "card.json", root)
+    assert not is_inside(
+        tmp_path / "state-copy" / "card.json", root
+    ), "a shared prefix is no parent"
+    assert not is_inside(tmp_path, root), "a parent of the directory is not inside it"
+
+
+@SYMLINKS
+def test_a_path_under_a_link_to_a_directory_is_inside_it(tmp_path: Path) -> None:
+    root = tmp_path / "state"
+    root.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(root, target_is_directory=True)
+
+    assert is_inside(alias / "card.json", root)
+
+
+def test_a_spelling_the_file_system_folds_is_inside(tmp_path: Path) -> None:
+    root = tmp_path / "State"
+    root.mkdir()
+    folded = tmp_path / "STATE"
+    if not folded.exists():
+        pytest.skip("the file system tells letter cases apart")
+
+    assert is_inside(folded / "card.json", root)
 
 
 @SYMLINKS

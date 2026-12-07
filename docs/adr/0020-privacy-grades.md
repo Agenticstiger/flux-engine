@@ -219,14 +219,14 @@ statements answer different questions, and neither is read from the other.
    `P3`, exact statistics under disclosure rules at `P1`. A tier says how much of a source's confidential figures a
    release gives to whoever may read the profile. A coarse or a distorted profile is graded as any other, by the
    statistics it holds, and never higher for being coarse or distorted. A release that holds noisy statistics keeps the
-   grade its noise earns, and the tier changes none of it.
+   grade its noise earns, and the tier changes none of it. A statistic marked perturbed earns no grade for that mark.
 2. **The floor is read from the contract.** A column's sensitivity sets the minimum grade of a run that generates it,
    as point 7 of the Decision says: `pii`, `phi`, `restricted`, `pseudonymized` and `tokenized` need `P3` or stronger, or `P0`, and
    `confidential` and `internal` need `P1`. A tier meets no floor: a `restricted` column is generated from a private
    release or from no data, whatever tier a profile states. The block repeats what the owner took from the contract. It never raises or
    lowers a floor, and a block that disagrees with the contract is the profiler's statement and nothing more.
 3. **What the engine does with the block.** It carries the classification, the tier and the transforms to the files of a
-   run and to `verify`'s report, and it assumes nothing about the absolute values, the calendar anchor or the level
+   run and to `verify`'s report, which also names the statistics marked perturbed, and it assumes nothing about the absolute values, the calendar anchor or the level
    names of a transformed column. It grades on none of it, and it refuses nothing for it beyond the profile's own
    consistency (`FLX-5036`).
 4. **Why a separate axis.** One mechanism for both would make the grade carry a claim it cannot check. The grade of a
