@@ -655,6 +655,16 @@ def test_an_unknown_key_at_any_level_is_flx_3105(tmp_path: Path, entry: Dict[str
         ("afterhistory", event_with(after={"after_plan": "ghost"}), "after"),
         ("beforerequired", event_with(before={"required_before": "plan"}), "keep 'c'"),
         ("afterrequired", event_with(after={"required_after": "plan"}), "keep 'd'"),
+        (
+            "beforenatural",
+            event_with(before={"subscription_id": "subscription_id"}),
+            "natural entity",
+        ),
+        (
+            "afternatural",
+            event_with(after={"subscription_id": "subscription_id"}),
+            "natural entity",
+        ),
     ],
 )
 def test_a_refused_events_entry_is_flx_3403_naming_the_entry_and_the_key(

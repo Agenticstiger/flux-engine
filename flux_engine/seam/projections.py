@@ -62,7 +62,7 @@ from flux_engine.seam.history import (
     _unknown,
     _whole,
 )
-from flux_engine.seam.keys import _key_columns, window_ends
+from flux_engine.seam.keys import _key_columns, compile_keys, window_ends
 
 __all__ = [
     "EVENTS_KEY",
@@ -657,6 +657,8 @@ class ProjectionTarget:
     contract: Mapping[str, Any] = field(compare=False, repr=False)
     granularity: Mapping[str, str] = field(default_factory=dict)
     time_bounds: Optional[Mapping[str, Any]] = field(default=None, compare=False, repr=False)
+    #: The natural entity columns of the history's emit: the key every version of an entity holds.
+    natural: Tuple[str, ...] = ()
 
     def kind_of(self, column: str) -> LogicalKind:
         """The logical kind of a column of the projected emit."""
@@ -691,6 +693,16 @@ def projection_target(
     mine = compile_expose(expose)
     theirs = compile_expose(history_expose)
     ends = window_ends(history_expose.get("semantics"))
+    keys = compile_keys(history_contract)
+    natural = (
+        tuple(
+            entity.column
+            for entity in keys.expose(theirs.expose_id).entities
+            if entity.kind == "natural"
+        )
+        if keys is not None
+        else ()
+    )
     return ProjectionTarget(
         emit=mine.expose_id,
         of=theirs.expose_id,
@@ -702,6 +714,7 @@ def projection_target(
         contract=history_contract,
         granularity=_granularities(expose),
         time_bounds=time_bounds,
+        natural=natural,
     )
 
 
@@ -921,10 +934,23 @@ def _check_mapped(
     at: str,
     refusal: ErrorCode,
 ) -> None:
-    """Refuse a ``before`` or ``after`` column that names no column, or must be NULL on a kept op."""
+    """Refuse a ``before`` or ``after`` column that names no column, or must be NULL on a kept op.
+
+    A column that reads the history's natural entity is refused on a kept op that has no such
+    image: every version of an entity holds its natural key, so an event takes it from its
+    version; mapped under ``before`` (``after``) it is NULL on every ``c`` (``d``) instead.
+    """
     for name, held in mapped:
         column = _column(name, target, at, key, refusal)
         _of_column(held, target, at, f"{key}.{name}", refusal)
+        if held in target.natural and keeps in entry.on:
+            raise FluxError(
+                refusal,
+                f"{at}.{key} maps {name!r} to {held!r}, the natural entity of {target.of!r}, and "
+                f"the events keep {keeps!r}, which write NULL there: every version holds "
+                f"its natural key, so an event takes {held!r} from its version without the entry; "
+                "remove it",
+            )
         if column.required and keeps in entry.on:
             raise FluxError(
                 refusal,
