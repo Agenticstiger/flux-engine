@@ -31,6 +31,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
 ### Fixed
 
+- An events projection that maps the history's natural entity under `before:` (with `on` keeping `c`)
+  or `after:` (keeping `d`) is refused with FLX-3403. Every version holds its natural key and the
+  event takes it from its version; mapped, it was NULL on every create (delete), and `--verify` then
+  refused every run, so no rows were written (#164).
+
 - The fidelity bench's unique exact matches gate on the grid sits above the measured run-to-run spread of the
   release's noise, by route: AIM plus 0.86 points for an MST release (the 0.5 margin plus three standard deviations
   of 0.12) and plus 0.56 for an AIM release (three of 0.02), where the old bar of 0.5 sat at the mean of one MST cell
