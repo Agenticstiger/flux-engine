@@ -258,6 +258,8 @@ refused with `FLX-5030`, the block's own rule:
 | `fidelity.columns.<c>.mean`, `.stddev`, `.rate`, `.nullFraction`, `.identifierLength` | the generator's draw parameters |
 | `fidelity.properties[].tolerance.value`, `.max` | a property's tolerance |
 | `fidelity.properties[].bins[]`, `.level`, `.minVariance` | a property's bins, quantile level and variance floor |
+| `fidelity.relationships[].rules[].tolerance.value`, `.max` | a relationship rule's tolerance |
+| `fidelity.relationships[].expressions[].bins[]`, `.tolerance.value`, `.tolerance.max` | a relationship expression's bins and tolerance |
 | `rules[].mustBe`, `.mustBeLessThan`, `.mustBeLessOrEqualTo`, `.mustBeGreaterThan`, `.mustBeGreaterOrEqualTo`, `.mustBeBetween[]` | the band of a FLUX-side rule (EXPR-SPEC-2 section 1) |
 
 and the scorecard thresholds' operands: `scorecard.thresholds.overall.<op>`,

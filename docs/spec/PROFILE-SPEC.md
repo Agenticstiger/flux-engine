@@ -1,4 +1,4 @@
-# Profile document: normative specification (format 1-7-0)
+# Profile document: normative specification (format 1-8-0)
 
 A profile is a JSON document of aggregate statistics about the data a bundle
 imitates. A profiler computes it where the data lives and lets out only
@@ -9,10 +9,10 @@ of from a committed slice (§7).
 
 Normative files beside this page:
 
-- [`profile-1-7.schema.json`](profile-1-7.schema.json): the JSON Schema, whose
-  `$id` is `https://agenticstiger.github.io/flux/engine/spec/profile/1-7-0/FluxProfile.json`.
-  It validates format `1-0-0` to `1-6-0` documents too. The schemas of
-  [`1-6-0`](profile-1-6.schema.json), [`1-5-0`](profile-1-5.schema.json), [`1-4-0`](profile-1-4.schema.json), [`1-3-0`](profile-1-3.schema.json), [`1-2-0`](profile-1-2.schema.json),
+- [`profile-1-8.schema.json`](profile-1-8.schema.json): the JSON Schema, whose
+  `$id` is `https://agenticstiger.github.io/flux/engine/spec/profile/1-8-0/FluxProfile.json`.
+  It validates format `1-0-0` to `1-7-0` documents too. The schemas of
+  [`1-7-0`](profile-1-7.schema.json), [`1-6-0`](profile-1-6.schema.json), [`1-5-0`](profile-1-5.schema.json), [`1-4-0`](profile-1-4.schema.json), [`1-3-0`](profile-1-3.schema.json), [`1-2-0`](profile-1-2.schema.json),
   [`1-1-0`](profile-1.schema.json) and [`1-0-0`](profile-1-0.schema.json) are kept as published.
   The schema checks the shape. The rules it cannot express are stated here,
   and the reader (`flux_stats.profile`, in the flux-stats distribution the
@@ -56,7 +56,7 @@ A profile is one JSON object (RFC 8259) in UTF-8.
 | Key | Required | Holds |
 |---|---|---|
 | `_producer` | yes | A URI naming the tool that wrote the profile. |
-| `_schemaURL` | yes | The `$id` of the format the document is written in. This engine reads formats `1-0-0` to `1-7-0` (§8, §5c). It refuses any other URL. |
+| `_schemaURL` | yes | The `$id` of the format the document is written in. This engine reads formats `1-0-0` to `1-8-0` (§8, §5c). It refuses any other URL. |
 | `encoding` | yes | The grid that encoded quantities were formed on (§2). |
 | `disclosureRules` | yes | The disclosure rules, by name (§2). |
 | `tables` | yes | One entry per table, keyed by the FLUID `exposeId` it conforms to (§5). |
@@ -64,6 +64,7 @@ A profile is one JSON object (RFC 8259) in UTF-8.
 | `queries` | no | Rates, one per named query (§5). |
 | `invariants` | no | The share of rows on which each declared fact holds (§5). Format `1-2-0`. |
 | `references` | no | The rows of a table the owner releases whole, one entry per `exposeId` (§5b). Format `1-3-0`. |
+| `withoutNoise` | no | The parts of the profile the owner chose to release without noise: `joinedRows`, a relationship's `rules` and `expressions` (§3, §3a, §5). Format `1-8-0`. |
 | `privacy` | no | The release-level account of a profile released under differential privacy: the measure, the total privacy loss and the unit of privacy, which in format `1-4-0` may follow child rows (§3a). Format `1-2-0`. |
 | `confidentiality` | no | What the owner states of the source's confidentiality and of what was done to the numbers: the classification, the tier, the sensitivities, the transforms, the coarsening and the statistics that involve a sensitive column, and which of them are perturbed (§5c). Format `1-7-0`. |
 
@@ -257,6 +258,216 @@ amendment of 2026-11-18):
 An ungrouped statistic has exactly one group, keyed by the empty string.
 A grouped statistic keys every group by a name. A group is written in its
 one canonical spelling: read back and spelled again, it is the same JSON.
+
+A relationship's joined-row tables are counts released without noise. They leave the owner only by the
+owner's explicit choice, which the document states with `withoutNoise: ["joinedRows"]` (§3a), and the run's evidence
+states it again; a profiler that was not told so withholds them, and the reader refuses them in a document that does
+not name the choice. The rule below is what a profiler that was told so applies before any of them leaves.
+
+A relationship's rule and expression tables (§5, SEAM-FIDELITY-SPEC section 2)
+count joined rows, and are checked by their own rule (ADR 0011, amendment of
+2026-11-18). A reader holds more than these tables: the same profile publishes
+the child table's row count, the null count and the partition cells of every
+column, the number of joined rows of each relationship (through its statistics
+over children per parent), and the parent table's own counts. Subtracted from
+the tables, these split the rows a table leaves out, and its cells, into
+smaller sets. So the rule is applied once to every joined-row table of one
+child table, over all its relationships, and it holds to the threshold every
+set below:
+
+- **Each published cell.** It holds at least `minimumCell` rows and at least
+  `minimumCell` distinct units of every unit kind that applies to all its rows
+  (§5, Units). A cell of no rows fails where zeros are disclosive.
+- **Each class of the tables that read a common column.** Two tables are
+  linked when they read a common column, key columns included, and the tables a
+  chain of links joins form one group; a table linked to no other is a group of
+  its own. Columns that may hold the same values on a row are one column: a
+  parent key column is the child column it is matched with, and a parent column
+  is named by its parent and itself alone, whatever keys a relationship reaches
+  it by, since two relationships to one parent on two keys of it (a primary key
+  and a unique one) may reach one row (`flux_stats.relationship_tables.child_label`
+  and `parent_label` label them so; a label that links tables over different
+  rows only makes the classes finer). A relationship whose key pairs hold another's to the same parent,
+  and more, reaches the row the other reaches wherever it joins, so a profiler
+  leaves it out (`nested_joins`), and a relationship that pairs one key column
+  with two is refused. Two tables over the same values carry the zeros a reader
+  knows: a rule's bounds and an expression's bins over one lag say which pairs of
+  their cells no row holds, so one table less the other gives the rest back. So
+  a group's classes are the child table's rows, joined or not, grouped by the
+  cell each table of the group counts them in or the reason it leaves them out,
+  by which relationships they join, and by their class on each column the group
+  reads: NULL, or the cell of the column's partition (the partition
+  `check_edge_counts` reads from the column's declared edge statistics, split
+  further by the levels of any declared statistic grouped by the column, whose
+  group sizes count those levels), or not NULL where the column declares
+  neither. A parent column counts for its joined rows as a child column does,
+  and holds NULL for a row that joins no parent; a parent key column read through
+  its relationship holds the class of the child column it is matched with. A row is left out for the first of these
+  reasons that holds: it joins no parent; a rule's `when` is not TRUE; an
+  expression's child operand is NULL; its parent operand is NULL; a ratio's
+  divisor is zero; its value lies below the first bin or above the last.
+- **Each class across the tables.** The child table's rows, grouped by which
+  relationships they join, by their class on each relationship's child key
+  columns (the key's own counts tell a NULL key, which joins nothing, from one
+  that finds no parent), and by the reason they are left out of each table, or
+  that they are counted in it.
+- **Each class of parent rows**, for a relationship whose parent rows each join
+  at most one child row: the parent rows, by whether a child joins them and by
+  their class on each parent column the tables read. A parent's own counts then
+  count the same rows as the tables.
+- One failing set withholds every joined-row table of the child table, each
+  group written `C`.
+- Counts are rounded to `roundingBase` after the check, and a positive count
+  that rounds to zero fails it, as in `check_edge_counts`. A published group's
+  `k` is the sum of its cells as rounded.
+
+A class is only a set that some row falls in, and is checked and never
+written. Where zeros are not disclosive, a set no row falls in is not checked:
+many are empty by the declaration or by the data's integrity (a rule with no
+`when`, a relationship every child joins). Where zeros are disclosive, a class
+of no rows is a disclosure once each of its margins is published, because a
+reader who knows every class holds no rows or at least `minimumCell` can then
+tell it is empty: a rule's verdict over a published column's cells, with one
+split of the rows the only one that publishes, says every low amount broke its
+limit. So, decided by the maintainers, 2026-11-18, where zeros are disclosive:
+
+- A group's class of no rows fails when each of its one-way margins holds rows:
+  its status in each table of the group, whether it joins each relationship
+  (each relationship's joined count is published on its own, so each is a
+  margin of its own; decided by the maintainers, 2026-11-19), and its class on
+  each column. A margin whose counts are published (a table's cells, a child
+  column's partition, a joined count) is walked over the values rows hold,
+  which a reader knows. One whose counts never are is walked over its whole
+  domain, so the decision does not tell which of its values hold rows: each
+  table's reasons, over every reason the table declares (a reason's count is
+  never published, only a table's left-out total), and a parent column, over
+  the classes the parent's own published counts show it holds (its classes over
+  the joined rows are not published, since the parent's counts count parents).
+  A joined row's key is never NULL, so a group that reads a key column does not
+  ask for one. The profiler names, through the check's
+  `structural` argument, the classes the declarations rule out: a rule with no
+  `when` never leaves a joined row uncovered, a NULL operand leaves a row out for
+  that reason, a rule's bounds and an expression's bins that cannot both hold, a
+  relationship every child joins. Only those are exempt; one the profiler cannot
+  show ruled out fails. A declaration rules a class out only where the profiler
+  refuses every record that breaks it (`FLX-5005`), as it does a value outside a
+  declared range; a column type or a range it does not hold records to proves
+  nothing.
+- The tables' left-out rows fail the same way: every combination of each
+  group's left-out pattern, whether the row joins each relationship, and its
+  class on each key column of each relationship, each a margin of its own, that
+  holds no rows though each margin holds some. Three groups whose pairs all
+  cross in rows can still leave a triple a reader pins empty, so every
+  combination is walked, not only pairs; and the walk runs for one group too,
+  since a relationship with no table in the call still has key classes a
+  reader holds (decided by the maintainers, 2026-11-19). A group's patterns
+  are the ones its rows hold, which, once the group's own walk has passed, is
+  every pattern its declarations allow. A joined row's key is never NULL, so
+  those combinations are not asked for, and a column that keys two
+  relationships holds one class. The profiler's `structural` argument is asked
+  of every combination too, with each table's reason, or that it counts the
+  row, and the key classes by column.
+- A relationship's parent rows that cross in no rows, by whether a child joins
+  them and by their class on each parent column, though each margin holds some,
+  fail the same way.
+- A group, the tables' left-out rows, or a relationship's parent rows with more
+  than 100,000 combinations of their margins are withheld rather than left
+  unchecked.
+
+The check takes the `structural` argument on the profiler's word, as it takes
+every fact of a row: it cannot tell a class the declarations rule out from one
+they allow. A profiler that names a class ruled out that the declarations allow
+publishes a zero this rule withholds, so the profiler, which reads the records,
+is trusted here as it is with the rows themselves. So it is with the rest of
+what the profiler hands the check: each table's reasons, which the check holds
+every row to; each parent column's classes, which it holds every joined row
+to; and each relationship's key columns, by label. The walks take as
+published the child table's row count, each column's null count and
+partition, each relationship's joined count and each key column's partition,
+so a profiler publishes each of them beside the relationship's joined-row
+tables, or withholds the tables.
+
+An optional key that holds NULLs, and whose other values all find a parent,
+withholds the tables where zeros are disclosive (decided by the maintainers,
+2026-11-19). Its class of rows that join none through a key that is not NULL
+counts the dangling keys, and the row count less the joined count less the
+key's NULL count gives it from the margins alone. A declared relationship does
+not make that zero structural: many warehouses keep foreign keys as
+information only, so the zero is a fact about the data, and where zeros are
+disclosive it is protected like any other observed zero. A later release may
+let a profiler that enforces declared referential integrity, refusing a
+dangling key as it refuses a value outside a declared range, name that class
+structural; the walk across the left-out rows would then read `structural`.
+
+**Getting relationship statistics published.** Under ACRO's defaults a group of
+tables over one column is withheld whenever one of its classes is small, or,
+where zeros are disclosive, empty for no reason the declarations give, and each
+table over the column multiplies its classes. An owner gets more published by
+declaring fewer tables over each column, by declaring coarser bins (the last
+wide enough to hold a column's tail), and by declaring a column's range where
+its sign is known (for example `ss_quantity` from 1): the profiler holds every
+record to a declared range (`FLX-5005`), so the zeros the range implies are
+structural.
+
+Outside this rule, and to be weighed where zeros are disclosive:
+
+- Where zeros are not disclosive, a set no row falls in, and what a reader who
+  reasons in whole numbers counts from it. Since a set of 1 to
+  `minimumCell - 1` rows withholds the tables, a published child table says
+  that each of the sets above holds no rows or at least `minimumCell`, so such a
+  reader can sometimes tell that one holds none, and so that no row has that
+  combination of statuses and column classes, and then count other sets exactly.
+  A set the rule above forms is held to the threshold however a reader comes to
+  count it; any other set a reader counts this way is outside this rule.
+- Where zeros are disclosive, a class of no rows one of whose published margins
+  holds no rows either: the margin's own count already says the class is empty.
+  A margin whose counts are not published (a reason, a parent column's class
+  over the joined rows) says no such thing, so it is walked over its domain.
+- A count of the child or of the parent that the tables meet only through a
+  column the tables do not read, or through a statistic grouped by another
+  column, as with the column statistics above.
+- A parent whose rows may join several child rows: the parent's counts count
+  parents, the tables count children, and a reader who matches the two through
+  the statistics over children per parent is outside this rule.
+
+`flux_stats.relationship_tables.check_relationships` is this rule; the
+profiler hands it what it knows of every child row and every such parent row,
+never a value. A relationship's statistics over the number of children per
+parent are formed over parent rows and checked as that count's column
+(`check_edge_counts`), apart from its joined-row tables, with the child rows
+that join no parent as a cell of their own where the child table's row count
+is published. A relationship a profiler leaves out because its keys hold
+another's (`nested_joins`) is left out whole: none of its joined-row tables and
+none of its statistics over children per parent are written, and its rows count
+toward no joined count. A profiler that writes joined-row statistics writes no
+query rates over the same child rows, in that document or in another it
+publishes beside it.
+
+An ungrouped statistic has exactly one group, keyed by the empty string.
+A grouped statistic keys every group by a name. A group is written in its
+one canonical spelling: read back and spelled again, it is the same JSON.
+
+### Units
+
+A table may name a **unit column**: the column whose value says which person,
+or other unit, a record belongs to, as ACRO counts its threshold in units. The
+owner names it in `fluid profile`'s disclosure configuration, as their
+disclosure policy rather than a rule of the data, and the profile records it
+as the table's `unit` (§5), so a reader and the fidelity check see what was
+counted. Where a table names one, every threshold check of the table's
+statistics counts the distinct non-null units of a cell's records instead of
+its records: a group's size, a histogram's or a level histogram's cell, a
+quantile's cells and its witness's holders, a support member's holders, a
+`min` or `max` value's holders, and a sum's or a mean's contributors. A
+record whose unit is NULL counts toward the records of its cell and not its
+units. A set of cells counts as `minimumCell` units only when one of its
+cells holds that many, since summing a set's units can count a unit twice.
+Dominance and the p-ratio read each unit's total contribution, its records
+summed. Units never outnumber records, so this is never less protective.
+Where a table names no unit column, records count. A relationship's joined-row
+tables count the child table's unit column and, for the rows that join a parent
+whose table names one, that parent's unit column too: each kind applies to the
+sets whose rows all carry it.
 
 ### Suppressed values
 
@@ -695,6 +906,19 @@ earlier format. An exact query reads as before, and its `unit`, if it has one, i
 **P3.** A profile whose every query statistic carries noise under the account no longer keeps a run from P3 for its
 `queries`. A query statistic without noise does, as before.
 
+### Released without noise by the owner's choice (format `1-8-0`)
+
+A formal guarantee is the default for anything a profile lets out. A part released without noise leaves only by the
+owner's explicit choice, and a document says which with **`withoutNoise`**: a list of distinct names, of which format
+`1-8-0` knows one, `joinedRows`, a relationship's `rules` and `expressions` (§3, §5). The reader reads a relationship's
+`rules` or `expressions` only in a document that names `joinedRows`, and refuses them otherwise (`FLX-5036`, naming
+the member). A document with a `privacy` block that names a part states `covers: partial` (§3a, the cover), since the
+release's noise does not bound it, and the reader refuses `covers: full` beside it. A profile that names the choice is
+never graded `P3`: its grade is `P1`, and among the reasons the run's evidence prints is that the owner chose to
+release the statistics over a relationship's joined rows without noise, with the place of each one (ADR 0020). The
+choice is the owner's, through the profiler's configuration; a profiler that was not told it publishes no such
+table (`flux_stats.relationship_tables.check_relationships` withholds every table unless the caller states it).
+
 ## 4. Column metrics
 
 `tables.<exposeId>.columns.<name>.metrics` carries OpenLineage's
@@ -724,7 +948,7 @@ once.
 
 ## 5. Sections
 
-**`tables.<exposeId>`** holds `columns`, an optional `rowCount` (a count), and
+**`tables.<exposeId>`** holds `columns`, an optional `unit` (format `1-8-0`, §3 Units), an optional `rowCount` (a count), and
 optional `columnPairs`, `periods` and, in format `1-3-0`, `datePairs` and `calendar`. A table may also hold
 `cliques` (§5a) and, in format `1-4-0`, `cliqueSelection` (§5a).
 
@@ -931,6 +1155,22 @@ not. A relationship that the unit follows (§3a) holds no bin whose least count 
 bin of the number of children whose lower edge, taken up to the next whole number, exceeds it is refused,
 whatever its count says. A relationship named only so that the unit follows it may hold an empty list of
 statistics, and then releases nothing.
+
+From format `1-8-0` an entry may also hold statistics over its joined rows (SEAM-FIDELITY-SPEC section 2): `name`,
+the relationship's FLUID name; `rules`, a list of `{ "rule", "statistics" }` whose statistics are `levelHistogram/1`
+over `["false", "true"]`, the joined rows that violate and that hold the rule; and `expressions`, a list of
+`{ "expression", "statistics" }` whose `expression` is `{ "difference": { "column", "parent" } }` or
+`{ "ratio": { "column", "parent" } }` and whose statistics are `marginalHistogram/1` over its bins. `name` is required
+when `rules` or `expressions` is present, each rule and expression appears once, and `rules` and `expressions` are
+read only when the document names `joinedRows` in `withoutNoise` (§3a). Its parent and child tables both appear in
+`tables`; the parent may carry only its columns' domains. A child table's joined-row statistics, over all its
+relationships, are published together or withheld together (§3), a published group withholds no cell of its own, its
+`k` is the sum of its cells, no published cell holds a positive count below the largest multiple of `roundingBase`
+that is not above `minimumCell`, nor no rows where the rule holds zeros disclosive, every published cell is a
+multiple of `roundingBase`, and every withheld group is written `C`. Their statistics carry no `noise`. A document
+holds query rates or joined-row statistics, never both, since a query's rate counts the child's records outside the
+joint check, and it holds no two relationships of one child to one parent whose key pairs nest. The reader refuses a
+document that breaks any of these (`FLX-5036`).
 
 A `relationships` entry may carry `structural` (format `1-3-0`), a non-empty list of distinct values
 from `childless` and `orphan`. `childless` says the source enforces at least one child per parent,
@@ -1480,6 +1720,12 @@ Format `1-7-0` adds the top-level `confidentiality` block (§5c), optional and a
 it did and keeps its digest. The schema `profile-1-7.schema.json` validates documents of formats `1-0-0` to `1-7-0`,
 and the earlier schemas are kept as published. The same block may mark a statistic `perturbed` (§5c), which lets a
 distorted tier go without `transforms`. The profile reader reads format `1-7-0`.
+
+Format `1-8-0` adds, all optional and all additive, a table entry's `unit` (§3, Units), a relationship entry's `name`,
+`rules` and `expressions` (§3, §5, ADR 0011 step 3), and the top-level `withoutNoise` (§3a). A document that holds any
+of them names `1-8-0`, and one that names an earlier format and holds one is refused (`FLX-5036`). A document that
+holds none reads as it did and keeps its digest. The schema `profile-1-8.schema.json` validates documents of formats
+`1-0-0` to `1-8-0`, and the earlier schemas are kept as published. The profile reader reads format `1-8-0`.
 
 Every addition is an aggregate that a profiler computes where the data
 lives. The engine still reads no record, and `flux_stats` still imports
