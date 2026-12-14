@@ -9,7 +9,7 @@ This page draws the engine one level at a time. It starts with the engine in its
 
 ## Words this page uses
 
-- **FLUX**, Flow Language for Universe eXperimentation, is the specification for declared synthetic customer universes. **FLUID**, Federated Layered Unified Interchange Definition, is the specification for data products. The FLUX Simulation Engine runs the first against the second.
+- **FLUX**, Flow Language for Universe eXperimentation, is the specification for declared synthetic customer universes. **FLUID**, Federated Layered Universal Build Interchange Definition, is the specification for data products. The FLUX Simulation Engine runs the first against the second.
 - A **FLUID contract** describes a data product: its tables, which FLUID calls *exposes*, with their columns, types and keys.
 - A **FLUX bundle** is a directory of YAML documents that declare a synthetic world: a population, what it does, and what the business does about it.
 - A **persona** is a kind of customer in that world: demographics, named traits and a worldview.
