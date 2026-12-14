@@ -107,6 +107,8 @@ from flux_engine.stages.plan import (
     DATE_RANGES_CUT,
     DATE_RANGES_PLAN_KEY,
     END_SHARE_PLAN_KEY,
+    LINEAGE_NAMES_PLAN_KEY,
+    LINEAGE_NAMES_WITHOUT_CREDENTIALS,
     MAX_ROWS_PLAN_KEY,
     PROJECTED_GIVENS_AFTER,
     PROJECTED_GIVENS_OVERRIDES,
@@ -145,6 +147,7 @@ __all__ = [
     "plan_projected_givens",
     "plan_override_givens",
     "plan_projected_reads",
+    "plan_lineage_names",
     "plan_kernel",
     "require_plan_shortfalls",
     "require_run_digest_binds_plan",
@@ -285,6 +288,7 @@ def load_recorded_plan(layout: RunLayout) -> Dict[str, Any]:
     plan_version_counts(document)
     plan_projected_givens(document)
     plan_projected_reads(document)
+    plan_lineage_names(document)
     require_plan_shortfalls(document)
     return document
 
@@ -448,6 +452,23 @@ def plan_projected_reads(plan_document: Mapping[str, Any]) -> bool:
         PROJECTED_READS_PLAN_KEY,
         PROJECTED_READS_FINAL,
         "reads a projected emit as it would be drawn without the projection",
+    )
+
+
+def plan_lineage_names(plan_document: Mapping[str, Any]) -> bool:
+    """Whether a recorded plan names its datasets without their credentials, or the refusal (``FLX-2102``).
+
+    A plan with ``lineageNames`` says ``"withoutCredentials"``: ``column-provenance.json`` names each
+    dataset without the user information or credential its binding location carries. A plan
+    without it binds no such location, or was made by an engine that named each dataset as its
+    location is written; its record is rebuilt that way, so it keeps its bytes. The run's lineage
+    events never carry the credential. Any other value is refused as ``historyEndShare`` is.
+    """
+    return _marker_named(
+        plan_document,
+        LINEAGE_NAMES_PLAN_KEY,
+        LINEAGE_NAMES_WITHOUT_CREDENTIALS,
+        "names each dataset as its binding location is written",
     )
 
 
@@ -1182,7 +1203,9 @@ def _apply(
     if shares is not None:
         return _write_share(layout, plan_document, result, shares)
 
-    provenance_text = column_provenance_text(result)
+    provenance_text = column_provenance_text(
+        result, with_credentials=not plan_lineage_names(plan_document)
+    )
     unnamed = _record_the_plan_does_not_name(layout, plan_document, provenance_text)
     if unnamed is not None:
         return unnamed
