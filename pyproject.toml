@@ -400,6 +400,7 @@ markers = [
   "property: Property-based tests (hypothesis)",
   "golden: Golden/regression-snapshot tests -- byte-for-byte determinism gates",
   "slow: Tests that take significant time (>5s)",
+  "nightly: The oracles at their full draw counts, run by the nightly tier (FLUX_STATS_NIGHTLY=1)",
 ]
 
 [tool.coverage.run]

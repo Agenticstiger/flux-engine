@@ -2274,7 +2274,7 @@ def _run_fidelity_check(layout: RunLayout, expose_id: str, slice_uri: str) -> Di
     from flux_engine.concordance.boundary.store import BoundaryStore
     from flux_engine.concordance.compiler import compile_fidelity
     from flux_engine.concordance.predicate import expose_from_contract
-    from flux_engine.concordance.verifier import ClearStatistic
+    from flux_engine.concordance.verifier import ClearStatistic, slice_refusal
 
     attestation = _read_json(layout.seam_attestation_path(expose_id))
     fidelity_input_path = layout.fidelity_input_path(expose_id)
@@ -2288,6 +2288,17 @@ def _run_fidelity_check(layout: RunLayout, expose_id: str, slice_uri: str) -> Di
     emit_entry = fidelity_input["emit"]
     expose = expose_from_contract(contract_document, expose_id)
     compiled = compile_fidelity(contract=contract_document, emit=emit_entry, expose=expose)
+
+    # Before the slice is read, and before any state is committed from it: a committed slice
+    # holds one table, and a relationship's statistics are over two (ADR 0011, step 3).
+    declared = slice_refusal(compiled.block)
+    if declared is not None:
+        return {
+            "status": "failed",
+            "refusals": [declared.to_document()],
+            "outside": [],
+            "detail": declared.reason,
+        }
 
     rows, reference = read_slice(slice_uri, maximum=compiled.block.records.maximum)
     # The same boundary store `ship` commits through, so a slice checked
@@ -2396,6 +2407,12 @@ def _outside_document(outcome: "PropertyOutcome", *, refused: bool) -> Dict[str,
         "columns": list(outcome.columns),
         "refused": refused,
     }
+    if outcome.subject is not None:
+        # A statistic over a relationship (ADR 0011, step 3): no column names it alone, and
+        # it is outside because the run did not compare it, which `reason` says.
+        document["subject"] = outcome.subject
+    if outcome.reason is not None:
+        document["reason"] = outcome.reason
     if outcome.group_by is not None:
         document["groupBy"] = outcome.group_by
         document["groupOrdinals"] = [
@@ -2443,7 +2460,7 @@ def _failure_lines(outcome: Mapping[str, Any]) -> List[str]:
         if refusal.get("propertyId")
     }
     for entry in outcome.get("outside", ()):
-        subject = f"{entry['property']} of {', '.join(entry['columns'])}"
+        subject = entry.get("subject") or f"{entry['property']} of {', '.join(entry['columns'])}"
         where = ""
         if "groupBy" in entry or "groupByBins" in entry:
             subject += (
@@ -2462,7 +2479,10 @@ def _failure_lines(outcome: Mapping[str, Any]) -> List[str]:
             if code and entry["refused"]
             else "refused, not compared" if entry["refused"] else "outside the declared margin"
         )
-        if not entry["refused"]:
+        if entry.get("reason"):
+            # Not compared, so there is no margin it landed outside of.
+            verdict = f"outside, not compared: it {entry['reason']}"
+        elif not entry["refused"]:
             verdict += _measured_text(entry)
         lines.append(f"property {entry['propertyId']} ({subject}): {verdict}{where}")
     for refusal in outcome.get("refusals", ()):

@@ -45,6 +45,7 @@ from flux_engine.seam.resolve import (
     parameter_entries,
 )
 from flux_engine.stages.pipeline import parameter_register_of
+from flux_stats import fidelity as flux_stats_fidelity
 
 pytestmark = pytest.mark.unit
 
@@ -476,6 +477,42 @@ def test_the_register_cites_a_rank_correlation_and_a_clique_marginal() -> None:
     assert {CLIQUE_DEFINITION, CLIQUE_DEFINITION_2} <= held
 
 
+def test_the_engine_block_counts_the_bins_and_tolerances_of_a_relationship() -> None:
+    """ADR 0011, step 3: a relationship's rules and expressions read numbers as a property does."""
+    tolerance = {"type": "distance", "measure": "totalVariation", "max": "0.05"}
+    entry = {
+        "relationship": "sale",
+        "rules": [{"rule": "customer_follows_sale", "tolerance": tolerance}],
+        "expressions": [
+            {
+                "expression": {"difference": {"column": "returned", "parent": "sold"}},
+                "bins": ["0", "10", "90"],
+                "tolerance": tolerance,
+            }
+        ],
+    }
+    simulation = {
+        "kind": "Simulation",
+        "extensions": {
+            EXTENSION_NAMESPACE: {"emits": {"returns": {"fidelity": {"relationships": [entry]}}}}
+        },
+    }
+    found = {
+        number.pointer: number.value
+        for number in declared_numbers(
+            {"sim-x": simulation}, simulation_id="sim-x", namespace=EXTENSION_NAMESPACE
+        )
+    }
+    base = f"{BLOCK}/emits/returns/fidelity/relationships/0"
+    assert found == {
+        f"{base}/rules/0/tolerance/max": "0.05",
+        f"{base}/expressions/0/bins/0": "0",
+        f"{base}/expressions/0/bins/1": "10",
+        f"{base}/expressions/0/bins/2": "90",
+        f"{base}/expressions/0/tolerance/max": "0.05",
+    }, "the names of a relationship, a rule and the columns of an expression are not numbers"
+
+
 def test_a_playback_bound_to_the_run_s_world_is_read_and_another_is_not() -> None:
     loaded = load_bundle(SMALL)
     cast = resolve_cast(loaded.flux_documents)
@@ -538,7 +575,30 @@ def _placed(*prefix: str) -> set:
         (
             predicate._BLOCK_KEYS,
             ("emits", "*", "fidelity"),
+            # `relationships` (ADR 0011, step 3) holds the bins and tolerances of
+            # its rules and expressions, which the check reads as any property's,
+            # so it is placed (below), not left out.
             {"encoding", "budget", "failureAction"},
+        ),
+        (
+            flux_stats_fidelity._RELATIONSHIP_KEYS,
+            ("emits", "*", "fidelity", "relationships", "#"),
+            {"relationship"},
+        ),
+        (
+            flux_stats_fidelity._RULE_KEYS,
+            ("emits", "*", "fidelity", "relationships", "#", "rules", "#"),
+            {"rule"},
+        ),
+        (
+            flux_stats_fidelity._EXPRESSION_KEYS,
+            ("emits", "*", "fidelity", "relationships", "#", "expressions", "#"),
+            {"expression"},
+        ),
+        (
+            flux_stats_fidelity._EXPRESSION_OPERAND_KEYS,
+            ("emits", "*", "fidelity", "relationships", "#", "expressions", "#", "expression", "*"),
+            {"column", "parent"},
         ),
     ],
 )

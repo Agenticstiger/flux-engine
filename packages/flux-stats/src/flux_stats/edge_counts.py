@@ -66,6 +66,19 @@ one of its own:
    witness by its ranks, and no positive count rounds to zero. Otherwise it is
    withheld.
 
+Where a table names a unit column (ADR 0012, amendment of 2026-11-18, and
+PROFILE-SPEC section 3, Units), every threshold above counts the distinct
+non-null units of a cell's records as well as its records: a cell is small when
+its records are small, or when it holds a record and fewer than
+``minimum_cell`` units, and a record whose unit is null counts toward records
+and never toward units. A cell that spans several partition cells of its row
+(a coarser histogram's bin, a ``quantile/2`` group's cell below or above its
+bin, a cell a reader forms) counts the greatest of those partition cells'
+units, never their sum, since a unit in two of them would be counted twice; a
+group's size counts the row's own units. The profiler counts the units of each
+row and cell of the partition (:func:`edge_partition` names them) and passes
+them as :class:`RowUnits`; with none given, records count, as before.
+
 Whatever withholds a value, the profile spells it ``C`` (:data:`WITHHELD`), so a
 status tells a reader nothing of its size; the decision keeps the reason for
 the profiler's own report.
@@ -85,6 +98,7 @@ from typing import Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence,
 
 from flux_stats.definitions import LEVEL_HISTOGRAM, MARGINAL_HISTOGRAM, QUANTILE, QUANTILE_BINNED
 from flux_stats.fixedpoint import quantile_rank_ok
+from flux_stats.integers import is_int_at_least
 from flux_stats.registry import GroupStatistic
 
 __all__ = [
@@ -96,7 +110,9 @@ __all__ = [
     "WITHHELD",
     "EdgeDecision",
     "EdgeStatistic",
+    "RowUnits",
     "check_edge_counts",
+    "edge_partition",
 ]
 
 #: The two statuses a count table publishes (PROFILE-SPEC §3): ``F``, and ``C``
@@ -138,7 +154,11 @@ class EdgeStatistic:
     ``level`` is a quantile's level. ``group_status`` and ``cell_status`` hold
     what the profiler's other checks already withheld, by group key (absent
     means published), and a histogram's per cell: ``F``, or the reason a check
-    withheld it, which the decision hands back.
+    withheld it, which the decision hands back. ``witness_units`` is read only
+    where the check is given units, and holds for a ``quantile/1`` each group's
+    distinct non-null units among its records below its witness, holding it and
+    above it, by group key: those cells have no partition cell to take them
+    from.
     """
 
     identifier: str
@@ -149,6 +169,26 @@ class EdgeStatistic:
     group_status: Mapping[str, str] = field(default_factory=dict)
     cell_status: Mapping[str, Tuple[str, ...]] = field(default_factory=dict)
     levels: Tuple[str, ...] = ()
+    witness_units: Mapping[str, Tuple[int, int, int]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class RowUnits:
+    """The distinct non-NULL units of one row's records, where the table names a unit column.
+
+    A row is the whole column or one group of a groupBy. ``size`` is the units
+    among all the row's records. ``cells`` holds the units among the row's
+    records in each partition cell, in partition order, as :func:`edge_partition`
+    names the cells (one per level for a column that counts over levels).
+    ``below`` and ``above`` are the units among its records outside the
+    partition, before its first edge and after its last; they stay 0 for a
+    partition of levels. A record whose unit is NULL is in none of these.
+    """
+
+    size: int
+    cells: Tuple[int, ...]
+    below: int = 0
+    above: int = 0
 
 
 @dataclass(frozen=True)
@@ -191,9 +231,40 @@ class _Rule:
     minimum_cell: int
     zeros_disclosive: bool
 
-    def small(self, count: int) -> bool:
-        """Whether a cell of *count* records may not be shown on its own."""
-        return count < self.minimum_cell and (count > 0 or self.zeros_disclosive)
+    def small(self, count: int, units: Optional[int] = None) -> bool:
+        """Whether a cell of *count* records, held by *units* units, may not be shown on its own.
+
+        With no *units* (the table names no unit column) only records count. A
+        cell of records fewer than ``minimum_cell`` units hold is small, even
+        where its records are not.
+        """
+        if count < self.minimum_cell and (count > 0 or self.zeros_disclosive):
+            return True
+        return units is not None and count > 0 and units < self.minimum_cell
+
+    def holds(self, count: int, units: Optional[int] = None) -> bool:
+        """Whether a cell has at least ``minimum_cell`` records, and units where counted."""
+        return count >= self.minimum_cell and (units is None or units >= self.minimum_cell)
+
+
+@dataclass(frozen=True)
+class _Units:
+    """The units the caller counted, and where each partition edge lies."""
+
+    rows: Mapping[_Row, RowUnits]
+    index: Mapping[int, int]
+
+    def size(self, row: _Row) -> int:
+        return self.rows[row].size
+
+    def span(self, row: _Row, low: int, high: int) -> int:
+        """The units a set of cells of *row* holds: the most of any one partition cell.
+
+        *low* and *high* are positions in the partition, the cells from *low* up
+        to *high*. Summing them could count a unit twice, so the greatest is a
+        lower bound of the distinct units of the set.
+        """
+        return max(self.rows[row].cells[low:high], default=0)
 
 
 #: The statistics the check reads, and those of them that count over bins.
@@ -214,6 +285,7 @@ def check_edge_counts(
     minimum_cell: int,
     zeros_disclosive: bool,
     round_count: Callable[[int], int],
+    units: Optional[Mapping[Tuple[str, str], RowUnits]] = None,
 ) -> Tuple[EdgeDecision, ...]:
     """Apply ADR 0012's rule to every statistic of one column that counts at edges.
 
@@ -236,6 +308,25 @@ def check_edge_counts(
     A column counts over its levels or over its bins, never both, and a
     quantile names its level. Anything else is refused with
     :class:`ValueError`, since the check could not see what a reader subtracts.
+
+    *units* is given where the table names a unit column, and then every
+    threshold the check applies counts units as well as records. It maps each
+    row the check reasons about, ``("", "")`` for the whole column and
+    ``(groupBy, group key)`` for a group, to its :class:`RowUnits`: the
+    distinct non-null units of its records, in all, in each cell of
+    :func:`edge_partition` and outside the partition. A cell is small when its
+    records are, or when it holds a record and fewer than *minimum_cell* units;
+    a record whose unit is null counts toward records only. A cell of several
+    partition cells counts the most units any one of them holds, never the sum:
+    a coarser histogram's bin, a ``quantile/2`` group's cells below, in and
+    above its bin, and every cell a reader can form from the published counts.
+    A group's size counts the row's own units. A ``quantile/1`` has no
+    partition, so each of its statistics carries ``witness_units``. With no
+    *units* every decision is the records-only decision. A row the check
+    reasons about but *units* lacks, a count of the wrong shape or one that is
+    negative or not an integer, more units than records in a cell the check can
+    compare, and a ``quantile/1`` without ``witness_units`` are refused with
+    :class:`ValueError`, naming the row and cell and never a count.
     """
     if minimum_cell < 1:
         raise ValueError(f"minimum_cell is a positive count, not {minimum_cell}")
@@ -243,13 +334,118 @@ def check_edge_counts(
         return ()
     rule = _Rule(minimum_cell, zeros_disclosive)
     sizes = _sizes(statistics, total)
-    partition, levels = _partition(statistics)
-    statuses, cells = _first_checks(statistics, partition, levels, rule)
-    _withhold_beside_small_groups(statistics, statuses, sizes, rule)
+    partition, levels = edge_partition(statistics)
+    index = {edge: position for position, edge in enumerate(partition)}
+    on_partition = [
+        _on_partition(statistic, partition, levels, alone=len(statistics) == 1)
+        for statistic in statistics
+    ]
+    counted = None
+    if units is not None:
+        counted = _counted(units, statistics, sizes, partition, index, on_partition)
+    statuses, cells = _first_checks(statistics, on_partition, rule, counted)
+    _withhold_beside_small_groups(statistics, statuses, sizes, rule, counted)
     if partition:
-        index = {edge: position for position, edge in enumerate(partition)}
-        _withhold_until_safe(statistics, statuses, cells, sizes, index, rule)
+        _withhold_until_safe(statistics, statuses, cells, sizes, index, rule, counted)
     return _decisions(statistics, statuses, cells, round_count)
+
+
+def _counted(
+    units: Mapping[_Row, RowUnits],
+    statistics: Sequence[EdgeStatistic],
+    sizes: Mapping[_Row, int],
+    partition: Tuple[int, ...],
+    index: Mapping[int, int],
+    on_partition: Sequence[bool],
+) -> _Units:
+    """The units a caller gave, or refuse them: a row missing, a count that cannot be true."""
+    cells = max(len(partition) - 1, 0)
+    by_levels = any(statistic.identifier == LEVEL_HISTOGRAM.identifier for statistic in statistics)
+    outside = bool(partition) and not by_levels
+    for row, records in sizes.items():
+        if row not in units:
+            raise ValueError(f"no units for row {row!r}")
+        _require_row_units(row, units[row], records, cells, outside=outside)
+    counted = _Units(units, index)
+    for position, statistic in enumerate(statistics):
+        for group in statistic.groups:
+            row = _row_of(statistic, group.group)
+            if statistic.identifier == QUANTILE.identifier:
+                _require_witness_units(statistic, group, row, counted)
+            elif on_partition[position] and group.k > 0:
+                _require_units_within_records(statistic, group, row, counted)
+    return counted
+
+
+def _require_row_units(
+    row: _Row, found: RowUnits, records: int, cells: int, *, outside: bool
+) -> None:
+    """Refuse a row's units that cannot be the units of its records."""
+    if not isinstance(found, RowUnits):
+        raise ValueError(f"the units of row {row!r} are not a RowUnits")
+    if len(found.cells) != cells:
+        raise ValueError(f"row {row!r}: its units are for other cells than the partition has")
+    named = [("size", found.size), ("below", found.below), ("above", found.above)]
+    named += [(f"cell {cell}", value) for cell, value in enumerate(found.cells)]
+    for name, value in named:
+        if not is_int_at_least(value, 0):
+            raise ValueError(f"row {row!r}: the units of its {name} are not a count")
+    if found.size > records:
+        raise ValueError(f"row {row!r}: more units than records in its size")
+    for name, value in named[1:]:
+        if value > found.size:
+            raise ValueError(f"row {row!r}: more units in its {name} than in the row")
+    if not outside and (found.below or found.above):
+        raise ValueError(f"row {row!r}: units outside a partition that has no range to lie outside")
+
+
+def _require_units_within_records(
+    statistic: EdgeStatistic, group: GroupStatistic, row: _Row, counted: _Units
+) -> None:
+    """Refuse a group whose units in a cell outnumber the records the statistic counts there."""
+    if statistic.identifier == QUANTILE_BINNED.identifier:
+        held = (group.bin_below, group.bin_through - group.bin_below, group.k - group.bin_through)
+        for name, units, records in zip(
+            ("below its bin", "its bin", "above its bin"),
+            _bin_units(statistic, group, row, counted),
+            held,
+            strict=True,
+        ):
+            if units > records:
+                raise ValueError(f"row {row!r}: more units than records {name}")
+        return
+    edges = _edges(statistic)
+    for cell, records in enumerate(_cell_counts(statistic, group)):
+        low, high = counted.index[edges[cell]], counted.index[edges[cell + 1]]
+        if counted.span(row, low, high) > records:
+            raise ValueError(f"row {row!r}: more units than records in cell {cell}")
+
+
+def _require_witness_units(
+    statistic: EdgeStatistic, group: GroupStatistic, row: _Row, counted: _Units
+) -> None:
+    """Refuse a ``quantile/1`` group with no witness units, or with units that cannot be true."""
+    found = statistic.witness_units.get(group.group)
+    if found is None:
+        if group.k == 0:
+            return
+        raise ValueError(
+            f"the quantile/1 group {group.group!r} of row {row!r} has no witness units"
+        )
+    if len(found) != 3 or not all(is_int_at_least(value, 0) for value in found):
+        raise ValueError(f"row {row!r}: the witness units are not three counts")
+    held = (
+        group.quantile_below,
+        group.quantile_at_or_below - group.quantile_below,
+        group.k - group.quantile_at_or_below,
+    )
+    for name, units, records in zip(
+        ("below its witness", "holding it", "above it"), found, held, strict=True
+    ):
+        if units > records:
+            raise ValueError(f"row {row!r}: more units than records {name}")
+        if units > counted.size(row):
+            raise ValueError(f"row {row!r}: more units {name} than in the row")
 
 
 def _sizes(statistics: Sequence[EdgeStatistic], total: int) -> Dict[_Row, int]:
@@ -309,12 +505,17 @@ def _require_consistent(statistic: EdgeStatistic, group: GroupStatistic) -> None
         raise ValueError(f"group {group.group!r} has cells that do not add up to its size")
 
 
-def _partition(statistics: Sequence[EdgeStatistic]) -> Tuple[Tuple[int, ...], Tuple[str, ...]]:
+def edge_partition(
+    statistics: Sequence[EdgeStatistic],
+) -> Tuple[Tuple[int, ...], Tuple[str, ...]]:
     """The column's one partition, and the levels it stands for when it counts over levels.
 
     Its first histogram's edges, or its first ``quantile/2``'s, or its first
     level histogram's levels; nothing when its only statistics are
-    ``quantile/1``, which counts at no declared edge.
+    ``quantile/1``, which counts at no declared edge. A profiler that counts
+    units reads the partition's cells from it: the cells between each two edges
+    in turn, or one per level, whose :class:`RowUnits` it passes to
+    :func:`check_edge_counts` in that order.
     """
     for wanted in (MARGINAL_HISTOGRAM, QUANTILE_BINNED, LEVEL_HISTOGRAM):
         for statistic in statistics:
@@ -341,26 +542,27 @@ def _cell_counts(statistic: EdgeStatistic, group: GroupStatistic) -> Tuple[int, 
 
 def _first_checks(
     statistics: Sequence[EdgeStatistic],
-    partition: Tuple[int, ...],
-    levels: Tuple[str, ...],
+    on_partition: Sequence[bool],
     rule: _Rule,
+    units: Optional[_Units],
 ) -> Tuple[List[Dict[str, str]], List[Dict[str, List[str]]]]:
     """Each group's and cell's status after the partition and the three-cell checks."""
     statuses: List[Dict[str, str]] = []
     cells: List[Dict[str, List[str]]] = []
-    for statistic in statistics:
-        on_partition = _on_partition(statistic, partition, levels, alone=len(statistics) == 1)
+    for position, statistic in enumerate(statistics):
         group_status: Dict[str, str] = {}
         cell_status: Dict[str, List[str]] = {}
         for group in statistic.groups:
+            row = _row_of(statistic, group.group)
             status = statistic.group_status.get(group.group, PUBLISHED)
-            if not on_partition:
+            if not on_partition[position]:
                 status = OFF_PARTITION
-            elif status == PUBLISHED and not _shows_its_cells(statistic, group, rule):
+            elif status == PUBLISHED and not _shows_its_cells(statistic, group, row, rule, units):
                 status = SMALL
             group_status[group.group] = status
             if statistic.identifier in _HISTOGRAMS:
-                cell_status[group.group] = _cell_checks(statistic, group, rule)
+                held = _cell_units(statistic, row, units) if on_partition[position] else None
+                cell_status[group.group] = _cell_checks(statistic, group, rule, held)
         statuses.append(group_status)
         cells.append(cell_status)
     return statuses, cells
@@ -380,44 +582,97 @@ def _on_partition(
     )
 
 
-def _shows_its_cells(statistic: EdgeStatistic, group: GroupStatistic, rule: _Rule) -> bool:
+def _shows_its_cells(
+    statistic: EdgeStatistic,
+    group: GroupStatistic,
+    row: _Row,
+    rule: _Rule,
+    units: Optional[_Units],
+) -> bool:
     """Whether a quantile group's three cells may be shown; a histogram's are checked one by one."""
     if statistic.identifier == QUANTILE_BINNED.identifier:
-        return _three_cells(group, len(statistic.edges) - 1, rule.minimum_cell)
+        if group.k == 0 or group.quantile_bin is None:
+            return False
+        held = _bin_units(statistic, group, row, units) if units is not None else None
+        return _three_cells(group, len(statistic.edges) - 1, rule, held)
     if statistic.identifier == QUANTILE.identifier:
-        return _witness_cells(group, rule)
+        if group.k == 0 or group.quantile_witness is None:
+            return False
+        found = statistic.witness_units[group.group] if units is not None else None
+        return _witness_cells(group, rule, found)
     return True
 
 
-def _cell_checks(statistic: EdgeStatistic, group: GroupStatistic, rule: _Rule) -> List[str]:
+def _bin_units(
+    statistic: EdgeStatistic, group: GroupStatistic, row: _Row, units: _Units
+) -> Tuple[int, int, int]:
+    """The units below, in and above a ``quantile/2`` group's bin.
+
+    Each is the most any partition cell it spans holds; the cells below and
+    above also hold the records outside the partition.
+    """
+    assert group.quantile_bin is not None, "a group with records names its bin"
+    low = units.index[statistic.edges[group.quantile_bin]]
+    high = units.index[statistic.edges[group.quantile_bin + 1]]
+    outside = units.rows[row]
+    end = len(outside.cells)
+    return (
+        max(units.span(row, 0, low), outside.below),
+        units.span(row, low, high),
+        max(units.span(row, high, end), outside.above),
+    )
+
+
+def _cell_units(
+    statistic: EdgeStatistic, row: _Row, units: Optional[_Units]
+) -> Optional[List[int]]:
+    """The units each cell of a histogram group holds, the most of any partition cell it spans."""
+    if units is None:
+        return None
+    edges = _edges(statistic)
+    return [
+        units.span(row, units.index[edges[cell]], units.index[edges[cell + 1]])
+        for cell in range(len(edges) - 1)
+    ]
+
+
+def _cell_checks(
+    statistic: EdgeStatistic, group: GroupStatistic, rule: _Rule, units: Optional[List[int]]
+) -> List[str]:
     counts = _cell_counts(statistic, group)
     given = statistic.cell_status.get(group.group, ())
     if given and len(given) != len(counts):
         raise ValueError(f"group {group.group!r} has a status for other cells than it has")
     shown = list(given) if given else [PUBLISHED] * len(counts)
     for cell, count in enumerate(counts):
-        if shown[cell] == PUBLISHED and rule.small(count):
+        held = None if units is None else units[cell]
+        if shown[cell] == PUBLISHED and rule.small(count, held):
             shown[cell] = SMALL
     return shown
 
 
-def _three_cells(group: GroupStatistic, bins: int, minimum_cell: int) -> bool:
+def _three_cells(
+    group: GroupStatistic, bins: int, rule: _Rule, units: Optional[Tuple[int, int, int]]
+) -> bool:
     """Whether a ``quantile/2`` group's cells below, in and above its bin may be shown."""
     if group.k == 0 or group.quantile_bin is None:
         return False
     below = group.bin_below
     inside = group.bin_through - group.bin_below
     above = group.k - group.bin_through
+    held_below, held_inside, held_above = units if units is not None else (None, None, None)
     first = group.quantile_bin == 0
     last = group.quantile_bin == bins - 1
     return (
-        inside >= minimum_cell
-        and (below >= minimum_cell or (first and below == 0))
-        and (above >= minimum_cell or (last and above == 0))
+        rule.holds(inside, held_inside)
+        and (rule.holds(below, held_below) or (first and below == 0))
+        and (rule.holds(above, held_above) or (last and above == 0))
     )
 
 
-def _witness_cells(group: GroupStatistic, rule: _Rule) -> bool:
+def _witness_cells(
+    group: GroupStatistic, rule: _Rule, units: Optional[Tuple[int, int, int]]
+) -> bool:
     """Whether a ``quantile/1`` group's records below, holding and above its witness may be shown.
 
     None below or above says that the witness is the group's least or greatest
@@ -429,7 +684,12 @@ def _witness_cells(group: GroupStatistic, rule: _Rule) -> bool:
     below = group.quantile_below
     holding = group.quantile_at_or_below - group.quantile_below
     above = group.k - group.quantile_at_or_below
-    return holding >= rule.minimum_cell and not rule.small(below) and not rule.small(above)
+    held_below, held_holding, held_above = units if units is not None else (None, None, None)
+    return (
+        rule.holds(holding, held_holding)
+        and not rule.small(below, held_below)
+        and not rule.small(above, held_above)
+    )
 
 
 def _withhold_beside_small_groups(
@@ -437,19 +697,26 @@ def _withhold_beside_small_groups(
     statuses: List[Dict[str, str]],
     sizes: Mapping[_Row, int],
     rule: _Rule,
+    units: Optional[_Units],
 ) -> None:
     """Withhold a group of too few records, and every group of every statistic of its groupBy.
 
     Every statistic that holds a group publishes its size, so the column's count
     less the other groups' sizes gives a withheld group's size back. A group of no
-    records is small where zeros are disclosive.
+    records is small where zeros are disclosive, and where the table names a unit
+    column a group of too few units is small as well: its size counts the row's
+    own units.
     """
-    small = {row[0] for row, size in sizes.items() if row != _WHOLE and rule.small(size)}
+
+    def small_row(row: _Row) -> bool:
+        return rule.small(sizes[row], None if units is None else units.size(row))
+
+    small = {row[0] for row in sizes if row != _WHOLE and small_row(row)}
     for position, statistic in enumerate(statistics):
         for group in statistic.groups:
             if statuses[position][group.group] != PUBLISHED:
                 continue
-            if rule.small(sizes[_row_of(statistic, group.group)]):
+            if small_row(_row_of(statistic, group.group)):
                 statuses[position][group.group] = SMALL
             elif statistic.group_by in small:
                 statuses[position][group.group] = DIFFERENCING
@@ -462,13 +729,16 @@ def _withhold_until_safe(
     sizes: Mapping[_Row, int],
     index: Mapping[int, int],
     rule: _Rule,
+    units: Optional[_Units],
 ) -> None:
     """Withhold one more count at a time until a reader can form no small cell."""
     edges = len(index)
     while True:
         facts = _facts(statistics, statuses, cells, sizes, index)
         views = _reader_views(facts, statistics, edges)
-        exposed = _first_floating_count(facts, views) or _first_small_cell(facts, views, rule)
+        exposed = _first_floating_count(facts, views) or _first_small_cell(
+            facts, views, rule, units
+        )
         if exposed is not None:
             _withhold_item(max(exposed), statuses, cells)
             continue
@@ -666,7 +936,10 @@ def _first_floating_count(
 
 
 def _first_small_cell(
-    facts: Mapping[_Row, Sequence[_Fact]], views: Mapping[_Row, _View], rule: _Rule
+    facts: Mapping[_Row, Sequence[_Fact]],
+    views: Mapping[_Row, _View],
+    rule: _Rule,
+    units: Optional[_Units],
 ) -> Optional[FrozenSet[_Item]]:
     """The published counts behind the first small cell a reader can form, if any.
 
@@ -674,8 +947,10 @@ def _first_small_cell(
     together, so it suffices to look between edges that follow each other
     within each tied set: every other cell they know is a sum of those, and
     counts below an edge never fall. A cell is small when it holds 1 to
-    ``minimum_cell - 1`` records, or none when zeros are disclosive. One that
-    rests on no published count is a row's size, which the size rule has
+    ``minimum_cell - 1`` records, or none when zeros are disclosive, or, where
+    the table names a unit column, one that holds a record and fewer than
+    ``minimum_cell`` units: the most units any partition cell it spans holds, in
+    its row. One that rests on no published count is a row's size, which the size rule has
     checked, so it is passed over. Of the counts the cell rests on, those that
     share one of its edges are returned when there are any: withholding one
     joins the cell to its neighbour, where another would leave published counts
@@ -692,7 +967,8 @@ def _first_small_cell(
                 count = view[high][1] - view[low][1]
                 path = view[low][2] ^ view[high][2]
                 rests = _rests(facts[row], path)
-                if rule.small(count) and rests:
+                held = None if units is None else units.span(row, low, high)
+                if rule.small(count, held) and rests:
                     beside = frozenset(
                         number
                         for number in path

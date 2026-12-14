@@ -9,7 +9,7 @@ from __future__ import annotations
 import itertools
 import random
 from fractions import Fraction
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 import pytest
 
@@ -23,7 +23,9 @@ from flux_stats.edge_counts import (
     WITHHELD,
     EdgeDecision,
     EdgeStatistic,
+    RowUnits,
     check_edge_counts,
+    edge_partition,
 )
 from flux_stats.fixedpoint import order_statistic_index
 from flux_stats.registry import GroupStatistic
@@ -102,6 +104,7 @@ def _ranked(
     level: str = "0.5",
     group_by: Optional[str] = None,
     status: Optional[Dict[str, str]] = None,
+    witness_units: Optional[Dict[str, Tuple[int, int, int]]] = None,
 ) -> EdgeStatistic:
     return EdgeStatistic(
         identifier=QUANTILE.identifier,
@@ -110,6 +113,7 @@ def _ranked(
         group_by=group_by,
         level=Fraction(level),
         group_status=status or {},
+        witness_units=witness_units or {},
     )
 
 
@@ -135,13 +139,19 @@ def _level_statistic(
     )
 
 
-def _check(*statistics: EdgeStatistic, total: int, zeros: bool = False) -> Tuple[EdgeDecision, ...]:
+def _check(
+    *statistics: EdgeStatistic,
+    total: int,
+    zeros: bool = False,
+    units: Optional[Mapping[Tuple[str, str], RowUnits]] = None,
+) -> Tuple[EdgeDecision, ...]:
     return check_edge_counts(
         statistics,
         total=total,
         minimum_cell=MINIMUM,
         zeros_disclosive=zeros,
         round_count=_round,
+        units=units,
     )
 
 
@@ -641,7 +651,38 @@ def _over(counts: Sequence[int], edges: Tuple[int, ...], partition: Tuple[int, .
 NULL = "(none)"
 
 
-def _oracle(seed: int, *, kind: str) -> None:
+def _distinct_units(unit_ids: Iterable[Optional[int]]) -> FrozenSet[int]:
+    """The distinct units among records' unit ids: a NULL unit (``None``) is no unit."""
+    return frozenset(unit for unit in unit_ids if unit is not None)
+
+
+def _draw_units(
+    seed: int, joint: Mapping[Tuple[str, str], Sequence[int]], cells: int, mode: Optional[str]
+) -> Dict[Tuple[str, str, int], List[Optional[int]]]:
+    """A unit id for each drawn record, from a random stream apart from the records' own.
+
+    ``"pool"`` draws from a pool of a few to many units shared by every cell and
+    row, so a unit repeats within a cell and recurs across cells, markets and
+    channels, and some records are NULL. ``"own"`` gives each record a unit no
+    other record has.
+    """
+    chance = random.Random(seed * 1_000_003 + 17)
+    pool = chance.choice([3, 6, 9, 12, 25, 60])
+    drawn: Dict[Tuple[str, str, int], List[Optional[int]]] = {}
+    fresh = itertools.count(1)
+    for (market, channel), counts in joint.items():
+        for cell in range(cells):
+            if mode == "own":
+                drawn[(market, channel, cell)] = [next(fresh) for _ in range(counts[cell])]
+            else:
+                drawn[(market, channel, cell)] = [
+                    None if chance.random() < 0.15 else chance.randint(1, pool)
+                    for _ in range(counts[cell])
+                ]
+    return drawn
+
+
+def _oracle(seed: int, *, kind: str, units: Optional[str] = None) -> None:
     """Draw a column and its statistics, check them, and look for a small cell a reader can form.
 
     The records are modelled jointly by market and channel, with an optional
@@ -650,13 +691,24 @@ def _oracle(seed: int, *, kind: str) -> None:
     or one ``quantile/1`` alone, whose witness is a cell's value. Odd seeds hold
     zeros disclosive. A groupBy's sizes are known to the reader unless one of its
     groups is small, when the size rule withholds them all.
+
+    *units* draws the table's unit column too: ``"pool"`` gives each record a
+    unit from a small pool, with repeats across cells and rows, and some NULLs;
+    ``"own"`` gives every record a unit of its own and draws only cell counts of
+    none or at least the threshold, where counting units must decide as counting
+    records does. Records are drawn as without units: the units come from a
+    random stream of their own. A small cell is then one that holds a record and
+    fewer than ``MINIMUM`` true distinct units, computed from the drawn records,
+    and a column of too few units publishes nothing, as one of too few records.
     """
     chance = random.Random(seed)
     zeros = seed % 2 == 1
     levels = kind == "levels"
 
-    def small(count: int) -> bool:
-        return count < MINIMUM and (count > 0 or zeros)
+    def small(count: int, distinct: Optional[int] = None) -> bool:
+        if count < MINIMUM and (count > 0 or zeros):
+            return True
+        return distinct is not None and count > 0 and distinct < MINIMUM
 
     cells = chance.randint(2, 4)
     partition = tuple(range(cells + 1)) if levels else tuple(10 * i for i in range(cells + 1))
@@ -664,8 +716,9 @@ def _oracle(seed: int, *, kind: str) -> None:
     if chance.random() < 0.3:
         markets.append(NULL)
     channels = ["web", "shop"]
+    counts_choice = [0, 10, 12, 20, 25] if units == "own" else [0, 0, 1, 3, 6, 10, 12, 20]
     joint = {
-        (market, channel): [chance.choice([0, 0, 1, 3, 6, 10, 12, 20]) for _ in range(cells)]
+        (market, channel): [chance.choice(counts_choice) for _ in range(cells)]
         for market in markets
         for channel in channels
     }
@@ -683,6 +736,26 @@ def _oracle(seed: int, *, kind: str) -> None:
     total = sum(rows[("", "")])
     if total < MINIMUM:
         return  # the profile withholds a column of too few records
+
+    # Unknowns: the records of each market and channel in each partition cell.
+    variables = [(market, channel, cell) for market, channel in joint for cell in range(cells)]
+    ids = _draw_units(seed, joint, cells, units)
+
+    def distinct(selected: Iterable[Tuple[str, str, int]]) -> int:
+        """The true distinct non-NULL units among the drawn records of the selected cells."""
+        return len(_distinct_units(unit for key in selected for unit in ids[key]))
+
+    def in_row(owner: str, key: str, variable: Tuple[str, str, int]) -> bool:
+        return owner == "" or (variable[0] if owner == "market" else variable[1]) == key
+
+    def true_units(owner: str, key: str) -> Optional[int]:
+        if units is None:
+            return None
+        return distinct(v for v in variables if in_row(owner, key, v))
+
+    whole_units = true_units("", "")
+    if whole_units is not None and small(total, whole_units):
+        return  # the profile withholds a column of too few units, as of too few records
 
     def keys_of(owner: str) -> List[str]:
         return [""] if owner == "" else (markets if owner == "market" else channels)
@@ -727,7 +800,22 @@ def _oracle(seed: int, *, kind: str) -> None:
             cell_of[key] = cell
             groups.append(_witnessed(key, k, cell, below[cell], below[cell + 1]))
         status = {NULL: OFF_PARTITION} if NULL in keys_of(owner) else None
-        return _ranked(*groups, level=str(level), group_by=owner or None, status=status), cell_of
+        held: Dict[str, Tuple[int, int, int]] = {}
+        for key, cell in cell_of.items() if units is not None else ():
+            row = [v for v in variables if in_row(owner, key, v)]
+            held[key] = (
+                distinct(v for v in row if v[2] < cell),
+                distinct(v for v in row if v[2] == cell),
+                distinct(v for v in row if v[2] > cell),
+            )
+        statistic = _ranked(
+            *groups,
+            level=str(level),
+            group_by=owner or None,
+            status=status,
+            witness_units=held if units is not None else None,
+        )
+        return statistic, cell_of
 
     statistics: List[EdgeStatistic] = []
     cell_of: Dict[str, int] = {}
@@ -746,10 +834,29 @@ def _oracle(seed: int, *, kind: str) -> None:
     if not statistics:
         return
     chance.shuffle(statistics)
-    decisions = _check(*statistics, total=total, zeros=zeros)
-
-    # Unknowns: the records of each market and channel in each partition cell.
-    variables = [(market, channel, cell) for market, channel in joint for cell in range(cells)]
+    row_units: Optional[Dict[Tuple[str, str], RowUnits]] = None
+    if units is not None:
+        # The partition cells are the check's own, so a coarser first histogram counts the
+        # distinct units of the cells it joins, not the most of them.
+        edges_used, _ = edge_partition(statistics)
+        cuts_used = [partition.index(edge) for edge in edges_used]
+        row_units = {}
+        for owner, key in [("", "")] + [(o, k) for o in ("market", "channel") for k in keys_of(o)]:
+            members = [v for v in variables if in_row(owner, key, v)]
+            row_units[(owner, key)] = RowUnits(
+                size=distinct(members),
+                cells=tuple(
+                    distinct(v for v in members if low <= v[2] < high)
+                    for low, high in zip(cuts_used, cuts_used[1:], strict=False)
+                ),
+            )
+    decisions = _check(*statistics, total=total, zeros=zeros, units=row_units)
+    if units == "own":
+        # Every record its own unit, and no cell of 1 to MINIMUM - 1 records: a cell holds
+        # units as it holds records, so nothing is decided otherwise.
+        plain = _check(*statistics, total=total, zeros=zeros)
+        for with_units, without in zip(decisions, plain, strict=True):
+            assert with_units == without, f"seed {seed}: units equal to records change a decision"
 
     def vector(owner: str, keys: Sequence[str], low: int, high: int) -> List[Fraction]:
         def holds(market: str, channel: str) -> bool:
@@ -764,7 +871,9 @@ def _oracle(seed: int, *, kind: str) -> None:
 
     known: List[List[Fraction]] = [vector("", [""], 0, cells)]
     for owner in ("market", "channel"):
-        if not any(small(sum(rows[(owner, key)])) for key in keys_of(owner)):
+        if not any(
+            small(sum(rows[(owner, key)]), true_units(owner, key)) for key in keys_of(owner)
+        ):
             known += [vector(owner, [key], 0, cells) for key in keys_of(owner)]
     for statistic, decision in zip(statistics, decisions, strict=True):
         owner = statistic.group_by or ""
@@ -805,7 +914,15 @@ def _oracle(seed: int, *, kind: str) -> None:
                 if owner == "" or (market if owner == "market" else channel) in keys
                 for cell in chosen
             )
-            if small(count):
+            held = None
+            if units is not None and count > 0:
+                held = distinct(
+                    v
+                    for v in variables
+                    if (owner == "" or (v[0] if owner == "market" else v[1]) in keys)
+                    and v[2] in chosen
+                )
+            if small(count, held):
                 target = [
                     sum(vector(owner, keys, cell, cell + 1)[i] for cell in chosen)
                     for i in range(len(variables))
@@ -829,6 +946,43 @@ def test_no_level_a_reader_can_form_from_what_is_published_is_small(seed: int) -
 @pytest.mark.parametrize("seed", range(200))
 def test_no_cell_a_lone_quantile_1_publishes_is_small(seed: int) -> None:
     _oracle(seed, kind="witness")
+
+
+@pytest.mark.parametrize("seed", range(400))
+def test_no_cell_of_few_units_a_reader_can_form_is_published(seed: int) -> None:
+    _oracle(seed, kind="bins", units="pool")
+
+
+@pytest.mark.parametrize("seed", range(200))
+def test_no_level_of_few_units_a_reader_can_form_is_published(seed: int) -> None:
+    _oracle(seed, kind="levels", units="pool")
+
+
+@pytest.mark.parametrize("seed", range(200))
+def test_no_cell_of_few_units_a_lone_quantile_1_publishes_is_small(seed: int) -> None:
+    _oracle(seed, kind="witness", units="pool")
+
+
+@pytest.mark.parametrize("kind", ["bins", "levels", "witness"])
+@pytest.mark.parametrize("seed", range(150))
+def test_units_that_equal_records_decide_as_records_do(seed: int, kind: str) -> None:
+    _oracle(seed, kind=kind, units="own")
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("kind", ["bins", "levels", "witness"])
+def test_two_thousand_draws_of_a_unit_column_publish_no_cell_of_few_units(kind: str) -> None:
+    # Two thousand per kind keeps the package's own CI job inside its budget;
+    # the nightly tier runs five thousand per kind.
+    for seed in range(1000, 3000):
+        _oracle(seed, kind=kind, units="pool")
+
+
+@pytest.mark.nightly
+@pytest.mark.parametrize("kind", ["bins", "levels", "witness"])
+def test_five_thousand_draws_of_a_unit_column_publish_no_cell_of_few_units(kind: str) -> None:
+    for seed in range(3000, 8000):
+        _oracle(seed, kind=kind, units="pool")
 
 
 # ---------------------------------------------------------------------------
@@ -1030,3 +1184,415 @@ def test_no_record_below_a_quantile_1_witness_is_a_zero_when_zeros_are_disclosiv
     assert _groups(decision) == {"": SMALL}
     (shown,) = _check(lone, total=40)
     assert _groups(shown) == {"": PUBLISHED}
+
+
+# ---------------------------------------------------------------------------
+# Units: a table that names a unit column counts distinct units as well as records
+# ---------------------------------------------------------------------------
+
+
+def _distinct(unit_ids: Sequence[Optional[int]]) -> int:
+    """The units a cell's records hold, from each record's unit id: a NULL is no unit."""
+    return len(_distinct_units(unit_ids))
+
+
+def _units_of(cells: Sequence[Sequence[Optional[int]]]) -> RowUnits:
+    """A row's units from each partition cell's records, each given as its unit id or ``None``."""
+    return RowUnits(
+        size=_distinct([unit for cell in cells for unit in cell]),
+        cells=tuple(_distinct(cell) for cell in cells),
+    )
+
+
+def _held(size: int, *cells: int, below: int = 0, above: int = 0) -> RowUnits:
+    return RowUnits(size=size, cells=tuple(cells), below=below, above=above)
+
+
+WHOLE = ("", "")
+FOUR_CELLS = (0, 10, 20, 30, 40)
+
+
+def test_the_partition_is_the_one_the_check_uses() -> None:
+    fine = _histogram_statistic(_histogram("", [20, 20, 20, 20]))
+    coarse = _histogram_statistic(_histogram("", [40, 40]), edges=(0, 20, 40))
+    assert edge_partition((fine, coarse)) == (EDGES, ())
+    assert edge_partition((coarse, fine)) == ((0, 20, 40), ())
+    assert edge_partition((_binned(_quantile("", 80, 1, 20, 40), edges=(0, 20, 40, 60)),)) == (
+        (0, 20, 40, 60),
+        (),
+    )
+    assert edge_partition((_level_statistic(_levels("", [10, 10, 10, 10])),)) == (
+        (0, 1, 2, 3, 4),
+        LEVELS,
+    )
+    assert edge_partition((_ranked(_witnessed("", 40, 25, 17, 27)),)) == ((), ())
+
+
+def test_a_histogram_cell_of_enough_records_and_too_few_units_is_withheld() -> None:
+    histogram = _histogram_statistic(_histogram("", [20, 12, 20, 20]))
+    (records,) = _check(histogram, total=72)
+    assert _cells(records) == {"": (PUBLISHED,) * 4}
+    held = {WHOLE: _held(40, 20, 3, 20, 20)}
+    (decision,) = _check(histogram, total=72, units=held)
+    assert _groups(decision) == {"": PUBLISHED}
+    assert _cells(decision)[""][1] == SMALL
+    # The size less the others' would give the 12 records back, so a neighbour goes too.
+    assert _cells(decision)[""] == (PUBLISHED, SMALL, DIFFERENCING, PUBLISHED)
+    _again((histogram,), (decision,), 72)
+
+
+def test_a_cell_of_enough_units_is_published_as_a_cell_of_enough_records_is() -> None:
+    histogram = _histogram_statistic(_histogram("", [20, 12, 20, 20]))
+    held = {WHOLE: _held(40, 20, 10, 20, 20)}
+    (decision,) = _check(histogram, total=72, units=held)
+    assert _cells(decision) == {"": (PUBLISHED,) * 4}
+
+
+def test_a_level_histogram_counts_units_per_level() -> None:
+    statistic = _level_statistic(_levels("", [20, 20, 20, 20]))
+    held = {WHOLE: _held(30, 20, 20, 6, 20)}
+    (decision,) = _check(statistic, total=80, units=held)
+    assert _cells(decision)[""][2] == SMALL
+
+
+def test_a_group_of_forty_records_from_four_units_withholds_it_and_its_siblings() -> None:
+    histogram = _histogram_statistic(
+        _histogram("IE", [30, 30, 20, 20]), _histogram("LU", [10, 10, 10, 10]), group_by="market"
+    )
+    quantile = _binned(
+        _quantile("IE", 100, 1, 30, 60), _quantile("LU", 40, 1, 10, 20), group_by="market"
+    )
+    held = {
+        WHOLE: _held(60, 30, 30, 30, 30),
+        ("market", "IE"): _held(50, 30, 30, 20, 20),
+        ("market", "LU"): _held(4, 4, 4, 4, 4),
+    }
+    statistics = (histogram, quantile)
+    records = _check(*statistics, total=140)
+    assert _groups(records[0]) == {"IE": PUBLISHED, "LU": PUBLISHED}
+    decisions = _check(*statistics, total=140, units=held)
+    assert _groups(decisions[0]) == {"IE": DIFFERENCING, "LU": SMALL}
+    assert _groups(decisions[1]) == {"IE": DIFFERENCING, "LU": SMALL}
+
+
+def test_a_column_of_enough_records_and_too_few_units_publishes_no_group() -> None:
+    histogram = _histogram_statistic(_histogram("", [20, 20, 20, 20]))
+    held = {WHOLE: _held(4, 4, 4, 4, 4)}
+    (decision,) = _check(histogram, total=80, units=held)
+    assert _groups(decision) == {"": SMALL}
+
+
+@pytest.mark.parametrize(
+    "units, shown",
+    [
+        pytest.param((15, 15, 15), True, id="every cell holds enough units"),
+        pytest.param((4, 15, 15), False, id="too few units below the bin"),
+        pytest.param((15, 4, 15), False, id="too few units in the bin"),
+        pytest.param((15, 15, 4), False, id="too few units above the bin"),
+    ],
+)
+def test_a_quantile_2_shows_its_three_cells_only_where_each_holds_enough_units(
+    units: Tuple[int, int, int], shown: bool
+) -> None:
+    statistic = _binned(_quantile("", 60, 1, 20, 40), edges=(0, 10, 20, 30))
+    (records,) = _check(statistic, total=60)
+    assert _groups(records) == {"": PUBLISHED}
+    (decision,) = _check(statistic, total=60, units={WHOLE: _held(40, *units)})
+    assert _groups(decision) == {"": PUBLISHED if shown else SMALL}
+
+
+def test_a_quantile_2_cell_below_or_above_takes_the_units_of_what_lies_outside_the_partition() -> (
+    None
+):
+    from flux_stats.edge_counts import _bin_units, _Units
+
+    statistic = _binned(_quantile("", 70, 1, 25, 45), edges=(0, 10, 20, 30))
+    group = statistic.groups[0]
+    held = {WHOLE: _held(40, 4, 15, 4, below=9, above=11)}
+    counted = _Units(held, {0: 0, 10: 1, 20: 2, 30: 3})
+    # Below the bin: the first cell's 4 units or the 9 outside, whichever is more.
+    assert _bin_units(statistic, group, WHOLE, counted) == (9, 15, 11)
+
+
+def test_a_quantile_2_beside_its_cell_in_a_coarser_bin_counts_the_most_of_the_cells_it_spans() -> (
+    None
+):
+    # The bin [10, 30) spans two partition cells of 12 and 12 units: 12, not 24.
+    statistic = _binned(_quantile("", 70, 1, 20, 50), edges=(0, 10, 30, 40))
+    fine = _histogram_statistic(_histogram("", [20, 15, 15, 20]))
+    held = {WHOLE: _held(60, 20, 12, 12, 20)}
+    decisions = _check(fine, statistic, total=70, units=held)
+    assert _groups(decisions[1]) == {"": PUBLISHED}
+    held = {WHOLE: _held(60, 20, 6, 7, 20)}
+    decisions = _check(fine, statistic, total=70, units=held)
+    assert _groups(decisions[1]) == {"": SMALL}
+
+
+def test_a_coarser_bin_over_cells_of_six_and_seven_units_is_withheld_though_their_union_could_hold_ten() -> (
+    None
+):
+    # Cells 1 and 2 hold 6 and 7 units: together they could hold 13, or as few as 7.
+    # The bin counts the most of the two, so it is withheld although its 24 records pass.
+    fine = _histogram_statistic(_histogram("", [20, 12, 12, 20]))
+    coarse = _histogram_statistic(_histogram("", [20, 24, 20]), edges=(0, 10, 30, 40))
+    held = {WHOLE: _held(30, 20, 6, 7, 20)}
+    records_fine, records_coarse = _check(fine, coarse, total=64)
+    assert _cells(records_coarse)[""][1] == PUBLISHED
+    decisions = _check(fine, coarse, total=64, units=held)
+    assert _cells(decisions[0])[""][1:3] == (SMALL, SMALL)
+    assert _cells(decisions[1])[""][1] == SMALL
+    # With 10 units in one of them the bin holds enough.
+    held = {WHOLE: _held(30, 20, 6, 10, 20)}
+    decisions = _check(fine, coarse, total=64, units=held)
+    assert _cells(decisions[1])[""][1] == PUBLISHED
+
+
+def test_a_cell_a_reader_forms_from_two_groups_counts_the_most_units_of_the_cells_it_spans() -> (
+    None
+):
+    # F(10) = 30 and F(20) = 50 at level 0.4, and F(30) = 65 and F(40) = 85 at level 0.7:
+    # the 15 records between 20 and 30 hold 4 units, though each group's own cells hold
+    # enough. A reader forms them from the two, so the later group is withheld.
+    statistics = (
+        _binned(_quantile("", 100, 1, 30, 50), level="0.4", edges=FIVE_BINS),
+        _binned(_quantile("", 100, 3, 65, 85), level="0.7", edges=FIVE_BINS),
+    )
+    decisions = _check(*statistics, total=100)
+    assert [_groups(d)[""] for d in decisions] == [PUBLISHED, PUBLISHED]
+    held = {WHOLE: _held(40, 20, 15, 4, 15, 12)}
+    decisions = _check(*statistics, total=100, units=held)
+    assert [_groups(d)[""] for d in decisions] == [PUBLISHED, DIFFERENCING]
+    _again(statistics, decisions, 100)
+
+
+def test_the_whole_less_the_other_groups_gives_no_cell_of_few_units_back() -> None:
+    # GB's first cell, 15 records of 3 units, is withheld. The whole less IE would give it
+    # back, so every count that would is withheld in turn, as for a cell of few records.
+    edges = (0, 10, 20)
+    whole = _histogram_statistic(_histogram("", [35, 30]), edges=edges)
+    grouped = _histogram_statistic(
+        _histogram("IE", [20, 20]), _histogram("GB", [15, 10]), edges=edges, group_by="market"
+    )
+    statistics = (whole, grouped)
+    records = _check(*statistics, total=65)
+    assert _cells(records[1]) == {"IE": (PUBLISHED,) * 2, "GB": (PUBLISHED,) * 2}
+    held = {
+        WHOLE: _held(30, 25, 25),
+        ("market", "IE"): _held(22, 20, 20),
+        ("market", "GB"): _held(11, 3, 10),
+    }
+    decisions = _check(*statistics, total=65, units=held)
+    assert _cells(decisions[0]) == {"": (PUBLISHED, PUBLISHED)}
+    assert _cells(decisions[1]) == {"IE": (DIFFERENCING, DIFFERENCING), "GB": (SMALL, DIFFERENCING)}
+    _again(statistics, decisions, 65)
+
+
+def test_a_quantile_1_cell_with_too_few_units_is_withheld() -> None:
+    group = _witnessed("", 40, 25, 17, 27)
+    # 17 records below, 10 holding the witness, 13 above.
+    (records,) = _check(_ranked(group), total=40)
+    assert _groups(records) == {"": PUBLISHED}
+    held = {WHOLE: _held(30)}
+    shown = {"": (12, 10, 12)}
+    (decision,) = _check(_ranked(group, witness_units=shown), total=40, units=held)
+    assert _groups(decision) == {"": PUBLISHED}
+    for few in ((9, 10, 12), (12, 9, 12), (12, 10, 9)):
+        (decision,) = _check(_ranked(group, witness_units={"": few}), total=40, units=held)
+        assert _groups(decision) == {"": SMALL}
+
+
+def test_a_quantile_1_at_an_end_of_its_records_has_no_units_there() -> None:
+    group = _witnessed("", 40, 0, 0, 12)
+    held = {WHOLE: _held(30)}
+    statistic = _ranked(group, level="0.25", witness_units={"": (0, 10, 25)})
+    (shown,) = _check(statistic, total=40, units=held)
+    assert _groups(shown) == {"": PUBLISHED}
+    (withheld,) = _check(statistic, total=40, zeros=True, units=held)
+    assert _groups(withheld) == {"": SMALL}
+
+
+def test_a_record_with_no_unit_counts_toward_its_cells_records_and_not_its_units() -> None:
+    histogram = _histogram_statistic(_histogram("", [12, 12, 12, 12]))
+    full = [list(range(1, 13))] * 4
+    nine = [*full[:1], [*range(1, 10), None, None, None], *full[2:]]
+    ten = [*full[:1], [*range(1, 11), None, None], *full[2:]]
+    none = [*full[:1], [None] * 12, *full[2:]]
+    for cells, shown in ((nine, SMALL), (ten, PUBLISHED), (none, SMALL)):
+        (decision,) = _check(histogram, total=48, units={WHOLE: _units_of(cells)})
+        assert _cells(decision)[""][1] == shown
+
+
+def test_a_group_whose_records_have_no_unit_is_small_though_it_holds_enough_records() -> None:
+    histogram = _histogram_statistic(
+        _histogram("IE", [20, 20, 20, 20]), _histogram("LU", [10, 10, 10, 10]), group_by="market"
+    )
+    held = {
+        WHOLE: _units_of([list(range(1, 31))] * 4),
+        ("market", "IE"): _units_of([list(range(1, 21))] * 4),
+        ("market", "LU"): _units_of([[None] * 10] * 4),
+    }
+    (decision,) = _check(histogram, total=120, units=held)
+    assert _groups(decision) == {"IE": DIFFERENCING, "LU": SMALL}
+
+
+def test_units_equal_to_records_decide_as_the_records_do_on_a_cell_of_each_kind() -> None:
+    histogram = _histogram_statistic(
+        _histogram("IE", [20, 20, 20, 20]), _histogram("GB", [12, 12, 12, 12]), group_by="market"
+    )
+    quantile = _binned(
+        _quantile("IE", 80, 1, 20, 40), _quantile("GB", 48, 1, 12, 24), group_by="market"
+    )
+    held = {
+        WHOLE: _held(128, 32, 32, 32, 32),
+        ("market", "IE"): _held(80, 20, 20, 20, 20),
+        ("market", "GB"): _held(48, 12, 12, 12, 12),
+    }
+    assert _check(histogram, quantile, total=128, units=held) == _check(
+        histogram, quantile, total=128
+    )
+
+
+@pytest.mark.parametrize(
+    "units, message",
+    [
+        pytest.param({}, "no units for row", id="the whole is missing"),
+        pytest.param({WHOLE: _held(40, 20, 20, 20)}, "other cells than", id="too few cells"),
+        pytest.param(
+            {WHOLE: _held(40, 20, 20, 20, 20, 20)}, "other cells than", id="too many cells"
+        ),
+        pytest.param(
+            {WHOLE: _held(-5, 20, 20, 20, 20)}, "its size are not a count", id="size below 0"
+        ),
+        pytest.param(
+            {WHOLE: _held(40, 20, -5, 20, 20)}, "its cell 1 are not a count", id="cell below 0"
+        ),
+        pytest.param(
+            {WHOLE: _held(40, 20, 20, 20, 20, below=-5)},
+            "its below are not a count",
+            id="below < 0",
+        ),
+        pytest.param(
+            {WHOLE: RowUnits(size=40, cells=(20, 20.0, 20, 20))},  # type: ignore[arg-type]
+            "its cell 1 are not a count",
+            id="a float",
+        ),
+        pytest.param(
+            {WHOLE: RowUnits(size=40, cells=(20, True, 20, 20))},
+            "its cell 1 are not a count",
+            id="a bool",
+        ),
+        pytest.param(
+            {WHOLE: RowUnits(size="40", cells=(20, 20, 20, 20))},  # type: ignore[arg-type]
+            "its size are not a count",
+            id="a string",
+        ),
+        pytest.param(
+            {WHOLE: _held(31337, 20, 20, 20, 20)}, "more units than records in its size", id="size"
+        ),
+        pytest.param(
+            {WHOLE: _held(40, 20, 31337, 20, 20)},
+            "more units in its cell 1 than",
+            id="a cell over the row",
+        ),
+        pytest.param(
+            {WHOLE: _held(40, 20, 20, 20, 20, above=31337)}, "more units in its above", id="above"
+        ),
+        pytest.param(
+            {WHOLE: _held(40, 20, 20, 20, 20, below=31337)}, "more units in its below", id="below"
+        ),
+    ],
+)
+def test_units_that_cannot_describe_the_records_are_refused_without_a_count(
+    units: Dict[Tuple[str, str], RowUnits], message: str
+) -> None:
+    histogram = _histogram_statistic(_histogram("", [20, 20, 20, 20]))
+    with pytest.raises(ValueError, match=message) as refused:
+        _check(histogram, total=80, units=units)
+    assert "31337" not in str(refused.value) and "-5" not in str(refused.value)
+
+
+def test_units_in_a_cell_that_outnumber_its_records_are_refused() -> None:
+    histogram = _histogram_statistic(_histogram("", [20, 8, 20, 20]))
+    with pytest.raises(ValueError, match="more units than records in cell 1") as refused:
+        _check(histogram, total=68, units={WHOLE: _held(40, 20, 9, 20, 20)})
+    assert "9" not in str(refused.value).replace("cell 1", "")
+
+
+@pytest.mark.parametrize(
+    "cells, message",
+    [
+        pytest.param((14, 14, 14), None, id="within its records"),
+        pytest.param((21, 14, 14), "more units than records below its bin", id="below"),
+        pytest.param((14, 21, 14), "more units than records its bin", id="in"),
+        pytest.param((14, 14, 21), "more units than records above its bin", id="above"),
+    ],
+)
+def test_a_quantile_2_group_whose_units_outnumber_its_records_is_refused(
+    cells: Tuple[int, int, int], message: Optional[str]
+) -> None:
+    # The cells below, in and above the bin hold 20, 20 and 20 records, 21 units in all of
+    # them in one: each cell here is a partition cell, so the count is the cell's.
+    statistic = _binned(_quantile("", 60, 1, 20, 40), edges=(0, 10, 20, 30))
+    units = {WHOLE: _held(40, *cells)}
+    if message is None:
+        (decision,) = _check(statistic, total=60, units=units)
+        assert _groups(decision) == {"": PUBLISHED}
+        return
+    with pytest.raises(ValueError, match=message):
+        _check(statistic, total=60, units=units)
+
+
+def test_a_quantile_1_without_witness_units_is_refused_when_units_are_given() -> None:
+    statistic = _ranked(_witnessed("", 40, 25, 17, 27))
+    with pytest.raises(ValueError, match="no witness units"):
+        _check(statistic, total=40, units={WHOLE: _held(30)})
+    # No units given: nothing is read.
+    (decision,) = _check(statistic, total=40)
+    assert _groups(decision) == {"": PUBLISHED}
+
+
+@pytest.mark.parametrize(
+    "found, message",
+    [
+        pytest.param((12, 10), "not three counts", id="two counts"),
+        pytest.param((12, -5, 12), "not three counts", id="a negative"),
+        pytest.param((12, 10.0, 12), "not three counts", id="a float"),  # type: ignore[arg-type]
+        pytest.param((18, 10, 12), "more units than records below its witness", id="below"),
+        pytest.param((12, 11, 12), "more units than records holding it", id="holding"),
+        pytest.param((12, 10, 14), "more units than records above it", id="above"),
+        pytest.param(
+            (12, 10, 31), "more units than records above it", id="above, more than the row"
+        ),
+    ],
+)
+def test_witness_units_that_cannot_be_true_are_refused(
+    found: Tuple[int, ...], message: str
+) -> None:
+    statistic = _ranked(_witnessed("", 40, 25, 17, 27), witness_units={"": found})  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match=message) as refused:
+        _check(statistic, total=40, units={WHOLE: _held(30)})
+    assert "-5" not in str(refused.value)
+
+
+def test_witness_units_beyond_the_rows_units_are_refused() -> None:
+    statistic = _ranked(_witnessed("", 40, 25, 17, 27), witness_units={"": (12, 10, 12)})
+    with pytest.raises(ValueError, match="than in the row"):
+        _check(statistic, total=40, units={WHOLE: _held(11)})
+
+
+def test_a_grouped_row_the_check_reasons_about_must_have_units() -> None:
+    histogram = _histogram_statistic(
+        _histogram("IE", [20, 20, 20, 20]), _histogram("GB", [10, 10, 10, 10]), group_by="market"
+    )
+    units = {
+        WHOLE: _held(60, 30, 30, 30, 30),
+        ("market", "IE"): _held(50, 20, 20, 20, 20),
+    }
+    with pytest.raises(ValueError, match="no units for row .*GB"):
+        _check(histogram, total=120, units=units)
+
+
+def test_units_outside_a_partition_of_levels_are_refused() -> None:
+    statistic = _level_statistic(_levels("", [20, 20, 20, 20]))
+    with pytest.raises(ValueError, match="no range to lie outside"):
+        _check(statistic, total=80, units={WHOLE: _held(30, 20, 20, 20, 20, above=3)})

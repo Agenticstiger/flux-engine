@@ -627,7 +627,27 @@ def _decide_against_slice(
     from flux_engine.concordance.boundary.slice import read_slice
     from flux_engine.concordance.boundary.store import BoundaryStore
     from flux_engine.concordance.record import Ed25519Signer, SyntheticReference, build_record
-    from flux_engine.concordance.verifier import ClearStatistic
+    from flux_engine.concordance.verifier import ClearStatistic, slice_refusal
+
+    # Before the slice is read and a state committed from it: a committed slice holds one table,
+    # and a relationship's statistics are over two (ADR 0011, step 3), so the emit is withheld
+    # rather than shipped with a statistic nobody checked.
+    declared = slice_refusal(compiled.block)
+    if declared is not None:
+        return EmitOutcome(
+            decision=GateDecision(
+                action=GateAction.WITHHOLD,
+                expose_id=expose_id,
+                checks=(
+                    *binding,
+                    GateCheck(
+                        "fidelity.relationships", False, f"{declared.code}: {declared.reason}"
+                    ),
+                ),
+                code=FLX_8001.code,
+            ),
+            scored=_not_compared(scored, f"{declared.code}: {declared.reason}"),
+        )
 
     rows, reference = read_slice(slice_uri, maximum=compiled.block.records.maximum)
     # The blinding value, the stateOrdinal and the commitment time all
@@ -1377,8 +1397,16 @@ def _withheld_summary(
                     # nor the columns nor the margin it landed outside of,
                     # so the reader had to open the bundle's fidelity
                     # block to learn what had just been refused.
-                    columns = ", ".join(outcome.columns)
                     declared = ", ".join(f"{k}={v}" for k, v in sorted(outcome.tolerance.items()))
+                    if outcome.reason is not None:
+                        # A statistic over a relationship has no margin to be outside of: the run
+                        # did not compare it, and the reason says why.
+                        lines.append(
+                            f"  - property {outcome.property_id} ({outcome.described}): "
+                            f"{outcome.outcome}, not compared: it {outcome.reason} "
+                            f"(declared {declared})"
+                        )
+                        continue
                     verdict = (
                         f"refused, not compared ({refused[outcome.property_id]}; "
                         f"declared {declared})"
@@ -1387,8 +1415,7 @@ def _withheld_summary(
                         f"(declared {declared})"
                     )
                     lines.append(
-                        f"  - property {outcome.property_id} ({outcome.kind.value} of "
-                        f"{columns}): {verdict}"
+                        f"  - property {outcome.property_id} ({outcome.described}): {verdict}"
                     )
             for refusal in evaluation.refusals:
                 lines.append(f"  - {refusal.code}: {refusal.reason}")

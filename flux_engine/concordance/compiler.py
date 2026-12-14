@@ -55,9 +55,11 @@ from flux_engine.concordance.predicate import (
     FidelityBlock,
     PropertyDeclaration,
     PropertyKind,
+    RelationsSchema,
     ToleranceKind,
     parse_fidelity_block,
 )
+from flux_engine.concordance.relations import relations_from_contract
 from flux_engine.core.canonical import nfc
 from flux_engine.core.digest import DigestRef, digest_of_document
 from flux_engine.core.errors import FluxError
@@ -479,6 +481,7 @@ def compile_fidelity(
     expose: ExposeSchema,
     extension: Optional[Mapping[str, Any]] = None,
     block: Optional[FidelityBlock] = None,
+    relations: Optional[RelationsSchema] = None,
     capacity_bits: int = DEFAULT_FIELD_CAPACITY_BITS,
 ) -> CompiledFidelity:
     """Compile the fidelity block of *emit* against *expose*.
@@ -491,7 +494,11 @@ def compile_fidelity(
     before anything is hashed -- so the file and the in-process call
     produce the same ``H``.
 
-    Parses the block when one is not supplied, takes ``H`` and ``G``, then
+    Parses the block when one is not supplied, against *relations*: the facts of the
+    contract a ``relationships`` entry is checked against (ADR 0011, step 3). Left out, they
+    are read from *contract*
+    (:func:`~flux_engine.concordance.relations.relations_from_contract`), so no caller can
+    parse a block without the contract that answers it. Takes ``H`` and ``G``, then
     compiles every property's ``ε`` and ``τ′`` and bounds the
     intermediates its comparison forms. Raises ``FLX-5002`` when an
     epsilon is not smaller than its tolerance and ``FLX-5001`` when an
@@ -518,6 +525,11 @@ def compile_fidelity(
             fidelity_without_hidden(raw, extension),
             expose=expose,
             allow_no_columns=may_declare_no_column(extension),
+            relations=(
+                relations
+                if relations is not None
+                else relations_from_contract(contract, expose.expose_id)
+            ),
         )
 
     columns = tuple(nfc(str(name)) for name in expose.column_names)

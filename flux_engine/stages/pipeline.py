@@ -63,6 +63,7 @@ from flux_engine.concordance.predicate import (
     expose_from_contract,
     parse_fidelity_block,
 )
+from flux_engine.concordance.relations import relations_from_contract
 from flux_engine.core import kernel2
 from flux_engine.core import kernels as _kernels
 from flux_engine.core.canonical import canonicalise, nfc
@@ -1961,10 +1962,12 @@ def parse_declared_fidelity(resolved: ResolvedEmit) -> Optional[FidelityBlock]:
 
 def _parsed_fidelity(resolved: ResolvedEmit) -> FidelityBlock:
     """*resolved*'s declared fidelity block, parsed; a snapshot's may declare no column."""
+    contract, expose = _declared_contract(resolved)
     return parse_fidelity_block(
         canonicalise(resolved.written_fidelity),
-        expose=_declared_contract(resolved)[1],
+        expose=expose,
         allow_no_columns=may_declare_no_column(resolved.extension),
+        relations=relations_from_contract(contract, resolved.expose_id),
     )
 
 

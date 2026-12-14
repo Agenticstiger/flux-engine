@@ -45,6 +45,7 @@ __all__ = [
     "FLX_5034",
     "FLX_5035",
     "FLX_5037",
+    "FLX_5039",
     "FLX_8001",
     "FLX_8002",
     "FLX_8003",
@@ -117,6 +118,18 @@ FLX_5037: ErrorCode = register(
     "against a committed slice instead.",
 )
 
+FLX_5039: ErrorCode = register(
+    "FLX-5039",
+    "a committed slice cannot answer a relationship's statistics",
+    "A fidelity block's relationships entry (SEAM-FIDELITY-SPEC section 2, ADR 0011) "
+    "declares statistics over the rows of a child table joined to its parent's. A "
+    "committed slice holds one table, so those statistics are checked only against a "
+    "profile, and a check against a slice that finds the declaration refuses it rather "
+    "than leave a statistic the owner believes was checked unchecked. Check the run "
+    "against its pinned profile, or take the relationships entry out of the block to "
+    "check the rest against the slice.",
+)
+
 FLX_8001: ErrorCode = register(
     "FLX-8001",
     "the ship gate withheld the bundle",
@@ -173,6 +186,7 @@ OWNED_CODES: tuple[ErrorCode, ...] = (
     FLX_5034,
     FLX_5035,
     FLX_5037,
+    FLX_5039,
     FLX_8001,
     FLX_8002,
     FLX_8003,
