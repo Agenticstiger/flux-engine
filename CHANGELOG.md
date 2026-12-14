@@ -22,6 +22,17 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
 ## Unreleased
 
+### Added
+
+- Schema-driven properties of `spec.clock` and `spec.clone` (FLUX 0.6.0, RFC-11). A `clock` and a `clone` that
+  `hypothesis-jsonschema` generates from the published schema never make the reference validator's clone check raise;
+  a block built from the Simulation's own emit, columns and skill is accepted; and a block that breaks one of eight
+  rules (a stream that is no emit, a window that is not a whole number of ticks, an open key that names no emit, a
+  `times` range that does not hold 1, a `by` that names no column, a zero tick, an `agentic` skill that is not in
+  `skills[]`, or an `agentic` budget window that schedules more calls than the policy's tokens allow) is refused with
+  a message that names it. Three committed regression cases replay on every pull request. Tests only: no run, plan or
+  digest changes.
+
 ### Changed
 
 - The fidelity bench page quotes the CI run's figures for all three CRC excerpts at epsilon 1, 5 and 10, and the
