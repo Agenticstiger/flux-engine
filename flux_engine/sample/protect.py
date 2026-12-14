@@ -104,11 +104,26 @@ _ACCESS = ("allow", "deny", "mask")
 #: The keys FLUID's ``exposePolicy`` defines at each level the view reads, across the versions
 #: it reads (0.7.3 to 0.7.7, where every level is closed). A key outside them is refused: a
 #: misspelt ``columnRestriction`` would otherwise leave a column shown raw under a protected view.
+#: Of the keys of ``policy.privacy``, ``contributorKey``, ``sensitiveSums`` and ``perturbation``
+#: (0.7.7) say how a profile releases the sums of sensitive columns and how a distortion draws its
+#: factors. They change no value a row shows, so the view accepts them and reads none, as it does
+#: ``labels`` and ``tags``; the masking strategies of that release (``scale``, ``shift``,
+#: ``permute``) are not read either, and ``_masking`` refuses a rule that names one.
 _POLICY_KEYS_BY_RULE: Dict[str, FrozenSet[str]] = {
     "policy": frozenset(
         {"agentPolicy", "authn", "authz", "classification", "labels", "privacy", "tags"}
     ),
-    "policy.privacy": frozenset({"labels", "masking", "rowLevelPolicy", "tags"}),
+    "policy.privacy": frozenset(
+        {
+            "contributorKey",
+            "labels",
+            "masking",
+            "perturbation",
+            "rowLevelPolicy",
+            "sensitiveSums",
+            "tags",
+        }
+    ),
     "policy.authz": frozenset(
         {"columnRestrictions", "labels", "readers", "rowFilters", "tags", "writers"}
     ),

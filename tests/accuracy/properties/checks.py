@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import decimal
 import re
+from copy import deepcopy
 from datetime import date
 from decimal import ROUND_UP, Context, Decimal, localcontext
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
@@ -35,6 +36,7 @@ __all__ = [
     "CHECKS",
     "check_ambient_decimal_context",
     "check_arrival_gap_scaling",
+    "check_clone_spec",
     "check_column_order",
     "check_exponential_scaling",
     "check_fluid_columns",
@@ -480,6 +482,50 @@ def check_persona_spec(inp: Mapping[str, Any]) -> str:
     return "ok"
 
 
+def check_clone_spec(inp: Mapping[str, Any]) -> str:
+    """A schema-valid ``clock`` and ``clone`` in a Simulation: the validator's clone check says why not, or says nothing.
+
+    The members go into the small bundle's Simulation, pinned to FLUX 0.6.0 for them, and the reference
+    validator's clone check (RFC-11) reads it. ``inp["expect"]`` is absent for the property that holds for any
+    document, ``"accepted"`` for a block that states what RFC-11 requires, or ``{"refused": text}`` for a block
+    that breaks one rule, whose message carries ``text``. A block with an ``agentic`` member goes into a Simulation
+    whose fidelity is ``agentic``, which the schema requires beside it.
+    """
+    small = support.small_world()
+    bundle = small.bundle
+    document = deepcopy(small.cast.simulation)
+    document["fluxVersion"] = "0.6.0"
+    spec = document["spec"]
+    spec["clone"] = deepcopy(inp["clone"])
+    if inp.get("clock") is not None:
+        spec["clock"] = deepcopy(inp["clock"])
+    if "agentic" in spec["clone"]:
+        spec["fidelity"] = "agentic"
+    refused = [
+        f"{error.json_path}: {error.message}"
+        for error in bundle.flux_validator.iter_errors(document)
+    ]
+    if refused:
+        raise support.HarnessError(
+            f"the strategy built a Simulation that the FLUX schema refuses: {refused[:2]}"
+        )
+    held = bundle.flux_docs, bundle.errors
+    bundle.flux_docs, bundle.errors = {document["id"]: document}, []
+    try:
+        bundle.check_clone()
+        messages = list(bundle.errors)
+    finally:
+        bundle.flux_docs, bundle.errors = held
+    expect = inp.get("expect")
+    if expect == "accepted":
+        assert not messages, f"a block that states what RFC-11 requires was refused: {messages[:3]}"
+    elif expect is not None:
+        assert any(
+            expect["refused"] in message for message in messages
+        ), f"expected a refusal that says {expect['refused']!r}, got {messages[:3]}"
+    return "refused" if messages else "ok"
+
+
 #: Property name -> check, for the regression replay.
 CHECKS = {
     "mr1_generator_same_bytes": check_generator_same_bytes,
@@ -493,4 +539,5 @@ CHECKS = {
     "mr5_world_added_trait": check_world_added_trait,
     "schema_fluid_columns": check_fluid_columns,
     "schema_flux_persona": check_persona_spec,
+    "schema_flux_clone": check_clone_spec,
 }
