@@ -1,0 +1,25 @@
+{
+  "baseSeed": 0,
+  "input": {
+    "clock": null,
+    "clone": {
+      "agentic": {
+        "budgetWindow": "P5D",
+        "endpoint": "http://127.0.0.1:8080",
+        "scenario": {
+          "every": "P1D",
+          "skill": "journey-improviser"
+        }
+      },
+      "streams": [
+        "payment_recovery_moment"
+      ]
+    },
+    "expect": {
+      "refused": "above agentPolicy.tokenBudget"
+    }
+  },
+  "note": "five calls a window at 50,000 tokens each against a policy of 200,000",
+  "property": "schema_flux_clone",
+  "tier": "hand-written"
+}

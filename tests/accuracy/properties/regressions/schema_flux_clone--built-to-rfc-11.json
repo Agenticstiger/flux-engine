@@ -1,0 +1,30 @@
+{
+  "baseSeed": 0,
+  "input": {
+    "clock": {
+      "tick": "PT6H"
+    },
+    "clone": {
+      "open": {
+        "payment_recovery_moment.amount.mean": {
+          "by": [
+            "market"
+          ],
+          "klPerWindow": "1.5",
+          "times": [
+            "0.5",
+            "2"
+          ]
+        }
+      },
+      "streams": [
+        "payment_recovery_moment"
+      ],
+      "window": "P7D"
+    },
+    "expect": "accepted"
+  },
+  "note": "a clock, a window of whole ticks and one open parameter whose times hold 1",
+  "property": "schema_flux_clone",
+  "tier": "hand-written"
+}

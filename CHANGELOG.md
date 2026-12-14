@@ -22,6 +22,17 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
 ## Unreleased
 
+### Added
+
+- Schema-driven properties of `spec.clock` and `spec.clone` (FLUX 0.6.0, RFC-11). A `clock` and a `clone` that
+  `hypothesis-jsonschema` generates from the published schema never make the reference validator's clone check raise;
+  a block built from the Simulation's own emit, columns and skill is accepted; and a block that breaks one of eight
+  rules (a stream that is no emit, a window that is not a whole number of ticks, an open key that names no emit, a
+  `times` range that does not hold 1, a `by` that names no column, a zero tick, an `agentic` skill that is not in
+  `skills[]`, or an `agentic` budget window that schedules more calls than the policy's tokens allow) is refused with
+  a message that names it. Three committed regression cases replay on every pull request. Tests only: no run, plan or
+  digest changes.
+
 ### Changed
 
 - The fidelity bench page quotes the CI run's figures for all three CRC excerpts at epsilon 1, 5 and 10, and the
@@ -37,6 +48,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   and turned a run red on noise alone. A route label the bench does not make is refused. A memorising self-test row
   (2% of the real rows copied in) must fail it; a 0.5% copy on tx2019 is below the MST bar (the gate catches 1% or
   more there). The k-marginal bar and the two known gaps are unchanged. No run, plan or digest changes.
+- `fluxsim sample --view protected` no longer refuses a contract that carries the FLUID 0.7.7 `policy.privacy` keys
+  `contributorKey`, `sensitiveSums` and `perturbation` (FLX-3415, "has key ..., which FLUID's policy does not
+  define"). They say how a profile releases the sums of sensitive columns and how a distortion draws its factors, so
+  they change no value a row shows, and the view reads none of them. A misspelt key beside them is still refused, and
+  so is a masking strategy `scale`, `shift` or `permute`. No run, plan or digest changes.
 
 ## 0.16.0 - 2026-12-07
 
