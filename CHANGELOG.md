@@ -48,6 +48,11 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   and turned a run red on noise alone. A route label the bench does not make is refused. A memorising self-test row
   (2% of the real rows copied in) must fail it; a 0.5% copy on tx2019 is below the MST bar (the gate catches 1% or
   more there). The k-marginal bar and the two known gaps are unchanged. No run, plan or digest changes.
+- `fluxsim sample --view protected` no longer refuses a contract that carries the FLUID 0.7.7 `policy.privacy` keys
+  `contributorKey`, `sensitiveSums` and `perturbation` (FLX-3415, "has key ..., which FLUID's policy does not
+  define"). They say how a profile releases the sums of sensitive columns and how a distortion draws its factors, so
+  they change no value a row shows, and the view reads none of them. A misspelt key beside them is still refused, and
+  so is a masking strategy `scale`, `shift` or `permute`. No run, plan or digest changes.
 
 ## 0.16.0 - 2026-12-07
 
