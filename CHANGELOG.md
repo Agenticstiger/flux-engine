@@ -38,6 +38,22 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   (2% of the real rows copied in) must fail it; a 0.5% copy on tx2019 is below the MST bar (the gate catches 1% or
   more there). The k-marginal bar and the two known gaps are unchanged. No run, plan or digest changes.
 
+### Security
+
+- A binding location that carries a credential no longer puts it in a run's lineage or in its provenance record.
+  The dataset an expose is written to was named as `scheme://user:password@host:port`, in every OpenLineage event
+  `apply` writes (`lineage.ndjson`, and any receiver) and in `column-provenance.json`. The user information of a URL
+  is now left out of the namespace, as OpenLineage's naming leaves it out (`postgresql://host:5432`), and an Azure
+  storage URL keeps its container (`abfss://{container}@{account}.dfs.core.windows.net`); a query and a fragment were
+  never part of the name. A location that holds a credential the name cannot drop names the expose by its id under
+  the `flux` namespace, as an expose with no location is named: an `@` past a URL's host, user information in a JDBC
+  URL or in `//user:password@host`, and a credential-named value or a pasted key (`password=`, the `;password=` of a
+  SQL Server URL, an access key id) in the host or path a name would keep, or anywhere in a location that is no URL.
+  So is a location given as a mapping or a list, or keyed by a credential's name, which no FLUID binding declares. A plan whose record names such a dataset says so with
+  `lineageNames: "withoutCredentials"`, which its digest covers. A plan whose locations hold no credential keeps its
+  bytes, and a plan recorded before replays as it was made, while its run's lineage events leave the credential
+  out too. No golden moves.
+
 ## 0.16.0 - 2026-12-07
 
 Confidentiality profiles, a contract check, and scorecards for runs without a profile. Profile format 1-7-0 carries a

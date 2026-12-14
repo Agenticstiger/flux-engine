@@ -258,13 +258,17 @@ def _shortfall_entry(
     return {"declaredRows": pick.declared_rows, "shortfall": pick.declared_rows - pick.rows}
 
 
-def column_provenance_text(result: "_pipeline.PipelineResult") -> str:
+def column_provenance_text(
+    result: "_pipeline.PipelineResult", *, with_credentials: bool = False
+) -> str:
     """The exact text of ``column-provenance.json`` for *result*.
 
     One function for the two stages that need it: ``plan`` hashes it into
     ``plan.json`` and ``apply`` writes it, so the file on disk is the file the
     plan's digest was taken over, by construction and not by two builders
     agreeing. It is a function of the bundle's declarations and nothing else.
+    *with_credentials* names each dataset as a plan without ``lineageNames``
+    was made (:data:`LINEAGE_NAMES_PLAN_KEY`).
     """
     return render_document(
         build_provenance_document(
@@ -273,7 +277,9 @@ def column_provenance_text(result: "_pipeline.PipelineResult") -> str:
                 (
                     outcome.coverage,
                     dataset_for_expose(
-                        outcome.resolved.contract_document, outcome.resolved.expose_id
+                        outcome.resolved.contract_document,
+                        outcome.resolved.expose_id,
+                        with_credentials=with_credentials,
                     ),
                 )
                 for outcome in result.emits
@@ -508,6 +514,27 @@ def _projected_read_entries(result: "_pipeline.PipelineResult") -> Dict[str, Any
     return {}
 
 
+#: ``plan.json``'s key for a plan in which a dataset ``column-provenance.json`` names leaves out a
+#: credential its binding location carries (the user information of a URL, or the whole location
+#: when the credential cannot be dropped): ``"withoutCredentials"``. Present only when some name
+#: left one out, so every other plan keeps its bytes and its planDigest. A recorded plan without it
+#: replays as it was made, each dataset named as its location is written
+#: (:func:`flux_engine.stages.apply.plan_lineage_names`).
+LINEAGE_NAMES_PLAN_KEY = "lineageNames"
+LINEAGE_NAMES_WITHOUT_CREDENTIALS = "withoutCredentials"
+
+
+def _lineage_name_entries(result: "_pipeline.PipelineResult") -> Dict[str, Any]:
+    """``lineageNames``, only for a plan whose provenance record names a dataset without a credential."""
+    for outcome in result.emits:
+        if outcome.coverage is None:
+            continue
+        expose = (outcome.resolved.contract_document, outcome.resolved.expose_id)
+        if dataset_for_expose(*expose) != dataset_for_expose(*expose, with_credentials=True):
+            return {LINEAGE_NAMES_PLAN_KEY: LINEAGE_NAMES_WITHOUT_CREDENTIALS}
+    return {}
+
+
 def _end_share_entries(result: "_pipeline.PipelineResult") -> Dict[str, Any]:
     """``historyEndShare``, only for a plan that allots a history's ``end`` a share of every entity.
 
@@ -618,6 +645,7 @@ def build_plan_document(result: "_pipeline.PipelineResult") -> Dict[str, Any]:
         **_version_count_entries(result),
         **_projected_given_entries(result),
         **_projected_read_entries(result),
+        **_lineage_name_entries(result),
         **(
             {
                 REFERENCES_PLAN_KEY: {
