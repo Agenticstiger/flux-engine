@@ -70,6 +70,17 @@ def test_joined_row_statistics_grade_p1_and_the_evidence_states_the_owner_s_choi
     assert not [reason for reason in graded.reasons if "does not know" in reason], graded.reasons
 
 
+def test_withheld_joined_row_statistics_still_state_the_owner_s_choice() -> None:
+    # The choice is the owner's whatever the check decided: a document whose joined-row
+    # tables are all withheld, each written C, grades as one that publishes them.
+    document = _joined_rows(_load("profile-example.json"))
+    for statistic in document["relationships"][0]["rules"][0]["statistics"]:
+        statistic["groups"] = [{"group": "", "status": "C"}]
+    graded = grade_profile(document, pinned=True)
+    assert graded.pattern is Pattern.P1
+    assert CHOSEN_JOINED_ROWS in graded.reasons
+
+
 def test_a_profile_without_joined_row_statistics_states_no_choice() -> None:
     document = copy.deepcopy(_load("profile-example.json"))
     document["_schemaURL"] = SCHEMA_URL_1_8_0
