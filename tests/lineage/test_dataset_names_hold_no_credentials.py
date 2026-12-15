@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Any, Dict
+from typing import Any, Callable, Dict
 
 import pytest
 
@@ -397,18 +397,43 @@ def test_the_binding_helper_names_no_dataset_for_a_location_it_cannot_clean() ->
     )
 
 
+def _cpu_seconds(call: Callable[[], object], runs: int = 3) -> float:
+    """The least CPU time of *runs* runs of *call*.
+
+    CPU time and not wall-clock time, so that a machine busy with other jobs does not move it, and the
+    least of several runs, so that a run which lost its core in the middle is not the one measured. A
+    run that already takes seconds is not repeated.
+    """
+    best = float("inf")
+    for _ in range(runs):
+        started = time.process_time()
+        call()
+        elapsed = time.process_time() - started
+        best = min(best, elapsed)
+        if elapsed > 2.0:
+            break
+    return best
+
+
 @pytest.mark.parametrize(
-    "run",
+    "unit",
     [
-        pytest.param("a" * 100_000, id="letters"),
-        pytest.param("1" * 100_000, id="digits"),
-        pytest.param("a_" * 50_000, id="letters and underscores"),
-        pytest.param("a-" * 50_000, id="letters and hyphens"),
+        pytest.param("a", id="letters"),
+        pytest.param("1", id="digits"),
+        pytest.param("a_", id="letters and underscores"),
+        pytest.param("a-", id="letters and hyphens"),
     ],
 )
-def test_a_very_long_location_is_checked_in_linear_time(run: str) -> None:
+def test_the_time_to_name_a_long_location_grows_in_proportion_to_its_length(unit: str) -> None:
     """A run of scheme characters was scanned from each of its characters: time quadratic in its length."""
-    for location in (f"s3://library-loans/{run}", f"//{run}", run):
-        started = time.perf_counter()
-        assert dataset_ref_for_binding(location) is not None
-        assert time.perf_counter() - started < 1.0
+
+    def name(length: int) -> float:
+        run = unit * (length // len(unit))
+        locations = (f"s3://library-loans/{run}", f"//{run}", run)
+        assert all(dataset_ref_for_binding(location) is not None for location in locations)
+        return _cpu_seconds(lambda: [dataset_ref_for_binding(location) for location in locations])
+
+    small, large = name(50_000), name(100_000)
+    assert large < 3 * max(small, 0.02), (small, large)
+    # A backstop that does not depend on the first reading: the scan from every character took minutes here.
+    assert large < 20.0, large

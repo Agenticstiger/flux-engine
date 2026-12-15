@@ -15,6 +15,7 @@ from __future__ import annotations
 import random
 import re
 import time
+from typing import Callable
 
 import pytest
 
@@ -58,18 +59,41 @@ def test_the_scan_agrees_on_chosen_texts(text: str) -> None:
     assert _rests(credentials._URL_AT, text) == _rests(_UNANCHORED, text)
 
 
+def _cpu_seconds(call: Callable[[], object], runs: int = 3) -> float:
+    """The least CPU time of *runs* runs of *call*.
+
+    CPU time and not wall-clock time, so that a machine busy with other jobs does not move it, and the
+    least of several runs, so that a run which lost its core in the middle is not the one measured. A
+    run that already takes seconds is not repeated.
+    """
+    best = float("inf")
+    for _ in range(runs):
+        started = time.process_time()
+        call()
+        elapsed = time.process_time() - started
+        best = min(best, elapsed)
+        if elapsed > 2.0:
+            break
+    return best
+
+
 @pytest.mark.parametrize("unit", ["a", "1", "a-", "a.", "+a", "a_", "a/"])
-def test_the_scan_takes_linear_time_on_a_long_text(unit: str) -> None:
-    text = unit * (200_000 // len(unit))
-    started = time.perf_counter()
-    assert list(credentials._URL_AT.finditer(text)) == []
-    assert credentials.credential_value(text) is False
-    assert time.perf_counter() - started < 2.0
+def test_the_scan_takes_time_in_proportion_to_the_length_of_a_text(unit: str) -> None:
+    """Twice the text takes about twice the time; a scan that starts at every character takes four times."""
+
+    def read(length: int) -> float:
+        text = unit * (length // len(unit))
+        return _cpu_seconds(
+            lambda: (list(credentials._URL_AT.finditer(text)), credentials.credential_value(text))
+        )
+
+    small, large = read(100_000), read(200_000)
+    assert large < 3 * max(small, 0.02), (small, large)
+    # A backstop that does not depend on the first reading: the scan from every character took 25 s here.
+    assert large < 20.0, large
 
 
 def test_a_text_the_size_of_a_contract_file_is_read_in_bounded_time() -> None:
     """A contract file may hold 4 MiB, and a binding location may be all of it: seconds, not hours."""
     text = "a" * (4 * 1024 * 1024)
-    started = time.perf_counter()
-    assert credentials.credential_value(text) is False
-    assert time.perf_counter() - started < 30.0
+    assert _cpu_seconds(lambda: credentials.credential_value(text), runs=1) < 30.0
