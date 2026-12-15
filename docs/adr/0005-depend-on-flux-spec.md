@@ -42,6 +42,12 @@ window the engine does not read yet; it stays correct under both lines.
 **Amended 2026-12-06:** the range is `flux-spec>=0.6.0,<0.7`. The engine now implements FLUX 0.6.0 and
 refuses any earlier release.
 
+**Amended 2026-12-15:** the range is `flux-spec>=0.6.1,<0.7`. 0.6.1 is the first release whose FLUID 0.7.7
+preview is the one forge-cli 0.50 writes for: it accepts a contract's `contributorKey`, the masking
+strategies `scale`, `shift` and `permute`, a consumer's `audience` and `clearance`, `sensitiveSums`,
+`perturbation`, `condition` rules and an expose's `producer`. With 0.6.0, `fluxsim init` refuses such a
+contract (`FLX-3105`).
+
 ## Context
 
 The FLUX offline reference validator, the RFC-04 enforcement gate, and the

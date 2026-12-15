@@ -1,0 +1,42 @@
+fluidVersion: "0.7.7"
+kind: DataProduct
+id: gym.dues
+name: Gym dues
+metadata:
+  owner:
+    team: gym-team
+consumers:
+  - name: partner_portal
+    type: application
+    audience: external
+    clearance: internal
+exposes:
+  - exposeId: dues
+    kind: table
+    binding:
+      platform: local
+      format: parquet
+      location: { path: ./out/dues.parquet }
+    policy:
+      privacy:
+        contributorKey: [club]
+        masking:
+          - { column: amount, strategy: scale, params: { family: money_2 } }
+          - { column: paid_on, strategy: shift }
+          - { column: region, strategy: permute }
+    semantics:
+      dimensions:
+        - { name: region, type: categorical }
+        - { name: club, type: categorical }
+    contract:
+      schema:
+        - name: amount
+          type: decimal(10,2)
+          sensitivity: confidential
+          validationRules:
+            - { type: range, constraint: ">= 0 and <= 1000" }
+        - { name: paid_on, type: date, sensitivity: confidential }
+        - name: club
+          type: "enum('club00','club01','club02','club03','club04','club05','club06','club07','club08','club09','club10','club11')"
+          sensitivity: confidential
+        - { name: region, type: "enum('north', 'south', 'west')", sensitivity: confidential }

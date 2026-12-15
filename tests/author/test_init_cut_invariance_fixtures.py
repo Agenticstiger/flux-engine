@@ -11,7 +11,9 @@ names, and by the ledger's statistics in the state unused as a release drops the
 (:func:`tests.author._cut.release_units`).
 
 It checks the pairs the repository holds, not every profile: a statistic read by a shape no fixture
-holds is not found here.
+holds is not found here. A profile with a ``confidentiality`` block is left out: the block names
+statistics by pointer, a cut leaves those pointers reaching nothing, and the reader refuses the cut
+profile (``test_a_cut_leaves_a_confidentiality_block_pointing_at_nothing`` pins that).
 """
 
 from __future__ import annotations
@@ -22,7 +24,9 @@ from typing import Any, List
 
 import pytest
 
-from ._cut import broken_cuts
+from tests.cli.test_init_ledger_entries import _drop
+
+from ._cut import broken_cuts, init_profile, listed_unused
 
 pytestmark = pytest.mark.integration
 
@@ -51,8 +55,21 @@ def test_a_release_cut_by_the_unused_list_gives_the_bundle_of_the_whole_profile(
     broken: List[str] = []
     for number, profile in enumerate(PROFILES):
         document = _document(profile)
-        if not isinstance(document, dict):
+        if not isinstance(document, dict) or "confidentiality" in document:
             continue
         found = broken_cuts(tmp_path / str(number), contract, document)
         broken += [f"{profile.relative_to(FIXTURES)}: {cut}" for cut in found]
     assert broken == []
+
+
+def test_a_cut_leaves_a_confidentiality_block_pointing_at_nothing(tmp_path: Path) -> None:
+    contract = FIXTURES / "dues-0-7-7" / "dues.fluid.yml"
+    document = _document(FIXTURES / "dues-0-7-7" / "dues.full.profile.json")
+    assert isinstance(document, dict) and "confidentiality" in document
+    whole = init_profile(tmp_path / "whole", contract, document)
+    assert whole.exit_code == 0, whole.stderr
+    unused = listed_unused(tmp_path / "whole" / "bundle")
+    assert unused
+    cut = init_profile(tmp_path / "cut", contract, _drop(document, unused))
+    assert (cut.exit_code, cut.error_code) == (1, "FLX-5036")
+    assert "confidentiality.sensitiveStatistics" in cut.stderr and "reaches nothing" in cut.stderr

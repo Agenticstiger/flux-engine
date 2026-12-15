@@ -463,11 +463,6 @@ def test_the_policy_keys_the_view_accepts_are_the_keys_fluid_defines() -> None:
         found["privacy.rowLevelPolicy"] |= keys(child(privacy, root, "rowLevelPolicy"), root)
         found["authz.columnRestrictions"] |= keys(child(authz, root, "columnRestrictions"), root)
         found["authz.rowFilters"] |= keys(child(authz, root, "rowFilters"), root)
-    # A flux-spec before 0.6.1 vendors a 0.7.7 preview without the three keys that a profile release
-    # reads. The view accepts them, so a package that lacks them is told so here: delete these lines
-    # when the engine requires flux-spec 0.6.1.
-    if tuple(int(part) for part in flux_spec.__version__.split(".")[:3]) < (0, 6, 1):
-        found["policy.privacy"] |= {"contributorKey", "perturbation", "sensitiveSums"}
     assert {name: set(known) for name, known in protect._POLICY_KEYS_BY_RULE.items()} == found
 
 

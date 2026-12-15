@@ -1129,7 +1129,7 @@ requires-dist = [
     { name = "duckdb", marker = "extra == 'dev'", specifier = ">=2.0.1,<2.1" },
     { name = "duckdb", marker = "extra == 'sql'", specifier = ">=2.0.1,<2.1" },
     { name = "flux-sim-engine", extras = ["sql"], marker = "extra == 'calibrate'" },
-    { name = "flux-spec", specifier = ">=0.6.0,<0.7" },
+    { name = "flux-spec", specifier = ">=0.6.1,<0.7" },
     { name = "flux-stats", editable = "packages/flux-stats" },
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.100,<6.172" },
     { name = "import-linter", marker = "extra == 'dev'", specifier = ">=2.0" },
@@ -1175,16 +1175,17 @@ mutation = [{ name = "mutmut", specifier = "==3.9.0" }]
 
 [[package]]
 name = "flux-spec"
-version = "0.6.0"
+version = "0.6.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jsonschema" },
     { name = "pyyaml" },
+    { name = "referencing" },
     { name = "rfc8785" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f5/72/dc2f279afed90f6120664f14bc89ebe0491f551cf72e204dd5c212cb5761/flux_spec-0.6.0.tar.gz", hash = "sha256:a41f87137c998da213209075da8a9b1683b63fb9bb88970ac8aba0e24abc12bd", size = 407439, upload-time = "2026-12-06T22:06:31.217Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a2/73/f660fbac2c7a41d7c7b02748a8eaecc150fd3967b2b0362d7b3a127d799d/flux_spec-0.6.1.tar.gz", hash = "sha256:764b24cc51ddd587fce8d667b1394dc13ae4ed544d8b12d7d7178e14b038bc29", size = 433077, upload-time = "2026-12-15T08:35:34.703Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/81/5e/0b67f656978e7e93bc0f4c69df171fd0cd7c8685b944e5e38ea7c42742fa/flux_spec-0.6.0-py3-none-any.whl", hash = "sha256:5ccf0dd422a105be0809a17046abbc8d6af0cd099b96a06cb299dfa4debdff6a", size = 412536, upload-time = "2026-12-06T22:06:29.727Z" },
+    { url = "https://files.pythonhosted.org/packages/1a/37/c839b2cd26742e1992351fdff9a825efcdd531771a20217e36f2b9e3296c/flux_spec-0.6.1-py3-none-any.whl", hash = "sha256:e94e2196c8838c7ef39667cef037d81a9a2614ea6721b14168019d3f15284cc0", size = 436300, upload-time = "2026-12-15T08:35:32.624Z" },
 ]
 
 [[package]]
