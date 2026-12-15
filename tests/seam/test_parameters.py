@@ -409,6 +409,35 @@ _OTHER_KEYS_BLOCK: Dict[str, Any] = {
 }
 
 
+def test_a_rule_s_target_and_its_relative_draw_are_counted() -> None:
+    # The settings fluxsim init writes from a relationship's joined-row statistics, and the same
+    # keys on a FLUX-side rule, steer the draw, so the register counts their numbers.
+    setting = {
+        "target": "5",
+        "distribution": {"of": "w - plot.y", "bins": ["-20", "0", "10"], "binWeights": ["3", "1"]},
+    }
+    block = {
+        "emits": {
+            "harvest": {
+                "invariants": {"weight_within_yield": copy.deepcopy(setting)},
+                "rules": [
+                    {"id": "r", "check": "w >= 0", "generates": "w", **copy.deepcopy(setting)}
+                ],
+            }
+        }
+    }
+    simulation = {"kind": "Simulation", "spec": {}, "extensions": {EXTENSION_NAMESPACE: block}}
+    numbers = declared_numbers(
+        {"sim": simulation}, simulation_id="sim", namespace=EXTENSION_NAMESPACE
+    )
+    found = {number.pointer.removeprefix(BLOCK): number.value for number in numbers}
+    for prefix in ("/emits/harvest/invariants/weight_within_yield", "/emits/harvest/rules/0"):
+        assert found[f"{prefix}/target"] == "5"
+        assert found[f"{prefix}/distribution/bins/0"] == "-20"
+        assert found[f"{prefix}/distribution/binWeights/1"] == "1"
+        assert f"{prefix}/distribution/of" not in found
+
+
 def test_the_numbers_of_the_namespace_keys_beside_emits_are_counted() -> None:
     simulation = {
         "kind": "Simulation",
