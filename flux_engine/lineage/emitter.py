@@ -128,6 +128,18 @@ _AZURE_HOST = re.compile(
 )
 
 
+def _names_a_container(name: str, host: str) -> bool:
+    """Whether ``name@host`` is the container of an Azure storage account.
+
+    Not when *name* has the shape of a pasted key or token: a name of that shape is no container.
+    """
+    return bool(
+        _AZURE_CONTAINER.fullmatch(name)
+        and _AZURE_HOST.fullmatch(host)
+        and not credential_value(name)
+    )
+
+
 def _authority_without_user_information(scheme: str, authority: str) -> str:
     """*authority* with the user information before its last ``@`` left out.
 
@@ -136,11 +148,7 @@ def _authority_without_user_information(scheme: str, authority: str) -> str:
     user, at, host = authority.rpartition("@")
     if not at:
         return authority
-    if (
-        scheme.lower() in _AZURE_SCHEMES
-        and _AZURE_CONTAINER.fullmatch(user)
-        and _AZURE_HOST.fullmatch(host.lower())
-    ):
+    if scheme.lower() in _AZURE_SCHEMES and _names_a_container(user, host.lower()):
         return authority
     return host
 
@@ -160,16 +168,20 @@ def dataset_ref_for_binding(
 
     The name never holds a credential the location carries. The user
     information of a URL (``user:password@``) is left out of the namespace,
-    as OpenLineage's naming leaves it out, except an Azure storage URL's
-    container; a query and a fragment are never part of the name. A location
-    that holds a credential the split cannot drop names no dataset: an ``@``
-    past a URL's host (in its path, query or fragment), or in a location that
-    is no ``scheme://authority`` URL (a JDBC URL, ``//user:password@host``),
-    and a credential-named value or a pasted key
-    (:func:`~flux_engine.core.credentials.credential_value`), such as the
-    ``;password=`` of a SQL Server URL, in the host or path that would be
-    kept or anywhere in such a location. The result is then ``None``, and the
-    caller names the dataset as it names one with no location.
+    as OpenLineage's naming leaves it out, except the container of an Azure
+    storage URL, unless that name is a known pasted-key shape; a query and a
+    fragment are never part of the name. A location that holds a credential the split cannot
+    drop names no dataset: an ``@`` past a URL's host (in its path, query or
+    fragment), or in a location that is no ``scheme://authority`` URL (a JDBC
+    URL, ``//user:password@host``, ``user/password@db``, a path with an ``@``
+    in a directory name, a Snowflake stage), and a credential-named value or
+    a pasted key (:func:`~flux_engine.core.credentials.credential_value`),
+    such as the ``;password=`` of a SQL Server URL, in the host or path that
+    would be kept or anywhere in such a location. The check fails closed.
+    One shape that resembles those is named as written: a Hive-style
+    partition folder named for a time or a partition whose value is a number
+    or a date (``date_key=20260101``). The result is otherwise ``None``, and
+    the caller names the dataset as it names one with no location.
 
     *with_credentials* gives the name an engine before this rule gave, the
     location as it is written: only to rebuild the record of a plan made then
@@ -205,9 +217,30 @@ def _url_dataset_without_credentials(parsed: SplitResult) -> Optional[DatasetRef
     return _url_dataset(parsed.scheme, authority, parsed.path)
 
 
+#: The words a partition folder's name is built from when it names a time or a partition
+#: (``date_key=20260101``, ``load_date_key=2026-12-14``, ``partition_key=7``).
+_PARTITION_WORDS = (
+    "date|datetime|dt|day|week|month|quarter|year|hour|minute|time|timestamp|ts|period|partition|part"
+    "|batch|snapshot"
+)
+#: A folder of a Hive-style partitioned path whose name is built only from those words and ends in
+#: ``key``, and whose value is a number or a date: digits with ``-``, ``:``, ``.`` and ``_``, and no
+#: letter. Such a folder is no credential. Any other name that ends in ``key`` is read as a credential's in
+#: a path, as in a connection string, so ``license_key=...`` and ``hmac_key=...`` are still refused.
+_PARTITION_FOLDER = re.compile(
+    rf"(?<![^/\\])(?:(?:{_PARTITION_WORDS}|load|event|fiscal|calendar)_)*(?:{_PARTITION_WORDS})_key="
+    r"[0-9][0-9_.:-]{0,31}(?![^/\\])",
+    re.IGNORECASE,
+)
+
+
 def _holds_credential(text: str) -> bool:
-    """Whether *text* holds a credential either of the engine's checks reads in it."""
-    return credential_value(text) or credential_dsn(text)
+    """Whether *text* holds a credential either of the engine's checks reads in it.
+
+    A partition folder named for a time or a partition (``date_key=20260101``) is left out of the
+    connection-string reading only: a pasted key is looked for in all of *text*.
+    """
+    return credential_value(text) or credential_dsn(_PARTITION_FOLDER.sub("x", text))
 
 
 def dataset_for_expose(
