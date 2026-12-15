@@ -481,27 +481,27 @@ and PROFILE-SPEC sections 3, 5 and 8 (the statistics, their check and the format
    draft, which held each table's cells and each pattern of tables a row falls out of to the
    threshold and nothing finer. *Why:* the tables cover overlapping rows, so one table published
    beside a withheld one could be subtracted from it; ADR 0012 gives a count table one withheld
-   code; and a security review of the first draft showed three leaks it let through, each verified
+   code; and the first draft let three leaks through, each verified
    against its code: the child's row count less a relationship's joined count gave the rows that
    join no parent; a column's null count, less a table's left-out rows or a violating cell, gave
    the rest of them; and one rule listed under two relationships gave the rows one joins and the
-   other does not. A second review of this rule showed a fourth: two tables that read the same
+   other does not. A fourth followed: two tables that read the same
    values, a rule's bounds and an expression's bins over one lag, say which pairs of their cells no
    row holds, so one table less the other counted the rule's violators inside a bin; tables that
    read a common column are now classed together. *Alternatives for that one:* crossing every
    table with every other, which withholds a relationship whenever two unrelated rules cross in
    few rows; or refusing such a pair unless the bins hold the rule's bounds, which covers that one
-   form. A third review showed that linking by column needs every column that holds the same
+   form. Linking by column also needs every column that holds the same
    values to carry one label: the keys had been left out, and a child's foreign key and its
    parent's key carried two names, so tables over one key stayed apart. Keys are now labelled like
-   any other column, and a parent key takes the label of the child column it equals. A fourth
-   review showed the same of two joins to one parent on nested key sets, which reach one parent
-   row; the larger is left out. An independent review then found two more, each decided by the
+   any other column, and a parent key takes the label of the child column it equals. The same
+   holds of two joins to one parent on nested key sets, which reach one parent
+   row; the larger is left out. Two more followed, each decided by the
    maintainers and recorded in ADR 0012 (amendment of 2026-11-18, points 8 to 10): two joins to one
    parent on two of its keys, and classes of no rows a reader can pin where zeros are disclosive.
-   Its check of those fixes found two more of that kind, decided by the maintainers on 2026-11-19
+   Those fixes left two more of that kind, decided by the maintainers on 2026-11-19
    (point 11 there): each relationship's join and each key column's class are margins of their
-   own, and the walk across the left-out rows runs for one group too. A sixth review found the walks
+   own, and the walk across the left-out rows runs for one group too. The walks still
    took two margins no count publishes, a table's reasons and a parent column's classes over the
    joined rows, from the rows that hold them; they are now walked over their domains (point 12
    there). An exact

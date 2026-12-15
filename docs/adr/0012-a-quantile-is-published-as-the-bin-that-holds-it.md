@@ -302,8 +302,8 @@ a FLUID change; a unit per statistic, which lets one table count two ways. *Why:
 whom a table's records describe, which is the same for all its statistics, and counting it is at
 least as protective as counting records.
 
-Also decided by the maintainers, 2026-11-18, after an independent review of the relationship
-check (ADR 0011, amendment of 2026-11-18, point 6):
+Also decided by the maintainers, 2026-11-18, for what the relationship check still let out
+(ADR 0011, amendment of 2026-11-18, point 6):
 
 8. **A parent column is named by its parent and itself alone.** Two relationships to one parent on
    two of its keys, a primary key and a unique one, may reach one row; labelling a parent column
@@ -322,7 +322,7 @@ check (ADR 0011, amendment of 2026-11-18, point 6):
    NULL operand, a rule's bounds and an expression's bins that cannot both hold, a relationship
    every child joins. *Alternatives:* the documented residual, which this narrows; every class of
    no rows, which withholds nearly every relationship; crossings of pairs of groups only, which a
-   later review showed a reader can get past.
+   reader gets past with three groups, as above.
 10. **Nested joins are refused where they are read, and a parent key holds its child's class.** A
     reader refuses joined-row statistics over two relationships of one child to one parent whose
     key pairs nest, which a profiler leaves out whole, its statistics over children per parent
@@ -331,7 +331,7 @@ check (ADR 0011, amendment of 2026-11-18, point 6):
     statistic grouped by it; and a profiler that publishes joined-row statistics publishes no query
     rates over the same rows, in one document or another.
 
-Also decided by the maintainers, 2026-11-19, after the independent review checked those fixes:
+Also decided by the maintainers, 2026-11-19, for what those fixes still let out:
 
 11. **Each published count is a margin of its own.** A relationship's joined count is published on
     its own, and so is each key column's partition, so whether a row joins each relationship is a
@@ -349,12 +349,12 @@ Also decided by the maintainers, 2026-11-19, after the independent review checke
     gives from the margins alone, and a declared relationship does not make its zero structural,
     since many warehouses keep foreign keys as information only. A profiler that enforces declared
     referential integrity may later be let to name it structural. *Alternatives:* the
-    joins as one margin and the key classes with them, which the review showed a reader can get
-    past; each relationship's key classes as one margin, which leaves a pair of a two-column key's
+    joins as one margin and the key classes with them, which a reader gets past with the two
+    tables above; each relationship's key classes as one margin, which leaves a pair of a two-column key's
     classes a reader pins.
 
-Also recorded on 2026-11-19, under the same decision to protect these zeros, after a sixth review
-checked those fixes:
+Also recorded on 2026-11-19, under the same decision to protect these zeros, for what those fixes
+still let out:
 
 12. **A margin no count publishes is walked over its domain.** A table's left-out reasons and a
     parent column's classes over the joined rows are never published, only a table's left-out
@@ -369,5 +369,5 @@ checked those fixes:
     (reasons, a parent column's classes, key labels) is held to every row, and the counts the walks
     take as published are published beside the tables or the tables are withheld. *Alternatives:*
     one left-out margin per table, under which the threshold on each reason's classes still lets a
-    reader pin one; a parent column's classes from the joined rows, which the review showed a
-    reader can get past.
+    reader pin one; a parent column's classes from the joined rows, which a reader gets
+    past with the rule over a parent column above.

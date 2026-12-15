@@ -209,7 +209,7 @@ def test_a_null_count_that_splits_a_cell_withholds_the_call() -> None:
 
 
 def test_rows_left_out_for_one_reason_are_a_class_apart_from_those_left_out_for_another() -> None:
-    # Population A of the review: 40 rows out for a NULL child operand, 3 below the
+    # Rows left out for two reasons: 40 rows out for a NULL child operand, 3 below the
     # bins. The child column's null count gives the 40 back, and so the 3.
     rows = (
         _alike(40, (1, CHILD_NULL), facets=((), (None,)))
@@ -224,7 +224,7 @@ def test_rows_left_out_for_one_reason_are_a_class_apart_from_those_left_out_for_
 
 
 def test_rows_that_join_no_parent_are_a_class_of_their_own() -> None:
-    # Population C of the review: the statistics over children per parent give the
+    # A child with dangling rows: the statistics over children per parent give the
     # joined count, and the row count less it gives the 3 rows that join none.
     table = RelationshipTable("sale/expression:0", 0, 2)
     rows = (
@@ -239,7 +239,7 @@ def test_rows_that_join_no_parent_are_a_class_of_their_own() -> None:
 
 
 def test_one_rule_over_two_relationships_is_withheld_where_their_joined_rows_part() -> None:
-    # Population B of the review: the rule counted over two relationships' joined
+    # One rule over two relationships: the rule counted over two relationships' joined
     # rows, which differ by the 15 rows that join only the first, 3 of which
     # violate it. Both tables in one call make those 3 a class.
     first = RelationshipTable("first/rule:r", 0, 2)
@@ -494,7 +494,7 @@ def test_two_groups_that_cross_in_no_rows_withhold_where_zeros_are_disclosive() 
 
 
 def test_three_groups_whose_pairs_all_cross_can_still_leave_a_triple_empty() -> None:
-    # The fifth review's population: three rules, each a `when` over its own
+    # Three groups: three rules, each a `when` over its own
     # column with no partition. Every pair of their left-out patterns holds rows,
     # but a reader with the row count and the tables' totals pins two triples.
     tables = [
@@ -603,7 +603,7 @@ def _split(first: int, row: Tuple[int, int], column: Tuple[int, int]) -> Dict[Tu
 
 
 def test_each_relationship_s_join_is_a_margin_of_its_own() -> None:
-    # The sixth review's first probe: 35 rows, 15 joining the sale and 20 the
+    # Two joins as one count: 35 rows, 15 joining the sale and 20 the
     # customer, so the rows joining neither and the rows joining both are one
     # count. A call that published only when that count was 0 would pin both
     # classes empty; it publishes at no split.
@@ -614,7 +614,7 @@ def test_each_relationship_s_join_is_a_margin_of_its_own() -> None:
 
 
 def test_one_table_crosses_the_key_classes_of_a_relationship_it_has_no_table_over() -> None:
-    # The sixth review's second probe: the rule counts 15 of 35 rows, and the
+    # A key with no table: the rule counts 15 of 35 rows, and the
     # customer key splits them 15 and 20. A call that published only when every
     # counted row held the first class would pin two crossings empty; it
     # publishes at no split.
@@ -740,7 +740,7 @@ def _reasons_worlds(world: Sequence[int]) -> List[Tuple[int, ...]]:
 
 
 def test_a_reason_no_row_holds_is_asked_for_as_if_it_held_some() -> None:
-    # The sixth review's first probe: 15 rows left out of a one-bin expression,
+    # A reason no row holds: 15 rows left out of a one-bin expression,
     # all below the bins and all low. A reader holds the counted rows and the
     # column's two cells, but no reason's count, so 136 worlds fit; only the one
     # with no row above the bins published, which said so. Every declared reason
@@ -777,7 +777,7 @@ def _parent_world(true_low: int, *, verdicts: Tuple[int, int] = (15, 15)) -> Rel
 
 
 def test_a_parent_column_is_asked_for_over_its_classes_not_the_joined_rows() -> None:
-    # The sixth review's parent probe: 16 worlds fit the rule's cells, 15 of them
+    # A rule over a parent column: 16 worlds fit the rule's cells, 15 of them
     # with a joined row on a low parent, and only the one with none published.
     # The parent column is now walked over its classes, so none publishes.
     assert not any(_parent_world(low).published for low in range(16))
@@ -785,7 +785,7 @@ def test_a_parent_column_is_asked_for_over_its_classes_not_the_joined_rows() -> 
 
 
 def test_a_group_that_reads_a_key_does_not_ask_for_a_joined_row_with_it_null() -> None:
-    # The sixth review's third probe: a rule reads its own key column. A joined
+    # A rule over its own key: a rule reads its own key column. A joined
     # row's key is never NULL, which the check refuses; with the key's label the
     # walk does not ask for one, and without it, it does and withholds.
     table = RelationshipTable("sale/rule:0", 0, 2, frozenset({child_label("k")}), NO_REASON)
@@ -800,7 +800,7 @@ def test_a_group_that_reads_a_key_does_not_ask_for_a_joined_row_with_it_null() -
 
 
 def test_the_walk_across_the_tables_asks_the_declarations() -> None:
-    # The sixth review's fifth probe: an expression on the sale reads the
+    # An operand that is a key: an expression on the sale reads the
     # customer key as its operand, so a row is left out for a NULL operand
     # exactly when that key is NULL. The walk across the tables now asks
     # `structural`, which says so, of every crossing.
@@ -2424,7 +2424,7 @@ def _oracle(seed: int, population: Optional[_Population] = None) -> bool:
 
 
 def test_the_oracle_finds_a_rule_s_bounds_less_an_expression_s_bin() -> None:
-    # The second review's population: a rule and an expression read the same
+    # A rule's bounds and an expression's bin: a rule and an expression read the same
     # value. Every row that holds the rule lies in the bin, so the bin less the
     # holding cell counts the 3 rows in the bin that break the rule.
     variable = 0  # in the bin and holding, in the bin and breaking, below the bin
@@ -3362,7 +3362,7 @@ def _operand_key_call() -> _Call:
     return _Call((table,), 2, _classes(rows), keys, ruled_out, joins=joins)
 
 
-#: Worlds the reviews of this rule found a leak in, each a call and the world a reader
+#: Worlds an earlier form of this rule leaked in, each a call and the world a reader
 #: holds the counts of, with the threshold and whether zeros are disclosive.
 _PROBES: Dict[str, Tuple[Callable[[], _Call], Tuple[int, ...], int, bool]] = {
     "a reason no row holds": (_reasons_call, (30, 30, 15, 0, 0), 10, True),
