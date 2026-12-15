@@ -86,6 +86,40 @@ async def _command(pilot: Any, text: str) -> None:
     await _settle(pilot)
 
 
+async def _until(pilot: Any, ready: Callable[[], bool], seconds: float = 30.0) -> bool:
+    """Let the app run until *ready()* holds, for at most *seconds*; whether it held.
+
+    A palette command runs in a worker thread that waits for the clone to answer, and ``_settle`` can
+    look before that worker has started, so a read straight after ``_command`` may see the state from
+    before it. The caller asserts on what it waited for, so a timeout fails there with the value in hand.
+    """
+    deadline = time.monotonic() + seconds
+    while not ready():
+        if time.monotonic() >= deadline:
+            return False
+        await pilot.pause(0.05)
+    return True
+
+
+async def _said(pilot: Any, prefix: str) -> str:
+    """The message line once it starts with *prefix*, after at most 30 seconds; else as it stands."""
+    await _until(pilot, lambda: bool(pilot.app.last_message.startswith(prefix)))
+    return str(pilot.app.last_message)
+
+
+async def _live(pilot: Any, directory: Path, surface: str) -> Any:
+    """The live record of the clone in *directory* once it names *surface* as the one that asked, after at
+    most 30 seconds; else as it stands."""
+    from flux_engine.clone.control import read_live
+
+    def named() -> bool:
+        held = read_live(directory)
+        return held is not None and held.surface == surface
+
+    await _until(pilot, named)
+    return read_live(directory)
+
+
 def _cells(app: CloneApp) -> List[Tuple[str, ...]]:
     from textual.widgets import DataTable
 
@@ -639,9 +673,14 @@ def test_a_hostile_stream_name_is_shown_escaped(
 
 
 @posix_only
-def test_the_palette_steers_a_running_detached_clone(world: Path, tmp_path: Path) -> None:
-    from flux_engine.clone.control import liveness, read_live
+def test_the_palette_steers_a_running_detached_clone(
+    world: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.clone.control import liveness
 
+    # The palette waits 3 seconds for the clone to acknowledge a request and then shows the state it has
+    # seen. A clone on a runner shared with other jobs can take longer, so the wait is a deadline here.
+    monkeypatch.setattr(_model, "ACTION_WAIT_SECONDS", 30.0)
     bundle = tmp_path / "bundle"
     from flux_engine.clone.demo import save_demo
 
@@ -682,13 +721,13 @@ def test_the_palette_steers_a_running_detached_clone(world: Path, tmp_path: Path
 
         async def script(pilot: Any) -> None:
             await _command(pilot, "pause")
-            states.append(app.last_message)
-            live = read_live(root / "running")
-            assert live is not None and live.surface == "tui"
+            states.append(await _said(pilot, "pause: the clone is paused"))
+            live = await _live(pilot, root / "running", "tui")
+            assert live is not None and live.surface == "tui", live
             await _command(pilot, "speed x60")
-            states.append(app.last_message)
+            states.append(await _said(pilot, "speed: the clone is"))
             await _command(pilot, "stop")
-            states.append(app.last_message)
+            states.append(await _said(pilot, "stop: the clone is stopped"))
 
         _drive(app, script)
         assert states[0].startswith("pause: the clone is paused")
