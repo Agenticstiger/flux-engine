@@ -54,6 +54,22 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   (SEAM-FIDELITY-SPEC section 2), read against the contract's relationships and invariants. `verify` records each one
   as outside, not compared, until FLUX generates across relationships, and a check against a committed slice refuses
   the block (`FLX-5039`), since a slice holds one table.
+- Kernel 0.2.0 generates a `check` of bounds form that the Simulation names a column for (EXPR-SPEC-2 section 6):
+  the column is drawn inside the interval its comparisons leave on each row, over the row's own columns and the rows
+  its relationships reach, from the column's bins, levels, declared range or normal family, uniformly at its grain, or
+  from the rule's new `distribution` setting, a histogram relative to a parent value drawn with one 53-bit uniform on
+  exact rationals. A row whose interval is empty keeps its own value and is counted as infeasible.
+- Kernel 0.2.0 generates a `percent` band of positive width on a `derive`, a difference form or a bounds form
+  (EXPR-SPEC-2 section 7): each covered row holds the rule or breaks it at the rule's new `target` setting, or the
+  middle of its band, on the rule's own stream, so the rows are the same for any `--jobs` or slicing. A breaking row
+  takes the first of 16 candidates from the column's statistics that breaks the rule. The run's receipt counts each
+  rule's rows as held, drawn, infeasible or not violated under `rules`, and the evidence pack counts the violations as
+  injected on purpose. Kernel 0.1.0 keeps `FLX-6210` for both, and so do a dependency, a summary, a window and a rule
+  that determines a key or a foreign key. No existing plan, run or bundle changes a byte.
+- `fluxsim init --contract --profile` writes rule settings from a profile's joined-row statistics when the document
+  names `joinedRows` in `withoutNoise`: a rule's published share becomes its `target` where its percent band holds it
+  strictly inside, and a published expression becomes the `generates` and `distribution` of the one bounds form that
+  bounds its column by its parent column. A statistic it cannot place is listed as unused, so `--strict` names it.
 
 ## 0.16.1 - 2026-12-15
 

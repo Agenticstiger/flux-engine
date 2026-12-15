@@ -185,6 +185,7 @@ from flux_engine.author.projection import (
     span_primary_key,
 )
 from flux_engine.author.ranges import column_range
+from flux_engine.author.relationship_settings import plan_relationship_settings
 from flux_engine.author.replace import (
     ask_for_history,
     ask_for_private_release,
@@ -6300,11 +6301,6 @@ def _draft_documents(
     histories, dated = layers.histories, layers.dated
     declared = inputs.history
     product_ref = str(contract["id"])
-    children = (
-        _spread_used(spread) + histories.used + dated.used,
-        spread.unused + histories.unused + dated.unused,
-        spread.records,
-    )
     simulation_id = f"sim-{product_ref}"
     world, persona = _world_and_persona(contract, team)
     for expose in planned.authored:
@@ -6322,6 +6318,24 @@ def _draft_documents(
         dated,
         declared.as_of_entries() if declared is not None else None,
     )
+    emits = namespace["emits"]
+    joined = plan_relationship_settings(
+        contract,
+        reading.profile,
+        planned.keys,
+        frozenset(
+            expose.expose_id
+            for expose in planned.authored
+            if expose.skipped is None and not expose.reference
+        ),
+        {name: block.get("invariants") for name, block in emits.items()},
+    )
+    children = (
+        _spread_used(spread) + histories.used + dated.used + joined.used,
+        spread.unused + histories.unused + dated.unused + joined.unused,
+        spread.records,
+    )
+    joined.merge_into(emits)
     simulation = _simulation_document(contract, planned.authored, namespace, layers.window, team)
     contract_ids = {
         str(expose.get("exposeId")) for expose in contract["exposes"] if isinstance(expose, Mapping)

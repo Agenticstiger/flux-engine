@@ -443,6 +443,39 @@ toward no joined count. A profiler that writes joined-row statistics writes no
 query rates over the same child rows, in that document or in another it
 publishes beside it.
 
+**What a profiler hands the check, and what FLUX reads back.** A profiler calls
+`check_relationships` once per child table, over every relationship of the child
+that it declares statistics for, and hands it:
+
+- `tables`: one `RelationshipTable` per declared rule and expression, its `key`, the
+  index of its relationship, its `cells` (two for a rule, one per bin for an
+  expression), the labels of every column it reads (`child_label`, `parent_label`),
+  and the reasons it may leave a joined row out for;
+- `rows`: one `ChildRow` per row of the child, joined or not: whether it joins each
+  relationship, its status in each table (a cell, or the first reason it is left
+  out), its class on each column each table reads and on each relationship's key
+  columns, and its units;
+- `parents`: one `ParentRow` per parent row of each relationship whose parent rows
+  each join one child at most;
+- `relationships`, `minimum_cell`, `zeros_disclosive`, `round_count` and `unit_kinds`,
+  the release's own disclosure rule and units;
+- `structural`, the classes the declarations rule out; `keys`, the labels of each
+  relationship's key columns; `parent_domains`, each parent column's classes as the
+  parent's own counts show them;
+- `without_noise`, the owner's explicit choice to release the tables without noise.
+
+It returns a `RelationshipDecision`: `published`, the `reason` for a withheld call,
+and the `rounded` counts, which the profiler writes as the tables' cells, or every
+table `C`. FLUX reads the tables back only from a document that names `joinedRows`
+in `withoutNoise` (§3a). `fluxsim init --contract --profile` turns them into the
+settings of the contract's rules (EXPR-SPEC-2 sections 6 and 7): a published rule's
+share becomes the rule's `target` where the rule has a `percent` band of positive
+width and the share lies strictly inside it, and a published expression becomes the
+`distribution` of the one bounds form that bounds its child column by its parent
+column, with `generates` naming that column. A table that is withheld, or that no
+rule can take, is left out, and `--strict` names it as a statistic the bundle does
+not use.
+
 An ungrouped statistic has exactly one group, keyed by the empty string.
 A grouped statistic keys every group by a name. A group is written in its
 one canonical spelling: read back and spelled again, it is the same JSON.
