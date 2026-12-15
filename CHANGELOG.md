@@ -66,8 +66,10 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   middle of its band, on the rule's own stream, so the rows are the same for any `--jobs` or slicing. A breaking row
   takes the first of 16 candidates from the column's statistics that breaks the rule. The run's receipt counts each
   rule's rows as held, drawn, infeasible or not violated under `rules`, and the evidence pack counts the violations as
-  injected on purpose. Kernel 0.1.0 keeps `FLX-6210` for both, and so do a dependency, a summary, a window and a rule
-  that determines a key or a foreign key. No existing plan, run or bundle changes a byte.
+  injected on purpose. Kernel 0.1.0 keeps `FLX-6210` for both, before it reads the column's type, and so do a
+  dependency, a summary, a window and a rule that determines a key or a foreign key; under it a rule's setting still
+  carries `generates` alone, so `target` and `distribution` are unknown keys (`FLX-3105`). No existing plan, run or
+  bundle changes a byte.
 - `fluxsim init --contract --profile` writes rule settings from a profile's joined-row statistics when the document
   names `joinedRows` in `withoutNoise`: a rule's published share becomes its `target` where its percent band holds it
   strictly inside, and a published expression becomes the `generates` and `distribution` of the one bounds form that

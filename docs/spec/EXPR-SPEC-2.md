@@ -515,7 +515,8 @@ cents.
 
 On kernel 0.2.0 the engine generates this section for a `derive` with `expr`, a difference form and a bounds form (§6);
 a dependency keeps its refusal (§8), and so do a summary over children, a window over siblings, a rule that determines a
-foreign key, and every rule on kernel 0.1.0 (`FLX-6210`). A rule whose band allows violating rows is generated at a **target** inside the band: the share of covered rows that
+foreign key, and every rule on kernel 0.1.0 (`FLX-6210`). Kernel 0.1.0 reads no `target` and no `distribution`
+setting: under it a rule's FLUX setting carries `generates` alone (`FLX-3105`). A rule whose band allows violating rows is generated at a **target** inside the band: the share of covered rows that
 violate it in expectation. The target is the FLUX setting for that rule, which may come from a profile, or the middle
 of the band when the bundle sets none; it must lie strictly inside a `percent` band (`FLX-6204` otherwise). Three bands
 cannot be met in expectation: a zero-width `percent` band above 0, a `rows` band other than zero violations, and a

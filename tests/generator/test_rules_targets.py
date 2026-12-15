@@ -528,7 +528,6 @@ def test_a_target_on_a_column_drawn_given_another_is_refused() -> None:
 
 def test_kernel_0_1_0_keeps_a_percent_band_of_positive_width_refused() -> None:
     for rule, settings in (
-        (SHARE, {"share": {"target": "20"}}),
         (SHARE, None),
         (DUE, {"due": {"generates": "r_date"}}),
     ):
@@ -536,6 +535,26 @@ def test_kernel_0_1_0_keeps_a_percent_band_of_positive_width_refused() -> None:
             "FLX-6210", returns_contract([rule]), settings=settings, counter_based=False
         )
         assert "Kernel 0.2.0 generates" in message
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        {"target": "20"},
+        {"generates": "r_date", "target": "20"},
+        {"generates": "r_date", "distribution": {"of": "DAYS_BETWEEN(sale.s_from, r_date)"}},
+    ],
+)
+def test_kernel_0_1_0_reads_no_target_and_no_distribution(setting: Dict[str, Any]) -> None:
+    # Both are kernel 0.2.0's settings: under 0.1.0 they are unknown keys, as they always were.
+    rule = SHARE if "generates" not in setting else DUE
+    message = refused(
+        "FLX-3105",
+        returns_contract([rule]),
+        settings={rule["id"]: setting},
+        counter_based=False,
+    )
+    assert "under kernel 0.1.0" in message
 
 
 def test_a_summary_a_window_and_a_dependency_keep_their_refusal() -> None:

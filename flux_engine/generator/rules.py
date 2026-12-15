@@ -269,6 +269,9 @@ __all__ = [
 #: check generates, the draw of a bounds form relative to a parent value, and the share of covered
 #: rows that violate the rule.
 _SETTING_KEYS = frozenset({"generates", "distribution", "target"})
+#: The settings kernel 0.1.0 reads: a draw relative to a parent value and a share of violations
+#: are kernel 0.2.0's, so under 0.1.0 they are unknown keys (``FLX-3105``), as they always were.
+_KERNEL_1_SETTING_KEYS = frozenset({"generates"})
 
 _DIFFERENCES = {"DAYS_BETWEEN": "days", "MONTHS_BETWEEN": "months", "YEARS_BETWEEN": "years"}
 _ORDER_OPERATORS = frozenset({"<", "<=", ">", ">="})
@@ -1587,8 +1590,14 @@ def flux_rule_entries(raw: Any, *, where: str) -> List[Any]:
     return list(raw)
 
 
-def _settings_for(settings: Any, ids: Sequence[str], *, where: str) -> Dict[str, Mapping[str, Any]]:
-    """The FLUX settings of the emit's rules, checked against the ids that exist (``FLX-3105``)."""
+def _settings_for(
+    settings: Any, ids: Sequence[str], *, where: str, counter_based: bool
+) -> Dict[str, Mapping[str, Any]]:
+    """The FLUX settings of the emit's rules, checked against the ids that exist (``FLX-3105``).
+
+    Under kernel 0.1.0 (*counter_based* false) a setting carries ``generates`` alone.
+    """
+    keys = _SETTING_KEYS if counter_based else _KERNEL_1_SETTING_KEYS
     if settings is None:
         return {}
     if not isinstance(settings, Mapping):
@@ -1610,12 +1619,18 @@ def _settings_for(settings: Any, ids: Sequence[str], *, where: str) -> Dict[str,
                 FLX_3105,
                 f"{where}: invariants[{rule_id!r}] is {type(setting).__name__}, not a mapping",
             )
-        unknown = sorted(str(key) for key in setting if key not in _SETTING_KEYS)
+        unknown = sorted(str(key) for key in setting if key not in keys)
         if unknown:
             raise FluxError(
                 FLX_3105,
                 f"{where}: invariants[{rule_id!r}] declares {unknown}; a rule's FLUX setting "
-                f"carries {sorted(_SETTING_KEYS)}",
+                f"carries {sorted(keys)}"
+                + (
+                    ""
+                    if counter_based
+                    else " under kernel 0.1.0, and kernel 0.2.0 reads all of "
+                    f"{sorted(_SETTING_KEYS)}"
+                ),
             )
         generates = setting.get("generates")
         if generates is not None and (not isinstance(generates, str) or not generates):
@@ -2433,6 +2448,13 @@ class _Reader:
                 FLX_6202,
                 f"{where} does not compare {column!r} alone with expressions that do not read it",
             )
+        if not self.counter_based:
+            # Before anything else is read, as before kernel 0.2.0 generated the form.
+            raise Expr2Error(
+                FLX_6210,
+                f"{where} generates {column!r} from a bounds form, which kernel 0.1.0 does not "
+                "generate. Kernel 0.2.0 generates it",
+            )
         if column in self.related:
             raise Expr2Error(
                 FLX_6210,
@@ -2479,12 +2501,6 @@ class _Reader:
                 f"{where} generates {column!r} from another row; this version generates a bounds "
                 "form that reads the row's own columns. Kernel 0.2.0 generates one that reads "
                 "through a link",
-            )
-        if not self.counter_based:
-            raise Expr2Error(
-                FLX_6210,
-                f"{where} generates {column!r} from a bounds form, which kernel 0.1.0 does not "
-                "generate. Kernel 0.2.0 generates it",
             )
         return PlannedRule(
             id=plain.id,
@@ -2997,7 +3013,9 @@ def plan_rules(
     entry = by_id.get(target)
     invariants = _invariants(entry) if entry is not None else []
     ids = [str(invariant["id"]) for invariant in invariants]
-    declared_settings = _settings_for(settings, ids, where=f"{prefix}emit {target!r}")
+    declared_settings = _settings_for(
+        settings, ids, where=f"{prefix}emit {target!r}", counter_based=counter_based
+    )
     entries = _flux_entries(flux_rules, f"{prefix}emit {target!r}")
     shared_declared = (
         counter_based and copies and has_fidelity and entry is not None and _declares_copies(entry)
@@ -3880,7 +3898,9 @@ def declared_not_generated(
     entries = _flux_entries(flux_rules, f"{prefix}emit {target!r}")
     if (invariants or entries) and not enforced_checks:
         ids = [str(invariant["id"]) for invariant in invariants]
-        declared_settings = _settings_for(settings, ids, where=f"{prefix}emit {target!r}")
+        declared_settings = _settings_for(
+            settings, ids, where=f"{prefix}emit {target!r}", counter_based=counter_based
+        )
         model = model_from_contract(
             contract_document,
             open_to=(

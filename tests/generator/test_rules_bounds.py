@@ -516,6 +516,16 @@ def test_kernel_0_1_0_refuses_a_bounds_form_and_says_which_kernel_generates_it()
         assert "Kernel 0.2.0 generates" in message
 
 
+def test_kernel_0_1_0_refuses_a_bounds_form_before_it_reads_the_column_s_type() -> None:
+    # Under kernel 0.1.0 a bounds form that names its column is refused as it was before
+    # 0.2.0 generated one, whatever the column; under 0.2.0 a text column is not one it draws.
+    note = {"id": "note", "check": "r_note >= 'a' AND r_note <= 'b'"}
+    settings = {"note": {"generates": "r_note"}}
+    message = refused("FLX-6210", returns_contract([note]), settings=settings, counter_based=False)
+    assert "Kernel 0.2.0 generates" in message
+    assert "STRING" in refused("FLX-6202", returns_contract([note]), settings=settings)
+
+
 def test_a_malformed_distribution_is_refused() -> None:
     good = {"of": "r_day - sale.s_sold", "bins": ["4", "180"], "binWeights": ["1"]}
     contract = returns_contract([DAY])
