@@ -269,6 +269,36 @@ def test_a_share_of_a_rule_without_a_band_of_positive_width_writes_nothing(
     assert "/relationships/0/rules/0/statistics/0" in _unused(tmp_path)
 
 
+def test_a_difference_over_timestamps_is_left_unused_with_its_reason(tmp_path: Path) -> None:
+    # The draw reads a difference of two numbers or of two dates; one over two timestamps is
+    # no form it takes, so init leaves it unused rather than write a setting the plan refuses.
+    contract = _contract(PICKED_AFTER_SOWN).replace("type: DATE", "type: TIMESTAMP")
+    edges = [str(days * DAY) for days in (0, 7, 30, 90)]
+    expression = _histogram("picked_on", "sown_on", edges, [500, 400, 300])
+    _initialised(tmp_path, contract, _profile(None, expression))
+    assert "picked_after_sown" not in _settings(tmp_path)
+    reasons = {p: r for p, r in _unused(tmp_path).items() if "/expressions/" in p}
+    assert "of two dates" in reasons["/relationships/0/expressions/0/statistics/0"]
+
+
+def test_names_that_need_quoting_are_quoted_in_the_draw(tmp_path: Path) -> None:
+    rule = WITHIN_YIELD.replace(
+        'check: "weight_kg >= 1 AND weight_kg <= plot.yield_kg"',
+        'check: \'"weight kg" >= 1 AND "weight kg" <= plot."yield kg"\'',
+    )
+    contract = (
+        _contract(rule)
+        .replace("name: weight_kg", "name: weight kg")
+        .replace("name: yield_kg", "name: yield kg")
+    )
+    renamed = json.dumps(_profile(SHARE, WEIGHTS)).replace("weight_kg", "weight kg")
+    profile = json.loads(renamed.replace("yield_kg", "yield kg"))
+    _initialised(tmp_path, contract, profile)
+    setting = _settings(tmp_path)["weight_within_yield"]
+    assert setting["distribution"]["of"] == '"weight kg" - plot."yield kg"'
+    assert setting["generates"] == "weight kg"
+
+
 def test_a_difference_over_a_date_is_drawn_in_days(tmp_path: Path) -> None:
     edges = [str(days * DAY) for days in (0, 7, 30, 90)]
     expression = _histogram("picked_on", "sown_on", edges, [500, 400, 300])

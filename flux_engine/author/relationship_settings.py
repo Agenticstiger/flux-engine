@@ -35,10 +35,13 @@ from decimal import ROUND_HALF_EVEN, Decimal
 from fractions import Fraction
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple
 
-from flux_engine.expr2.ast import Column, Compare, Node
+from flux_engine.author.derived import _invariants
+from flux_engine.author.derived_dates import _schema_entry
+from flux_engine.expr2.ast import Column, Compare, Node, quote_name
 from flux_engine.expr2.errors import Expr2Error
 from flux_engine.expr2.parser import Side, parse
 from flux_engine.expr2.rules import subtrees
+from flux_engine.expr2.types import Kind, column_type
 from flux_engine.generator.rules import Band, _bounds_leaves
 from flux_engine.seam.keys import ContractKeys, Relationship
 
@@ -115,7 +118,15 @@ def plan_relationship_settings(
                 _leave_all(plan, place, entry, _NO_RELATIONSHIP)
             continue
         expose = exposes.get(child)
-        context = _Context(plan, str(child), relationship, expose or {}, already, claimed)
+        context = _Context(
+            plan,
+            str(child),
+            relationship,
+            expose or {},
+            already,
+            claimed,
+            exposes.get(parent) or {},
+        )
         # Expressions first: a check generates only once a setting names its column, and a
         # target is for a rule that generates.
         for position, expression in enumerate(_listed(entry.get("expressions"))):
@@ -141,6 +152,8 @@ class _Context:
     expose: Mapping[str, Any]
     held: Mapping[str, Any]
     claimed: Set[Tuple[str, str]]
+    #: The relationship's parent expose, whose column types the draw's form reads.
+    parent: Mapping[str, Any] = field(default_factory=dict)
 
     def holds(self, rule: str, key: str) -> bool:
         block = self.held.get(self.expose_id)
@@ -294,14 +307,8 @@ def _interior(band: Optional[Band]) -> Optional[Tuple[Decimal, Decimal]]:
     """The open interval of violating percents a ``percent`` band of positive width allows."""
     if band is None or not band.needs_a_target():
         return None
-    first = band.values[0]
-    if band.operator in ("mustBeLessThan", "mustBeLessOrEqualTo"):
-        return Decimal(0), first
-    if band.operator in ("mustBeGreaterThan", "mustBeGreaterOrEqualTo"):
-        return first, Decimal(100)
-    if band.operator == "mustBeBetween":
-        return first, band.values[1]
-    return None
+    low, high = band.violation_range()
+    return (low, high) if low < high else None
 
 
 def _plain(number: Decimal) -> str:
@@ -311,16 +318,7 @@ def _plain(number: Decimal) -> str:
 
 
 def _invariant(expose: Mapping[str, Any], rule_id: Any) -> Optional[Mapping[str, Any]]:
-    contract = expose.get("contract")
-    found = contract.get("invariants") if isinstance(contract, Mapping) else None
-    return next(
-        (
-            item
-            for item in (found if isinstance(found, list) else ())
-            if isinstance(item, Mapping) and item.get("id") == rule_id
-        ),
-        None,
-    )
+    return next((item for item in _invariants(expose) if item.get("id") == rule_id), None)
 
 
 # -- expressions -------------------------------------------------------------------------------
@@ -371,21 +369,26 @@ def _expression_draw(
             f"{column!r} by {relationship}.{parent}, and exactly one is needed"
         )
     rule = rules[0]
-    date = _column_type(context.expose, column) == "DATE"
-    if form == "difference":
-        of = (
-            f"DAYS_BETWEEN({relationship}.{parent}, {column})"
-            if date
-            else f"{column} - {relationship}.{parent}"
-        )
+    # The draw reads c - p and c / p over two numbers, and DAYS_BETWEEN(p, c) over two dates
+    # (EXPR-SPEC-2 section 6); names are written as the core writes them, quoted where needed.
+    child_kind = _kind_of(context.expose, column)
+    parent_kind = _kind_of(context.parent, parent)
+    linked = f"{quote_name(relationship)}.{quote_name(parent)}"
+    days = form == "difference" and child_kind is Kind.DATE and parent_kind is Kind.DATE
+    if days:
+        of = f"DAYS_BETWEEN({linked}, {quote_name(column)})"
+    elif child_kind is Kind.NUMBER and parent_kind is Kind.NUMBER:
+        of = f"{quote_name(column)} {'-' if form == 'difference' else '/'} {linked}"
     else:
-        of = f"{column} / {relationship}.{parent}"
-    if form == "ratio" and date:
-        return "a ratio over a date column is no distribution the draw reads"
-    edges = _bins(statistic.get("bins"), days=date and form == "difference")
+        return (
+            f"the draw reads a difference of two numbers or of two dates, or a ratio of two "
+            f"numbers, and this {form} reads a {_kind_name(child_kind)} column and a "
+            f"{_kind_name(parent_kind)} parent column"
+        )
+    edges = _bins(statistic.get("bins"), days=days)
     if edges is None or len(edges) != len(counts) + 1:
         return "the bins are not edges the draw can read" + (
-            ", for a date they are whole days in milliseconds" if date else ""
+            ", for a date they are whole days in milliseconds" if days else ""
         )
     if not any(counts):
         return "the histogram counts no joined row, so it gives the draw no weight"
@@ -407,14 +410,20 @@ def _expression_draw(
     return None
 
 
+def _kind_of(expose: Mapping[str, Any], name: str) -> Optional[Kind]:
+    """The kind of a column of *expose*, read from its declared type as the checker reads it."""
+    declared = _column_type(expose, name)
+    return column_type(declared).kind if declared else None
+
+
+def _kind_name(kind: Optional[Kind]) -> str:
+    return kind.value if kind is not None else "untyped"
+
+
 def _column_type(expose: Mapping[str, Any], name: str) -> Optional[str]:
-    contract = expose.get("contract")
-    schema = contract.get("schema") if isinstance(contract, Mapping) else None
-    for item in schema if isinstance(schema, list) else ():
-        if isinstance(item, Mapping) and item.get("name") == name:
-            kind = item.get("type")
-            return kind.upper() if isinstance(kind, str) else None
-    return None
+    entry = _schema_entry(expose, name)
+    kind = entry.get("type") if entry is not None else None
+    return kind.upper() if isinstance(kind, str) else None
 
 
 def _bins(found: Any, *, days: bool) -> Optional[List[str]]:
@@ -446,11 +455,9 @@ def _bounding_rules(
     expose: Mapping[str, Any], column: str, relationship: str, parent: str
 ) -> List[str]:
     """The ids of the checks of bounds form that bound *column* with bounds reading ``relationship.parent``."""
-    contract = expose.get("contract")
-    found = contract.get("invariants") if isinstance(contract, Mapping) else None
     rules: List[str] = []
-    for item in found if isinstance(found, list) else ():
-        if not isinstance(item, Mapping) or not isinstance(item.get("id"), str):
+    for item in _invariants(expose):
+        if not isinstance(item.get("id"), str):
             continue
         text = item.get("check")
         if not isinstance(text, str):
