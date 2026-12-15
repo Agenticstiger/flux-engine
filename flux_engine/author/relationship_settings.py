@@ -44,6 +44,7 @@ from flux_engine.expr2.rules import subtrees
 from flux_engine.expr2.types import Kind, column_type
 from flux_engine.generator.rules import Band, _bounds_leaves
 from flux_engine.seam.keys import ContractKeys, Relationship
+from flux_stats.definitions import LEVEL_HISTOGRAM, MARGINAL_HISTOGRAM
 
 __all__ = ["RelationshipSettings", "plan_relationship_settings"]
 
@@ -242,7 +243,7 @@ def _place_rule(context: _Context, place: Tuple[str, ...], rule: Mapping[str, An
     rule_id = rule.get("rule")
     for number, statistic in enumerate(statistics):
         tokens = place + ("statistics", str(number))
-        if statistic.get("definition") != "levelHistogram/1":
+        if statistic.get("definition") != LEVEL_HISTOGRAM.identifier:
             continue
         group = _published(statistic)
         counts = _whole_numbers(group.get("levelCounts")) if group is not None else None
@@ -335,7 +336,7 @@ def _place_expression(
     column, parent = str(operands.get("column")), str(operands.get("parent"))
     for number, statistic in enumerate(_listed(expression.get("statistics"))):
         tokens = place + ("statistics", str(number))
-        if statistic.get("definition") != "marginalHistogram/1":
+        if statistic.get("definition") != MARGINAL_HISTOGRAM.identifier:
             continue
         group = _published(statistic)
         counts = _whole_numbers(group.get("binCounts")) if group is not None else None
