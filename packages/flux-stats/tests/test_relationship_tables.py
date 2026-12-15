@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 import functools
+import inspect
 import itertools
 import random
+import textwrap
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from math import lcm
@@ -17,6 +19,7 @@ from typing import (
     Dict,
     FrozenSet,
     Hashable,
+    Iterable,
     Iterator,
     List,
     Mapping,
@@ -28,6 +31,7 @@ from typing import (
 
 import pytest
 
+from flux_stats import relationship_tables
 from flux_stats.relationship_tables import (
     ABOVE,
     BELOW,
@@ -2579,3 +2583,749 @@ def test_a_join_nested_inside_another_to_one_parent_is_left_out() -> None:
 def test_a_join_pairs_each_key_column_with_one_other(keys: Tuple[Tuple[str, str], ...]) -> None:
     with pytest.raises(ValueError, match="pairs each key column with one other"):
         Join(to="parent", keys=keys)
+
+
+# ---------------------------------------------------------------------------
+# The audit: every world a reader can picture, the check's decision included
+# ---------------------------------------------------------------------------
+#
+# The oracles above hold the published counts as equations. A reader also knows the
+# check and sees its decision: a call that publishes says the world is one the check
+# publishes. A decision leaks unless the reader could have reached it from what it
+# already holds (Kenthapadi, Mishra and Nissim, "Simulatable auditing", PODS 2005).
+# So the audit pictures, in tiny calls, every world that gives the same published
+# counts and that the check publishes, as an audit of cell suppression computes the
+# interval each withheld cell may lie in, and asks of every set the rule forms
+# whether those worlds pin it: a count of 1 to ``minimum - 1`` rows, or, where zeros
+# are disclosive, no rows in a set whose published margins all hold some.
+
+#: The most worlds the audit pictures for one call. Past it the call is not judged.
+_MOST_WORLDS = 20_000
+
+#: Whether a count may be written: a count's own check, as `_equations` holds it.
+_Publishable = Callable[[int], bool]
+
+
+@dataclass(frozen=True)
+class _Call:
+    """A tiny call: its tables, and every class of rows the declarations allow, as the check takes them.
+
+    A class is one child row, with the parent rows it brings to a relationship whose
+    parents each join at most one child, or one such parent row that no child joins
+    (no child row). A world counts each class's rows.
+    """
+
+    tables: Tuple[RelationshipTable, ...]
+    relationships: int
+    classes: Tuple[Tuple[Optional[ChildRow], Tuple[ParentRow, ...]], ...]
+    keys: Tuple[Tuple[str, ...], ...]
+    structural: Optional[Callable[..., bool]] = None
+    domains: Tuple[Tuple[str, Tuple[Hashable, ...]], ...] = ()
+
+
+#: A count, by its weight on each class of a call.
+_Vector = Tuple[int, ...]
+
+
+def _dot(vector: _Vector, world: Sequence[int]) -> int:
+    return sum(weight * count for weight, count in zip(vector, world, strict=True))
+
+
+def _decide(
+    call: _Call,
+    world: Sequence[int],
+    *,
+    minimum: int,
+    zeros: bool,
+    rounding: Callable[[int], int],
+) -> RelationshipDecision:
+    """The check's decision on a world, through the module so a test may stand a mutant in."""
+    rows = [
+        row
+        for (row, _), count in zip(call.classes, world, strict=True)
+        if row is not None
+        for _ in range(count)
+    ]
+    parents = [
+        parent
+        for (_, brought), count in zip(call.classes, world, strict=True)
+        for parent in brought
+        for _ in range(count)
+    ]
+    return relationship_tables.check_relationships(
+        call.tables,
+        rows,
+        relationships=call.relationships,
+        minimum_cell=minimum,
+        zeros_disclosive=zeros,
+        round_count=rounding,
+        parents=parents,
+        structural=call.structural,
+        keys=call.keys,
+        parent_domains={label: values for label, values in call.domains} or None,
+        without_noise=True,
+    )
+
+
+def _child_class(row: ChildRow, tables: Sequence[RelationshipTable], label: str) -> Hashable:
+    """A row's class on a child column some table reads, from that table's facets."""
+    for position, table in enumerate(tables):
+        reads = sorted(table.reads)
+        if label in reads:
+            return row.facets[position][reads.index(label)]
+    raise KeyError(label)
+
+
+def _margins(call: _Call) -> Dict[Tuple[object, ...], _Vector]:
+    """Every one-way count a reader can name, by name: the published ones and their complements.
+
+    The row count, each relationship's joined rows and the rest, each class of each
+    child column a table reads and of each key column, each table's cells and its
+    counted rows, and, for a relationship whose parents each join one child at most,
+    its parent rows, those a child joins and the rest, and each class of each parent
+    column the tables read.
+    """
+    found: Dict[Tuple[object, ...], List[int]] = {}
+
+    def add(name: Tuple[object, ...], index: int, weight: int = 1) -> None:
+        found.setdefault(name, [0] * len(call.classes))[index] += weight
+
+    for index, (row, brought) in enumerate(call.classes):
+        for parent in brought:
+            r = parent.relationship
+            add(("parents", r), index)
+            add(("parents with a child" if parent.has_child else "parents with none", r), index)
+            for position, value in enumerate(parent.facets):  # type: ignore[arg-type]
+                add(("parent column", r, position, value), index)
+        if row is None:
+            continue
+        add(("rows",), index)
+        for r, joined in enumerate(row.joins):
+            add(("joined" if joined else "not joined", r), index)
+        for t, status in enumerate(row.statuses):
+            if not isinstance(status, str):
+                add(("cell", t, status), index)
+                add(("counted", t), index)
+        labels = {label for table in call.tables for label in table.reads}
+        for label in sorted(label for label in labels if label.startswith("child:")):
+            add(("column", label, _child_class(row, call.tables, label)), index)
+        for r, names in enumerate(call.keys):
+            for name, value in zip(names, row.keys[r], strict=True):
+                add(("column", name, value), index)
+    width = len(call.classes)
+    every = {name: tuple(vector) for name, vector in found.items()}
+    # A count no class holds is zero in every world, and a name nobody holds is that count.
+    return {name: every.get(name, (0,) * width) for name in every}
+
+
+#: The counts the profile publishes beside the tables, which a reader holds where their
+#: own check lets them out: the row count, the joined counts, the columns' and the keys'
+#: classes, and a one-to-one relationship's parent rows and their classes.
+_HELD = ("rows", "joined", "column", "parents", "parents with a child", "parent column")
+
+
+def _sets(call: _Call) -> List[Tuple[str, _Vector, List[Tuple[object, ...]]]]:
+    """Every set the rule forms, worked out from the classes alone: its name, its rows, its margins.
+
+    The margins are the published one-way counts the set lies in: a cell's own count,
+    each join, each child column's and key column's class, and each counted table.
+    A reason's count, and a parent column's classes over the joined rows, are never
+    published, so they are no margin. A cell is its own margin.
+    """
+    width = len(call.classes)
+    tables = call.tables
+    sets: Dict[Tuple[object, ...], List[int]] = {}
+    margins: Dict[Tuple[object, ...], List[Tuple[object, ...]]] = {}
+
+    def add(name: Tuple[object, ...], index: int, names: List[Tuple[object, ...]]) -> None:
+        sets.setdefault(name, [0] * width)[index] += 1
+        margins.setdefault(name, names)
+
+    def of_status(t: int, status: object) -> List[Tuple[object, ...]]:
+        if status == NO_PARENT:
+            return [("not joined", tables[t].relationship)]
+        if status == COUNTED:
+            return [("counted", t)]
+        return [] if isinstance(status, str) else [("cell", t, status)]
+
+    def of_joins(joins: Tuple[bool, ...]) -> List[Tuple[object, ...]]:
+        return [("joined" if joined else "not joined", r) for r, joined in enumerate(joins)]
+
+    # Groups by a chain of common labels, worked out here apart from the check's own code.
+    groups: List[Set[int]] = []
+    for position, table in enumerate(tables):
+        linked = [g for g in groups if any(tables[m].reads & table.reads for m in g)]
+        merged = {position}.union(*linked) if linked else {position}
+        groups = [g for g in groups if g not in linked] + [merged]
+    for index, (row, brought) in enumerate(call.classes):
+        for parent in brought:
+            name = ("parent class", parent.relationship, parent.has_child, parent.facets)
+            names: List[Tuple[object, ...]] = [
+                (
+                    "parents with a child" if parent.has_child else "parents with none",
+                    parent.relationship,
+                )
+            ]
+            names += [
+                ("parent column", parent.relationship, position, value)
+                for position, value in enumerate(parent.facets)  # type: ignore[arg-type]
+            ]
+            add(name, index, names)
+        if row is None:
+            continue
+        for t, status in enumerate(row.statuses):
+            if not isinstance(status, str):
+                add(("cell", t, status), index, [])
+        for members in (sorted(g) for g in groups):
+            columns: List[Tuple[object, Hashable]] = []
+            for m in members:
+                reads = sorted(tables[m].reads)
+                for place, label in enumerate(reads):
+                    key = label if label.startswith("child:") else (tables[m].relationship, label)
+                    if all(key != seen for seen, _ in columns):
+                        columns.append((key, row.facets[m][place]))
+            statuses = tuple(row.statuses[m] for m in members)
+            name = ("group class", tuple(members), statuses, row.joins, tuple(columns))
+            names = [n for m, s in zip(members, statuses, strict=True) for n in of_status(m, s)]
+            names += of_joins(row.joins)
+            names += [("column", key, value) for key, value in columns if isinstance(key, str)]
+            add(name, index, names)
+        pattern = tuple(s if isinstance(s, str) else COUNTED for s in row.statuses)
+        name = ("class across", row.joins, row.keys, pattern)
+        names = of_joins(row.joins) + [n for t, s in enumerate(pattern) for n in of_status(t, s)]
+        names += [
+            ("column", label, value)
+            for labels, values in zip(call.keys, row.keys, strict=True)
+            for label, value in zip(labels, values, strict=True)
+        ]
+        add(name, index, names)
+    return [(repr(name), tuple(vector), margins[name]) for name, vector in sets.items()]
+
+
+def _worlds(
+    constraints: Sequence[Tuple[_Vector, FrozenSet[int]]], width: int
+) -> Optional[List[Tuple[int, ...]]]:
+    """Every world whose counts take allowed values: each constraint a vector and its totals.
+
+    A depth-first walk over the classes, each count bounded by what the constraints it
+    lies in still allow, and each constraint checked once its last class is counted.
+    ``None`` past :data:`_MOST_WORLDS`.
+    """
+    within = [[(c, v[i]) for c, (v, _) in enumerate(constraints) if v[i]] for i in range(width)]
+    assert all(within), "every class lies in some count a reader holds"
+    closing: Dict[int, List[int]] = {}
+    for c, (vector, allowed) in enumerate(constraints):
+        placed = [i for i in range(width) if vector[i]]
+        if placed:
+            closing.setdefault(placed[-1], []).append(c)
+        elif 0 not in allowed:
+            return []
+    tops = [max(allowed) for _, allowed in constraints]
+    partial = [0] * len(constraints)
+    world = [0] * width
+    found: List[Tuple[int, ...]] = []
+
+    def walk(i: int) -> bool:
+        if i == width:
+            found.append(tuple(world))
+            return len(found) <= _MOST_WORLDS
+        top = min((tops[c] - partial[c]) // weight for c, weight in within[i])
+        for count in range(top + 1):
+            for c, weight in within[i]:
+                partial[c] += count * weight
+            world[i] = count
+            if all(partial[c] in constraints[c][1] for c in closing.get(i, ())):
+                if not walk(i + 1):
+                    return False
+            for c, weight in within[i]:
+                partial[c] -= count * weight
+        world[i] = 0
+        return True
+
+    return found if walk(0) else None
+
+
+def _audit(
+    call: _Call,
+    world: Sequence[int],
+    *,
+    minimum: int,
+    zeros: bool,
+    rounding: Callable[[int], int] = lambda n: n,
+    name: str = "",
+) -> Optional[bool]:
+    """Audit one world: whether it published, ``None`` where it has too many worlds to picture.
+
+    The walks take every count of :data:`_HELD` as published, so a profiler publishes
+    each beside the tables, where its own check lets it out, or withholds the tables
+    (PROFILE-SPEC section 3). A reader of a published call so holds the tables' rounded
+    cells and each of those counts, rounded the same way. It pictures every world with
+    those counts and keeps those the check publishes. A set the rule forms that those worlds pin at 1 to ``minimum - 1`` rows
+    fails ``[small]``; one they pin empty where zeros are disclosive, though each of
+    its published margins holds rows, fails ``[zero]``.
+    """
+    decision = _decide(call, world, minimum=minimum, zeros=zeros, rounding=rounding)
+    if not decision.published:
+        return False
+
+    def publishable(count: int) -> bool:
+        if count == 0:
+            return not zeros
+        return count >= minimum and rounding(count) > 0
+
+    width = len(call.classes)
+    margins = _margins(call)
+    held = {label: vector for label, vector in margins.items() if label[0] in _HELD}
+    if not all(publishable(_dot(vector, world)) for vector in held.values()):
+        return False  # the profiler withholds the tables beside a count it cannot publish
+    top = 2 * _dot(margins.get(("rows",), (0,) * width), world) + 2 * minimum + 10
+    constraints: List[Tuple[_Vector, FrozenSet[int]]] = []
+    for vector in held.values():
+        count = _dot(vector, world)
+        allowed = {n for n in range(top + 1) if publishable(n) and rounding(n) == rounding(count)}
+        constraints.append((vector, frozenset(allowed)))
+    for t, cells in enumerate(decision.rounded):
+        for j, written in enumerate(cells):
+            vector = margins.get(("cell", t, j), (0,) * width)
+            allowed = {n for n in range(top + 1) if rounding(n) == written}
+            constraints.append((vector, frozenset(allowed)))
+    possible = _worlds(constraints, width)
+    if possible is None:
+        return None
+    assert tuple(world) in possible, f"[audit] {name}: the world is not among those it pictures"
+    consistent = [
+        w
+        for w in possible
+        if _decide(call, w, minimum=minimum, zeros=zeros, rounding=rounding).published
+    ]
+    for label, vector, names in _sets(call):
+        values = {_dot(vector, w) for w in consistent}
+        if len(values) != 1:
+            continue
+        (value,) = values
+        if 1 <= value < minimum:
+            raise AssertionError(f"[small] {name}: {label} is pinned at {value} rows")
+        protected = all(_dot(margins[n], world) > 0 for n in names if n in margins)
+        if value == 0 and zeros and protected:
+            raise AssertionError(f"[zero] {name}: {label} is pinned empty")
+    return True
+
+
+def _lives(call: _Call, *, minimum: int, zeros: bool, name: str = "") -> bool:
+    """Assert a world in which every class holds ``minimum`` rows publishes; whether it was asked.
+
+    Every set the rule forms then holds rows enough, so a check that withholds it asks for
+    a class the declarations rule out. Not asked where zeros are disclosive and some cell
+    no class reaches, since that cell is empty in every world.
+    """
+    margins = _margins(call)
+    if zeros and any(
+        ("cell", t, j) not in margins
+        for t, table in enumerate(call.tables)
+        for j in range(table.cells)
+    ):
+        return False
+    world = (minimum,) * len(call.classes)
+    decision = _decide(call, world, minimum=minimum, zeros=zeros, rounding=lambda n: n)
+    assert decision.published, f"[lives] {name}: withheld, {decision.reason}"
+    return True
+
+
+def _declared(shape: _Shape) -> Callable[..., bool]:
+    """The declarations' own zeros, as a profiler states them: nothing about a joined row's key.
+
+    A joined row's key is never NULL, and the check knows it; a profiler's `structural`
+    need not say so, so this one says nothing of it, and the check must keep from
+    asking for such a row itself.
+    """
+    exact = _structural(shape)
+    labels = _key_labels(shape)
+
+    def ruled_out(
+        members: Tuple[int, ...],
+        statuses: Tuple[object, ...],
+        joins: Tuple[bool, ...],
+        columns: Dict[object, Hashable],
+    ) -> bool:
+        for r, names in enumerate(labels):
+            if joins[r] and any(n in columns and columns[n] is None for n in names):
+                return False
+        return exact(members, statuses, joins, columns)
+
+    return ruled_out
+
+
+@functools.lru_cache(maxsize=None)
+def _call_of(shape: _Shape) -> _Call:
+    """A drawn shape as a tiny call: one class per class of rows its declarations allow."""
+    classes: List[Tuple[Optional[ChildRow], Tuple[ParentRow, ...]]] = []
+    for kind, value in _unknowns(shape):
+        if kind == "parent":
+            classes.append((None, (ParentRow(0, False, _parent_facets(shape, value)),)))  # type: ignore[arg-type]
+            continue
+        atom: _Atom = value  # type: ignore[assignment]
+        row = ChildRow(
+            joins=atom[0],
+            statuses=tuple(_status(t, atom) for t in shape.tables),  # type: ignore[arg-type]
+            facets=tuple(_facets(shape, t, atom) for t in shape.tables),
+            keys=_key_classes(shape, atom),
+        )
+        brought: Tuple[ParentRow, ...] = ()
+        if shape.one_to_one and atom[0][0]:
+            brought = (ParentRow(0, True, _parent_facets(shape, atom[2][0])),)
+        classes.append((row, brought))
+    domains = tuple(
+        sorted(
+            (label, tuple(sorted(values, key=repr)))
+            for label, values in _parent_domain_of(shape).items()
+        )
+    )
+    return _Call(
+        tuple(_tables(shape)),
+        shape.relationships,
+        tuple(classes),
+        _key_labels(shape),
+        _declared(shape),
+        domains,
+    )
+
+
+def _tiny_shape(chance: random.Random) -> _Shape:
+    """A drawn shape small enough to picture every world of: two tables at most, few classes."""
+    while True:
+        if chance.random() < 0.25:
+            shape = _key_shape(chance)
+        else:
+            shape = _draw_shape(chance)
+        if len(shape.tables) <= 2 and len(_unknowns(shape)) <= 14:
+            return shape
+
+
+def _key_shape(chance: random.Random) -> _Shape:
+    """Tables over a child's foreign key and its parent's key, the key optional or not."""
+    values = chance.choice([1, 2])
+    tables = []
+    for _ in range(chance.choice([1, 2])):
+        rule = chance.random() < 0.5
+        cells = 2 if rule else chance.choice([1, 2])
+        child, parent = ((0,), ()) if chance.random() < 0.5 else ((), (0,))
+        choices: Tuple[object, ...] = (0, 1) if rule else tuple(range(cells)) + (BELOW, ABOVE)
+        outcome = tuple(((v,), chance.choice(choices)) for v in range(values))
+        tables.append(_TableShape(0, rule, cells, child, parent, None, outcome))
+    partition = tuple(range(values)) if chance.random() < 0.5 else tuple(0 for _ in range(values))
+    return _Shape(
+        1,
+        (values,),
+        (chance.random() < 0.6,),
+        (partition,),
+        ((values,),),
+        tuple(tables),
+        chance.random() < 0.3,
+        keys=((0, 0),),
+        parent_nullable=False,
+    )
+
+
+def _tiny_world(seed: int) -> Tuple[_Call, Tuple[int, ...], int, bool]:
+    """A drawn tiny call and a world of it: a few classes hold ``minimum`` rows each, a few one more."""
+    chance = random.Random(seed)
+    call = _call_of(_tiny_shape(chance))
+    minimum = chance.choice([2, 2, 3])
+    zeros = chance.random() < 0.5
+    world = [0] * len(call.classes)
+    children = [i for i, (row, _) in enumerate(call.classes) if row is not None]
+    lonely = [i for i, (row, _) in enumerate(call.classes) if row is None]
+    holding = chance.sample(children, min(len(children), chance.randint(1, 8 // minimum)))
+    for index in holding:
+        world[index] += minimum
+    for _ in range(chance.choice([0, 0, 1, 2])):
+        world[chance.choice(holding)] += 1
+    for index in chance.sample(lonely, min(len(lonely), chance.choice([0, 1, 2]))):
+        world[index] += minimum
+    return call, tuple(world), minimum, zeros
+
+
+def _audit_seed(seed: int) -> Optional[bool]:
+    call, world, minimum, zeros = _tiny_world(seed)
+    return _audit(call, world, minimum=minimum, zeros=zeros, name=f"seed {seed}")
+
+
+def _lives_seed(seed: int) -> bool:
+    call, _, minimum, zeros = _tiny_world(seed)
+    return _lives(call, minimum=minimum, zeros=zeros, name=f"seed {seed}")
+
+
+def _classes(
+    rows: Sequence[ChildRow],
+) -> Tuple[Tuple[Optional[ChildRow], Tuple[ParentRow, ...]], ...]:
+    return tuple((row, ()) for row in rows)
+
+
+def _reasons_call() -> _Call:
+    """The reasons probe's call: one bin, a published low and high column, no reason's count."""
+    table = RelationshipTable(
+        "sale/expression:0", 0, 1, frozenset({child_label("x")}), frozenset({BELOW, ABOVE})
+    )
+
+    def ruled_out(members, statuses, joins, columns) -> bool:  # type: ignore[no-untyped-def]
+        return statuses == (BELOW,) and columns.get("child:x") == "high"
+
+    atoms = [(0, "low"), (0, "high"), (BELOW, "low"), (ABOVE, "low"), (ABOVE, "high")]
+    rows = [ChildRow((True,), (status,), ((cell,),), (("known",),)) for status, cell in atoms]  # type: ignore[arg-type]
+    return _Call((table,), 1, _classes(rows), ((child_label("k"),),), ruled_out)
+
+
+def _parent_call() -> _Call:
+    """The parent probe's call: a rule over a parent column whose classes over joined rows no count shows."""
+    table = RelationshipTable(
+        "sale/rule:p_under_100", 0, 2, frozenset({"parent:sales:p"}), NO_REASON
+    )
+
+    def ruled_out(members, statuses, joins, columns) -> bool:  # type: ignore[no-untyped-def]
+        return statuses == (0,) and columns.get((0, "parent:sales:p")) == "low"
+
+    atoms = [(0, "high"), (1, "low"), (1, "high")]
+    rows = [ChildRow((True,), (status,), ((cell,),), (("known",),)) for status, cell in atoms]
+    domains = (("parent:sales:p", ("high", "low")),)
+    return _Call((table,), 1, _classes(rows), ((child_label("k"),),), ruled_out, domains)
+
+
+def _joins_call() -> _Call:
+    """The joins probe's call: one table on each of two relationships, each reading its own key."""
+    first = RelationshipTable("sale/expression:0", 0, 1, frozenset({child_label("k0")}), NO_REASON)
+    second = RelationshipTable(
+        "customer/expression:0", 1, 1, frozenset({child_label("k1")}), NO_REASON
+    )
+    rows = [
+        ChildRow(
+            (bool(i), bool(j)),
+            (0 if i else NO_PARENT, 0 if j else NO_PARENT),
+            (("x",), ("y",)),
+            (("x",), ("y",)),
+        )
+        for i, j in itertools.product((0, 1), repeat=2)
+    ]
+    keys = ((child_label("k0"),), (child_label("k1"),))
+    return _Call((first, second), 2, _classes(rows), keys)
+
+
+def _optional_key_call() -> _Call:
+    """An optional key: rows that join none hold a NULL key or one that finds no parent."""
+    rows = [
+        ChildRow((False,), (NO_PARENT,), ((),), ((None,),)),
+        ChildRow((False,), (NO_PARENT,), ((),), (("known",),)),
+        ChildRow((True,), (0,), ((),), (("known",),)),
+        ChildRow((True,), (1,), ((),), (("known",),)),
+    ]
+    return _Call((RULE,), 1, _classes(rows), ((child_label("k"),),))
+
+
+def _parent_rows_call() -> _Call:
+    """A one-to-one relationship whose rule is not covered exactly where the parent column is NULL.
+
+    The table's rows left out are the joined rows on a NULL parent, so the parent's
+    own NULL count, less them, counts the parents that no child joins and that hold a
+    NULL: a class of parent rows a reader can count.
+    """
+    table = RelationshipTable(
+        "sale/rule:0", 0, 2, frozenset({"parent:sales:p"}), frozenset({NOT_COVERED})
+    )
+
+    def ruled_out(members, statuses, joins, columns) -> bool:  # type: ignore[no-untyped-def]
+        if (0, "parent:sales:p") not in columns:
+            return False
+        return (statuses[0] == NOT_COVERED) != (columns[(0, "parent:sales:p")] is None)
+
+    def joined(status: object, value: Hashable) -> Tuple[Optional[ChildRow], Tuple[ParentRow, ...]]:
+        row = ChildRow((True,), (status,), ((value,),), (("known",),))  # type: ignore[arg-type]
+        return row, (ParentRow(0, True, (value,)),)
+
+    classes = (
+        joined(0, "known"),
+        joined(1, "known"),
+        joined(NOT_COVERED, None),
+        (None, (ParentRow(0, False, ("known",)),)),
+        (None, (ParentRow(0, False, (None,)),)),
+    )
+    domains = (("parent:sales:p", (None, "known")),)
+    return _Call((table,), 1, classes, ((child_label("k"),),), ruled_out, domains)
+
+
+def _null_key_call() -> _Call:
+    """A rule over its own key column, with NULL keys and keys that find no parent."""
+    table = RelationshipTable("sale/rule:0", 0, 2, frozenset({child_label("k")}), NO_REASON)
+    rows = [
+        ChildRow((True,), (0,), (("known",),), (("known",),)),
+        ChildRow((True,), (1,), (("known",),), (("known",),)),
+        ChildRow((False,), (NO_PARENT,), ((None,),), ((None,),)),
+        ChildRow((False,), (NO_PARENT,), (("known",),), (("known",),)),
+    ]
+    return _Call((table,), 1, _classes(rows), ((child_label("k"),),))
+
+
+def _operand_key_call() -> _Call:
+    """An expression whose operand is another relationship's key, NULL exactly where that key is."""
+    table = RelationshipTable(
+        "sale/expression:0", 0, 1, frozenset({child_label("k1")}), frozenset({CHILD_NULL})
+    )
+
+    def ruled_out(members, statuses, joins, columns) -> bool:  # type: ignore[no-untyped-def]
+        return (statuses[0] == CHILD_NULL) != (columns.get("child:k1") is None)
+
+    rows = [
+        ChildRow((True, True), (0,), (("known",),), (("k",), ("known",))),
+        ChildRow((True, False), (0,), (("known",),), (("k",), ("known",))),
+        ChildRow((True, False), (CHILD_NULL,), ((None,),), (("k",), (None,))),
+    ]
+    keys = ((child_label("k0"),), (child_label("k1"),))
+    return _Call((table,), 2, _classes(rows), keys, ruled_out)
+
+
+#: Worlds the reviews of this rule found a leak in, each a call and the world a reader
+#: holds the counts of, with the threshold and whether zeros are disclosive.
+_PROBES: Dict[str, Tuple[Callable[[], _Call], Tuple[int, ...], int, bool]] = {
+    "a reason no row holds": (_reasons_call, (30, 30, 15, 0, 0), 10, True),
+    "a parent class over the joined rows": (_parent_call, (15, 0, 15), 10, True),
+    "joins that cross in no rows": (_joins_call, (0, 20, 15, 0), 10, True),
+    "an optional key with no dangling value": (_optional_key_call, (15, 0, 60, 60), 10, True),
+    "parent rows with no child and a NULL": (_parent_rows_call, (40, 40, 20, 30, 0), 10, True),
+}
+
+#: Calls a reader may picture every class of holding rows of: the check must publish them.
+_LIVING: Dict[str, Callable[[], _Call]] = {
+    "a rule over its own key": _null_key_call,
+    "an operand that is another key": _operand_key_call,
+    "a reason no row holds": _reasons_call,
+    "a parent class over the joined rows": _parent_call,
+    "parent rows with no child and a NULL": _parent_rows_call,
+}
+
+
+def _probe(name: str) -> Optional[bool]:
+    make, world, minimum, zeros = _PROBES[name]
+    return _audit(make(), world, minimum=minimum, zeros=zeros, name=name)
+
+
+def _probe_lives(name: str) -> bool:
+    return _lives(_LIVING[name](), minimum=10, zeros=True, name=name)
+
+
+#: Each mutant undoes one thing the rule needs: the functions it rewrites, each with
+#: the line it replaces and the line it puts in.
+_MUTANTS: Dict[str, Tuple[Tuple[str, str, str], ...]] = {
+    "statuses from the rows": (
+        (
+            "_group_zero",
+            "statuses = [_statuses_of(tables[member]) for member in layout.members]",
+            "statuses = [sorted({key[0][i] for key in held}, key=repr) "
+            "for i in range(len(layout.members))]",
+        ),
+    ),
+    "parent classes from the joined rows": (
+        (
+            "_group_zero",
+            "joined_values.append(sorted(domains[key[1]], key=repr))",
+            "joined_values.append(sorted({held_key[2][j] for held_key in held}, key=repr))",
+        ),
+    ),
+    "a joined row with a NULL key asked for": (
+        ("_group_zero", "for labels in (keys or ())", "for labels in ()"),
+    ),
+    "the walk across ignores the declarations": (
+        (
+            "_across_zero",
+            "if structural is not None and structural(every, tuple(pattern), joins, by_label):",
+            "if False:",
+        ),
+    ),
+    "joins walked as rows hold them": (
+        (
+            "_group_zero",
+            "for joined in product(*flags):",
+            "for joined in sorted({k[1] for k in held}):",
+        ),
+        (
+            "_across_zero",
+            "for joins in product(*flags):",
+            "for joins in sorted({k[0] for k in held}):",
+        ),
+    ),
+    "the walk across only for two groups or more": (
+        ("_across_zero", "if not groups or not held:", "if len(groups) < 2 or not held:"),
+    ),
+    "a class of parent rows of no rows let out": (
+        ("check_relationships", "failure = _parent_zero(parent_classes)", 'failure = ""'),
+    ),
+}
+
+
+def _mutate(monkeypatch: pytest.MonkeyPatch, mutant: str) -> None:
+    """Stand *mutant* in for the check's own functions, for this test only."""
+    for function, old, new in _MUTANTS[mutant]:
+        source = textwrap.dedent(inspect.getsource(getattr(relationship_tables, function)))
+        assert source.count(old) == 1, f"{mutant}: {function} no longer holds the line it rewrites"
+        namespace = dict(vars(relationship_tables))
+        # Compiled here, the source keeps this module's future import, as the package's has.
+        code = compile(source.replace(old, new), relationship_tables.__file__, "exec")
+        exec(code, namespace)  # the module's own source, one line rewritten
+        monkeypatch.setattr(relationship_tables, function, namespace[function])
+
+
+def _audit_finds_something(seeds: Iterable[int]) -> bool:
+    """Whether any probe, any living call or any drawn tiny call fails its audit."""
+    try:
+        for name in _PROBES:
+            _probe(name)
+        for name in _LIVING:
+            _probe_lives(name)
+        for seed in seeds:
+            _audit_seed(seed)
+            _lives_seed(seed)
+    except AssertionError:
+        return True
+    return False
+
+
+@pytest.mark.parametrize("name", sorted(_PROBES))
+def test_a_probe_s_world_pins_nothing_once_published(name: str) -> None:
+    assert _probe(name) is not None
+
+
+@pytest.mark.parametrize("name", sorted(_LIVING))
+def test_a_probe_whose_every_class_holds_rows_publishes(name: str) -> None:
+    assert _probe_lives(name)
+
+
+@pytest.mark.parametrize("seed", range(160))
+def test_a_published_tiny_call_pins_nothing_the_rule_protects(seed: int) -> None:
+    _audit_seed(seed)
+
+
+@pytest.mark.parametrize("seed", range(160))
+def test_a_tiny_call_whose_every_class_holds_rows_publishes(seed: int) -> None:
+    _lives_seed(seed)
+
+
+def test_the_audit_judges_enough_tiny_calls_to_say_something() -> None:
+    outcomes = [_audit_seed(seed) for seed in range(160)]
+    assert sum(outcome is True for outcome in outcomes) >= 25
+    assert sum(outcome is None for outcome in outcomes) <= 8
+    calls = [_tiny_world(seed) for seed in range(160)]
+    assert any(call.keys and call.keys[0] != (child_label("key0"),) for call, *_ in calls)
+    assert any(call.relationships == 2 for call, *_ in calls)
+    assert any(any(row is None for row, _ in call.classes) for call, *_ in calls)
+    assert sum(_lives_seed(seed) for seed in range(160)) >= 80
+
+
+@pytest.mark.parametrize("mutant", sorted(_MUTANTS))
+def test_the_audit_catches_each_mutant(mutant: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert not _audit_finds_something(range(40))
+    _mutate(monkeypatch, mutant)
+    assert _audit_finds_something(range(40)), mutant
+
+
+@pytest.mark.nightly
+def test_the_audit_over_the_nightly_draws() -> None:
+    outcomes = [_audit_seed(seed) for seed in range(160, 4160)]
+    assert sum(outcome is True for outcome in outcomes) >= 600
+    assert sum(_lives_seed(seed) for seed in range(160, 4160)) >= 2000
