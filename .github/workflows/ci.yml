@@ -24,6 +24,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A merge queue tests each queued pull request on a ref of its own and waits
+  # there for the required `CI gate` check. Without this trigger that check
+  # never starts, so the queue would wait for it until its timeout. The queue
+  # itself is a repository setting.
+  merge_group:
+    types: [checks_requested]
   schedule:  # the only schedule in this file, now that the pin-drift alert is gone
     # Mondays 04:17 UTC. This is what wakes the seven-cell whole-suite matrix.
     # Runtime dependencies are range-pinned (numpy>=1.26,<3, cryptography>=42),
