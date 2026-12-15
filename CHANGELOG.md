@@ -74,6 +74,13 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   names `joinedRows` in `withoutNoise`: a rule's published share becomes its `target` where its percent band holds it
   strictly inside, and a published expression becomes the `generates` and `distribution` of the one bounds form that
   bounds its column by its parent column. A statistic it cannot place is listed as unused, so `--strict` names it.
+- `fluxsim init` names the tier of the profile it writes a bundle from when the tier is not `full`. A profile of format
+  1-7-0 can state that its release was coarsened, that columns were transformed, or that statistics were perturbed; the
+  output was the same for all of those, for a `full` profile and for a profile with no `confidentiality` block. It now
+  holds one line ahead of the `profile:` line, for example `profile tier: distorted (3 columns transformed by scale,
+  shift, permute; 1 statistic perturbed)`, and `--json` holds the same statement under `confidentiality`. A profile of
+  the `full` tier, and one with no block, gets neither, and no file of a bundle changes. The line names no column and no
+  statistic.
 
 ## 0.16.1 - 2026-12-15
 
