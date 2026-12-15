@@ -136,6 +136,87 @@ null fraction, the NULLs fall on the same lines as far as the band needs, and ev
 ticket agrees, so the generated tickets carry the source's structure. A band below what the column with
 the most NULLs gives on its own is refused (`FLX-6204`) in every run.
 
+## A return follows its sale (`--link-rules`)
+
+A store return names its sale through the contract's relationship from `store_returns` to `store_sales`. With
+`--link-rules` the owner writes four rules over it (ADR 0011, step 3, `flux_e2e/link_rules.py`):
+
+- the return keeps the sale's customer;
+- it is dated 4 to 180 days after the sale;
+- it takes back at most the quantity sold;
+- it is priced at the sale's price.
+
+The return's shipping cost gets no rule. A profile checks the joined-row tables that read one child column as one
+group, and two tables already read the returned quantity, so a third would withhold the group's rare classes
+(PROFILE-SPEC section 3).
+
+Each band is an integer count of rows, rounded up as a rule's band is. The bundle writes the column FLUX generates
+from each bounds form (`generates`), and declares a relationship's joined-row statistics only where the profile
+publishes them, with the profile's own bins. The lag's bins are `[4, 60, 120, 181]`, few and wide.
+
+The switch is a setting a resumed run keeps. It is for an engine that generates across the relationship: an engine
+from before step 3 refuses a rule that reads a linked row (`FLX-6210`).
+
+The run then adds a `relationships` step. Until `verify` checks a joined-row statistic itself it records each one
+as outside, so this step counts each rule's covered and violating rows, and the lag's bins, on the source and on
+the generated rows, with the owner's own reading of the rules. The counts stay with the run.
+
+### The owner's joined-row statistics
+
+`fluid profile` does not yet publish a relationship's joined-row statistics, so with `--link-rules` the owner adds
+them to the profile it has joined (`flux_e2e/joined_rows.py`), as profile format 1-8-0 writes them (PROFILE-SPEC
+section 3). For the relationship from `store_returns` to `store_sales` the document holds:
+
+- one rule table for each link rule the contract carries, a `levelHistogram/1` over `["false", "true"]`: the
+  covered joined rows that violate the rule and that hold it;
+- one expression, the days from the sale to the return (`sr_returned_date_sk` less `ss_sold_date_sk`), a
+  `marginalHistogram/1` over the lag's bins.
+
+Every table goes through one call of `flux_stats.relationship_tables.check_relationships`, so one failing class
+withholds all of them, each written `C`. The tables are counts released without noise, which leave the owner only
+by its explicit choice: the call states it, and the document records it (`withoutNoise: ["joinedRows"]`). The
+minimum cell, the rounding and whether zeros are disclosive are the profile's own disclosure rule. The unit is the
+return's customer, `sr_customer_sk`.
+
+The owner hands the check what it knows of each return and never a value: whether its sale exists; the cell it is
+counted in, or why it is left out of a table (no sale, not covered, a NULL operand, outside the bins); for each
+column a table reads, NULL or known, since the harness declares no partition; the classes of its key columns; and
+its customer. DuckDB groups identical rows, so the check reads each group repeated by its size. Each sale is
+handed over too, since every sale joins at most one return. The classes the declarations rule out are named to the
+check and nothing else: a rule with no `when` never leaves a joined row uncovered, a rule covers a row exactly
+when the columns its `when` names are known, a row that holds a rule has its own columns known, and an
+expression leaves a row out for its first NULL operand. A class that only the data leaves empty is a zero the check
+protects, so a rule that no covered row violates, or whose violating rows are all one NULL pattern, can withhold the
+tables.
+
+The decision and its reason are written to `owner/joined-rows-decision.json` in the run's directory. The reason
+names a kind of set and a table, never a count, and the file is never part of the repository.
+
+The harness's lock holds the `flux-stats` that `data-product-forge` pins, which has no joined-row check. The owner's
+step therefore imports `flux_stats` from this checkout's source (`packages/flux-stats/src`), the one the engine
+ships, and the profile it writes is read with that package's `parse_profile` before it is kept.
+
+### Availability
+
+Whether the tables are published depends on the number of returns and on the NULLs in the columns the tables read,
+so there is a measurement for it. It runs on the owner's side and needs no AWS:
+
+```console
+uv run python -m flux_e2e availability --scale-factor 1 --out <directory>
+uv run python -m flux_e2e availability --scale-factor 1 --out <directory> \
+    --check-module <path to an older relationship_tables.py>
+```
+
+DuckDB's tpcds extension generates the source. For each slice size (`--sizes`, by default 1500 and 30000 returns)
+and each NULL share (`--null-shares`, by default 0 and 0.04) the measurement takes that many returns by a seeded
+hash, with the sales of their tickets, makes the share of the cells of the columns the tables read NULL, judges the
+slice with every link rule written, and records whether the tables are published and the check's reason. The NULLs
+are added to those the source already holds. `--check-module` judges the same slices with a second
+`relationship_tables.py`, loaded by its path: the call leaves out the arguments the module does not take (`keys`,
+`parent_domains`, `without_noise`) and the fields its classes lack, and a module that still cannot be called is
+reported as such. `availability.json` and `availability.md` are written into the directory, and the numbers stay with
+whoever ran it.
+
 ## The judges
 
 1. **FLUX verify.** `fluxsim verify --profile` against the pinned profile: the

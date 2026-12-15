@@ -35,13 +35,24 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from flux_e2e import aws, generator, judges, owner, privacy, report, tpcds
+from flux_e2e import (
+    availability,
+    aws,
+    generator,
+    joined_rows,
+    judges,
+    owner,
+    privacy,
+    report,
+    tpcds,
+)
 
 STEPS = (
     "source",
     "contract",
     "profile",
     "generate",
+    "relationships",
     "privacy",
     "publish",
     "judge",
@@ -78,6 +89,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run.add_argument("--holdout-seed", type=int, default=17, help="seed of the holdout split")
     run.add_argument(
+        "--link-rules",
+        action="store_true",
+        help="the owner writes the rules a store return keeps with its sale (ADR 0011, step 3), "
+        "and the run compares them on both sides; for an engine that generates across them",
+    )
+    run.add_argument(
         "--anonymeter-python", type=Path, help="a private interpreter with anonymeter installed"
     )
     run.add_argument("--privacy-attacks", type=int, default=2000, help="targets per privacy attack")
@@ -102,10 +119,57 @@ def build_parser() -> argparse.ArgumentParser:
         "--label", default="", help="a note for the score history, such as the change under test"
     )
 
+    avail = commands.add_parser(
+        "availability",
+        help="whether the owner's joined-row tables are published, by slice size and NULL share",
+    )
+    avail.add_argument("--scale-factor", type=float, default=1.0, help="dsdgen's scale factor")
+    avail.add_argument(
+        "--sizes",
+        type=_numbers(int),
+        default=availability.SIZES,
+        help="the returns in each slice, comma separated (default 1500,30000)",
+    )
+    avail.add_argument(
+        "--null-shares",
+        type=_numbers(float),
+        default=availability.NULL_SHARES,
+        help="the share of NULLs injected into the columns the tables read, comma separated "
+        "(default 0,0.04)",
+    )
+    avail.add_argument("--seed", type=int, default=7, help="seed of the slices and the NULLs")
+    avail.add_argument(
+        "--clean-source",
+        action="store_true",
+        help="pick only returns that join their sale with no NULL in a column the tables read",
+    )
+    avail.add_argument(
+        "--zeros-not-disclosive",
+        action="store_true",
+        help="judge with a rule under which a cell of no rows is no disclosure",
+    )
+    avail.add_argument(
+        "--check-module",
+        type=Path,
+        help="a relationship_tables.py to judge the same slices with, beside the current check",
+    )
+    avail.add_argument(
+        "--out", type=Path, required=True, help="a directory for availability.json and .md"
+    )
+
     sweep = commands.add_parser("sweep", help="delete every AWS resource under the harness prefix")
     sweep.add_argument("--region", default=os.environ.get("AWS_REGION", "us-east-1"))
     sweep.add_argument("--aws-profile", default=os.environ.get("AWS_PROFILE"))
     return parser
+
+
+def _numbers(kind: Callable[[str], Any]) -> Callable[[str], Tuple[Any, ...]]:
+    """An argparse type: comma separated numbers of one kind."""
+
+    def parse(text: str) -> Tuple[Any, ...]:
+        return tuple(kind(part) for part in text.split(",") if part.strip())
+
+    return parse
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -124,6 +188,19 @@ def _dispatch(args: argparse.Namespace) -> int:
         outcome = aws.sweep(aws.session(args.aws_profile, args.region))
         print(json.dumps(outcome, indent=2))
         return 1 if aws.left_over(outcome) else 0
+    if args.command == "availability":
+        result = availability.measure(
+            args.scale_factor,
+            args.sizes,
+            args.null_shares,
+            seed=args.seed,
+            check_module=args.check_module,
+            clean=args.clean_source,
+            zeros_disclosive=not args.zeros_not_disclosive,
+        )
+        written = availability.write(result, args.out)
+        print("\n".join(str(path) for path in written))
+        return 0
     return _run(args)
 
 
@@ -173,9 +250,9 @@ def _git(*argv: str, cwd: Path = REPO) -> str:
 
 
 #: Settings a resumed run must share with the run it resumes: steps already done used them.
-_LOCKED = ("scope", "scaleFactor", "seed", "region", "holdout", "holdoutSeed")
+_LOCKED = ("scope", "scaleFactor", "seed", "region", "holdout", "holdoutSeed", "linkRules")
 #: What a run recorded before a setting existed is that setting's default.
-_BEFORE = {"holdout": 0.0, "holdoutSeed": 17}
+_BEFORE = {"holdout": 0.0, "holdoutSeed": 17, "linkRules": False}
 _ENGINE_PATHS = ("flux_engine", "packages", "pyproject.toml", "uv.lock")
 
 
@@ -187,6 +264,7 @@ def _config(args: argparse.Namespace, tables: List[str]) -> Dict[str, Any]:
         "seed": args.seed,
         "holdout": args.holdout,
         "holdoutSeed": args.holdout_seed,
+        "linkRules": args.link_rules,
         "region": args.region,
         "label": args.label,
         "startedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
@@ -252,17 +330,59 @@ def _build_steps(
     run: Run, args: argparse.Namespace, tables: List[str], paths: _Paths
 ) -> List[Tuple[str, Callable[[], Dict[str, Any]]]]:
     """The owner's and the generator's steps, in order."""
-    return [
+    steps: List[Tuple[str, Callable[[], Dict[str, Any]]]] = [
         ("source", lambda: _source(args, paths.source_db, tables, paths.parquet)),
         (
             "contract",
             lambda: owner.write_contract(
-                paths.source_db, tables, paths.contract, region=args.region
+                paths.source_db,
+                tables,
+                paths.contract,
+                region=args.region,
+                with_link_rules=args.link_rules,
             ),
         ),
-        ("profile", lambda: _profile(run, paths.contract, paths.parquet, tables, paths.profile)),
+        (
+            "profile",
+            lambda: _profile(
+                run,
+                paths.contract,
+                paths.parquet,
+                tables,
+                paths.profile,
+                source_db=paths.source_db if args.link_rules else None,
+            ),
+        ),
         ("generate", lambda: _generate(run, args, paths.contract, paths.profile, paths.gen_root)),
     ]
+    if args.link_rules:
+        steps.append(
+            ("relationships", lambda: _relationships(paths.source_db, paths.gen_root, tables))
+        )
+    return steps
+
+
+def _relationships(source_db: Path, gen_root: Path, tables: List[str]) -> Dict[str, Any]:
+    """The rules a return keeps with its sale, counted on the source and on the generated rows.
+
+    A hand comparison: until FLUX checks a joined-row statistic itself, ``verify`` records it
+    as outside (SEAM-FIDELITY-SPEC section 2), so the run counts each rule's covered and
+    violating rows and the lag's bins on both sides here, with the owner's own reading of the
+    rules. The counts stay with the run.
+    """
+    import duckdb
+
+    from flux_e2e import link_rules
+
+    with duckdb.connect(str(source_db), read_only=True) as con:
+        schemas = {table: owner._schema(con, table)[0] for table in tables}
+        source = link_rules.side_counts(con, schemas)
+    with duckdb.connect() as con:
+        for table in ("store_returns", "store_sales"):
+            files = str(gen_root / "parquet" / table / "**" / "*.parquet").replace("'", "''")
+            con.execute(f"CREATE VIEW {table} AS SELECT * FROM read_parquet('{files}')")
+        synthetic = link_rules.side_counts(con, schemas)
+    return {"source": source, "synthetic": synthetic}
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -423,15 +543,39 @@ def _sweep(run: Run, boto: Any) -> bool:
 
 
 def _profile(
-    run: "Run", contract: Path, parquet: Path, tables: List[str], profile: Path
+    run: "Run",
+    contract: Path,
+    parquet: Path,
+    tables: List[str],
+    profile: Path,
+    *,
+    source_db: Optional[Path] = None,
 ) -> Dict[str, Any]:
+    """Profile each table and join the documents.
+
+    With *source_db* (``--link-rules``), the owner then adds the joined-row statistics of the
+    relationship from a return to its sale, which ``fluid profile`` does not yet publish. The
+    decision and its reason stay in the run's own directory.
+    """
     fluid = Path(sys.executable).with_name("fluid")
     documents = owner.profile_tables(
         fluid, contract, parquet, tables, run.dir / "owner" / "profiles"
     )
     digest = owner.merge_profiles(documents, profile)
     published = owner.read_profile_metrics(json.loads(profile.read_text(encoding="utf-8")))
-    return {"digest": digest, **published, "fluid": _fluid_version(fluid)}
+    record: Dict[str, Any] = {"digest": digest, **published, "fluid": _fluid_version(fluid)}
+    if source_db is not None:
+        joined = joined_rows.add_joined_rows(
+            profile,
+            source_db,
+            tables,
+            contract,
+            run.dir / "owner" / "joined-rows-decision.json",
+        )
+        if joined["added"]:
+            record["digest"] = joined["digest"]
+        record["joinedRows"] = {k: v for k, v in joined.items() if k != "digest"}
+    return record
 
 
 def _generate(
