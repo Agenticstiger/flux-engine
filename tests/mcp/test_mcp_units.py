@@ -10,6 +10,7 @@ These tests import no MCP SDK; they hold the rules of ADR 0045 section 6 that si
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import List
 
@@ -119,6 +120,12 @@ def test_tokens_are_random_and_few_are_held() -> None:
     with pytest.raises(ToolFailure):
         store.redeem(issued[0], "tool", {})
     store.redeem(issued[-1], "tool", {})
+
+
+def test_a_token_is_too_long_to_guess() -> None:
+    store = TokenStore(Clock())
+    for token in (store.issue("tool", {}) for _ in range(8)):
+        assert len(token) >= 32 and re.fullmatch(r"[A-Za-z0-9_-]+", token), token
 
 
 # -- the project root -----------------------------------------------------------------------------
@@ -270,6 +277,40 @@ def test_a_root_the_password_database_calls_home_is_refused_when_home_says_other
     monkeypatch.setenv("HOME", str(other))
     with pytest.raises(ToolFailure, match="pass the project directory"):
         ProjectRoot(home)
+
+
+@SYMLINKS
+def test_a_root_given_through_a_link_is_judged_as_the_directory_it_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = _home_at(tmp_path, monkeypatch)
+    (home / "work").mkdir()
+    (tmp_path / "to-home").symlink_to(home, target_is_directory=True)
+    (tmp_path / "to-work").symlink_to(home / "work", target_is_directory=True)
+    with pytest.raises(ToolFailure, match="pass the project directory"):
+        ProjectRoot(tmp_path / "to-home")
+    assert ProjectRoot(tmp_path / "to-work").path == (home / "work").resolve()
+
+
+@SYMLINKS
+def test_a_home_named_through_a_link_is_still_the_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pwd
+
+    home = tmp_path / "users" / "me"
+    (home / ".ssh").mkdir(parents=True)
+    (tmp_path / "elsewhere").mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(home, target_is_directory=True)
+    monkeypatch.setenv("HOME", str(alias))
+    monkeypatch.setenv("USERPROFILE", str(alias))
+    real = pwd.getpwuid(os.getuid())
+    other = type("Entry", (), {"pw_dir": str(tmp_path / "elsewhere")})()
+    monkeypatch.setattr(pwd, "getpwuid", lambda uid: other if uid == os.getuid() else real)
+    for refused in (home, home.parent, home / ".ssh"):
+        with pytest.raises(ToolFailure, match="pass the project directory"):
+            ProjectRoot(refused)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="a POSIX top-level directory")
