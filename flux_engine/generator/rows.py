@@ -662,6 +662,9 @@ def build_plan(
     exempt = related | (frozenset() if rules is None else rules.covers_every_row)
     if projected:
         exempt = exempt | frozenset(column.name for column in expose.columns)
+    # A column a bounds form generates may declare no draw either: it is then drawn uniformly
+    # over the rule's interval (EXPR-SPEC-2 section 6). Its statistics are cut as any other's.
+    undeclared = exempt | (frozenset() if rules is None else rules.bounded)
     cut_off = None if uncut is None or generator_version != GENERATOR_VERSION_2 else exempt | uncut
     plans: List[ColumnPlan] = []
     made_by_plugin = frozenset(plugin.names) if plugin is not None else frozenset()
@@ -682,7 +685,7 @@ def build_plan(
             expose.expose_id, column, declared, bounds, cut_off
         )
         column_type = classify_column(column, column_statistics)
-        family = _planned_family(column, column_statistics, column_type, column.name in exempt)
+        family = _planned_family(column, column_statistics, column_type, column.name in undeclared)
         plans.append(
             ColumnPlan(
                 column=column,

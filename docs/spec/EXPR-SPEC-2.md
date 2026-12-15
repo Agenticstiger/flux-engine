@@ -283,33 +283,38 @@ child's own pass writes them. A `filter` reads the child's own columns, and one 
 A summary that does not fit its column is `FLX-6112` when the row is made. An aggregate over a relationship with no
 `counts` entry, and a FLUX-side `derive` whose value holds one, stay `FLX-6210`, and the message names the `counts` key;
 so does every aggregate on kernel 0.1.0. A child that reads, through a link, a column a summary sets, or one a rule
-computes from it, is `FLX-6208`. The year, month and week forms of the difference, a bounds form and a rule that reads
-another row all determine a column in a way the engine does not generate yet, and the plan refuses each with `FLX-6210`. So does a
+computes from it, is `FLX-6208`. On kernel 0.2.0 a bounds form generates (below); on kernel 0.1.0 it is `FLX-6210`, and
+the message says that kernel 0.2.0 generates it. The year, month and week forms of the difference, and a rule that reads
+another row in a way the paragraphs below do not name, determine a column in a way the engine does not generate yet, and the
+plan refuses each with `FLX-6210`. So does a
 determined column that is a key or a foreign key, a relationship's `toColumns` in the expose, or the `given` of
 another column's draw, and an emit that declares no `fidelity` block. A dependency (§8) is the one rule that may
 determine a foreign key, and only a single-column one.
 A `check` with no `generates` generates nothing and is only recorded in the plan. Several `derive` rules on one
 column are one source, and a `derive` together with a `generates` on the same column, like two `generates`, is
 `FLX-6203`. The determined columns are generated in the order their rules read each other, ties in declared column
-order, after the row's own cells are drawn; a cycle is `FLX-6208`. A band is met by generating no violation: with no
-band, a `rows` band or a zero-width `percent` band the rule is generated as it stands, and a `percent` band of
-positive width, which needs a target (§7), is `FLX-6210`. Under a strict run (`FLX-3304`), a band that no violation
-would meet is `FLX-6204`.
+order, after the row's own cells are drawn; a cycle is `FLX-6208`. With no band, a `rows` band or a zero-width `percent`
+band the rule is generated as it stands, with no violation. A `percent` band of positive width is met at a target (§7):
+on kernel 0.2.0 a `derive` with `expr`, a difference form and a bounds form generate it, while a dependency (§8), a
+summary over children, a window over siblings, and every rule on kernel 0.1.0 keep `FLX-6210`. Under a strict run
+(`FLX-3304`), a band that no violation would meet is `FLX-6204`.
 
 A bounds or difference value takes the value positions of the rule's stream (§7). With declared statistics for `c`, it is
 their inverse CDF over the interval for a continuous family (one uniform, as KERNEL-SPEC §4's truncated draws do), or
 their levels or bins inside it for a categorical or a histogram. Without them, it is uniform over the interval at the
 column's grain (a day for a date, a millisecond for a timestamp, the column's scale for a number), which needs both
-ends; an interval open on one side with nothing declared is `FLX-6205`. A FLUX setting that names a column for a
+ends; an interval open on one side with nothing declared is `FLX-6205`. This version draws a bounds value from bins,
+levels, a declared range, a normal family (its inverse CDF truncated to the interval), a `distribution` (below), or
+uniformly at the grain; a column drawn from a rate family, a copula, an exact allocation, or `given` another column, is
+`FLX-6210` for a bounds form or a target, and so is a number column with no declared scale. A FLUX setting that names a column for a
 rule that is not a `check`, or for any other form of `check`, is `FLX-6202`, and so is one whose value side or `when`
 reads `c`. Rules and dependencies that
 reach their own columns through each other form a cycle (`FLX-6208`). When a row's interval is empty, because a bound
 is NULL or the bounds cross, or `c`'s statistics put no weight in it, the row cannot hold: it is generated as a
-violation (§7) and traced as infeasible. Until violations are generated, a row whose interval is empty keeps the
-value that `c`'s own source gives it, and traced violations come with §7. In this version an interval is empty when
-what the difference reads is NULL (or `k` is not a whole number, or the date is out of range), or when `c`'s
-declared statistics give the date no weight: outside a declared range, not a declared level, or outside every bin
-that has weight.
+violation (§7) and traced as infeasible: it keeps the value that `c`'s own source gives it. An interval is empty when
+what the difference or a bound reads is NULL (or `k` is not a whole number, or the date is out of range), when the
+bounds cross, or when `c`'s declared statistics give it no weight: outside a declared range, not a declared level, or
+outside every bin that has weight.
 
 Each relation below is one rule. The first four are contract invariants; the last three are FLUX-side, because each
 needs an extension (a sum of an expression, not of a column, is one no contract `aggregate` writes):
@@ -330,9 +335,10 @@ This subsection is the design that step 3 of [ADR 0011](../adr/0011-rows-follow-
 follows, and [ADR 0022](../adr/0022-rows-read-their-linked-rows.md) implements the first part of it. **On kernel
 0.2.0 the engine generates** a `derive` with `expr` over a link (a contract's one hop, `<relationship>.<column>`, or a
 FLUX-side chain of to-one relationships), a difference form in days whose `k` and `x` read a link, and the `when` of
-either, as the paragraphs below say. **Still `FLX-6210`** are a bounds form over a link, a share of violating rows
-below 100 % for any rule that generates (a `percent` band of positive width), a rule that determines a key or a foreign
-key (a copy of a foreign key waits), and every rule over a link on kernel 0.1.0, whose message says that kernel 0.2.0
+either, and a bounds form whose bounds read the row and its links, with or without a `distribution`, and the share of
+violating rows below 100 % of each of these (§7), as the paragraphs below say. **Still `FLX-6210`** are a rule that
+determines a key or a foreign key (a copy of a foreign key and a bounds form over an ordered key included), and every rule
+over a link, every bounds form and every share below 100 % on kernel 0.1.0, whose message says that kernel 0.2.0
 generates it. The rest of this subsection states the whole design, so a form not named here as generating is one a later
 step brings.
 
@@ -503,7 +509,9 @@ cents.
 
 ## 7. Shares below 100 %
 
-Until a later step generates violations, the engine generates none (§6), and the rest of this section is the design that step follows. A rule whose band allows violating rows is generated at a **target** inside the band: the share of covered rows that
+On kernel 0.2.0 the engine generates this section for a `derive` with `expr`, a difference form and a bounds form (§6);
+a dependency keeps its refusal (§8), and so do a summary over children, a window over siblings, a rule that determines a
+foreign key, and every rule on kernel 0.1.0 (`FLX-6210`). A rule whose band allows violating rows is generated at a **target** inside the band: the share of covered rows that
 violate it in expectation. The target is the FLUX setting for that rule, which may come from a profile, or the middle
 of the band when the bundle sets none; it must lie strictly inside a `percent` band (`FLX-6204` otherwise). Three bands
 cannot be met in expectation: a zero-width `percent` band above 0, a `rows` band other than zero violations, and a
@@ -552,9 +560,14 @@ it, and under a strict run it refuses one that zero violations would fail (`FLX-
   the column's declared draw and then the parent's nearest key (KERNEL-SPEC §8.2). The fixed order is the parent's
   keys in key order. Each candidate takes the positions one pick takes, where the stream's bullet above places
   candidates.
-- **Tracing.** Every violating row is traced with the rule, the row, the value the rule would have given, the value
-  written, and why (`drawn` or `infeasible`). The evidence pack counts the violations per rule as violations injected
-  on purpose.
+- **Tracing.** Every covered row whose own value is not NULL, of a bounds form or of a rule generated at a target, is
+  traced by what it came to: `held`, `drawn` (it took a value the rule does not hold for), `infeasible` (its interval
+  was empty, so it could not hold) or `notViolated` (no candidate and no value of the fixed order breaks the rule). A
+  row whose own NULL comes first (§6) draws nothing and is not counted. The counts are written per rule in the run's
+  receipt under `rules`, only for an emit that has such a rule, so every other run keeps its receipt, and the evidence
+  pack counts each rule's `drawn` and `infeasible` rows as violations injected on purpose. An emit made whole for a
+  window over siblings (§6) is not counted, since every process that writes a slice of it makes all of its rows; a
+  target on such an emit is `FLX-6210`.
 - **Paths and the kernel's table.** Rule streams extend a row's path, and dependency streams (§8) are keyed by their
   `from` value. Like the generator's own row path, these shapes are not in KERNEL-SPEC §3's canonical table, so they
   are derived the way `flux_engine/generator/paths.py` derives the generator's streams, from the run's root with the

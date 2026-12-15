@@ -1516,31 +1516,51 @@ def _scorecard_summary_text(
 
 
 def _injected_violations_text(receipt: Mapping[str, Any]) -> str:
-    """The violations a run injected on purpose into its date facts, one line per fact (ADR 0024 section 7).
+    """The violations a run injected on purpose, one line per date fact and per rule (ADR 0024 section 7).
 
     Read from each emit's ``dates`` counts in the receipt, which only an emit with a target above
     zero holds: ``drawn`` rows took a value outside their fact's interval, ``infeasible`` rows lay
-    outside the outer entry of a chain whose levels did not meet. Empty when no emit counts any.
+    outside the outer entry of a chain whose levels did not meet. An emit with a rule that
+    generates a share of violations or a bounds form (EXPR-SPEC-2 section 7) also holds ``rules``
+    counts: ``drawn`` rows took a value the rule does not hold for, ``infeasible`` rows could not
+    hold it, and ``notViolated`` rows found no value that violates it. Empty when no emit counts any.
+    """
+    facts = _injected_lines(receipt, "dates", "fact", "with no value outside", every=True)
+    ruled = _injected_lines(receipt, "rules", "rule", "with no value that violates it", every=False)
+    text = ""
+    if facts:
+        text += "\n\nViolations injected on purpose into date facts:\n\n" + "\n".join(facts)
+    if ruled:
+        text += "\n\nViolations injected on purpose into rules:\n\n" + "\n".join(ruled)
+    return text
+
+
+def _injected_lines(
+    receipt: Mapping[str, Any], key: str, noun: str, unmet: str, *, every: bool
+) -> List[str]:
+    """One line per entry of each emit's *key* counts, in emit and entry order.
+
+    *unmet* says what a ``notViolated`` row found. An entry that injected nothing is listed only
+    when *every* is set: each date fact counted, but only the rules that drew a violation.
     """
     lines: List[str] = []
     for expose_id, entry in sorted(receipt.get("emits", {}).items()):
-        counts = entry.get("dates") if isinstance(entry, Mapping) else None
+        counts = entry.get(key) if isinstance(entry, Mapping) else None
         if not isinstance(counts, Mapping):
             continue
-        for fact, found in sorted(counts.items()):
+        for name, found in sorted(counts.items()):
             if not isinstance(found, Mapping):
                 continue
             drawn, infeasible = int(found.get("drawn", 0)), int(found.get("infeasible", 0))
             missed = int(found.get("notViolated", 0))
+            if not (every or drawn or infeasible or missed):
+                continue
             covered = int(found.get("held", 0)) + drawn + infeasible + missed
             lines.append(
-                f"- fact `{expose_id}.{fact}`: {drawn} drawn and {infeasible} infeasible "
-                f"of {covered} covered rows"
-                + (f", {missed} with no value outside" if missed else "")
+                f"- {noun} `{expose_id}.{name}`: {drawn} drawn and {infeasible} infeasible "
+                f"of {covered} covered rows" + (f", {missed} {unmet}" if missed else "")
             )
-    if not lines:
-        return ""
-    return "\n\nViolations injected on purpose into date facts:\n\n" + "\n".join(lines)
+    return lines
 
 
 def _overlay_clause(scorecard: "Scorecard") -> str:

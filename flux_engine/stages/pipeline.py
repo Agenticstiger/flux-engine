@@ -440,7 +440,9 @@ class EmitOutcome:
     not_generated: Tuple[NotGenerated, ...] = ()
     #: What each row of a fact of ``lifetimes`` or ``within`` came to (ADR 0024 section 7), per
     #: fact id; ``None`` unless a fact of the emit carries a target above zero. ``apply`` records
-    #: it in the receipt's emit entry under ``dates``.
+    #: it in the receipt's emit entry under ``dates``. The same tally counts the rows of each rule
+    #: that generates a share of violations or draws a bounds form (EXPR-SPEC-2 section 7), which
+    #: ``apply`` records under ``rules``.
     dates: Optional[DatesTally] = None
 
     @property

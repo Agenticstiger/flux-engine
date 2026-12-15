@@ -1366,7 +1366,19 @@ def write_run(
                 # What each row of a date fact came to (ADR 0024 section 7, ADR 0025 section 2),
                 # only for an emit whose facts carry a target above zero or whose dates have
                 # seasonal rates, so a run without either keeps its receipt.
-                **({"dates": outcome.dates.as_document()} if outcome.dates is not None else {}),
+                **(
+                    {"dates": outcome.dates.as_document()}
+                    if outcome.dates is not None and outcome.dates.dated
+                    else {}
+                ),
+                # What each row of a rule that generates a share of violations came to
+                # (EXPR-SPEC-2 section 7), only for an emit with such a rule, so a run without
+                # one keeps its receipt.
+                **(
+                    {"rules": outcome.dates.rules_document()}
+                    if outcome.dates is not None and outcome.dates.rule_counts
+                    else {}
+                ),
             }
             for outcome in result.emits
         },

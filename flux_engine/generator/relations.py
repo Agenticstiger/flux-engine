@@ -5976,8 +5976,10 @@ class _Resolver:
         before any row, rather than when its first row is drawn.
         """
         expose_id = shape.plan.expose.expose_id
-        # A column that a derive without `when` sets on every row is produced by its rule.
-        ruled = frozenset() if shape.plan.rules is None else shape.plan.rules.covers_every_row
+        # A column that a derive without `when` sets on every row, or a bounds form draws, is
+        # produced by its rule.
+        rules = shape.plan.rules
+        ruled = frozenset() if rules is None else rules.covers_every_row | rules.bounded
         # A column a generator plugin generates is produced by the plugin (ADR 0032 section 5).
         made = frozenset() if shape.plan.plugin is None else frozenset(shape.plan.plugin.names)
         projected = _projected_columns(shape.plan)

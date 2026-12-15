@@ -27,6 +27,17 @@ check withholds every table unless the profiler states it, the document states i
 `withoutNoise: ["joinedRows"]`, the reader refuses the tables without it, and a run that pins such
 a profile is graded `P1` with the choice among its reasons (ADR 0020). A noisy form of the tables is
 a later change.
+**Amended 2026-12-15:** steps 3b and 3c generate on kernel 0.2.0 (EXPR-SPEC-2 sections 6 and 7). A
+`check` of bounds form that the Simulation names a column for is drawn inside the row's interval, over the
+row and the rows its links reach, from the column's own statistics or from a `distribution` relative to a
+parent value; a `percent` band of positive width on a `derive`, a difference form or a bounds form is met
+at the rule's `target`, or the middle of its band, and every covered row is counted in the run's receipt
+by what it came to, the violations in the evidence pack as injected on purpose. `fluxsim init --contract
+--profile` writes `target`, `generates` and `distribution` from a profile's joined-row statistics, only
+when the document names `joinedRows` in `withoutNoise`. Kernel 0.1.0 keeps `FLX-6210` for each, and the
+message says that kernel 0.2.0 generates it. A rule that determines a foreign key, a copy of one included,
+stays `FLX-6210` until a change of its own, and the verifier still records each joined-row statistic as
+outside, since comparing one needs the parent's generated rows beside the child's.
 
 **Amended 2026-11-19:** step 2 has landed in the engine: FLUX generates a contract's one-way `dependency`
 whose band is zero violations or an upper bound, as EXPR-SPEC-2 section 8 says. A dependency with no band, or a band
