@@ -20,7 +20,12 @@ a release.
 
 Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
-## Unreleased
+## 0.16.1 - 2026-12-15
+
+A patch release. A binding location that carries a credential no longer puts it in a run's lineage or in its provenance
+record, and the check that finds one reads a long location in linear time. `fluxsim sample --view protected` accepts
+the three FLUID 0.7.7 `policy.privacy` keys that say how a profile releases the sums of sensitive columns. Schema-driven
+properties of `spec.clock` and `spec.clone` join the accuracy tests. No performance work shipped in this release.
 
 ### Added
 
@@ -33,21 +38,8 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   a message that names it. Three committed regression cases replay on every pull request. Tests only: no run, plan or
   digest changes.
 
-### Changed
-
-- The fidelity bench page quotes the CI run's figures for all three CRC excerpts at epsilon 1, 5 and 10, and the
-  two `national2019` known gaps read 101 and 110 points below the AIM rows. A known gap reports the size of what it
-  misses: k-marginal points below AIM, unique-exact-match points above it, or both, in the row, the `known gaps:`
-  summary line and the JSON `gap` field (now a string).
-
 ### Fixed
 
-- The fidelity bench's unique exact matches gate on the grid sits above the measured run-to-run spread of the
-  release's noise, by route: AIM plus 0.86 points for an MST release (the 0.5 margin plus three standard deviations
-  of 0.12) and plus 0.56 for an AIM release (three of 0.02), where the old bar of 0.5 sat at the mean of one MST cell
-  and turned a run red on noise alone. A route label the bench does not make is refused. A memorising self-test row
-  (2% of the real rows copied in) must fail it; a 0.5% copy on tx2019 is below the MST bar (the gate catches 1% or
-  more there). The k-marginal bar and the two known gaps are unchanged. No run, plan or digest changes.
 - `fluxsim sample --view protected` no longer refuses a contract that carries the FLUID 0.7.7 `policy.privacy` keys
   `contributorKey`, `sensitiveSums` and `perturbation` (FLX-3415, "has key ..., which FLUID's policy does not
   define"). They say how a profile releases the sums of sensitive columns and how a distortion draws its factors, so
@@ -61,29 +53,35 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
 ### Security
 
-- A binding location that carries a credential no longer puts it in a run's lineage or in its provenance record.
-  The dataset an expose is written to was named as `scheme://user:password@host:port`, in every OpenLineage event
-  `apply` writes (`lineage.ndjson`, and any receiver) and in `column-provenance.json`. The user information of a URL
-  is now left out of the namespace, as OpenLineage's naming leaves it out (`postgresql://host:5432`), and so is the
-  workspace of a OneLake URL, which nothing in the URL tells from a pasted key. An Azure storage URL keeps its
-  container (`abfss://{container}@{account}.dfs.core.windows.net`) unless that name is a known pasted-key shape (an
-  access key id, a GitHub, GitLab or Slack token); a query and a fragment were never part of the name. A location that
-  holds a credential the name cannot drop names the expose by its id under the `flux` namespace, as an expose with no
-  location is named: an `@` past a URL's host, an `@` in a location that is no URL (a JDBC URL's user information,
-  `//user:password@host`, Oracle's `user/password@db`), and a credential-named value or a pasted key (`password=`,
-  the `;password=` of a SQL Server URL, an access key id, a GitHub, GitLab or Slack token) in the host or path a name
-  would keep, or anywhere in a location that is no URL. A name that ends in `key` counts as a credential's, in a path
-  as in a connection string. So is a location given as a mapping or a list, or keyed by a credential's name, which no
-  FLUID binding declares. A plan whose record names a dataset by its id for one of these reasons says so with
-  `lineageNames: "withoutCredentials"`, which its digest covers. A plan whose locations hold none of these keeps its
-  bytes.
-  The check fails closed, so a location that only looks like a credential is named by its id too, and its plan
-  digest and run id differ from 0.16.0's: an `@` in a directory name (`./out/snapshots@2026/loans`,
+- A binding location that carries a credential no longer puts it in a run's lineage or in its provenance record. The
+  dataset an expose is written to was named as `scheme://user:password@host:port`, in every OpenLineage event `apply`
+  writes (`lineage.ndjson`, and any receiver) and in `column-provenance.json`. The user information of a URL, a user
+  name alone included (`hdfs://hive@namenode:8020/lake/loans`), is now left out of the namespace, as OpenLineage's
+  naming leaves it out (`postgresql://host:5432`), and so is the workspace of a OneLake URL, which nothing in the URL
+  tells from a pasted key. An Azure storage URL keeps its container
+  (`abfss://{container}@{account}.dfs.core.windows.net`) on an account's own host (`dfs` or `blob` under
+  `core.windows.net`, `core.chinacloudapi.cn` or `core.usgovcloudapi.net`) when the name is a container's (3 to 63
+  lower-case letters, digits and hyphens, or `$root` or `$web`) and not a known pasted-key shape (an access key id, a
+  GitLab or Slack token); otherwise, and on any other host (a `-secondary` endpoint, a DNS-zone host, a private
+  endpoint such as `account.privatelink.dfs.core.windows.net`), the container is left out like user information. A
+  query and a fragment were never part of the name. A location that holds a credential the name cannot drop names the
+  expose by its id under the `flux` namespace, as an expose with no location is named: an `@` past a URL's host, an
+  `@` in a location that is no URL (a JDBC URL's user information, `//user:password@host`, Oracle's
+  `user/password@db`), and a credential-named value or a pasted key (`password=`, the `;password=` of a SQL Server
+  URL, an access key id, a GitHub, GitLab or Slack token) in the host or path a name would keep, or anywhere in a
+  location that is no URL. A name that ends in `key` counts as a credential's, in a path as in a connection string. So
+  is a location given as a mapping or a list, or keyed by a credential's name, which no FLUID binding declares. A plan
+  in which a dataset is named by its id, or without the user information, workspace or container its location carries,
+  says so with `lineageNames: "withoutCredentials"`, which its digest covers, so its plan digest and run id differ
+  from 0.16.0's. A plan whose locations hold none of these keeps its bytes.
+  `flux_engine.lineage.emitter.dataset_ref_for_binding` returns `None` for a location it cannot name without a
+  credential, where it returned a reference; the engine names the expose by its id then.
+  The check fails closed, so a location that only looks like a credential is named by its id too, and its plan digest
+  and run id differ from 0.16.0's: an `@` in a directory name (`./out/snapshots@2026/loans`,
   `s3://bucket/reports/q1@v2/loans`), a Snowflake stage reference (`@stage/path`), a folder named `license_key=...`,
-  `store_key=42` or `date_key=2026Q4`, the workspace of a OneLake URL, a container named on an account's
-  private-endpoint host (`account.privatelink.dfs.core.windows.net`). One shape that resembles a credential keeps its
-  name and its digests: a Hive-style partition folder whose name is built from time and partition words, ends in
-  `key`, and whose value is a number or a date (`date_key=20260101`, `load_date_key=2026-12-14`).
+  `store_key=42` or `date_key=2026Q4`. One shape that resembles a credential keeps its name and its digests: a
+  Hive-style partition folder whose name is time and partition words joined by `_` and ending in `_key`, and whose
+  value is a number or a date (`date_key=20260101`, `load_date_key=2026-12-14`).
   A plan recorded before replays as it was made, so its `column-provenance.json` still names the dataset with the
   credential: plan again to drop it, which gives a new plan digest and run id. The lineage events of every run, from
   an old plan or a new one, leave the credential out. A bundle with a `fidelity` block still copies the contract, its
@@ -233,6 +231,12 @@ worlds. No performance work shipped in this release.
   eighteen digits once leading zeros go, or whose parameter is longer than thirty-two characters, leading zeros
   included, with `FLX-3001` rather than an uncoded error. Nothing that planned before moves:
   recorded plans and goldens keep their bytes.
+- The fidelity bench's unique exact matches gate on the grid sits above the measured run-to-run spread of the
+  release's noise, by route: AIM plus 0.86 points for an MST release (the 0.5 margin plus three standard deviations
+  of 0.12) and plus 0.56 for an AIM release (three of 0.02), where the old bar of 0.5 sat at the mean of one MST cell
+  and turned a run red on noise alone. A route label the bench does not make is refused. A memorising self-test row
+  (2% of the real rows copied in) must fail it; a 0.5% copy on tx2019 is below the MST bar (the gate catches 1% or
+  more there). The k-marginal bar and the two known gaps are unchanged. No run, plan or digest changes.
 
 ### Changed
 - The vendored FLUID SQL/1 conformance vectors are the forge-cli file at its latest commit, vectors 1.2.0 with 327
@@ -275,6 +279,10 @@ worlds. No performance work shipped in this release.
   declared property misses now fails `verify` (exit 1) and withholds `ship`, as do the lines that fail the run (a
   rule, calendar or exposure line), the last also making `met` false; a bundle that declares a floor and verified
   green on 0.15.0 can now fail.
+- The fidelity bench page quotes the CI run's figures for all three CRC excerpts at epsilon 1, 5 and 10, and the
+  two `national2019` known gaps read 101 and 110 points below the AIM rows. A known gap reports the size of what it
+  misses: k-marginal points below AIM, unique-exact-match points above it, or both, in the row, the `known gaps:`
+  summary line and the JSON `gap` field (now a string).
 
 ## 0.15.0 - 2026-12-07
 
