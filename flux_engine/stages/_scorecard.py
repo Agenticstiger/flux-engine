@@ -411,8 +411,7 @@ def profile_check_detail(evaluation: "FidelityEvaluation", *, name_failures: boo
     detail = f"{outside} of {total} declared {noun} outside the margin against the pinned profile"
     if name_failures:
         detail += ": " + ", ".join(
-            f"{outcome.property_id} ({outcome.kind.value} of {', '.join(outcome.columns)})"
-            for outcome in evaluation.outside
+            f"{outcome.property_id} ({outcome.described})" for outcome in evaluation.outside
         )
     return detail
 

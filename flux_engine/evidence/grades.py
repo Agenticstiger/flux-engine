@@ -61,8 +61,10 @@ from flux_stats.errors import FluxError
 from flux_stats.profile import (
     FROM_1_5_0,
     FROM_1_6_0,
+    FROM_1_7_0,
+    JOINED_ROWS,
     SCHEMA_URL_1_4_0,
-    SCHEMA_URL_1_7_0,
+    SCHEMA_URL_1_8_0,
     Profile,
     parse_profile,
 )
@@ -98,6 +100,20 @@ STRUCTURAL_TOP_LEVEL_MEMBERS = frozenset({"_producer", "_schemaURL", "encoding",
 #: The member format 1-7-0 adds: the ``confidentiality`` block. It classifies columns and names what
 #: was transformed before release, and carries no statistic.
 _CONFIDENTIALITY_MEMBERS = frozenset({"confidentiality"})
+#: The top-level member format 1-8-0 adds: ``withoutNoise``, the parts the owner chose to release
+#: without noise. It carries no statistic; the choice it states is a reason of its own.
+_CHOICE_MEMBERS = frozenset({"withoutNoise"})
+#: The members format 1-8-0 adds that carry no statistic: a table's ``unit`` and a relationship's
+#: ``name``. Its ``rules`` and ``expressions`` are counts released without noise.
+_UNIT_MEMBERS = frozenset({"unit"})
+_NAME_MEMBERS = frozenset({"name"})
+_JOINED_ROW_MEMBERS = ("rules", "expressions")
+#: The reason a profile that releases the statistics over a relationship's joined rows gives: the
+#: owner's explicit choice, which only a 1-8-0 ``withoutNoise`` states.
+CHOSEN_JOINED_ROWS = (
+    "the owner chose to release the statistics over a relationship's joined rows without noise "
+    "(withoutNoise)"
+)
 #: The members of the ``privacy`` block, none of which carries a statistic.
 STRUCTURAL_PRIVACY_MEMBERS = frozenset({"measure", "privacyLoss", "privacyUnit", "publicStructure"})
 #: The members format 1-6-0 adds to the ``privacy`` block: the release's cover (ADR 0041). They carry
@@ -753,8 +769,11 @@ def grade_profile(profile: Optional[Mapping[str, Any]], *, pinned: bool) -> Prof
     }
     sections: List[str] = []
     known = GRADED_TOP_LEVEL_MEMBERS | STRUCTURAL_TOP_LEVEL_MEMBERS
-    if profile.get("_schemaURL") == SCHEMA_URL_1_7_0:
+    if profile.get("_schemaURL") in FROM_1_7_0:
         known |= _CONFIDENTIALITY_MEMBERS
+    from_1_8 = profile.get("_schemaURL") == SCHEMA_URL_1_8_0
+    if from_1_8:
+        known |= _CHOICE_MEMBERS
     unknown: List[str] = [_named(key) for key in profile if key not in known]
     privacy = profile.get("privacy")
     from_1_6 = profile.get("_schemaURL") in FROM_1_6_0
@@ -772,7 +791,11 @@ def grade_profile(profile: Optional[Mapping[str, Any]], *, pinned: bool) -> Prof
         if not isinstance(table, Mapping):
             continue
         at = f"tables.{_named(table_id)}"
-        unknown += [f"{at}.{_named(key)}" for key in table if key not in GRADED_TABLE_MEMBERS]
+        unknown += [
+            f"{at}.{_named(key)}"
+            for key in table
+            if key not in GRADED_TABLE_MEMBERS and not (from_1_8 and key in _UNIT_MEMBERS)
+        ]
         exact["row count"] |= "rowCount" in table
         exact["other"] |= bool(table.get("periods"))
         sections += [
@@ -836,6 +859,8 @@ def grade_profile(profile: Optional[Mapping[str, Any]], *, pinned: bool) -> Prof
             continue
         at = f"relationships[{index}]"
         sections += [f"{at}.{key}" for key in ("dates", "exposure") if relationship.get(key)]
+        if from_1_8:
+            sections += [f"{at}.{key}" for key in _JOINED_ROW_MEMBERS if relationship.get(key)]
         if any(
             not (isinstance(s, Mapping) and "noise" in s)
             for s in relationship.get("statistics") or ()
@@ -861,8 +886,12 @@ def grade_profile(profile: Optional[Mapping[str, Any]], *, pinned: bool) -> Prof
             f"{at}.{_named(key)}"
             for key in relationship
             if key not in GRADED_RELATIONSHIP_MEMBERS | _structural_relationship_members(accounting)
+            and not (from_1_8 and key in _NAME_MEMBERS | frozenset(_JOINED_ROW_MEMBERS))
         ]
     held = len(reasons)
+    chosen = profile.get("withoutNoise")
+    if from_1_8 and isinstance(chosen, list) and JOINED_ROWS in chosen:
+        reasons.append(CHOSEN_JOINED_ROWS)
     if exact["row count"]:
         reasons.append("the profile holds a row count released without noise")
     if exact["metric"]:

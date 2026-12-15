@@ -20,6 +20,8 @@ to name in PROFILE-SPEC §3, two ways a profile says that a range holds no
 record: the declared levels missing from a `support/1` or from a grouped
 statistic's groups, and the part of the declared range beyond a published
 `min` or `max` (see the amendment below).
+**Amended 2026-11-18:** where a table names a unit column, every threshold counts units (see the
+amendment "units" below).
 
 ## Context
 
@@ -264,3 +266,108 @@ Consequences of the amendment:
   which the rule does not see either.
 - Neither changes what `check_edge_counts` decides or what a profiler
   publishes.
+
+## Amendment of 2026-11-18: units
+
+Decided by the maintainers, 2026-11-18. ACRO counts its threshold in units, the people
+or other subjects the records describe, not in records. A table of returns in which one customer
+has fifty returns can show a cell of fifty records that describes one person.
+
+1. **A unit column per table, in the owner's disclosure configuration.** `fluid profile` may name
+   one column per table whose value says which unit a record belongs to. It is the owner's
+   disclosure policy, not a rule of the data, so it stays out of the FLUID contract.
+2. **Every threshold counts units where a table names one.** A cell is small when its records hold
+   fewer than `minimumCell` distinct non-null units, as well as when it holds fewer records. That
+   covers a group's size, a histogram's and a level histogram's cells, a quantile's cells and its
+   witness's holders, a support member's holders, a `min` or `max` value's holders, and a sum's
+   and a mean's contributors. Units never outnumber records, so this is at least as protective. A
+   record whose unit is NULL counts toward its cell's records and not its units.
+3. **Records count where a table names none**, exactly as before.
+4. **The profile records the unit column**, as the table's `unit` (format `1-8-0`), so the
+   fidelity check and a reader see what was counted.
+5. **A set of cells holds `minimumCell` units only when one of its cells does.**
+   `check_edge_counts` withholds what a reader could form from published counts. A count formed
+   by adding or subtracting cells is a set of cells, and summing the units of a set can count one
+   unit twice, so the check takes the larger of its cells' units as the set's. A set made only of
+   cells below `minimumCell` units is then protected as a small cell is.
+6. **Dominance reads units too.** Dominance and the p-ratio read each unit's contribution, its
+   records summed, rather than each record's. A person with many records can dominate a cell that
+   no single record of theirs does.
+7. **Join statistics take the child table's unit column, and their parents'** (ADR 0011, amendment
+   of 2026-11-18): the rows that join a parent whose table names a unit column count its units too.
+
+*Alternatives:* records only, which leaves a cell of many records from few people published; a
+unit column in the FLUID contract, which makes a disclosure policy a rule of the data and waits for
+a FLUID change; a unit per statistic, which lets one table count two ways. *Why:* the unit says
+whom a table's records describe, which is the same for all its statistics, and counting it is at
+least as protective as counting records.
+
+Also decided by the maintainers, 2026-11-18, for what the relationship check still let out
+(ADR 0011, amendment of 2026-11-18, point 6):
+
+8. **A parent column is named by its parent and itself alone.** Two relationships to one parent on
+   two of its keys, a primary key and a unique one, may reach one row; labelling a parent column
+   by the keys a relationship matches on kept the tables that read it apart. A label that links
+   tables over different rows only makes the classes finer. *Alternative:* the key pairs in the
+   label, which this replaces.
+9. **Where zeros are disclosive, a class of no rows whose margins are all published is withheld.**
+   A reader who knows every class holds no rows or at least `minimumCell` can pin a class of no
+   rows once its one-way margins are published: of a rule over a published column's two cells,
+   only the split that empties two pairs published, and it said every low amount broke its limit.
+   A group's class of no rows whose margins (each table's status, the joins, each column's class)
+   all hold rows withholds the relationship's tables, and so does an empty crossing of the groups'
+   left-out rows, every combination of them and not only pairs, since three groups whose pairs all
+   cross can still leave a triple a reader pins, or of a relationship's parent rows. Only the
+   classes the declarations rule out are exempt, which the profiler names: a rule with no `when`, a
+   NULL operand, a rule's bounds and an expression's bins that cannot both hold, a relationship
+   every child joins. *Alternatives:* the documented residual, which this narrows; every class of
+   no rows, which withholds nearly every relationship; crossings of pairs of groups only, which a
+   reader gets past with three groups, as above.
+10. **Nested joins are refused where they are read, and a parent key holds its child's class.** A
+    reader refuses joined-row statistics over two relationships of one child to one parent whose
+    key pairs nest, which a profiler leaves out whole, its statistics over children per parent
+    included. The rows that join no parent are classed by their key's own class, which tells a NULL
+    key from one that finds no parent; a column's partition is split by the levels of any
+    statistic grouped by it; and a profiler that publishes joined-row statistics publishes no query
+    rates over the same rows, in one document or another.
+
+Also decided by the maintainers, 2026-11-19, for what those fixes still let out:
+
+11. **Each published count is a margin of its own.** A relationship's joined count is published on
+    its own, and so is each key column's partition, so whether a row joins each relationship is a
+    margin, and so is its class on each key column. A group's classes and the tables' left-out rows
+    are walked over every combination of them: two tables on two relationships, 15 and 20 of 35
+    rows joined, published only when no row joined both, which pinned that and that every row
+    joined one. The walk across the left-out rows runs for one group too: a rule on one
+    relationship, beside a second relationship with no table whose key holds two classes, published
+    only when the rule counted every row of the first class. A joined row's key is never NULL, so
+    those combinations are not asked for, and a relationship's parent rows with more than 100,000
+    combinations of their margins are withheld like the rest. One consequence, kept: a key column
+    that holds NULLs while every other value finds a parent leaves no row that joins none through a
+    key that is not NULL, and where zeros are disclosive that withholds the tables. That class
+    counts the dangling keys, which the row count less the joined count less the key's NULL count
+    gives from the margins alone, and a declared relationship does not make its zero structural,
+    since many warehouses keep foreign keys as information only. A profiler that enforces declared
+    referential integrity may later be let to name it structural. *Alternatives:* the
+    joins as one margin and the key classes with them, which a reader gets past with the two
+    tables above; each relationship's key classes as one margin, which leaves a pair of a two-column key's
+    classes a reader pins.
+
+Also recorded on 2026-11-19, under the same decision to protect these zeros, for what those fixes
+still let out:
+
+12. **A margin no count publishes is walked over its domain.** A table's left-out reasons and a
+    parent column's classes over the joined rows are never published, only a table's left-out
+    total and the parent's own counts of parents. The walks took them from the values rows hold,
+    so which values held rows decided which classes were asked for, and the decision told it: a
+    one-bin expression over a published column published only when no row lay above the bins, and
+    a rule over a parent column only when no child joined a low parent. Each table now declares
+    the reasons it may leave a row out for, and a group's walk takes every one; each parent column
+    is walked over the classes the parent's published counts show. A group that reads a key column
+    no longer asks for a joined row with it NULL, and the walk across the left-out rows asks the
+    profiler's `structural` too, with the key classes by column. What the profiler hands the check
+    (reasons, a parent column's classes, key labels) is held to every row, and the counts the walks
+    take as published are published beside the tables or the tables are withheld. *Alternatives:*
+    one left-out margin per table, under which the threshold on each reason's classes still lets a
+    reader pin one; a parent column's classes from the joined rows, which a reader gets
+    past with the rule over a parent column above.

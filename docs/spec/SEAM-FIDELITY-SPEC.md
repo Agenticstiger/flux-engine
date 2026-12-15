@@ -689,6 +689,44 @@ and a sample of blocks, which hold one emit's rows, do not score it: the slice l
 not carry (`FLX-5031`), and `--sample` refuses the emit naming the same reason. The generator reads nothing from the
 dotted `columns` entry.
 
+**`relationships` declares statistics over a relationship** (ADR 0011, step 3). It is a list in the
+child expose's block, at most one entry per relationship, each with these keys and no others:
+
+| Key | Holds |
+|---|---|
+| `relationship` | the `name` of one of this expose's FLUID relationships (`semantics.relationships[]`); the expose is its child, and the relationship's `to` its parent |
+| `rules` | optional: `{ rule, tolerance }` entries, `rule` the `id` of an invariant of this expose's contract (EXPR-SPEC-2 section 1), at most once in the whole block, so under one relationship (`FLX-5030`); `tolerance` as a `levelHistogram`'s |
+| `expressions` | optional: `{ expression, bins, tolerance }` entries; `expression` is exactly one of `difference: { column, parent }` and `ratio: { column, parent }`; `bins` and `tolerance` as a `marginalHistogram`'s |
+
+An entry declares at least one rule or expression. An expression's `column` is a number or timestamp column of this
+expose and its `parent` a column of the parent expose. A `difference` reads two numbers or two timestamps (its value
+in milliseconds), a `ratio` two numbers. Its value is the exact difference or quotient, put on the block's grid as a
+number is (`encoding`), and its bins follow a `marginalHistogram`'s rules, without a declared range: the first and
+last bins bound the values counted.
+
+```yaml
+          relationships:
+            - relationship: sale                 # semantics.relationships[].name on store_returns
+              rules:
+                - { rule: customer_follows_sale, tolerance: { type: distance, measure: totalVariation, max: "0.02" } }
+              expressions:
+                - expression: { difference: { column: sr_returned_date_sk, parent: ss_sold_date_sk } }
+                  bins: ["0", "10", "20", "30", "60", "90", "190"]
+                  tolerance: { type: distance, measure: totalVariation, max: "0.05" }
+```
+
+Each declaration is a statistic over the relationship's **joined rows**: the child rows whose foreign key matches a
+parent row, each with that parent row. A rule's statistic is a `levelHistogram/1` over `["false", "true"]` of the
+joined rows the rule covers (EXPR-SPEC-2 section 6), split into those that violate and those that hold it by the run's
+own check, and its cells count the child table's units where the profile names a unit column
+(PROFILE-SPEC section 5). An expression's is a `marginalHistogram/1` over its bins of the joined rows on which both its operands are
+known, a ratio's divisor is not zero, and its value lies inside the bins. PROFILE-SPEC section 3 says how a profiler
+checks these tables before it publishes them, and section 5 where they are written.
+
+The verifier compares a property from one emit's synthetic rows, and these statistics also need the parent's. Until
+FLUX generates across relationships, the profile path records each declared relationship statistic as outside, with
+that reason, under the id `relationship:<name>:rule:<rule>` or `relationship:<name>:expression:<index>`, and the slice path refuses the declaration (`FLX-5039`), since a committed slice holds one table. A sampled `verify` names them among the statistics it does not estimate (SAMPLE-SPEC), and the scorecard does not list them (SCORECARD-SPEC).
+
 ## 3. Digests
 
 - `H` = `jcs-document` digest of `{"contract": <parsed .fluid.yml>, "emit": <emits[] entry>, "extension": <the emit's entry in `extensions["com.agentics.flux/1"].emits`, when it has one>, "columns": [declared column names in order]}`. The `extension` key is **present only when the emit has such an entry**, so a bundle that declares none keeps the `H`, the seed root and the whole stream it had before the block existed. Computed by `fluxsim plan`, printed, and stored in `plan.json`; the run seed derives from it (KERNEL-SPEC §3).

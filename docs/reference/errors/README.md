@@ -277,6 +277,7 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 | [FLX-5036](./FLX-5036.md) | profile document refused |
 | [FLX-5037](./FLX-5037.md) | the profile does not answer a declared property |
 | [FLX-5038](./FLX-5038.md) | profile request refused |
+| [FLX-5039](./FLX-5039.md) | a committed slice cannot answer a relationship's statistics |
 | [FLX-5040](./FLX-5040.md) | population declaration cannot be materialised |
 | [FLX-5041](./FLX-5041.md) | value is outside the domain the kernel can hash |
 | [FLX-5042](./FLX-5042.md) | the World names no vertical this engine ships |

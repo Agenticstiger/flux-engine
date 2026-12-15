@@ -90,6 +90,7 @@ from flux_stats.confidentiality import (
 )
 from flux_stats.definitions import LEVEL_HISTOGRAM as _LEVEL_HISTOGRAM
 from flux_stats.definitions import QUANTILE_BINNED, level_order
+from flux_stats.expressions import EXPRESSION_FORMS
 from flux_stats.fixedpoint import MAX_FRACTIONAL_BITS
 from flux_stats.noise import (
     Accounting,
@@ -168,16 +169,22 @@ __all__ = [
     "ReferenceTable",
     "RelationshipDateEntry",
     "RelationshipEntry",
+    "RelationshipExpressionEntry",
+    "RelationshipRuleEntry",
+    "JOINED_ROWS",
+    "WITHOUT_NOISE_PARTS",
     "SCHEMA_URL",
     "SCHEMA_URL_1_1_0",
     "SCHEMA_URL_1_2_0",
     "SCHEMA_URL_1_3_0",
     "SCHEMA_URL_1_4_0",
     "FROM_1_6_0",
+    "FROM_1_7_0",
     "NULL_COUNT_2",
     "SCHEMA_URL_1_5_0",
     "SCHEMA_URL_1_6_0",
     "SCHEMA_URL_1_7_0",
+    "SCHEMA_URL_1_8_0",
     "SEVERAL",
     "STRUCTURAL_CLASSES",
     "SampleSize",
@@ -229,6 +236,31 @@ SCHEMA_URL_1_6_0 = "https://agenticstiger.github.io/flux/engine/spec/profile/1-6
 #: optional top-level ``confidentiality`` block (PROFILE-SPEC.md section 5c), which only this format
 #: holds (:mod:`flux_stats.confidentiality`).
 SCHEMA_URL_1_7_0 = "https://agenticstiger.github.io/flux/engine/spec/profile/1-7-0/FluxProfile.json"
+
+#: Format ``1-8-0``, the ``$id`` of ``docs/spec/profile-1-8.schema.json``. It is ``1-7-0`` plus a
+#: table's ``unit`` and a relationship's ``name``, ``rules`` and ``expressions``: the statistics
+#: over a relationship's joined rows (PROFILE-SPEC.md sections 3 and 5, ADR 0011 step 3).
+SCHEMA_URL_1_8_0 = "https://agenticstiger.github.io/flux/engine/spec/profile/1-8-0/FluxProfile.json"
+
+#: Every form that only format ``1-8-0`` holds, by the key the reader names it with, and what the
+#: refusal calls it (:meth:`_Reader.require_1_8_0`).
+_FORMS_OF_1_8_0: Mapping[str, str] = MappingProxyType(
+    {
+        "tableUnit": "a table's unit",
+        "relationshipName": "a relationship's name",
+        "relationshipRules": "a relationship's rules",
+        "relationshipExpressions": "a relationship's expressions",
+    }
+)
+
+#: The keys of an expression's operands: a column of the child table and one of the parent table.
+_EXPRESSION_OPERANDS = ("column", "parent")
+
+#: The parts of a profile the owner may choose to release without noise (format 1-8-0,
+#: ``withoutNoise``): ``joinedRows``, a relationship's ``rules`` and ``expressions``. A part is read
+#: only when the document names it, so such counts never leave by default.
+WITHOUT_NOISE_PARTS: Tuple[str, ...] = ("joinedRows",)
+JOINED_ROWS = "joinedRows"
 
 #: Every form that only format ``1-5-0`` holds, by the key the reader names it with, and what the
 #: refusal calls it (:meth:`_Reader.require_1_5_0`).
@@ -300,6 +332,7 @@ _READ_FORMATS = (
     SCHEMA_URL_1_5_0,
     SCHEMA_URL_1_6_0,
     SCHEMA_URL_1_7_0,
+    SCHEMA_URL_1_8_0,
 )
 
 #: The formats that hold the sections of format ``1-2-0`` (``invariants``, ``privacy``).
@@ -310,6 +343,7 @@ _FROM_1_2_0 = (
     SCHEMA_URL_1_5_0,
     SCHEMA_URL_1_6_0,
     SCHEMA_URL_1_7_0,
+    SCHEMA_URL_1_8_0,
 )
 
 #: The formats that hold the forms of format ``1-3-0``.
@@ -319,16 +353,26 @@ _FROM_1_3_0 = (
     SCHEMA_URL_1_5_0,
     SCHEMA_URL_1_6_0,
     SCHEMA_URL_1_7_0,
+    SCHEMA_URL_1_8_0,
 )
 
 #: The formats that hold the forms of format ``1-4-0``.
-_FROM_1_4_0 = (SCHEMA_URL_1_4_0, SCHEMA_URL_1_5_0, SCHEMA_URL_1_6_0, SCHEMA_URL_1_7_0)
+_FROM_1_4_0 = (
+    SCHEMA_URL_1_4_0,
+    SCHEMA_URL_1_5_0,
+    SCHEMA_URL_1_6_0,
+    SCHEMA_URL_1_7_0,
+    SCHEMA_URL_1_8_0,
+)
 
 #: The formats that hold the forms of format ``1-5-0``.
-FROM_1_5_0 = (SCHEMA_URL_1_5_0, SCHEMA_URL_1_6_0, SCHEMA_URL_1_7_0)
+FROM_1_5_0 = (SCHEMA_URL_1_5_0, SCHEMA_URL_1_6_0, SCHEMA_URL_1_7_0, SCHEMA_URL_1_8_0)
 
 #: The formats that hold the forms of format ``1-6-0``.
-FROM_1_6_0 = (SCHEMA_URL_1_6_0, SCHEMA_URL_1_7_0)
+FROM_1_6_0 = (SCHEMA_URL_1_6_0, SCHEMA_URL_1_7_0, SCHEMA_URL_1_8_0)
+
+#: The formats that hold the ``confidentiality`` block of format ``1-7-0``.
+FROM_1_7_0 = (SCHEMA_URL_1_7_0, SCHEMA_URL_1_8_0)
 
 #: The most columns a ``per`` names (PROFILE-SPEC.md section 3).
 MAX_PER_COLUMNS = 8
@@ -397,6 +441,8 @@ CONF_STATUS: Mapping[str, str] = MappingProxyType(
     }
 )
 FREE = "F"
+#: How a withheld group of a count table is written, whatever withheld it (ADR 0012).
+WITHHELD_CODE = "C"
 
 #: The one period length version 1 knows: a calendar month, ISO 8601.
 MONTH = "P1M"
@@ -411,6 +457,8 @@ _PAIR_KINDS = frozenset({"correlation"})
 _PERIOD_KINDS = frozenset({"mean"})
 _RELATIONSHIP_KINDS = frozenset({"mean", "marginalHistogram", "quantile"})
 _QUERY_KINDS = frozenset({"levelHistogram"})
+#: The kinds an expression over a relationship's joined rows is counted with: a histogram on its bins.
+_EXPRESSION_KINDS = frozenset({"marginalHistogram"})
 #: The statistics of the days between two dates, and of their order (format 1-3-0).
 _DATE_GAP_KINDS = frozenset({"marginalHistogram", "quantile"})
 #: The statistics that count cells, the only ones a profiler may release noisily (format 1-2-0).
@@ -790,11 +838,41 @@ class TableEntry:
     calendar: Tuple[CalendarEntry, ...] = ()
     #: The history of a table with a validity window (format 1-3-0), or ``None`` when absent.
     history: Optional[HistoryEntry] = None
+    #: The column whose distinct non-null values the table's output checks counted as its units
+    #: (format 1-8-0; ACRO's word for the one who is protected), or ``None``.
+    unit: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class RelationshipRuleEntry:
+    """A rule's share over a relationship's joined rows: ``levelHistogram/1`` over false and true."""
+
+    rule: str
+    statistics: Tuple[StatisticEntry, ...]
+
+
+@dataclass(frozen=True)
+class RelationshipExpressionEntry:
+    """An expression's values over a relationship's joined rows, counted on its bins.
+
+    *form* is ``difference`` or ``ratio``, *column* a column of the child table and *parent* a
+    column of the parent table.
+    """
+
+    form: str
+    column: str
+    parent: str
+    statistics: Tuple[StatisticEntry, ...]
 
 
 @dataclass(frozen=True)
 class RelationshipEntry:
-    """Children per parent: statistics over the number of child rows each parent has."""
+    """Children per parent, and from format ``1-8-0`` statistics over the joined rows.
+
+    :attr:`statistics` describe the number of child rows each parent has. :attr:`name` is the FLUID
+    relationship's name, and :attr:`rules` and :attr:`expressions` what is counted over the rows of
+    the child that join a parent (format 1-8-0).
+    """
 
     parent_table: str
     parent_columns: Tuple[str, ...]
@@ -810,6 +888,12 @@ class RelationshipEntry:
     dates: Tuple[RelationshipDateEntry, ...] = ()
     #: The exposure of the parent's lifetime columns to children (format 1-3-0).
     exposure: Tuple[ExposureEntry, ...] = ()
+    #: The FLUID relationship's name (format 1-8-0), required beside rules or expressions.
+    name: Optional[str] = None
+    #: The rules counted over the joined rows (format 1-8-0).
+    rules: Tuple[RelationshipRuleEntry, ...] = ()
+    #: The expressions counted over the joined rows (format 1-8-0).
+    expressions: Tuple[RelationshipExpressionEntry, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -905,6 +989,9 @@ class Profile:
     #: What the owner states of the source's confidentiality (format 1-7-0); ``None`` when the
     #: document holds no block.
     confidentiality: Optional[Confidentiality] = None
+    #: The parts the owner chose to release without noise (format 1-8-0, ``withoutNoise``); empty
+    #: when the document states none.
+    without_noise: FrozenSet[str] = frozenset()
 
     def invariant(self, name: str) -> Optional[InvariantEntry]:
         """One fact's entry, or ``None``."""
@@ -1381,6 +1468,7 @@ class _Reader:
         from_1_4: bool = False,
         from_1_5: bool = False,
         from_1_6: bool = False,
+        from_1_8: bool = False,
         allow_emptied_entries: bool = False,
     ) -> None:
         self.rules = rules
@@ -1399,6 +1487,9 @@ class _Reader:
         #: Whether the document names format ``1-6-0``, the only one that holds a tracked column's
         #: ``structural`` pairs.
         self.from_1_6 = from_1_6
+        #: Whether the document names format ``1-8-0``, the only one that holds the forms of
+        #: :data:`_FORMS_OF_1_8_0`.
+        self.from_1_8 = from_1_8
         #: Every statistic grouped by a link, with the place it was read at and its own table,
         #: checked against the tables once all of them are read (:meth:`check_links`).
         self.links: List[Tuple[str, str, StatisticEntry]] = []
@@ -1417,6 +1508,10 @@ class _Reader:
     def require_1_5_0(self, form: str, where: str) -> None:
         """Refuse (``FLX-5036``) a form of format 1-5-0 in a document that names an earlier one."""
         _require_form("1-5-0", _FORMS_OF_1_5_0, self.from_1_5, form, where)
+
+    def require_1_8_0(self, form: str, where: str) -> None:
+        """Refuse (``FLX-5036``) a form of format 1-8-0 in a document that names an earlier one."""
+        _require_form("1-8-0", _FORMS_OF_1_8_0, self.from_1_8, form, where)
 
     # -- statistics ----------------------------------------------------------
 
@@ -2245,6 +2340,7 @@ class _Reader:
                 "calendar",
                 "history",
                 "cliqueSelection",
+                "unit",
             ),
         )
         declared = _object(raw["columns"], f"{where}.columns")
@@ -2321,7 +2417,20 @@ class _Reader:
             date_pairs=date_pairs,
             calendar=self._calendar(raw, where, expose_id, domains),
             history=self._history(raw, where, expose_id, domains),
+            unit=self._unit(raw, where, columns),
         )
+
+    def _unit(
+        self, raw: Mapping[str, Any], where: str, columns: Mapping[str, Any]
+    ) -> Optional[str]:
+        """A table's ``unit`` (format 1-8-0): the column its output checks counted units by."""
+        if "unit" not in raw:
+            return None
+        self.require_1_8_0("tableUnit", f"{where}.unit")
+        unit = _name(raw["unit"], f"{where}.unit")
+        if unit not in columns:
+            raise refuse(f"{where}.unit", "names no column of this table")
+        return unit
 
     def _calendar(
         self, raw: Mapping[str, Any], where: str, expose_id: str, domains: Mapping[str, Any]
@@ -2859,7 +2968,7 @@ class _Reader:
             value,
             where,
             required=("parent", "child", "statistics"),
-            optional=("structural", "dates", "exposure"),
+            optional=("structural", "dates", "exposure", "name", "rules", "expressions"),
         )
         ends = []
         for side in ("parent", "child"):
@@ -2897,7 +3006,84 @@ class _Reader:
             structural=structural,
             dates=self._relationship_dates(raw, where, tables, ends[0][0], ends[1][0]),
             exposure=self._exposure(raw, where, tables, ends[0][0]),
+            **self._joined_rows(raw, where, child=tables[child_table], parent=tables[parent_table]),
         )
+
+    def _joined_rows(
+        self, raw: Mapping[str, Any], where: str, *, child: TableEntry, parent: TableEntry
+    ) -> Dict[str, Any]:
+        """A relationship's ``name``, ``rules`` and ``expressions`` (format 1-8-0), as entry fields."""
+        for key, form in (
+            ("name", "relationshipName"),
+            ("rules", "relationshipRules"),
+            ("expressions", "relationshipExpressions"),
+        ):
+            if key in raw:
+                self.require_1_8_0(form, f"{where}.{key}")
+        if ("rules" in raw or "expressions" in raw) and "name" not in raw:
+            raise refuse(
+                f"{where}.name", "is required when the relationship holds rules or expressions"
+            )
+        return {
+            "name": _name(raw["name"], f"{where}.name") if "name" in raw else None,
+            "rules": self._rules(raw.get("rules", []), f"{where}.rules"),
+            "expressions": self._expressions(
+                raw.get("expressions", []), f"{where}.expressions", child=child, parent=parent
+            ),
+        }
+
+    def _rules(self, value: Any, where: str) -> Tuple[RelationshipRuleEntry, ...]:
+        """A relationship's ``rules``: each rule's rows that violate and that hold it, once each."""
+        read = []
+        for index, item in enumerate(_list(value, where)):
+            at = f"{where}[{index}]"
+            raw = _mapping(item, at, required=("rule", "statistics"))
+            statistics = self.statistics(raw["statistics"], f"{at}.statistics", kinds=_QUERY_KINDS)
+            if any(statistic.levels != QUERY_LEVELS for statistic in statistics):
+                raise refuse(
+                    f"{at}.statistics", f"a rule's share counts the levels {list(QUERY_LEVELS)}"
+                )
+            read.append(
+                RelationshipRuleEntry(rule=_name(raw["rule"], f"{at}.rule"), statistics=statistics)
+            )
+        if len({entry.rule for entry in read}) != len(read):
+            raise refuse(where, "names one rule twice")
+        return tuple(read)
+
+    def _expressions(
+        self, value: Any, where: str, *, child: TableEntry, parent: TableEntry
+    ) -> Tuple[RelationshipExpressionEntry, ...]:
+        """A relationship's ``expressions``: each a difference or a ratio, counted on its bins."""
+        read = []
+        for index, item in enumerate(_list(value, where)):
+            at = f"{where}[{index}]"
+            raw = _mapping(item, at, required=("expression", "statistics"))
+            written = _mapping(raw["expression"], f"{at}.expression", optional=EXPRESSION_FORMS)
+            if len(written) != 1:
+                raise refuse(f"{at}.expression", f"is exactly one of {list(EXPRESSION_FORMS)}")
+            form = next(iter(written))
+            operands = _mapping(
+                written[form], f"{at}.expression.{form}", required=_EXPRESSION_OPERANDS
+            )
+            column = _name(operands["column"], f"{at}.expression.{form}.column")
+            parent_column = _name(operands["parent"], f"{at}.expression.{form}.parent")
+            if column not in child.columns:
+                raise refuse(f"{at}.expression.{form}.column", "names no column of the child table")
+            if parent_column not in parent.columns:
+                raise refuse(
+                    f"{at}.expression.{form}.parent", "names no column of the parent table"
+                )
+            statistics = self.statistics(
+                raw["statistics"], f"{at}.statistics", kinds=_EXPRESSION_KINDS
+            )
+            read.append(
+                RelationshipExpressionEntry(
+                    form=form, column=column, parent=parent_column, statistics=statistics
+                )
+            )
+        if len({(entry.form, entry.column, entry.parent) for entry in read}) != len(read):
+            raise refuse(where, "names one expression twice")
+        return tuple(read)
 
     def _followed(
         self,
@@ -3395,7 +3581,7 @@ def _require_format_of_sections(raw: Mapping[str, Any]) -> None:
             "profile.references",
             "is a section of format 1-3-0, and this document names an earlier format",
         )
-    if "confidentiality" in raw and raw["_schemaURL"] != SCHEMA_URL_1_7_0:
+    if "confidentiality" in raw and raw["_schemaURL"] not in FROM_1_7_0:
         raise refuse(
             "profile.confidentiality",
             "is a section of format 1-7-0, and this document names an earlier format",
@@ -3430,6 +3616,155 @@ def _check_follows(accounting: Accounting, relationships: Sequence[RelationshipE
             )
 
 
+def _read_without_noise(raw: Mapping[str, Any], accounting: Optional[Accounting]) -> FrozenSet[str]:
+    """``withoutNoise`` (format 1-8-0): the parts the owner chose to release without noise.
+
+    A list of distinct names from :data:`WITHOUT_NOISE_PARTS`. Beside a ``privacy`` block the
+    release's noise does not bound such a part, so the block states ``covers: partial``.
+    """
+    if "withoutNoise" not in raw:
+        return frozenset()
+    if raw["_schemaURL"] != SCHEMA_URL_1_8_0:
+        raise refuse(
+            "profile.withoutNoise",
+            "is a member of format 1-8-0, and this document names an earlier format",
+        )
+    parts = read_texts(raw["withoutNoise"], "profile.withoutNoise")
+    if not parts or len(set(parts)) != len(parts):
+        raise refuse("profile.withoutNoise", "is a non-empty list of distinct names")
+    for index, part in enumerate(parts):
+        if part not in WITHOUT_NOISE_PARTS:
+            raise refuse(f"profile.withoutNoise[{index}]", f"is one of {list(WITHOUT_NOISE_PARTS)}")
+    if accounting is not None and accounting.covers == "full":
+        raise refuse(
+            "profile.privacy.covers",
+            "is 'partial' when the profile releases a part without noise (withoutNoise)",
+        )
+    return frozenset(parts)
+
+
+def _require_chosen(
+    relationships: Sequence[RelationshipEntry], without_noise: FrozenSet[str]
+) -> None:
+    """Refuse joined-row statistics the document does not say the owner chose to release (FLX-5036)."""
+    if JOINED_ROWS in without_noise:
+        return
+    for index, entry in enumerate(relationships):
+        for key, held in (("rules", entry.rules), ("expressions", entry.expressions)):
+            if held:
+                raise refuse(
+                    f"profile.relationships[{index}].{key}",
+                    "is released without noise only by the owner's choice, and the document "
+                    f"does not name {JOINED_ROWS!r} in withoutNoise",
+                )
+
+
+def _check_joined_rows(
+    relationships: Sequence[RelationshipEntry], rules: Mapping[str, DisclosureRule]
+) -> None:
+    """Refuse joined-row statistics no profiler following PROFILE-SPEC section 3 writes.
+
+    A child table's joined-row statistics, over all its relationships, are checked in one call and
+    leave together or not at all (ADR 0011, amendment of 2026-11-18, points 6 and 10): so either
+    every group of them is published or every one is withheld, each written ``C`` as every withheld
+    count is, and a published group withholds no cell of its own. A published group's cells are
+    rounded, multiples of the disclosure rule's ``roundingBase``, and its ``k`` is their sum, so
+    ``k`` gives back no count the rounding hid. And no published cell holds a positive count below
+    what a cell of ``minimumCell`` rows rounds to, nor a zero where the rule holds zeros
+    disclosive, which a profiler that applied the rule could not have written.
+    """
+    # A nested relationship of a child table whose joined-row statistics the document holds is left
+    # out whole, its statistics over children per parent included, so every entry of such a child
+    # is weighed, not only those with rules. A child without them reads as in every earlier format.
+    joined = {entry.child_table for entry in relationships if entry.rules or entry.expressions}
+    for index, entry in enumerate(relationships):
+        if entry.child_table not in joined:
+            continue
+        pairs = set(zip(entry.child_columns, entry.parent_columns, strict=True))
+        for other, inner in enumerate(relationships):
+            if other == index:
+                continue
+            inner_pairs = set(zip(inner.child_columns, inner.parent_columns, strict=True))
+            if (
+                inner.child_table == entry.child_table
+                and inner.parent_table == entry.parent_table
+                and inner_pairs < pairs
+            ):
+                # Wherever the larger join joins, it reaches the smaller one's parent row: a
+                # profiler leaves it out (nested_joins).
+                raise refuse(
+                    f"profile.relationships[{index}]",
+                    f"its keys hold those of relationships[{other}] to the same parent, "
+                    "and a profiler leaves such a relationship out",
+                )
+    by_child: Dict[str, List[Tuple[str, StatisticEntry]]] = {}
+    for index, entry in enumerate(relationships):
+        where = f"profile.relationships[{index}]"
+        for position, rule in enumerate(entry.rules):
+            for number, statistic in enumerate(rule.statistics):
+                by_child.setdefault(entry.child_table, []).append(
+                    (f"{where}.rules[{position}].statistics[{number}]", statistic)
+                )
+        for position, expression in enumerate(entry.expressions):
+            for number, statistic in enumerate(expression.statistics):
+                by_child.setdefault(entry.child_table, []).append(
+                    (f"{where}.expressions[{position}].statistics[{number}]", statistic)
+                )
+    for child, statistics in by_child.items():
+        shown = {group.published for _, statistic in statistics for group in statistic.groups}
+        if len(shown) > 1:
+            raise refuse(
+                statistics[0][0],
+                f"the joined-row statistics of table {child!r} are published together "
+                "or withheld together",
+            )
+        for where, statistic in statistics:
+            _check_joined_row_statistic(where, statistic, rules.get(statistic.disclosure))
+
+
+def _check_joined_row_statistic(
+    where: str, statistic: StatisticEntry, applied: Optional[DisclosureRule]
+) -> None:
+    """Refuse one joined-row statistic whose groups no profiler following section 3 writes."""
+    floor = _smallest_published_count(applied)
+    base = applied.rounding_base if applied is not None and applied.rounding_base else 1
+    zeros = applied is not None and applied.zeros_disclosive
+    for group in statistic.groups:
+        if not group.published or group.statistic is None:
+            if group.status != WITHHELD_CODE:
+                raise refuse(where, f"a withheld joined-row group is written {WITHHELD_CODE!r}")
+            continue
+        if group.suppressed_cells:
+            raise refuse(where, "a joined-row statistic withholds no cell on its own")
+        counted = group.statistic
+        cells = (
+            counted.level_counts
+            if statistic.identifier == _LEVEL_HISTOGRAM.identifier
+            else counted.bin_counts
+        )
+        if sum(cells) != counted.k:
+            raise refuse(where, "a joined-row statistic's k is the sum of its cells")
+        if any(0 < cell < floor for cell in cells) or (zeros and any(cell == 0 for cell in cells)):
+            raise refuse(
+                where,
+                "a joined-row statistic publishes no count below what its disclosure rule lets out",
+            )
+        if any(cell % base for cell in cells):
+            raise refuse(where, "a joined-row statistic's cells are multiples of its roundingBase")
+
+
+def _smallest_published_count(rule: Optional[DisclosureRule]) -> int:
+    """The least positive count a cell of ``minimumCell`` rows or more can be written as.
+
+    Rounding to a multiple of ``roundingBase`` never takes a count of at least ``minimumCell``
+    below the largest multiple of the base that is not above it.
+    """
+    if rule is None or rule.minimum_cell is None:
+        return 1
+    base = rule.rounding_base or 1
+    return max(1, rule.minimum_cell // base * base)
+
+
 def parse_profile(document: Any, *, allow_emptied_entries: bool = False) -> Profile:
     """Read a parsed profile document whole, or refuse it (``FLX-5036``).
 
@@ -3453,6 +3788,7 @@ def parse_profile(document: Any, *, allow_emptied_entries: bool = False) -> Prof
             "privacy",
             "references",
             "confidentiality",
+            "withoutNoise",
         ),
     )
     producer = raw["_producer"]
@@ -3488,6 +3824,7 @@ def parse_profile(document: Any, *, allow_emptied_entries: bool = False) -> Prof
         from_1_4=raw["_schemaURL"] in _FROM_1_4_0,
         from_1_5=raw["_schemaURL"] in FROM_1_5_0,
         from_1_6=raw["_schemaURL"] in FROM_1_6_0,
+        from_1_8=raw["_schemaURL"] == SCHEMA_URL_1_8_0,
         allow_emptied_entries=allow_emptied_entries,
     )
     if accounting is not None and accounting.follows:
@@ -3501,6 +3838,15 @@ def parse_profile(document: Any, *, allow_emptied_entries: bool = False) -> Prof
         reader.relationship(item, f"profile.relationships[{index}]", tables)
         for index, item in enumerate(_list(raw.get("relationships", []), "profile.relationships"))
     )
+    without_noise = _read_without_noise(raw, accounting)
+    _require_chosen(relationships, without_noise)
+    _check_joined_rows(relationships, rules)
+    if raw.get("queries") and any(entry.rules or entry.expressions for entry in relationships):
+        # A query's rate counts the child's records outside the joint check of the joined-row
+        # tables, so one beside them could be subtracted from them.
+        raise refuse(
+            "profile.queries", "a profile holds query rates or joined-row statistics, never both"
+        )
     queries = tuple(
         reader.query(item, f"profile.queries[{index}]", tables, relationships)
         for index, item in enumerate(_list(raw.get("queries", []), "profile.queries"))
@@ -3531,4 +3877,5 @@ def parse_profile(document: Any, *, allow_emptied_entries: bool = False) -> Prof
         references=MappingProxyType(references),
         parts=tuple(reader.parts),
         confidentiality=(read_confidentiality(raw) if "confidentiality" in raw else None),
+        without_noise=without_noise,
     )

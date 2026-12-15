@@ -301,7 +301,9 @@ def test_the_candidates_then_the_ends_of_the_declared_range_are_tried_in_order(
     positions: List[int] = []
 
     class Streams:
-        def dates_stream_at(self, row: int, column: str, position: int) -> int:
+        # A date's stream is the rule stream whose R names the date (ADR 0024 section 6).
+        def rule_stream_at(self, row: int, rule_text: str, position: int) -> int:
+            assert rule_text == '["dates","c"]'
             positions.append(position)
             return position
 

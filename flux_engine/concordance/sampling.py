@@ -57,6 +57,7 @@ from flux_engine.concordance.verifier import (
     Refusal,
     groups_to_compare,
     holds_no_records,
+    relationship_statistic_ids,
 )
 from flux_engine.core.canonical import sha256_hex
 from flux_engine.core.errors import FluxError
@@ -648,6 +649,9 @@ def evaluate_sample(
             refusals.append(
                 Refusal(code=error.code.code, reason=error.detail, property_id=entry.property_id)
             )
+    # A relationship's statistics are not estimated either, and are named as every property that
+    # is not a mean is, by the id the full comparison gives them (ADR 0011, step 3).
+    not_estimated.extend(relationship_statistic_ids(block))
     return SampledEvaluation(
         **base,
         properties=tuple(properties),

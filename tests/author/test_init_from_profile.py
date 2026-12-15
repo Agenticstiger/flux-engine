@@ -1268,7 +1268,7 @@ def test_a_foreign_key_into_a_table_left_out_is_refused_before_a_write(tmp_path:
 
 
 def test_a_contract_rule_the_run_refuses_is_refused_before_a_write(tmp_path: Path) -> None:
-    # A derive whose percent band needs violating rows is FLX-6210 at `fluxsim run`. `validate`
+    # A dependency whose band needs violating rows is FLX-6210 at `fluxsim run`. `validate`
     # and the pre-flight both plan the contract's rules, so init refuses it before a write.
     rows = 2000
     path = _orders_contract(
@@ -1283,9 +1283,8 @@ def test_a_contract_rule_the_run_refuses_is_refused_before_a_write(tmp_path: Pat
     contract["exposes"][0]["contract"]["invariants"] = [
         {
             "id": "more_of_items",
-            "derive": "more",
-            "expr": "items + 1",
-            "mustBeLessOrEqualTo": 5,
+            "dependency": {"from": ["items"], "to": ["more"]},
+            "mustBeGreaterThan": 1,
             "unit": "percent",
         }
     ]

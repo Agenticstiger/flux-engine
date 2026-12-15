@@ -31,6 +31,50 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   contract and a profile of any tier, and `plan`, `run --verify` and `replay` accept it. flux-spec 0.6.0 is refused at
   import, like any release outside the range. No run, plan or digest changes.
 
+### Added
+
+- Profile format `1-8-0`: a relationship's statistics over its joined rows, the statistics side of step 3 of
+  ADR 0011. A relationship entry may hold `name`, `rules` (a rule's share over the rows of the child that join a
+  parent, a `levelHistogram/1` over `["false", "true"]`) and `expressions` (a child column less a parent column, or
+  divided by one, counted on declared bins), and a table entry a `unit`, the column whose distinct values its output
+  checks count. The tables are counts released without noise, so they leave the owner only by the owner's explicit
+  choice, which the document states as `withoutNoise: ["joinedRows"]`: the reader refuses them without it, a document
+  with a `privacy` block that names it states `covers: partial`, and a run that pins such a profile is graded `P1`,
+  with the choice and the place of each table among the reasons its evidence prints. The schema is
+  `docs/spec/profile-1-8.schema.json`, and every earlier format reads as before.
+- flux-stats: `flux_stats.relationship_tables.check_relationships`, the rule a profiler applies to every joined-row
+  table of one child table at once before any of them leaves (PROFILE-SPEC section 3). Every cell, every class of the
+  tables that read a common column, every class across the tables and every class of the parent rows holds at least
+  `minimumCell` rows and units; where zeros are disclosive, a class of no rows whose published margins each hold rows
+  withholds every table, unless the declarations rule it out; and a margin no count publishes is walked over its whole
+  domain, so the decision itself tells nothing of which values hold rows. It takes each relationship's join, and
+  refuses a call over several relationships without them: the joins link the tables that read one parent column
+  through two relationships to that parent, whichever key each matches on. It
+  withholds every table unless the caller states the owner's choice to release them without noise. `flux_stats.expressions` forms an expression exactly on
+  the grid, and finds the declared bin that holds it.
+- A fidelity block's `relationships` entry declares rules and expressions over one of the expose's relationships
+  (SEAM-FIDELITY-SPEC section 2), read against the contract's relationships and invariants. `verify` records each one
+  as outside, not compared, until FLUX generates across relationships, and a check against a committed slice refuses
+  the block (`FLX-5039`), since a slice holds one table.
+- Kernel 0.2.0 generates a `check` of bounds form that the Simulation names a column for (EXPR-SPEC-2 section 6):
+  the column is drawn inside the interval its comparisons leave on each row, over the row's own columns and the rows
+  its relationships reach, from the column's bins, levels, declared range or normal family, uniformly at its grain, or
+  from the rule's new `distribution` setting, a histogram relative to a parent value drawn with one 53-bit uniform on
+  exact rationals. A row whose interval is empty keeps its own value and is counted as infeasible.
+- Kernel 0.2.0 generates a `percent` band of positive width on a `derive`, a difference form or a bounds form
+  (EXPR-SPEC-2 section 7): each covered row holds the rule or breaks it at the rule's new `target` setting, or the
+  middle of its band, on the rule's own stream, so the rows are the same for any `--jobs` or slicing. A breaking row
+  takes the first of 16 candidates from the column's statistics that breaks the rule. The run's receipt counts each
+  rule's rows as held, drawn, infeasible or not violated under `rules`, and the evidence pack counts the violations as
+  injected on purpose. Kernel 0.1.0 keeps `FLX-6210` for both, before it reads the column's type, and so do a
+  dependency, a summary, a window and a rule that determines a key or a foreign key; under it a rule's setting still
+  carries `generates` alone, so `target` and `distribution` are unknown keys (`FLX-3105`). No existing plan, run or
+  bundle changes a byte.
+- `fluxsim init --contract --profile` writes rule settings from a profile's joined-row statistics when the document
+  names `joinedRows` in `withoutNoise`: a rule's published share becomes its `target` where its percent band holds it
+  strictly inside, and a published expression becomes the `generates` and `distribution` of the one bounds form that
+  bounds its column by its parent column. A statistic it cannot place is listed as unused, so `--strict` names it.
+
 ## 0.16.1 - 2026-12-15
 
 A patch release. A binding location that carries a credential no longer puts it in a run's lineage or in its provenance

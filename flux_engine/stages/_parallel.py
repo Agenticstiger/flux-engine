@@ -247,7 +247,8 @@ class _SliceOutcome:
     #: How many lines *block* holds: the slice's rows.
     count: int = 0
     #: What the slice's rows came to for the facts of ``lifetimes`` and ``within`` that carry a
-    #: target, when the emit has one (ADR 0024 section 7); the join adds the slices' counts.
+    #: target, and for the rules that generate a share of violations, when the emit has either
+    #: (ADR 0024 section 7, EXPR-SPEC-2 section 7); the join adds the slices' counts.
     dates: Optional[DatesTally] = None
     generation_refusal: Optional[Tuple[ErrorCode, str]] = None
     framing_refusal: Optional[Tuple[ErrorCode, str]] = None
@@ -399,7 +400,8 @@ class FramedEmit:
 
     expose_id: str
     _pending: Any
-    #: The slices' counts added up, set by :meth:`join`; ``None`` for an emit with no date target.
+    #: The slices' counts added up, set by :meth:`join`; ``None`` for an emit with no date target
+    #: and no rule that generates violations.
     dates: Optional[DatesTally] = None
 
     def join(self) -> Tuple[Rows, List[bytes], int]:
@@ -417,10 +419,7 @@ class FramedEmit:
         rows = tuple(row for outcome in outcomes for row in outcome.rows)
         counted = [outcome.dates for outcome in outcomes if outcome.dates is not None]
         if counted:
-            total = DatesTally()
-            for tally in counted:
-                total.merge(tally)
-            object.__setattr__(self, "dates", total)
+            object.__setattr__(self, "dates", DatesTally.merged(counted))
         blocks = [outcome.block for outcome in outcomes if outcome.block]
         return rows, blocks, sum(outcome.count for outcome in outcomes)
 

@@ -94,6 +94,8 @@ addopts = "-q --strict-markers"
 markers = [
   "unit: Unit tests (fast, no I/O)",
   "property: Property-based tests (hypothesis)",
+  "slow: Tests that take significant time (>5s)",
+  "nightly: The oracles at their full draw counts, run by the nightly tier (FLUX_STATS_NIGHTLY=1)",
 ]
 
 # The weekly mutation run of this package's numeric modules, driven from this

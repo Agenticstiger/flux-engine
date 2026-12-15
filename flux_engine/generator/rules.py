@@ -44,14 +44,28 @@ whose value is a function of its key:
   or ``previous.<relationship>.<column>``. The previous version of row ``i`` is row ``i - 1``, read as the
   expose's own pass writes it, unless ``i`` opens its entity's chain, where every ``previous`` path is NULL.
 
+* on kernel 0.2.0 only, a ``check`` of bounds form whose FLUX setting names its column
+  (EXPR-SPEC-2 section 6, :mod:`flux_engine.generator.rule_draws`): the column is drawn inside the
+  interval its comparisons leave on the row, over its own columns and the rows its links reach,
+  from its declared statistics or from a ``distribution`` relative to a parent value.
+
+* on kernel 0.2.0 only, a ``derive`` with ``expr``, a difference form and a bounds form whose band is
+  a ``percent`` band of positive width are generated at a target share of violating rows
+  (EXPR-SPEC-2 section 7): position 0 of the rule's stream (``<row path> + ("rule", R)``) decides
+  whether a covered row holds, and a row that does not takes the first of 16 candidates from the
+  column's own statistics that violates the rule. The rows each rule makes ``held``, ``drawn``,
+  ``infeasible`` or ``notViolated`` are counted in a :class:`~flux_engine.generator.dates.DatesTally`,
+  the one the date facts of ADR 0024 use.
+
 Everything else that would determine a column is refused at plan time with
 ``FLX-6210`` until a later step brings it: an aggregate over any other relationship, a FLUX-side
 text that holds one, a dependency with ``bothWays`` or a
-band with a lower bound above zero, a bounds form, a month or year difference, a rule that reads
-``previous`` outside a history's emit or reads children (and one that reads a link or a window over siblings, on kernel 0.1.0), a ``percent``
-band that needs violating rows, a key or a foreign key, a relationship's
-``toColumns``, a column another is drawn ``given``, and an emit with no
-``fidelity`` block. This version never generates a violating row.
+band with a lower bound above zero, a bounds form over a key or a foreign key, a month or year
+difference, a rule that reads ``previous`` outside a history's emit or reads children (and one that
+reads a link or a window over siblings, or a bounds form, or a ``percent`` band of positive width, on
+kernel 0.1.0), a ``percent`` band of a summary, a window or a dependency, a key or a foreign key, a
+relationship's ``toColumns``, a column another is drawn ``given``, and an emit with no
+``fidelity`` block.
 
 Borrowed patterns. PostgreSQL's generated columns: a generation expression
 reads only the current row, which is the scope this step keeps (``GENERATED
@@ -77,6 +91,7 @@ whose entity has a validity window, and is then refused as a read of another row
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_EVEN, Context, Decimal, InvalidOperation, localcontext
@@ -108,6 +123,7 @@ from flux_engine.core.seedtree import FLX_2202
 from flux_engine.expr2.ast import (
     Aggregate,
     And,
+    Arith,
     Call,
     Children,
     Column,
@@ -173,6 +189,7 @@ from flux_engine.generator.dates import (
     unit_of,
     window_in_units,
 )
+from flux_engine.generator.paths import dates_rule_text
 from flux_engine.generator.rates import Rates, thin
 from flux_engine.generator.statistics import DATE_EPOCH_ORDINAL
 from flux_engine.seam.asof import AsOfEntry
@@ -209,7 +226,12 @@ from flux_engine.seam.resolve import FLX_3105
 
 if TYPE_CHECKING:
     from flux_engine.core.seedtree import SeedTreeRoot
+    from flux_engine.generator.relative_draw import RelativeDistribution
     from flux_engine.generator.rows import ColumnPlan, GeneratorPlan
+    from flux_engine.generator.rule_draws import Grain, ValueDraw
+
+# The draws of a bounds form (``rule_draws``, ``relative_draw``) are imported where a rule of that
+# form is read or drawn, so a run without one does not load them.
 
 __all__ = [
     "ORIGIN_BUNDLE",
@@ -222,6 +244,7 @@ __all__ = [
     "RulePlan",
     "apply_rules",
     "apply_rules_whole",
+    "bundle_reference",
     "new_tally",
     "declared_not_generated",
     "flux_rule_entries",
@@ -233,8 +256,13 @@ __all__ = [
     "shared_copy_texts_not_generated",
 ]
 
-#: The settings a contract rule can carry in the Simulation (EXPR-SPEC-2 §1).
-_SETTING_KEYS = frozenset({"generates"})
+#: The settings a contract rule can carry in the Simulation (EXPR-SPEC-2 §1, §6, §7): the column a
+#: check generates, the draw of a bounds form relative to a parent value, and the share of covered
+#: rows that violate the rule.
+_SETTING_KEYS = frozenset({"generates", "distribution", "target"})
+#: The settings kernel 0.1.0 reads: a draw relative to a parent value and a share of violations
+#: are kernel 0.2.0's, so under 0.1.0 they are unknown keys (``FLX-3105``), as they always were.
+_KERNEL_1_SETTING_KEYS = frozenset({"generates"})
 
 _DIFFERENCES = {"DAYS_BETWEEN": "days", "MONTHS_BETWEEN": "months", "YEARS_BETWEEN": "years"}
 _ORDER_OPERATORS = frozenset({"<", "<=", ">", ">="})
@@ -258,7 +286,19 @@ SHARED_CHAIN_LANGUAGE = "flux-expr/2"
 
 #: The keys a FLUX-side rule entry carries (EXPR-SPEC-2 §1): its texts and its band.
 _FLUX_RULE_KEYS = frozenset(
-    {"id", "language", "derive", "expr", "check", "when", "unit", *_BAND_KEYS, "generates"}
+    {
+        "id",
+        "language",
+        "derive",
+        "expr",
+        "check",
+        "when",
+        "unit",
+        *_BAND_KEYS,
+        "generates",
+        "distribution",
+        "target",
+    }
 )
 
 _DEPENDENCY_KEYS = frozenset({"from", "to", "bothWays"})
@@ -513,6 +553,24 @@ class Band:
             return first > 0
         return first < 100
 
+    def violation_range(self) -> Tuple[Decimal, Decimal]:
+        """The low and high end, in percent, of the share of violating rows the band allows.
+
+        An upper bound alone allows from zero, and a lower bound alone up to a hundred, and every
+        range is cut to 0 to 100, the shares a run can have. Only a ``percent`` band for which
+        :meth:`needs_a_target` holds can have a target strictly inside it.
+        """
+        first = self.values[0]
+        if self.operator == "mustBe":
+            low, high = first, first
+        elif self.operator in ("mustBeLessThan", "mustBeLessOrEqualTo"):
+            low, high = Decimal(0), first
+        elif self.operator == "mustBeBetween":
+            low, high = first, self.values[1]
+        else:
+            low, high = first, Decimal(100)
+        return max(low, Decimal(0)), min(high, Decimal(100))
+
     def as_document(self) -> Dict[str, Any]:
         return {
             "operator": self.operator,
@@ -524,6 +582,37 @@ class Band:
 # ---------------------------------------------------------------------------
 # The plan
 # ---------------------------------------------------------------------------
+
+
+def _fraction_text(value: Fraction) -> str:
+    """*value*, a fraction whose denominator holds no prime but 2 and 5, as its plain decimal text."""
+    with localcontext(Context(prec=200)):
+        return format(Decimal(value.numerator) / Decimal(value.denominator), "f")
+
+
+@dataclass(frozen=True)
+class RelativeSetting:
+    """A bounds form's ``distribution`` setting, read and checked against its contract (EXPR-SPEC-2 section 6).
+
+    ``of`` is the canonical text of the setting's ``of``, ``form`` which of
+    :mod:`~flux_engine.generator.relative_draw`'s forms it is, ``parent`` the canonical text of the
+    parent value ``p`` it reads, and ``distribution`` the histogram.
+    """
+
+    of: str
+    form: str
+    parent: str
+    distribution: RelativeDistribution
+
+    def as_document(self) -> Dict[str, Any]:
+        """The setting as the plan records it: exact decimal texts, so the digest covers what was declared."""
+        distribution = self.distribution
+        return {
+            "of": self.of,
+            "bins": [_fraction_text(edge) for edge in distribution.bins],
+            "binWeights": [_fraction_text(weight) for weight in distribution.weights],
+            "closed": distribution.closed,
+        }
 
 
 @dataclass(frozen=True)
@@ -589,6 +678,16 @@ class PlannedRule:
     #: of an entity one parent row, so the foreign key is a function of the entity. The layout
     #: sets the columns, the rule draws nothing and sets nothing, and it is still checked.
     by_layout: bool = False
+    #: A bounds form's comparisons of the generated column, each as the operator that reads
+    #: ``column <op> value`` and the canonical text of the other side (EXPR-SPEC-2 section 6); empty
+    #: for every other rule. The rule's interval is the tightest of them.
+    bounds: Tuple[Tuple[str, str], ...] = ()
+    #: A bounds form's ``distribution`` setting, the draw relative to a parent value.
+    relative: Optional[RelativeSetting] = None
+    #: The share of covered rows that violate the rule, in percent, as a decimal text: the rule's
+    #: ``target`` setting or the middle of its ``percent`` band (EXPR-SPEC-2 section 7). ``None`` for
+    #: a rule that generates no violation.
+    target: Optional[str] = None
 
     @property
     def determines(self) -> Tuple[str, ...]:
@@ -643,6 +742,31 @@ class _Dependency:
 
 
 @dataclass
+class _Draw:
+    """What a rule that draws needs per row: its stream, its value draw and its hold probability.
+
+    A rule draws when it is a bounds form that generates its column, or carries a share of
+    violating rows (EXPR-SPEC-2 section 7). ``text`` is the rule stream's ``R``, ``values`` the
+    sampler calls its value takes (``v``, none for a ``derive`` or a difference form) and
+    ``hold`` the probability that a covered row holds the rule, ``None`` for a rule that has no
+    target.
+    """
+
+    rule_id: str
+    text: str
+    values: int = 0
+    #: A bounds form: the grain of its column, its value draw, and the parent value of a
+    #: ``distribution`` when it has one.
+    grain: Optional[Grain] = None
+    value: Optional[ValueDraw] = None
+    parent: Optional[Checked] = None
+    #: The rule's target in percent, and the probability a covered row holds, which the step
+    #: works out once it knows whether the column's NULLs come first.
+    target: Optional[str] = None
+    hold: Optional[Decimal] = None
+
+
+@dataclass
 class _Item:
     when: Optional[Checked]
     value: Optional[Checked] = None
@@ -653,6 +777,9 @@ class _Item:
     sentinel: Any = None
     has_sentinel: bool = False
     path: Tuple[str, ...] = ()
+    #: A bounds form's comparisons, as ``column <op> value``: the operator and the value's text.
+    bounds: Tuple[Tuple[str, Checked], ...] = ()
+    draw: Optional[_Draw] = None
 
 
 @dataclass
@@ -802,8 +929,11 @@ class RulePlan:
         for rule in self.rules:
             if not rule.paths:
                 continue
-            texts = [rule.text] if rule.form == FORM_DERIVE else [rule.k, rule.x]
-            checked = [self._checked(text, rule, value=True) for text in texts if text is not None]
+            checked = [
+                self._checked(text, rule, value=True)
+                for text in _value_texts(rule)
+                if text is not None
+            ]
             if rule.when is not None:
                 checked.append(self._checked(rule.when, rule, value=False))
             found.update(
@@ -824,8 +954,11 @@ class RulePlan:
         for rule in self.rules:
             if not rule.paths:
                 continue
-            texts = [rule.text] if rule.form == FORM_DERIVE else [rule.k, rule.x]
-            checked = [self._checked(text, rule, value=True) for text in texts if text is not None]
+            checked = [
+                self._checked(text, rule, value=True)
+                for text in _value_texts(rule)
+                if text is not None
+            ]
             if rule.when is not None:
                 checked.append(self._checked(rule.when, rule, value=False))
             found.update(
@@ -867,6 +1000,23 @@ class RulePlan:
             )
         )
 
+    @property
+    def bounded(self) -> FrozenSet[str]:
+        """The columns a bounds form generates, which may declare no draw of their own."""
+        return frozenset(rule.column for rule in self.rules if rule.bounds and rule.column)
+
+    def counted_rules(self) -> Tuple[str, ...]:
+        """The ids of the rules whose rows a run counts: a bounds form, and a rule with a target.
+
+        None for a plan whose expose is made whole (a window over siblings), which a run does not
+        count (EXPR-SPEC-2 section 7).
+        """
+        if self.windowed:
+            return ()
+        return tuple(
+            dict.fromkeys(rule.id for rule in self.rules if rule.bounds or rule.target is not None)
+        )
+
     def refuse_given_on_determined(self, plans: Sequence["ColumnPlan"]) -> None:
         """Refuse what a determined column cannot be in this version (``FLX-6210``).
 
@@ -899,6 +1049,71 @@ class RulePlan:
                     )
         self._refuse_undrawable_targets(plans)
         self._refuse_candidateless_targets(plans)
+        self._refuse_undrawable_bounds(plans)
+        self._refuse_candidateless_shares(plans)
+
+    def _refuse_undrawable_bounds(self, plans: Sequence["ColumnPlan"]) -> None:
+        """Refuse a bounds form whose column the draw cannot be made from, before any row is drawn.
+
+        An interval open on one side over a column that declares nothing to close it is ``FLX-6205``;
+        a family the draw does not take (a rate, a copula, an exact allocation) is ``FLX-6210``.
+        """
+        by_name = {column_plan.column.name: column_plan for column_plan in plans}
+        columns = self.model.exposes[self.expose_id].columns
+        for rule in self.rules:
+            if not rule.bounds or rule.column is None:
+                continue
+            from flux_engine.generator.rule_draws import compile_value_draw, grain_of
+
+            grain = grain_of(columns[rule.column])
+            assert grain is not None  # _Reader._bounds_rule refused any other column
+            compile_value_draw(
+                rule.id,
+                rule.column,
+                by_name[rule.column],
+                grain,
+                distribution=(
+                    None
+                    if rule.relative is None
+                    else (rule.relative.distribution, rule.relative.form)
+                ),
+                closed=_closed(rule),
+            )
+
+    def _refuse_candidateless_shares(self, plans: Sequence["ColumnPlan"]) -> None:
+        """Refuse a target on a column its violating rows cannot be drawn for (EXPR-SPEC-2 section 7).
+
+        A violating row draws its candidates from the column's own declared statistics: a column
+        that declares none has nothing to draw (``FLX-6205``), and one drawn ``given`` another, as
+        part of a copula or by exact allocation needs more than the candidate's own draw
+        (``FLX-6210``).
+        """
+        by_name = {column_plan.column.name: column_plan for column_plan in plans}
+        for rule in self.rules:
+            if rule.target is None or rule.column is None:
+                continue
+            column_plan = by_name[rule.column]
+            if column_plan.family is None:
+                raise Expr2Error(
+                    FLX_6205,
+                    f"rule {rule.id!r} generates {rule.target} percent violating rows, and column "
+                    f"{rule.column!r} declares no statistics its violating rows could be drawn "
+                    "from; declare a range, bins or levels for it",
+                )
+            if column_plan.statistics.parents:
+                raise Expr2Error(
+                    FLX_6210,
+                    f"rule {rule.id!r} generates {rule.target} percent violating rows, and column "
+                    f"{rule.column!r} is drawn given another column; this version draws a "
+                    "violating row's candidates without a given level",
+                )
+            if column_plan.copula is not None or column_plan.allocated_rows is not None:
+                raise Expr2Error(
+                    FLX_6210,
+                    f"rule {rule.id!r} generates {rule.target} percent violating rows, and column "
+                    f"{rule.column!r} is drawn as part of a copula or by exact allocation; this "
+                    "version draws a violating row's candidates from the column's own statistics",
+                )
 
     def _refuse_candidateless_targets(self, plans: Sequence["ColumnPlan"]) -> None:
         """Refuse a target whose violating rows have no statistics to draw candidates from (ADR 0024 section 7).
@@ -1040,6 +1255,15 @@ class RulePlan:
             document["paths"] = [list(path) for path in rule.paths]
         if rule.previous:
             document["previous"] = True
+        if rule.bounds:
+            # Only a bounds form that generates its column lists its comparisons and its draw,
+            # and only a rule with a share of violations lists its target, so a plan with none
+            # keeps every byte it had.
+            document["bounds"] = [[operator, text] for operator, text in rule.bounds]
+        if rule.relative is not None:
+            document["distribution"] = rule.relative.as_document()
+        if rule.target is not None:
+            document["target"] = rule.target
         if rule.sentinel is not None:
             document["sentinel"] = rule.sentinel
         if rule.origin == ORIGIN_SHARED:
@@ -1122,9 +1346,10 @@ class RulePlan:
                 # NULLs first (EXPR-SPEC-2 section 9): the end's own NULL stands.
                 step.keeps_nulls = column_plan.statistics.null_fraction is not None
             else:
-                step.items.append(self._item(rule, column))
+                step.items.append(self._item(rule, column, column_plan))
                 if rule.paths and column_plan.statistics.null_fraction is not None:
                     step.keeps_nulls = True
+        _set_holds(step, column_plan.statistics.null_fraction if step.keeps_nulls else None)
         if within_levels:
             ordered = tuple(sorted(within_levels, key=lambda level: len(level.relationship)))
             step.within = _WithinStep(
@@ -1229,10 +1454,45 @@ class RulePlan:
             target=target,
         )
 
-    def _item(self, rule: PlannedRule, column: str) -> _Item:
+    def reference(self, rule: PlannedRule) -> str:
+        """EXPR-SPEC-2 section 7's ``R`` of *rule*: a contract rule's, or a FLUX-side rule's."""
+        if rule.origin == ORIGIN_BUNDLE:
+            return bundle_reference(rule.id)
+        return rule_reference(self.contract_id, rule.id)
+
+    def _draw(self, rule: PlannedRule, column: str, column_plan: "ColumnPlan") -> Optional[_Draw]:
+        """What *rule* draws per row, or ``None`` for a rule that draws nothing (the one before section 7)."""
+        if rule.form != FORM_BOUNDS and rule.target is None:
+            return None
+        text = self.reference(rule)
+        if rule.form != FORM_BOUNDS:
+            return _Draw(rule.id, text, target=rule.target)
+        from flux_engine.generator.rule_draws import compile_value_draw, grain_of
+
+        grain = grain_of(self.model.exposes[self.expose_id].columns[column])
+        assert grain is not None  # _Reader._bounds_rule refused any other column
+        value = compile_value_draw(
+            rule.id,
+            column,
+            column_plan,
+            grain,
+            distribution=(
+                None if rule.relative is None else (rule.relative.distribution, rule.relative.form)
+            ),
+            closed=_closed(rule),
+        )
+        parent = None
+        if rule.relative is not None:
+            parent = self._checked(rule.relative.parent, rule, value=True)
+        return _Draw(rule.id, text, value.calls, grain, value, parent, rule.target)
+
+    def _item(self, rule: PlannedRule, column: str, column_plan: "ColumnPlan") -> _Item:
         when = None if rule.when is None else self._checked(rule.when, rule, value=False)
+        draw = self._draw(rule, column, column_plan)
         if rule.form == FORM_DERIVE:
-            item = _Item(when, value=self._checked(rule.text, rule, value=True, target=column))
+            item = _Item(
+                when, value=self._checked(rule.text, rule, value=True, target=column), draw=draw
+            )
             if rule.sentinel is not None:
                 item.has_sentinel = True
                 item.path = rule.paths[0]
@@ -1240,13 +1500,56 @@ class RulePlan:
                     rule.sentinel, self.model.exposes[self.expose_id].columns[column], column
                 )
             return item
+        if rule.form == FORM_BOUNDS:
+            return _Item(
+                when,
+                bounds=tuple(
+                    (operator, self._checked(text, rule, value=True))
+                    for operator, text in rule.bounds
+                ),
+                draw=draw,
+            )
         assert rule.k is not None and rule.x is not None
         return _Item(
             when,
             k=self._checked(rule.k, rule, value=True),
             x=self._checked(rule.x, rule, value=True),
             sign=rule.sign,
+            draw=draw,
         )
+
+
+def _closed(rule: PlannedRule) -> bool:
+    """Whether a bounds form has a lower and an upper comparison, so its interval has both ends."""
+    operators = {operator for operator, _ in rule.bounds}
+    return bool(operators & {">", ">="}) and bool(operators & {"<", "<="})
+
+
+def _hold_probability(target: str, null_fraction: Optional[Decimal]) -> Decimal:
+    """The probability that a covered row holds its rule: ``1 - s``, for ``bernoulli`` at position 0.
+
+    ``s`` is the target as a share of the covered rows. Where the column's NULLs come first
+    (*null_fraction* is its declared share), they count towards the target: the rows with a value
+    take ``s = (t - n) / (1 - n)``, and none when ``t`` is not above ``n`` (EXPR-SPEC-2 sections 6
+    and 7). The division works at 60 digits, rounding half to even.
+    """
+    held = holding_probability(target)
+    if null_fraction is None or not null_fraction:
+        return held
+    with localcontext(Context(prec=60, rounding=ROUND_HALF_EVEN)):
+        if Decimal(target) / 100 <= null_fraction:
+            return Decimal(1)
+        return held / (1 - null_fraction)
+
+
+def _set_holds(step: _Step, null_fraction: Optional[Decimal]) -> None:
+    """Give each item of *step* that draws at a target its hold probability.
+
+    *null_fraction* is the column's declared share of NULLs where they come first, else ``None``.
+    """
+    for item in step.items:
+        if item.draw is not None and item.draw.target is not None:
+            item.draw.hold = _hold_probability(item.draw.target, null_fraction)
 
 
 # ---------------------------------------------------------------------------
@@ -1282,8 +1585,14 @@ def flux_rule_entries(raw: Any, *, where: str) -> List[Any]:
     return list(raw)
 
 
-def _settings_for(settings: Any, ids: Sequence[str], *, where: str) -> Dict[str, Mapping[str, Any]]:
-    """The FLUX settings of the emit's rules, checked against the ids that exist (``FLX-3105``)."""
+def _settings_for(
+    settings: Any, ids: Sequence[str], *, where: str, counter_based: bool
+) -> Dict[str, Mapping[str, Any]]:
+    """The FLUX settings of the emit's rules, checked against the ids that exist (``FLX-3105``).
+
+    Under kernel 0.1.0 (*counter_based* false) a setting carries ``generates`` alone.
+    """
+    keys = _SETTING_KEYS if counter_based else _KERNEL_1_SETTING_KEYS
     if settings is None:
         return {}
     if not isinstance(settings, Mapping):
@@ -1305,24 +1614,72 @@ def _settings_for(settings: Any, ids: Sequence[str], *, where: str) -> Dict[str,
                 FLX_3105,
                 f"{where}: invariants[{rule_id!r}] is {type(setting).__name__}, not a mapping",
             )
-        unknown = sorted(str(key) for key in setting if key not in _SETTING_KEYS)
+        unknown = sorted(str(key) for key in setting if key not in keys)
         if unknown:
             raise FluxError(
                 FLX_3105,
                 f"{where}: invariants[{rule_id!r}] declares {unknown}; a rule's FLUX setting "
-                f"carries {sorted(_SETTING_KEYS)}",
+                f"carries {sorted(keys)}"
+                + (
+                    ""
+                    if counter_based
+                    else " under kernel 0.1.0, and kernel 0.2.0 reads all of "
+                    f"{sorted(_SETTING_KEYS)}"
+                ),
             )
         generates = setting.get("generates")
         if generates is not None and (not isinstance(generates, str) or not generates):
             raise FluxError(
                 FLX_3105, f"{where}: invariants[{rule_id!r}].generates is a column name"
             )
+        _read_target(setting.get("target"), f"{where}: invariants[{rule_id!r}].target")
         found[rule_id] = setting
     return found
 
 
+def _read_target(raw: Any, where: str) -> Optional[Decimal]:
+    """The ``target`` of a rule's FLUX setting, a finite decimal percent written as a string (``FLX-3105``)."""
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise FluxError(
+            FLX_3105, f"{where} is a decimal percent written as a string, not {type(raw).__name__}"
+        )
+    try:
+        value = Decimal(raw)
+    except InvalidOperation:
+        value = Decimal("NaN")
+    if not value.is_finite():
+        raise FluxError(FLX_3105, f"{where} is {raw!r}, which is not a finite decimal percent")
+    return value
+
+
+def _band_text(band: Optional[Band]) -> str:
+    """A band as a rule's message names it: its operator, values and unit; ``none`` without one."""
+    if band is None:
+        return "none"
+    return f"{band.operator} {' and '.join(str(value) for value in band.values)} {band.unit}"
+
+
+def _plain_decimal(value: Decimal) -> str:
+    """*value* as plain decimal text, with no exponent and no trailing zeros after the point."""
+    return format(value.normalize(), "f")
+
+
 def _is_column(node: Node, name: str) -> bool:
     return isinstance(node, Column) and node.relationship is None and nfc(node.name) == name
+
+
+def _value_texts(rule: PlannedRule) -> List[Optional[str]]:
+    """The value texts a rule reads rows with: a ``derive``'s, a bounds form's bounds and parent, a difference's ``k`` and ``x``."""
+    if rule.form == FORM_DERIVE:
+        return [rule.text]
+    if rule.form == FORM_BOUNDS:
+        texts: List[Optional[str]] = [text for _, text in rule.bounds]
+        if rule.relative is not None:
+            texts.append(rule.relative.parent)
+        return texts
+    return [rule.k, rule.x]
 
 
 def _difference(tree: Node) -> Optional[Tuple[str, Call, Node]]:
@@ -1338,6 +1695,29 @@ def _difference(tree: Node) -> Optional[Tuple[str, Call, Node]]:
     call = sides[calls[0]]
     assert isinstance(call, Call)
     return _DIFFERENCES[call.name], call, sides[1 - calls[0]]
+
+
+#: A comparison read from the other side: ``value < column`` is ``column > value``.
+_MIRROR = {"<": ">", "<=": ">=", ">": "<", ">=": "<="}
+
+
+def _relative_form(tree: Node, column: str) -> Tuple[Optional[str], Optional[Node]]:
+    """The form of a ``distribution``'s ``of`` and its parent value ``p``, or ``(None, None)``.
+
+    ``column - p`` and ``column / p`` (EXPR-SPEC-2 section 6), and ``DAYS_BETWEEN(p, column)``.
+    """
+    from flux_engine.generator.relative_draw import FORM_DAYS, FORM_DIFFERENCE, FORM_RATIO
+
+    if isinstance(tree, Arith) and tree.op in ("-", "/") and _is_column(tree.left, column):
+        return (FORM_DIFFERENCE if tree.op == "-" else FORM_RATIO), tree.right
+    if (
+        isinstance(tree, Call)
+        and tree.name == "DAYS_BETWEEN"
+        and len(tree.args) == 2
+        and _is_column(tree.args[1], column)
+    ):
+        return FORM_DAYS, tree.args[0]
+    return None, None
 
 
 def _bounds_leaves(tree: Node) -> Optional[List[Compare]]:
@@ -1474,6 +1854,7 @@ def _flux_entry_shape(entry: Mapping[str, Any], where: str) -> None:
     for key in ("check", "derive", "expr", "when"):
         if key in entry and (not isinstance(entry[key], str) or not entry[key]):
             raise FluxError(FLX_3105, f"{where}: {key!r} is a non-empty text")
+    _read_target(entry.get("target"), f"{where}: 'target'")
 
 
 def _flux_band(entry: Mapping[str, Any], where: str) -> Optional[Band]:
@@ -1527,20 +1908,69 @@ class _Reader:
         forms = [key for key in ("check", "derive", "dependency") if key in invariant]
         if len(forms) != 1:
             raise ValueError(f"{where} has exactly one of check, derive and dependency")
-        generates = self.settings.get(rule_id, {}).get("generates")
+        setting = self.settings.get(rule_id, {})
+        generates = setting.get("generates")
+        distribution = setting.get("distribution")
+        target = setting.get("target")
         band = Band.read(invariant, where)
         if "dependency" in invariant:
             if generates is not None:
                 raise Expr2Error(
                     FLX_6202, f"{where} is a dependency, and a FLUX setting generates {generates!r}"
                 )
+            if distribution is not None:
+                raise Expr2Error(
+                    FLX_6202, f"{where} is a dependency, and a FLUX setting declares a distribution"
+                )
+            if target is not None:
+                raise Expr2Error(
+                    FLX_6204,
+                    f"emit {self.expose_id!r}, {where} is a dependency, which this version "
+                    "generates with no violating row, so a FLUX setting gives it no target",
+                )
             return self._dependency(invariant, where, band)
         when = None
         if invariant.get("when") is not None:
             when = self._predicate(invariant["when"], f"{where} when")
         if "derive" in invariant:
-            return self._derive(invariant, where, generates, when, band)
-        return self._check(invariant, where, generates, when, band)
+            return self._derive(invariant, where, generates, when, band, distribution, target)
+        return self._check(invariant, where, generates, when, band, distribution, target)
+
+    def _target(self, rule_id: str, band: Optional[Band], raw: Any) -> Optional[str]:
+        """The share of covered rows, in percent, that a rule that generates violates (EXPR-SPEC-2 section 7).
+
+        The rule's ``target`` setting, which must lie strictly inside its ``percent`` band of
+        positive width, or the middle of that band when the setting has none. A rule with no such
+        band generates no violation and has no target: a setting that gives one is ``FLX-6204``.
+        """
+        declared = _read_target(raw, f"rule {rule_id!r}: the FLUX setting target")
+        where = f"emit {self.expose_id!r}, rule {rule_id!r}"
+        if band is None or not band.needs_a_target():
+            if declared is None:
+                return None
+            raise Expr2Error(
+                FLX_6204,
+                f"{where}: the target {raw} has no band to lie in: the rule's band is "
+                f"{_band_text(band)}, and a target needs a `percent` band of positive width",
+            )
+        low, high = band.violation_range()
+        if not low < high:
+            raise Expr2Error(
+                FLX_6204,
+                f"{where}: the rule's band ({_band_text(band)}) allows no share of rows between 0 "
+                "and 100 percent to violate it, so no target lies inside it",
+            )
+        if declared is None:
+            with localcontext(Context(prec=60)):
+                return _plain_decimal((low + high) / 2)
+        if not low < declared < high:
+            raise Expr2Error(
+                FLX_6204,
+                f"{where}: the target {raw} is not strictly inside the rule's band "
+                f"({_band_text(band)}), which allows between {_plain_decimal(low)} and "
+                f"{_plain_decimal(high)} percent of rows to violate it",
+            )
+        return _plain_decimal(declared)
 
     def shared_rule(self, copy: "_Copy") -> PlannedRule:
         """The copy rule of one ``sharedColumns`` entry or ``sharedAttribute`` member.
@@ -1707,6 +2137,12 @@ class _Reader:
                     f"{where} is a check with 'generates'; this version generates only from a "
                     "FLUX-side derive, and a later step generates from a FLUX-side check",
                 )
+            if "distribution" in entry or "target" in entry:
+                raise Expr2Error(
+                    FLX_6202,
+                    f"{where} is a check that generates nothing, and it declares a "
+                    "'distribution' or a 'target'",
+                )
             return PlannedRule(
                 id=flux_rule.id,
                 form=_check_form(flux_rule.value.parsed.tree),
@@ -1718,6 +2154,9 @@ class _Reader:
             )
         if "generates" in entry:
             raise Expr2Error(FLX_6202, f"{where} is a derive, and it declares 'generates'")
+        if "distribution" in entry:
+            raise Expr2Error(FLX_6202, f"{where} is a derive, and it declares a 'distribution'")
+        share = self._target(flux_rule.id, band, entry.get("target"))
         column = flux_rule.derive
         own, paths, partitions = self._own_row_reads(flux_rule.value, when, column, where)
         # A path after ``previous`` leaves the previous row's columns, not this row's.
@@ -1738,6 +2177,7 @@ class _Reader:
             whole_path=_is_whole_path(flux_rule.value.parsed.tree),
             windowed=bool(partitions),
             previous=_reads_previous(flux_rule.value, when),
+            target=share,
         )
 
     def _own_row_reads(
@@ -1791,17 +2231,32 @@ class _Reader:
         generates: Optional[str],
         when: Optional[Checked],
         band: Optional[Band],
+        distribution: Any = None,
+        target: Any = None,
     ) -> PlannedRule:
         if generates is not None:
             raise Expr2Error(
                 FLX_6202, f"{where} is a derive, and a FLUX setting generates {generates!r}"
+            )
+        if distribution is not None:
+            raise Expr2Error(
+                FLX_6202,
+                f"{where} is a derive, and a FLUX setting declares a distribution, which draws a "
+                "bounds form",
             )
         has_expr, has_aggregate = "expr" in invariant, "aggregate" in invariant
         if has_expr == has_aggregate:
             raise ValueError(f"{where} has exactly one of expr and aggregate with derive")
         column = nfc(str(invariant["derive"]))
         if has_aggregate:
+            if target is not None:
+                raise Expr2Error(
+                    FLX_6210,
+                    f"{where} derives {column!r} from an aggregate and a FLUX setting gives it a "
+                    "target; this version generates no violation of a summary",
+                )
             return self._summary(invariant, where, column, when, band)
+        share = self._target(invariant["id"], band, target)
         expr = invariant["expr"]
         if not isinstance(expr, str):
             raise ValueError(f"{where} expr is a FLUID SQL/1 text")
@@ -1838,6 +2293,7 @@ class _Reader:
             reads=tuple(sorted(set(own) | set(when_own) | set(self._first_columns(found)))),
             paths=found,
             whole_path=_is_whole_path(checked.parsed.tree),
+            target=share,
         )
 
     def _summary(
@@ -1911,6 +2367,8 @@ class _Reader:
         generates: Optional[str],
         when: Optional[Checked],
         band: Optional[Band],
+        distribution: Any = None,
+        target: Any = None,
     ) -> PlannedRule:
         checked = self._predicate(invariant["check"], f"{where} check")
         form = _check_form(checked.parsed.tree)
@@ -1922,6 +2380,12 @@ class _Reader:
             band=band,
         )
         if generates is None:
+            if distribution is not None or target is not None:
+                raise Expr2Error(
+                    FLX_6202,
+                    f"{where} is a check no FLUX setting names a column for, so it generates "
+                    "nothing, and a FLUX setting declares a distribution or a target for it",
+                )
             return plain
         column = nfc(generates)
         if column not in self.columns:
@@ -1937,18 +2401,15 @@ class _Reader:
                 f"from it ({column!r})",
             )
         if form == FORM_BOUNDS:
-            leaves = _bounds_leaves(checked.parsed.tree)
-            assert leaves is not None
-            if self._bounds_fit(leaves, column, when):
-                raise Expr2Error(
-                    FLX_6210,
-                    f"{where} bounds {column!r}; this version does not generate from a bounds form",
-                )
+            return self._bounds_rule(checked, plain, where, column, when, distribution, target)
+        if distribution is not None:
             raise Expr2Error(
                 FLX_6202,
-                f"{where} does not compare {column!r} alone with expressions that do not read it",
+                f"{where} is a difference form, and a FLUX setting declares a distribution, "
+                "which draws a bounds form",
             )
-        return self._difference_rule(checked, plain, where, column, when)
+        rule = self._difference_rule(checked, plain, where, column, when)
+        return replace(rule, target=self._target(plain.id, band, target))
 
     def _bounds_fit(self, leaves: Sequence[Compare], column: str, when: Optional[Checked]) -> bool:
         for leaf in leaves:
@@ -1959,6 +2420,161 @@ class _Reader:
             if _mentions(other, column):
                 return False
         return when is None or column not in _own_columns(when)[0]
+
+    def _bounds_rule(
+        self,
+        checked: Checked,
+        plain: PlannedRule,
+        where: str,
+        column: str,
+        when: Optional[Checked],
+        distribution: Any,
+        target: Any,
+    ) -> PlannedRule:
+        """A bounds form whose FLUX setting names *column* (EXPR-SPEC-2 section 6): kernel 0.2.0 generates it.
+
+        Each comparison is kept as the operator that reads ``column <op> value`` and the canonical
+        text of its other side. The column is a number (an integer, or a decimal at its declared
+        scale), a date or a timestamp (``FLX-6202``); the bounds and the ``when`` read the row and
+        the rows its links reach (``FLX-6210`` for anything else, and for kernel 0.1.0).
+        """
+        leaves = _bounds_leaves(checked.parsed.tree)
+        assert leaves is not None
+        if not self._bounds_fit(leaves, column, when):
+            raise Expr2Error(
+                FLX_6202,
+                f"{where} does not compare {column!r} alone with expressions that do not read it",
+            )
+        if not self.counter_based:
+            # Before anything else is read, as before kernel 0.2.0 generated the form.
+            raise Expr2Error(
+                FLX_6210,
+                f"{where} generates {column!r} from a bounds form, which kernel 0.1.0 does not "
+                "generate. Kernel 0.2.0 generates it",
+            )
+        if column in self.related:
+            raise Expr2Error(
+                FLX_6210,
+                f"{where} generates {column!r}, a key or foreign key of {self.expose_id!r}; this "
+                "version generates a bounds form over a column that is neither (a foreign key to "
+                "an ordered key waits for a later step)",
+            )
+        column_type = self.columns[column]
+        from flux_engine.generator.rule_draws import grain_of
+
+        if grain_of(column_type) is None:
+            raise Expr2Error(
+                FLX_6202,
+                f"{where}: {column!r} is {column_type.declared!r}, and a bounds form generates "
+                "a number (an integer, or a decimal at its declared scale), a date or a timestamp",
+            )
+        relative = self._relative(where, column, column_type, distribution)
+        own: Set[str] = set()
+        paths: Set[Tuple[str, ...]] = set()
+        bounds: List[Tuple[str, str]] = []
+        for leaf in leaves:
+            column_first = _is_column(leaf.left, column)
+            other = leaf.right if column_first else leaf.left
+            value = check(
+                parse(_canonical_of(other, self.model, self.expose_id), side=Side.CORE),
+                self.model,
+                self.expose_id,
+                position=VALUE,
+            )
+            read_own, read_paths, beyond = _split_reads(value)
+            if beyond:
+                raise self._from_another_row(where, column)
+            own.update(read_own)
+            paths.update(read_paths)
+            bounds.append((leaf.op if column_first else _MIRROR[leaf.op], value.canonical))
+        when_own, when_paths, when_beyond = _split_reads(when)
+        if when_beyond:
+            raise self._from_another_row(where, column)
+        if relative is not None:
+            own.update(relative[1])
+            paths.update(relative[2])
+        link_paths = tuple(sorted(paths | set(when_paths)))
+        if not self._links_generate(link_paths):
+            raise Expr2Error(
+                FLX_6210,
+                f"{where} generates {column!r} from another row; this version generates a bounds "
+                "form that reads the row's own columns. Kernel 0.2.0 generates one that reads "
+                "through a link",
+            )
+        return PlannedRule(
+            id=plain.id,
+            form=FORM_BOUNDS,
+            text=plain.text,
+            column=column,
+            when=plain.when,
+            band=plain.band,
+            reads=tuple(sorted(set(own) | set(when_own) | set(self._first_columns(link_paths)))),
+            paths=link_paths,
+            bounds=tuple(bounds),
+            relative=None if relative is None else relative[0],
+            target=self._target(plain.id, plain.band, target),
+        )
+
+    def _from_another_row(self, where: str, column: str) -> Expr2Error:
+        return Expr2Error(
+            FLX_6210,
+            f"{where} generates {column!r} from another row (previous, children or siblings); "
+            "this version generates a bounds form that reads the row's own columns and the rows "
+            "its links reach",
+        )
+
+    def _relative(
+        self, where: str, column: str, column_type: ColumnType, setting: Any
+    ) -> Optional[Tuple[RelativeSetting, Tuple[str, ...], Tuple[Tuple[str, ...], ...]]]:
+        """A bounds form's ``distribution`` setting, read against its contract (EXPR-SPEC-2 section 6).
+
+        ``of`` is ``c - p`` or ``c / p`` over a number column, or ``DAYS_BETWEEN(p, c)`` over a date
+        column, where ``p`` reads the row or a path and not ``c`` (``FLX-6202`` otherwise). Returns
+        the setting, and the columns and paths ``p`` reads.
+        """
+        if setting is None:
+            return None
+        from flux_engine.generator.relative_draw import FORM_DAYS, read_distribution
+
+        distribution = read_distribution(setting, where=where)
+        text = setting["of"]
+        if not isinstance(text, str) or not text:
+            raise Expr2Error(FLX_6202, f"{where}: the distribution's `of` is a text")
+        parsed = parse(text, side=Side.CORE)
+        form, parent = _relative_form(parsed.tree, column)
+        if form is None or parent is None:
+            raise Expr2Error(
+                FLX_6202,
+                f"{where}: the distribution's `of` is {text!r}, and it is none of `{column} - p`, "
+                f"`{column} / p` and `DAYS_BETWEEN(p, {column})`",
+            )
+        wants = Kind.DATE if form == FORM_DAYS else Kind.NUMBER
+        if column_type.kind is not wants:
+            raise Expr2Error(
+                FLX_6202,
+                f"{where}: the distribution's `of` is a {'date' if form == FORM_DAYS else 'number'} "
+                f"form, and {column!r} is {column_type.declared!r}",
+            )
+        if _mentions(parent, column):
+            raise Expr2Error(
+                FLX_6202,
+                f"{where}: the distribution's `of` reads {column!r} in the parent value `p`",
+            )
+        of = check(parsed, self.model, self.expose_id, position=VALUE)
+        value = check(
+            parse(_canonical_of(parent, self.model, self.expose_id), side=Side.CORE),
+            self.model,
+            self.expose_id,
+            position=VALUE,
+        )
+        own, paths, beyond = _split_reads(value)
+        if beyond:
+            raise Expr2Error(
+                FLX_6202,
+                f"{where}: the distribution's parent value `p` reads beyond the row and the rows "
+                "its links reach (previous, children or siblings)",
+            )
+        return RelativeSetting(of.canonical, form, value.canonical, distribution), own, paths
 
     def _difference_rule(
         self, checked: Checked, plain: PlannedRule, where: str, column: str, when: Optional[Checked]
@@ -2398,7 +3014,9 @@ def plan_rules(
     entry = by_id.get(target)
     invariants = _invariants(entry) if entry is not None else []
     ids = [str(invariant["id"]) for invariant in invariants]
-    declared_settings = _settings_for(settings, ids, where=f"{prefix}emit {target!r}")
+    declared_settings = _settings_for(
+        settings, ids, where=f"{prefix}emit {target!r}", counter_based=counter_based
+    )
     entries = _flux_entries(flux_rules, f"{prefix}emit {target!r}")
     shared_declared = (
         counter_based and copies and has_fidelity and entry is not None and _declares_copies(entry)
@@ -2448,8 +3066,9 @@ def plan_rules(
         return RulePlan(contract_id, target, model, rules, (), placed, rates, asof, pick_copies)
     _refuse_two_sources(rules, mapping)
     _refuse_targets_on_windows(rules, f"{prefix}emit {target!r}")
+    _refuse_shares_on_windows(rules, f"{prefix}emit {target!r}")
     _refuse_undeliverable(determining, related, has_fidelity, f"{prefix}emit {target!r}")
-    _check_bands(determining, strict)
+    _check_bands(determining, strict, counter_based)
     _refuse_nulls_that_violate(determining, null_fractions or {}, f"{prefix}emit {target!r}")
     rules = _plan_dependency_nulls(rules, rows, null_fractions or {}, strict)
     determined = frozenset(column for rule in determining for column in rule.determines)
@@ -2518,15 +3137,23 @@ def _has_date_targets(rules: Sequence[PlannedRule]) -> bool:
 
 
 def new_tally(plan: "GeneratorPlan") -> Optional[DatesTally]:
-    """A tally for *plan*'s date facts, or ``None`` unless one carries a target above zero or a column has rates.
+    """A tally for *plan*'s date facts and rules, or ``None`` when it has nothing to count.
 
-    A plan with neither counts nothing, so a run without one keeps the receipt it had. A plan with
-    seasonal rates also counts the rows that fell back from their thinning (ADR 0025 section 2).
+    A date fact is counted when one carries a target above zero or a column has rates; a rule is
+    counted when it is a bounds form or carries a target (EXPR-SPEC-2 section 7). A plan with none
+    of them counts nothing, so a run without one keeps the receipt it had. A plan with seasonal
+    rates also counts the rows that fell back from their thinning (ADR 0025 section 2).
     """
     rules = plan.rules
-    if rules is None or not (rules.has_date_targets or rules.has_rates):
+    if rules is None:
         return None
-    return DatesTally(rules.date_facts(), rates=rules.has_rates)
+    dated = rules.has_date_targets or rules.has_rates
+    counted = rules.counted_rules()
+    if not (dated or counted):
+        return None
+    return DatesTally(
+        rules.date_facts() if dated else (), rates=rules.has_rates, rules=counted, dated=dated
+    )
 
 
 def _refuse_targets_on_windows(rules: Sequence[PlannedRule], where: str) -> None:
@@ -2542,6 +3169,24 @@ def _refuse_targets_on_windows(rules: Sequence[PlannedRule], where: str) -> None
             "pass makes, and a rule of the emit holds a window over its siblings, which makes "
             "the expose whole; declare the dates without a target",
         )
+
+
+def _refuse_shares_on_windows(rules: Sequence[PlannedRule], where: str) -> None:
+    """Refuse (``FLX-6210``) a target on an emit whose rules hold a window over siblings.
+
+    Such an expose is made whole, once per process, and a row of it is read from a kept copy, so
+    the rows a run counts are not the rows one pass makes (ADR 0022 section 7).
+    """
+    if not any(rule.windowed for rule in rules):
+        return
+    for rule in rules:
+        if rule.target is not None:
+            raise Expr2Error(
+                FLX_6210,
+                f"{where}: rule {rule.id!r} has a target, and a rule of the emit holds a window "
+                "over its siblings, which makes the expose whole; this version generates the "
+                "one or the other",
+            )
 
 
 def _duration_reads(duration: Duration) -> Tuple[str, ...]:
@@ -3254,7 +3899,9 @@ def declared_not_generated(
     entries = _flux_entries(flux_rules, f"{prefix}emit {target!r}")
     if (invariants or entries) and not enforced_checks:
         ids = [str(invariant["id"]) for invariant in invariants]
-        declared_settings = _settings_for(settings, ids, where=f"{prefix}emit {target!r}")
+        declared_settings = _settings_for(
+            settings, ids, where=f"{prefix}emit {target!r}", counter_based=counter_based
+        )
         model = model_from_contract(
             contract_document,
             open_to=(
@@ -3341,23 +3988,53 @@ def _refuse_undeliverable(
         )
 
 
-def _check_bands(determining: Sequence[PlannedRule], strict: bool) -> None:
+def _shares_violations(rule: PlannedRule) -> bool:
+    """Whether a rule can generate a share of violating rows (EXPR-SPEC-2 section 7).
+
+    A ``derive`` with ``expr``, a difference form over days and a bounds form can. A summary over
+    children, a window over siblings and a dependency cannot.
+    """
+    if rule.summary is not None or rule.windowed or rule.form == FORM_DEPENDENCY:
+        return False
+    return rule.form in (FORM_DERIVE, FORM_BOUNDS, "check-difference-days")
+
+
+def _check_bands(determining: Sequence[PlannedRule], strict: bool, counter_based: bool) -> None:
     for rule in determining:
         band = rule.band
         if band is None or rule.form == FORM_DEPENDENCY:
             continue  # a dependency's band is read when it is read (EXPR-SPEC-2 section 8)
         if band.needs_a_target():
-            raise Expr2Error(
-                FLX_6210,
-                f"rule {rule.id!r} has a percent band of positive width, which needs a target "
-                "and violating rows; this version generates no violation",
-            )
+            if _shares_violations(rule) and counter_based:
+                continue  # generated at its target: the band's middle, or the rule's own
+            raise _no_violations(rule)
         if strict and not band.zero_violations_meet():
             raise Expr2Error(
                 FLX_6204,
                 f"rule {rule.id!r}: its band needs violating rows, and this version generates "
                 "none, so a strict run cannot meet it",
             )
+
+
+def _no_violations(rule: PlannedRule) -> Expr2Error:
+    """The refusal (``FLX-6210``) of *rule*'s percent band of positive width, which no draw meets."""
+    if _shares_violations(rule):
+        return Expr2Error(
+            FLX_6210,
+            f"rule {rule.id!r} has a percent band of positive width, which needs a target "
+            "and violating rows; kernel 0.1.0 generates no violation. Kernel 0.2.0 "
+            "generates it",
+        )
+    return Expr2Error(
+        FLX_6210,
+        f"rule {rule.id!r} has a percent band of positive width, which needs a target "
+        "and violating rows; this version generates no violation of "
+        + (
+            "a rule over the siblings of a window"
+            if rule.windowed
+            else "a summary over children" if rule.summary is not None else "this rule"
+        ),
+    )
 
 
 def _refuse_nulls_that_violate(
@@ -3882,12 +4559,11 @@ def _apply_items(
         if item.when is not None and not item.when.evaluate(view, session):
             continue
         # The first rule in declaration order that covers the row decides it.
+        if item.draw is not None:
+            _apply_drawn(step, item, view, values, row, session)
+            return
         if item.value is not None:
-            value = item.value.evaluate(view, session)
-            if value is None and item.has_sentinel and _reaches_no_row(view, item.path):
-                values[step.position] = item.sentinel  # a missing link writes its sentinel
-                return
-            values[step.position] = _set(step, value, row)
+            values[step.position] = _derived_value(step, item, view, row, session)
             return
         moved = _moved_date(step, item, view, session)
         if moved is not None:
@@ -3895,25 +4571,227 @@ def _apply_items(
         return
 
 
-def _dates_stream(context: _Pass, row: int, column: str, position: int) -> Any:
-    """A new stream of *column*'s dates rule at *row*, whose next draw is *position* (ADR 0024 section 6)."""
+def _derived_value(
+    step: _Step, item: _Item, view: _Values, row: int, session: Optional[Session]
+) -> Any:
+    """The value a ``derive`` gives the row: its text's, or its sentinel where a link reaches no row."""
+    assert item.value is not None
+    value = item.value.evaluate(view, session)
+    if value is None and item.has_sentinel and _reaches_no_row(view, item.path):
+        return item.sentinel  # a missing link writes its sentinel
+    return _set(step, value, row)
+
+
+def _count_rule(context: _Pass, draw: _Draw, outcome: str) -> None:
+    """Count one row of *draw*'s rule as *outcome*, when the caller counts."""
+    if context.tally is not None:
+        context.tally.add_rule(draw.rule_id, outcome)
+
+
+def _bounds_value(
+    step: _Step,
+    item: _Item,
+    draw: _Draw,
+    context: _Pass,
+    view: _Values,
+    row: int,
+    session: Optional[Session],
+) -> Optional[Tuple[Any, Tuple[int, int]]]:
+    """The value a bounds form draws for the row, and its interval; ``None`` where the row cannot hold.
+
+    The interval is the tightest of the comparisons, in units of the column's grain: a strict one
+    moves its bound one unit, and the column's type holds the rest. A NULL bound, crossed bounds,
+    or a draw that finds no weight inside leave nothing to draw.
+    """
+    assert draw.grain is not None and draw.value is not None
+    grain = draw.grain
+    lo, hi = grain.domain
+    for operator, checked in item.bounds:
+        bound = checked.evaluate(view, session)
+        if bound is None:
+            return None
+        edge = grain.units(bound)
+        if operator == ">=":
+            lo = max(lo, math.ceil(edge))
+        elif operator == ">":
+            lo = max(lo, math.floor(edge) + 1)
+        elif operator == "<=":
+            hi = min(hi, math.floor(edge))
+        else:
+            hi = min(hi, math.ceil(edge) - 1)
+    if lo > hi:
+        return None
+    parent = None
+    if draw.parent is not None:
+        found = draw.parent.evaluate(view, session)
+        parent = None if found is None else grain.units(found)
+    stream = _stream_of(context, row, draw.text, DATES_VALUE_POSITION)
+    from flux_engine.generator.rule_draws import draw_value
+
+    units = draw_value(draw.value, stream, lo, hi, parent)
+    if units is None:
+        return None
+    return _set(step, grain.written(units), row), (lo, hi)
+
+
+def _distinct(left: Any, right: Any) -> bool:
+    """``left IS DISTINCT FROM right`` for two values of one column: numbers by value, NULL equal to NULL."""
+    if left is None or right is None:
+        return (left is None) != (right is None)
+    if isinstance(left, bool) or isinstance(right, bool):
+        return bool(left != right)
+    if isinstance(left, (int, Decimal, Fraction)) and isinstance(right, (int, Decimal, Fraction)):
+        return Fraction(left) != Fraction(right)
+    return bool(left != right)
+
+
+def _fixed_values(step: _Step) -> Iterator[Any]:
+    """The values tried when none of the 16 candidates violates: the declared levels in order, then the range's ends.
+
+    The low end of the declared range comes first (EXPR-SPEC-2 section 7).
+    """
+    from flux_engine.generator import rows as _rows
+
+    plan = step.plan
+    statistics = plan.statistics
+    names = tuple(statistics.levels) if statistics.levels is not None else statistics.support or ()
+    with localcontext(_rows._KERNEL_CONTEXT):
+        for level in names:
+            yield _rows._level_to_value(level, plan.column)
+        for end in (statistics.range_min, statistics.range_max):
+            if end is not None:
+                yield _rows._from_grid(end, plan.column)
+
+
+def _violation(
+    step: _Step,
+    draw: _Draw,
+    context: _Pass,
+    row: int,
+    held: Any,
+    interval: Optional[Tuple[int, int]],
+) -> Tuple[bool, Any]:
+    """The value a violating row takes, and whether one was found (EXPR-SPEC-2 section 7).
+
+    Candidate ``j``, from 0 to 15, is a draw from the column's own declared statistics (the
+    sampler and plan its cell uses, with no null draw) on the rule's stream at ``1 + v + j * m``,
+    ``v`` being the sampler calls the rule's value takes and ``m`` those of one candidate
+    (:func:`_candidates`). The first candidate the rule does not hold for is the value: a bounds
+    form does not hold for a value outside its *interval*, and a ``derive`` or a difference form
+    for one distinct from *held*. When none of the 16 violates, the first value of the fixed order
+    that does is. ``False`` and *held* when no value does.
+    """
+    grain = draw.grain
+
+    def violates(candidate: Any) -> bool:
+        if interval is None or grain is None:
+            return _distinct(candidate, held)
+        units = grain.units(candidate)
+        return not interval[0] <= units <= interval[1]
+
+    for candidate in _candidates(step, context, row, draw.text, 1 + draw.values):
+        if violates(candidate):
+            return True, candidate
+    for candidate in _fixed_values(step):
+        if violates(candidate):
+            return True, candidate
+    return False, held
+
+
+def _apply_drawn(
+    step: _Step,
+    item: _Item,
+    view: _Values,
+    values: List[Any],
+    row: int,
+    session: Optional[Session],
+) -> None:
+    """Set the column of a rule that draws: a bounds form's value, or a share of violating rows.
+
+    The value the rule gives the row is its holding value: a ``derive``'s, a difference form's
+    date, or the one a bounds form draws inside the interval. A row whose interval is empty, or
+    whose difference reads a NULL, cannot hold the rule: it keeps the value its own source drew
+    and is counted ``infeasible``. A rule with a target then draws, at position 0 of its stream,
+    whether the row holds (EXPR-SPEC-2 section 7); a row that does not takes the first of 16
+    candidates that violates the rule (counted ``drawn``), and one for which none does keeps the
+    holding value (``notViolated``).
+    """
+    draw = item.draw
+    assert draw is not None
+    context = view._context
+    assert context is not None, "a rule that draws is applied by the rows"
+    interval: Optional[Tuple[int, int]] = None
+    if item.bounds:
+        found = _bounds_value(step, item, draw, context, view, row, session)
+        if found is None:
+            _count_rule(context, draw, "infeasible")
+            return
+        held, interval = found
+    elif item.value is not None:
+        held = _derived_value(step, item, view, row, session)
+    else:
+        held = _moved_date(step, item, view, session)
+        if held is None:
+            _count_rule(context, draw, "infeasible")
+            return
+    if draw.hold is None or draw.hold == 1 or _hold(context, row, draw.text, draw.hold):
+        values[step.position] = held
+        _count_rule(context, draw, "held")
+        return
+    violated, value = _violation(step, draw, context, row, held, interval)
+    values[step.position] = value
+    _count_rule(context, draw, "drawn" if violated else "notViolated")
+
+
+def _stream_of(context: _Pass, row: int, rule_text: str, position: int) -> Any:
+    """A new stream of the rule whose ``R`` is *rule_text* at *row*, whose next draw is *position*.
+
+    ``<row path> + ("rule", R)`` (EXPR-SPEC-2 section 7): a rule's draws, and a date a lifetime or a
+    ``within`` entry sets (ADR 0024 section 6), are on this one kind of stream, told apart by ``R``.
+    """
     return (
         context.reader()
         .streams(context.plan.sim_id, context.plan.expose.expose_id)
-        .dates_stream_at(row, column, position)
+        .rule_stream_at(row, rule_text, position)
     )
 
 
-def _holds(context: _Pass, row: int, column: str, target: str) -> bool:
-    """Whether the row holds its fact: ``bernoulli(1 - t / 100)`` at position 0 of the dates stream.
+def _dates_stream(context: _Pass, row: int, column: str, position: int) -> Any:
+    """A new stream of *column*'s dates rule at *row*, whose next draw is *position* (ADR 0024 section 6)."""
+    return _stream_of(context, row, dates_rule_text(column), position)
 
-    Drawn only for a ``target`` above zero, on a covered row whose own value is not NULL.
+
+def _hold(context: _Pass, row: int, rule_text: str, probability: Decimal) -> bool:
+    """Whether the row holds its rule: ``bernoulli(probability)`` at position 0 of the rule's stream.
+
+    The probability is ``1 - s`` for the share ``s`` of covered rows that violate the rule. Drawn
+    only for a rule with a target above zero, on a covered row whose own value is not NULL.
     """
     from flux_engine.core.rng import bernoulli, kernel_context
 
-    stream = _dates_stream(context, row, column, HOLD_POSITION)
+    stream = _stream_of(context, row, rule_text, HOLD_POSITION)
     with localcontext(kernel_context()):
-        return bernoulli(stream, holding_probability(target))
+        return bernoulli(stream, probability)
+
+
+def _holds(context: _Pass, row: int, column: str, target: str) -> bool:
+    """Whether the row holds its fact: ``bernoulli(1 - t / 100)`` at position 0 of the dates stream."""
+    return _hold(context, row, dates_rule_text(column), holding_probability(target))
+
+
+def _candidates(step: _Step, context: _Pass, row: int, rule_text: str, first: int) -> Iterator[Any]:
+    """The 16 violation candidates of a row, drawn one at a time (EXPR-SPEC-2 section 7).
+
+    Candidate ``j``, from 0 to 15, is a draw from the column's own statistics (the sampler and
+    plan its cell uses, with no null draw) on the rule's stream at ``first + j * m``, ``m`` being the
+    sampler calls one such draw makes (:func:`~flux_engine.generator.rows.candidate_calls`).
+    """
+    from flux_engine.generator import rows as _rows
+
+    calls = _rows.candidate_calls(step.plan)
+    for j in range(CANDIDATES):
+        stream = _stream_of(context, row, rule_text, first + j * calls)
+        yield _rows._cell_on_stream(step.plan, stream, skip_null=True)
 
 
 def _violating_value(
@@ -3921,18 +4799,14 @@ def _violating_value(
 ) -> Optional[int]:
     """The value a violating row takes: the first candidate *accepts*, else an end of the declared range.
 
-    Candidate ``j``, from 0 to 15, is a draw from the column's own statistics (the sampler and
-    plan its cell uses, with no null draw) on the dates stream at ``257 + j * m``, ``m`` being the
-    sampler calls one such draw makes (:func:`~flux_engine.generator.rows.candidate_calls`). When
-    none is accepted, the first of the statistics' minimum and maximum that is. ``None`` when no
-    value is. In the column's units, epoch days or milliseconds.
+    The candidates are those of :func:`_candidates` on the dates stream, from ``257``. When none is
+    accepted, the first of the statistics' minimum and maximum that is. ``None`` when no value is.
+    In the column's units, epoch days or milliseconds.
     """
-    from flux_engine.generator import rows as _rows
-
-    calls = _rows.candidate_calls(step.plan)
-    for j in range(CANDIDATES):
-        stream = _dates_stream(context, row, step.column, CANDIDATE_POSITION + j * calls)
-        value = _epoch_of(_rows._cell_on_stream(step.plan, stream, skip_null=True), kind)
+    for candidate in _candidates(
+        step, context, row, dates_rule_text(step.column), CANDIDATE_POSITION
+    ):
+        value = _epoch_of(candidate, kind)
         if accepts(value):
             return value
     statistics = step.plan.statistics
@@ -4405,6 +5279,11 @@ def rule_reference(contract_id: Optional[str], rule_id: str) -> str:
     return canonical_bytes(["contract", contract_id, rule_id]).decode("utf-8")
 
 
+def bundle_reference(rule_id: str) -> str:
+    """EXPR-SPEC-2 section 7's ``R`` of a FLUX-side rule: the canonical JSON of ``["bundle", <id>]``."""
+    return canonical_bytes(["bundle", rule_id]).decode("utf-8")
+
+
 def _number_text(value: Any) -> str:
     """A number as its exact value in canonical decimal text (EXPR-SPEC-2 section 8).
 
@@ -4868,14 +5747,19 @@ def _apply_on_arrays(
     assert rules is not None
     if (
         any(
-            rule.paths or rule.summary or rule.duration is not None or rule.previous
+            rule.paths
+            or rule.summary
+            or rule.duration is not None
+            or rule.previous
+            or rule.bounds
+            or rule.target is not None
             for rule in rules.rules
         )
         or rules.links
     ):
         # a rule that reads a linked row or summarises children, a duration's end (drawn on the
-        # row's own stream), a rule reading the previous version or a link a condition clears is
-        # the rows'
+        # row's own stream), a bounds form or a rule with a target (drawn on the rule's stream), a
+        # rule reading the previous version or a link a condition clears is the rows'
         return None
     compiled = rules._compiled(plan)
     steps = [step for step in compiled.steps if isinstance(step, _Step)]

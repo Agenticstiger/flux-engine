@@ -65,6 +65,14 @@ _SECTION_REASONS: Mapping[str, str] = {
     "datePairs": "no rule of fluxsim init reads this statistic of the days between two dates",
     "dates": "no rule of fluxsim init reads this statistic of the days between two dates",
     "exposure": "no rule of fluxsim init reads this exposure of a parent's lifetime",
+    "rules": (
+        "a rule's share of joined rows sets the rule's target when the contract declares the rule "
+        "with a percent band of positive width and the share lies strictly inside it"
+    ),
+    "expressions": (
+        "an expression's histogram over joined rows sets a draw when exactly one check of the "
+        "child expose bounds its column by the parent column"
+    ),
 }
 
 #: Why a rank correlation of a pair no copula holds is unused, and why a Pearson correlation is
@@ -207,6 +215,7 @@ class Ledger:
             if section == "relationships":
                 self._relationship_dates(index, item)
                 self._relationship_exposure(index, item)
+                self._relationship_joined(index, item)
 
     def _relationship_dates(self, index: int, item: Mapping[str, Any]) -> None:
         """List the statistics of each date pair a relationship publishes."""
@@ -219,6 +228,18 @@ class Ledger:
                     _SECTION_REASONS["dates"],
                     dated=True,
                 )
+
+    def _relationship_joined(self, index: int, item: Mapping[str, Any]) -> None:
+        """List the statistics of each rule and expression a relationship publishes over its joined rows."""
+        for key in ("rules", "expressions"):
+            found = item.get(key)
+            for position, each in enumerate(found if isinstance(found, list) else ()):
+                if isinstance(each, Mapping):
+                    self._statistics(
+                        ("relationships", str(index), key, str(position)),
+                        each,
+                        _SECTION_REASONS[key],
+                    )
 
     def _relationship_exposure(self, index: int, item: Mapping[str, Any]) -> None:
         """List the children and active days of each exposure a relationship publishes."""

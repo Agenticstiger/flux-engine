@@ -152,6 +152,9 @@ EXCLUDED_FROM_REUSABLE_DIGEST: Tuple[str, ...] = ("tolerance", "minVariance")
 
 _FIDELITY_KEY = "fidelity"
 _PROPERTIES_KEY = "properties"
+_RELATIONSHIPS_KEY = "relationships"
+#: The lists of a ``relationships`` entry whose items carry a ``tolerance``.
+_RELATIONSHIP_TOLERANCE_LISTS: Tuple[str, ...] = ("rules", "expressions")
 _BUDGET_KEY = "budget"
 _MAX_STATE_AGE_KEY = "maxStateAge"
 
@@ -306,7 +309,8 @@ def strip_excluded_from_fidelity_block(block: Mapping[str, Any]) -> Dict[str, An
     """Remove §3's excluded set from one fidelity block, by position.
 
     ``tolerance``/``minVariance`` come off the entries of
-    ``properties[]``; ``maxStateAge`` comes off ``budget``. ``encoding``,
+    ``properties[]``, and ``tolerance`` off each rule and expression of a
+    ``relationships[]`` entry; ``maxStateAge`` comes off ``budget``. ``encoding``,
     ``records``, ``columns`` and ``failureAction`` are copied through
     untouched, so a column that happens to be *named* ``tolerance`` keeps
     every declaration ``G`` has to be sensitive to.
@@ -322,8 +326,31 @@ def strip_excluded_from_fidelity_block(block: Mapping[str, Any]) -> Dict[str, An
                 )
                 for entry in item
             ]
+        elif key == _RELATIONSHIPS_KEY and _is_list(item):
+            result[key] = [
+                _strip_relationship(entry) if isinstance(entry, Mapping) else entry
+                for entry in item
+            ]
         elif key == _BUDGET_KEY and isinstance(item, Mapping):
             result[key] = {k: v for k, v in item.items() if k != _MAX_STATE_AGE_KEY}
+        else:
+            result[key] = item
+    return result
+
+
+def _strip_relationship(entry: Mapping[str, Any]) -> Dict[str, Any]:
+    """One ``relationships[]`` entry with its rules' and expressions' tolerances removed."""
+    result: Dict[str, Any] = {}
+    for key, item in entry.items():
+        if key in _RELATIONSHIP_TOLERANCE_LISTS and _is_list(item):
+            result[key] = [
+                (
+                    {k: v for k, v in declared.items() if k != "tolerance"}
+                    if isinstance(declared, Mapping)
+                    else declared
+                )
+                for declared in item
+            ]
         else:
             result[key] = item
     return result
