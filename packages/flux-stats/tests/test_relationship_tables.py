@@ -93,7 +93,16 @@ def _check(
     structural: Optional[Callable[..., bool]] = None,
     keys: Optional[Sequence[Tuple[str, ...]]] = None,
     domains: Optional[Mapping[str, Sequence[Hashable]]] = None,
+    joins: Optional[Sequence[Join]] = None,
 ) -> RelationshipDecision:
+    if joins is None and relationships > 1:
+        # Each relationship to a parent of its own, on the key columns the rows hold: no two
+        # of them reach one parent, so no column is read through two.
+        labels = keys or tuple((child_label(f"key{r}"),) for r in range(relationships))
+        joins = [
+            Join(f"parent{r}", tuple((name[len("child:") :],) * 2 for name in names))
+            for r, names in enumerate(labels)
+        ]
     return check_relationships(
         tables,
         rows,
@@ -107,6 +116,7 @@ def _check(
         keys=keys,
         parent_domains=domains,
         without_noise=True,
+        joins=joins,
     )
 
 
@@ -296,9 +306,84 @@ def test_two_joins_to_one_parent_on_different_keys_read_one_column() -> None:
         relationships=2,
         zeros=True,
         domains={parent_label(by_id, "age"): ["known"]},
+        joins=[by_id, by_email],
     )
     assert not decision.published
     assert "which read a common column" in decision.reason
+
+
+def test_a_parent_key_read_through_another_join_to_its_parent_is_one_column() -> None:
+    # Orders join customers by account number and by id. One rule reads the customer's
+    # account number through the join on it, where it is the order's own key column; the
+    # other reads it through the join on the id, as any column of the parent. Wherever both
+    # join they read one value, so the two tables are one group, and the orders between the
+    # two limits are a class of their own: 3 of them fail, and none, where zeros are
+    # disclosive, fails too.
+    by_account = Join("customers", (("account_no", "account_no"),))
+    by_id = Join("customers", (("customer_id", "customer_id"),))
+    assert nested_joins([by_account, by_id]) == frozenset()
+    under_10 = RelationshipTable(
+        "by_account/rule:under_10",
+        0,
+        2,
+        frozenset({parent_label(by_account, "account_no")}),
+        NO_REASON,
+    )
+    under_15 = RelationshipTable(
+        "by_id/rule:under_15", 1, 2, frozenset({parent_label(by_id, "account_no")}), NO_REASON
+    )
+    domains = {parent_label(by_id, "account_no"): ["known"]}
+    known = (("known",), ("known",))
+
+    def rows(between: int) -> List[ChildRow]:
+        return (
+            _alike(40, (1, 1), joins=(True, True), facets=known)
+            + _alike(between, (0, 1), joins=(True, True), facets=known)
+            + _alike(40, (0, 0), joins=(True, True), facets=known)
+        )
+
+    def decide(between: int, zeros: bool) -> RelationshipDecision:
+        return _check(
+            [under_10, under_15],
+            rows(between),
+            relationships=2,
+            zeros=zeros,
+            rounding=lambda n: n,
+            domains=domains,
+            joins=[by_account, by_id],
+        )
+
+    for between, zeros in ((3, False), (3, True), (0, True)):
+        decision = decide(between, zeros)
+        assert not decision.published, (between, zeros)
+        assert "which read a common column" in decision.reason
+    assert decide(15, False).published
+
+
+def test_a_call_over_several_relationships_without_their_joins_is_refused() -> None:
+    first = RelationshipTable("first/rule:r", 0, 2)
+    second = RelationshipTable("second/rule:r", 1, 2)
+    rows = _alike(30, (0, 0), joins=(True, True)) + _alike(30, (1, 1), joins=(True, True))
+    with pytest.raises(ValueError, match="needs each relationship's join"):
+        check_relationships(
+            [first, second],
+            rows,
+            relationships=2,
+            minimum_cell=MINIMUM,
+            zeros_disclosive=False,
+            round_count=_round,
+            without_noise=True,
+        )
+
+
+def test_the_joins_give_the_key_labels_and_must_agree_with_them() -> None:
+    by_id = Join("customers", (("customer_id", "customer_id"),))
+    rows = _alike(30, (0,), facets=((),)) + _alike(30, (1,), facets=((),))
+    assert _check([RULE], rows, joins=[by_id]).published
+    with pytest.raises(ValueError, match="the key labels are not the child key columns"):
+        _check([RULE], rows, joins=[by_id], keys=((child_label("other"),),))
+    with pytest.raises(ValueError, match="one Join per relationship"):
+        _check([RULE], rows, joins=[by_id, by_id])
 
 
 @pytest.mark.parametrize("breaking_low", range(16))
@@ -1668,6 +1753,7 @@ def _call(population: _Population) -> RelationshipDecision:
         keys=_key_labels(shape),
         parent_domains=_parent_domain_of(shape),
         without_noise=True,
+        joins=[_join(shape, r) for r in range(shape.relationships)],
     )
 
 
@@ -1771,14 +1857,24 @@ def _counts(population: _Population, unknowns: Sequence[Tuple[str, object]]) -> 
     return [tally[unknown] for unknown in unknowns]
 
 
+def _columns_of(shape: _Shape, table: _TableShape) -> Set[str]:
+    """The columns *table* reads: a parent column that a join matches on is that join's child key."""
+    same: Dict[str, str] = {}
+    for r in range(shape.relationships):
+        join = _join(shape, r)
+        for child, parent in join.keys:
+            same[f"parent:{join.to}:{parent}"] = child_label(child)
+    return {same.get(label, label) for label in _reads(shape, table)}
+
+
 def _groups(shape: _Shape) -> List[List[int]]:
-    """The tables a chain of common labels joins, worked out apart from the check's own code."""
+    """The tables a chain of common columns joins, worked out apart from the check's own code."""
     groups: List[Set[int]] = []
     for position, table in enumerate(shape.tables):
         joined = [
             g
             for g in groups
-            if any(_reads(shape, shape.tables[m]) & _reads(shape, table) for m in g)
+            if any(_columns_of(shape, shape.tables[m]) & _columns_of(shape, table) for m in g)
         ]
         merged = {position}.union(*joined) if joined else {position}
         groups = [g for g in groups if g not in joined] + [merged]
@@ -2117,6 +2213,49 @@ def _population_over_one_parent(seed: int) -> _Population:
 
 
 @functools.lru_cache(maxsize=None)
+def _population_over_two_keys_of_one_parent(seed: int) -> _Population:
+    """Two joins to one parent on two of its keys, a rule over the first join's key on each.
+
+    The first relationship matches the child variable 0 to the parent variable 0, its key;
+    the second reaches the same parent row by another key, and its table reads the parent
+    variable 0 as any column of the parent. The two rules read one value, the second's
+    holding wherever the first's does and on one more value, a rare one.
+    """
+    chance = random.Random(seed)
+    values = chance.choice([3, 3, 4])
+    rare = chance.randrange(values)
+    holds_first = {v for v in range(values) if v != rare and chance.random() < 0.5}
+    holds_second = holds_first | {rare}
+    first = _TableShape(
+        0, True, 2, (), (0,), None, tuple(((v,), int(v in holds_first)) for v in range(values))
+    )
+    second = _TableShape(
+        1, True, 2, (), (0,), None, tuple(((v,), int(v in holds_second)) for v in range(values))
+    )
+    shape = _Shape(
+        2,
+        (values,),
+        (False,),
+        (tuple(0 for _ in range(values)),),
+        ((values,), (values,)),
+        (first, second) if chance.random() < 0.5 else (second, first),
+        False,
+        keys=((0, 0),),
+        one_parent=True,
+        parent_nullable=False,
+    )
+    rare_rows = chance.randint(1, 30)
+    rows = []
+    for value in range(values):
+        count = rare_rows if value == rare else chance.randint(10, 400)
+        rows += [
+            (((True, True), (value,), ((value,), (value,)), (False, False)), None, None)
+            for _ in range(count)
+        ]
+    return _Population(shape, tuple(rows), (), False, False, chance.random() < 0.5)
+
+
+@functools.lru_cache(maxsize=None)
 def _population_for_zeros(seed: int) -> _Population:
     """A rule over a published child column and a hidden parent value, zeros disclosive.
 
@@ -2396,6 +2535,11 @@ def test_no_small_set_is_derivable_for_tables_over_one_parent(seed: int) -> None
     _oracle(seed, _population_over_one_parent(seed))
 
 
+@pytest.mark.parametrize("seed", range(200))
+def test_no_small_set_is_derivable_for_two_keys_of_one_parent(seed: int) -> None:
+    _oracle(seed, _population_over_two_keys_of_one_parent(seed))
+
+
 @pytest.mark.parametrize("seed", range(300))
 def test_no_class_is_forced_empty_where_zeros_are_disclosive(seed: int) -> None:
     _oracle(seed, _population_for_zeros(seed))
@@ -2406,6 +2550,7 @@ def test_each_family_is_published_often_enough_to_say_something() -> None:
         (_population_over_one_value, 300, 20),
         (_population_over_a_key, 200, 15),
         (_population_over_one_parent, 200, 15),
+        (_population_over_two_keys_of_one_parent, 200, 15),
         (_population_for_zeros, 300, 20),
     ):
         published = sum(_call(family(seed)).published for seed in range(draws))
@@ -2427,6 +2572,7 @@ def test_no_small_set_is_derivable_over_the_nightly_draws() -> None:
         (_population_over_one_value, 300),
         (_population_over_a_key, 200),
         (_population_over_one_parent, 200),
+        (_population_over_two_keys_of_one_parent, 200),
         (_population_for_zeros, 300),
     ):
         for seed in range(start, start + 2000):
@@ -2621,6 +2767,7 @@ class _Call:
     keys: Tuple[Tuple[str, ...], ...]
     structural: Optional[Callable[..., bool]] = None
     domains: Tuple[Tuple[str, Tuple[Hashable, ...]], ...] = ()
+    joins: Tuple[Join, ...] = ()
 
 
 #: A count, by its weight on each class of a call.
@@ -2661,9 +2808,10 @@ def _decide(
         round_count=rounding,
         parents=parents,
         structural=call.structural,
-        keys=call.keys,
+        keys=call.keys or None,
         parent_domains={label: values for label, values in call.domains} or None,
         without_noise=True,
+        joins=list(call.joins) or None,
     )
 
 
@@ -2751,10 +2899,20 @@ def _sets(call: _Call) -> List[Tuple[str, _Vector, List[Tuple[object, ...]]]]:
     def of_joins(joins: Tuple[bool, ...]) -> List[Tuple[object, ...]]:
         return [("joined" if joined else "not joined", r) for r, joined in enumerate(joins)]
 
-    # Groups by a chain of common labels, worked out here apart from the check's own code.
+    # Groups by a chain of common columns, worked out here apart from the check's own code: a
+    # parent column a join matches on is that join's child key, read through any join.
+    same = {
+        f"parent:{join.to}:{parent}": child_label(child)
+        for join in call.joins
+        for child, parent in join.keys
+    }
+
+    def columns(table: RelationshipTable) -> Set[str]:
+        return {same.get(label, label) for label in table.reads}
+
     groups: List[Set[int]] = []
     for position, table in enumerate(tables):
-        linked = [g for g in groups if any(tables[m].reads & table.reads for m in g)]
+        linked = [g for g in groups if any(columns(tables[m]) & columns(table) for m in g)]
         merged = {position}.union(*linked) if linked else {position}
         groups = [g for g in groups if g not in linked] + [merged]
     for index, (row, brought) in enumerate(call.classes):
@@ -2987,6 +3145,7 @@ def _call_of(shape: _Shape) -> _Call:
         _key_labels(shape),
         _declared(shape),
         domains,
+        tuple(_join(shape, r) for r in range(shape.relationships)),
     )
 
 
@@ -3106,7 +3265,8 @@ def _joins_call() -> _Call:
         for i, j in itertools.product((0, 1), repeat=2)
     ]
     keys = ((child_label("k0"),), (child_label("k1"),))
-    return _Call((first, second), 2, _classes(rows), keys)
+    joins = (Join("sale", (("k0", "k0"),)), Join("customer", (("k1", "k1"),)))
+    return _Call((first, second), 2, _classes(rows), keys, joins=joins)
 
 
 def _optional_key_call() -> _Call:
@@ -3151,6 +3311,26 @@ def _parent_rows_call() -> _Call:
     return _Call((table,), 1, classes, ((child_label("k"),),), ruled_out, domains)
 
 
+def _two_keys_call() -> _Call:
+    """Orders reach one customer by account number and by id; each join's rule reads the account."""
+    by_account = Join("customers", (("account_no", "account_no"),))
+    by_id = Join("customers", (("customer_id", "customer_id"),))
+    first = RelationshipTable(
+        "by_account/rule:under_10", 0, 2, frozenset({parent_label(by_account, "account_no")})
+    )
+    second = RelationshipTable(
+        "by_id/rule:under_15", 1, 2, frozenset({parent_label(by_id, "account_no")})
+    )
+    rows = [
+        ChildRow((True, True), statuses, (("known",), ("known",)), (("known",), ("known",)))
+        for statuses in ((1, 1), (0, 1), (0, 0))
+    ]
+    domains = ((parent_label(by_id, "account_no"), ("known",)),)
+    joins = (by_account, by_id)
+    keys = ((child_label("account_no"),), (child_label("customer_id"),))
+    return _Call((first, second), 2, _classes(rows), keys, None, domains, joins)
+
+
 def _null_key_call() -> _Call:
     """A rule over its own key column, with NULL keys and keys that find no parent."""
     table = RelationshipTable("sale/rule:0", 0, 2, frozenset({child_label("k")}), NO_REASON)
@@ -3178,7 +3358,8 @@ def _operand_key_call() -> _Call:
         ChildRow((True, False), (CHILD_NULL,), ((None,),), (("k",), (None,))),
     ]
     keys = ((child_label("k0"),), (child_label("k1"),))
-    return _Call((table,), 2, _classes(rows), keys, ruled_out)
+    joins = (Join("sale", (("k0", "k0"),)), Join("customer", (("k1", "k1"),)))
+    return _Call((table,), 2, _classes(rows), keys, ruled_out, joins=joins)
 
 
 #: Worlds the reviews of this rule found a leak in, each a call and the world a reader
@@ -3189,6 +3370,7 @@ _PROBES: Dict[str, Tuple[Callable[[], _Call], Tuple[int, ...], int, bool]] = {
     "joins that cross in no rows": (_joins_call, (0, 20, 15, 0), 10, True),
     "an optional key with no dangling value": (_optional_key_call, (15, 0, 60, 60), 10, True),
     "parent rows with no child and a NULL": (_parent_rows_call, (40, 40, 20, 30, 0), 10, True),
+    "a parent key read through another join": (_two_keys_call, (40, 3, 40), 10, False),
 }
 
 #: Calls a reader may picture every class of holding rows of: the check must publish them.
@@ -3255,6 +3437,13 @@ _MUTANTS: Dict[str, Tuple[Tuple[str, str, str], ...]] = {
     ),
     "a class of parent rows of no rows let out": (
         ("check_relationships", "failure = _parent_zero(parent_classes)", 'failure = ""'),
+    ),
+    "a parent key read through another join is another column": (
+        (
+            "check_relationships",
+            "groups = _linked(tables, _one_column(joins or ()))",
+            "groups = _linked(tables)",
+        ),
     ),
 }
 

@@ -379,6 +379,7 @@ def check_relationships(
     keys: Optional[Sequence[Tuple[str, ...]]] = None,
     parent_domains: Optional[Mapping[str, Iterable[Hashable]]] = None,
     without_noise: bool = False,
+    joins: Optional[Sequence[Join]] = None,
 ) -> RelationshipDecision:
     """Apply the relationship rule to every joined-row table of one child table at once.
 
@@ -422,6 +423,16 @@ def check_relationships(
     and the walk across the left-out rows hands *structural* the key classes by
     label, and takes a column that keys two relationships as one column.
 
+    *joins* gives each relationship's :class:`Join`, in the order of the call's
+    relationships. A child's foreign key and the parent key it matches hold one
+    value on every joined row, under every relationship to that parent: so a
+    parent column that one relationship matches on is linked, as one column, to
+    the tables that read it through another relationship to the same parent,
+    where :func:`parent_label` names it by its parent alone. A call over several
+    relationships needs them, and is refused without them. With them, *keys* may be
+    left out: each relationship's key labels are its child key columns, in declared
+    order.
+
     The first failing set, cells first, then each table's classes, the classes
     across the tables and the parent rows' classes, is named in the reason, and
     every table is withheld. Where nothing fails, every table's counts are
@@ -430,6 +441,7 @@ def check_relationships(
     """
     if not is_int_at_least(minimum_cell, 1):
         raise ValueError(f"minimum_cell is a positive count, not {minimum_cell!r}")
+    keys = _keys_of(joins, keys, relationships)
     _refuse_shapes(tables, relationships, unit_kinds, keys)
     if without_noise is not True:
         return _withheld(NOT_CHOSEN)
@@ -443,7 +455,7 @@ def check_relationships(
         if kind.relationship is not None
     }
     cells = [[_Tally(len(unit_kinds)) for _ in range(table.cells)] for table in tables]
-    groups = _linked(tables)
+    groups = _linked(tables, _one_column(joins or ()))
     layouts = [_Layout(tables, members) for members in groups]
     group_classes: List[
         Dict[Tuple[Tuple[Status, ...], Tuple[bool, ...], Tuple[Hashable, ...]], _Tally]
@@ -500,15 +512,15 @@ def check_relationships(
             if failure:
                 return _withheld(f"table {table.key!r} cell {index} {failure}")
     for index, members in enumerate(groups):
-        for (_, joins, _), tally in group_classes[index].items():
+        for (_, flags, _), tally in group_classes[index].items():
             failure = _failure(
-                tally, _kinds_of(child_kind, parent_kind, _joined(joins)), minimum_cell, False
+                tally, _kinds_of(child_kind, parent_kind, _joined(flags)), minimum_cell, False
             )
             if failure:
                 return _withheld(f"a class of {_named(tables, members)} {failure}")
-    for (joins, _, _), tally in across.items():
+    for (flags, _, _), tally in across.items():
         failure = _failure(
-            tally, _kinds_of(child_kind, parent_kind, _joined(joins)), minimum_cell, False
+            tally, _kinds_of(child_kind, parent_kind, _joined(flags)), minimum_cell, False
         )
         if failure:
             return _withheld(f"a class across the tables {failure}")
@@ -809,8 +821,65 @@ def _parent_zero(parent_classes: Mapping[Tuple[int, bool, Hashable], "_Tally"]) 
     return ""
 
 
-def _linked(tables: Sequence[RelationshipTable]) -> List[Tuple[int, ...]]:
-    """The groups of tables a chain of common columns joins, each in table order."""
+def _keys_of(
+    joins: Optional[Sequence[Join]],
+    keys: Optional[Sequence[Tuple[str, ...]]],
+    relationships: int,
+) -> Optional[Sequence[Tuple[str, ...]]]:
+    """The key labels of each relationship: as given, or each join's child key columns.
+
+    A call over several relationships needs their joins: without them the check cannot tell
+    whether two of them reach one parent, and so whether two labels name one column.
+    """
+    if joins is None:
+        if relationships > 1:
+            raise ValueError(
+                "a call over several relationships needs each relationship's join, so that a "
+                "parent column read through two of them is one column"
+            )
+        return keys
+    if len(joins) != relationships or not all(isinstance(join, Join) for join in joins):
+        raise ValueError("the joins are one Join per relationship of the call")
+    found = tuple(tuple(child_label(child) for child, _ in join.keys) for join in joins)
+    if keys is not None and tuple(tuple(labels) for labels in keys) != found:
+        raise ValueError("the key labels are not the child key columns of the joins")
+    return found
+
+
+def _one_column(joins: Sequence[Join]) -> Callable[[str], str]:
+    """Each label's column: the labels that hold one value on a row that joins, under every join.
+
+    A join's child key column and the parent key it matches are one column, so every join to a
+    parent ties its key's child label to the parent's own label of that key, ``parent:P:c``, the
+    one :func:`parent_label` gives the column read through another join to the same parent.
+    """
+    parent: Dict[str, str] = {}
+
+    def find(label: str) -> str:
+        root = label
+        while parent.get(root, root) != root:
+            root = parent[root]
+        while label != root:
+            parent[label], label = root, parent.get(label, label)
+        return root
+
+    for join in joins:
+        for child_column, parent_column in join.keys:
+            first, second = find(child_label(child_column)), find(
+                f"parent:{join.to}:{parent_column}"
+            )
+            if first != second:
+                parent[max(first, second)] = min(first, second)
+    return find
+
+
+def _linked(
+    tables: Sequence[RelationshipTable], same: Callable[[str], str] = lambda label: label
+) -> List[Tuple[int, ...]]:
+    """The groups of tables a chain of common columns joins, each in table order.
+
+    Two tables are linked when they read one column, *same* naming each label's column.
+    """
     group = list(range(len(tables)))
 
     def root(position: int) -> int:
@@ -821,7 +890,7 @@ def _linked(tables: Sequence[RelationshipTable]) -> List[Tuple[int, ...]]:
 
     first_reader: Dict[str, int] = {}
     for position, table in enumerate(tables):
-        for column in sorted(table.reads):
+        for column in sorted(same(label) for label in table.reads):
             if column in first_reader:
                 group[root(position)] = root(first_reader[column])
             else:

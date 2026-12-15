@@ -47,8 +47,10 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   tables that read a common column, every class across the tables and every class of the parent rows holds at least
   `minimumCell` rows and units; where zeros are disclosive, a class of no rows whose published margins each hold rows
   withholds every table, unless the declarations rule it out; and a margin no count publishes is walked over its whole
-  domain, so the decision itself tells nothing of which values hold rows. It withholds every table unless the caller
-  states the owner's choice to release them without noise. `flux_stats.expressions` forms an expression exactly on
+  domain, so the decision itself tells nothing of which values hold rows. It takes each relationship's join, and
+  refuses a call over several relationships without them: the joins link the tables that read one parent column
+  through two relationships to that parent, whichever key each matches on. It
+  withholds every table unless the caller states the owner's choice to release them without noise. `flux_stats.expressions` forms an expression exactly on
   the grid, and finds the declared bin that holds it.
 - A fidelity block's `relationships` entry declares rules and expressions over one of the expose's relationships
   (SEAM-FIDELITY-SPEC section 2), read against the contract's relationships and invariants. `verify` records each one

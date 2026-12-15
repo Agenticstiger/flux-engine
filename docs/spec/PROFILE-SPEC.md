@@ -287,7 +287,10 @@ set below:
   it by, since two relationships to one parent on two keys of it (a primary key
   and a unique one) may reach one row (`flux_stats.relationship_tables.child_label`
   and `parent_label` label them so; a label that links tables over different
-  rows only makes the classes finer). A relationship whose key pairs hold another's to the same parent,
+  rows only makes the classes finer). A parent column that one relationship matches on is that
+  relationship's child key column under every other relationship to the same parent too, so the
+  profiler hands the check each relationship's join (`joins`), and tables that read the column
+  through different relationships are one group. A relationship whose key pairs hold another's to the same parent,
   and more, reaches the row the other reaches wherever it joins, so a profiler
   leaves it out (`nested_joins`), and a relationship that pairs one key column
   with two is refused. Two tables over the same values carry the zeros a reader
@@ -459,9 +462,12 @@ that it declares statistics for, and hands it:
   each join one child at most;
 - `relationships`, `minimum_cell`, `zeros_disclosive`, `round_count` and `unit_kinds`,
   the release's own disclosure rule and units;
-- `structural`, the classes the declarations rule out; `keys`, the labels of each
-  relationship's key columns; `parent_domains`, each parent column's classes as the
-  parent's own counts show them;
+- `structural`, the classes the declarations rule out; `joins`, each relationship's join,
+  which gives its key columns and links a parent column read through two relationships
+  (a call over several relationships is refused without them; `keys`, the labels of each
+  relationship's key columns, may be given beside them, where they must agree with the
+  joins, or instead of them for a call over one relationship); `parent_domains`, each
+  parent column's classes as the parent's own counts show them;
 - `without_noise`, the owner's explicit choice to release the tables without noise.
 
 It returns a `RelationshipDecision`: `published`, the `reason` for a withheld call,
