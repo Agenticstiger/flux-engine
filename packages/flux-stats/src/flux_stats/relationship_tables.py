@@ -77,6 +77,11 @@ the number of children each parent has are formed over parent rows, and are
 checked apart from these tables, as that count's column, by
 :func:`flux_stats.edge_counts.check_edge_counts`.
 
+The check judges one release. Two releases of one child table, before and
+after its rows change, can be subtracted cell by cell to a set below
+``minimum_cell`` that neither shows; the check does not hold such a difference,
+a known limit of the rule (PROFILE-SPEC section 3).
+
 The check refuses what it cannot judge with :class:`ValueError`, and never
 guesses: facts of the wrong length, a status that is neither a cell nor a
 reason, a row that joins no parent counted in a table, a unit of a parent the

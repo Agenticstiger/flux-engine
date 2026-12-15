@@ -182,6 +182,28 @@ def test_a_1_8_0_document_validates_against_the_published_schema() -> None:
     assert not list(VALIDATOR.iter_errors(_document()))
 
 
+def test_the_schema_refuses_joined_row_statistics_without_the_owner_s_choice() -> None:
+    document = _document()
+    del document["withoutNoise"]
+    assert list(VALIDATOR.iter_errors(document))
+    _refused(document)
+    # Empty lists hold no statistic, so neither the schema nor the reader asks for the choice.
+    _entry(document)["rules"] = []
+    _entry(document)["expressions"] = []
+    assert not list(VALIDATOR.iter_errors(document))
+    parse_profile(document)
+
+
+def test_the_schema_holds_covers_in_a_1_8_0_privacy_block_as_the_reader_does() -> None:
+    document = json.loads((SPEC / "profile-1-6-history-example.json").read_text("utf-8"))
+    document["_schemaURL"] = SCHEMA_URL_1_8_0
+    assert not list(VALIDATOR.iter_errors(document))
+    parse_profile(document)
+    del document["privacy"]["covers"]
+    assert list(VALIDATOR.iter_errors(document))
+    assert "covers" in _refused(document).detail
+
+
 def test_the_text_reader_reads_a_1_8_0_document() -> None:
     document = _document()
     profile, parsed = load_profile_text(json.dumps(document))
@@ -644,6 +666,35 @@ def test_a_nested_relationship_with_only_children_per_parent_statistics_is_refus
     nested["child"]["columns"] = ["subscriber_id", "amount"]
     document["relationships"].append(nested)
     assert "hold those of relationships[0] to the same parent" in _refused(document).detail
+
+
+def _with_nested(document: Dict[str, Any], child: str = "payment") -> Dict[str, Any]:
+    """*document* with two relationships from the subscriber to *child*, one nested in the other."""
+    outer = copy.deepcopy(EXAMPLE["relationships"][0])
+    outer["child"]["table"] = child
+    inner = copy.deepcopy(outer)
+    inner["parent"]["columns"] = ["subscriber_id", "market"]
+    inner["child"]["columns"] = ["subscriber_id", "amount"]
+    if child != "payment":
+        document["tables"][child] = copy.deepcopy(document["tables"]["payment"])
+        document["relationships"].append(outer)
+    document["relationships"].append(inner)
+    return document
+
+
+@pytest.mark.parametrize("url", [*EARLIER, SCHEMA_URL_1_8_0])
+def test_a_nested_relationship_reads_as_before_without_joined_row_statistics(url: str) -> None:
+    # A profiler leaves a nested relationship out only from a child's joined-row
+    # statistics, so a document without them holds it as every earlier format does.
+    document = _with_nested(copy.deepcopy(EXAMPLE))
+    document["_schemaURL"] = url
+    assert len(parse_profile(document).relationships) == 2
+    assert not list(VALIDATOR.iter_errors(document))
+
+
+def test_a_nested_relationship_of_another_child_reads_beside_joined_row_statistics() -> None:
+    document = _with_nested(_document(), child="refund")
+    assert len(parse_profile(document).relationships) == 3
 
 
 # ---------------------------------------------------------------------------

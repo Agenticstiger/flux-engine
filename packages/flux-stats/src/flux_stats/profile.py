@@ -3673,9 +3673,13 @@ def _check_joined_rows(
     what a cell of ``minimumCell`` rows rounds to, nor a zero where the rule holds zeros
     disclosive, which a profiler that applied the rule could not have written.
     """
-    # A nested relationship is left out whole, its statistics over children per parent included,
-    # so every entry is weighed, not only those with rules.
+    # A nested relationship of a child table whose joined-row statistics the document holds is left
+    # out whole, its statistics over children per parent included, so every entry of such a child
+    # is weighed, not only those with rules. A child without them reads as in every earlier format.
+    joined = {entry.child_table for entry in relationships if entry.rules or entry.expressions}
     for index, entry in enumerate(relationships):
+        if entry.child_table not in joined:
+            continue
         pairs = set(zip(entry.child_columns, entry.parent_columns, strict=True))
         for other, inner in enumerate(relationships):
             if other == index:

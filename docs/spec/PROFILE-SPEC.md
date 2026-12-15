@@ -482,6 +482,12 @@ column, with `generates` naming that column. A table that is withheld, or that n
 rule can take, is left out, and `--strict` names it as a statistic the bundle does
 not use.
 
+**One release.** The check judges the tables of one release. Two releases of one
+child table, before and after its rows change, can be subtracted cell by cell, and
+a difference may be a set below `minimumCell` that neither release shows; the check
+does not hold such a difference. This is a known limit of the rule, which the owner
+weighs before releasing a child table's joined-row statistics again.
+
 An ungrouped statistic has exactly one group, keyed by the empty string.
 A grouped statistic keys every group by a name. A group is written in its
 one canonical spelling: read back and spelled again, it is the same JSON.
@@ -1208,8 +1214,9 @@ relationships, are published together or withheld together (§3), a published gr
 that is not above `minimumCell`, nor no rows where the rule holds zeros disclosive, every published cell is a
 multiple of `roundingBase`, and every withheld group is written `C`. Their statistics carry no `noise`. A document
 holds query rates or joined-row statistics, never both, since a query's rate counts the child's records outside the
-joint check, and it holds no two relationships of one child to one parent whose key pairs nest. The reader refuses a
-document that breaks any of these (`FLX-5036`).
+joint check, and for a child whose joined-row statistics it holds, no two relationships of that child to one parent
+whose key pairs nest; a child without them holds nested relationships as every earlier format does. The reader
+refuses a document that breaks any of these (`FLX-5036`).
 
 A `relationships` entry may carry `structural` (format `1-3-0`), a non-empty list of distinct values
 from `childless` and `orphan`. `childless` says the source enforces at least one child per parent,
