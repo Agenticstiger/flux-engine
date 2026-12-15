@@ -15,8 +15,9 @@ them) and one expression, the days from the sale to the return (``marginalHistog
 Every table of the child goes through one call of
 ``flux_stats.relationship_tables.check_relationships`` (PROFILE-SPEC section 3), so one
 failing set withholds every table, each written ``C``. The tables are counts released without
-noise, which leave the owner only by its explicit choice: the call is made with
-``without_noise=True`` and the document records the choice (``withoutNoise``, section 3a).
+noise, which leave the owner only by its explicit choice: ``--link-rules`` is that choice, so
+the run's call passes ``without_noise=True`` and the document records it (``withoutNoise``,
+section 3a). :func:`decide` withholds every table unless it is told the choice.
 The minimum cell, the rounding and whether zeros are disclosive are the document's own
 disclosure rule, the one ``fluid profile`` applied to every other count.
 
@@ -497,9 +498,12 @@ def decide(
     disclosure: Disclosure,
     *,
     module: Any = None,
-    without_noise: bool = True,
+    without_noise: bool = False,
 ) -> Outcome:
     """One call of ``check_relationships`` over every table of the child.
+
+    *without_noise* is the owner's explicit choice to release the tables as exact counts; without
+    it every table is withheld, as the check itself withholds them.
 
     *module* is a ``relationship_tables`` module, the checkout's by default. An older one that
     lacks a keyword (``keys``, ``parent_domains``, ``without_noise``) or a field is called
@@ -670,7 +674,8 @@ def add_joined_rows(
     disclosure = disclosure_of(document)
     with duckdb.connect(str(database), read_only=True) as con:
         schemas = {table: owner._schema(con, table)[0] for table in (CHILD, PARENT)}
-        outcome = decide(con, schemas, written, disclosure)
+        # --link-rules is the owner's choice to release these tables as exact counts.
+        outcome = decide(con, schemas, written, disclosure, without_noise=True)
     updated = add_to_document(document, outcome, disclosure)
     # The document must read as the engine reads it, with its joined-row statistics.
     flux_profile.parse_profile(updated)

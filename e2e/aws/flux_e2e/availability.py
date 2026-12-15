@@ -154,7 +154,10 @@ def _judge(
 ) -> Dict[str, Any]:
     written = [rule.id for rule in link_rules.LINK_RULES]
     try:
-        outcome = joined_rows.decide(con, schemas, written, disclosure, module=module)
+        # Whether the tables are published once the owner chose to release them as exact counts.
+        outcome = joined_rows.decide(
+            con, schemas, written, disclosure, module=module, without_noise=True
+        )
     except (ValueError, TypeError, AttributeError, KeyError) as failure:
         return {"published": None, "reason": f"the check refused the call: {failure}"}
     return {"published": outcome.published, "reason": outcome.reason}

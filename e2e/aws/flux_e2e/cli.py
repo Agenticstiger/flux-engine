@@ -92,7 +92,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--link-rules",
         action="store_true",
         help="the owner writes the rules a store return keeps with its sale (ADR 0011, step 3), "
-        "and the run compares them on both sides; for an engine that generates across them",
+        "and the run compares them on both sides; for an engine that generates across them. "
+        "The owner also releases the rules' joined-row statistics as exact counts, without "
+        "noise (withoutNoise: joinedRows), where the check publishes them",
     )
     run.add_argument(
         "--anonymeter-python", type=Path, help="a private interpreter with anonymeter installed"

@@ -84,7 +84,9 @@ def _grid(con: Any, copies: int = 12, skip: Any = None) -> int:
 
 
 def _decide(con: Any, written: List[str], **options: Any) -> joined_rows.Outcome:
+    """The decision once the owner chose to release the tables, unless *options* say otherwise."""
     schemas = {table: owner._schema(con, table)[0] for table in (CHILD, PARENT)}
+    options.setdefault("without_noise", True)
     return joined_rows.decide(con, schemas, written, DISCLOSURE, **options)
 
 
@@ -398,6 +400,9 @@ def test_the_tables_are_withheld_unless_the_owner_chose_to_release_them():
     _grid(con)
     outcome = _decide(con, [], without_noise=False)
     assert not outcome.published and "explicit choice" in outcome.reason
+    schemas = {table: owner._schema(con, table)[0] for table in (CHILD, PARENT)}
+    by_default = joined_rows.decide(con, schemas, [], DISCLOSURE)
+    assert not by_default.published and "explicit choice" in by_default.reason
 
 
 # ---- the document -------------------------------------------------------------------------

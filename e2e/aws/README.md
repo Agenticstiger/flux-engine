@@ -164,7 +164,7 @@ the generated rows, with the owner's own reading of the rules. The counts stay w
 ### The owner's joined-row statistics
 
 `fluid profile` does not yet publish a relationship's joined-row statistics, so with `--link-rules` the owner adds
-them to the profile it has joined (`flux_e2e/joined_rows.py`), as profile format 1-8-0 writes them (PROFILE-SPEC
+them, as exact counts released without noise (`withoutNoise: ["joinedRows"]`), to the profile it has joined (`flux_e2e/joined_rows.py`), as profile format 1-8-0 writes them (PROFILE-SPEC
 section 3). For the relationship from `store_returns` to `store_sales` the document holds:
 
 - one rule table for each link rule the contract carries, a `levelHistogram/1` over `["false", "true"]`: the
