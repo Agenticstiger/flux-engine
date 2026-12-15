@@ -662,3 +662,37 @@ def test_the_flux_side_key_of_a_rule_is_the_bundle_id() -> None:
     (rule,) = plans["ret"].rules.rules  # type: ignore[union-attr]
     assert rule.target == "20" and rule.origin == "bundle"
     assert plans["ret"].rules.reference(rule) == '["bundle","own_x"]'  # type: ignore[union-attr]
+
+
+def test_a_column_drawn_jointly_is_refused_whatever_the_rule_draws_from() -> None:
+    # A rule that overwrote a column drawn through a copula or an exact allocation would break
+    # that joint draw, so the refusal comes before a distribution setting is read.
+    from types import SimpleNamespace
+
+    from flux_engine.generator.relative_draw import FORM_DIFFERENCE, read_distribution
+    from flux_engine.generator.rule_draws import compile_value_draw
+
+    setting = {"of": "c - plot.p", "bins": ["0", "10"], "binWeights": ["1"]}
+    distribution = (read_distribution(setting, where="rule 'r'"), FORM_DIFFERENCE)
+    for joint, named in (({"copula": object()}, "copula"), ({"allocated_rows": 5}, "allocation")):
+        plan = SimpleNamespace(**{"copula": None, "allocated_rows": None, **joint})
+        with pytest.raises(Expr2Error) as caught:
+            compile_value_draw(
+                "r", "c", plan, None, distribution=distribution, closed=True  # type: ignore[arg-type]
+            )
+        assert caught.value.code.code == "FLX-6210" and named in str(caught.value)
+
+
+def test_a_required_column_a_bounds_form_generates_still_declares_its_draw() -> None:
+    # A row the rule leaves, where its `when` is not TRUE or its interval is empty, keeps the
+    # column's own value: a column that may be NULL may declare none, a required one may not.
+    rule = {"id": "r", "check": "r_req >= r_lo AND r_req <= r_hi", "when": "r_lo IS NOT NULL"}
+    settings = {"r": {"generates": "r_req"}}
+    for required, refused_code in ((True, "FLX-3402"), (False, None)):
+        contract = returns_contract(
+            [rule], extra_columns=[{"name": "r_req", "type": "INT", "required": required}]
+        )
+        if refused_code is None:
+            world_plans(contract, settings=settings)
+        else:
+            assert "r_req" in refused(refused_code, contract, settings=settings)

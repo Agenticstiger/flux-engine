@@ -223,6 +223,14 @@ def compile_value_draw(
     over the interval, which needs both ends (*closed*): an interval open on one side with nothing
     declared is ``FLX-6205``. Any other family is ``FLX-6210``, naming it.
     """
+    # A column drawn jointly with others keeps its draw: a rule that overwrote it would break
+    # the copula or the allocation, whatever the rule's value is drawn from.
+    if plan.copula is not None or plan.allocated_rows is not None:
+        raise _refuse_family(
+            rule_id,
+            column,
+            "part of a copula" if plan.copula is not None else "an exact allocation",
+        )
     if distribution is not None:
         return ValueDraw(
             KIND_DISTRIBUTION,
@@ -233,12 +241,6 @@ def compile_value_draw(
         )
     statistics = plan.statistics
     family = plan.family
-    if plan.copula is not None or plan.allocated_rows is not None:
-        raise _refuse_family(
-            rule_id,
-            column,
-            "part of a copula" if plan.copula is not None else "an exact allocation",
-        )
     if family is None or plan.defaulted:
         if not closed:
             raise Expr2Error(

@@ -412,6 +412,24 @@ def test_a_target_must_lie_strictly_inside_a_percent_band_of_positive_width() ->
     world_plans(contract, settings={"share": {"target": "29.999"}})
 
 
+def test_a_band_past_0_or_100_percent_is_cut_to_the_shares_a_run_can_have() -> None:
+    # A share of rows lies between 0 and 100 percent, so the band's range is cut there: its
+    # middle is the middle of what is left, a target outside it is refused, and a band that
+    # leaves no share at all is refused at plan time rather than when a row is drawn.
+    for band, middle in (
+        ({"mustBeLessThan": 300, "unit": "percent"}, "50"),
+        ({"mustBeBetween": [50, 300], "unit": "percent"}, "75"),
+        ({"mustBeBetween": [-10, 5], "unit": "percent"}, "2.5"),
+    ):
+        plans = world_plans(returns_contract([{**PLAIN, **band}]), settings=None)
+        (rule,) = plans["ret"].rules.rules  # type: ignore[union-attr]
+        assert rule.target is not None and Decimal(rule.target) == Decimal(middle), band
+    below = {**PLAIN, "mustBeBetween": [-20, -10], "unit": "percent"}
+    assert "between 0 and 100 percent" in refused("FLX-6204", returns_contract([below]))
+    over = returns_contract([{**PLAIN, "mustBeLessThan": 150, "unit": "percent"}])
+    refused("FLX-6204", over, settings={"share": {"target": "120"}})
+
+
 def test_a_target_needs_a_band_of_percent_of_positive_width() -> None:
     plain = {"id": "share", "derive": "r_x", "expr": "r_lo * 2"}
     for band in (

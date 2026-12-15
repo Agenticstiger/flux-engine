@@ -562,17 +562,20 @@ class Band:
     def violation_range(self) -> Tuple[Decimal, Decimal]:
         """The low and high end, in percent, of the share of violating rows the band allows.
 
-        An upper bound alone allows from zero, and a lower bound alone up to a hundred. Only a
-        ``percent`` band for which :meth:`needs_a_target` holds has a target strictly inside it.
+        An upper bound alone allows from zero, and a lower bound alone up to a hundred, and every
+        range is cut to 0 to 100, the shares a run can have. Only a ``percent`` band for which
+        :meth:`needs_a_target` holds can have a target strictly inside it.
         """
         first = self.values[0]
         if self.operator == "mustBe":
-            return first, first
-        if self.operator in ("mustBeLessThan", "mustBeLessOrEqualTo"):
-            return Decimal(0), first
-        if self.operator == "mustBeBetween":
-            return first, self.values[1]
-        return first, Decimal(100)
+            low, high = first, first
+        elif self.operator in ("mustBeLessThan", "mustBeLessOrEqualTo"):
+            low, high = Decimal(0), first
+        elif self.operator == "mustBeBetween":
+            low, high = first, self.values[1]
+        else:
+            low, high = first, Decimal(100)
+        return max(low, Decimal(0)), min(high, Decimal(100))
 
     def as_document(self) -> Dict[str, Any]:
         return {
@@ -1939,6 +1942,12 @@ class _Reader:
                 f"{_band_text(band)}, and a target needs a `percent` band of positive width",
             )
         low, high = band.violation_range()
+        if not low < high:
+            raise Expr2Error(
+                FLX_6204,
+                f"{where}: the rule's band ({_band_text(band)}) allows no share of rows between 0 "
+                "and 100 percent to violate it, so no target lies inside it",
+            )
         if declared is None:
             with localcontext(Context(prec=60)):
                 return _plain_decimal((low + high) / 2)

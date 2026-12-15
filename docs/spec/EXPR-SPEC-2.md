@@ -303,10 +303,14 @@ A bounds or difference value takes the value positions of the rule's stream (§7
 their inverse CDF over the interval for a continuous family (one uniform, as KERNEL-SPEC §4's truncated draws do), or
 their levels or bins inside it for a categorical or a histogram. Without them, it is uniform over the interval at the
 column's grain (a day for a date, a millisecond for a timestamp, the column's scale for a number), which needs both
-ends; an interval open on one side with nothing declared is `FLX-6205`. This version draws a bounds value from bins,
+ends; an interval open on one side with nothing declared is `FLX-6205`. Only a column that may be NULL may declare
+nothing: a row the rule leaves (its `when` not TRUE, or its interval empty) keeps the column's own value, so a required
+column declares its own draw (`FLX-3402` otherwise). This version draws a bounds value from bins,
 levels, a declared range, a normal family (its inverse CDF truncated to the interval), a `distribution` (below), or
-uniformly at the grain; a column drawn from a rate family, a copula, an exact allocation, or `given` another column, is
-`FLX-6210` for a bounds form or a target, and so is a number column with no declared scale. A FLUX setting that names a column for a
+uniformly at the grain. A column drawn through a copula, an exact allocation or `given` another column is `FLX-6210`
+for a bounds form or a target, since a rule that overwrote it would break that joint draw; a column drawn from any
+other family, a rate family included, is `FLX-6210` for a bounds form without a `distribution`; and a number column with
+no declared scale, like a column that is not a number, a date or a timestamp, is `FLX-6202`. A FLUX setting that names a column for a
 rule that is not a `check`, or for any other form of `check`, is `FLX-6202`, and so is one whose value side or `when`
 reads `c`. Rules and dependencies that
 reach their own columns through each other form a cycle (`FLX-6208`). When a row's interval is empty, because a bound

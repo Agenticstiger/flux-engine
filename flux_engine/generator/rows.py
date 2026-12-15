@@ -664,7 +664,10 @@ def build_plan(
         exempt = exempt | frozenset(column.name for column in expose.columns)
     # A column a bounds form generates may declare no draw either: it is then drawn uniformly
     # over the rule's interval (EXPR-SPEC-2 section 6). Its statistics are cut as any other's.
-    undeclared = exempt | (frozenset() if rules is None else rules.bounded)
+    # Only a column that may be NULL: a row the rule leaves (its `when` not TRUE, its interval
+    # empty) keeps the column's own value, which a required column must declare a draw for.
+    required = frozenset(column.name for column in expose.columns if column.required)
+    undeclared = exempt | (frozenset() if rules is None else rules.bounded - required)
     cut_off = None if uncut is None or generator_version != GENERATOR_VERSION_2 else exempt | uncut
     plans: List[ColumnPlan] = []
     made_by_plugin = frozenset(plugin.names) if plugin is not None else frozenset()
