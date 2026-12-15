@@ -79,6 +79,24 @@ def test_a_plan_whose_locations_hold_no_credential_writes_no_key(tmp_path: Path)
     }
 
 
+@pytest.mark.parametrize(
+    ("location", "dataset"),
+    [
+        (
+            "s3://fleet-store/depot/date_key=20260101/",
+            {"namespace": "s3://fleet-store", "name": "depot/date_key=20260101/"},
+        ),
+    ],
+)
+def test_a_plan_whose_location_only_looks_like_a_credential_keeps_its_bytes(
+    tmp_path: Path, location: str, dataset: Mapping[str, Any]
+) -> None:
+    """A partition folder is named as written, and the plan holds no key."""
+    layout = run_bundle(_bound(tmp_path, location), tmp_path / "s")
+    assert KEY not in load_recorded_plan(layout)
+    assert _depot_dataset(layout) == dataset
+
+
 def _replays_its_own_bytes(target: Path, state: Path, layout: RunLayout) -> None:
     """``replay --assert-digest`` passes at one and four jobs, keeps the record and leaves out the secret."""
     digest = recorded_digest(state, layout.run_id)

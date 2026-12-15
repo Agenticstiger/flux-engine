@@ -324,6 +324,7 @@ def test_a_credential_shaped_key_anywhere_in_options_is_refused_naming_the_key_n
         "use AKIAIOSFODNN7EXAMPLE here",
         "-----BEGIN RSA PRIVATE KEY-----\nhunter2\n-----END RSA PRIVATE KEY-----",
         "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8",
+        "glpat-" + "AbCdEfGhIjKlMnOpQrSt",
         "Bearer hunter2tokenvalue",
         "Authorization: Bearer hunter2.tokenvalue-1_2~3+4/5==",
         "ey" + "J" * 20 + ".ey" + "K" * 20 + "." + "hunter2" * 3,

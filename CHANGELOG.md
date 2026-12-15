@@ -53,22 +53,42 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   define"). They say how a profile releases the sums of sensitive columns and how a distortion draws its factors, so
   they change no value a row shows, and the view reads none of them. A misspelt key beside them is still refused, and
   so is a masking strategy `scale`, `shift` or `permute`. No run, plan or digest changes.
+- The scan that finds a `scheme://` URL in a text, which refuses a credential in a generator plugin's option and in a
+  binding location, took time quadratic in the length of a run of letters, digits and signs: about a second for 40,000
+  characters, and four times as long for each doubling. It starts where a run starts and finds the same URLs, in
+  linear time. A GitLab personal access token (`glpat-...`) now counts as a pasted key there, as a GitHub or Slack
+  token does: a plugin option that holds one is refused, and a path that holds one is named by its id.
 
 ### Security
 
 - A binding location that carries a credential no longer puts it in a run's lineage or in its provenance record.
   The dataset an expose is written to was named as `scheme://user:password@host:port`, in every OpenLineage event
   `apply` writes (`lineage.ndjson`, and any receiver) and in `column-provenance.json`. The user information of a URL
-  is now left out of the namespace, as OpenLineage's naming leaves it out (`postgresql://host:5432`), and an Azure
-  storage URL keeps its container (`abfss://{container}@{account}.dfs.core.windows.net`); a query and a fragment were
-  never part of the name. A location that holds a credential the name cannot drop names the expose by its id under
-  the `flux` namespace, as an expose with no location is named: an `@` past a URL's host, user information in a JDBC
-  URL or in `//user:password@host`, and a credential-named value or a pasted key (`password=`, the `;password=` of a
-  SQL Server URL, an access key id) in the host or path a name would keep, or anywhere in a location that is no URL.
-  So is a location given as a mapping or a list, or keyed by a credential's name, which no FLUID binding declares. A plan whose record names such a dataset says so with
-  `lineageNames: "withoutCredentials"`, which its digest covers. A plan whose locations hold no credential keeps its
-  bytes, and a plan recorded before replays as it was made, while its run's lineage events leave the credential
-  out too. No golden moves.
+  is now left out of the namespace, as OpenLineage's naming leaves it out (`postgresql://host:5432`), and so is the
+  workspace of a OneLake URL, which nothing in the URL tells from a pasted key. An Azure storage URL keeps its
+  container (`abfss://{container}@{account}.dfs.core.windows.net`) unless that name is a known pasted-key shape (an
+  access key id, a GitHub, GitLab or Slack token); a query and a fragment were never part of the name. A location that
+  holds a credential the name cannot drop names the expose by its id under the `flux` namespace, as an expose with no
+  location is named: an `@` past a URL's host, an `@` in a location that is no URL (a JDBC URL's user information,
+  `//user:password@host`, Oracle's `user/password@db`), and a credential-named value or a pasted key (`password=`,
+  the `;password=` of a SQL Server URL, an access key id, a GitHub, GitLab or Slack token) in the host or path a name
+  would keep, or anywhere in a location that is no URL. A name that ends in `key` counts as a credential's, in a path
+  as in a connection string. So is a location given as a mapping or a list, or keyed by a credential's name, which no
+  FLUID binding declares. A plan whose record names a dataset by its id for one of these reasons says so with
+  `lineageNames: "withoutCredentials"`, which its digest covers. A plan whose locations hold none of these keeps its
+  bytes.
+  The check fails closed, so a location that only looks like a credential is named by its id too, and its plan
+  digest and run id differ from 0.16.0's: an `@` in a directory name (`./out/snapshots@2026/loans`,
+  `s3://bucket/reports/q1@v2/loans`), a Snowflake stage reference (`@stage/path`), a folder named `license_key=...`,
+  `store_key=42` or `date_key=2026Q4`, the workspace of a OneLake URL, a container named on an account's
+  private-endpoint host (`account.privatelink.dfs.core.windows.net`). One shape that resembles a credential keeps its
+  name and its digests: a Hive-style partition folder whose name is built from time and partition words, ends in
+  `key`, and whose value is a number or a date (`date_key=20260101`, `load_date_key=2026-12-14`).
+  A plan recorded before replays as it was made, so its `column-provenance.json` still names the dataset with the
+  credential: plan again to drop it, which gives a new plan digest and run id. The lineage events of every run, from
+  an old plan or a new one, leave the credential out. A bundle with a `fidelity` block still copies the contract, its
+  binding location included, into `fidelity-input-*.json` in the run directory; that file is not part of this change.
+  No golden moves.
 
 ## 0.16.0 - 2026-12-07
 
