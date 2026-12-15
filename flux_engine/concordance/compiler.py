@@ -59,7 +59,6 @@ from flux_engine.concordance.predicate import (
     ToleranceKind,
     parse_fidelity_block,
 )
-from flux_engine.concordance.relations import relations_from_contract
 from flux_engine.core.canonical import nfc
 from flux_engine.core.digest import DigestRef, digest_of_document
 from flux_engine.core.errors import FluxError
@@ -90,6 +89,7 @@ from flux_stats.spelling import parse_exact, render_exact
 
 __all__ = [
     "may_declare_no_column",
+    "relations_if_declared",
     "names_a_snapshot",
     "CompiledFidelity",
     "CompiledProperty",
@@ -462,6 +462,22 @@ def names_a_snapshot(extension: Optional[Mapping[str, Any]]) -> bool:
     return isinstance(extension, Mapping) and SNAPSHOTS_KEY in extension
 
 
+def relations_if_declared(
+    block: Any, contract: Mapping[str, Any], expose_id: str
+) -> Optional[RelationsSchema]:
+    """The contract's relations for a fidelity *block* that declares ``relationships``, else ``None``.
+
+    Only a ``relationships`` entry is checked against them (``parse_fidelity_block``), so a block
+    without one does not load the module that reads them. Reading them never raises, so reading
+    them only for such a block changes no decision.
+    """
+    if not (isinstance(block, Mapping) and "relationships" in block):
+        return None
+    from flux_engine.concordance.relations import relations_from_contract
+
+    return relations_from_contract(contract, expose_id)
+
+
 def may_declare_no_column(extension: Optional[Mapping[str, Any]]) -> bool:
     """Whether *extension*'s emit may declare an empty ``fidelity.columns``.
 
@@ -521,14 +537,15 @@ def compile_fidelity(
             )
         # A value that is not a mapping is a block nobody can read, not a
         # missing one: the parser refuses it as what it is.
+        written = fidelity_without_hidden(raw, extension)
         block = parse_fidelity_block(
-            fidelity_without_hidden(raw, extension),
+            written,
             expose=expose,
             allow_no_columns=may_declare_no_column(extension),
             relations=(
                 relations
                 if relations is not None
-                else relations_from_contract(contract, expose.expose_id)
+                else relations_if_declared(written, contract, expose.expose_id)
             ),
         )
 

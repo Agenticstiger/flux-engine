@@ -191,20 +191,6 @@ from flux_engine.generator.dates import (
 )
 from flux_engine.generator.paths import dates_rule_text
 from flux_engine.generator.rates import Rates, thin
-from flux_engine.generator.relative_draw import (
-    FORM_DAYS,
-    FORM_DIFFERENCE,
-    FORM_RATIO,
-    RelativeDistribution,
-    read_distribution,
-)
-from flux_engine.generator.rule_draws import (
-    Grain,
-    ValueDraw,
-    compile_value_draw,
-    draw_value,
-    grain_of,
-)
 from flux_engine.generator.statistics import DATE_EPOCH_ORDINAL
 from flux_engine.seam.asof import AsOfEntry
 from flux_engine.seam.contract import declared_enum_values
@@ -240,7 +226,12 @@ from flux_engine.seam.resolve import FLX_3105
 
 if TYPE_CHECKING:
     from flux_engine.core.seedtree import SeedTreeRoot
+    from flux_engine.generator.relative_draw import RelativeDistribution
     from flux_engine.generator.rows import ColumnPlan, GeneratorPlan
+    from flux_engine.generator.rule_draws import Grain, ValueDraw
+
+# The draws of a bounds form (``rule_draws``, ``relative_draw``) are imported where a rule of that
+# form is read or drawn, so a run without one does not load them.
 
 __all__ = [
     "ORIGIN_BUNDLE",
@@ -1072,6 +1063,8 @@ class RulePlan:
         for rule in self.rules:
             if not rule.bounds or rule.column is None:
                 continue
+            from flux_engine.generator.rule_draws import compile_value_draw, grain_of
+
             grain = grain_of(columns[rule.column])
             assert grain is not None  # _Reader._bounds_rule refused any other column
             compile_value_draw(
@@ -1474,6 +1467,8 @@ class RulePlan:
         text = self.reference(rule)
         if rule.form != FORM_BOUNDS:
             return _Draw(rule.id, text, target=rule.target)
+        from flux_engine.generator.rule_draws import compile_value_draw, grain_of
+
         grain = grain_of(self.model.exposes[self.expose_id].columns[column])
         assert grain is not None  # _Reader._bounds_rule refused any other column
         value = compile_value_draw(
@@ -1711,6 +1706,8 @@ def _relative_form(tree: Node, column: str) -> Tuple[Optional[str], Optional[Nod
 
     ``column - p`` and ``column / p`` (EXPR-SPEC-2 section 6), and ``DAYS_BETWEEN(p, column)``.
     """
+    from flux_engine.generator.relative_draw import FORM_DAYS, FORM_DIFFERENCE, FORM_RATIO
+
     if isinstance(tree, Arith) and tree.op in ("-", "/") and _is_column(tree.left, column):
         return (FORM_DIFFERENCE if tree.op == "-" else FORM_RATIO), tree.right
     if (
@@ -2463,6 +2460,8 @@ class _Reader:
                 "an ordered key waits for a later step)",
             )
         column_type = self.columns[column]
+        from flux_engine.generator.rule_draws import grain_of
+
         if grain_of(column_type) is None:
             raise Expr2Error(
                 FLX_6202,
@@ -2535,6 +2534,8 @@ class _Reader:
         """
         if setting is None:
             return None
+        from flux_engine.generator.relative_draw import FORM_DAYS, read_distribution
+
         distribution = read_distribution(setting, where=where)
         text = setting["of"]
         if not isinstance(text, str) or not text:
@@ -4625,6 +4626,8 @@ def _bounds_value(
         found = draw.parent.evaluate(view, session)
         parent = None if found is None else grain.units(found)
     stream = _stream_of(context, row, draw.text, DATES_VALUE_POSITION)
+    from flux_engine.generator.rule_draws import draw_value
+
     units = draw_value(draw.value, stream, lo, hi, parent)
     if units is None:
         return None
