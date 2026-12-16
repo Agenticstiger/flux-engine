@@ -1508,6 +1508,12 @@ class RelationReader:
         expected: Optional[List[Fraction]] = None
         if parent is not None:
             eligible, expected, _ = self._read_parent(parent, condition, hook, driver.relationship)
+        # The cache hashes this tuple, and a hook hashes by identity. The annotation states that
+        # outright: a hook is typed as a protocol, which a type checker does not take to be hashable.
+        identity: Tuple[Any, ...] = (
+            None if parent is None else (parent.digest().value, run_set_key(parent)),
+            hook,
+        )
         found = plan_history(
             self.root,
             owner.sim_id,
@@ -1524,10 +1530,7 @@ class RelationReader:
                 minimum=counted.minimum or 0,
                 eligible=eligible,
                 expected=expected,
-                identity=(
-                    None if parent is None else (parent.digest().value, run_set_key(parent)),
-                    hook,
-                ),
+                identity=identity,
             ),
             bound=_deferred_bound(self, owner, driver),
             ranged=driver.history.ranged,
