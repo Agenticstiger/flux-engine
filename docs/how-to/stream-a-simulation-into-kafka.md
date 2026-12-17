@@ -23,13 +23,24 @@ Any Kafka 4 cluster and any registry with Confluent's REST API will do. For a tr
 
 ```text
 docker network create flux-kafka
-docker run -d --name kafka --network flux-kafka -p 9092:9092 apache/kafka:4.4.0
-docker run -d --name karapace --network flux-kafka -p 8081:8081 \
+docker run -d --name kafka --network flux-kafka -p 127.0.0.1:9092:9092 \
+  -e KAFKA_NODE_ID=1 -e KAFKA_PROCESS_ROLES=broker,controller \
+  -e KAFKA_LISTENERS=INTERNAL://:19092,EXTERNAL://:9092,CONTROLLER://:9093 \
+  -e KAFKA_ADVERTISED_LISTENERS=INTERNAL://kafka:19092,EXTERNAL://localhost:9092 \
+  -e KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT \
+  -e KAFKA_INTER_BROKER_LISTENER_NAME=INTERNAL -e KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER \
+  -e KAFKA_CONTROLLER_QUORUM_VOTERS=1@kafka:9093 \
+  -e KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1 -e KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1 \
+  -e KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1 \
+  apache/kafka:4.4.0
+docker run -d --name karapace --network flux-kafka -p 127.0.0.1:8081:8081 \
   -e KARAPACE_BOOTSTRAP_URI=kafka:19092 -e KARAPACE_PORT=8081 -e KARAPACE_HOST=0.0.0.0 \
+  -e KARAPACE_ADVERTISED_HOSTNAME=karapace -e KARAPACE_TOPIC_NAME=_schemas \
+  -e KARAPACE_GROUP_ID=karapace -e KARAPACE_MASTER_ELIGIBILITY=true \
   ghcr.io/aiven-open/karapace:6.2.4 python3 -m karapace
 ```
 
-Check the broker's advertised listeners and the registry's bootstrap address against your own network; the lines above are a sketch for one laptop, not a deployment. Nothing on this page starts either of them for you.
+The broker listens twice: `INTERNAL` on port 19092 for the registry, which reaches it by its container name on the network, and `EXTERNAL` on port 9092 for the sink on this machine, which it advertises as `localhost:9092`. One node is also its own controller, and the transaction and offset logs keep one replica each, since a single broker cannot hold more. Check the advertised listeners and the registry's bootstrap address against your own network; the lines above are a sketch for one laptop, not a deployment. Nothing on this page starts either of them for you. `docker rm -f kafka karapace` and `docker network rm flux-kafka` remove them.
 
 ## Run a bundle into Kafka
 
@@ -80,7 +91,7 @@ fluxsim run . --profile ../devices.profile.json --sink kafka:localhost:9092 --si
   --sink-opt topic-prefix=synthetic. --sink-opt topic.device_change=changes
 ```
 
-A missing topic is created with the broker's default partitions and replication, or with `partitions` and `replication-factor` when you give them. A snapshot's topic is created with `cleanup.policy=compact`. A topic that exists is checked first (`FLX-3514`): its `message.timestamp.type` must be `CreateTime`, since `LogAppendTime` would replace event time with the time of the write, and a snapshot's topic must be compacted.
+A missing topic is created with the broker's default partitions and replication, or with `partitions` and `replication-factor` when you give them, and it keeps every record (`retention.ms=-1` and `retention.bytes=-1`; see [Keep the history](#keep-the-history-topic-retention)). A snapshot's topic is created with `cleanup.policy=compact`. A topic that exists is checked first (`FLX-3514`): its `message.timestamp.type` must be `CreateTime`, since `LogAppendTime` would replace event time with the time of the write, a snapshot's topic must be compacted, and its retention must not delete the stream.
 
 Every record is keyed by its entity, so one entity's records keep their order in one partition. The key of a history's emit and of each of its projections is the history's natural entity; the key of any other expose is its primary entity. `key.EXPOSE=COLUMN[,COLUMN...]` names the columns instead, and an expose with neither is refused with `FLX-3513` naming the option.
 
@@ -111,6 +122,31 @@ A timestamp at or before 1970-01-01T00:00:00Z is refused with `FLX-3514` (a brok
 kafka-configs.sh --bootstrap-server localhost:9092 --alter --entity-type topics \
   --entity-name sim.device_change \
   --add-config message.timestamp.before.max.ms=315360000000
+```
+
+## Keep the history: topic retention
+
+A broker deletes records by their timestamp, not by when they were written: a log segment goes once the latest record time in it is older than the topic's `retention.ms`, at the broker's next retention check (every 5 minutes by default, `log.retention.check.interval.ms`). The sink writes each record's event time, and a simulated history is usually older than the 7 days a topic keeps by default (`log.retention.hours=168`). On such a topic a history from 2024 is committed in full and gone a few minutes later: 1,000 records read back right after the commit, and none after the next check. A topic with a `retention.bytes` limit also drops a partition's oldest records once its log grows past the limit.
+
+So a history needs a topic that keeps it:
+
+- `retention.ms=-1`, or a `retention.ms` longer than the age of the stream's oldest event plus however long its readers need it, measured from now;
+- `retention.bytes=-1`, so no partition loses its oldest records to its size.
+
+The sink holds every topic to that, before it sends:
+
+- **A topic it creates** keeps every record: `retention.ms=-1` and `retention.bytes=-1`. `retention=SECONDS` sets `retention.ms` instead (at least 7200, two hours), for a topic meant to forget; `retention=forever` is the default. Like `partitions`, the option only shapes a topic the sink creates, and a stream it then refuses leaves that topic behind, empty.
+- **A topic with a `retention.bytes` limit** is refused with `FLX-3514` before a producer opens, since a stream's size is not known before it is sent.
+- **A topic with a `retention.ms` limit** takes a stream whose records all have at least an hour of the limit left when they are sent (the brokers check every 5 minutes by default, and their clocks and yours may differ), and refuses with `FLX-3514` the first record with less, before that record is sent. An unpaced stream is then aborted with nothing committed (unless `commit-every` committed earlier parts, which the limit keeps for now), and a paced stream, held whole in memory, is refused before its first wait.
+- A compacted topic (`cleanup.policy=compact` without `delete`) deletes nothing by time or size, so neither limit applies to it.
+- A topic that reports neither value (some stand-ins for Kafka do not) is not refused; the sink logs a warning to the `flux_engine.sinks.kafka` logger instead.
+
+A record inside a topic's `retention.ms` still goes when it ages past it, as the topic's owner chose. The message names the topic, the limit and the remedies: lift the limit on the topic, choose another topic with `topic.EXPOSE`, or run a window nearer the present.
+
+```text
+kafka-configs.sh --bootstrap-server localhost:9092 --alter --entity-type topics \
+  --entity-name sim.device_change \
+  --add-config retention.ms=-1,retention.bytes=-1
 ```
 
 ## Change events as Debezium records
@@ -205,6 +241,7 @@ A credential is sent only over TLS (`SASL_SSL`, an `https` registry), except a S
 | `transaction-timeout` | the seconds a transaction may stay open, 900 by default; at least 1 (the producer's 1000 ms), at most the brokers' `transaction.max.timeout.ms`, and at most 2147483 |
 | `compression` | `none`, `gzip`, `snappy`, `lz4` (the default) or `zstd`: the codec of the producer's batches |
 | `partitions`, `replication-factor` | for a topic the sink creates; at most 2147483647 and 32767 |
+| `retention` | how long a topic the sink creates keeps a record: `forever` (the default, `retention.ms=-1`) or a number of seconds, at least 7200 |
 | `timeout` | the time limit for a broker or registry call, in seconds; at most 3600 |
 | `security-protocol`, `sasl-mechanism`, `sasl-username-env`, `sasl-password-env`, `ssl-ca-location` | the connection |
 
