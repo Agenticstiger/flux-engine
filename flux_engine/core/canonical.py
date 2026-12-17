@@ -41,7 +41,7 @@ import json
 import reprlib
 import sys
 from dataclasses import dataclass
-from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Sequence, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Sequence, Tuple, Union
 
 import rfc8785
 
@@ -171,7 +171,7 @@ def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def sha256_hex_chunks(chunks: Iterable[bytes]) -> str:
+def sha256_hex_chunks(chunks: Iterable[Union[bytes, memoryview]]) -> str:
     """Return the lowercase hex sha256 of the concatenation of *chunks*.
 
     :func:`sha256_hex` for data too large to hold at once, such as a file

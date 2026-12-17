@@ -35,7 +35,8 @@ FLX_3801: ErrorCode = register(
     "equals the descriptor's, all checked before a byte is read. It then reads exactly that many bytes and "
     "requires their SHA-256 to equal the descriptor's digest, so a swapped, truncated, extended or "
     "altered file is refused. The message names the store, the digest and the check that failed, never "
-    "a byte of the blob. Restore the blob the descriptor names, or point the bundle at the right store "
+    "a byte of the blob. Restore the blob the descriptor names, or name the right store (for a generator "
+    "plugin's model, with --generator-store on the command; a bundle never names one) "
     "(ADR 0040 section 4).",
 )
 

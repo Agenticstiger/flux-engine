@@ -39,7 +39,14 @@ from flux_engine.store.descriptor import Descriptor, parse_descriptor
 from flux_engine.store.errors import FLX_3801, FLX_3802, FLX_3803
 from flux_engine.store.media import MEDIA_TYPES
 
-__all__ = ["CHUNK_BYTES", "prune_blobs", "read_blob", "read_document", "write_blob"]
+__all__ = [
+    "CHUNK_BYTES",
+    "prune_blobs",
+    "read_blob",
+    "read_blob_buffer",
+    "read_document",
+    "write_blob",
+]
 
 #: Bytes read or hashed at a time.
 CHUNK_BYTES = 1024 * 1024
@@ -211,8 +218,14 @@ def _describe(error: OSError) -> str:
     return "a link or not openable"
 
 
+def _shown(root: Path) -> str:
+    """The store's path as it is written into a diagnostic: quoted when it is not plain text."""
+    text = str(root)
+    return text if text.isprintable() else repr(text)
+
+
 def _refuse_read(root: Path, digest: str, check: str) -> FluxError:
-    return FluxError(FLX_3801, f"store {root}, blob {digest}: {check}")
+    return FluxError(FLX_3801, f"store {_shown(root)}, blob {digest}: {check}")
 
 
 def _refuse_write(root: Path, digest: str, check: str) -> FluxError:
@@ -221,6 +234,15 @@ def _refuse_write(root: Path, digest: str, check: str) -> FluxError:
 
 def read_blob(root: PathLike, descriptor: Union[Descriptor, Mapping[str, Any]]) -> bytes:
     """The bytes of the blob *descriptor* cites in the store at *root*, checked as ADR 0040 section 4 says.
+
+    A copy of what :func:`read_blob_buffer` returns, so for a blob of the size cap the call holds
+    twice that size for a moment; a caller that can take a buffer should call that instead.
+    """
+    return bytes(read_blob_buffer(root, descriptor))
+
+
+def read_blob_buffer(root: PathLike, descriptor: Union[Descriptor, Mapping[str, Any]]) -> bytearray:
+    """The blob *descriptor* cites in the store at *root*, in one buffer, checked as :func:`read_blob`.
 
     *descriptor* is a :class:`Descriptor` or the mapping a bound document holds,
     which is parsed first: a refusal of it (``FLX-3800``) comes before the store
@@ -254,14 +276,14 @@ def read_blob(root: PathLike, descriptor: Union[Descriptor, Mapping[str, Any]]) 
             directory.close()
 
 
-def _read_open_blob(store: Path, parsed: Descriptor, descriptor: int) -> bytes:
+def _read_open_blob(store: Path, parsed: Descriptor, descriptor: int) -> bytearray:
     try:
         return _read_checked_blob(store, parsed, descriptor)
     except OSError:
         raise _refuse_read(store, parsed.digest, "the blob cannot be read") from None
 
 
-def _read_checked_blob(store: Path, parsed: Descriptor, descriptor: int) -> bytes:
+def _read_checked_blob(store: Path, parsed: Descriptor, descriptor: int) -> bytearray:
     status = os.fstat(descriptor)
     if not stat.S_ISREG(status.st_mode):
         raise _refuse_read(store, parsed.digest, "the blob is not a regular file")
@@ -269,21 +291,26 @@ def _read_checked_blob(store: Path, parsed: Descriptor, descriptor: int) -> byte
         raise _refuse_read(store, parsed.digest, "the blob has more than one link")
     if status.st_size != parsed.size:
         raise _refuse_read(store, parsed.digest, "the size on disk differs from the descriptor's")
-    pieces: List[bytes] = []
-    remaining = parsed.size
-    while remaining:
-        piece = _read_chunk(descriptor, min(CHUNK_BYTES, remaining))
-        if not piece:
-            raise _refuse_read(store, parsed.digest, "the blob is shorter than its size")
-        pieces.append(piece)
-        remaining -= len(piece)
-    if _read_chunk(descriptor, 1):
-        raise _refuse_read(store, parsed.digest, "the blob is longer than its size")
-    if "sha256:" + sha256_hex_chunks(pieces) != parsed.digest:
-        raise _refuse_read(
-            store, parsed.digest, "the digest of the bytes differs from the descriptor's"
-        )
-    return b"".join(pieces)
+    buffer = bytearray(parsed.size)
+    view = memoryview(buffer)
+    try:
+        filled = 0
+        while filled < parsed.size:
+            piece = _read_chunk(descriptor, min(CHUNK_BYTES, parsed.size - filled))
+            if not piece:
+                raise _refuse_read(store, parsed.digest, "the blob is shorter than its size")
+            view[filled : filled + len(piece)] = piece
+            filled += len(piece)
+        if _read_chunk(descriptor, 1):
+            raise _refuse_read(store, parsed.digest, "the blob is longer than its size")
+        chunks = (view[start : start + CHUNK_BYTES] for start in range(0, parsed.size, CHUNK_BYTES))
+        if "sha256:" + sha256_hex_chunks(chunks) != parsed.digest:
+            raise _refuse_read(
+                store, parsed.digest, "the digest of the bytes differs from the descriptor's"
+            )
+    finally:
+        view.release()
+    return buffer
 
 
 def read_document(root: PathLike, descriptor: Union[Descriptor, Mapping[str, Any]]) -> Any:

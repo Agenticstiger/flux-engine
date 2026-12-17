@@ -23,6 +23,7 @@ from flux_engine.core.errors import FluxError
 from flux_engine.generators import _finder, registry
 from flux_engine.generators.sandbox import _host
 
+from .._inprocess import load as load_in_process
 from ..conftest import PACKAGE, make_distribution
 from .conftest import LABEL, mechanism, request, start
 
@@ -203,7 +204,7 @@ def test_the_parent_refuses_a_module_file_outside_the_plugin_directory_as_load_d
 ) -> None:
     make_distribution(site, plugin_source=_FOREIGN)
     with pytest.raises(FluxError) as in_process:
-        registry.load(_resolved(site))
+        load_in_process(_resolved(site))
     with pytest.raises(FluxError) as in_worker:
         _host.start(_resolved(site), expose_id="e", options={}, name=LABEL, mechanism=mechanism())
     assert in_worker.value.code.code == in_process.value.code.code == "FLX-3118"
@@ -219,7 +220,7 @@ def test_the_parent_refuses_a_module_file_missing_from_the_record_as_load_does(
         "def factory(options):\n    return object()\n", encoding="utf-8"
     )
     with pytest.raises(FluxError) as in_process:
-        registry.load(_resolved(site))
+        load_in_process(_resolved(site))
     with pytest.raises(FluxError) as in_worker:
         _host.start(_resolved(site), expose_id="e", options={}, name=LABEL, mechanism=mechanism())
     assert in_worker.value.code.code == in_process.value.code.code == "FLX-3118"
@@ -270,16 +271,43 @@ def test_the_finder_module_imports_the_standard_library_only() -> None:
 
 def test_the_registry_serves_the_directory_through_the_shared_finder(site: Path) -> None:
     make_distribution(site)
-    registry.load(_resolved(site))
+    load_in_process(_resolved(site))
     served = [finder for finder in sys.meta_path if isinstance(finder, _finder.PluginFinder)]
     assert len(served) == 1 and served[0].plugin == "fxgen-plugin"
     assert served[0].directory == site.resolve() and served[0].names == frozenset({PACKAGE})
     assert str(site) not in sys.path and os.fspath(site.resolve()) not in sys.path
 
 
-def test_nothing_in_the_engine_loads_a_plugin_in_its_own_process() -> None:
-    """``registry.load`` imports a plugin where it is called, so only tests call it; a run never does."""
+def test_no_entry_point_of_a_generator_is_loaded_in_the_engine_s_process() -> None:
+    """Only the sink registry loads an entry point in the engine's process; a generator's is loaded
+    in its worker alone, by module and attribute, never through ``EntryPoint.load``."""
     import ast
+
+    import flux_engine
+
+    root = Path(flux_engine.__file__).parent
+    loaders = set()
+    for path in sorted(root.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "load"
+            ):
+                continue
+            target = node.func.value
+            name = target.attr if isinstance(target, ast.Attribute) else getattr(target, "id", "")
+            if "entry_point" in name or "entrypoint" in name.lower():
+                loaders.add(path.relative_to(root).as_posix())
+    assert loaders == {"sinks/registry.py"}
+
+
+def test_nothing_in_the_engine_loads_a_plugin_in_its_own_process() -> None:
+    """The registry has no import of a plugin in the engine's process; only the worker imports one."""
+    import ast
+
+    assert not hasattr(registry, "load") and not hasattr(registry, "_admit")
 
     import flux_engine
 
@@ -303,3 +331,25 @@ def test_nothing_in_the_engine_loads_a_plugin_in_its_own_process() -> None:
                 if any(alias.name == "load" for alias in node.names):
                     callers.append(f"{path.relative_to(root)}:{node.lineno}")
     assert callers == []
+
+
+def test_only_the_worker_admits_the_plugin_directory_to_its_path() -> None:
+    """Admitting the finder makes the plugin directory importable: only the worker may do it."""
+    import ast
+
+    import flux_engine
+
+    root = Path(flux_engine.__file__).parent
+    callers = set()
+    for path in sorted(root.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "admit"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "_finder"
+            ):
+                callers.add(path.relative_to(root).as_posix())
+    assert callers == {"generators/sandbox/_worker.py"}

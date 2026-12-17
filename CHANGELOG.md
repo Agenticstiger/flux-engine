@@ -58,6 +58,20 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   holds a kind and a reason and no time. `check_conformance` sends a server two fixed requests before a clone starts and
   refuses it (`FLX-4117`) when it answers in prose or in a code fence, ignores the schema, or rejects it; a refused call
   is `FLX-4118`. Nothing runs it yet: `fidelity: agentic` is still refused.
+- A generator plugin can be handed its model. A declaration that names the model by its `digest`, `size` and
+  `mediaType` (`application/vnd.cncf.model.weight.v1.raw`, the ModelPack model specification's name for one
+  uncompressed weights file) has the engine read it from the artefact store the command names with the new
+  `--generator-store DIR` option of `plan`, `run`, `apply` and `replay`, by its size and then its digest, before any
+  plugin code runs: a model that is missing, truncated, longer or changed by one byte is refused with FLX-3801. Once
+  the plugin's statement is checked, the bytes cross to its sandboxed worker in one frame and the plugin's
+  `load_model(data)` takes them there; the plugin never opens the store. New codes: FLX-3128 (a model to hand over
+  and no `--generator-store`) and FLX-3129 (a plugin with no `load_model`, or one that raised). `plan.json` records
+  the model's descriptor under the plugin's `generators` entry, and `EVIDENCE.md` names the bytes the engine handed
+  the plugin. A declaration with the digest alone is handed nothing and keeps every byte, and so does every bundle
+  without a model. The artefact store's closed table of media types gains the model type, at 1 GiB, which no reader
+  in the engine parses (ADR 0040, ADR 0042 section 4 step 3).
+- The generator registry no longer has a function that imports a plugin in the engine's own process: only the
+  plugin's sandboxed worker imports one (ADR 0042).
 
 ### Changed
 

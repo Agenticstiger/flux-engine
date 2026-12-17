@@ -93,6 +93,8 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 | [FLX-3125](./FLX-3125.md) | a date or timestamp column publishes one value the engine cannot yet write on every row |
 | [FLX-3126](./FLX-3126.md) | no sandbox can be applied to a generator plugin on this machine |
 | [FLX-3127](./FLX-3127.md) | a generator plugin's sandboxed worker failed |
+| [FLX-3128](./FLX-3128.md) | a generator plugin's model needs a store the command names |
+| [FLX-3129](./FLX-3129.md) | a generator plugin did not take the model the engine handed it |
 | [FLX-3201](./FLX-3201.md) | row carries a column the expose does not declare |
 | [FLX-3202](./FLX-3202.md) | row is missing a required column |
 | [FLX-3203](./FLX-3203.md) | positional row does not match the declared column count |

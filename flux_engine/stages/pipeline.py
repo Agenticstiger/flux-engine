@@ -190,6 +190,7 @@ from flux_engine.generators.loading import (
     check_statement,
     closes_workers,
     forbidden_roots,
+    hand_model,
     load_declared,
 )
 from flux_engine.governance.audit import DecisionAuditLog
@@ -2372,6 +2373,7 @@ def execute(
             allow_generators,
             generator_path=generator_path,
             forbidden_roots=forbidden_roots(directory, Path(state_dir) if state_dir else None),
+            state_directory=Path(state_dir) if state_dir else None,
         )
         plugins = plugin_exposes(resolved_emits, declared_plugins)
         published = _published_rows(
@@ -2916,10 +2918,12 @@ def _check_statements(
     *,
     sim_id: str,
 ) -> None:
-    """Read each loaded plugin's statement and refuse one that differs from its declaration.
+    """Read each loaded plugin's statement, refuse one that differs from its declaration, then hand
+    each plugin whose declaration names its model by a full descriptor the model's bytes.
 
     The request is the one ``generate`` will be given for the whole expose: the columns the plugin
-    generates, the expose's row count, the plugin's seed and the declared options.
+    generates, the expose's row count, the plugin's seed and the declared options. The model crosses
+    only after the statement holds, so a plugin that states another model is never handed one.
     """
     for planned in planned_emits:
         expose_id = planned.expose.expose_id
@@ -2938,6 +2942,7 @@ def _check_statements(
                 options=copy.deepcopy(dict(found.declaration.options)),
             ),
         )
+        hand_model(found)
 
 
 def _hidden_plan(planned: "_PlannedEmit") -> GeneratorPlan:

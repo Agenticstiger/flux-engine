@@ -4,8 +4,8 @@
 
 """The ``sys.meta_path`` finder that serves one plugin's names from its plugin directory.
 
-The engine's registry installs it before it imports a plugin in this process, and the sandboxed
-worker installs the same finder before it imports the plugin there. It is its own module so that
+Only the sandboxed worker installs it, before it imports the plugin there: the engine's own
+process never imports a plugin. It is its own module so that
 the worker, which loads nothing but the standard library and a few engine modules, does not have to
 load the registry and everything the registry imports.
 

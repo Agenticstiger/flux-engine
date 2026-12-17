@@ -20,14 +20,14 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.core.errors import FluxError
 from flux_engine.core.kernels import Kernel
 from flux_engine.evidence.report import StoredGenerator
 from flux_engine.generators.errors import FLX_3123
 from flux_engine.generators.registry import normalize_distribution
-from flux_engine.seam.generators import GeneratorDeclaration
+from flux_engine.seam.generators import GeneratorDeclaration, model_document
 from flux_engine.seam.resolve import declared_generators, load_bundle
 from flux_engine.stages import pipeline as _pipeline
 from flux_engine.stages.errors import InputDigestMoved
@@ -87,10 +87,15 @@ def _mismatch() -> FluxError:
         FLX_3123,
         "the generator plugins this run's plan.json records are not the ones its bundle "
         "declares (the plugin, its distribution and version, the grade, the privacy account or "
-        "the model digest), or it records none for a bundle that declares them, or records "
+        "the model), or it records none for a bundle that declares them, or records "
         "some for one that does not; a plan.json that was changed is not trusted, and its "
         "plugin bytes are stored, never decided from it; plan the run again",
     )
+
+
+def _model_of(declaration: GeneratorDeclaration) -> Optional[Dict[str, Any]]:
+    """The model descriptor a plan records for *declaration*, ``None`` when it names none."""
+    return None if declaration.model is None else model_document(declaration.model)
 
 
 def _agrees(declaration: GeneratorDeclaration, entry: Mapping[str, Any]) -> bool:
@@ -102,6 +107,7 @@ def _agrees(declaration: GeneratorDeclaration, entry: Mapping[str, Any]) -> bool
         or entry.get("version") != declaration.version
         or entry.get("grade") != declaration.grade.value
         or entry.get("modelDigest") != declaration.model_digest
+        or entry.get("model") != _model_of(declaration)
     ):
         return False
     account = declaration.privacy.to_document() if declaration.privacy is not None else None
@@ -114,7 +120,7 @@ def require_record(
     """Refuse (``FLX-3123``) a ``plan.json`` whose ``generators`` member is not what the bundle declares.
 
     The same exposes, and for each the plugin, the distribution (as PEP 503 normalizes it), the
-    version, the grade, the privacy account and the model digest. A plan that records nothing for a
+    version, the grade, the privacy account, the model digest and the model's descriptor. A plan that records nothing for a
     bundle that declares nothing agrees. The message quotes no value.
     """
     recorded = plan_document.get(GENERATORS_PLAN_KEY)
@@ -202,6 +208,7 @@ def stored_generators(
                 sandbox=None if sandbox is None else sandbox["mechanism"],
                 sandbox_policy=None if sandbox is None else sandbox["policyDigest"],
                 sandbox_limits=None if sandbox is None else dict(sandbox["limits"]),
+                model=_model_of(declaration),
             )
         )
     return tuple(found)

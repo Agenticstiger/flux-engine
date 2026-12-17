@@ -54,7 +54,7 @@ Top level:
 | `overlay` | The profile overlay the Simulation declares, as `name` and `patch`, so `verify` and `ship` score against the overlaid profile. |
 | `parameterRegisterDigest` | The digest of `parameter-register.json`, for a Simulation that declares a register. |
 | `privacyReceipt` | The digest of `privacy-receipt.json`, for a run that rests on a release with an account: the pinned profile's `privacy` block or a `P4` generator's event (ADR 0041). |
-| `generators` | For each expose a plugin generates: the plugin, its distribution and version, whether the install is editable, its grade, the reproducibility the run is recorded with (`none` for an editable install), the environment digest and, when declared, the privacy account and the model digest. |
+| `generators` | For each expose a plugin generates: the plugin, its distribution and version, whether the install is editable, its grade, the reproducibility the run is recorded with (`none` for an editable install), the environment digest and, when declared, the privacy account, the model digest and the model's descriptor (`digest`, `size` and `mediaType`) when the engine handed the plugin its model. |
 | `references` | The rows the pinned profile publishes for each reference expose, as `columns` and `rows`, so `apply --run-id`, `replay` and `verify` need no profile for them. |
 | `responseEstimates` | The estimates the response families took from the pinned profile, as `estimates` and `unestimated`. |
 | `replicate` | The run `r` of `R` that a forecast's replicate is, with the `effects` it took, so `replay` applies the same ones. |

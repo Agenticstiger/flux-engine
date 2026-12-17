@@ -6,9 +6,10 @@ usage: fluxsim run [-h] [--simulation-id SIMULATION_ID] [--zone ZONE]
                    [--signing-key SIGNING_KEY] [--trust-key PATH]
                    [--allow-generator NAME]
                    [--generator-sandbox {auto,seatbelt,bubblewrap,landlock,none}]
-                   [--generator-path DIR] [--scale F] [--max-rows N]
-                   [--timings] [--jobs N] [--strict-coverage] [--profile PATH]
-                   [--state-dir STATE_DIR] [--events PATH] [-j]
+                   [--generator-store DIR] [--generator-path DIR] [--scale F]
+                   [--max-rows N] [--timings] [--jobs N] [--strict-coverage]
+                   [--profile PATH] [--state-dir STATE_DIR] [--events PATH]
+                   [-j]
                    bundle
 
 Plan and apply in one call, then optionally verify, write every stream to a
@@ -113,6 +114,20 @@ options:
                         engine's process, with your rights, which the plan and
                         EVIDENCE.md record; no environment variable and no
                         bundle key sets it
+  --generator-store DIR
+                        the artefact store a generator plugin's model is read
+                        from, laid out as an OCI image layout (oci-layout,
+                        index.json, blobs/sha256/), when the bundle declares
+                        the model by its digest, size and mediaType: when the
+                        command generates the rows, the engine reads it by its
+                        size and then its digest before any plugin code runs
+                        (a missing or changed model is refused, FLX-3801) and
+                        hands the bytes to the plugin in its worker, which
+                        never opens the store; without it such a bundle is
+                        refused (FLX-3128), and so is a store inside the state
+                        directory; apply, which commits what plan staged,
+                        reads no model; read from this flag alone, never from
+                        a bundle, a profile or an environment variable
   --generator-path DIR  the plugin directory that holds generator plugins,
                         filled with 'pip install --only-binary :all: --target
                         DIR <plugin>', with --no-deps and the plugin's own

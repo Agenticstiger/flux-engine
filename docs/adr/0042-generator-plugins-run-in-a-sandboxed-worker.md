@@ -6,8 +6,8 @@ title: "ADR 0042: generator plugins run in a sandboxed worker"
 
 ## Status
 
-Accepted 2026-11-29. Built, except section 4 step 3 (the engine handing a plugin model bytes from the store),
-which waits for the model store; the protocol leaves room for it. It replaces section 8 of
+Accepted 2026-11-29. Built; section 4 step 3 (the engine handing a plugin model bytes from the store) was built
+2026-12-17, by the amendment of that date. It replaces section 8 of
 [ADR 0032](./0032-a-generator-plugin-is-declared-graded-and-stored.md) ("there is no sandbox") and takes up that
 record's first "What would change this decision": a plugin's request and its returned values cross a process boundary, and
 the checks of its section 5 stay. The privacy account a plugin states is [ADR 0041](./0041-one-privacy-ledger-per-set-of-records.md)'s;
@@ -22,7 +22,7 @@ recorded and digested with the mechanism in the plan's `generators` member, besi
 
 **Amended 2026-12-17:** the status says what is built and what is not.
 
-**Built:** the worker, its confinement on macOS and on Linux, the protocol's hello, statement, generate and stop frames, and the limits. **Not built:** section 4 step 3, the engine handing a plugin the bytes of its model from the store.
+**Built:** the worker, its confinement on macOS and on Linux, the protocol's hello, statement, model, generate and stop frames, the limits, and section 4 step 3, the engine handing a plugin the bytes of its model from the store. **Not built:** nothing of this record's own is outstanding.
 
 ## Context
 
@@ -160,9 +160,10 @@ worker, so a `print` in plugin code reaches `/dev/null` and never the protocol.
 2. **Statement.** ADR 0032 section 5's request (the columns with their types and constraints, `n`, the range, the
    32-byte seed and the options) goes over; the plugin's `statement(request)` comes back, and the engine compares it with
    the declaration as it does today (`FLX-3120`).
-3. **Model.** When the declaration names a model digest, the engine reads the bytes itself, from the store the person
-   names (ADR 0040: size, then digest, before anything else), and sends them as one payload frame after a header that
-   names their digest and size. The worker never opens the store and never sees a path of the run. `EVIDENCE.md` names
+3. **Model.** When the declaration names a model by its digest, size and media type, the engine reads the bytes itself,
+   from the store the person names (ADR 0040: size, then digest, before anything else), and sends them as one payload
+   frame after a `model` header that names their media type, digest and size. The worker answers `loaded`,
+   `noLoadModel` or `raised` (amendment of 2026-12-17). The worker never opens the store and never sees a path of the run. `EVIDENCE.md` names
    the bytes the engine handed the plugin by that digest.
 4. **Generate.** The engine asks for rows `start` to `stop` and the worker answers in chunks of at most 65,536 rows, in
    order: a header frame naming the chunk's range, then one frame per requested column, each a JSON array holding one
@@ -273,3 +274,34 @@ reviewed against this table before it merges; a row whose test is missing is not
 - A Windows mechanism (AppContainer or a job object with a restricted token) that a probe can confirm.
 - A faster wire form for values once the engine holds a slice as typed columns, the condition of ADR 0010's
   amendment of 2026-11-21 (step 5, judged): typed buffers instead of typed JSON, with the same checks on arrival.
+
+## Amendment of 2026-12-17: the model crosses
+
+Section 4 step 3 is built, on [ADR 0040](./0040-an-artefact-store-read-by-size-then-digest.md)'s model type.
+
+- **When.** Only for a declaration that names its model by `digest`, `size` and `mediaType`, and only after the
+  plugin's statement holds (`FLX-3120` first), so a plugin that states another model is never handed one. The engine
+  read the bytes from the store before the worker started (ADR 0040, amended).
+- **The frames.** A `model` request names the media type, the digest and the size, and is followed by one payload
+  frame: the four-byte length, then the bytes, written without copying them behind the length. The worker reads the
+  frame within the size its `model` request names, which is at most 1 GiB (`MODEL_LIMIT`), so a longer frame is refused before
+  a byte of it is taken, and the frame must hold exactly that size. A worker takes one model at most; a second
+  `model`, a size that is not a whole number in that range, or a frame of another length ends the worker
+  (`FLX-3127`). The worker never opens the store and never sees a path of it.
+- **The plugin's hook.** The plugin's generator object takes the bytes with `load_model(data)`, as safetensors'
+  `load(data)` and ONNX Runtime's `InferenceSession(bytes)` take a model from memory. The worker answers `loaded`,
+  `noLoadModel` when the object has no such method, or `raised` with the class of what it raised. Either of the last
+  two is `FLX-3129`, naming the plugin and the expose and, for a raise, the class, never the text.
+- **Same bytes.** The model is the same bytes in and out of the worker and under every mechanism, so section 5 holds.
+  The bytes enter the plan as the model's descriptor only (ADR 0040, amended).
+- **No load in the engine's process.** The registry's function that imported a plugin in the engine's own process,
+  which only tests called, is removed: a plugin is imported in its worker alone. The tests that compare the worker with
+  a plugin's own answers import it through a helper of their own.
+
+Threat rows added to the table:
+
+| # | STRIDE | Threat | Mitigation | Test that checks it |
+|---|---|---|---|---|
+| W13 | Tampering | A model swapped, truncated or changed by one byte in the store | read by size, then digest, before any plugin code runs (`FLX-3801`) | the flip, truncate, append and remove tests, with no worker started |
+| W14 | Denial of service | A model frame that announces more than its request, or a second model | the frame is read within the size its `model` request names, at most 1 GiB; one model per worker | the protocol tests that end the worker |
+| W15 | Information disclosure | The store's path or a byte of the model in a message or a record | the worker is handed bytes, never a path; refusals name the expose, the digest, the check and the store the person named; `EVIDENCE.md` names the digest, the size and the media type only | the refusal and evidence tests |
