@@ -56,7 +56,11 @@ The package version is the set of strings below, and only that set.
      ([ADR 0009](adr/0009-flux-stats-distribution.md), amended). The guard
      refuses a requirement that is not a plain range, one with no floor or no
      ceiling, and one that does not admit flux-stats's version, on a pull
-     request and at a tag. A pre-release tag needs the pre-release in the floor
+     request and at a tag. It does not check that the floor is high enough:
+     the floor is the first release that has what the engine imports
+     ([ADR 0009](adr/0009-flux-stats-distribution.md), point 2), so a bump
+     that moves only the ceiling passes the guard and can install a pair
+     that cannot import. A pre-release tag needs the pre-release in the floor
      (`flux-stats>=X.Y.ZrcN,<X.Z`), because `>=X.Y` sorts above `X.Y.ZrcN`.
    - `uv.lock`: the `flux-sim-engine` and `flux-stats` entries record the two
      projects' own versions, and `uv lock --check` fails while either differs
