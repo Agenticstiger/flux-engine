@@ -16,6 +16,9 @@ port. Nothing else is accepted, and there is no setting that allows another addr
 * the port is required, and is plain ASCII digits from 1 to 65535: no sign, no space, no
   leading zero and no digit of another script.
 
+An :class:`Endpoint` checks the same rule when it is made, so a record built directly, without
+:func:`parse_endpoint`, cannot hold a name or another address either.
+
 The text is read once, here, by a strict reader of its own. ``urllib.parse`` is not used:
 it is lenient about exactly the forms above, and a parser that accepts what a client then
 reads differently is how an endpoint moves. The result is two values, a host that is one of
@@ -59,6 +62,23 @@ class Endpoint:
 
     host: str
     port: int
+
+    def __post_init__(self) -> None:
+        # The record checks itself too, so one built directly, not through parse_endpoint, can
+        # never hold a name or another address that a socket would resolve or reach.
+        port = self.port
+        if (
+            type(self.host) is not str
+            or self.host not in (IPV4_LOOPBACK, IPV6_LOOPBACK)
+            or not isinstance(port, int)
+            or isinstance(port, bool)
+            or not 1 <= port <= 65535
+        ):
+            raise FluxError(
+                FLX_4106,
+                "an endpoint holds the literal address 127.0.0.1 or ::1 and a port from 1 to "
+                f"65535; {_FORM}",
+            )
 
     @classmethod
     def on_port(cls, port: int) -> "Endpoint":

@@ -47,6 +47,17 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   and diverges by the ones it is given next. `clone verify --json` gains an `entries` line, `none` with a count of 0 for
   a clone with no entry. An entry is flushed through the drive's cache before the command returns. A clone with no
   entry keeps every byte, and the clone must be one no process runs.
+- flux-engine-agentic: a client for a model server on a loopback address, in no release (ADR 0044 section 7). It sends one
+  `POST` to the chat route with the standard library, and every request carries a JSON Schema in `response_format`: a
+  request cannot be built without one, and its schema may use only objects, strings, integers, enums and required fields.
+  The request is canonical JSON whose sha256 is the call's prompt digest, which the client checks before it sends a
+  byte. A call has one deadline for the whole exchange and a token budget, follows no redirect, ignores proxy settings,
+  stops reading at 16 MiB, takes only a reply that says where its body ends, and reads at most 65,536 values. An API key
+  is sent only when `ModelClient.from_environment` reads one from `FLUX_MODEL_API_KEY`, and only in the `Authorization`
+  header. A call returns the bytes the server sent as received, or a typed record of a timeout or a transport error that
+  holds a kind and a reason and no time. `check_conformance` sends a server two fixed requests before a clone starts and
+  refuses it (`FLX-4117`) when it answers in prose or in a code fence, ignores the schema, or rejects it; a refused call
+  is `FLX-4118`. Nothing runs it yet: `fidelity: agentic` is still refused.
 
 ### Changed
 

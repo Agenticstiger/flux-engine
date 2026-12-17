@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import time
 from typing import Callable
 
@@ -19,6 +20,7 @@ from flux_engine_agentic.probe import (
     MAX_ID_CHARACTERS,
     MAX_MODELS,
     ModelReport,
+    _DeadlineSocket,
     probe,
     probe_endpoint,
 )
@@ -342,3 +344,67 @@ def test_a_socket_that_cannot_be_made_is_no_answer_and_not_an_error(
     assert not report.answered
     assert not report.listening
     assert "no connection" in report.reason
+
+
+def _blocked_pair(deadline: float) -> tuple[socket.socket, _DeadlineSocket]:
+    """A deadline socket joined to a listener that never reads, with buffers too small to hide a write."""
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2048)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    sock = _DeadlineSocket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 2048)
+    sock.deadline = time.monotonic() + deadline
+    sock.connect(listener.getsockname())
+    return listener, sock
+
+
+@pytest.mark.parametrize("method", ["send", "sendall"])
+def test_a_write_to_a_peer_that_never_reads_gives_up_at_the_deadline(method: str) -> None:
+    """Both write calls are held to the one deadline, as the reads are."""
+    listener, sock = _blocked_pair(0.4)
+    try:
+        started = time.monotonic()
+        with pytest.raises(TimeoutError):
+            for _ in range(10_000):
+                getattr(sock, method)(b"x" * 65536)
+        assert time.monotonic() - started < 3.0
+    finally:
+        sock.close()
+        listener.close()
+
+
+@pytest.mark.parametrize("method", ["send", "sendall", "recv", "recv_into"])
+def test_every_call_after_the_deadline_fails_at_once_without_touching_the_wire(method: str) -> None:
+    listener, sock = _blocked_pair(0.0)
+    try:
+        time.sleep(0.01)
+        arguments = {
+            "send": (b"x",),
+            "sendall": (b"x",),
+            "recv": (1,),
+            "recv_into": (bytearray(1),),
+        }
+        started = time.monotonic()
+        with pytest.raises(TimeoutError):
+            getattr(sock, method)(*arguments[method])
+        assert time.monotonic() - started < 0.5
+    finally:
+        sock.close()
+        listener.close()
+
+
+@pytest.mark.parametrize("method", ["recv", "recv_into"])
+def test_a_read_from_a_peer_that_never_sends_gives_up_at_the_deadline(method: str) -> None:
+    """The reads are held to the time that is left, not only refused after it."""
+    listener, sock = _blocked_pair(0.3)
+    try:
+        arguments = {"recv": (1,), "recv_into": (bytearray(1),)}
+        started = time.monotonic()
+        with pytest.raises(TimeoutError):
+            getattr(sock, method)(*arguments[method])
+        elapsed = time.monotonic() - started
+        assert 0.1 < elapsed < 2.0
+    finally:
+        sock.close()
+        listener.close()

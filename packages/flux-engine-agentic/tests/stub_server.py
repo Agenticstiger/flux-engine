@@ -14,6 +14,7 @@ package and refuses it).
 from __future__ import annotations
 
 import json
+import socket
 import threading
 import time
 from dataclasses import dataclass, field
@@ -54,6 +55,7 @@ class Received:
     path: str
     version: str
     headers: List[Tuple[str, str]]
+    body: bytes = b""
 
 
 @dataclass
@@ -69,18 +71,30 @@ class Script:
 class Stub:
     """A running loopback server, its requests and its script."""
 
-    def __init__(self, script: Script) -> None:
+    def __init__(self, script: Script, host: str = "127.0.0.1") -> None:
         self.script = script
         self.requests: List[Received] = []
         stub = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:  # noqa: N802 - the name http.server looks for
+                self._serve(b"")
+
+            def do_POST(self) -> None:  # noqa: N802 - the name http.server looks for
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                self._serve(self.rfile.read(length))
+
+            def _serve(self, body: bytes) -> None:
                 stub.requests.append(
                     Received(
-                        self.command, self.path, self.request_version, list(self.headers.items())
+                        self.command,
+                        self.path,
+                        self.request_version,
+                        list(self.headers.items()),
+                        body,
                     )
                 )
+                self.body = body  # for a scripted handler that answers from the request
                 scripted = stub.script
                 if scripted.handler is not None:
                     scripted.handler(self)
@@ -98,12 +112,13 @@ class Stub:
 
         class Server(ThreadingHTTPServer):
             daemon_threads = True
+            address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
 
             def handle_error(self, request: object, client_address: object) -> None:
                 # The probe closes early on purpose in some tests; that is not a failure here.
                 pass
 
-        self.server = Server(("127.0.0.1", 0), Handler)
+        self.server = Server((host, 0), Handler)
         self.port: int = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()

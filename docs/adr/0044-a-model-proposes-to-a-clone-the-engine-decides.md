@@ -6,7 +6,7 @@ title: "ADR 0044: a model proposes to a clone; the engine decides"
 
 ## Status
 
-Accepted 2026-11-29. Not built yet. It amends [ADR 0004](./0004-concordia-tinytroupe-adapt-the-pattern.md) for clones:
+Accepted 2026-11-29. Partly built: the client for a model server on a loopback address and the check a server passes before a clone starts (see the amendment of 2026-12-17); the skill runner, the outcome store and the skills are not. It amends [ADR 0004](./0004-concordia-tinytroupe-adapt-the-pattern.md) for clones:
 the kernel still plays Concordia's game master, and TinyTroupe's replay cache becomes an outcome store written ahead
 of use. This is the model-assisted mode, `fidelity: agentic`, on top of the deterministic clone of
 [ADR 0043](./0043-a-living-clone-runs-a-world-forward-on-a-clock.md); every rule of that record holds here. The
@@ -238,3 +238,73 @@ its description and is reviewed against this table before it merges.
 - A server that promises equal answers for equal requests: a live rerun could then keep its clone's identity.
 - Hosted endpoints: an allowlist with pinned certificates, in an amendment.
 - An agent per entity for small worlds: a cost bound and a replay design of their own.
+
+## Amendment of 2026-12-17: the client, and the check a server passes before a clone starts
+
+- **What is built.** The client of section 7, in `flux-engine-agentic` (`flux_engine_agentic.client` and
+  `flux_engine_agentic.chat`), and the conformance check below. The skill runner, the outcome store and the skills are
+  not built, so `fidelity: agentic` stays refused and nothing calls the client yet.
+- **A schema on every call.** A request cannot be built without one. It is RFC 8785 canonical JSON: the two messages,
+  `response_format` of type `json_schema` with the schema and `strict` set, `max_tokens`, `temperature` 0, a seed and
+  `stream` false. `strict` is never relied on. A small instruction-tuned model asked for JSON without a schema wraps it
+  in a code fence, so none of its answers parse, while with one its answers parse and pass the engine's checks:
+  constrained decoding is what makes the mode work at all, not only a way to lower the refusal rate.
+- **The vocabulary of section 2, as a check.** Every node has a `type` of `object`, `string` or `integer`. An object
+  lists its `properties`, sets `additionalProperties` to `false` and may name `required` properties it lists. A string
+  or an integer may have an `enum` of distinct values of its type, and an integer may have whole-number `minimum` and
+  `maximum` in order, which its enum values keep within: a server that drops a range only raises the refusal rate,
+  since the engine checks ranges itself. Integers are whole numbers within 2^53. `title` and `description`, text of at
+  most 1000 characters, may annotate any node. Anything else, an array, `$ref`, `oneOf`, `pattern` or `format` among
+  them, and any schema no answer could satisfy, is refused (`FLX-4118`).
+- **The prompt digest.** Section 4's prompt digest is taken over the request's bytes, which carry the state's
+  canonical JSON as the user's message together with the template, the schema, the model name, the token budget and
+  the seed, so a change to any of them is a different key. It is a `raw-bytes` digest, and the client refuses to send
+  bytes that do not hash to the digest the call names.
+- **The check at start.** Servers differ, and one that takes `response_format` and ignores it fails without a word.
+  Before a clone asks a server anything, `check_conformance` sends it two fixed requests, each with a schema and a
+  prompt that asks for prose and names none of the values the schema allows: one string enum, and two required fields,
+  an enum of strings and an enum of integers. A server that holds the model to the schema can only answer with a
+  document that matches it. A server is refused (`FLX-4117`) when a request gets no answer, when a reply is not one
+  readable chat completion, when an answer is prose, sits in a code fence or is not one whole JSON document, when it is
+  JSON that breaks the schema, or when the two answers name different models. The message names the case and quotes
+  nothing the server said. The two requests are fixed bytes, pinned by digest in the tests.
+- **What a pass shows.** That the server constrains the model to a schema's types, enums and required fields; not that
+  it honours every keyword, which is one more reason the engine checks ranges, sums, scope and unknown members itself.
+  The check is of an honest server, not a defence: a process that holds the port can tell the fixed requests apart and
+  pass, which is section 7's loopback trust assumption, and every later answer still passes the engine's checks or
+  changes nothing. The identity it reports is the model name the server put in its answers, the server's own claim; it
+  is not compared with the name the request asked for, since servers report names in their own ways.
+- **Outcomes of a call.** A call returns the server's bytes exactly as received, or a typed non-answer of two kinds.
+  `timeout` has the reason `deadline`. `transportError` has one of `connectFailed`, `connectionLost`,
+  `incompleteResponse`, `malformedResponse`, `redirect`, `responseTooLarge`, or `http` and the status when it is not 200.
+  The record is RFC 8785 canonical JSON of the kind and the reason alone, and holds no message the server sent, no
+  address and no time. A reply must say where its body ends, with one `Content-Length` or plain `chunked` coding, so a
+  body cut short is never taken for a whole one; an unframed reply, two framings, two lengths and a content coding are a
+  `malformedResponse`. A server that answers an error before it has read the request may be recorded as
+  `connectionLost` rather than by its status; either way it is a non-answer. A model's own refusal, a failed check and
+  a budget refusal are the runner's records, made from the stored bytes or before the call.
+- **Reading an answer.** Live or on replay, by the same function, under bounds of its own: at most 16 MiB; at most
+  65,536 values, counted in one pass before anything is parsed (every string, comma and opening bracket or brace
+  counts, and the walk stops at a string that does not close), since a parsed value costs far more memory than its
+  bytes, and a count that rescanned the text could be made to run for hours; one JSON
+  object with exactly one choice and a printable model name; no repeated key, `NaN`, `Infinity`, number too large for a
+  double or lone surrogate; nesting no deeper than 32. An answer's message is one JSON document and nothing else.
+- **Budget and deadline.** A call's token budget is its `max_tokens`, from 1 to 65536, which caps what the model writes.
+  An answer cut at the budget (`finish_reason` `length`) is not one whole document, fails the checks and changes
+  nothing. The runner refuses a call whose window budget is spent before it builds a request; `FLX-4118` is for a
+  request that could never be sent. The deadline covers the whole exchange, connecting and sending and reading, and
+  defaults to 30 seconds, with 120 seconds for each request of the check, which may wait for a server to load its
+  model. A runner gives a call the time its cadence has left.
+- **The address and the key.** An `Endpoint` checks the loopback rule itself, and the client checks it again, so a
+  record built without `parse_endpoint` cannot carry a name or another address. `ModelClient.from_environment` reads
+  the key section 7 sends from `FLUX_MODEL_API_KEY`; it goes in the `Authorization` header and nowhere else, not in a
+  record, a message or a representation. A key with a space or a character that is not printable ASCII is refused
+  unquoted.
+- **Threat model rows this builds.** In part, M5: the key never reaches a record, a representation or an error, and
+  the reported identity is kept; the outcome store and `EVIDENCE.md` parts come with them. M6 in full: literal
+  addresses, no redirect, no environment proxy, no name resolved. In part, M7: the response cap, the value bound, the
+  one deadline and the timeout record; `--behind fail` and the window budget come with the runner. M8: the package's
+  own import test, which reads every module and allows the standard library, the engine, flux-stats and the package
+  alone, stands in for the forbidden import contract the row names, and is stricter. The tests are in
+  `packages/flux-engine-agentic/tests`: `test_client.py`, `test_chat.py`, `test_conformance.py`, `test_endpoint.py`
+  and `test_no_network_but_loopback.py`.

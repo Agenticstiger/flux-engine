@@ -250,6 +250,8 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 | [FLX-4114](./FLX-4114.md) | an owner's training claim is refused |
 | [FLX-4115](./FLX-4115.md) | an offline kit cannot be built from what was given |
 | [FLX-4116](./FLX-4116.md) | an offline kit fails a check |
+| [FLX-4117](./FLX-4117.md) | a model server does not honour the response schema it was sent |
+| [FLX-4118](./FLX-4118.md) | a model call is refused before it is sent |
 
 ## 5000: numerics
 

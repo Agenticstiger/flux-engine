@@ -17,6 +17,10 @@ What it holds so far:
   a model server.
 * :mod:`flux_engine_agentic.probe`: ``GET /v1/models`` to the ports of a probe list on
   ``127.0.0.1``, and what each server reported.
+* :mod:`flux_engine_agentic.chat`, :mod:`flux_engine_agentic.client` and
+  :mod:`flux_engine_agentic.conformance`: the model client (a schema on every call, one deadline,
+  a token budget, typed records of what did not answer) and the check a server passes before a
+  clone would start.
 * :mod:`flux_engine_agentic.cli`: ``fluxsim models``.
 
 It imports the Python standard library and the engine, nothing else. It contacts a loopback
