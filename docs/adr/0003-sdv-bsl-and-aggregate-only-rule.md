@@ -29,6 +29,10 @@ set, not one at a time, as set out in
 **Amended 2026-11-23:** `flux-learned` is deferred. The design exists and the build is not yet
 scheduled, so the third amendment no longer names a release for it.
 
+**Amended 2026-12-17:** the status says what is built and what is not.
+
+**Built:** the rule. The engine reads a profile and never a record of the data a bundle imitates, and it reads a statistic released under noise only as the amendment of 2026-11-21 sets out ([ADR 0019](./0019-one-privacy-budget-per-profile-release.md), [ADR 0020](./0020-privacy-grades.md) and [ADR 0041](./0041-one-privacy-ledger-per-set-of-records.md) carry it). **Not built:** `flux-learned`, the separate package for learned generators, which stays deferred and unscheduled; and the move of the record path of `--committed-slice` out of the engine, which still holds it.
+
 ## Context
 
 Borrow-before-build search: "SDV synthetic data vault license Business
