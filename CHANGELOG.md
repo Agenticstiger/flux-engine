@@ -24,6 +24,17 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
 ### Fixed
 
+- On macOS a living clone now asks the drive to write out its own cache at each commit point: a tick's segment
+  manifest, the checkpoint receipt and the cut of `leaves.ndjson` at repair (`fcntl(F_FULLFSYNC)`). The flush of a
+  manifest takes the tick's stream files before it along. There `os.fsync` hands the bytes to the drive, which can
+  still hold them in a volatile cache that a power cut empties. A filesystem without the call (a network mount) gets
+  `os.fsync`, as before. Each such flush costs a few milliseconds on macOS (about 7 ms against 0.1 ms on an Apple
+  SSD), one a tick and two a checkpoint; other writes, and other systems, are unchanged.
+- A `live` clone reads the time of day once at each start and resume, then follows it on a clock that is never stepped
+  and goes on counting while the machine sleeps (`CLOCK_BOOTTIME` on Linux, `CLOCK_MONOTONIC` on macOS). A step of the
+  wall clock (a time sync, a manual change) no longer moves its ticks: a step forward made every later tick late,
+  which `--behind fail` refused, and a step back made the clone wait the step out. After the machine sleeps the clone
+  catches up, as before. No tick, row or digest changes.
 - The Kafka sink no longer delivers a history that the brokers delete right after. A topic it creates kept the
   brokers' default retention of seven days, and brokers delete by record time, so a stream whose event times were
   older (a history from 2024, say) was committed in full and gone at the next retention check: 1,000 records to 0. A
