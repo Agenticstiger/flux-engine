@@ -482,3 +482,19 @@ def test_a_copy_that_can_write_null_into_a_required_foreign_key_is_refused_up_fr
     ).replace('\n          when: "sale.s_customer IS NOT NULL"', "", 1)
     caught = _refusal(tmp_path, contract=contract)
     assert caught.startswith("FLX-6210") and "requires" in caught
+
+
+@pytest.mark.integration
+def test_every_copy_on_a_required_foreign_key_is_checked_not_only_the_last(tmp_path: Path) -> None:
+    contract = _contract_with(
+        "{ name: r_customer, type: STRING, required: false }",
+        "{ name: r_customer, type: STRING, required: true }",
+    ).replace(
+        '          when: "sale.s_customer IS NOT NULL"\n',
+        '        - id: unsafe_copy\n          derive: r_customer\n          expr: "sale.s_customer"\n'
+        '        - id: safe_copy\n          derive: r_customer\n          expr: "sale.s_customer"\n'
+        '          when: "sale.s_customer IS NOT NULL"\n',
+        1,
+    )
+    caught = _refusal(tmp_path, contract=contract)
+    assert caught.startswith("FLX-6210") and "requires" in caught

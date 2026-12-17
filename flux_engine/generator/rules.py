@@ -4772,7 +4772,9 @@ def _bounds_value(
     """
     assert draw.grain is not None and draw.value is not None
     grain = draw.grain
-    lo, hi = grain.domain if draw.keys is None else draw.keys
+    lo, hi = grain.domain
+    if draw.keys is not None:
+        lo, hi = max(lo, draw.keys[0]), min(hi, draw.keys[1])
     for operator, checked in item.bounds:
         bound = checked.evaluate(view, session)
         if bound is None:

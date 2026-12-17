@@ -3025,17 +3025,22 @@ def _check_foreign_rules(related: Mapping[str, "_rows.GeneratorPlan"], keys: Con
     ``uniform`` or a ``declared`` one, and a bounds form needs the parent's ordered key laid out
     with every value between its first and its last.
     """
-    determined = {
-        (expose_id, rule.column): rule
-        for expose_id, plan in related.items()
-        if plan.rules is not None
-        for rule in plan.rules.rules
-        if rule.foreign and rule.column is not None
-    }
+    # one entry per rule, not per column: several ``derive`` rules on one column are one source
+    # (EXPR-SPEC-2 section 6), and each of them is checked
+    determined = sorted(
+        (
+            (expose_id, rule.column, rule)
+            for expose_id, plan in related.items()
+            if plan.rules is not None
+            for rule in plan.rules.rules
+            if rule.foreign and rule.column is not None
+        ),
+        key=lambda found: (found[0], found[1], found[2].id),
+    )
     if not determined:
         return
     held: Dict[Tuple[str, str], str] = {}
-    for (expose_id, column), rule in sorted(determined.items()):
+    for expose_id, column, rule in determined:
         plan = related[expose_id]
         driver = None if plan.relations is None else plan.relations.driver(column)
         if (
