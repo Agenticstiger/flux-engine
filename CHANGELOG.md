@@ -46,6 +46,16 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   wall clock (a time sync, a manual change) no longer moves its ticks: a step forward made every later tick late,
   which `--behind fail` refused, and a step back made the clone wait the step out. After the machine sleeps the clone
   catches up, as before. No tick, row or digest changes.
+- The Kafka sink no longer delivers a history that the brokers delete right after. A topic it creates kept the
+  brokers' default retention of seven days, and brokers delete by record time, so a stream whose event times were
+  older (a history from 2024, say) was committed in full and gone at the next retention check: 1,000 records to 0. A
+  topic the sink creates now keeps every record (`retention.ms=-1`, `retention.bytes=-1`); the new option
+  `retention=SECONDS` (at least 7200) sets a limit instead. An existing topic with a `retention.bytes` limit is refused
+  with `FLX-3514` before a producer opens, and one with a `retention.ms` limit before the first record with less than
+  an hour of it left is sent (a paced stream before its first wait). A compacted topic without `delete` is not held to
+  either, and a topic that reports neither value is logged and not refused. The sink's clients no longer ask the brokers
+  to create a topic they are asked about, so on a broker with auto-creation on the sink, not the broker, creates the topic.
+  No record's bytes and no digest change.
 
 ## 0.17.0 - 2026-12-17
 
