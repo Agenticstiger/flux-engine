@@ -22,14 +22,41 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
 ## Unreleased
 
+### Added
+
+- `fluxsim mcp --allow-writes` serves fork, export and collect for living clones, each as a prepare tool and a complete
+  tool: `clone_fork_prepare` and `clone_fork_complete`, `clone_export_prepare` and `clone_export_complete`, and
+  `clone_collect_prepare` and `clone_collect_complete`. A fork and an export are planned at a tick and bound to the
+  clone's head through it; a collect's plan is a dry run of the sweep, bound to the forks it would remove, and the
+  complete step refuses when that set changed. They keep the refusals of `fluxsim clone fork`, `clone export` and
+  `clone gc`, read the recorded run only from inside the root, and return no path outside it.
+  `clone_collect_complete` is annotated destructive.
+- The `:` palette of `fluxsim clone tui` takes `fork NAME [AT] [TTL]`, `export DIR [THROUGH]` and `collect [dry-run]`
+  for the selected clone. A fork named by a bare name goes under `.flux/clones` and joins the list; a place that is a
+  clone or lies inside one is refused, and `--read-only` and Windows refuse all three, as they refuse every action.
+
+### Fixed
+
+- `fluxsim clone gc PATH`, where `PATH` is a directory a cut sweep left half removed (`.flux-gc-` and 16 hex digits),
+  finishes the removal, as a sweep of its folder does. It was read as a clone, or as a folder once its `clone.json`
+  was gone, and was not finished.
+
+## 0.17.0 - 2026-12-17
+
+A minor release. Profile format `1-8-0` carries a relationship's statistics over its joined rows, and kernel 0.2.0
+generates two more forms of rule from them: a `check` of bounds that the Simulation names a column for, and a `percent`
+band on a `derive`, a difference form or a bounds form. `fluxsim init` writes rule settings from such a profile and
+names the tier of a profile that is not `full`. The engine requires flux-spec 0.6.1 or later in the 0.6 line, so that a
+contract forge-cli 0.50 writes is accepted. No performance work shipped in this release.
+
 ### Changed
 
 - The engine requires flux-spec 0.6.1 or later in the 0.6 line (`flux-spec>=0.6.1,<0.7`, which was `>=0.6.0,<0.7`).
   The FLUID 0.7.7 preview that flux-spec 0.6.0 carries refuses a contract that forge-cli 0.50 writes: a consumer's
   `audience` and `clearance`, a `contributorKey` under `policy.privacy`, and the masking strategies `scale`, `shift` and
-  `permute` (`fluxsim init` exited 1 with FLX-3105). flux-spec 0.6.1 accepts them, so `init` writes a bundle from such a
-  contract and a profile of any tier, and `plan`, `run --verify` and `replay` accept it. flux-spec 0.6.0 is refused at
-  import, like any release outside the range. No run, plan or digest changes.
+  `permute` (with flux-spec 0.6.0 installed, `fluxsim init` exited 1 with FLX-3105). flux-spec 0.6.1 accepts them, so
+  `init` writes a bundle from such a contract and a profile of any tier, and `plan`, `run --verify` and `replay` accept
+  it. flux-spec 0.6.0 is refused at import, like any release outside the range. No run, plan or digest changes.
 
 ### Added
 
@@ -51,9 +78,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   withholds every table, unless the declarations rule it out; and a margin no count publishes is walked over its whole
   domain, so the decision itself tells nothing of which values hold rows. It takes each relationship's join, and
   refuses a call over several relationships without them: the joins link the tables that read one parent column
-  through two relationships to that parent, whichever key each matches on. It
-  withholds every table unless the caller states the owner's choice to release them without noise. `flux_stats.expressions` forms an expression exactly on
-  the grid, and finds the declared bin that holds it.
+  through two relationships to that parent, whichever key each matches on. It withholds every table unless the caller
+  states the owner's choice to release them without noise. `flux_stats.expressions` forms an expression exactly on the
+  grid, and finds the declared bin that holds it.
 - A fidelity block's `relationships` entry declares rules and expressions over one of the expose's relationships
   (SEAM-FIDELITY-SPEC section 2), read against the contract's relationships and invariants. `verify` records each one
   as outside, not compared, until FLUX generates across relationships, which fails the fidelity leg (`verify` exits 1
@@ -82,9 +109,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   1-7-0 can state that its release was coarsened, that columns were transformed, or that statistics were perturbed; the
   output was the same for all of those, for a `full` profile and for a profile with no `confidentiality` block. It now
   holds one line ahead of the `profile:` line, for example `profile tier: distorted (3 columns transformed by scale,
-  shift, permute; 1 statistic perturbed)`, and `--json` holds the same statement under `confidentiality`. A profile of
-  the `full` tier, and one with no block, gets neither, and no file of a bundle changes. The line names no column and no
-  statistic.
+  shift, permute; 1 statistic perturbed)`, and `--json` holds the same facts under `confidentiality`, with the table,
+  column, kind and family of each transform. A profile of the `full` tier, and one with no block, gets neither, and no
+  file of a bundle changes. The line names no column and no statistic.
 - flux-stats: public names for units and for relationships. flux-stats now reads profile format `1-8-0` and the
   `relationships` of a fidelity block, and a release that adds a format or a reader is a new minor line below 1.0
   (ADR 0009, amendment of 2026-11-21, point 1).
@@ -101,22 +128,6 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `invariant_ids`); a block that declares a relationship without it is refused. The block it returns holds
   `relationships`, a tuple of `RelationshipDeclaration` with its `RuleDeclaration` and `ExpressionDeclaration`
   entries. `declared_value_domain` says whether a declared column type is read as a number, an instant or neither.
-- `fluxsim mcp --allow-writes` serves fork, export and collect for living clones, each as a prepare tool and a complete
-  tool: `clone_fork_prepare` and `clone_fork_complete`, `clone_export_prepare` and `clone_export_complete`, and
-  `clone_collect_prepare` and `clone_collect_complete`. A fork and an export are planned at a tick and bound to the
-  clone's head through it; a collect's plan is a dry run of the sweep, bound to the forks it would remove, and the
-  complete step refuses when that set changed. They keep the refusals of `fluxsim clone fork`, `clone export` and
-  `clone gc`, read the recorded run only from inside the root, and return no path outside it.
-  `clone_collect_complete` is annotated destructive.
-- The `:` palette of `fluxsim clone tui` takes `fork NAME [AT] [TTL]`, `export DIR [THROUGH]` and `collect [dry-run]`
-  for the selected clone. A fork named by a bare name goes under `.flux/clones` and joins the list; a place that is a
-  clone or lies inside one is refused, and `--read-only` and Windows refuse all three, as they refuse every action.
-
-### Fixed
-
-- `fluxsim clone gc PATH`, where `PATH` is a directory a cut sweep left half removed (`.flux-gc-` and 16 hex digits),
-  finishes the removal, as a sweep of its folder does. It was read as a clone, or as a folder once its `clone.json`
-  was gone, and was not finished.
 
 ## 0.16.1 - 2026-12-15
 
