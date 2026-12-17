@@ -481,6 +481,7 @@ width and the share lies strictly inside it, and a published expression becomes 
 column, with `generates` naming that column. A table that is withheld, or that no
 rule can take, is left out, and `--strict` names it as a statistic the bundle does
 not use.
+The cells of a table that `init` writes as a rule's `distribution` (`binWeights`) are the profile's raw counts, released without noise by the owner's choice, and they travel in the Simulation and in the `ship` archive: its Simulation document, `run/fidelity-input-*.json` and `run/parameter-register.json`.
 
 **One release.** The check judges the tables of one release. Two releases of one
 child table, before and after its rows change, can be subtracted cell by cell, and

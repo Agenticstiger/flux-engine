@@ -54,8 +54,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   the grid, and finds the declared bin that holds it.
 - A fidelity block's `relationships` entry declares rules and expressions over one of the expose's relationships
   (SEAM-FIDELITY-SPEC section 2), read against the contract's relationships and invariants. `verify` records each one
-  as outside, not compared, until FLUX generates across relationships, and a check against a committed slice refuses
-  the block (`FLX-5039`), since a slice holds one table.
+  as outside, not compared, until FLUX generates across relationships, which fails the fidelity leg (`verify` exits 1
+  and `ship` withholds the pack), and a check against a committed slice refuses the block (`FLX-5039`), since a slice
+  holds one table.
 - Kernel 0.2.0 generates a `check` of bounds form that the Simulation names a column for (EXPR-SPEC-2 section 6):
   the column is drawn inside the interval its comparisons leave on each row, over the row's own columns and the rows
   its relationships reach, from the column's bins, levels, declared range or normal family, uniformly at its grain, or
@@ -74,6 +75,7 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   names `joinedRows` in `withoutNoise`: a rule's published share becomes its `target` where its percent band holds it
   strictly inside, and a published expression becomes the `generates` and `distribution` of the one bounds form that
   bounds its column by its parent column. A statistic it cannot place is listed as unused, so `--strict` names it.
+  The parameter register labels each number it writes as resting on the statistic it came from.
 - `fluxsim init` names the tier of the profile it writes a bundle from when the tier is not `full`. A profile of format
   1-7-0 can state that its release was coarsened, that columns were transformed, or that statistics were perturbed; the
   output was the same for all of those, for a `full` profile and for a profile with no `confidentiality` block. It now
@@ -81,6 +83,22 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   shift, permute; 1 statistic perturbed)`, and `--json` holds the same statement under `confidentiality`. A profile of
   the `full` tier, and one with no block, gets neither, and no file of a bundle changes. The line names no column and no
   statistic.
+- flux-stats: public names for units and for relationships. flux-stats now reads profile format `1-8-0` and the
+  `relationships` of a fidelity block, and a release that adds a format or a reader is a new minor line below 1.0
+  (ADR 0009, amendment of 2026-11-21, point 1).
+  `flux_stats.edge_counts.check_edge_counts` takes `units`, which a profiler passes where the table names a unit
+  column: a mapping from each row the check reasons about (`("", "")` for the whole column, `(groupBy, group key)` for
+  a group) to a `RowUnits`, so that every threshold counts distinct non-null units as well as records. A row missing
+  from it, or a count that cannot be true, is refused with `ValueError`; without `units` the check counts records, as
+  before. `RowUnits` holds one row's units in all (`size`), in each partition cell (`cells`) and outside the partition
+  (`below`, `above`); `edge_partition` names that partition, so the profiler counts units in the cells it names, in
+  order. `EdgeStatistic.witness_units` holds, for a `quantile/1`, each group's units below its witness, holding it and
+  above it, and a `quantile/1` given `units` without it is refused. `flux_stats.fidelity.parse_fidelity_block` takes
+  `relations`, an object with the `RelationsSchema` shape (the expose's `relationship(name)`, each answering with a
+  `RelationshipSchema` that names its parent expose and the parent's column types, and the contract's
+  `invariant_ids`); a block that declares a relationship without it is refused. The block it returns holds
+  `relationships`, a tuple of `RelationshipDeclaration` with its `RuleDeclaration` and `ExpressionDeclaration`
+  entries. `declared_value_domain` says whether a declared column type is read as a number, an instant or neither.
 
 ## 0.16.1 - 2026-12-15
 

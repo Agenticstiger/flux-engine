@@ -116,3 +116,14 @@ Beside `ledger`, `gaps` lists the assumptions that stand in for what the profile
 names the file given to `--history`, when there is one. A profile with a noisy history or `nullCount/2` adds its
 entries to `statistics`, and a NULL share set aside for a clique column is named there with the share. See
 [write a bundle from a private release](../how-to/write-a-bundle-from-a-private-release.md).
+
+`artifacts` also holds `confidentiality` when the profile's tier is not `full`, and no such key otherwise. It states the
+profile's own `confidentiality` block as names, classes, pointers and limits, and no measured value:
+
+| Key | Holds |
+|---|---|
+| `classification` | The block's class. |
+| `tier` | The tiers it states: `coarse`, `distorted` or both. |
+| `transforms` | One entry for each transformed column: its `table`, `column`, `kind` and `family`. |
+| `perturbed` | The JSON Pointer of each statistic the owner perturbed before the release, sorted. |
+| `coarsening` | The limits a coarse release kept: `maxBins`, `maxLevels` and `shareStep`. Present only when the block states them. |
