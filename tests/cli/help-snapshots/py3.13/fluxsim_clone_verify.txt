@@ -1,5 +1,5 @@
 usage: fluxsim clone verify [-h] [--through N] [--bundle BUNDLE]
-                            [--state-dir STATE_DIR] [-j]
+                            [--state-dir STATE_DIR] [--from-checkpoint] [-j]
                             clone
 
 Read a clone directory without writing to it and check it. The record: every
@@ -29,7 +29,14 @@ hold; exit 1 when one does not, and for a directory that does not hold
 (FLX-3408), a recorded run that does not generate again (FLX-3407) or whose
 files do not give its run digest (FLX-2110); exit 2 for a --through outside
 the committed ticks, a bundle that is not a directory and a clone with no
-committed tick.
+committed tick. With --from-checkpoint the latest kept checkpoint before
+--through is restored, and only the ticks after it are digested, regenerated
+and compared, so the time follows the tail and not the clone's age. The ticks
+up to the checkpoint stand on its receipt and tree edge, which must give the
+recorded head (FLX-3409), as a resume trusts them, and the ticks after it are
+regenerated from the checkpoint's state, which no leaf binds; the window lines
+are not run. The report says what was not checked, and the command does not
+say the clone holds. With no checkpoint after genesis it checks in full.
 
 examples:
   # read a clone back: its record, the order of its rows and each week's enforced lines
@@ -37,6 +44,9 @@ examples:
 
   # the same through tick 14, as JSON
   fluxsim clone verify ./clone --through 14 --json
+
+  # check only the ticks after the latest checkpoint, so the time follows the tail
+  fluxsim clone verify ./clone --from-checkpoint
 
 arguments:
   clone                 the clone directory
@@ -51,6 +61,9 @@ options:
                         the run-state directory of the recorded run (default:
                         the one the clone started from, an absolute path in
                         its source.json)
+  --from-checkpoint     restore the latest kept checkpoint before --through
+                        and check only the ticks after it; the window lines
+                        are not run
   -j, --json            emit machine-readable JSON
 
 docs: https://agenticstiger.github.io/flux/engine/reference/cli/clone.html

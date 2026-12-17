@@ -96,7 +96,9 @@ from flux_engine.clone.events import OPS, ContinuedEvent
 from flux_engine.clone.run import (
     CloneUsageError,
     _genesis,
+    _receipt_entries,
     _require_same_clone,
+    _restore_latest,
     _Stream,
     _World,
 )
@@ -218,7 +220,7 @@ class LineResult:
 
 @dataclass(frozen=True)
 class WindowReport:
-    """One window: its number, its first and last tick, whether it is cut short by the clone's end, its lines."""
+    """One window: its number, its first and last tick, whether it is cut short (by the clone's end, or at its start by a checkpoint), its lines."""
 
     window: int
     first: int
@@ -255,6 +257,8 @@ class RecordReport:
 
     verified_through: int
     failing: Optional[Tuple[int, Optional[str]]] = None
+    #: The first tick regenerated and compared: 1, or the tick after the checkpoint a check restored.
+    verified_from: int = 1
 
     @property
     def status(self) -> str:
@@ -264,7 +268,12 @@ class RecordReport:
         found = (
             None if self.failing is None else {"tick": self.failing[0], "stream": self.failing[1]}
         )
-        return {"status": self.status, "verifiedThrough": self.verified_through, "failing": found}
+        return {
+            "status": self.status,
+            "verifiedFrom": self.verified_from,
+            "verifiedThrough": self.verified_through,
+            "failing": found,
+        }
 
 
 @dataclass(frozen=True)
@@ -277,12 +286,14 @@ class OrderReport:
 
     failing: Optional[Tuple[int, str, Optional[int]]] = None
     checked_through: int = 0
+    #: The last tick not checked before the first one that was: 0, or the tick a check restored.
+    checked_after: int = 0
 
     @property
     def status(self) -> str:
         if self.failing is not None:
             return FAIL
-        return PASS if self.checked_through else NOT_CHECKED
+        return PASS if self.checked_through > self.checked_after else NOT_CHECKED
 
     def as_document(self) -> Dict[str, Any]:
         found = (
@@ -290,7 +301,7 @@ class OrderReport:
             if self.failing is None
             else {"tick": self.failing[0], "stream": self.failing[1], "row": self.failing[2]}
         )
-        return {"status": self.status, "failing": found}
+        return {"status": self.status, "failing": found, "checkedAfter": self.checked_after}
 
 
 @dataclass(frozen=True)
@@ -344,6 +355,31 @@ class VerifyReport:
     entries: Mapping[str, Any] = field(
         default_factory=lambda: {"status": "none", "detail": "no entries", "count": 0}
     )
+    #: Set for a check from a checkpoint: the tick of the checkpoint it restored and the head it stood
+    #: at. Ticks ``1..tick`` were not regenerated or digested again, and no window line was run.
+    from_checkpoint: Optional[Tuple[int, str]] = None
+
+    @property
+    def full(self) -> bool:
+        """Whether every tick was regenerated and every window's lines run: ``False`` for a check from a checkpoint."""
+        return self.from_checkpoint is None
+
+    @property
+    def skipped(self) -> Tuple[str, ...]:
+        """What a check from a checkpoint did not do, in words; none for a full check."""
+        if self.from_checkpoint is None:
+            return ()
+        tick = self.from_checkpoint[0]
+        end = self.through if self.record.status == PASS else self.record.verified_through
+        regenerated = f"{tick + 1}-{end}" if end > tick else f"after {tick} (none held)"
+        return (
+            f"ticks 1-{tick} were not digested again or regenerated: their leaves, the receipt and the "
+            "tree edge are read from the directory, so they bind nobody who can write it",
+            "the window lines were not run: a checkpoint holds no versions table",
+            f"ticks {regenerated} were regenerated from the checkpoint's state, which no "
+            "leaf binds: whoever can write the directory can forge it (ADR 0043 section 4)",
+            "the checkpoint's row counts were not compared with the segments of the ticks before it",
+        )
 
     @property
     def bundle_head(self) -> Optional[str]:
@@ -377,7 +413,7 @@ class VerifyReport:
         return {
             "cloneId": self.clone_id,
             "through": self.through,
-            "head": self.bundle_head,
+            "head": None if self.from_checkpoint is not None else self.bundle_head,
             "storedHead": self.head,
             "tickMs": str(self.tick_ms),
             "ok": self.ok,
@@ -393,6 +429,14 @@ class VerifyReport:
             "notChecked": None if self.not_checked is None else self.not_checked.as_document(),
             "privacyReceipt": dict(self.privacy_receipt),
             "entries": dict(self.entries),
+            "fromCheckpoint": (
+                None
+                if self.from_checkpoint is None
+                else {"tick": self.from_checkpoint[0], "head": self.from_checkpoint[1]}
+            ),
+            "windowLines": "checked" if self.from_checkpoint is None else "not-checked",
+            "scope": "full" if self.from_checkpoint is None else "from-checkpoint",
+            "skipped": list(self.skipped),
         }
 
 
@@ -885,6 +929,7 @@ def verify_clone(
     through: Optional[int] = None,
     bundle_dir: Union[str, Path, None] = None,
     state_dir: Union[str, Path, None] = None,
+    from_checkpoint: bool = False,
 ) -> VerifyReport:
     """Check the clone in *clone_dir* through tick *through* (its committed tick by default), writing nothing.
 
@@ -894,8 +939,21 @@ def verify_clone(
     clone holds. When the record line holds, the report's head is the one the bundle gives; when it
     fails, only the stored head is known (:attr:`VerifyReport.bundle_head` is ``None``). *through* must be
     from 1 to the committed tick, and the bundle a directory (a usage error otherwise).
+
+    With *from_checkpoint* the world is restored from the latest kept checkpoint before *through*
+    and only the ticks after it are digested, regenerated and compared, so the time follows the
+    tail and not the clone's age. The ticks up to the checkpoint rest on its tree edge, which must
+    give the recorded head (``FLX-3409`` otherwise), as a resume trusts them; the window lines are
+    not run, since the versions table they read is made by every step from genesis, and the report
+    says so. A clone with no checkpoint after genesis is checked in full.
     """
-    return regenerate(clone_dir, through=through, bundle_dir=bundle_dir, state_dir=state_dir).report
+    return regenerate(
+        clone_dir,
+        through=through,
+        bundle_dir=bundle_dir,
+        state_dir=state_dir,
+        from_checkpoint=from_checkpoint,
+    ).report
 
 
 def _read_entries(world: _World, directory: CloneDirectory) -> Tuple[List[bytes], List[str]]:
@@ -979,11 +1037,13 @@ def regenerate(
     bundle_dir: Union[str, Path, None] = None,
     state_dir: Union[str, Path, None] = None,
     keep_steps: bool = False,
+    from_checkpoint: bool = False,
 ) -> Regenerated:
     """:func:`verify_clone`, keeping the regenerated world and versions tables it checked with.
 
     With *keep_steps* each pair also keeps the steps it put in its table (:attr:`_Pair.applied`),
-    which ``clone export`` replays on the history's generated rows.
+    which ``clone export`` replays on the history's generated rows. *from_checkpoint* is
+    :func:`verify_clone`'s; the export and the fork regenerate the whole clone and never set it.
     """
     directory = CloneDirectory.open(clone_dir)
     with directory:
@@ -991,12 +1051,8 @@ def regenerate(
         source = directory.read_source()
         last = _last_tick(through, directory.committed_tick())
         where = _sources_of(source, bundle_dir, state_dir)
-        try:
-            directory.check()
-        except CloneDirectoryError as error:
-            raise CloneDirectoryError(
-                f"the clone directory does not hold: {printable(error.detail)}"
-            ) from error
+        if not from_checkpoint:
+            _check_directory(directory, 0)
         if not Path(where.bundle).is_dir():
             # Nothing was checked against it, so this is a usage error (exit 2), not a clone
             # that does not hold.
@@ -1019,8 +1075,17 @@ def regenerate(
             raise CloneDirectoryError(
                 f"the clone's genesis leaf is not the one the recorded run digest {world.run_digest} gives"
             )
+        restored = 0
+        if from_checkpoint:
+            # A checkpoint at ``last`` would leave nothing to check, so one before it is taken.
+            restored = (
+                _restore_latest(world, directory, _receipt_entries(directory), limit=last - 1) or 0
+            )
+            _check_directory(directory, restored)
+            if restored:
+                _stand_at(world, pairs, restored)
         head = leaf_mod.head(leaves[: last + 1])
-        record, order, windows = _walk(world, directory, pairs, last, leaves)
+        record, order, windows = _walk(world, directory, pairs, last, leaves, start=restored)
         skipped = None
         if record.failing is not None:
             first = record.failing[0]
@@ -1045,8 +1110,33 @@ def regenerate(
             tick_ms=world.tick_ms,
             not_checked=skipped,
             entries=_entries_line(world, stored, problems, last, directory.committed_tick()),
+            from_checkpoint=(
+                (restored, leaf_mod.head(leaves[: restored + 1])) if restored else None
+            ),
         )
         return Regenerated(report, world, tuple(pairs), dict(source), where.bundle, where.state)
+
+
+def _check_directory(directory: CloneDirectory, after: int) -> None:
+    """The directory's own check of the ticks after *after*, its refusal worded as a verify says it."""
+    try:
+        directory.check(after)
+    except CloneDirectoryError as error:
+        raise CloneDirectoryError(
+            f"the clone directory does not hold: {printable(error.detail)}"
+        ) from error
+
+
+def _stand_at(world: _World, pairs: Sequence[_Pair], tick: int) -> None:
+    """Set each pair where the restored world stands at *tick*: its rows placed, and told of no step.
+
+    No pair is told of a step in a check from a checkpoint (the window lines that read them are
+    not run), so the table each holds stays the recorded one.
+    """
+    placed = world.rows()
+    for pair in pairs:
+        pair.stream.observe = None
+        pair.placed = placed[pair.events_id]
 
 
 @dataclass
@@ -1065,16 +1155,22 @@ class _WalkState:
     record_failure: Optional[Tuple[int, Optional[str]]] = None
     first_tick: int = 1
     verified: int = 0
+    #: Whether the windows' lines are run: not in a check that starts after genesis.
+    lines: bool = True
 
     @classmethod
-    def start(cls, world: _World, pairs: Sequence[_Pair]) -> "_WalkState":
-        return cls(
+    def start(cls, world: _World, pairs: Sequence[_Pair], begin: int = 0) -> "_WalkState":
+        state = cls(
             world,
             pairs,
             {pair.events_id: None for pair in pairs},
             {pair.events_id: [] for pair in pairs},
             {pair.events_id: [] for pair in pairs},
+            first_tick=begin + 1,
+            verified=begin,
+            lines=begin == 0,
         )
+        return state
 
 
 def _check_pair_tick(
@@ -1130,6 +1226,10 @@ def _place(state: _WalkState, held_rows: Mapping[str, List[_Row]]) -> None:
     """Add a held tick's rows and their numbers in the stream to the window being built."""
     for pair in state.pairs:
         rows = held_rows.get(pair.events_id, [])
+        if not state.lines:
+            # No line reads the window's rows; only the count of rows placed goes on.
+            pair.placed += len(rows)
+            continue
         base = pair.stream.genesis_rows + pair.placed
         state.window_rows[pair.events_id].extend(rows)
         state.window_numbers[pair.events_id].extend(range(base, base + len(rows)))
@@ -1137,11 +1237,16 @@ def _place(state: _WalkState, held_rows: Mapping[str, List[_Row]]) -> None:
 
 
 def _close_window(state: _WalkState, window: int, last_in_window: int, partial: bool) -> None:
-    """Close the window being built, from the walk's first tick to *last_in_window*, and add its report."""
+    """Close the window being built, from the walk's first tick to *last_in_window*, and add its report.
+
+    A window a check from a checkpoint starts inside is partial too: it holds ticks the check did not walk.
+    """
+    if not state.lines and window_of(state.first_tick - 1, state.world.tick_ms) == window:
+        partial = True
     state.windows.append(
         _finish_window(
             state.world,
-            state.pairs,
+            state.pairs if state.lines else (),
             window,
             state.first_tick,
             last_in_window,
@@ -1158,16 +1263,21 @@ def _walk(
     pairs: Sequence[_Pair],
     last: int,
     leaves: Sequence[bytes],
+    start: int = 0,
 ) -> Tuple[RecordReport, OrderReport, List[WindowReport]]:
     """Check ticks ``1..last`` in turn, and stop at the first tick whose stored bytes are not the bundle's.
 
     The ticks before it are checked, as is the order of its own rows, and the window they fall in
     is reported cut short. Ticks from it on are not checked beyond the record line:
     :attr:`VerifyReport.checked_through` and :attr:`VerifyReport.not_checked` say so.
+
+    With *start* above 0 the world stands at that tick (restored from a checkpoint) and only ticks
+    ``start + 1..last`` are walked: the record and the order are checked, the windows are laid out
+    from the first tick walked, and no window line runs.
     """
     tick_ms = world.tick_ms
-    state = _WalkState.start(world, pairs)
-    for k in range(1, last + 1):
+    state = _WalkState.start(world, pairs, start)
+    for k in range(start + 1, last + 1):
         held_rows = _check_tick(state, directory, leaves, k)
         if state.record_failure is not None:
             if state.first_tick < k:
@@ -1181,8 +1291,8 @@ def _walk(
             _close_window(state, window, k, partial)
             state.first_tick = k + 1
     return (
-        RecordReport(state.verified, state.record_failure),
-        OrderReport(state.order_failure, state.verified),
+        RecordReport(state.verified, state.record_failure, start + 1),
+        OrderReport(state.order_failure, state.verified, start),
         state.windows,
     )
 
