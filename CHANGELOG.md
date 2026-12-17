@@ -30,6 +30,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `permute` (`fluxsim init` exited 1 with FLX-3105). flux-spec 0.6.1 accepts them, so `init` writes a bundle from such a
   contract and a profile of any tier, and `plan`, `run --verify` and `replay` accept it. flux-spec 0.6.0 is refused at
   import, like any release outside the range. No run, plan or digest changes.
+- A key laid out on a grid works out the grid point of a drawn date or decimal against the kind names held as module
+  constants, as the inverse function already did, in place of two enum lookups for every value. The function takes
+  about a tenth of the time it took for a date or an integer. No run, plan or digest changes.
 
 ### Added
 
