@@ -184,6 +184,68 @@ def test_behind_fail_refuses_a_tick_a_whole_tick_late(recorded: Recorded, tmp_pa
     assert report.tick == 3  # without --behind fail it catches up and never skips a tick
 
 
+@pytest.mark.parametrize("step_ms", [HOUR_MS, -HOUR_MS], ids=["forward", "back"])
+def test_a_step_of_the_wall_clock_does_not_move_a_live_tick(
+    recorded: Recorded, tmp_path: Path, step_ms: int
+) -> None:
+    g_ms = _world_of(recorded, tick_ms=2000).g_ms
+    fake = FakeClock(world_ms=g_ms)  # the time of day is G at the start: tick k is due k * 2 s on
+
+    def step() -> None:
+        fake.world_ms += step_ms  # the wall clock is set an hour on, or back, at every sleep
+
+    fake.on_sleep = step
+    report = _start(
+        recorded,
+        tmp_path,
+        "stepped",
+        tick_ms=2000,
+        pace="live",
+        ticks=5,
+        behind="fail",
+        clock=fake.clock(),
+    )
+    assert report.tick == 5
+    assert sum(fake.slept) == pytest.approx(10.0)
+
+
+def test_a_live_clone_catches_up_after_the_machine_sleeps(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    g_ms = _world_of(recorded, tick_ms=2000).g_ms
+    fake = FakeClock(world_ms=g_ms)
+    asleep = [
+        0.0
+    ]  # seconds the machine slept: the time of day and the boot clock moved, not monotonic
+
+    def nap() -> None:
+        if not asleep[0]:
+            asleep[0] = 60.0
+            fake.world_ms += 60_000
+
+    fake.on_sleep = nap
+    clock = WallClock(
+        fake.monotonic, fake.sleep, fake.now_ms, since_boot=lambda: fake.now + asleep[0]
+    )
+    with pytest.raises(CloneError, match="late"):
+        _start(
+            recorded,
+            tmp_path,
+            "napped",
+            tick_ms=2000,
+            pace="live",
+            ticks=5,
+            behind="fail",
+            clock=clock,
+        )
+
+
+def test_the_live_clock_counts_a_sleep_of_the_machine_and_a_fake_clock_stands_for_it() -> None:
+    assert WallClock().elapsed() >= 0
+    assert WallClock(lambda: 7.0).elapsed() == 7.0
+    assert WallClock(lambda: 7.0, since_boot=lambda: 9.0).elapsed() == 9.0
+
+
 def test_a_sigterm_mid_run_commits_the_tick_in_hand_and_stops(
     recorded: Recorded, tmp_path: Path
 ) -> None:

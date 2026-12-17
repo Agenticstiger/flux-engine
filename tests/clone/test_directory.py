@@ -669,6 +669,29 @@ def test_enospc_at_fsync_while_appending_a_leaf_is_flx_3408(
         assert refused.value.code.code == "FLX-3408" and "ENOSPC" in refused.value.detail
 
 
+def test_a_ticks_manifest_and_a_checkpoint_receipt_are_flushed_to_the_drive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The manifest commits a tick and the receipt commits a checkpoint: each is flushed through the
+    # drive's own cache, which on macOS takes F_FULLFSYNC, and so is the directory that holds its
+    # rename. The stream files before the manifest take the same flush along; the leaf line after
+    # it is plain, as repair writes it back from the manifest.
+    with make(tmp_path / "c") as directory:
+        real = safeio.sync_file
+        asked: "list[bool]" = []
+
+        def sync_file(descriptor: int, *, to_drive: bool = False) -> None:
+            asked.append(to_drive)
+            real(descriptor, to_drive=to_drive)
+
+        monkeypatch.setattr(safeio, "sync_file", sync_file)
+        commit(directory, 1)
+        assert asked.count(True) == 2 and asked[-1] is False  # the manifest and its directory
+        asked.clear()
+        directory.write_receipt(b"{}\n")
+        assert asked == [True, True]  # the staged receipt, then its directory
+
+
 # -- a segment manifest names the clone's streams ----------------------------------------------
 
 
@@ -747,10 +770,10 @@ def test_a_handle_whose_write_failed_takes_no_further_write(
     with make(root) as directory:
         real = safeio.write_bytes_atomic
 
-        def fail_on_manifest(path: object, data: bytes) -> Path:
+        def fail_on_manifest(path: object, data: bytes, **kwargs: bool) -> Path:
             if str(path).endswith(".manifest.json"):
                 raise OSError(errno.EIO, "boom")
-            return real(path, data)  # type: ignore[arg-type]
+            return real(path, data, **kwargs)  # type: ignore[arg-type]
 
         monkeypatch.setattr(safeio, "write_bytes_atomic", fail_on_manifest)
         with pytest.raises(CloneDirectoryError, match="EIO"):

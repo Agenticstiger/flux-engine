@@ -1236,8 +1236,12 @@ class CloneDirectory:
         try:
             for name in names:
                 safeio.write_bytes_atomic(self._stream_path(name, k), streams[name])
+            # The manifest is the commit, and the flush that makes it durable takes the stream
+            # files before it along; the leaf line is plain, as repair writes it back from the manifest.
             safeio.write_bytes_atomic(
-                self._manifest_path(k), _segment_manifest_bytes(k, parts, leaf) + b"\n"
+                self._manifest_path(k),
+                _segment_manifest_bytes(k, parts, leaf) + b"\n",
+                to_drive=True,
             )
             self._append_leaf(leaf)
         except BaseException:
@@ -1271,7 +1275,7 @@ class CloneDirectory:
         if not stat.S_ISREG(os.lstat(path).st_mode):
             raise CloneDirectoryError(f"{CHECKPOINT_RECEIPT} is not a plain file")
         os.unlink(path)
-        safeio._fsync_directory(self._root)
+        safeio._fsync_directory(self._root, to_drive=True)
 
     @_guarded_io
     def write_receipt(self, data: bytes) -> None:
@@ -1279,7 +1283,7 @@ class CloneDirectory:
         self._require_writer()
         _real_dir(self._root, create=False)
         try:
-            safeio.write_bytes_atomic(self._root / CHECKPOINT_RECEIPT, data)
+            safeio.write_bytes_atomic(self._root / CHECKPOINT_RECEIPT, data, to_drive=True)
         except BaseException:
             self._broken = True
             raise
@@ -1290,7 +1294,7 @@ class CloneDirectory:
         with stream:
             stream.write(leaf + b"\n")
             stream.flush()
-            os.fsync(stream.fileno())
+            safeio.sync_file(stream.fileno())
 
     @_guarded_io
     def repair(self) -> None:
@@ -1325,7 +1329,7 @@ class CloneDirectory:
             )
             try:
                 os.ftruncate(descriptor, size)
-                os.fsync(descriptor)
+                safeio.sync_file(descriptor, to_drive=True)
             finally:
                 os.close(descriptor)
         for tick in range(keep, committed + 1):
