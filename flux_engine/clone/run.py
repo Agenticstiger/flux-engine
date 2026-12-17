@@ -28,8 +28,9 @@ has no value before the version closes, so an events emit that carries one is re
 
 **Pace, signals and stop conditions** are outside every digest. ``max`` never waits, ``realtime``
 and ``xN`` map world time to wall time from an anchor reset at each call, ``live`` catches up and
-then follows the wall clock. ``SIGINT`` and ``SIGTERM`` ask the run to stop: the tick in hand is
-committed, then the run ends and says the tick it paused at.
+then follows the wall clock as it read at that anchor, on a clock that is never stepped and counts
+a sleep of the machine (a later step of the wall clock does not move a tick). ``SIGINT`` and ``SIGTERM`` ask the run to stop: the tick in hand
+is committed, then the run ends and says the tick it paused at.
 
 **Checkpoints and resume** (ADR 0043 section 4, :mod:`flux_engine.clone.checkpoint`). A start
 writes the genesis checkpoint; a run writes one after a committed tick every
@@ -48,6 +49,7 @@ import dataclasses
 import os
 import re
 import signal
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -163,13 +165,41 @@ class CloneUsageError(CloneError):
     """A bad argument of a clone command: a pace, a stop condition or a tick that is not usable."""
 
 
+#: A clock that is never stepped and goes on counting while the machine sleeps: ``CLOCK_BOOTTIME``
+#: on Linux, ``CLOCK_MONOTONIC`` on macOS (where ``time.monotonic`` stops during a sleep).
+_SINCE_BOOT: Optional[int] = getattr(
+    time,
+    "CLOCK_BOOTTIME",
+    getattr(time, "CLOCK_MONOTONIC", None) if sys.platform == "darwin" else None,
+)
+
+
+def _since_boot() -> float:
+    """Seconds on :data:`_SINCE_BOOT`, or ``time.monotonic`` where there is no such clock."""
+    if _SINCE_BOOT is None:
+        return time.monotonic()
+    return time.clock_gettime(_SINCE_BOOT)
+
+
 @dataclass(frozen=True)
 class WallClock:
-    """The wall clock a paced run reads: monotonic seconds, a sleep, and the time of day in ms."""
+    """The wall clock a paced run reads: monotonic seconds, a sleep, and the time of day in ms.
+
+    *since_boot* is the clock ``live`` follows the time of day on: one that a step of the wall
+    clock does not move and a sleep of the machine does not stop. Left out, it is the system's
+    such clock with the default *monotonic*, and *monotonic* itself with any other.
+    """
 
     monotonic: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
     now_ms: Callable[[], int] = lambda: time.time_ns() // 1_000_000  # noqa: E731
+    since_boot: Optional[Callable[[], float]] = None
+
+    def elapsed(self) -> float:
+        """Seconds on *since_boot* (see the class)."""
+        if self.since_boot is not None:
+            return self.since_boot()
+        return _since_boot() if self.monotonic is time.monotonic else self.monotonic()
 
 
 @dataclass(frozen=True)
@@ -1181,6 +1211,8 @@ class _Steer:
         #: Milliseconds the tick last waited for was late (0 when it was early or on time).
         self.lag_ms = 0
         self.anchor_wall = 0.0
+        self.anchor_elapsed = 0.0
+        self.anchor_now_ms = 0
         self.anchor_tick = 0
         self.anchor_world_ms = 0
         self.state: Dict[str, bool] = {}
@@ -1192,6 +1224,8 @@ class _Steer:
     def reset_anchor(self) -> None:
         """Start the pace again from here, as a start does."""
         self.anchor_wall = self.clock.monotonic()
+        self.anchor_elapsed = self.clock.elapsed()
+        self.anchor_now_ms = self.clock.now_ms()
         self.anchor_tick = self.directory.committed_tick()
         self.anchor_world_ms = self.world.g_ms + self.anchor_tick * self.world.tick_ms
         self.state = {}
@@ -1314,7 +1348,14 @@ class _Steer:
             )
             late = Fraction(self.clock.monotonic()) - due
             return -late, late, Fraction(self.world.tick_ms, 1000) / self.pace.factor
-        wait = Fraction(end_ms - self.clock.now_ms(), 1000)
+        # The time of day is read once, at the anchor, and then followed on a clock that is never
+        # stepped and counts a sleep of the machine: a step of the wall clock (a time sync, a
+        # manual change) does not move a tick, and after a sleep the clone catches up.
+        now_ms = (
+            Fraction(self.anchor_now_ms)
+            + (Fraction(self.clock.elapsed()) - Fraction(self.anchor_elapsed)) * 1000
+        )
+        wait = (end_ms - now_ms) / 1000
         if wait > 0:
             self.state["caught_up"] = True
         return wait, -wait, Fraction(self.world.tick_ms, 1000)
