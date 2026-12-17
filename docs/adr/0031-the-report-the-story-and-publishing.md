@@ -6,7 +6,7 @@ title: "ADR 0031: the report, the story and publishing"
 
 ## Status
 
-Proposed 2026-11-22, for review. The evidence report gains a section, the CLI gains a command, and
+Accepted 2026-11-24, shipped in 0.10.0; proposed 2026-11-22. The evidence report gains a section, the CLI gains a command, and
 the sink registry gains writers behind a new `[publish]` extra. No run digest and no file of a run
 moves: the streams, the plan, the receipt and every existing sink's receipt keep their bytes.
 `EVIDENCE.md`, which `ship` writes, does change for every run shipped with a profile, since it gains

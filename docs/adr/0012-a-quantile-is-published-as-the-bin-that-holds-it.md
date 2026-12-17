@@ -23,6 +23,10 @@ statistic's groups, and the part of the declared range beyond a published
 **Amended 2026-11-18:** where a table names a unit column, every threshold counts units (see the
 amendment "units" below).
 
+**Amended 2026-12-17:** the status says what is built and what is not.
+
+**Built:** the publication rule, the bins declared on the property, the check before a quantile leaves, and the threshold that counts units where a table names a unit column, recorded as the table's `unit` in profile format `1-8-0`, the unit being named in the owner's disclosure configuration. **Not built:** a unit column in the FLUID contract, which waits for a change to FLUID.
+
 ## Context
 
 A `quantile/1` group publishes the order statistic itself, the witness, with

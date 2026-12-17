@@ -20,6 +20,10 @@ last frames and the hello now say what was built.
 **Amended 2026-11-29:** section 3 now says what section 5 decides: the limits change no row byte and are
 recorded and digested with the mechanism in the plan's `generators` member, beside `environmentDigest`.
 
+**Amended 2026-12-17:** the status says what is built and what is not.
+
+**Built:** the worker, its confinement on macOS and on Linux, the protocol's hello, statement, generate and stop frames, and the limits. **Not built:** section 4 step 3, the engine handing a plugin the bytes of its model from the store.
+
 ## Context
 
 **What a plugin can do today.** ADR 0032 decides which code loads (one pinned entry point in an installed

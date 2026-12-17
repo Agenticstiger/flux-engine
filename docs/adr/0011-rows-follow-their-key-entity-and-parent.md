@@ -58,6 +58,10 @@ keyed by the key, under kernel `0.1.0` and `0.2.0`, so a ticket's rows carry one
 and store. A `to` column that is a foreign key draws the foreign key's own statistics and takes the parent's nearest
 key. A dependency with `bothWays` is refused with `FLX-6210` until a later step. Nothing in `fluid profile` changes.
 
+**Amended 2026-12-17:** the status says what is built and what is not.
+
+**Built:** step 1 (reference dimensions) and step 2 (one-way dependencies); step 3's rules over a relationship, with its bounds forms and shares below 100 %, on kernel 0.2.0; and its statistics side, in profile format `1-8-0`, with the check before the tables leave. **Not built:** a noisy form of the joined-row tables; the fidelity check on them, since the verifier still records each joined-row statistic as outside; a rule that determines a foreign key, a copy of one included, which stays `FLX-6210` ([ADR 0022](./0022-rows-read-their-linked-rows.md) says which copies generate); a dependency with `bothWays` or with a lower bound above zero; and step 3 on kernel 0.1.0, which keeps `FLX-6210`.
+
 ## Context
 
 FLUX generates the tables of a contract together (KERNEL-SPEC section 8.1): every foreign key
