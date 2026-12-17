@@ -43,6 +43,7 @@ digesting stay where KERNEL-SPEC §8 and §9 put them.
 from __future__ import annotations
 
 import math
+import sys
 from bisect import bisect_right
 from dataclasses import dataclass, replace
 from datetime import date
@@ -223,6 +224,10 @@ def clear_memos() -> None:
 
     clear_sources()
     clear_chains()
+    # A run that looked up no per-run table never loaded the module, and has nothing handed to forget.
+    handed = sys.modules.get("flux_engine.generator.handover")
+    if handed is not None:
+        handed.clear()
 
 
 def _exact(value: Decimal) -> _Exact:
