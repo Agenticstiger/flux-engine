@@ -5400,6 +5400,20 @@ def _dated_cited(
             yield key, entry, member, tokens, how
 
 
+def _joined_labels(
+    profile: Mapping[str, Any], numbers: Sequence[Tuple[Tuple[str, ...], Tuple[str, ...], str]]
+) -> List[Tuple[Tuple[str, ...], Basis]]:
+    """The source of the numbers written from the profile's joined-row statistics.
+
+    Each rests on the statistic it was read from, cited with its definition when it lands in a
+    registered one. A number the bundle already held is not among *numbers*: it keeps its label.
+    """
+    return [
+        (place, from_profile(tokens, cited_definition(profile, tokens)))
+        for place, tokens, _note in numbers
+    ]
+
+
 def _register_labels(
     world_id: str,
     persona_id: str,
@@ -6335,7 +6349,7 @@ def _draft_documents(
         spread.unused + histories.unused + dated.unused + joined.unused,
         spread.records,
     )
-    joined.merge_into(emits)
+    joined_numbers = joined.written_numbers(joined.merge_into(emits))
     simulation = _simulation_document(contract, planned.authored, namespace, layers.window, team)
     contract_ids = {
         str(expose.get("exposeId")) for expose in contract["exposes"] if isinstance(expose, Mapping)
@@ -6353,7 +6367,8 @@ def _draft_documents(
         reading.noisy,
         _namespace_labels(
             namespace, spread, dated, reading.profile, declared is not None, histories.derived
-        ),
+        )
+        + _joined_labels(reading.profile, joined_numbers),
     )
     # The register counts numbers as the engine reads the files back (a YAML
     # float is an exact decimal there), so it is built from that reading.

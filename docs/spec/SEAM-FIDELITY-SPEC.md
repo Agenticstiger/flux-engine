@@ -725,7 +725,7 @@ checks these tables before it publishes them, and section 5 where they are writt
 
 The verifier compares a property from one emit's synthetic rows, and these statistics also need the parent's. Until
 FLUX generates across relationships, the profile path records each declared relationship statistic as outside, with
-that reason, under the id `relationship:<name>:rule:<rule>` or `relationship:<name>:expression:<index>`, and the slice path refuses the declaration (`FLX-5039`), since a committed slice holds one table. A sampled `verify` names them among the statistics it does not estimate (SAMPLE-SPEC), and the scorecard does not list them (SCORECARD-SPEC).
+that reason, under the id `relationship:<name>:rule:<rule>` or `relationship:<name>:expression:<index>`, and the slice path refuses the declaration (`FLX-5039`), since a committed slice holds one table. A block that declares relationship statistics therefore cannot pass `verify` or `ship` until FLUX generates across relationships: the fidelity leg fails (`verify` exits 1) and `ship` withholds the pack (`FLX-8001`). A sampled `verify` names them among the statistics it does not estimate (SAMPLE-SPEC), and the scorecard does not list them (SCORECARD-SPEC).
 
 ## 3. Digests
 
