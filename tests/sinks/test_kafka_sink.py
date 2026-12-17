@@ -1386,6 +1386,28 @@ def test_a_batch_of_wide_rows_holds_fewer_of_them(width: int, rows: int) -> None
     assert kafka.rows_per_batch([1, "x" * width, None]) == rows
 
 
+def test_a_stream_that_widens_after_its_first_row_does_not_hold_a_batch_of_the_wide_rows(
+    kept: Kept,
+) -> None:
+    broker = FakeBroker()
+    sink = _sink(kept, target_of(broker), "site")
+    sink.open(_header(sink))
+    rows = kept_rows(kept, "site")[:40]
+    for row in rows[1:]:
+        row[1] = "x" * 200_000
+    held: List[int] = []
+    take = sink._take_pending
+
+    def spy() -> None:
+        held.append(len(sink._pending))
+        take()
+
+    sink._take_pending = spy  # type: ignore[method-assign]
+    for row in rows:
+        sink.write(row)
+    assert held and max(held) <= kafka.rows_per_batch(rows[1]) + 16, held
+
+
 @pytest.mark.parametrize("batch", [1, 10, 4096])
 def test_an_unpaced_stream_commits_where_its_age_checks_fall_whatever_the_batch(
     kept: Kept, monkeypatch: pytest.MonkeyPatch, batch: int

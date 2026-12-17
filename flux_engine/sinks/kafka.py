@@ -174,6 +174,9 @@ OPTIONS: Tuple[str, ...] = (
 )
 FAMILIES: Tuple[str, ...] = ("topic.", "key.", "timestamp.")
 
+#: Rows between looks at a batch's width, less one (a mask: 16 rows).
+_WIDTH_EVERY = 15
+
 #: How many unpaced records are sent between two checks of the age of the open transaction.
 _AGE_EVERY = 1024
 #: The share of ``transaction-timeout`` an unpaced stream's single transaction may use up.
@@ -1117,6 +1120,10 @@ class KafkaSink:
         pending = self._pending
         if not pending:
             self._batch_rows = rows_per_batch(row)
+        elif not len(pending) & _WIDTH_EVERY:
+            # A stream can widen after its first row: look again, so a batch of what follows
+            # stays within the bytes a batch is meant to hold.
+            self._batch_rows = min(self._batch_rows, rows_per_batch(row))
         pending.append(row)
         if len(pending) >= self._batch_rows:
             self._take_pending()
