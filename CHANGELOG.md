@@ -64,6 +64,19 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   finishes the removal, as a sweep of its folder does. It was read as a clone, or as a folder once its `clone.json`
   was gone, and was not finished.
 
+### Changed
+
+  `permute` (`fluxsim init` exited 1 with FLX-3105). flux-spec 0.6.1 accepts them, so `init` writes a bundle from such a
+  contract and a profile of any tier, and `plan`, `run --verify` and `replay` accept it. flux-spec 0.6.0 is refused at
+  import, like any release outside the range. No run, plan or digest changes.
+- `clone fork` makes a fork's stream files as file clones where the filesystem has them (APFS, and btrfs or XFS with
+  reflinks), through `fclonefileat(2)` on macOS and `ioctl(FICLONE)` on Linux, so the copy time stays about the same
+  as the clone grows: 20 ticks of 21 MB took 51 ms and 20 ticks of 336 MB took 67 ms, against 97 ms and 1153 ms by
+  plain copy on APFS, on a loaded machine. A filesystem or a pair of folders that cannot clone gets a plain copy, as
+  before, and the files are the same bytes either way. A clone is made only of a stream file that is the file the fork
+  checked: one that was written after the check is refused. The fork still verifies its parent through the tick first,
+  so that time is unchanged; a fork now flushes the drive's cache once at its end, not once a tick.
+
 ## 0.17.0 - 2026-12-17
 
 A minor release. Profile format `1-8-0` carries a relationship's statistics over its joined rows, and kernel 0.2.0

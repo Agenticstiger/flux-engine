@@ -9,6 +9,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import stat
 import tracemalloc
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
@@ -966,3 +967,24 @@ def test_a_target_under_a_second_spelling_of_the_base_is_inside_it(
     assert directory_module.is_same_or_inside(alias / "out", base)
     assert directory_module.is_same_or_inside(alias, base)
     assert not directory_module.is_same_or_inside(tmp_path / "elsewhere" / "out", base)
+
+
+def test_the_final_flush_of_a_bulk_writer_holds_a_descriptor_that_can_be_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Windows flushes a handle it can write to, and refuses one it can only read.
+    import fcntl
+
+    seen: "list[int]" = []
+
+    def sync_file(descriptor: int, *, to_drive: bool = False) -> None:
+        if stat.S_ISREG(
+            os.fstat(descriptor).st_mode
+        ):  # a folder is flushed read-only; a file is not
+            seen.append(fcntl.fcntl(descriptor, fcntl.F_GETFL) & os.O_ACCMODE)
+
+    with make(tmp_path / "c") as directory:
+        commit(directory, 1)
+        monkeypatch.setattr(safeio, "sync_file", sync_file)
+        directory.flush_to_drive()
+    assert seen and all(mode != os.O_RDONLY for mode in seen)
