@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -14,13 +15,16 @@ import pytest
 
 from flux_engine.core.errors import FluxError
 from flux_engine.sinks._kafka_records import (
+    BATCH_ROWS,
     ENVELOPE_SOURCE_FIELDS,
     KafkaRecord,
+    RecordBatch,
     RecordBuilder,
     encode_key,
     epoch_ms,
     headers_for,
 )
+from flux_engine.sinks._kafka_serdes import plain_json
 from flux_engine.sinks._kafka_shape import Envelope, ShapeSettings, StreamShape, stream_shapes
 
 FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "kafka-devices"
@@ -432,3 +436,301 @@ def shapes_cache() -> Dict[str, StreamShape]:
     if not _CACHE:
         _CACHE.update(stream_shapes(FIXTURE, "sim-devices", ShapeSettings()))
     return _CACHE
+
+
+# --- a batch of rows, a column at a time -----------------------------------------------------
+
+Built = Tuple[bytes, Any, int, Tuple[Tuple[str, bytes], ...], int]
+
+#: Text the compact JSON writer escapes, or that a template could mistake for its own syntax.
+TRICKY = [
+    "",
+    "plain",
+    'a "quoted" word',
+    "back\\slash",
+    "tab\tnew\nline\rfeed\fbell\b",
+    "\x00\x01\x1f\x7f",
+    "émoji 🚀 and ünïcödé",
+    "  ",
+    "%s %d %% %(name)s",
+    '{"looks":"like json"}',
+]
+
+
+def by_row(
+    shape: StreamShape, rows: Sequence[Sequence[object]], *, last: int, text: bool = True
+) -> List[Built]:
+    """Each row's records from :meth:`RecordBuilder.records`, values serialized as the sink does."""
+    made = builder(shape)
+    serialize = plain_json(shape)
+    found: List[Built] = []
+    for index, row in enumerate(rows):
+        for record in made.records(row, index, last=index == last):
+            value: Any = record.value
+            if text and value is not None:
+                value = serialize(value, topic=shape.topic)
+            found.append((record.key, value, record.timestamp_ms, record.headers, record.row))
+    return found
+
+
+def by_batch(
+    shape: StreamShape,
+    rows: Sequence[Sequence[object]],
+    *,
+    last: int,
+    size: int,
+    text: bool = True,
+    columns_only: bool = False,
+) -> List[Built]:
+    made = builder(shape)
+    if columns_only:
+
+        def refuse(*_: object) -> RecordBatch:
+            raise AssertionError("the rows were built row by row")
+
+        made._by_row = refuse  # type: ignore[method-assign]
+    found: List[Built] = []
+    for start in range(0, len(rows), size):
+        batch = made.batch(rows[start : start + size], start, last=last, text=text)
+        found.extend(zip(*batch, strict=True))
+    return found
+
+
+def same_both_ways(
+    shape: StreamShape,
+    rows: Sequence[Sequence[object]],
+    *,
+    last: Optional[int] = None,
+    columns_only: bool = True,
+) -> List[Built]:
+    """Assert a batch builds what the rows build, at several batch sizes, as text and objects."""
+    final = len(rows) - 1 if last is None else last
+    for text in (True, False):
+        expected = by_row(shape, rows, last=final, text=text)
+        for size in (1, 2, 3, len(rows) or 1):
+            got = by_batch(shape, rows, last=final, size=size, text=text, columns_only=columns_only)
+            assert got == expected, (text, size)
+    return by_row(shape, rows, last=final)
+
+
+def events(count: int) -> List[List[object]]:
+    """Change events of every op, with a delete first, last and twice in a row."""
+    ops = ["d", "c", "u", "d", "d", "c", "u", "u", "c", "d"]
+    rows = []
+    for number in range(count):
+        op = ops[number % len(ops)]
+        firmware = TRICKY[number % len(TRICKY)]
+        rows.append(
+            [
+                number,
+                number % 7,
+                op,
+                f"2024-03-{number % 28 + 1:02d}",
+                f"2024-04-{number % 28 + 1:02d}",
+                None if op == "c" else firmware,
+                None if op == "d" else firmware + "'",
+            ]
+        )
+    return rows
+
+
+def test_a_batch_of_change_events_is_the_records_row_by_row() -> None:
+    rows = events(40)
+    found = same_both_ways(shapes_cache()["device_change"], rows)
+    tombstones = [record for record in found if record[1] is None]
+    assert len(tombstones) == sum(1 for row in rows if row[2] == "d")
+
+
+def test_a_batch_of_snapshot_rows_marks_only_the_streams_last_row() -> None:
+    shape = shapes_cache()["device_current"]
+    rows: List[List[object]] = [
+        [number, TRICKY[number % len(TRICKY)], "active", "2023-02-02"] for number in range(9)
+    ]
+    for last in (8, 4, 0, 100):
+        same_both_ways(shape, rows, last=last)
+    found = by_batch(shape, rows, last=8, size=4)
+    snapshots = [json.loads(value)["source"]["snapshot"] for _, value, _, _, _ in found]
+    assert snapshots == ["true"] * 8 + ["last"]
+
+
+def test_a_batch_of_rows_is_the_records_row_by_row() -> None:
+    rows: List[List[object]] = [
+        [number, number * 31 % 200, f"2024-{number % 12 + 1:02d}-01", text]
+        for number, text in enumerate(TRICKY * 3)
+    ]
+    same_both_ways(shapes_cache()["device_month"], rows)
+
+
+def test_a_json_key_of_several_columns_and_values_of_every_class() -> None:
+    shape = shape_of(
+        [
+            ("id", "INT"),
+            ("name", "STRING"),
+            ("open", "BOOL"),
+            ("big", "INT"),
+            ("when", "TIMESTAMP"),
+        ],
+        key=["name", "id", "open"],
+        key_format="json",
+        timestamp="when",
+    )
+    rows: List[List[object]] = [
+        [
+            number,
+            TRICKY[number % len(TRICKY)],
+            [True, False, None][number % 3] if number % 3 != 2 else number % 2 == 0,
+            [0, -1, 2**63, -(2**70), None][number % 5],
+            f"2024-01-01T00:00:{number % 60:02d}.{number:03d}Z",
+        ]
+        for number in range(30)
+    ]
+    same_both_ways(shape, rows)
+
+
+def test_column_names_with_template_syntax_are_written_as_they_are() -> None:
+    shape = shape_of(
+        [("%s", "INT"), ("a%db", "STRING"), ('q"uote', "DATE")],
+        key=["%s"],
+        timestamp='q"uote',
+    )
+    rows: List[List[object]] = [[number, "x%sy", "2024-02-29"] for number in range(5)]
+    found = same_both_ways(shape, rows)
+    assert json.loads(found[0][1]) == {"%s": 0, "a%db": "x%sy", 'q"uote': "2024-02-29"}
+
+
+def test_an_extra_column_named_like_a_source_field_takes_its_place() -> None:
+    shape = shape_of(
+        [("id", "INT"), ("op", "STRING"), ("d", "DATE"), ("table", "STRING"), ("n", "INT")],
+        key=["id"],
+        timestamp="d",
+        envelope=Envelope(
+            op_column="op",
+            date_column="d",
+            at_column=None,
+            fields=(("id", "INT"), ("n", "INT")),
+            before={},
+            after={},
+            copied={"id": "id", "n": "n"},
+            key_fields=("id",),
+            extra=(("table", "STRING"), ("n", "INT")),
+            table="thing_history",
+        ),
+        role="events",
+    )
+    rows: List[List[object]] = [
+        [number, "cud"[number % 3], "2024-05-01", f"t{number}", number * 2] for number in range(9)
+    ]
+    found = same_both_ways(shape, rows)
+    source = json.loads(found[0][1])["source"]
+    assert list(source) == [*ENVELOPE_SOURCE_FIELDS, "n"] and source["table"] == "t0"
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [[1, 1.25, "2024-01-01"], [2, "b", "2024-01-02"]],  # a float value
+        [[1, ["a"], "2024-01-01"], [2, {"b": 1}, "2024-01-02"]],  # containers
+    ],
+)
+def test_rows_the_column_builder_does_not_take_are_built_row_by_row(
+    rows: List[List[object]],
+) -> None:
+    shape = shape_of([("id", "INT"), ("v", "STRING"), ("d", "DATE")], key=["id"], timestamp="d")
+    same_both_ways(shape, rows, columns_only=False)
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [[True, False, True], [1, "2", True], ["héllo", "x%sy", ""]],
+    ids=["booleans", "mixed", "text"],
+)
+def test_a_string_key_of_text_integers_or_booleans_is_built_a_column_at_a_time(
+    keys: List[object],
+) -> None:
+    shape = shape_of([("id", "INT"), ("v", "STRING"), ("d", "DATE")], key=["v"], timestamp="d")
+    rows: List[List[object]] = [[number, key, "2024-01-01"] for number, key in enumerate(keys)]
+    found = same_both_ways(shape, rows)
+    assert [record[0] for record in found] == [
+        encode_key([key], ["v"], "string", row=0) for key in keys
+    ]
+
+
+def test_running_out_of_memory_is_not_hidden_by_building_row_by_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    made = builder(shapes_cache()["device_month"])
+
+    def full(*_: object) -> RecordBatch:
+        raise MemoryError
+
+    monkeypatch.setattr(made._by_column, "build", full)
+    with pytest.raises(MemoryError):
+        made.batch([[1, 17, "2024-03-01", "v2"]], 0, last=0)
+
+
+def test_an_envelope_with_repeated_field_names_is_built_row_by_row() -> None:
+    shape = shape_of(
+        [("id", "INT"), ("a", "STRING"), ("op", "STRING"), ("d", "DATE")],
+        key=["id"],
+        timestamp="d",
+        envelope=Envelope(
+            op_column="op",
+            date_column="d",
+            at_column=None,
+            fields=(("id", "INT"), ("x", "STRING"), ("x", "STRING")),
+            before={},
+            after={"x": "a"},
+            copied={"id": "id"},
+            key_fields=("id",),
+            extra=(),
+            table="thing_history",
+        ),
+        role="events",
+    )
+    rows: List[List[object]] = [[n, "v", "cud"[n % 3], "2024-05-01"] for n in range(6)]
+    found = same_both_ways(shape, rows, columns_only=False)
+    assert json.loads(found[1][1])["after"] == {"id": 1, "x": "v"}
+
+
+def test_repeated_column_names_are_built_row_by_row() -> None:
+    shape = shape_of([("id", "INT"), ("v", "STRING"), ("v", "STRING")], key=["id"], timestamp=None)
+    shape = replace(shape, timestamp_default="2024-01-01")
+    same_both_ways(shape, [[1, "a", "b"], [2, "c", "d"]], columns_only=False)
+
+
+@pytest.mark.parametrize(
+    ("at", "column", "value"),
+    [
+        (3, 1, None),  # a null key
+        (5, 2, "x"),  # an op that is not c, u or d
+        (2, 4, "2024-02-30"),  # a date that is not one
+        (7, 4, None),  # no event time
+        (0, 3, 20240101),  # a date that is not text
+    ],
+)
+def test_a_refusal_in_a_batch_is_the_row_builders_own(at: int, column: int, value: object) -> None:
+    shape = shapes_cache()["device_change"]
+    rows = events(10)
+    rows[at][column] = value
+    with pytest.raises(FluxError) as by_rows:
+        by_row(shape, rows, last=9)
+    with pytest.raises(FluxError) as batched:
+        by_batch(shape, rows, last=9, size=4)
+    assert str(batched.value) == str(by_rows.value) and f"row {at}" in str(batched.value)
+
+
+def test_text_that_cannot_be_utf_8_fails_as_it_does_row_by_row() -> None:
+    shape = shapes_cache()["device_month"]
+    rows: List[List[object]] = [[1, 17, "2024-03-01", "\ud800"]]
+    with pytest.raises(UnicodeEncodeError):
+        by_row(shape, rows, last=0)
+    with pytest.raises(UnicodeEncodeError):
+        by_batch(shape, rows, last=0, size=1)
+
+
+def test_an_empty_batch_has_no_records() -> None:
+    assert builder(shapes_cache()["device_change"]).batch([], 0, last=0) == ([], [], [], [], [])
+
+
+def test_the_batch_size_is_a_few_thousand_rows() -> None:
+    assert 1024 <= BATCH_ROWS <= 16384

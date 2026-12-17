@@ -110,7 +110,13 @@ from flux_engine.sinks._kafka_broker import (
 )
 from flux_engine.sinks._kafka_gate import parse_audience, require_grade
 from flux_engine.sinks._kafka_pace import Pace, Pacer, parse_pace, scheduled_times, time_order
-from flux_engine.sinks._kafka_records import KafkaRecord, RecordBuilder
+from flux_engine.sinks._kafka_records import (
+    BATCH_ROWS,
+    KafkaRecord,
+    RecordBatch,
+    RecordBuilder,
+    rows_per_batch,
+)
 from flux_engine.sinks._kafka_serdes import (
     ConfluentSerdes,
     RegistryAccess,
@@ -168,8 +174,6 @@ OPTIONS: Tuple[str, ...] = (
 )
 FAMILIES: Tuple[str, ...] = ("topic.", "key.", "timestamp.")
 
-#: How many unpaced records are sent for each read of the wall clock for the timestamp limits.
-_CLOCK_EVERY = 1024
 #: How many unpaced records are sent between two checks of the age of the open transaction.
 _AGE_EVERY = 1024
 #: The share of ``transaction-timeout`` an unpaced stream's single transaction may use up.
@@ -930,11 +934,12 @@ class KafkaSink:
         self._info: Optional[TopicInfo] = None
         self._limits: Tuple[Tuple[str, int, bool], ...] = ()
         self._retention: Optional[int] = None
-        self._now = 0
-        self._since_clock = 0
         self._serialize: Optional[ValueSerializer] = None
+        self._text = False
         self._producer: Optional[TxnProducer] = None
         self._builder: Optional[RecordBuilder] = None
+        self._pending: List[Sequence[object]] = []
+        self._batch_rows = BATCH_ROWS
         self._buffer: List[Tuple[KafkaRecord, Optional[bytes]]] = []
         self._buffered = 0
 
@@ -995,6 +1000,8 @@ class KafkaSink:
         self._limits = self._limits_of(self._info)
         self._retention = _time_limit(self._info)
         self._serialize = self._serializer()
+        # Without a registry a value is its compact JSON, which the builder writes itself.
+        self._text = self._settings.registry is None
         self._fingerprint = self._settings_fingerprint()
         # The producer first: opening it fences an earlier producer of this id, so nothing it
         # commits can land after the progress below is read.
@@ -1097,47 +1104,130 @@ class KafkaSink:
         return sum(n for n in counts if isinstance(n, int) and not isinstance(n, bool) and n > 0)
 
     def write(self, row: Sequence[object]) -> None:
-        """Take one rendered row: send its records now (unpaced) or keep them for ``close``."""
+        """Take one rendered row. Its records are built with the rows around it, a batch at a
+        time (:func:`rows_per_batch` of the batch's first row), and sent (unpaced) or kept for
+        ``close`` (paced)."""
         if self._builder is None:
             raise FluxError(FLX_3301, "sink written to before open")
         if self._closed:
             raise FluxError(FLX_3301, f"expose {self.context.expose_id!r}: sink is closed")
-        index = self._rows
         self._rows += 1
         if self._complete:
             return
+        pending = self._pending
+        if not pending:
+            self._batch_rows = rows_per_batch(row)
+        pending.append(row)
+        if len(pending) >= self._batch_rows:
+            self._take_pending()
+
+    def _take_pending(self) -> None:
+        """Build the records of the rows held since the last batch, then send or keep them.
+
+        Nothing of a batch is sent before all of it is built, serialized and checked against the
+        topic's time limits. When any of that refuses a row, the batch goes again a row at a
+        time, as rows went before they were batched: the stream stops on the first refusal in
+        row order, whichever check makes it, and the records before it are sent as they were.
+        """
+        rows, self._pending = self._pending, []
+        if not rows:
+            return
+        first = self._rows - len(rows)
         try:
-            records = self._builder.records(row, index, last=index == self.context.rows - 1)
-            serialize, topic = self._serialize, self.shape.topic
-            assert serialize is not None
-            for record in records:
-                body = record.value
-                value = None if body is None else serialize(body, topic=topic)
-                if self._paced:
-                    self._buffered += len(record.key) + (0 if value is None else len(value))
-                    if self._buffered > MAX_PACED_BUFFER:
-                        raise FluxError(
-                            FLX_3504,
-                            f"expose {self.shape.expose_id!r}: a paced stream is held in memory "
-                            f"until its last row and this one is past {MAX_PACED_BUFFER} bytes of "
-                            "keys and values; deliver it with pace=max",
-                        )
-                    # The bytes are kept; the dict they came from is not.
-                    self._buffer.append((record._replace(value=None), value))
-                    continue
-                position = self._seq
-                self._seq += 1
-                if position < self._done:
-                    self._skipped += 1
-                    continue
-                self._since_age += 1
-                if self._since_age >= _AGE_EVERY:
-                    self._since_age = 0
-                    self._roll(position)
-                self._send(record, value)
+            try:
+                ready = self._ready(rows, first)
+            except Exception:  # noqa: BLE001 - a row at a time finds the refusal that comes first
+                for offset, row in enumerate(rows):
+                    self._dispatch(*self._ready([row], first + offset))
+                return
+            self._dispatch(*ready)
         except BaseException:
             self._failed = True
             raise
+
+    def _ready(
+        self, rows: Sequence[Sequence[object]], first: int
+    ) -> Tuple[RecordBatch, List[Optional[bytes]], int]:
+        """A batch's records, their values' bytes, and how many of them an earlier delivery
+        committed; an unpaced batch's other records are checked against the topic's time limits.
+        Nothing is sent."""
+        builder, serialize = self._builder, self._serialize
+        assert builder is not None and serialize is not None
+        batch = builder.batch(rows, first, last=self.context.rows - 1, text=self._text)
+        values: List[Optional[bytes]]
+        if self._text:
+            values = batch.values
+        else:
+            topic = self.shape.topic
+            values = [
+                None if body is None else serialize(body, topic=topic) for body in batch.values
+            ]
+        done = 0
+        if not self._paced:
+            done = min(max(self._done - self._seq, 0), len(values))
+            self._check_times(batch.timestamps[done:], batch.rows[done:])
+        return batch, values, done
+
+    def _dispatch(self, batch: RecordBatch, values: List[Optional[bytes]], done: int) -> None:
+        if self._paced:
+            self._keep(batch, values)
+        else:
+            self._send_batch(batch, values, done)
+
+    def _keep(self, batch: RecordBatch, values: Sequence[Optional[bytes]]) -> None:
+        """Hold a paced stream's records until ``close``: their bytes, not the objects they came from."""
+        for key, value, stamp, headers, row in zip(
+            batch.keys, values, batch.timestamps, batch.headers, batch.rows, strict=True
+        ):
+            self._buffered += len(key) + (0 if value is None else len(value))
+            if self._buffered > MAX_PACED_BUFFER:
+                raise FluxError(
+                    FLX_3504,
+                    f"expose {self.shape.expose_id!r}: a paced stream is held in memory "
+                    f"until its last row and this one is past {MAX_PACED_BUFFER} bytes of "
+                    "keys and values; deliver it with pace=max",
+                )
+            self._buffer.append((KafkaRecord(key, None, stamp, headers, row, key), value))
+
+    def _send_batch(self, batch: RecordBatch, values: Sequence[Optional[bytes]], done: int) -> None:
+        """Send an unpaced batch but its first *done* records, which an earlier delivery committed.
+
+        As record by record, the open transaction's age is checked (and it is committed when
+        ``commit-every`` is due) before every ``_AGE_EVERY``-th record; the records between
+        two checks are queued in one plain loop.
+        """
+        count = len(values)
+        at = done
+        self._seq += at
+        self._skipped += at
+        if at == count:
+            return
+        keys, stamps, headers = batch.keys, batch.timestamps, batch.headers
+        producer = self._producer
+        assert producer is not None
+        produce, topic = producer.produce, self.shape.topic
+        while at < count:
+            due = at + _AGE_EVERY - 1 - self._since_age
+            stop = min(due, count)
+            if stop > at:
+                if not self._txn_open:
+                    self._begin()
+                for key, value, stamp, header in zip(
+                    keys[at:stop], values[at:stop], stamps[at:stop], headers[at:stop], strict=True
+                ):
+                    produce(topic, key, value, stamp, header)
+                sent = stop - at
+                self._seq += sent
+                self._sent += sent
+                self._since_age += sent
+                at = stop
+            if at == due and at < count:
+                position = self._seq
+                self._seq += 1
+                self._since_age = 0
+                self._roll(position)
+                self._send(keys[at], values[at], stamps[at], headers[at])
+                at += 1
 
     def close(self) -> None:
         """Commit when the whole stream arrived and was acknowledged; abort otherwise."""
@@ -1152,6 +1242,7 @@ class KafkaSink:
                 return
             try:
                 if not self._complete:
+                    self._take_pending()
                     if self._paced:
                         self._send_paced()
                     self._finish()
@@ -1236,31 +1327,48 @@ class KafkaSink:
                 found.append((name, int(limit), late))
         return tuple(found)
 
-    def _check_time(self, record: KafkaRecord) -> None:
-        stamp = record.timestamp_ms
+    def _check_times(self, stamps: Sequence[int], rows: Sequence[int]) -> None:
+        """``FLX-3514`` for the first of an unpaced batch's records the topic would refuse.
+
+        The wall clock is read once for the batch, which takes milliseconds to send against
+        limits that are hours; the records are looked at one by one only when the batch's
+        earliest or latest time is out of bounds, to name the first that is.
+        """
+        if not stamps:
+            return
+        if not self._limits and self._retention is None and min(stamps) > 0:
+            return
+        low, high = min(stamps), max(stamps)
+        now = self._wall_ms()
+        if low > 0 and not any(
+            (now - low > limit) if late else (high - now > limit) for _, limit, late in self._limits
+        ):
+            if self._retention is None or now - low <= self._retention - RETENTION_MARGIN_MS:
+                return
+        for stamp, row in zip(stamps, rows, strict=True):
+            self._check_time(stamp, row, now)
+
+    def _wall_ms(self) -> int:
+        """The wall clock when a time limit or the topic's retention needs it, else 0."""
+        if self._limits or self._retention is not None:
+            return self._owner.clock.wall_ms()
+        return 0
+
+    def _check_time(self, stamp: int, row: int, now: int) -> None:
+        """``FLX-3514`` when a record at *stamp* would be refused, or misread, at wall time *now*."""
         if stamp <= 0:
             raise FluxError(
                 FLX_3514,
-                f"topic {self.shape.topic!r}: the record of row {record.row} is at or before "
+                f"topic {self.shape.topic!r}: the record of row {row} is at or before "
                 "1970-01-01T00:00:00Z; brokers refuse a negative timestamp and a producer reads "
                 "0 as the current time; run a window that starts after it",
             )
-        if not self._limits and self._retention is None:
-            return
-        # A paced stream reads the wall clock for each record, since it waits between them. An
-        # unpaced one reads it once for every `_CLOCK_EVERY` records, which take a few
-        # milliseconds to send against limits that are hours.
-        if self._paced or self._since_clock <= 0:
-            self._now = self._owner.clock.wall_ms()
-            self._since_clock = _CLOCK_EVERY
-        self._since_clock -= 1
-        now = self._now
-        _refuse_expired(self.shape.topic, self._retention, record.row, stamp, now)
+        _refuse_expired(self.shape.topic, self._retention, row, stamp, now)
         for name, limit, late in self._limits:
             if (now - stamp > limit) if late else (stamp - now > limit):
                 raise FluxError(
                     FLX_3514,
-                    f"topic {self.shape.topic!r}: the record of row {record.row} is outside "
+                    f"topic {self.shape.topic!r}: the record of row {row} is outside "
                     f"{name}={limit}; configure the topic for a backfill (a larger limit) or run "
                     "a window nearer the present",
                 )
@@ -1272,13 +1380,18 @@ class KafkaSink:
             self._txn_open = True
             self._txn_since = self._owner.clock.monotonic()
 
-    def _send(self, record: KafkaRecord, value: Optional[bytes]) -> None:
+    def _send(
+        self,
+        key: bytes,
+        value: Optional[bytes],
+        stamp: int,
+        headers: Sequence[Tuple[str, bytes]],
+    ) -> None:
         producer = self._producer
         assert producer is not None
-        self._check_time(record)
         if not self._txn_open:
             self._begin()
-        producer.produce(self.shape.topic, record.key, value, record.timestamp_ms, record.headers)
+        producer.produce(self.shape.topic, key, value, stamp, headers)
         self._sent += 1
 
     def _roll(self, position: int) -> None:
@@ -1356,7 +1469,8 @@ class KafkaSink:
         if not remaining:
             return
         # Every record is held already: refuse the oldest one before the first wait, not after it.
-        self._check_time(min((records[index] for index in remaining), key=lambda r: r.timestamp_ms))
+        oldest = min((records[index] for index in remaining), key=lambda r: r.timestamp_ms)
+        self._check_time(oldest.timestamp_ms, oldest.row, self._wall_ms())
         pacer = Pacer(self._settings.pace, monotonic=clock.monotonic, sleep=clock.sleep)
         pacer.start(scheduled[remaining[0]])
         every = self._settings.commit_interval
@@ -1368,7 +1482,9 @@ class KafkaSink:
             if self._txn_open and (delay > every or clock.monotonic() - self._txn_since >= every):
                 self._commit(position, complete=False)
             pacer.wait(due)
-            self._send(record, value)
+            # A paced stream reads the wall clock for each record, since it waits between them.
+            self._check_time(record.timestamp_ms, record.row, self._wall_ms())
+            self._send(record.key, value, record.timestamp_ms, record.headers)
             position += 1
 
     def _finish(self) -> None:
@@ -1398,6 +1514,7 @@ class KafkaSink:
                 self._owner.serdes.close()
         self._buffer = []
         self._buffered = 0
+        self._pending = []
 
     def _settings_fingerprint(self) -> str:
         """The first 16 hex digits of a digest of what decides a record's bytes besides its row.

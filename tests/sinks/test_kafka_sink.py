@@ -28,12 +28,12 @@ from flux_engine.core.digest import DigestRef, build_plan_digest, digest_of_docu
 from flux_engine.core.errors import FluxError
 from flux_engine.sinks import kafka, registry
 from flux_engine.sinks._kafka_broker import ClientSettings, ConfluentBroker, Credentials, TopicInfo
-from flux_engine.sinks._kafka_records import KafkaRecord
+from flux_engine.sinks._kafka_records import BATCH_ROWS, KafkaRecord
 from flux_engine.sinks.kafka import Clock, KafkaSettings, KafkaSink, KafkaTarget
 from flux_engine.sinks.receipts import RecordedGrade, SinkReceipt, StreamContext
 from flux_engine.sinks.registry import known_of, open_target
 from flux_engine.stages.apply import apply
-from flux_engine.stages.deliver import deliver_run, privacy_grade_of, write_receipts
+from flux_engine.stages.deliver import _rows_of, deliver_run, privacy_grade_of, write_receipts
 from flux_engine.stages.layout import RunLayout, run_id_for
 from flux_engine.stages.run import run
 
@@ -938,20 +938,28 @@ def test_check_time_refuses_a_record_with_less_than_an_hour_of_the_topics_retent
     sink = _sink(kept, target_of(FakeBroker(), options, clock=FakeClock(WALL_2026)), "reading")
     sink._retention = int(WEEK_MS)
     last_kept = WALL_2026 - (int(WEEK_MS) - kafka.RETENTION_MARGIN_MS)
-    sink._check_time(KafkaRecord(b"1", {"a": 1}, last_kept, (), 4, b"1"))
+    sink._check_time(last_kept, 4, WALL_2026)
+    sink._check_times([last_kept, last_kept + 5], [4, 5])
     with pytest.raises(FluxError) as caught:
-        sink._check_time(KafkaRecord(b"1", {"a": 1}, last_kept - 1, (), 5, b"1"))
+        sink._check_time(last_kept - 1, 5, WALL_2026)
     assert caught.value.code.code == "FLX-3514"
     assert "row 5" in str(caught.value) and f"retention.ms={WEEK_MS}" in str(caught.value)
+    with pytest.raises(FluxError) as batch:
+        sink._check_times([last_kept + 9, last_kept - 1, last_kept - 2], [3, 5, 6])
+    assert str(batch.value) == str(caught.value)
     sink._retention = None
-    sink._check_time(KafkaRecord(b"1", {"a": 1}, 1, (), 6, b"1"))
+    sink._check_time(1, 6, WALL_2026)
+    sink._check_times([1, 2], [6, 7])
 
 
+@pytest.mark.parametrize("batch", [1, 7, 4096])
 def test_an_old_record_late_in_an_unpaced_stream_is_never_sent_and_stops_the_stream_there(
-    kept: Kept, monkeypatch: pytest.MonkeyPatch
+    kept: Kept, monkeypatch: pytest.MonkeyPatch, batch: int
 ) -> None:
-    """Rows are not in event-time order, so the first record past a limit can come late."""
+    """Rows are not in event-time order, so the first record past a limit can come late, in
+    whichever batch of rows it falls."""
     monkeypatch.setattr(kafka, "_AGE_EVERY", 8)
+    batches_of(monkeypatch, batch)
     clean = FakeBroker()
     deliver(kept, clean)
     stamps = [stored.timestamp for stored in clean.logs["sim.device_change"]]
@@ -1100,9 +1108,8 @@ def test_a_timestamp_at_or_before_the_epoch_is_refused_without_moving_it(
 ) -> None:
     target = target_of(FakeBroker())
     sink = _sink(kept, target, "reading")
-    record = KafkaRecord(b"1", {"a": 1}, stamp, (), 7, b"1")
     with pytest.raises(FluxError) as caught:
-        sink._check_time(record)
+        sink._check_times([WALL_2026, stamp], [6, 7])
     assert caught.value.code.code == "FLX-3514"
     assert "row 7" in str(caught.value) and "1970-01-01T00:00:00Z" in str(caught.value)
 
@@ -1125,6 +1132,16 @@ def _sink(kept: Kept, target: KafkaTarget, expose_id: str, **more: Any) -> Kafka
         **more,
     )
     return target.sink_for(context)
+
+
+def batches_of(monkeypatch: pytest.MonkeyPatch, rows: int) -> None:
+    """Make every batch of the sink *rows* rows, whatever their width."""
+    monkeypatch.setattr(kafka, "rows_per_batch", lambda _row: rows)
+
+
+def kept_rows(kept: Kept, expose_id: str) -> List[List[Any]]:
+    """The rendered rows of *expose_id*, read as the deliver stage reads them for a sink."""
+    return list(_rows_of(kept.layout.emit_path(expose_id).read_bytes()))
 
 
 def _header(sink: KafkaSink) -> EmitHeader:
@@ -1279,7 +1296,10 @@ def test_a_stream_of_a_different_run_is_delivered_again_in_full(kept: Kept) -> N
     assert all(r.writer["skipped"] == 0 and r.writer["records"] > 0 for r in receipts)
 
 
-def test_a_stream_that_stops_short_is_aborted_and_makes_no_receipt(kept: Kept) -> None:
+def test_a_stream_that_stops_short_is_aborted_and_makes_no_receipt(
+    kept: Kept, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    batches_of(monkeypatch, 1)
     broker = FakeBroker()
     sink = _sink(kept, target_of(broker), "site")
     sink.open(_header(sink))
@@ -1290,9 +1310,135 @@ def test_a_stream_that_stops_short_is_aborted_and_makes_no_receipt(kept: Kept) -
     assert broker.closes >= 1 and broker.producers[0].closed
 
 
-def test_a_sink_closed_after_a_failed_write_releases_its_clients_and_sends_nothing(
+def test_rows_are_held_until_a_batch_is_full_so_a_stream_that_stops_short_sends_nothing(
     kept: Kept,
 ) -> None:
+    broker = FakeBroker()
+    sink = _sink(kept, target_of(broker), "site")
+    sink.open(_header(sink))
+    sink.write([1, "eu", "2023-01-01"])
+    assert broker.read("sim.site") == [] and len(sink._pending) == 1
+    sink.close()
+    assert sink.receipt is None and broker.read("sim.site") == [] and broker.committed == {}
+    assert broker.producers[0].closed and sink._pending == []
+
+
+def test_a_refused_row_in_a_held_batch_stops_the_stream_at_close_naming_the_row(
+    kept: Kept,
+) -> None:
+    broker = FakeBroker()
+    sink = _sink(kept, target_of(broker), "site")
+    sink.open(_header(sink))
+    rows = kept_rows(kept, "site")
+    rows[3][0] = None
+    for row in rows:
+        sink.write(row)
+    with pytest.raises(FluxError) as caught:
+        sink.close()
+    assert caught.value.code.code == "FLX-3513" and "row 3" in str(caught.value)
+    assert sink.receipt is None and broker.read("sim.site") == [] and broker.committed == {}
+    assert broker.producers[0].closed
+
+
+class TickingClock(FakeClock):
+    """Time that moves on a second each time it is read."""
+
+    def monotonic(self) -> float:
+        self.now += 1.0
+        return self.now
+
+
+@pytest.mark.parametrize(
+    ("first", "then"),
+    [((0, 2, "1970-01-01"), (3, 0, None)), ((1, 0, None), (4, 2, "1970-01-01"))],
+    ids=["time-then-key", "key-then-time"],
+)
+def test_a_batch_with_several_refused_rows_stops_on_the_first_as_one_row_at_a_time_does(
+    kept: Kept,
+    monkeypatch: pytest.MonkeyPatch,
+    first: Tuple[int, int, object],
+    then: Tuple[int, int, object],
+) -> None:
+    refusals = []
+    for batch in (1, BATCH_ROWS):
+        batches_of(monkeypatch, batch)
+        broker = FakeBroker()
+        sink = _sink(kept, target_of(broker), "site")
+        sink.open(_header(sink))
+        rows = kept_rows(kept, "site")
+        for at, column, value in (first, then):
+            rows[at][column] = value
+        with pytest.raises(FluxError) as caught:
+            for row in rows:
+                sink.write(row)
+            sink.close()
+        sink.close()
+        refusals.append((caught.value.code.code, str(caught.value)))
+        assert sink.receipt is None and broker.read("sim.site") == [] and broker.committed == {}
+    assert refusals[0] == refusals[1] and f"row {first[0]}" in refusals[0][1]
+
+
+@pytest.mark.parametrize(
+    ("width", "rows"),
+    [(10, BATCH_ROWS), (200_000, 20), (10_000_000, 1)],
+)
+def test_a_batch_of_wide_rows_holds_fewer_of_them(width: int, rows: int) -> None:
+    assert kafka.rows_per_batch([1, "x" * width, None]) == rows
+
+
+@pytest.mark.parametrize("batch", [1, 10, 4096])
+def test_an_unpaced_stream_commits_where_its_age_checks_fall_whatever_the_batch(
+    kept: Kept, monkeypatch: pytest.MonkeyPatch, batch: int
+) -> None:
+    batches_of(monkeypatch, batch)
+    monkeypatch.setattr(kafka, "_AGE_EVERY", 7)
+    broker = FakeBroker()
+    target = target_of(broker, {"commit-every": "0.5"}, clock=TickingClock(WALL_2026))
+    sink = _sink(kept, target, "reading")
+    sink.open(_header(sink))
+    for row in kept_rows(kept, "reading"):
+        sink.write(row)
+    sink.close()
+    assert sink.receipt is not None
+    total = sink.receipt.writer["records"]
+    commits = [int(call[2]) for call in broker.calls if call[0] == "commit"]
+    # The age is checked before the 7th, 14th, ... record, so each check commits what came before.
+    assert commits == [*range(6, total, 7), total]
+    assert sink.receipt.writer["transactions"] == len(commits)
+    assert len(broker.read(sink.shape.topic)) == total
+
+
+@pytest.mark.parametrize("batch", [1, 7, 4096])
+def test_the_records_and_the_receipt_are_the_same_whatever_the_batch(
+    kept: Kept, monkeypatch: pytest.MonkeyPatch, batch: int
+) -> None:
+    batches_of(monkeypatch, batch)
+    found = {}
+    for expose_id in ("site", "device_change", "device_current"):
+        broker = FakeBroker()
+        sink = _sink(kept, target_of(broker, clock=FakeClock(WALL_2026)), expose_id)
+        sink.open(_header(sink))
+        for row in kept_rows(kept, expose_id):
+            sink.write(row)
+        sink.close()
+        assert sink.receipt is not None
+        found[expose_id] = (broker.read(sink.shape.topic), sink.receipt.writer["records"])
+    batches_of(monkeypatch, 1)
+    for expose_id, (records, count) in found.items():
+        broker = FakeBroker()
+        sink = _sink(kept, target_of(broker, clock=FakeClock(WALL_2026)), expose_id)
+        sink.open(_header(sink))
+        for row in kept_rows(kept, expose_id):
+            sink.write(row)
+        sink.close()
+        assert sink.receipt is not None
+        assert broker.read(sink.shape.topic) == records and sink.receipt.writer["records"] == count
+
+
+def test_a_sink_closed_after_a_failed_write_releases_its_clients_and_sends_nothing(
+    kept: Kept, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    batches_of(monkeypatch, 1)
     broker = FakeBroker()
     sink = _sink(kept, target_of(broker), "site")
     sink.open(_header(sink))
@@ -1794,7 +1940,10 @@ def test_a_partial_stream_is_not_resumed_under_other_settings(kept: Kept) -> Non
     assert "other key or value settings" in str(caught.value)
 
 
-def test_a_paced_buffer_holds_the_bytes_and_not_the_value_objects(kept: Kept) -> None:
+def test_a_paced_buffer_holds_the_bytes_and_not_the_value_objects(
+    kept: Kept, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    batches_of(monkeypatch, 1)
     broker = FakeBroker()
     sink = _sink(kept, target_of(broker, {"pace": "x1000000"}), "site")
     sink.open(_header(sink))
@@ -3144,3 +3293,26 @@ def test_a_record_exactly_on_the_after_limit_is_taken_and_one_past_it_is_not(
         deliver(kept, past, clock=FakeClock(newest - limit - 1))
     assert caught.value.code.code == "FLX-3514" and "after.max.ms" in str(caught.value)
     assert past.read("sim.reading") == []
+
+
+@pytest.mark.parametrize("limit_name", ["before", "after"])
+def test_a_batch_with_a_row_past_a_limit_refuses_as_one_row_at_a_time_does(
+    kept: Kept,
+    reference: Mapping[str, List[Stored]],
+    monkeypatch: pytest.MonkeyPatch,
+    limit_name: str,
+) -> None:
+    limit = 86_400_000
+    stamps = [r.timestamp for r in reference["sim.reading"]]
+    wall = min(stamps) + limit + 1 if limit_name == "before" else max(stamps) - limit - 1
+    option = {f"message_timestamp_{limit_name}_max_ms": str(limit)}
+    refusals = []
+    for batch in (1, BATCH_ROWS):
+        batches_of(monkeypatch, batch)
+        broker = _limited(option)
+        with pytest.raises(FluxError) as caught:
+            deliver(kept, broker, clock=FakeClock(wall))
+        refusals.append((caught.value.code.code, str(caught.value)))
+        assert broker.read("sim.reading") == []
+    assert refusals[0] == refusals[1]
+    assert refusals[0][0] == "FLX-3514" and f"{limit_name}.max.ms={limit}" in refusals[0][1]

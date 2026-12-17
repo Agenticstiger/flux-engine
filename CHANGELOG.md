@@ -138,6 +138,15 @@ it was.
   time and about 120 MB more resident memory (270 MB against 150 MB at 4 jobs), while the resident memory of all the
   processes together peaks at 1.2 GB where it peaked at 1.9 GB at 8 jobs. No world measured, at 1, 4 and 8 jobs, is
   slower by more than its own spread.
+- The Kafka sink builds a stream's records up to 4,096 rows at a time (fewer when the rows are wide), a column at a
+  time, the way the file sinks render their lines: each column's keys, event times and JSON text are worked out once
+  for the batch, through a lookup table where a column repeats its values, and each value's JSON is its column texts
+  put into a template made once for the stream. Keys, values, headers and timestamps are the same bytes as before.
+  Without a registry, building and queueing a change event takes about a third of the processor time it did. A
+  refused row now stops the stream when the batch that holds it is built, at the latest when the stream ends, rather
+  than when the row arrives; the refusal, its code and its message, and the records sent before it, are as before. With
+  `commit-every`, the last part committed before a refusal can end up to one interval earlier, and a resume sends the
+  difference again.
 
 ### Fixed
 
