@@ -1067,16 +1067,16 @@ def write_lines(path: Union[str, "os.PathLike[str]"], lines: Sequence[bytes]) ->
 
 
 def append_line(path: Union[str, "os.PathLike[str]"], line: bytes) -> None:
-    """Append one entry's line, flushed and synced, the directory too when the file is new."""
+    """Append one entry's line, flushed and synced through the drive's cache, the directory too when new."""
     target = Path(path)
     existed = target.exists()
     with safeio.open_append(target) as stream:
         stream.write(line + b"\n")
         stream.flush()
-        os.fsync(stream.fileno())
+        safeio.sync_file(stream.fileno(), to_drive=True)
     if not existed and os.name == "posix":
         descriptor = os.open(target.parent, os.O_RDONLY)
         try:
-            os.fsync(descriptor)
+            safeio.sync_file(descriptor, to_drive=True)
         finally:
             os.close(descriptor)

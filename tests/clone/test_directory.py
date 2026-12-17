@@ -973,7 +973,7 @@ def test_the_final_flush_of_a_bulk_writer_holds_a_descriptor_that_can_be_written
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Windows flushes a handle it can write to, and refuses one it can only read.
-    import fcntl
+    fcntl = pytest.importorskip("fcntl")
 
     seen: "list[int]" = []
 

@@ -44,8 +44,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   it shapes, and the leaf of the tick it takes effect at binds its digest, so `clone replay --entries FILE` gives the
   head again and a deleted entry fails `clone verify` and refuses a resume. `clone verify` reads the log, names each
   entry in force by its digest and holds each window to `klPerWindow`; a fork carries the entries in force by its tick
-  and diverges by the ones it is given next. A clone with no entry keeps every byte, and the clone must be one no
-  process runs.
+  and diverges by the ones it is given next. `clone verify --json` gains an `entries` line, `none` with a count of 0 for
+  a clone with no entry. An entry is flushed through the drive's cache before the command returns. A clone with no
+  entry keeps every byte, and the clone must be one no process runs.
 
 ### Fixed
 
