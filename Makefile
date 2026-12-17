@@ -48,7 +48,7 @@
         test test-fast test-fast-cov test-fast-shard test-fast-cov-shard coverage-combine fast-partition \
         fast-durations test-vectors test-digests test-memo-check test-memo-check-shard memo-partition test-determinism \
         test-slow test-slow-acceptance test-slow-rest test-slow-rest-shard slow-durations slow-partition \
-        describe gate-conform packaging-smoke test-stats-alone test-agentic lineage-extra publish-extra kafka-extra kafka-integration \
+        describe gate-conform packaging-smoke test-stats-alone test-agentic lineage-extra publish-extra kafka-extra kafka-integration kafka-failures \
         third-party-licenses release-guard first-run docs-gen docs-check docs-test help-snapshots check bench \
         docs-tools docs-prose docs-markdown docs-links docs-links-external citation-check docs-guards docs-lint
 
@@ -641,7 +641,15 @@ kafka-extra:
 kafka-integration:
 	@mkdir -p $(CI_SCRATCH)
 	$(BIN)pytest $(OFFLINE) -m slow -rs tests/sinks/test_kafka_integration.py --junitxml=$(CI_SCRATCH)/kafka-integration.xml
-	$(BIN)python -c "import sys, xml.etree.ElementTree as E; t = list(E.parse('$(CI_SCRATCH)/kafka-integration.xml').iter('testcase')); s = [c.get('name') for c in t if c.find('skipped') is not None]; sys.exit('kafka-integration: tests skipped: ' + ', '.join(s)) if s else sys.exit('kafka-integration: no test ran') if not t else print('kafka-integration: %d tests ran, none skipped' % len(t))"
+	$(BIN)python scripts/require_ran.py $(CI_SCRATCH)/kafka-integration.xml kafka-integration
+
+# The sink when the cluster fails under it: a three-node cluster behind Toxiproxy, with a node
+# killed, the network broken, and a TLS and SCRAM listener (tests/sinks/test_kafka_failures.py).
+# It also needs Docker, and fails in the same way when a test skips.
+kafka-failures:
+	@mkdir -p $(CI_SCRATCH)
+	$(BIN)pytest $(OFFLINE) -m slow -rs tests/sinks/test_kafka_failures.py --junitxml=$(CI_SCRATCH)/kafka-failures.xml
+	$(BIN)python scripts/require_ran.py $(CI_SCRATCH)/kafka-failures.xml kafka-failures
 
 # ------------------------------------------------------------ First run
 # Mirrors the `First run` workflow, .github/workflows/first-run.yml. It is its
