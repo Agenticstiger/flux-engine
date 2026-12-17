@@ -36,6 +36,16 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   1.35 times one job's Philox blocks at 4 jobs, where it drew 2.2 times. A period layout pickles without its compiled
   `when`, which a worker compiles again. Bytes are unchanged at every job count and across shards.
 
+### Added
+
+- A rule may determine a foreign key. On kernel 0.2.0 a `derive` whose whole value is a foreign key read through one
+  link to the same keys (a return that keeps its sale's customer) copies it, and a bounds form over a foreign key to an
+  ordered key laid out densely (a return dated four to a hundred and eighty days after its sale) draws a key the parent
+  holds inside its interval, with or without a `distribution`. Both were `FLX-6210`. A rule that reads through a link
+  such a rule sets is `FLX-6208` in its own emit and `FLX-6210` from another, a band that asks for a share of
+  violating rows, a key with gaps and an identifier key stay `FLX-6210`, and the plan lists `foreignKey` on such a
+  rule only, so no existing plan, golden or digest moves (EXPR-SPEC-2 section 6, ADR 0022 amendment of 2026-12-17).
+
 ### Fixed
 
 - On macOS a living clone now asks the drive to write out its own cache at each commit point: a tick's segment

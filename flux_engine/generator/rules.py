@@ -60,11 +60,12 @@ whose value is a function of its key:
 Everything else that would determine a column is refused at plan time with
 ``FLX-6210`` until a later step brings it: an aggregate over any other relationship, a FLUX-side
 text that holds one, a dependency with ``bothWays`` or a
-band with a lower bound above zero, a bounds form over a key or a foreign key, a month or year
+band with a lower bound above zero, a rule that determines a key, or a foreign key other than by a copy of a foreign key
+to the same keys or a bounds form over a densely laid out ordered key (EXPR-SPEC-2 section 6), a month or year
 difference, a rule that reads ``previous`` outside a history's emit or reads children (and one that
 reads a link or a window over siblings, or a bounds form, or a ``percent`` band of positive width, on
-kernel 0.1.0), a ``percent`` band of a summary, a window or a dependency, a key or a foreign key, a
-relationship's ``toColumns``, a column another is drawn ``given``, and an emit with no
+kernel 0.1.0), a ``percent`` band of a summary, a window or a dependency, a ``percent`` band of a rule
+that determines a foreign key, a relationship's ``toColumns``, a column another is drawn ``given``, and an emit with no
 ``fidelity`` block.
 
 Borrowed patterns. PostgreSQL's generated columns: a generation expression
@@ -216,6 +217,7 @@ from flux_engine.seam.history import HistoryEntry
 from flux_engine.seam.keys import (
     ContractKeys,
     ExposeKeys,
+    Relationship,
     compile_keys,
     copied_pick,
     declared_exposes,
@@ -688,6 +690,10 @@ class PlannedRule:
     #: ``target`` setting or the middle of its ``percent`` band (EXPR-SPEC-2 section 7). ``None`` for
     #: a rule that generates no violation.
     target: Optional[str] = None
+    #: Whether the rule determines a one-column foreign key: a copy of another row's foreign key
+    #: to the same keys, or a bounds form over an ordered key (EXPR-SPEC-2 section 6). It is listed
+    #: in the plan only when set, so a plan with none keeps every byte it had.
+    foreign: bool = False
 
     @property
     def determines(self) -> Tuple[str, ...]:
@@ -764,6 +770,9 @@ class _Draw:
     #: works out once it knows whether the column's NULLs come first.
     target: Optional[str] = None
     hold: Optional[Decimal] = None
+    #: A bounds form over a foreign key: the first and last key the parent holds, in the column's
+    #: units. The interval is cut to them, and the parent's keys are one per unit between them.
+    keys: Optional[Tuple[int, int]] = None
 
 
 @dataclass
@@ -1264,6 +1273,8 @@ class RulePlan:
             document["distribution"] = rule.relative.as_document()
         if rule.target is not None:
             document["target"] = rule.target
+        if rule.foreign:
+            document["foreignKey"] = True
         if rule.sentinel is not None:
             document["sentinel"] = rule.sentinel
         if rule.origin == ORIGIN_SHARED:
@@ -1346,7 +1357,7 @@ class RulePlan:
                 # NULLs first (EXPR-SPEC-2 section 9): the end's own NULL stands.
                 step.keeps_nulls = column_plan.statistics.null_fraction is not None
             else:
-                step.items.append(self._item(rule, column, column_plan))
+                step.items.append(self._item(rule, column, column_plan, plan))
                 if rule.paths and column_plan.statistics.null_fraction is not None:
                     step.keeps_nulls = True
         _set_holds(step, column_plan.statistics.null_fraction if step.keeps_nulls else None)
@@ -1460,7 +1471,9 @@ class RulePlan:
             return bundle_reference(rule.id)
         return rule_reference(self.contract_id, rule.id)
 
-    def _draw(self, rule: PlannedRule, column: str, column_plan: "ColumnPlan") -> Optional[_Draw]:
+    def _draw(
+        self, rule: PlannedRule, column: str, column_plan: "ColumnPlan", plan: "GeneratorPlan"
+    ) -> Optional[_Draw]:
         """What *rule* draws per row, or ``None`` for a rule that draws nothing (the one before section 7)."""
         if rule.form != FORM_BOUNDS and rule.target is None:
             return None
@@ -1479,16 +1492,20 @@ class RulePlan:
             distribution=(
                 None if rule.relative is None else (rule.relative.distribution, rule.relative.form)
             ),
-            closed=_closed(rule),
+            # a foreign key's interval is cut to the parent's keys, so it always has both ends
+            closed=_closed(rule) or rule.foreign,
         )
         parent = None
         if rule.relative is not None:
             parent = self._checked(rule.relative.parent, rule, value=True)
-        return _Draw(rule.id, text, value.calls, grain, value, parent, rule.target)
+        keys = _parent_keys(rule, column, plan, grain) if rule.foreign else None
+        return _Draw(rule.id, text, value.calls, grain, value, parent, rule.target, keys=keys)
 
-    def _item(self, rule: PlannedRule, column: str, column_plan: "ColumnPlan") -> _Item:
+    def _item(
+        self, rule: PlannedRule, column: str, column_plan: "ColumnPlan", plan: "GeneratorPlan"
+    ) -> _Item:
         when = None if rule.when is None else self._checked(rule.when, rule, value=False)
-        draw = self._draw(rule, column, column_plan)
+        draw = self._draw(rule, column, column_plan, plan)
         if rule.form == FORM_DERIVE:
             item = _Item(
                 when, value=self._checked(rule.text, rule, value=True, target=column), draw=draw
@@ -1517,6 +1534,39 @@ class RulePlan:
             sign=rule.sign,
             draw=draw,
         )
+
+
+def _parent_keys(
+    rule: PlannedRule, column: str, plan: "GeneratorPlan", grain: Grain
+) -> Optional[Tuple[int, int]]:
+    """The first and last key of the parent a bounds form of foreign key *column* draws from, in units.
+
+    ``None`` for a copy. The bounds form draws among the keys the parent holds inside its interval
+    (EXPR-SPEC-2 section 6), which are every unit between the first and the last when the parent's
+    ordered key is laid out densely, so the draw of any other column's value over the cut interval
+    is a key. A key laid out sparsely, or that the plan does not lay out in order, is ``FLX-6210``.
+    """
+    if rule.form != FORM_BOUNDS:
+        return None
+    from flux_engine.generator.relations import ForeignKey, ordered_keys
+
+    driver = None if plan.relations is None else plan.relations.driver(column)
+    if not isinstance(driver, ForeignKey):
+        raise Expr2Error(
+            FLX_6210,
+            f"rule {rule.id!r} generates {column!r}, a foreign key, but the plan relates no foreign "
+            "key to it; relate the plan before generating its rows",
+        )
+    found = ordered_keys(driver)
+    if found is None:
+        raise Expr2Error(
+            FLX_6210,
+            f"rule {rule.id!r} generates {column!r}, a foreign key to {driver.parent.expose_id!r}, "
+            "whose key is not laid out in ascending order with every value between its first and "
+            "its last; this version generates a bounds form over a foreign key to such a key",
+        )
+    first, last = found
+    return math.ceil(grain.units(first)), math.floor(grain.units(last))
 
 
 def _closed(rule: PlannedRule) -> bool:
@@ -2283,6 +2333,9 @@ class _Reader:
                 "siblings); this version generates a derive that reads the row's own columns. "
                 "Kernel 0.2.0 generates one that reads through a link",
             )
+        foreign = column in self.related
+        if foreign:
+            self._foreign_copy(where, column, checked, share)
         return PlannedRule(
             id=invariant["id"],
             form=FORM_DERIVE,
@@ -2294,6 +2347,7 @@ class _Reader:
             paths=found,
             whole_path=_is_whole_path(checked.parsed.tree),
             target=share,
+            foreign=foreign,
         )
 
     def _summary(
@@ -2452,13 +2506,9 @@ class _Reader:
                 f"{where} generates {column!r} from a bounds form, which kernel 0.1.0 does not "
                 "generate. Kernel 0.2.0 generates it",
             )
-        if column in self.related:
-            raise Expr2Error(
-                FLX_6210,
-                f"{where} generates {column!r}, a key or foreign key of {self.expose_id!r}; this "
-                "version generates a bounds form over a column that is neither (a foreign key to "
-                "an ordered key waits for a later step)",
-            )
+        foreign = column in self.related
+        if foreign:
+            self._foreign_bounds(where, column, self._target(plain.id, plain.band, target))
         column_type = self.columns[column]
         from flux_engine.generator.rule_draws import grain_of
 
@@ -2513,7 +2563,111 @@ class _Reader:
             bounds=tuple(bounds),
             relative=None if relative is None else relative[0],
             target=self._target(plain.id, plain.band, target),
+            foreign=foreign,
         )
+
+    def _foreign_target(self, where: str, column: str) -> Relationship:
+        """The relationship whose one-column foreign key *column* is, for a rule that determines it.
+
+        A rule sets a one-column foreign key of a many-to-one, left-joined relationship of an
+        emit with no history (EXPR-SPEC-2 section 6, "A foreign key a rule determines"). A key, a
+        column of a composite foreign key, the foreign key of a one-to-one relationship, an inner
+        join (a rule never writes NULL into one) and a history's emit are ``FLX-6210``.
+        """
+        keys = self.keys
+        owners = [] if keys is None else [r for r in keys.relationships if column in r.from_columns]
+        reason: Optional[str] = None
+        if keys is None or not owners:
+            reason = "is a key of the expose"
+        else:
+            relationship = owners[0]
+            key_columns = {name for key in (*keys.keys, *keys.instant_keys) for name in key}
+            key_columns |= {e.column for e in keys.entities if e.kind in ("primary", "unique")}
+            if len(relationship.from_columns) > 1:
+                reason = f"is part of the composite foreign key {relationship.name!r}"
+            elif relationship.cardinality == "one_to_one":
+                reason = f"is the foreign key of the one_to_one relationship {relationship.name!r}"
+            elif column in key_columns or keys.versioned or self.history:
+                reason = f"is a key, or a column of a history or a versioned expose ({column!r})"
+            elif relationship.join_type == "inner":
+                reason = (
+                    f"is the foreign key of the inner relationship {relationship.name!r}, which a "
+                    "rule would have to write NULL into"
+                )
+        if reason is not None:
+            raise Expr2Error(
+                FLX_6210,
+                f"{where} determines {column!r}, which {reason}; this version generates a rule "
+                "that determines a one-column foreign key of a many_to_one left relationship",
+            )
+        return owners[0]
+
+    def _foreign_copy(
+        self, where: str, column: str, checked: Checked, share: Optional[str]
+    ) -> None:
+        """Accept a ``derive`` of *column*, a foreign key, only as a copy of a foreign key to the same keys.
+
+        The value is a whole path ``<relationship>.<column>`` of one hop whose column is itself a
+        one-column foreign key of the reached expose to the keys *column* points at, so the value is a
+        key the parent holds by construction (EXPR-SPEC-2 section 6). Anything else, and a share
+        of violating rows, is ``FLX-6210``.
+        """
+        relationship = self._foreign_target(where, column)
+        reads = [read for read in checked.reads if read.reach == "link"]
+        links = self.model.exposes[self.expose_id].links
+        source = reads[0] if len(reads) == 1 else None
+        hop = None if source is None or len(source.path) != 1 else links.get(source.path[0])
+        reached = None if hop is None else self.model.exposes[hop.target].links.values()
+        copied = None
+        if source is not None and reached is not None and _is_whole_path(checked.parsed.tree):
+            copied = next((link for link in reached if link.from_columns == (source.column,)), None)
+        if (
+            copied is None
+            or copied.target != relationship.target
+            or copied.to_columns != relationship.to_columns
+        ):
+            raise Expr2Error(
+                FLX_6210,
+                f"{where} determines {column!r}, a foreign key to {relationship.target!r}, from a "
+                "value that is not a foreign key to the same keys read through one relationship "
+                "(a copy, `<relationship>.<column>`); this version generates no other value",
+            )
+        if source is not None and source.path[0] == relationship.name:
+            raise Expr2Error(
+                FLX_6208,
+                f"{where} determines {column!r} from the link {relationship.name!r} that column "
+                "is the foreign key of",
+            )
+        self._refuse_foreign_share(where, column, share)
+
+    def _foreign_bounds(self, where: str, column: str, share: Optional[str]) -> None:
+        """Accept a bounds form of *column*, a foreign key, only over an ordered key.
+
+        The parent's key is a one-column number, date or timestamp (KERNEL-SPEC section 8.2 lays
+        it out in ascending order), so the keys the parent holds inside the interval are the
+        values the form can write. Any other key, and a share of violating rows, is ``FLX-6210``.
+        """
+        relationship = self._foreign_target(where, column)
+        from flux_engine.generator.rule_draws import grain_of
+
+        key = self.model.exposes[relationship.target].columns[relationship.to_columns[0]]
+        if grain_of(key) is None:
+            raise Expr2Error(
+                FLX_6210,
+                f"{where} generates {column!r}, a foreign key to {relationship.target!r}, whose key "
+                f"{relationship.to_columns[0]!r} is {key.declared!r}; this version generates a "
+                "bounds form over a foreign key to an ordered key (a number, a date or a timestamp)",
+            )
+        self._refuse_foreign_share(where, column, share)
+
+    def _refuse_foreign_share(self, where: str, column: str, share: Optional[str]) -> None:
+        if share is not None:
+            raise Expr2Error(
+                FLX_6210,
+                f"{where} determines {column!r}, a foreign key, and its band asks for a share of "
+                "violating rows; this version generates a rule over a foreign key that every "
+                "covered row holds",
+            )
 
     def _from_another_row(self, where: str, column: str) -> Expr2Error:
         return Expr2Error(
@@ -3972,7 +4126,7 @@ def _refuse_undeliverable(
 ) -> None:
     """Refuse a determined column that is a key or foreign key, or an emit with no fidelity block."""
     for rule in determining:
-        if rule.column is not None and rule.column in related:
+        if rule.column is not None and rule.column in related and not rule.foreign:
             raise Expr2Error(
                 FLX_6210,
                 f"rule {rule.id!r} determines {rule.column!r}, a key or foreign key of "
@@ -4605,7 +4759,7 @@ def _bounds_value(
     """
     assert draw.grain is not None and draw.value is not None
     grain = draw.grain
-    lo, hi = grain.domain
+    lo, hi = grain.domain if draw.keys is None else draw.keys
     for operator, checked in item.bounds:
         bound = checked.evaluate(view, session)
         if bound is None:

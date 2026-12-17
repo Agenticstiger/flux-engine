@@ -270,3 +270,41 @@ so a contract that copies a foreign key had no bundle that `init` could write: i
    own column are passed over as they are for any key a layout sets.
 5. **What does not change.** A relationship no copy sets, a copy of a column that is no foreign key, a
    copy of the relationship's own foreign key, and every bundle without `copies: true` keep their bytes.
+
+## Amendment of 2026-12-17: a rule sets a foreign key
+
+### Context
+
+A return follows the sale its key names: it keeps the sale's customer, and it is dated four to a hundred and
+eighty days after the sale's date. Both columns are foreign keys (the customer's, and the calendar's), so the
+rules that write them determine a foreign key, and the plan refused each with `FLX-6210`. EXPR-SPEC-2 section 6
+specifies two forms for them: a copy of a foreign key, and a bounds form over an ordered key.
+
+### Decision
+
+1. **A copy.** A `derive` whose whole value is `<relationship>.<column>` over one hop sets a one-column foreign key
+   `F` when the column is the one-column foreign key of the reached expose to the same target and keys `F` points at.
+   The value is a key the parent holds by construction, so no search over keys is made. A source that is NULL
+   writes NULL, and `F` must belong to a many-to-one, left-joined relationship (an inner one would need a NULL it
+   may not hold).
+2. **A bounds form.** A bounds form over `F` draws the key the rule's interval holds, cut to the first and the last
+   key of the parent. Over an ordered key laid out densely every unit between them is a key, so the draw of a number
+   column (levels, bins, a `distribution`, or uniform over the interval) is a key, with the draws, the positions and
+   the arithmetic of the rule's stream that a number column's bounds form already has. A key with gaps and an
+   identifier are `FLX-6210`: the first needs a draw over the keys that are held, and the second has no order.
+3. **The pick is not moved.** The row a link names is the pick's, and the rule moves the value, not the pick, so a
+   rule or a column drawn `given` that reads through the link would read a row the written key no longer names.
+   Such a read is refused: `FLX-6208` in the emit itself, as a cycle, and `FLX-6210` from another emit. The pick must
+   be `uniform` or `declared`: a `distinct`, `weighted`, `counted`, `copied` or history pick is `FLX-6210`.
+4. **No share of violating rows yet.** A band that needs a target over such a rule is `FLX-6210`. A `rows` band
+   works as it does for any rule: the own NULLs of the column come first and count as violations.
+5. **Bytes.** The rule document lists `foreignKey: true` for such a rule only. A plan that had no such rule was
+   refused before and is not changed, so no recorded plan, golden or digest moves.
+
+### Consequences
+
+- A contract that declares the rules of the return above generates them: every covered row holds the copy, and every
+  covered row whose sale has a date and whose interval holds a calendar key holds the bounds form. A row whose
+  interval holds none keeps the key it drew and is counted infeasible.
+- A violating share, a path through the link such a rule sets, and a bounds form over a key with gaps are the next
+  steps.

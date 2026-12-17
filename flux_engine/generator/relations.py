@@ -2336,6 +2336,27 @@ def _parent_thresholds(
     return weight_thresholds(weights, f"column {weight!r} of {parent.expose.expose_id!r}")
 
 
+def ordered_keys(driver: ForeignKey) -> Optional[Tuple[Any, Any]]:
+    """The first and last key of *driver*'s parent, when it is an ordered key with every value between them.
+
+    The parent's one-column key is laid out in ascending order over bins of grid points
+    (KERNEL-SPEC section 8.2). It holds every value from its first to its last, one row each, when
+    each bin takes all of its grid points and the next bin starts where the last ends. ``None``
+    for an identifier, a key with gaps or one that is not laid out at all.
+    """
+    grid = driver.parent.driver(driver.to_columns[0])
+    if not isinstance(grid, KeyGrid) or not grid.firsts:
+        return None
+    for index, (first, width, count) in enumerate(
+        zip(grid.firsts, grid.widths, grid.counts, strict=True)
+    ):
+        if count != width:
+            return None
+        if index and first != grid.firsts[index - 1] + grid.widths[index - 1]:
+            return None
+    return grid.value_at(0), grid.value_at(grid.rows - 1)
+
+
 def _foreign_driver(plan: "_rows.GeneratorPlan", relationship: str) -> Optional[ForeignKey]:
     """The :class:`ForeignKey` of *relationship* in *plan*'s relations, if it has one."""
     if plan.relations is not None:
@@ -2746,7 +2767,9 @@ def relate_plans(
     shapes = _paired_shapes(shapes, keys, associations, (hooked, histories))
     related = _with_drivers(plans, _Resolver(shapes))
     _check_asof_reads(related, keys)
-    return _attach_sums(_attach_reads(_link_givens(related, keys), keys))
+    linked = _link_givens(related, keys)
+    _check_foreign_rules(linked, keys)
+    return _attach_sums(_attach_reads(linked, keys))
 
 
 def _refuse_copies_into_histories(
@@ -2990,6 +3013,75 @@ def _check_asof_reads(related: Mapping[str, "_rows.GeneratorPlan"], keys: Contra
             _check_path_read(expose_id, path, read_expose, column, related, keys)
         for entry in plan.rules.asof:
             _check_asof_required(plan, entry, related, keys)
+
+
+def _check_foreign_rules(related: Mapping[str, "_rows.GeneratorPlan"], keys: ContractKeys) -> None:
+    """Refuse a rule that determines a foreign key where the row its link names would no longer be the pick's.
+
+    A rule writes a key the parent holds (EXPR-SPEC-2 section 6, "A foreign key a rule determines"),
+    but the pick that named the parent row is not moved, so nothing may read the row through the
+    link: another rule's path (``FLX-6208`` in the emit itself, a cycle; ``FLX-6210`` from another),
+    or a column drawn given the linked row. The pick must be one the key can be written over, a
+    ``uniform`` or a ``declared`` one, and a bounds form needs the parent's ordered key laid out
+    with every value between its first and its last.
+    """
+    determined = {
+        (expose_id, rule.column): rule
+        for expose_id, plan in related.items()
+        if plan.rules is not None
+        for rule in plan.rules.rules
+        if rule.foreign and rule.column is not None
+    }
+    if not determined:
+        return
+    held: Dict[Tuple[str, str], str] = {}
+    for (expose_id, column), rule in sorted(determined.items()):
+        plan = related[expose_id]
+        driver = None if plan.relations is None else plan.relations.driver(column)
+        if not isinstance(driver, ForeignKey) or driver.pick not in ("uniform", "declared"):
+            picked = "no foreign key" if not isinstance(driver, ForeignKey) else driver.pick
+            raise Expr2Error(
+                FLX_6210,
+                f"rule {rule.id!r} of {expose_id!r} determines {column!r}, a foreign key whose pick "
+                f"is {picked!r}; this version generates a rule over a foreign key picked "
+                "'uniform' or 'declared' (not distinct, weighted, counted, copied or a history's)",
+            )
+        if rule.bounds and ordered_keys(driver) is None:
+            raise Expr2Error(
+                FLX_6210,
+                f"rule {rule.id!r} of {expose_id!r} generates {column!r}, a foreign key to "
+                f"{driver.parent.expose_id!r}, whose key {driver.to_columns[0]!r} is not laid out in "
+                "ascending order with every value between its first and its last; this version "
+                "generates a bounds form over a foreign key to such a key",
+            )
+        held[(expose_id, driver.relationship)] = rule.id
+        for given in () if plan.relations is None else plan.relations.givens:
+            if given.relationship == driver.relationship:
+                raise Expr2Error(
+                    FLX_6210,
+                    f"rule {rule.id!r} of {expose_id!r} determines {column!r}, and column "
+                    f"{given.column!r} is drawn given {given.relationship}.{given.parent_column}; "
+                    "the linked row would no longer be the one the pick named",
+                )
+    for expose_id, plan in sorted(related.items()):
+        if plan.rules is None:
+            continue
+        for path, _read_expose, _column in sorted(plan.rules.link_paths()):
+            source = expose_id
+            for name in path:
+                found = held.get((source, name))
+                if found is not None:
+                    raise Expr2Error(
+                        FLX_6208 if source == expose_id else FLX_6210,
+                        f"a rule of {expose_id!r} reads through {'.'.join(path)}, and rule "
+                        f"{found!r} of {source!r} determines the foreign key of {name!r}; the "
+                        "row it names would no longer be the pick's, so this version does not "
+                        "read through a link a rule sets",
+                    )
+                hop = next((r for r in keys.expose(source).relationships if r.name == name), None)
+                if hop is None:  # pragma: no cover - the rule's text was checked against the keys
+                    break
+                source = hop.target
 
 
 def _check_path_read(
