@@ -3038,13 +3038,22 @@ def _check_foreign_rules(related: Mapping[str, "_rows.GeneratorPlan"], keys: Con
     for (expose_id, column), rule in sorted(determined.items()):
         plan = related[expose_id]
         driver = None if plan.relations is None else plan.relations.driver(column)
-        if not isinstance(driver, ForeignKey) or driver.pick not in ("uniform", "declared"):
-            picked = "no foreign key" if not isinstance(driver, ForeignKey) else driver.pick
+        if (
+            not isinstance(driver, ForeignKey)
+            or driver.pick not in ("uniform", "declared")
+            or len(driver.from_columns) != 1
+        ):
+            picked = (
+                "no foreign key"
+                if not isinstance(driver, ForeignKey)
+                else f"{driver.pick} over {len(driver.from_columns)} column(s)"
+            )
             raise Expr2Error(
                 FLX_6210,
                 f"rule {rule.id!r} of {expose_id!r} determines {column!r}, a foreign key whose pick "
-                f"is {picked!r}; this version generates a rule over a foreign key picked "
-                "'uniform' or 'declared' (not distinct, weighted, counted, copied or a history's)",
+                f"is {picked!r}; this version generates a rule over a one-column foreign key "
+                "picked 'uniform' or 'declared' (not distinct, weighted, counted, copied or a "
+                "history's, and not a column that a composite foreign key also sets)",
             )
         if rule.bounds and ordered_keys(driver) is None:
             raise Expr2Error(
@@ -3054,6 +3063,7 @@ def _check_foreign_rules(related: Mapping[str, "_rows.GeneratorPlan"], keys: Con
                 "ascending order with every value between its first and its last; this version "
                 "generates a bounds form over a foreign key to such a key",
             )
+        _refuse_null_into_required(rule, expose_id, plan, related, keys)
         held[(expose_id, driver.relationship)] = rule.id
         for given in () if plan.relations is None else plan.relations.givens:
             if given.relationship == driver.relationship:
@@ -3066,7 +3076,9 @@ def _check_foreign_rules(related: Mapping[str, "_rows.GeneratorPlan"], keys: Con
     for expose_id, plan in sorted(related.items()):
         if plan.rules is None:
             continue
-        for path, _read_expose, _column in sorted(plan.rules.link_paths()):
+        # every path a rule's texts read, a sibling window's included (a window's read through a
+        # link is a path of the row's), which ``link_paths`` leaves out
+        for path in sorted({path for rule in plan.rules.rules for path in rule.paths}):
             source = expose_id
             for name in path:
                 found = held.get((source, name))
@@ -3082,6 +3094,38 @@ def _check_foreign_rules(related: Mapping[str, "_rows.GeneratorPlan"], keys: Con
                 if hop is None:  # pragma: no cover - the rule's text was checked against the keys
                     break
                 source = hop.target
+
+
+def _refuse_null_into_required(
+    rule: Any,
+    expose_id: str,
+    plan: "_rows.GeneratorPlan",
+    related: Mapping[str, "_rows.GeneratorPlan"],
+    keys: ContractKeys,
+) -> None:
+    """Refuse a copy that can write NULL into a column the contract requires, before any row exists.
+
+    The copy writes NULL where the link reaches no row or the source key is NULL. It is safe only
+    when the column is not required, or when the link's columns and the source column are.
+    """
+    if rule.copied_from is None or not plan.column_plan(rule.column).column.required:
+        return
+    name, source_column = rule.copied_from
+    link = next((r for r in keys.expose(expose_id).relationships if r.name == name), None)
+    reached = None if link is None else related.get(link.target)
+    safe = (
+        link is not None
+        and reached is not None
+        and all(plan.column_plan(c).column.required for c in link.from_columns)
+        and reached.column_plan(source_column).column.required
+    )
+    if not safe:
+        raise Expr2Error(
+            FLX_6210,
+            f"rule {rule.id!r} of {expose_id!r} copies a foreign key into {rule.column!r}, which "
+            f"the contract requires, from a link or a column that can be NULL ({name}."
+            f"{source_column}); this version writes NULL for a copy where the link reaches no row",
+        )
 
 
 def _check_path_read(

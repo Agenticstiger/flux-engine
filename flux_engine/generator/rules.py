@@ -694,6 +694,9 @@ class PlannedRule:
     #: to the same keys, or a bounds form over an ordered key (EXPR-SPEC-2 section 6). It is listed
     #: in the plan only when set, so a plan with none keeps every byte it had.
     foreign: bool = False
+    #: A copy of a foreign key: the relationship it is read through and the column it reads, which
+    #: the relations check reads to refuse a NULL written into a required column. Not in the plan.
+    copied_from: Optional[Tuple[str, str]] = None
 
     @property
     def determines(self) -> Tuple[str, ...]:
@@ -2334,8 +2337,7 @@ class _Reader:
                 "Kernel 0.2.0 generates one that reads through a link",
             )
         foreign = column in self.related
-        if foreign:
-            self._foreign_copy(where, column, checked, share)
+        copied_from = self._foreign_copy(where, column, checked, share) if foreign else None
         return PlannedRule(
             id=invariant["id"],
             form=FORM_DERIVE,
@@ -2348,6 +2350,7 @@ class _Reader:
             whole_path=_is_whole_path(checked.parsed.tree),
             target=share,
             foreign=foreign,
+            copied_from=copied_from,
         )
 
     def _summary(
@@ -2578,7 +2581,15 @@ class _Reader:
         owners = [] if keys is None else [r for r in keys.relationships if column in r.from_columns]
         reason: Optional[str] = None
         if keys is None or not owners:
-            reason = "is a key of the expose"
+            reason = (
+                "is a key of the expose (a primary or unique entity, or a relationship's toColumns)"
+            )
+        elif len(owners) > 1:
+            reason = (
+                "is a column of more than one relationship ("
+                + ", ".join(repr(r.name) for r in owners)
+                + "), so the row its key names is not one pick's"
+            )
         else:
             relationship = owners[0]
             key_columns = {name for key in (*keys.keys, *keys.instant_keys) for name in key}
@@ -2604,7 +2615,7 @@ class _Reader:
 
     def _foreign_copy(
         self, where: str, column: str, checked: Checked, share: Optional[str]
-    ) -> None:
+    ) -> Tuple[str, str]:
         """Accept a ``derive`` of *column*, a foreign key, only as a copy of a foreign key to the same keys.
 
         The value is a whole path ``<relationship>.<column>`` of one hop whose column is itself a
@@ -2639,6 +2650,8 @@ class _Reader:
                 "is the foreign key of",
             )
         self._refuse_foreign_share(where, column, share)
+        assert source is not None
+        return source.path[0], source.column
 
     def _foreign_bounds(self, where: str, column: str, share: Optional[str]) -> None:
         """Accept a bounds form of *column*, a foreign key, only over an ordered key.

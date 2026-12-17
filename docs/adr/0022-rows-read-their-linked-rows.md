@@ -295,7 +295,10 @@ specifies two forms for them: a copy of a foreign key, and a bounds form over an
 3. **The pick is not moved.** The row a link names is the pick's, and the rule moves the value, not the pick, so a
    rule or a column drawn `given` that reads through the link would read a row the written key no longer names.
    Such a read is refused: `FLX-6208` in the emit itself, as a cycle, and `FLX-6210` from another emit. The pick must
-   be `uniform` or `declared`: a `distinct`, `weighted`, `counted`, `copied` or history pick is `FLX-6210`.
+   be `uniform` or `declared`: a `distinct`, `weighted`, `counted`, `copied` or history pick is `FLX-6210`, and so
+   is a column that a composite foreign key also sets. A copy into a required column is `FLX-6210` unless the
+   link's columns and the source column are required too, since it writes NULL where the link reaches no row. The
+   check reads every path a rule's texts read, a sibling window's included.
 4. **No share of violating rows yet.** A band that needs a target over such a rule is `FLX-6210`. A `rows` band
    works as it does for any rule: the own NULLs of the column come first and count as violations.
 5. **Bytes.** The rule document lists `foreignKey: true` for such a rule only. A plan that had no such rule was

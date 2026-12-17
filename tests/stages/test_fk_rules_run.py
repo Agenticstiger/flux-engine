@@ -416,3 +416,69 @@ def test_the_shares_joined_are_the_whole_runs_bytes(bundle: Path, count: int) ->
     ]
     joined = b"".join(part.emit("sale_return").writer.stream_bytes() for part in parts)
     assert joined == whole.emit("sale_return").writer.stream_bytes()
+
+
+@pytest.mark.integration
+def test_a_window_over_siblings_that_reads_through_the_link_a_rule_sets_is_a_cycle(
+    tmp_path: Path,
+) -> None:
+    contract = _contract_with(
+        _EXTRA_COLUMN,
+        _EXTRA_COLUMN + "        - { name: r_segment, type: STRING, required: false }\n",
+    )
+    bundle = _bundle(tmp_path, contract=contract, rows=400)
+    text = (bundle / _SIMULATION).read_text("utf-8")
+    old = "            r_amount: { range: { min: '1', max: '500' } }\n"
+    anchor = "            generates: r_day\n"
+    assert old in text and anchor in text
+    text = text.replace(
+        old, old + "            r_segment: { levels: { retail: '0.6', sme: '0.4' } }\n"
+    ).replace(
+        anchor,
+        anchor
+        + "        rules:\n          - id: segment_of_first\n            language: flux-expr/2\n"
+        "            derive: r_segment\n"
+        '            expr: "FIRST_VALUE(customer.cu_segment) OVER (PARTITION BY sale ORDER BY r_id)"\n',
+    )
+    (bundle / _SIMULATION).write_text(text, "utf-8")
+    repin_contract(bundle / _CONTRACT, bundle / _SIMULATION, "shop.returns")
+    with pytest.raises((FluxError, Expr2Error)) as caught:
+        pipeline.execute(bundle, kernel=KERNEL_V2)
+    assert str(caught.value).startswith("FLX-6208") and "same_customer" in str(caught.value)
+
+
+@pytest.mark.integration
+def test_a_column_that_a_composite_foreign_key_also_sets_is_refused(tmp_path: Path) -> None:
+    contract = _contract_with(
+        _EXTRA_COLUMN,
+        _EXTRA_COLUMN + "        - { name: r_other, type: STRING, required: false }\n",
+    ).replace(
+        'expr: "sale.s_customer"\n          when: "sale.s_customer IS NOT NULL"',
+        'expr: "other.s_customer"\n          when: "other.s_customer IS NOT NULL"',
+    )
+    old = (
+        "        - name: sale\n          to: sale\n          fromColumns: [r_sale]\n"
+        "          toColumns: [s_id]\n          cardinality: many_to_one\n"
+    )
+    assert old in contract
+    contract = contract.replace(
+        old,
+        "        - name: sale\n          to: sale\n          fromColumns: [r_sale, r_customer]\n"
+        "          toColumns: [s_id, s_customer]\n          cardinality: many_to_one\n"
+        "        - name: other\n          to: sale\n          fromColumns: [r_other]\n"
+        "          toColumns: [s_id]\n          cardinality: many_to_one\n",
+    )
+    caught = _refusal(tmp_path, contract=contract)
+    assert caught.startswith("FLX-6210") and "more than one relationship" in caught
+
+
+@pytest.mark.integration
+def test_a_copy_that_can_write_null_into_a_required_foreign_key_is_refused_up_front(
+    tmp_path: Path,
+) -> None:
+    contract = _contract_with(
+        "{ name: r_customer, type: STRING, required: false }",
+        "{ name: r_customer, type: STRING, required: true }",
+    ).replace('\n          when: "sale.s_customer IS NOT NULL"', "", 1)
+    caught = _refusal(tmp_path, contract=contract)
+    assert caught.startswith("FLX-6210") and "requires" in caught

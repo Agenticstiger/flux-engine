@@ -448,7 +448,9 @@ between its first and its last, so that the keys inside any interval are the val
 single column of a many-to-one, left-joined relationship, picked `uniform` or `declared`, of an emit that has no history.
 The pick that named the parent row is not moved, so no rule, and no other emit, reads through the link the foreign key
 belongs to: a rule of the emit itself that does is `FLX-6208`, and one of another emit `FLX-6210`, as is a column drawn
-`given` the linked row. A row whose interval holds no key keeps the key its foreign key drew and is traced as
+`given` the linked row, and a column that a composite foreign key also sets is `FLX-6210`, since the row its key names is
+then no single pick's. So is a copy into a column the contract requires, unless the link's columns and the source
+column are required too, since the copy writes NULL where the link reaches no row. A row whose interval holds no key keeps the key its foreign key drew and is traced as
 infeasible (§7); a copy of a NULL source writes NULL. A band that asks for a share of violating rows, a foreign key to
 an identifier or to a key with gaps, and a copy of a column that is not a foreign key to the same keys are `FLX-6210`.
 The plan lists `foreignKey: true` on such a rule, and only on such a rule, so every plan that had no such rule keeps its bytes.
