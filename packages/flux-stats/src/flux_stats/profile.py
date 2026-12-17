@@ -157,6 +157,7 @@ __all__ = [
     "MAX_CALENDAR_ENTRIES",
     "MAX_DATE_PAIRS",
     "MAX_EXPOSURES",
+    "MAX_RELATIONSHIPS",
     "MetricEntry",
     "NULL_COUNT_LEVELS",
     "NullCountEntry",
@@ -395,6 +396,9 @@ MAX_DATE_PAIRS = 1024
 #: The most entries a table's ``calendar`` and a relationship's ``exposure`` list (format 1-3-0).
 MAX_CALENDAR_ENTRIES = 1024
 MAX_EXPOSURES = 1024
+
+#: The most relationships a profile of format 1-8-0 lists.
+MAX_RELATIONSHIPS = 1024
 
 #: The levels of the three histograms of a calendar entry (PROFILE-SPEC.md section 5), written
 #: with leading zeros so that their code point order is their number's: the month, the ISO 8601
@@ -3661,6 +3665,27 @@ def _require_chosen(
                 )
 
 
+def _require_full_tier(
+    relationships: Sequence[RelationshipEntry], block: Optional[Confidentiality]
+) -> None:
+    """Refuse joined-row statistics beside a confidentiality tier that is not ``full`` (FLX-5036).
+
+    The coarsening limits, the transforms and the coverage of sensitive statistics are checked
+    against a table's own statistics, never against a relationship's rules and expressions, so a
+    coarse or distorted release could show through them what its limits hold back.
+    """
+    if block is None or block.tier == ("full",):
+        return
+    for index, entry in enumerate(relationships):
+        for key, held in (("rules", entry.rules), ("expressions", entry.expressions)):
+            if held:
+                raise refuse(
+                    f"profile.relationships[{index}].{key}",
+                    "is read only from a profile of the 'full' tier, since the limits of a "
+                    "coarse or distorted release are not checked against joined-row statistics",
+                )
+
+
 def _first_nested_join(
     relationships: Sequence[RelationshipEntry], joined: AbstractSet[str]
 ) -> Optional[Tuple[int, int]]:
@@ -3891,9 +3916,12 @@ def parse_profile(document: Any, *, allow_emptied_entries: bool = False) -> Prof
         _name(name, "profile.tables"): reader.table(name, declared[name], f"profile.tables.{name}")
         for name in sorted(declared)
     }
+    declared_relationships = _list(raw.get("relationships", []), "profile.relationships")
+    if raw["_schemaURL"] == SCHEMA_URL_1_8_0 and len(declared_relationships) > MAX_RELATIONSHIPS:
+        raise refuse("profile.relationships", f"holds at most {MAX_RELATIONSHIPS} entries")
     relationships = tuple(
         reader.relationship(item, f"profile.relationships[{index}]", tables)
-        for index, item in enumerate(_list(raw.get("relationships", []), "profile.relationships"))
+        for index, item in enumerate(declared_relationships)
     )
     without_noise = _read_without_noise(raw, accounting)
     _require_chosen(relationships, without_noise)
@@ -3921,6 +3949,8 @@ def parse_profile(document: Any, *, allow_emptied_entries: bool = False) -> Prof
     if accounting is not None:
         _check_follows(accounting, relationships)
         check_budget(accounting, reader.parts)
+    confidentiality = read_confidentiality(raw) if "confidentiality" in raw else None
+    _require_full_tier(relationships, confidentiality)
     return Profile(
         producer=producer,
         fractional_bits=bits,
@@ -3933,6 +3963,6 @@ def parse_profile(document: Any, *, allow_emptied_entries: bool = False) -> Prof
         accounting=accounting,
         references=MappingProxyType(references),
         parts=tuple(reader.parts),
-        confidentiality=(read_confidentiality(raw) if "confidentiality" in raw else None),
+        confidentiality=confidentiality,
         without_noise=without_noise,
     )

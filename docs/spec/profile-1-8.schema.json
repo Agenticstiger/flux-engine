@@ -49,6 +49,7 @@
     },
     "relationships": {
       "type": "array",
+      "maxItems": 1024,
       "items": {
         "$ref": "#/$defs/Relationship"
       }
