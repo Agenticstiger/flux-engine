@@ -22,14 +22,35 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
 ## Unreleased
 
+### Fixed
+
+- The Kafka sink no longer delivers a history that the brokers delete right after. A topic it creates kept the
+  brokers' default retention of seven days, and brokers delete by record time, so a stream whose event times were
+  older (a history from 2024, say) was committed in full and gone at the next retention check: 1,000 records to 0. A
+  topic the sink creates now keeps every record (`retention.ms=-1`, `retention.bytes=-1`); the new option
+  `retention=SECONDS` (at least 7200) sets a limit instead. An existing topic with a `retention.bytes` limit is refused
+  with `FLX-3514` before a producer opens, and one with a `retention.ms` limit before the first record with less than
+  an hour of it left is sent (a paced stream before its first wait). A compacted topic without `delete` is not held to
+  either, and a topic that reports neither value is logged and not refused. The sink's clients no longer ask the brokers
+  to create a topic they are asked about, so on a broker with auto-creation on the sink, not the broker, creates the topic.
+  No record's bytes and no digest change.
+
+## 0.17.0 - 2026-12-17
+
+A minor release. Profile format `1-8-0` carries a relationship's statistics over its joined rows, and kernel 0.2.0
+generates two more forms of rule from them: a `check` of bounds that the Simulation names a column for, and a `percent`
+band on a `derive`, a difference form or a bounds form. `fluxsim init` writes rule settings from such a profile and
+names the tier of a profile that is not `full`. The engine requires flux-spec 0.6.1 or later in the 0.6 line, so that a
+contract forge-cli 0.50 writes is accepted. No performance work shipped in this release.
+
 ### Changed
 
 - The engine requires flux-spec 0.6.1 or later in the 0.6 line (`flux-spec>=0.6.1,<0.7`, which was `>=0.6.0,<0.7`).
   The FLUID 0.7.7 preview that flux-spec 0.6.0 carries refuses a contract that forge-cli 0.50 writes: a consumer's
   `audience` and `clearance`, a `contributorKey` under `policy.privacy`, and the masking strategies `scale`, `shift` and
-  `permute` (`fluxsim init` exited 1 with FLX-3105). flux-spec 0.6.1 accepts them, so `init` writes a bundle from such a
-  contract and a profile of any tier, and `plan`, `run --verify` and `replay` accept it. flux-spec 0.6.0 is refused at
-  import, like any release outside the range. No run, plan or digest changes.
+  `permute` (with flux-spec 0.6.0 installed, `fluxsim init` exited 1 with FLX-3105). flux-spec 0.6.1 accepts them, so
+  `init` writes a bundle from such a contract and a profile of any tier, and `plan`, `run --verify` and `replay` accept
+  it. flux-spec 0.6.0 is refused at import, like any release outside the range. No run, plan or digest changes.
 
 ### Added
 
@@ -51,9 +72,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   withholds every table, unless the declarations rule it out; and a margin no count publishes is walked over its whole
   domain, so the decision itself tells nothing of which values hold rows. It takes each relationship's join, and
   refuses a call over several relationships without them: the joins link the tables that read one parent column
-  through two relationships to that parent, whichever key each matches on. It
-  withholds every table unless the caller states the owner's choice to release them without noise. `flux_stats.expressions` forms an expression exactly on
-  the grid, and finds the declared bin that holds it.
+  through two relationships to that parent, whichever key each matches on. It withholds every table unless the caller
+  states the owner's choice to release them without noise. `flux_stats.expressions` forms an expression exactly on the
+  grid, and finds the declared bin that holds it.
 - A fidelity block's `relationships` entry declares rules and expressions over one of the expose's relationships
   (SEAM-FIDELITY-SPEC section 2), read against the contract's relationships and invariants. `verify` records each one
   as outside, not compared, until FLUX generates across relationships, which fails the fidelity leg (`verify` exits 1
@@ -82,9 +103,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   1-7-0 can state that its release was coarsened, that columns were transformed, or that statistics were perturbed; the
   output was the same for all of those, for a `full` profile and for a profile with no `confidentiality` block. It now
   holds one line ahead of the `profile:` line, for example `profile tier: distorted (3 columns transformed by scale,
-  shift, permute; 1 statistic perturbed)`, and `--json` holds the same statement under `confidentiality`. A profile of
-  the `full` tier, and one with no block, gets neither, and no file of a bundle changes. The line names no column and no
-  statistic.
+  shift, permute; 1 statistic perturbed)`, and `--json` holds the same facts under `confidentiality`, with the table,
+  column, kind and family of each transform. A profile of the `full` tier, and one with no block, gets neither, and no
+  file of a bundle changes. The line names no column and no statistic.
 - flux-stats: public names for units and for relationships. flux-stats now reads profile format `1-8-0` and the
   `relationships` of a fidelity block, and a release that adds a format or a reader is a new minor line below 1.0
   (ADR 0009, amendment of 2026-11-21, point 1).
@@ -101,19 +122,6 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `invariant_ids`); a block that declares a relationship without it is refused. The block it returns holds
   `relationships`, a tuple of `RelationshipDeclaration` with its `RuleDeclaration` and `ExpressionDeclaration`
   entries. `declared_value_domain` says whether a declared column type is read as a number, an instant or neither.
-
-### Fixed
-
-- The Kafka sink no longer delivers a history that the brokers delete right after. A topic it creates kept the
-  brokers' default retention of seven days, and brokers delete by record time, so a stream whose event times were
-  older (a history from 2024, say) was committed in full and gone at the next retention check: 1,000 records to 0. A
-  topic the sink creates now keeps every record (`retention.ms=-1`, `retention.bytes=-1`); the new option
-  `retention=SECONDS` (at least 7200) sets a limit instead. An existing topic with a `retention.bytes` limit is refused
-  with `FLX-3514` before a producer opens, and one with a `retention.ms` limit before the first record with less than
-  an hour of it left is sent (a paced stream before its first wait). A compacted topic without `delete` is not held to
-  either, and a topic that reports neither value is logged and not refused. The sink's clients no longer ask the brokers
-  to create a topic they are asked about, so on a broker with auto-creation on the sink, not the broker, creates the topic.
-  No record's bytes and no digest change.
 
 ## 0.16.1 - 2026-12-15
 
