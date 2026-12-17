@@ -22,6 +22,12 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
 ## Unreleased
 
+### Changed
+
+- A key laid out on a grid works out the grid point of a drawn date or decimal against the kind names held as module
+  constants, as the inverse function already did, in place of two enum lookups for every value. The function takes
+  about a tenth of the time it took for a date or an integer. No run, plan or digest changes.
+
 ### Fixed
 
 - On macOS a living clone now asks the drive to write out its own cache at each commit point: a tick's segment
