@@ -466,8 +466,7 @@ def slice_refusal(block: FidelityBlock) -> Optional[Refusal]:
         code=FLX_5039.code,
         reason=(
             f"the fidelity block declares statistics over the relationships {names}; a committed "
-            "slice holds one table, so a relationship's statistics are checked only against a "
-            "profile"
+            "slice holds one table, so it cannot answer a relationship's statistics"
         ),
     )
 

@@ -22,14 +22,36 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
 ## Unreleased
 
+### Fixed
+
+- On macOS a living clone now asks the drive to write out its own cache at each commit point: a tick's segment
+  manifest, the checkpoint receipt and the cut of `leaves.ndjson` at repair (`fcntl(F_FULLFSYNC)`). The flush of a
+  manifest takes the tick's stream files before it along. There `os.fsync` hands the bytes to the drive, which can
+  still hold them in a volatile cache that a power cut empties. A filesystem without the call (a network mount) gets
+  `os.fsync`, as before. Each such flush costs a few milliseconds on macOS (about 7 ms against 0.1 ms on an Apple
+  SSD), one a tick and two a checkpoint; other writes, and other systems, are unchanged.
+- A `live` clone reads the time of day once at each start and resume, then follows it on a clock that is never stepped
+  and goes on counting while the machine sleeps (`CLOCK_BOOTTIME` on Linux, `CLOCK_MONOTONIC` on macOS). A step of the
+  wall clock (a time sync, a manual change) no longer moves its ticks: a step forward made every later tick late,
+  which `--behind fail` refused, and a step back made the clone wait the step out. After the machine sleeps the clone
+  catches up, as before. No tick, row or digest changes.
+
+## 0.17.0 - 2026-12-17
+
+A minor release. Profile format `1-8-0` carries a relationship's statistics over its joined rows, and kernel 0.2.0
+generates two more forms of rule from them: a `check` of bounds that the Simulation names a column for, and a `percent`
+band on a `derive`, a difference form or a bounds form. `fluxsim init` writes rule settings from such a profile and
+names the tier of a profile that is not `full`. The engine requires flux-spec 0.6.1 or later in the 0.6 line, so that a
+contract forge-cli 0.50 writes is accepted. No performance work shipped in this release.
+
 ### Changed
 
 - The engine requires flux-spec 0.6.1 or later in the 0.6 line (`flux-spec>=0.6.1,<0.7`, which was `>=0.6.0,<0.7`).
   The FLUID 0.7.7 preview that flux-spec 0.6.0 carries refuses a contract that forge-cli 0.50 writes: a consumer's
   `audience` and `clearance`, a `contributorKey` under `policy.privacy`, and the masking strategies `scale`, `shift` and
-  `permute` (`fluxsim init` exited 1 with FLX-3105). flux-spec 0.6.1 accepts them, so `init` writes a bundle from such a
-  contract and a profile of any tier, and `plan`, `run --verify` and `replay` accept it. flux-spec 0.6.0 is refused at
-  import, like any release outside the range. No run, plan or digest changes.
+  `permute` (with flux-spec 0.6.0 installed, `fluxsim init` exited 1 with FLX-3105). flux-spec 0.6.1 accepts them, so
+  `init` writes a bundle from such a contract and a profile of any tier, and `plan`, `run --verify` and `replay` accept
+  it. flux-spec 0.6.0 is refused at import, like any release outside the range. No run, plan or digest changes.
 
 ### Added
 
@@ -41,7 +63,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   choice, which the document states as `withoutNoise: ["joinedRows"]`: the reader refuses them without it, a document
   with a `privacy` block that names it states `covers: partial`, and a run that pins such a profile is graded `P1`,
   with the choice and the place of each table among the reasons its evidence prints. The schema is
-  `docs/spec/profile-1-8.schema.json`, and every earlier format reads as before.
+  `docs/spec/profile-1-8.schema.json`, and every earlier format reads as before. A document whose confidentiality
+  tier is not `full` may not hold them, since a tier's limits are not checked against joined-row statistics (the
+  reader refuses it), and a document holds at most 1024 relationships.
 - flux-stats: `flux_stats.relationship_tables.check_relationships`, the rule a profiler applies to every joined-row
   table of one child table at once before any of them leaves (PROFILE-SPEC section 3). Every cell, every class of the
   tables that read a common column, every class across the tables and every class of the parent rows holds at least
@@ -49,13 +73,14 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   withholds every table, unless the declarations rule it out; and a margin no count publishes is walked over its whole
   domain, so the decision itself tells nothing of which values hold rows. It takes each relationship's join, and
   refuses a call over several relationships without them: the joins link the tables that read one parent column
-  through two relationships to that parent, whichever key each matches on. It
-  withholds every table unless the caller states the owner's choice to release them without noise. `flux_stats.expressions` forms an expression exactly on
-  the grid, and finds the declared bin that holds it.
+  through two relationships to that parent, whichever key each matches on. It withholds every table unless the caller
+  states the owner's choice to release them without noise. `flux_stats.expressions` forms an expression exactly on the
+  grid, and finds the declared bin that holds it.
 - A fidelity block's `relationships` entry declares rules and expressions over one of the expose's relationships
   (SEAM-FIDELITY-SPEC section 2), read against the contract's relationships and invariants. `verify` records each one
-  as outside, not compared, until FLUX generates across relationships, and a check against a committed slice refuses
-  the block (`FLX-5039`), since a slice holds one table.
+  as outside, not compared, until FLUX generates across relationships, which fails the fidelity leg (`verify` exits 1
+  and `ship` withholds the pack), and a check against a committed slice refuses the block (`FLX-5039`), since a slice
+  holds one table.
 - Kernel 0.2.0 generates a `check` of bounds form that the Simulation names a column for (EXPR-SPEC-2 section 6):
   the column is drawn inside the interval its comparisons leave on each row, over the row's own columns and the rows
   its relationships reach, from the column's bins, levels, declared range or normal family, uniformly at its grain, or
@@ -74,27 +99,30 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   names `joinedRows` in `withoutNoise`: a rule's published share becomes its `target` where its percent band holds it
   strictly inside, and a published expression becomes the `generates` and `distribution` of the one bounds form that
   bounds its column by its parent column. A statistic it cannot place is listed as unused, so `--strict` names it.
+  The parameter register labels each number it writes as resting on the statistic it came from.
 - `fluxsim init` names the tier of the profile it writes a bundle from when the tier is not `full`. A profile of format
   1-7-0 can state that its release was coarsened, that columns were transformed, or that statistics were perturbed; the
   output was the same for all of those, for a `full` profile and for a profile with no `confidentiality` block. It now
   holds one line ahead of the `profile:` line, for example `profile tier: distorted (3 columns transformed by scale,
-  shift, permute; 1 statistic perturbed)`, and `--json` holds the same statement under `confidentiality`. A profile of
-  the `full` tier, and one with no block, gets neither, and no file of a bundle changes. The line names no column and no
-  statistic.
-
-### Fixed
-
-- On macOS a living clone now asks the drive to write out its own cache at each commit point: a tick's segment
-  manifest, the checkpoint receipt and the cut of `leaves.ndjson` at repair (`fcntl(F_FULLFSYNC)`). The flush of a
-  manifest takes the tick's stream files before it along. There `os.fsync` hands the bytes to the drive, which can
-  still hold them in a volatile cache that a power cut empties. A filesystem without the call (a network mount) gets
-  `os.fsync`, as before. Each such flush costs a few milliseconds on macOS (about 7 ms against 0.1 ms on an Apple
-  SSD), one a tick and two a checkpoint; other writes, and other systems, are unchanged.
-- A `live` clone reads the time of day once at each start and resume, then follows it on a clock that is never stepped
-  and goes on counting while the machine sleeps (`CLOCK_BOOTTIME` on Linux, `CLOCK_MONOTONIC` on macOS). A step of the
-  wall clock (a time sync, a manual change) no longer moves its ticks: a step forward made every later tick late,
-  which `--behind fail` refused, and a step back made the clone wait the step out. After the machine sleeps the clone
-  catches up, as before. No tick, row or digest changes.
+  shift, permute; 1 statistic perturbed)`, and `--json` holds the same facts under `confidentiality`, with the table,
+  column, kind and family of each transform. A profile of the `full` tier, and one with no block, gets neither, and no
+  file of a bundle changes. The line names no column and no statistic.
+- flux-stats: public names for units and for relationships. flux-stats now reads profile format `1-8-0` and the
+  `relationships` of a fidelity block, and a release that adds a format or a reader is a new minor line below 1.0
+  (ADR 0009, amendment of 2026-11-21, point 1).
+  `flux_stats.edge_counts.check_edge_counts` takes `units`, which a profiler passes where the table names a unit
+  column: a mapping from each row the check reasons about (`("", "")` for the whole column, `(groupBy, group key)` for
+  a group) to a `RowUnits`, so that every threshold counts distinct non-null units as well as records. A row missing
+  from it, or a count that cannot be true, is refused with `ValueError`; without `units` the check counts records, as
+  before. `RowUnits` holds one row's units in all (`size`), in each partition cell (`cells`) and outside the partition
+  (`below`, `above`); `edge_partition` names that partition, so the profiler counts units in the cells it names, in
+  order. `EdgeStatistic.witness_units` holds, for a `quantile/1`, each group's units below its witness, holding it and
+  above it, and a `quantile/1` given `units` without it is refused. `flux_stats.fidelity.parse_fidelity_block` takes
+  `relations`, an object with the `RelationsSchema` shape (the expose's `relationship(name)`, each answering with a
+  `RelationshipSchema` that names its parent expose and the parent's column types, and the contract's
+  `invariant_ids`); a block that declares a relationship without it is refused. The block it returns holds
+  `relationships`, a tuple of `RelationshipDeclaration` with its `RuleDeclaration` and `ExpressionDeclaration`
+  entries. `declared_value_domain` says whether a declared column type is read as a number, an instant or neither.
 
 ## 0.16.1 - 2026-12-15
 

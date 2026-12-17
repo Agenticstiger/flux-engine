@@ -123,11 +123,13 @@ FLX_5039: ErrorCode = register(
     "a committed slice cannot answer a relationship's statistics",
     "A fidelity block's relationships entry (SEAM-FIDELITY-SPEC section 2, ADR 0011) "
     "declares statistics over the rows of a child table joined to its parent's. A "
-    "committed slice holds one table, so those statistics are checked only against a "
-    "profile, and a check against a slice that finds the declaration refuses it rather "
-    "than leave a statistic the owner believes was checked unchecked. Check the run "
-    "against its pinned profile, or take the relationships entry out of the block to "
-    "check the rest against the slice.",
+    "committed slice holds one table, so a check against a slice that finds the "
+    "declaration refuses it rather than leave a statistic the owner believes was checked "
+    "unchecked. Against a profile the statistics are recorded as outside, not compared, "
+    "until FLUX generates across relationships, and that fails the fidelity leg: verify "
+    "exits 1 and ship withholds the pack (FLX-8001). A block that declares relationship "
+    "statistics cannot pass verify or ship until then. Take the relationships entry out "
+    "of the block to check the rest of it.",
 )
 
 FLX_8001: ErrorCode = register(

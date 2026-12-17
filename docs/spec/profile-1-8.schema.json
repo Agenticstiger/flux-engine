@@ -49,6 +49,7 @@
     },
     "relationships": {
       "type": "array",
+      "maxItems": 1024,
       "items": {
         "$ref": "#/$defs/Relationship"
       }
@@ -76,7 +77,7 @@
       }
     },
     "confidentiality": {
-      "description": "What the owner states of the source's confidentiality and of what was done to the numbers (docs/spec/PROFILE-SPEC.md section 5c). Format 1-7-0, optional. The schema checks the shape; the reader enforces the cross-references.",
+      "description": "What the owner states of the source's confidentiality and of what was done to the numbers (docs/spec/PROFILE-SPEC.md section 5c). Format 1-7-0, optional. The schema checks the shape; the reader enforces the cross-references, and refuses a relationship's rules and expressions in a document whose tier is not full (section 3a).",
       "$ref": "#/$defs/Confidentiality"
     },
     "withoutNoise": {
