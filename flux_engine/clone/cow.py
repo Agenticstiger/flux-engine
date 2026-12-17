@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""A copy of one file that shares its blocks with the source where the filesystem can (ADR 0043 section 7).
+"""A copy of one file that shares its blocks with the source where the filesystem can (the fork paragraph of ADR 0043's amendment of 2026-12-03).
 
 A fork holds the bytes of the ticks it takes from its parent. Reading and writing them again costs
 time that grows with the size of the clone; asking the filesystem for a copy-on-write clone costs

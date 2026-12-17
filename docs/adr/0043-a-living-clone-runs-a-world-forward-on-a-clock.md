@@ -443,7 +443,9 @@ are in no leaf, manifest, checkpoint or receipt.
   verifies the clone through `K` first (default the committed tick), and a clone that does not hold is not forked. The
   new clone has a new clone id and the parent's history, genesis, input digest, kernel, tick size and recorded run, so
   it has the same privacy receipt and the same budget; nothing is refreshed. Its leaves and stream files for ticks 1
-  to `K` are copies of the parent's, checked equal, so its head through `K` is the parent's. It holds a checkpoint at
+  to `K` are copies of the parent's, so its head through `K` is the parent's: a stream file is a file clone where the
+  filesystem has them, made only of the file the fork's check saw, and otherwise a copy checked against the digest the
+  parent's segment manifest names. It carries the entries in force by `K` in its own log. It holds a checkpoint at
   `K`, written from the regenerated world, and its genesis checkpoint: a parent's checkpoint binds the parent's clone
   id, so none is copied. `clone.json` gains an optional `fork` member: `parent` (the parent's clone id), `tick`,
   `head` and `expires`. `clone resume NEW` carries it on from `K`. `--ttl` is a fixed ISO 8601 duration above zero of

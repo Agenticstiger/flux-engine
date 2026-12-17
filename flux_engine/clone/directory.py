@@ -11,6 +11,7 @@
     leaves.ndjson                                   one canonical leaf per line, genesis first
     segments/streams/<exposeId>/<tick:012d>.ndjson  one stream's rows for one tick
     segments/<tick:012d>.manifest.json              the tick's commit: streams, entries, leaf
+    entries.ndjson                                  the entries log, present once an entry is given
     checkpoints/                                    the checkpoints' store (ADR 0040)
     checkpoints.json                                the checkpoints kept, written after their blobs
     control.json, control.lock, live.json           how a running clone is steered (not bound by anything)
@@ -39,7 +40,8 @@ and the leaf line leaves a committed tick with no leaf line. :meth:`CloneDirecto
 every writer open, under the lock: it removes the files of an uncommitted tick, cuts a leaf line
 or part of one beyond the last manifest, and writes back a committed tick's missing leaf line from
 its manifest (the leaf is a pure function of the manifest, and its digest is checked). This is
-threat row C10 of ADR 0043: a torn tick never reaches the head.
+threat row C10 of ADR 0043: a torn tick never reaches the head. A fork makes a tick the same way
+(:meth:`CloneDirectory.adopt_tick`), but flushes the drive's cache once at its end, not once a tick.
 
 **A start that fails leaves nothing.** :meth:`CloneDirectory.create` checks and encodes the manifest,
 the source and the genesis leaf before its first write, and if a write fails it removes the files and

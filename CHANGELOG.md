@@ -66,9 +66,6 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
 ### Changed
 
-  `permute` (`fluxsim init` exited 1 with FLX-3105). flux-spec 0.6.1 accepts them, so `init` writes a bundle from such a
-  contract and a profile of any tier, and `plan`, `run --verify` and `replay` accept it. flux-spec 0.6.0 is refused at
-  import, like any release outside the range. No run, plan or digest changes.
 - `clone fork` makes a fork's stream files as file clones where the filesystem has them (APFS, and btrfs or XFS with
   reflinks), through `fclonefileat(2)` on macOS and `ioctl(FICLONE)` on Linux, so the copy time stays about the same
   as the clone grows: 20 ticks of 21 MB took 51 ms and 20 ticks of 336 MB took 67 ms, against 97 ms and 1153 ms by

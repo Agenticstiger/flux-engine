@@ -4,9 +4,9 @@
 
 """``clone fork``: a new clone that holds the first K ticks of a parent and carries on from them.
 
-A fork is a full copy, not a link: the new directory holds its own leaves, its own stream files and
-its own checkpoint, so nothing about it depends on the parent, which can be stepped, forked again or
-removed. Where the filesystem has file clones (APFS, and btrfs or XFS with reflinks) a stream file is a
+A fork is a full copy, not a link: the new directory holds its own leaves, its own stream files, its
+own checkpoint and the entries in force by the tick it takes (``entries.ndjson``), so nothing about it
+depends on the parent, which can be stepped, forked again or removed. Where the filesystem has file clones (APFS, and btrfs or XFS with reflinks) a stream file is a
 clone that shares the parent's blocks until either is written, so the copy takes the same time for a
 clone of any size (:mod:`flux_engine.clone.cow`); elsewhere the bytes are copied. The files are the
 same either way, byte for byte. It has the parent's ``g``, tick length, genesis, input digest, kernel, streams and source, a
