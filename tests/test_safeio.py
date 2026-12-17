@@ -153,7 +153,7 @@ def test_an_atomic_write_syncs_the_directory_that_holds_the_name(
     from flux_engine import safeio
 
     synced = []
-    monkeypatch.setattr(safeio, "_fsync_directory", synced.append)
+    monkeypatch.setattr(safeio, "_fsync_directory", lambda directory, **_: synced.append(directory))
     write_text_atomic(tmp_path / "sub" / "f.txt", "x")
     assert synced == [tmp_path / "sub"]
 
@@ -368,3 +368,101 @@ def test_the_sink_receipts_replace_a_link(tmp_path: Path) -> None:
 
     assert victim.read_text(encoding="utf-8") == "original"
     assert not layout.sink_receipts_path.is_symlink()
+
+
+# -- a flush to the drive --------------------------------------------------------------------
+
+
+class _Calls:
+    """Records the ``fcntl`` and ``fsync`` calls a flush makes, and answers the first with *error*."""
+
+    def __init__(self, error: "int | None" = None) -> None:
+        self.error = error
+        self.seen: "list[str]" = []
+
+    def fcntl(self, descriptor: int, command: int) -> int:
+        self.seen.append(f"fcntl {command}")
+        if self.error is not None:
+            raise OSError(self.error, os.strerror(self.error))
+        return 0
+
+    def fsync(self, descriptor: int) -> None:
+        self.seen.append("fsync")
+
+
+def _flush(monkeypatch: pytest.MonkeyPatch, calls: _Calls, *, to_drive: bool) -> None:
+    import fcntl
+
+    from flux_engine import safeio
+
+    monkeypatch.setattr(safeio, "_F_FULLFSYNC", 51)  # as on macOS, on any host
+    monkeypatch.setattr(fcntl, "fcntl", calls.fcntl)
+    monkeypatch.setattr(os, "fsync", calls.fsync)
+    safeio.sync_file(7, to_drive=to_drive)
+
+
+needs_fcntl = pytest.mark.skipif(os.name != "posix", reason="needs fcntl")
+
+
+@needs_fcntl
+def test_a_flush_to_the_drive_asks_for_f_fullfsync_where_there_is_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _Calls()
+    _flush(monkeypatch, calls, to_drive=True)
+    assert calls.seen == ["fcntl 51"]
+
+
+@needs_fcntl
+def test_a_plain_flush_is_fsync_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _Calls()
+    _flush(monkeypatch, calls, to_drive=False)
+    assert calls.seen == ["fsync"]
+
+
+@needs_fcntl
+@pytest.mark.parametrize("error", ["ENOTSUP", "ENOTTY", "EINVAL"])
+def test_a_filesystem_without_f_fullfsync_gets_fsync(
+    monkeypatch: pytest.MonkeyPatch, error: str
+) -> None:
+    import errno
+
+    calls = _Calls(getattr(errno, error))
+    _flush(monkeypatch, calls, to_drive=True)
+    assert calls.seen == ["fcntl 51", "fsync"]
+
+
+@needs_fcntl
+def test_a_flush_that_fails_for_another_reason_is_the_callers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import errno
+
+    calls = _Calls(errno.EIO)
+    with pytest.raises(OSError) as failed:
+        _flush(monkeypatch, calls, to_drive=True)
+    assert failed.value.errno == errno.EIO and calls.seen == ["fcntl 51"]
+
+
+@needs_fcntl
+def test_where_the_drive_needs_no_extra_flush_a_flush_to_it_is_fsync(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from flux_engine import safeio
+
+    calls = _Calls()
+    monkeypatch.setattr(os, "fsync", calls.fsync)
+    monkeypatch.setattr(safeio, "_F_FULLFSYNC", None)
+    safeio.sync_file(7, to_drive=True)
+    assert calls.seen == ["fsync"]
+
+
+@pytest.mark.skipif(not hasattr(os, "uname") or os.uname().sysname != "Darwin", reason="macOS")
+def test_on_macos_the_flush_to_the_drive_is_the_real_f_fullfsync(tmp_path: Path) -> None:
+    import fcntl
+
+    from flux_engine import safeio
+
+    assert safeio._F_FULLFSYNC == fcntl.F_FULLFSYNC
+    write_bytes_atomic(tmp_path / "receipt.json", b"{}\n", to_drive=True)
+    assert (tmp_path / "receipt.json").read_bytes() == b"{}\n"
