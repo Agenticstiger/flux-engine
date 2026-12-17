@@ -47,7 +47,7 @@ from flux_engine.generator.paths import CellStreams
 from flux_engine.generator.statistics import integer_width_bounds, joint_level
 from flux_engine.seam.contract import LogicalKind
 
-__all__ = ["column_rows"]
+__all__ = ["column_rows", "column_rows_at"]
 
 Rows = Tuple[Tuple[Any, ...], ...]
 
@@ -75,19 +75,54 @@ def column_rows(
     out: List[Tuple[Any, ...]] = []
     for first in range(start, stop, CHUNK_ROWS):
         rows = np.arange(first, min(stop, first + CHUNK_ROWS), dtype=np.int64)
-        try:
-            with localcontext(_rows._KERNEL_CONTEXT):
-                columns = _chunk(plan, streams, rows, _held_chunk(held, first - start, rows))
-        except Exception:
-            # The per-row path works row by row and this one column by column, so the two
-            # can meet an error in another order. Whatever this path meets, the slice is
-            # the per-row path's, and so is any error raised for it.
+        if not _extend(out, plan, streams, rows, _held_chunk(held, first - start, rows)):
             return None
-        if columns:
-            out.extend(zip(*columns, strict=True))
-        else:
-            out.extend(() for _ in range(rows.shape[0]))
     return tuple(out)
+
+
+def column_rows_at(
+    plan: "_rows.GeneratorPlan", indices: "np.ndarray", streams: CellStreams
+) -> Optional[Rows]:
+    """The rows numbered *indices* of a kernel 0.2.0 *plan*, a column at a time, in that order.
+
+    What :func:`column_rows` makes for a slice, for rows that need not lie side by side: a row's
+    cells are a function of its number alone, so row ``i`` here is row ``indices[i]`` of any slice.
+    ``None`` when the rows are the per-row path's, as for a slice.
+    """
+    if (
+        (indices.shape[0] and int(indices.max()) >= kernel2.ARRAY_ROWS)
+        or _related_given(plan)
+        or _carried_given(plan)
+    ):
+        return None
+    out: List[Tuple[Any, ...]] = []
+    for first in range(0, indices.shape[0], CHUNK_ROWS):
+        if not _extend(out, plan, streams, indices[first : first + CHUNK_ROWS], {}):
+            return None
+    return tuple(out)
+
+
+def _extend(
+    out: List[Tuple[Any, ...]],
+    plan: "_rows.GeneratorPlan",
+    streams: CellStreams,
+    rows: "np.ndarray",
+    held: Dict[str, List[Optional[str]]],
+) -> bool:
+    """Add the rows of one chunk to *out*; ``False`` when the chunk is the per-row path's."""
+    try:
+        with localcontext(_rows._KERNEL_CONTEXT):
+            columns = _chunk(plan, streams, rows, held)
+    except Exception:
+        # The per-row path works row by row and this one column by column, so the two
+        # can meet an error in another order. Whatever this path meets, the slice is
+        # the per-row path's, and so is any error raised for it.
+        return False
+    if columns:
+        out.extend(zip(*columns, strict=True))
+    else:
+        out.extend(() for _ in range(rows.shape[0]))
+    return True
 
 
 def _related_given(plan: "_rows.GeneratorPlan") -> bool:

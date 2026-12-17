@@ -5878,7 +5878,10 @@ def _apply_by_rows(
     compiled = rules._compiled(plan)
     context = _Pass(plan, root, tally)
     out: List[Tuple[Any, ...]] = []
-    for offset, row in enumerate(rows):
+    # Imported here: relations imports this module. The parent rows the links reach are made ahead.
+    from flux_engine.generator.relations import read_ahead
+
+    for offset, row in enumerate(read_ahead(context, rows, start)):
         values = list(row)
         view = _Values(compiled.index, values, start + offset, context)
         context.row_keys.clear()
