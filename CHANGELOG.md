@@ -41,7 +41,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   choice, which the document states as `withoutNoise: ["joinedRows"]`: the reader refuses them without it, a document
   with a `privacy` block that names it states `covers: partial`, and a run that pins such a profile is graded `P1`,
   with the choice and the place of each table among the reasons its evidence prints. The schema is
-  `docs/spec/profile-1-8.schema.json`, and every earlier format reads as before.
+  `docs/spec/profile-1-8.schema.json`, and every earlier format reads as before. A document whose confidentiality
+  tier is not `full` may not hold them, since a tier's limits are not checked against joined-row statistics (the
+  reader refuses it), and a document holds at most 1024 relationships.
 - flux-stats: `flux_stats.relationship_tables.check_relationships`, the rule a profiler applies to every joined-row
   table of one child table at once before any of them leaves (PROFILE-SPEC section 3). Every cell, every class of the
   tables that read a common column, every class across the tables and every class of the parent rows holds at least

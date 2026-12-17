@@ -262,7 +262,11 @@ one canonical spelling: read back and spelled again, it is the same JSON.
 A relationship's joined-row tables are counts released without noise. They leave the owner only by the
 owner's explicit choice, which the document states with `withoutNoise: ["joinedRows"]` (§3a), and the run's evidence
 states it again; a profiler that was not told so withholds them, and the reader refuses them in a document that does
-not name the choice. The rule below is what a profiler that was told so applies before any of them leaves.
+not name the choice. A document whose confidentiality tier is not `full` (§5c) holds no relationship `rules` or
+`expressions`, and the reader refuses them (`FLX-5036`), because the coarsening limits, the transforms and the coverage
+of sensitive statistics are checked against a table's own statistics and not against joined-row statistics. A `1-8-0`
+profile holds at most 1024 relationships. The rule below is what a profiler that was told so applies before any of them
+leaves.
 
 A relationship's rule and expression tables (§5, SEAM-FIDELITY-SPEC section 2)
 count joined rows, and are checked by their own rule (ADR 0011, amendment of
@@ -481,7 +485,7 @@ width and the share lies strictly inside it, and a published expression becomes 
 column, with `generates` naming that column. A table that is withheld, or that no
 rule can take, is left out, and `--strict` names it as a statistic the bundle does
 not use.
-The cells of a table that `init` writes as a rule's `distribution` (`binWeights`) are the profile's raw counts, released without noise by the owner's choice, and they travel in the Simulation and in the `ship` archive: its Simulation document, `run/fidelity-input-*.json` and `run/parameter-register.json`.
+The cells of a table that `init` writes as a rule's `distribution` (`binWeights`) are the profile's raw counts, released without noise by the owner's choice, and they travel in the Simulation and in the `ship` archive: its Simulation document, `run/fidelity-input-*.json` and `run/parameter-register.json`. The reason text of an unused share names the published percent, and it travels in the Simulation's `unused` list and in `EVIDENCE.md`.
 
 **One release.** The check judges the tables of one release. Two releases of one
 child table, before and after its rows change, can be subtracted cell by cell, and
@@ -1429,6 +1433,7 @@ private release, leave them. `coarse` holds the sensitive columns to the limits 
 the owner transformed columns before releasing them, and/or perturbed the cells of statistics: `transforms` lists the
 columns, and a `perturbed` entry of `sensitiveStatistics` marks a statistic (below). A distorted profile holds at least one
 of a `transforms` list and a perturbed entry. A release may be coarse and distorted.
+A profile of a tier that is not `full` holds no relationship `rules` or `expressions` (§3a).
 
 **Coarsening.** `coarsening` holds exactly `maxBins`, `maxLevels` and `shareStep`:
 
