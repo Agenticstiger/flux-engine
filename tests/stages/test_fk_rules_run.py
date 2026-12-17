@@ -25,9 +25,11 @@ import pytest
 from flux_engine.core.errors import FluxError
 from flux_engine.core.kernels import KERNEL_V1, KERNEL_V2
 from flux_engine.expr2.errors import Expr2Error
+from flux_engine.generator import columns
 from flux_engine.stages import _parallel as parallel
 from flux_engine.stages import pipeline
 from tests.bundles import repin_contract
+from tests.generator.test_rules_over_links import _by_both_paths
 
 from ._same_run import rules_alike_at_one_and_four_jobs
 from .conftest import REPO_ROOT
@@ -360,3 +362,57 @@ def test_a_distribution_relative_to_the_sale_shapes_the_days_on(tmp_path: Path) 
         near += gap < 30
         far += gap >= 30
     assert near > 6 * far
+
+
+@pytest.mark.integration
+def test_the_own_nulls_of_a_copied_key_come_first_and_a_rows_band_admits_them(
+    tmp_path: Path,
+) -> None:
+    contract = _contract_with(
+        'when: "sale.s_customer IS NOT NULL"\n',
+        'when: "sale.s_customer IS NOT NULL"\n          mustBeLessOrEqualTo: 1500\n          unit: rows\n',
+    )
+    bundle = _bundle(tmp_path, contract=contract)
+    text = (bundle / _SIMULATION).read_text("utf-8")
+    old = "            r_sale: { nullFraction: '0.05' }\n"
+    assert old in text
+    (bundle / _SIMULATION).write_text(
+        text.replace(old, old + "            r_customer: { nullFraction: '0.1' }\n"), "utf-8"
+    )
+    repin_contract(bundle / _CONTRACT, bundle / _SIMULATION, "shop.returns")
+    tables = _tables(pipeline.execute(bundle, kernel=KERNEL_V2))
+    sales = {row["s_id"]: row for row in tables["sale"]}
+    own_nulls = copied = 0
+    for row in tables["sale_return"]:
+        sale = sales.get(row["r_sale"])
+        if sale is None or sale["s_customer"] is None:
+            continue
+        if row["r_customer"] is None:
+            own_nulls += 1
+        else:
+            assert row["r_customer"] == sale["s_customer"]
+            copied += 1
+    assert 0.05 * RETURNS < own_nulls < 0.15 * RETURNS and copied > 0.7 * RETURNS
+
+
+@pytest.mark.parametrize("chunk", [5, 64])
+def test_the_column_path_and_the_per_row_path_give_the_same_rows(
+    monkeypatch: pytest.MonkeyPatch, bundle: Path, chunk: int
+) -> None:
+    monkeypatch.setattr(columns, "CHUNK_ROWS", chunk)
+    by_columns, by_rows, taken = _by_both_paths(
+        monkeypatch, lambda: pipeline.execute(bundle, kernel=KERNEL_V2)
+    )
+    for expose_id in _EXPOSES:
+        assert by_columns.emit(expose_id).rows == by_rows.emit(expose_id).rows, expose_id
+    assert taken and all(taken)
+
+
+@pytest.mark.parametrize("count", [3, 7])
+def test_the_shares_joined_are_the_whole_runs_bytes(bundle: Path, count: int) -> None:
+    whole = pipeline.execute(bundle, kernel=KERNEL_V2)
+    parts = [
+        pipeline.execute(bundle, kernel=KERNEL_V2, shard=(i, count)) for i in range(1, count + 1)
+    ]
+    joined = b"".join(part.emit("sale_return").writer.stream_bytes() for part in parts)
+    assert joined == whole.emit("sale_return").writer.stream_bytes()

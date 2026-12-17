@@ -72,19 +72,17 @@ class LinkRule:
     when: Optional[str] = None
     #: The column that names the person a row describes, for the distinct-people check.
     person: Optional[str] = None
-    #: Whether ``generates`` is a foreign key. No rule determines a foreign key yet (FLX-6210),
-    #: so such a bounds form is checked, and the bundle names no column for it.
-    foreign: bool = False
 
 
 #: The step-3 rules of the store star. Their order is the contract's.
 LINK_RULES: Tuple[LinkRule, ...] = (
-    # A rule that determines a foreign key is not generated yet (FLX-6210), so the copy of the
-    # sale's customer is written as a check: the run counts it, and the customer keeps its draw.
+    # Both rules determine a foreign key: the first copies the sale's customer, the second draws a
+    # calendar key four to a hundred and eighty days after the sale's (EXPR-SPEC-2 section 6).
     LinkRule(
         "return_customer_of_sale",
         "store_returns",
-        f"sr_customer_sk = {SALE}.ss_customer_sk",
+        f"{SALE}.ss_customer_sk",
+        column="sr_customer_sk",
         when=f"{SALE}.ss_customer_sk IS NOT NULL",
         person="sr_customer_sk",
     ),
@@ -94,7 +92,6 @@ LINK_RULES: Tuple[LinkRule, ...] = (
         f"sr_returned_date_sk >= {SALE}.ss_sold_date_sk + 4 "
         f"AND sr_returned_date_sk <= {SALE}.ss_sold_date_sk + 180",
         generates="sr_returned_date_sk",
-        foreign=True,
         when=f"{SALE}.ss_sold_date_sk IS NOT NULL",
         person="sr_customer_sk",
     ),
@@ -301,7 +298,7 @@ def generates_settings(invariants: Sequence[Mapping[str, Any]]) -> Dict[str, Dic
     return {
         rule.id: {"generates": rule.generates}
         for rule in LINK_RULES
-        if rule.generates is not None and not rule.foreign and rule.id in written
+        if rule.generates is not None and rule.id in written
     }
 
 
