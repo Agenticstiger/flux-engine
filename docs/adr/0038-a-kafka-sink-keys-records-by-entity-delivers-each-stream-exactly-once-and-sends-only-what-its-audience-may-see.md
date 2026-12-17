@@ -413,7 +413,7 @@ whose cleanup policy deletes (`delete`, alone or with `compact`) is held to them
 - a `retention.ms` limit stops the stream before the first record with less than an hour of it left, read against
   the wall clock like section 6's limits: the brokers check every 5 minutes by default, and their clocks and the
   sink's may differ, so a record just inside the limit would be gone soon after the commit. An unpaced stream in one
-  transaction is aborted with nothing committed; parts that `commit-every` committed earlier are inside the limit. A
+  transaction is aborted with nothing committed; parts that `commit-every` committed earlier hold only records inside the limit. Rows are not in event-time order and the sink sees them one at a time, so the first record past the limit can come late in the stream; no record past it is ever sent. A
   paced stream is held whole until its last row (section 10), so its oldest record is checked, with every limit of
   section 6, before the first wait.
 

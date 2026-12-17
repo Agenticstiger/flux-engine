@@ -947,6 +947,40 @@ def test_check_time_refuses_a_record_with_less_than_an_hour_of_the_topics_retent
     sink._check_time(KafkaRecord(b"1", {"a": 1}, 1, (), 6, b"1"))
 
 
+def test_an_old_record_late_in_an_unpaced_stream_is_never_sent_and_stops_the_stream_there(
+    kept: Kept, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rows are not in event-time order, so the first record past a limit can come late."""
+    monkeypatch.setattr(kafka, "_AGE_EVERY", 8)
+    clean = FakeBroker()
+    deliver(kept, clean)
+    stamps = [stored.timestamp for stored in clean.logs["sim.device_change"]]
+    late = stamps.index(min(stamps))
+    assert late > 0 and stamps[0] > min(stamps), "the stream's oldest record is not its first"
+    inside = min(stamps[:late])
+    retention = str(WALL_2026 - inside + kafka.RETENTION_MARGIN_MS)
+
+    def limited() -> FakeBroker:
+        broker = FakeBroker()
+        broker.add_topic("sim.device_change", retention_ms=retention, retention_bytes="-1")
+        return broker
+
+    one = limited()
+    with pytest.raises(FluxError) as caught:
+        deliver(kept, one)
+    assert caught.value.code.code == "FLX-3514" and f"retention.ms={retention}" in str(caught.value)
+    assert one.read("sim.device_change") == [], "one transaction: nothing of it is committed"
+
+    rolling = limited()
+    with pytest.raises(FluxError):
+        deliver(kept, rolling, {"commit-every": "1"}, clock=_TickingClock(0.25))
+    sent = rolling.read("sim.device_change")
+    assert 0 < len(sent) < late, "the parts committed before the old record are all it sent"
+    assert min(stored.timestamp for stored in sent) >= inside
+    group = rolling.producers[0].group
+    assert json.loads(rolling.committed[(group, "sim.device_change")])["records"] == len(sent)
+
+
 @pytest.mark.parametrize("stamp", [-1, 0])
 def test_a_timestamp_at_or_before_the_epoch_is_refused_without_moving_it(
     kept: Kept, stamp: int

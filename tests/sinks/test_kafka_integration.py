@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import shutil
 import socket
 import subprocess
@@ -44,7 +45,7 @@ import pytest
 confluent_kafka = pytest.importorskip("confluent_kafka")
 
 from confluent_kafka import Consumer, KafkaError, Producer, TopicPartition  # noqa: E402
-from confluent_kafka.admin import AdminClient, NewTopic  # noqa: E402
+from confluent_kafka.admin import AdminClient, ConfigResource, NewTopic  # noqa: E402
 from confluent_kafka.schema_registry import SchemaRegistryClient  # noqa: E402
 from confluent_kafka.schema_registry.avro import AvroDeserializer  # noqa: E402
 from confluent_kafka.schema_registry.json_schema import JSONDeserializer  # noqa: E402
@@ -771,3 +772,30 @@ def test_an_existing_topic_whose_retention_would_delete_the_stream_is_refused_be
     assert result.exit_code == 1 and result.error_code == "FLX-3514", result.stderr
     assert limit in result.stderr and f"{prefix}reading" in result.stderr
     assert _offsets(cluster, f"{prefix}reading") == (0, 0)
+
+
+def test_a_topic_the_sink_created_with_a_finite_retention_holds_the_stream_to_it(
+    cluster: Cluster, kept: Kept, tmp_path: Path
+) -> None:
+    prefix = f"short{uuid.uuid4().hex[:6]}."
+    bundle = tmp_path / "bundle"
+    shutil.copytree(kept.bundle, bundle)
+    result = run(
+        bundle,
+        state_dir=tmp_path / "state",
+        profile=PROFILE,
+        sink=f"kafka:{cluster.bootstrap}",
+        sink_options=_options(cluster, **{"topic-prefix": prefix, "retention": "7200"}),
+    )
+    assert result.exit_code == 1 and result.error_code == "FLX-3514", result.stderr
+    assert "retention.ms=7200000" in result.stderr
+    # The first stream refused is the only topic the run created, and its error names it.
+    named = re.search(rf"topic '({re.escape(prefix)}[a-z_]+)'", result.stderr)
+    assert named is not None, result.stderr
+    topic = named.group(1)
+    admin = AdminClient({"bootstrap.servers": cluster.bootstrap})
+    resource = ConfigResource(ConfigResource.Type.TOPIC, topic)
+    entries = admin.describe_configs([resource])[resource].result(30)
+    assert entries["retention.ms"].value == "7200000"
+    assert entries["retention.bytes"].value == "-1"
+    assert _offsets(cluster, topic) == (0, 0)
