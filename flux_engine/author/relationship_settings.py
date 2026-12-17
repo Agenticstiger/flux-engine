@@ -58,6 +58,13 @@ _PERCENT_PLACES = Decimal("0.0001")
 #: A pointer into the profile, with how it was used or why it was not.
 _Note = Tuple[Tuple[str, ...], str]
 
+#: A setting of a rule of an emit: the emit's expose id, the rule's id and the setting's key.
+_Setting = Tuple[str, str, str]
+
+#: A number a setting wrote: its position below the namespace, and the profile pointer and note
+#: of the statistic it was read from.
+_Number = Tuple[Tuple[str, ...], Tuple[str, ...], str]
+
 
 @dataclass
 class RelationshipSettings:
@@ -70,8 +77,15 @@ class RelationshipSettings:
     #: The statistics that were not, each with why.
     unused: List[_Note] = field(default_factory=list)
 
-    def merge_into(self, emits: Mapping[str, Any]) -> None:
-        """Write the settings under each emit's ``invariants``, never replacing one already there."""
+    #: The statistic each setting was read from, by the emit's expose id, the rule's id and the key.
+    origins: Dict[_Setting, Tuple[Tuple[str, ...], str]] = field(default_factory=dict)
+
+    def merge_into(self, emits: Mapping[str, Any]) -> Set[_Setting]:
+        """Write the settings under each emit's ``invariants``, never replacing one already there.
+
+        Returns the settings it wrote: one the emit already held is kept, and is not among them.
+        """
+        wrote: Set[_Setting] = set()
         for expose_id, rules in self.settings.items():
             emit = emits.get(expose_id)
             if not isinstance(emit, dict):
@@ -80,10 +94,45 @@ class RelationshipSettings:
             for rule, setting in rules.items():
                 kept = held.setdefault(rule, {})
                 for key, value in setting.items():
-                    kept.setdefault(key, value)
+                    if key not in kept:
+                        kept[key] = value
+                        wrote.add((expose_id, rule, key))
+        return wrote
 
-    def _put(self, expose_id: str, rule: str, **setting: Any) -> None:
+    def written_numbers(self, wrote: Set[_Setting]) -> List[_Number]:
+        """What each number of the settings in *wrote* rests on, for the parameter register.
+
+        Each is the number's position below the emit's namespace (``emits``, the expose id,
+        ``invariants``, the rule and the setting, with a list position as text), the profile
+        statistic it was read from and a note of how. A rule's ``target`` is one number, and a
+        draw's ``bins`` and ``binWeights`` one for each of their entries.
+        """
+        found: List[_Number] = []
+        for expose_id, rule, key in sorted(wrote):
+            origin = self.origins.get((expose_id, rule, key))
+            value = self.settings.get(expose_id, {}).get(rule, {}).get(key)
+            if origin is None:
+                continue
+            place = ("emits", expose_id, "invariants", rule, key)
+            if key == "target":
+                found.append((place, *origin))
+            elif key == "distribution" and isinstance(value, Mapping):
+                for member in ("bins", "binWeights"):
+                    for index in range(len(value.get(member) or ())):
+                        found.append((place + (member, str(index)), *origin))
+        return found
+
+    def _put(
+        self,
+        expose_id: str,
+        rule: str,
+        origin: Tuple[Tuple[str, ...], str],
+        **setting: Any,
+    ) -> None:
+        """Plan *setting* for the rule, read from the statistic and for the reason in *origin*."""
         self.settings.setdefault(expose_id, {}).setdefault(rule, {}).update(setting)
+        for key in setting:
+            self.origins[(expose_id, rule, key)] = origin
 
 
 def plan_relationship_settings(
@@ -293,14 +342,9 @@ def _rule_target(
             f"the share of joined rows that violate the rule, {_plain(share)} percent, is not "
             f"strictly inside the rule's band, so the engine takes the middle of the band"
         )
-    context.plan._put(context.expose_id, rule, target=_plain(share))
-    context.plan.used.append(
-        (
-            tokens,
-            f"the percent of joined rows that violate rule {rule} is its target "
-            f"({_plain(share)})",
-        )
-    )
+    note = f"the percent of joined rows that violate rule {rule} is its target ({_plain(share)})"
+    context.plan._put(context.expose_id, rule, (tokens, note), target=_plain(share))
+    context.plan.used.append((tokens, note))
     return None
 
 
@@ -399,15 +443,15 @@ def _expression_draw(
     if key in context.claimed:
         return f"another statistic already sets the draw of column {column!r}"
     context.claimed.add(key)
+    note = f"its bins and counts are the draw of column {column} under rule {rule}"
     context.plan._put(
         context.expose_id,
         rule,
+        (tokens, note),
         generates=column,
         distribution={"of": of, "bins": edges, "binWeights": [str(count) for count in counts]},
     )
-    context.plan.used.append(
-        (tokens, f"its bins and counts are the draw of column {column} under rule {rule}")
-    )
+    context.plan.used.append((tokens, note))
     return None
 
 
