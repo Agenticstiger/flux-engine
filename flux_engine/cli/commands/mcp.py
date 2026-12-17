@@ -22,7 +22,7 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
         ),
         Example(
             "fluxsim mcp --root ./library --allow-writes",
-            "add the tools that start, pause, resume, speed up and stop a clone, each in two steps",
+            "add the tools that start, steer, fork, export and collect clones, each in two steps",
         ),
     ),
 }
@@ -37,8 +37,8 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
             "Serve MCP tools over standard input and output for the clones under one project "
             "root. By default the tools only read: they list the clones, read a clone's status, "
             "peek at its last committed rows and try the built-in demo world. With --allow-writes "
-            "the tools that start a detached clone, pause, resume, speed up and stop one are "
-            "added; each takes two steps, a prepare tool that changes nothing and returns the "
+            "the tools that start a detached clone, pause, resume, speed up, stop, fork and export "
+            "one, and collect the forks whose expiry has passed, are added; each takes two steps, a prepare tool that changes nothing and returns the "
             "plan and a single-use token, and a complete tool that takes the token. Every path a "
             "client gives is resolved inside the root and refused if it leaves it or crosses a "
             "link. The root is the project directory: one wider than a project (the top of the file "
@@ -56,7 +56,10 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     mcp_p.add_argument(
         "--allow-writes",
         action="store_true",
-        help="also offer the tools that start, pause, resume, speed up and stop a clone",
+        help=(
+            "also offer the tools that start, pause, resume, speed up, stop, fork and export a "
+            "clone, and collect expired forks"
+        ),
     )
     mcp_p.set_defaults(stage_name="mcp")
 

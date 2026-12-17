@@ -101,6 +101,22 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `invariant_ids`); a block that declares a relationship without it is refused. The block it returns holds
   `relationships`, a tuple of `RelationshipDeclaration` with its `RuleDeclaration` and `ExpressionDeclaration`
   entries. `declared_value_domain` says whether a declared column type is read as a number, an instant or neither.
+- `fluxsim mcp --allow-writes` serves fork, export and collect for living clones, each as a prepare tool and a complete
+  tool: `clone_fork_prepare` and `clone_fork_complete`, `clone_export_prepare` and `clone_export_complete`, and
+  `clone_collect_prepare` and `clone_collect_complete`. A fork and an export are planned at a tick and bound to the
+  clone's head through it; a collect's plan is a dry run of the sweep, bound to the forks it would remove, and the
+  complete step refuses when that set changed. They keep the refusals of `fluxsim clone fork`, `clone export` and
+  `clone gc`, read the recorded run only from inside the root, and return no path outside it.
+  `clone_collect_complete` is annotated destructive.
+- The `:` palette of `fluxsim clone tui` takes `fork NAME [AT] [TTL]`, `export DIR [THROUGH]` and `collect [dry-run]`
+  for the selected clone. A fork named by a bare name goes under `.flux/clones` and joins the list; a place that is a
+  clone or lies inside one is refused, and `--read-only` and Windows refuse all three, as they refuse every action.
+
+### Fixed
+
+- `fluxsim clone gc PATH`, where `PATH` is a directory a cut sweep left half removed (`.flux-gc-` and 16 hex digits),
+  finishes the removal, as a sweep of its folder does. It was read as a clone, or as a folder once its `clone.json`
+  was gone, and was not finished.
 
 ## 0.16.1 - 2026-12-15
 

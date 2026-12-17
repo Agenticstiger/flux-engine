@@ -47,6 +47,7 @@ __all__ = [
     "Glance",
     "Reading",
     "UpOptions",
+    "check_ttl",
     "control_stage",
     "export_stage",
     "fork_stage",
@@ -57,6 +58,7 @@ __all__ = [
     "parse_pace",
     "peek_stage",
     "reading_of",
+    "recorded_state_dir",
     "resume_stage",
     "status_artifacts",
     "status_stage",
@@ -365,6 +367,24 @@ def gc_stage(paths: Sequence[Union[str, Path]], *, dry_run: bool = False) -> Sta
         return StageResult(stage="clone-gc", exit_code=0, _artifacts=report.as_document())
 
     return _guarded("clone-gc", work)
+
+
+def check_ttl(ttl: Optional[str]) -> None:
+    """Refuse, as a :class:`CloneUsageError`, a fork *ttl* that ``clone fork`` would refuse."""
+    from flux_engine.clone.fork import check_ttl as check
+
+    check(ttl)
+
+
+def recorded_state_dir(clone_dir: Union[str, Path]) -> Optional[str]:
+    """The state directory the clone's ``source.json`` names for its recorded run, as written; ``None`` for none.
+
+    It reads that one file, through the directory's size cap and without following a link.
+    """
+    from flux_engine.clone.directory import read_source_file
+
+    named = read_source_file(clone_dir).get("stateDir")
+    return None if named is None else str(named)
 
 
 def list_stage(

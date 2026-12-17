@@ -54,7 +54,7 @@ from flux_engine.core.clonecodes import FLX_3407
 from flux_engine.core.errors import FluxError
 from flux_engine.seam.coverage import printable
 
-__all__ = ["ForkReport", "fork_clone"]
+__all__ = ["ForkReport", "check_ttl", "fork_clone"]
 
 #: The most bytes of one stream file a fork reads into memory to copy.
 _STREAM_LIMIT = 1 << 30
@@ -111,6 +111,11 @@ def _expires_at(ttl: Optional[str], now_ms: int) -> Optional[int]:
             f"--ttl puts the expiry past the last date there is: {ttl!r}"
         ) from None
     return expires
+
+
+def check_ttl(ttl: Optional[str]) -> None:
+    """Refuse, as a usage error, a *ttl* that :func:`fork_clone` would refuse; return for one it takes."""
+    _expires_at(ttl, WallClock().now_ms())
 
 
 def _tick_to_fork_at(at: Optional[int], committed: int) -> int:
