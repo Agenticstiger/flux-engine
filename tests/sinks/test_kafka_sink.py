@@ -19,7 +19,7 @@ import sys
 import textwrap
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import pytest
 
@@ -981,6 +981,119 @@ def test_an_old_record_late_in_an_unpaced_stream_is_never_sent_and_stops_the_str
     assert json.loads(rolling.committed[(group, "sim.device_change")])["records"] == len(sent)
 
 
+# -- durability: a cluster of three brokers or more --------------------------------
+
+
+def _brokers(count: Optional[int]) -> FakeBroker:
+    broker = FakeBroker()
+    broker.broker_count = count
+    return broker
+
+
+def test_on_three_brokers_a_created_topic_keeps_three_replicas_and_needs_two_in_sync(
+    kept: Kept,
+) -> None:
+    broker = _brokers(3)
+    deliver(kept, broker)
+    for topic in TOPICS:
+        assert broker.topics[topic].replication_factor == 3, topic
+        assert broker.topics[topic].configs["min.insync.replicas"] == "2", topic
+    assert broker.topics["sim.device_current"].configs["cleanup.policy"] == "compact"
+
+
+@pytest.mark.parametrize("count", [None, 1, 2])
+def test_a_smaller_cluster_creates_its_topics_as_before(kept: Kept, count: Optional[int]) -> None:
+    broker = _brokers(count)
+    deliver(kept, broker, {"replication-factor": "1"} if count == 1 else None)
+    for topic in TOPICS:
+        info = broker.topics[topic]
+        assert info.replication_factor == (1 if count == 1 else None), topic
+        assert "min.insync.replicas" not in info.configs, topic
+
+
+def test_a_single_broker_creates_its_topics_with_no_replication_or_in_sync_setting(
+    kept: Kept,
+) -> None:
+    broker = _brokers(1)
+    deliver(kept, broker)  # no replication-factor: the brokers' default, as a local run takes
+    for topic in TOPICS:
+        info = broker.topics[topic]
+        assert info.replication_factor is None, topic
+        assert "min.insync.replicas" not in info.configs, topic
+        assert len(broker.read(topic)) > 0, topic
+
+
+def test_on_three_brokers_a_larger_replication_factor_is_kept(kept: Kept) -> None:
+    broker = _brokers(5)
+    deliver(kept, broker, {"replication-factor": "5"})
+    assert {broker.topics[topic].replication_factor for topic in TOPICS} == {5}
+
+
+def test_on_three_brokers_a_replication_factor_below_three_is_refused_before_creating(
+    kept: Kept,
+) -> None:
+    broker = _brokers(3)
+    with pytest.raises(FluxError) as caught:
+        deliver(kept, broker, {"replication-factor": "2"})
+    assert caught.value.code.code == "FLX-3504"
+    text = str(caught.value)
+    assert "replication-factor=2" in text and "3 brokers" in text and "at least 3" in text
+    assert not [call for call in broker.calls if call[0] == "create"]
+
+
+@pytest.mark.parametrize(
+    ("replicas", "insync", "fragment"),
+    [
+        (1, "2", "keeps 1 replica of a partition"),
+        (2, "2", "keeps 2 replicas of a partition"),
+        (3, "1", "min.insync.replicas=1"),
+    ],
+)
+def test_on_three_brokers_a_topic_that_could_lose_a_commit_is_refused_before_sending(
+    kept: Kept, replicas: int, insync: str, fragment: str
+) -> None:
+    broker = _brokers(3)
+    broker.add_topic("sim.reading", replicas=replicas, min_insync_replicas=insync)
+    with pytest.raises(FluxError) as caught:
+        deliver(kept, broker)
+    assert caught.value.code.code == "FLX-3514"
+    assert fragment in str(caught.value) and "'sim.reading'" in str(caught.value)
+    assert broker.read("sim.reading") == []
+    assert not any(c[0] == "producer" and c[1].endswith("sim.reading") for c in broker.calls)
+
+
+def test_on_three_brokers_a_durable_topic_takes_the_stream(
+    kept: Kept, reference: Mapping[str, List[Stored]]
+) -> None:
+    broker = _brokers(3)
+    broker.add_topic("sim.reading", replicas=3, min_insync_replicas="2")
+    deliver(kept, broker)
+    assert broker.read("sim.reading") == reference["sim.reading"]
+
+
+@pytest.mark.parametrize("count", [None, 1, 2])
+def test_a_smaller_cluster_holds_no_topic_to_three_replicas(
+    kept: Kept, reference: Mapping[str, List[Stored]], count: Optional[int]
+) -> None:
+    broker = _brokers(count)
+    broker.add_topic("sim.reading", replicas=1, min_insync_replicas="1")
+    deliver(kept, broker)
+    assert broker.read("sim.reading") == reference["sim.reading"]
+
+
+def test_a_topic_that_reports_no_replication_is_logged_and_not_refused(
+    kept: Kept, caplog: pytest.LogCaptureFixture
+) -> None:
+    broker = _brokers(3)
+    broker.add_topic("sim.reading")  # a stand-in that reports neither value
+    with caplog.at_level(logging.WARNING, logger="flux_engine.sinks.kafka"):
+        deliver(kept, broker)
+    assert len(broker.read("sim.reading")) == 600
+    warned = [r.getMessage() for r in caplog.records if "three replicas" in r.getMessage()]
+    assert len(warned) == 1
+    assert "sim.reading" in warned[0] and "replication or min.insync.replicas" in warned[0]
+
+
 @pytest.mark.parametrize("stamp", [-1, 0])
 def test_a_timestamp_at_or_before_the_epoch_is_refused_without_moving_it(
     kept: Kept, stamp: int
@@ -1726,6 +1839,7 @@ class _Admin:
         self,
         *,
         hosts: Sequence[str] = ("127.0.0.1",),
+        replicas: Tuple[int, int] = (1, 1),
         topic_errors: Sequence[Any] = (),
         partition_errors: Sequence[Any] = (),
         config_errors: Sequence[BaseException] = (),
@@ -1734,6 +1848,7 @@ class _Admin:
 
         self.ns = SimpleNamespace
         self.hosts = hosts
+        self.replicas = replicas
         self.topic_errors = list(topic_errors)
         self.partition_errors = list(partition_errors)
         self.config_errors = list(config_errors)
@@ -1743,8 +1858,13 @@ class _Admin:
         self.requests.append("list_topics")
         partition_error = self.partition_errors.pop(0) if self.partition_errors else None
         error = self.topic_errors.pop(0) if self.topic_errors else None
+        first, second = ([0] * count for count in self.replicas)
         found = self.ns(
-            error=error, partitions={0: self.ns(error=partition_error), 1: self.ns(error=None)}
+            error=error,
+            partitions={
+                0: self.ns(error=partition_error, replicas=first),
+                1: self.ns(error=None, replicas=second),
+            },
         )
         return self.ns(
             brokers={i: self.ns(host=host) for i, host in enumerate(self.hosts)},
@@ -1971,6 +2091,17 @@ def test_a_target_whose_name_resolves_elsewhere_may_not_carry_a_credential_in_th
     with pytest.raises(FluxError) as caught:
         KafkaSettings.parse("localhost:9092", {**INTERNAL, **SASL_PLAINTEXT})
     assert caught.value.code.code == "FLX-3504" and "only over TLS" in str(caught.value)
+
+
+def test_the_adapter_reads_the_fewest_replicas_and_the_brokers_from_the_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    admin = _Admin(hosts=("127.0.0.1", "127.0.0.1", "127.0.0.1"), replicas=(3, 2))
+    broker = _adapter(monkeypatch, admin)
+    assert broker.brokers() is None, "nothing read yet"
+    info = broker.describe("t")
+    assert info is not None and info.replication_factor == 2
+    assert broker.brokers() == 3
 
 
 def test_a_leader_that_is_not_yet_elected_is_waited_out(monkeypatch: pytest.MonkeyPatch) -> None:

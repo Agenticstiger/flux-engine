@@ -101,6 +101,13 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - `fluxsim clone gc PATH`, where `PATH` is a directory a cut sweep left half removed (`.flux-gc-` and 16 hex digits),
   finishes the removal, as a sweep of its folder does. It was read as a clone, or as a folder once its `clone.json`
   was gone, and was not finished.
+- The Kafka sink no longer leaves a committed stream on one broker's disk of a larger cluster. A topic it created took
+  the brokers' default replication (one replica unless the cluster says otherwise), and it read neither the replication
+  nor `min.insync.replicas` of an existing topic. On a cluster of three brokers or more, a topic the sink creates now
+  keeps three replicas and needs two in sync (`min.insync.replicas=2`), a `replication-factor` below 3 is refused with
+  `FLX-3504` before the topic is created, and an existing topic with fewer than three replicas or a
+  `min.insync.replicas` below 2 is refused with `FLX-3514` before anything is sent. A cluster of one or two brokers is
+  unchanged.
 
 ## 0.17.1 - 2026-12-18
 

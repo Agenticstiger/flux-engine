@@ -56,6 +56,7 @@ TOPIC_CONFIGS: Tuple[str, ...] = (
     "message.timestamp.after.max.ms",
     "retention.ms",
     "retention.bytes",
+    "min.insync.replicas",
 )
 
 #: ``retention.ms`` and ``retention.bytes`` of a topic that keeps what it holds without limit.
@@ -142,10 +143,13 @@ _SCRUBBER = _ScrubLog()
 
 @dataclass(frozen=True)
 class TopicInfo:
-    """A topic as the brokers hold it: its partitions and the effective values of :data:`TOPIC_CONFIGS`."""
+    """A topic as the brokers hold it: its partitions, the effective values of
+    :data:`TOPIC_CONFIGS`, and the fewest replicas any of its partitions has (``None`` when the
+    brokers did not say)."""
 
     partitions: int
     configs: Mapping[str, str]
+    replication_factor: Optional[int] = None
 
 
 class TxnProducer(Protocol):
@@ -212,6 +216,12 @@ class Broker(Protocol):
     def cluster_id(self) -> Optional[str]:
         """The id of the cluster the brokers' metadata named last, or ``None`` when none did."""
 
+    def brokers(self) -> Optional[int]:
+        """How many brokers the cluster's metadata named last, or ``None`` when none did.
+
+        :meth:`describe` reads the metadata, so after it this is the cluster the topic is on.
+        """
+
     def close(self) -> None:
         """Release the clients this broker holds; a later call opens them again."""
 
@@ -264,6 +274,7 @@ class ConfluentBroker:
         self._admin: Any = None
         self._errors: List[str] = []
         self._cluster: Optional[str] = None
+        self._brokers: Optional[int] = None
 
     # -- plumbing -----------------------------------------------------------------
 
@@ -319,11 +330,12 @@ class ConfluentBroker:
     # -- Broker -------------------------------------------------------------------
 
     def _check_brokers(self, metadata: Any) -> None:
-        """Note the cluster's id; ``FLX-3504`` when a credential would go to an advertised broker
-        that is not this machine."""
+        """Note the cluster's id and size; ``FLX-3504`` when a credential would go to an advertised
+        broker that is not this machine."""
         cluster = getattr(metadata, "cluster_id", None)
         if isinstance(cluster, str) and cluster:
             self._cluster = cluster
+        self._brokers = len(metadata.brokers)
         if not self._client.loopback_only:
             return
         for broker in metadata.brokers.values():
@@ -391,7 +403,12 @@ class ConfluentBroker:
                     for name in TOPIC_CONFIGS
                     if name in entries and entries[name].value is not None
                 }
-                return TopicInfo(partitions=len(found.partitions), configs=configs)
+                replicas = [len(p.replicas) for p in found.partitions.values()]
+                return TopicInfo(
+                    partitions=len(found.partitions),
+                    configs=configs,
+                    replication_factor=min(replicas) if replicas else None,
+                )
         except FluxError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -539,6 +556,10 @@ class ConfluentBroker:
     def cluster_id(self) -> Optional[str]:
         """The cluster id the last metadata read named, or ``None``."""
         return self._cluster
+
+    def brokers(self) -> Optional[int]:
+        """How many brokers the last metadata read named, or ``None``."""
+        return self._brokers
 
     def close(self) -> None:
         """Drop the admin client and the log scrubbing; the next call opens them again."""

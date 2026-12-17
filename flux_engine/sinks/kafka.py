@@ -21,7 +21,9 @@ holds without limit (``retention.ms`` and ``retention.bytes`` of -1), unless ``r
 the seconds it keeps a record; an existing one must keep event time (not ``LogAppendTime``), for a
 snapshot be compacted, and not delete the stream: a topic with a ``retention.bytes`` limit is
 refused before anything is sent, and one with a ``retention.ms`` limit stops the stream before the
-first record with less than an hour of it left (``FLX-3514``). Only the
+first record with less than an hour of it left (``FLX-3514``). On a cluster of three brokers or
+more, a topic must keep three replicas of each partition and need two in sync for a commit
+(``min.insync.replicas``), and a topic the sink creates there is made so. Only the
 bootstrap servers and the ``registry`` named here are contacted: a topic, host or registry the
 contract writes is never used.
 
@@ -190,6 +192,11 @@ MAX_REPLICATION_FACTOR = 32767
 #: How long a record must still have of its topic's ``retention.ms`` when it is sent: the brokers
 #: check retention every 5 minutes by default, and their clocks and this machine's may differ.
 RETENTION_MARGIN_MS = 3_600_000
+#: On a cluster of this many brokers or more, a topic keeps this many replicas of each partition
+#: and needs this many of them in sync before a commit is acknowledged.
+DURABLE_BROKERS = 3
+DURABLE_REPLICATION = 3
+DURABLE_MIN_INSYNC = 2
 #: ``retention`` is at least two hours, so a record sent at once still has the margin, and at most
 #: the milliseconds a double holds exactly, in seconds.
 MIN_RETENTION = 7200
@@ -804,6 +811,80 @@ def _warn_unreported(topic: str, info: TopicInfo) -> None:
         )
 
 
+# -- durability --------------------------------------------------------------------
+
+
+def _durable(brokers: Optional[int]) -> bool:
+    """Whether a cluster of *brokers* holds its topics to :data:`DURABLE_REPLICATION`."""
+    return brokers is not None and brokers >= DURABLE_BROKERS
+
+
+def _replication_factor(topic: str, wanted: Optional[int], brokers: Optional[int]) -> Optional[int]:
+    """The replication factor to create *topic* with: ``replication-factor``, else three on a
+    cluster of three brokers or more and the brokers' default on a smaller one.
+
+    ``FLX-3504`` for a ``replication-factor`` below three on such a cluster, before the topic is
+    created.
+    """
+    if not _durable(brokers):
+        return wanted
+    if wanted is None:
+        return DURABLE_REPLICATION
+    if wanted < DURABLE_REPLICATION:
+        raise FluxError(
+            FLX_3504,
+            f"topic {topic!r}: replication-factor={wanted} on a cluster of {brokers} brokers keeps "
+            f"fewer than {DURABLE_REPLICATION} copies of each record, so one failed broker can "
+            f"lose a committed record; give at least {DURABLE_REPLICATION}, or leave the option "
+            "out",
+        )
+    return wanted
+
+
+def _refuse_weak_durability(topic: str, info: TopicInfo, brokers: Optional[int]) -> None:
+    """``FLX-3514`` before anything is sent when a cluster of three brokers or more keeps the topic
+    in fewer than three replicas, or acknowledges a commit with fewer than two in sync.
+
+    Both are what the brokers report for the topic; one that reports neither is not held to them,
+    and a cluster that hides them is logged and not refused.
+    """
+    if not _durable(brokers):
+        return
+    replicas = info.replication_factor
+    value = info.configs.get("min.insync.replicas", "").strip()
+    unread = [
+        name
+        for name, known in (
+            ("replication", replicas is not None),
+            ("min.insync.replicas", _LONG.fullmatch(value) is not None),
+        )
+        if not known
+    ]
+    if unread:
+        LOGGER.warning(
+            "topic %r reports no %s the sink can read, so it cannot check that the topic keeps "
+            "its records on three replicas",
+            topic,
+            " or ".join(unread),
+        )
+    if replicas is not None and replicas < DURABLE_REPLICATION:
+        raise FluxError(
+            FLX_3514,
+            f"topic {topic!r} keeps {replicas} replica{'' if replicas == 1 else 's'} of a "
+            f"partition on a cluster of {brokers} brokers, so one failed broker can lose a "
+            f"committed record; reassign its partitions to {DURABLE_REPLICATION} replicas, or "
+            "choose another topic with --sink-opt topic.EXPOSE=NAME",
+        )
+    if _LONG.fullmatch(value) is not None and int(value) < DURABLE_MIN_INSYNC:
+        raise FluxError(
+            FLX_3514,
+            f"topic {topic!r} has min.insync.replicas={int(value)} on a cluster of {brokers} "
+            "brokers, so a commit can be acknowledged by one replica and lost with it; set "
+            f"min.insync.replicas={DURABLE_MIN_INSYNC} on the topic, or choose another topic with "
+            "--sink-opt topic.EXPOSE=NAME",
+        )
+
+
 class KafkaSink:
     """Writes one stream to one topic, exactly once.
 
@@ -1088,14 +1169,23 @@ class KafkaSink:
         shape, settings = self.shape, self._settings
         info = broker.describe(shape.topic)
         created = info is None
+        # The metadata `describe` read names the brokers, so this is the cluster the topic is on.
+        brokers = broker.brokers()
         if info is None:
             info = broker.create(
                 shape.topic,
                 partitions=settings.partitions,
-                replication_factor=settings.replication_factor,
+                replication_factor=_replication_factor(
+                    shape.topic, settings.replication_factor, brokers
+                ),
                 configs={
                     "retention.ms": str(settings.retention_ms),
                     "retention.bytes": str(UNLIMITED),
+                    **(
+                        {"min.insync.replicas": str(DURABLE_MIN_INSYNC)}
+                        if _durable(brokers)
+                        else {}
+                    ),
                     **({"cleanup.policy": "compact"} if shape.compacted else {}),
                 },
             )
@@ -1114,6 +1204,7 @@ class KafkaSink:
                 "cleanup.policy=compact, or choose another topic with --sink-opt topic.EXPOSE=NAME",
             )
         _refuse_size_limit(shape.topic, info)
+        _refuse_weak_durability(shape.topic, info, brokers)
         _warn_unreported(shape.topic, info)
         return info, created
 

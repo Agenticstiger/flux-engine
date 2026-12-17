@@ -201,6 +201,9 @@ class CountingBroker:
     def cluster_id(self) -> Optional[str]:
         return self._inner.cluster_id()
 
+    def brokers(self) -> Optional[int]:
+        return self._inner.brokers()
+
     def close(self) -> None:
         self._inner.close()
 

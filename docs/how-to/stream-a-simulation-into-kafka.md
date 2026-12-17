@@ -91,7 +91,7 @@ fluxsim run . --profile ../devices.profile.json --sink kafka:localhost:9092 --si
   --sink-opt topic-prefix=synthetic. --sink-opt topic.device_change=changes
 ```
 
-A missing topic is created with the broker's default partitions and replication, or with `partitions` and `replication-factor` when you give them, and it keeps every record (`retention.ms=-1` and `retention.bytes=-1`; see [Keep the history](#keep-the-history-topic-retention)). A snapshot's topic is created with `cleanup.policy=compact`. A topic that exists is checked first (`FLX-3514`): its `message.timestamp.type` must be `CreateTime`, since `LogAppendTime` would replace event time with the time of the write, a snapshot's topic must be compacted, and its retention must not delete the stream.
+A missing topic is created with the broker's default partitions and replication, or with `partitions` and `replication-factor` when you give them (on a cluster of three brokers or more, three replicas; see [Durability](#durability-on-three-brokers-or-more)), and it keeps every record (`retention.ms=-1` and `retention.bytes=-1`; see [Keep the history](#keep-the-history-topic-retention)). A snapshot's topic is created with `cleanup.policy=compact`. A topic that exists is checked first (`FLX-3514`): its `message.timestamp.type` must be `CreateTime`, since `LogAppendTime` would replace event time with the time of the write, a snapshot's topic must be compacted, its retention must not delete the stream, and on a cluster of three brokers or more it must keep three replicas.
 
 Every record is keyed by its entity, so one entity's records keep their order in one partition. The key of a history's emit and of each of its projections is the history's natural entity; the key of any other expose is its primary entity. `key.EXPOSE=COLUMN[,COLUMN...]` names the columns instead, and an expose with neither is refused with `FLX-3513` naming the option.
 
@@ -148,6 +148,26 @@ kafka-configs.sh --bootstrap-server localhost:9092 --alter --entity-type topics 
   --entity-name sim.device_change \
   --add-config retention.ms=-1,retention.bytes=-1
 ```
+
+## Durability on three brokers or more
+
+A committed record is as safe as the replicas that hold it. The producer waits for every replica in sync (`acks=all`, which its idempotence turns on), and the topic's `min.insync.replicas` says how many that must be at least. With one replica, or one in sync, a commit survives only as long as that one broker's disk.
+
+On a cluster whose metadata names three brokers or more, the sink holds every topic to Kafka's usual production floor, before anything is sent:
+
+- **A topic it creates** keeps three replicas of each partition and needs two in sync (`replication-factor=3`, `min.insync.replicas=2`). A larger `replication-factor` is kept; a smaller one is refused with `FLX-3504` before the topic is created.
+- **A topic that keeps fewer than three replicas** of a partition, or whose `min.insync.replicas` is below two, is refused with `FLX-3514`. The message names the topic and the value.
+
+A cluster of one or two brokers cannot hold three replicas, so there the sink creates topics as before, with the brokers' default replication or `replication-factor`, and checks neither value. A topic that reports neither value (some stand-ins for Kafka do not) is not refused; the sink logs a warning to the `flux_engine.sinks.kafka` logger instead.
+
+The sink counts the brokers that answer its metadata request. While one broker of three is down it reads two, so a topic it creates then takes the brokers' defaults, and the next run with all three up refuses that topic with `FLX-3514` if it holds fewer than three replicas. A topic it creates always gets `min.insync.replicas=2`, whatever the cluster's default is: pass a larger `replication-factor` to keep more replicas, and raise `min.insync.replicas` on the topic afterwards.
+
+```text
+kafka-configs.sh --bootstrap-server broker-1.example.org:9093 --alter --entity-type topics \
+  --entity-name sim.device_change --add-config min.insync.replicas=2
+```
+
+A topic with too few replicas needs its partitions reassigned (`kafka-reassign-partitions.sh`), or another topic with `topic.EXPOSE`.
 
 ## Change events as Debezium records
 
@@ -240,7 +260,7 @@ A credential is sent only over TLS (`SASL_SSL`, an `https` registry), except a S
 | `pace`, `commit-every` | `max`, `realtime` or `xN` (N at least 0.001); and the seconds between transactions (at least 0.1; 1 by default for a paced stream; an unpaced stream is one transaction unless `commit-every` is given) |
 | `transaction-timeout` | the seconds a transaction may stay open, 900 by default; at least 1 (the producer's 1000 ms), at most the brokers' `transaction.max.timeout.ms`, and at most 2147483 |
 | `compression` | `none`, `gzip`, `snappy`, `lz4` (the default) or `zstd`: the codec of the producer's batches |
-| `partitions`, `replication-factor` | for a topic the sink creates; at most 2147483647 and 32767 |
+| `partitions`, `replication-factor` | for a topic the sink creates; at most 2147483647 and 32767; on a cluster of three brokers or more, `replication-factor` is 3 unless given, and at least 3 |
 | `retention` | how long a topic the sink creates keeps a record: `forever` (the default, `retention.ms=-1`) or a number of seconds, at least 7200 |
 | `timeout` | the time limit for a broker or registry call, in seconds; at most 3600 |
 | `security-protocol`, `sasl-mechanism`, `sasl-username-env`, `sasl-password-env`, `ssl-ca-location` | the connection |

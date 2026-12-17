@@ -92,7 +92,9 @@ FLX_3504: ErrorCode = register(
     "--sink-opt uri-env=NAME. The object store tuning options (request-timeout, "
     "connect-timeout, max-retries, retry-timeout) must be whole numbers in their range, and "
     "are refused for a local directory. The message names the target or the "
-    "option and says what it expects. Nothing was written, and no run was started.",
+    "option and says what it expects. Nothing was written, and no run was started. A Kafka "
+    "sink checks its replication-factor against the cluster when it creates a stream's "
+    "topic, so streams delivered before then are kept.",
 )
 
 FLX_3505: ErrorCode = register(
@@ -252,7 +254,9 @@ FLX_3514: ErrorCode = register(
     "brokers delete a record once its time is older than the topic's retention.ms, so a record "
     "with less than an hour of it left is refused before it is sent, and a topic with a "
     "retention.bytes limit (which drops a partition's oldest records) before anything is sent; "
-    "a topic the sink creates keeps every record unless the retention option says otherwise. An "
+    "a topic the sink creates keeps every record unless the retention option says otherwise. On a "
+    "cluster of three brokers or more, a topic that keeps fewer than three replicas of a "
+    "partition, or whose min.insync.replicas is below two, is refused before anything is sent. An "
     "unpaced stream without commit-every is one transaction, and one that cannot finish within "
     "transaction-timeout is aborted. A stream the run's own sink-receipts.json says reached "
     "the topic of the same cluster, whole or in part (each commit keeps a receipt of the stream "
@@ -266,7 +270,7 @@ FLX_3514: ErrorCode = register(
     "The message names the "
     "topic and the limit. Configure the "
     "topic for the backfill (CreateTime, compaction, wider timestamp limits, retention.ms=-1 and "
-    "retention.bytes=-1), choose another "
+    "retention.bytes=-1, three replicas and min.insync.replicas=2), choose another "
     "topic with --sink-opt topic.EXPOSE=NAME, run a window nearer the present, or for a stream "
     "that is too long for one transaction raise transaction-timeout (and the brokers' "
     "transaction.max.timeout.ms) or pass commit-every=SECONDS to commit it as it goes.",

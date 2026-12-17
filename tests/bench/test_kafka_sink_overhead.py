@@ -116,6 +116,9 @@ class NullBroker:
     def cluster_id(self) -> Optional[str]:
         return None
 
+    def brokers(self) -> Optional[int]:
+        return None
+
     def close(self) -> None:
         pass
 
