@@ -27,7 +27,7 @@ from flux_engine.api.emit import EmitHeader
 from flux_engine.core.digest import DigestRef, build_plan_digest, digest_of_document
 from flux_engine.core.errors import FluxError
 from flux_engine.sinks import kafka, registry
-from flux_engine.sinks._kafka_broker import ClientSettings, ConfluentBroker, Credentials
+from flux_engine.sinks._kafka_broker import ClientSettings, ConfluentBroker, Credentials, TopicInfo
 from flux_engine.sinks._kafka_records import KafkaRecord
 from flux_engine.sinks.kafka import Clock, KafkaSettings, KafkaSink, KafkaTarget
 from flux_engine.sinks.receipts import RecordedGrade, SinkReceipt, StreamContext
@@ -152,7 +152,7 @@ def test_the_defaults_and_every_option_are_read() -> None:
     assert parsed.pace.text == "max" and parsed.commit_every is None and parsed.timeout == 30.0
     assert parsed.commit_interval == 1.0 and parsed.transaction_timeout == 900.0
     assert parsed.registry is None and parsed.security_protocol == "PLAINTEXT"
-    assert parsed.compression == "lz4"
+    assert parsed.compression == "lz4" and parsed.retention_ms == -1
     full = KafkaSettings.parse(
         "a.example.com:9092,[::1]:9093",
         {
@@ -172,6 +172,7 @@ def test_the_defaults_and_every_option_are_read() -> None:
             "compression": "zstd",
             "partitions": "6",
             "replication-factor": "3",
+            "retention": "86400",
             "timeout": "10",
             "security-protocol": "SASL_SSL",
             "sasl-mechanism": "SCRAM-SHA-256",
@@ -187,7 +188,7 @@ def test_the_defaults_and_every_option_are_read() -> None:
     assert full.value_format == "json" and full.pace.text == "x2" and full.commit_every == 0.5
     assert full.transaction_timeout == 600.0
     assert (full.partitions, full.replication_factor, full.timeout) == (6, 3, 10.0)
-    assert full.compression == "zstd"
+    assert full.compression == "zstd" and full.retention_ms == 86_400_000
     assert full.sasl_mechanism == "SCRAM-SHA-256" and full.uses_sasl
 
 
@@ -241,6 +242,12 @@ REFUSED: Sequence[Any] = [
     (BOOTSTRAP, {"audience": "internal", "compression": ""}, "compression"),
     (BOOTSTRAP, {"audience": "internal", "partitions": "0"}, "partitions"),
     (BOOTSTRAP, {"audience": "internal", "replication-factor": "-1"}, "replication-factor"),
+    (BOOTSTRAP, {"audience": "internal", "retention": "0"}, "at least 7200"),
+    (BOOTSTRAP, {"audience": "internal", "retention": "0.5"}, "at least 7200"),
+    (BOOTSTRAP, {"audience": "internal", "retention": "3600"}, "at least 7200"),
+    (BOOTSTRAP, {"audience": "internal", "retention": "-1"}, "retention is forever"),
+    (BOOTSTRAP, {"audience": "internal", "retention": "7d"}, "retention is forever"),
+    (BOOTSTRAP, {"audience": "internal", "retention": "1" * 5000}, "retention is forever"),
     (BOOTSTRAP, {"audience": "internal", "registry": "ftp://r.example.com"}, "registry"),
     (BOOTSTRAP, {"audience": "internal", "registry": "http://u:p@r.example.com"}, "registry"),
     (BOOTSTRAP, {"audience": "internal", "registry": "http://r.example.com?x=1"}, "registry"),
@@ -733,6 +740,245 @@ def test_a_topic_configured_for_a_backfill_takes_the_same_stream(
         )
     deliver(kept, broker, clock=FakeClock(1_680_000_000_000))
     assert broker.read("sim.reading") == reference["sim.reading"]
+
+
+# -- retention: a topic keeps what it was sent ----------------------------------------
+
+#: A topic's default retention on Kafka's brokers: seven days.
+WEEK_MS = "604800000"
+#: Ten years: longer than the devices run's oldest event time is old at `WALL_2026`.
+DECADE_S = "315360000"
+
+
+def test_a_created_topic_keeps_every_record_without_limit(kept: Kept) -> None:
+    broker = FakeBroker()
+    deliver(kept, broker)
+    for topic in TOPICS:
+        configs = broker.topics[topic].configs
+        assert (configs["retention.ms"], configs["retention.bytes"]) == ("-1", "-1"), topic
+    assert broker.topics["sim.device_current"].configs["cleanup.policy"] == "compact"
+
+
+@pytest.mark.parametrize(
+    ("option", "retention_ms"), [("forever", "-1"), (DECADE_S, DECADE_S + "000")]
+)
+def test_retention_sets_how_long_a_created_topic_keeps_a_record(
+    kept: Kept, reference: Mapping[str, List[Stored]], option: str, retention_ms: str
+) -> None:
+    broker = FakeBroker()
+    deliver(kept, broker, {"retention": option})
+    assert {broker.topics[topic].configs["retention.ms"] for topic in TOPICS} == {retention_ms}
+    assert {broker.topics[topic].configs["retention.bytes"] for topic in TOPICS} == {"-1"}
+    assert broker.read("sim.reading") == reference["sim.reading"]
+
+
+def test_retention_is_read_in_seconds_and_forever_is_no_limit() -> None:
+    def parsed(value: str) -> int:
+        return KafkaSettings.parse(BOOTSTRAP, {**INTERNAL, "retention": value}).retention_ms
+
+    assert (parsed("forever"), parsed("7200"), parsed("7200.5"), parsed("604800")) == (
+        -1,
+        7_200_000,
+        7_200_500,
+        604_800_000,
+    )
+    assert parsed("9007199254740") == 9_007_199_254_740_000
+
+
+def test_a_created_topic_whose_retention_is_shorter_than_the_stream_is_refused(
+    kept: Kept,
+) -> None:
+    broker = FakeBroker()
+    with pytest.raises(FluxError) as caught:
+        deliver(kept, broker, {"retention": "86400"})
+    assert caught.value.code.code == "FLX-3514"
+    assert "retention.ms=86400000" in str(caught.value)
+    assert visible(broker) == {} and broker.committed == {}
+
+
+def test_an_existing_topic_whose_retention_would_delete_the_stream_is_refused_before_sending(
+    kept: Kept,
+) -> None:
+    broker = FakeBroker()
+    broker.add_topic("sim.reading", retention_ms=WEEK_MS)
+    with pytest.raises(FluxError) as caught:
+        deliver(kept, broker)
+    assert caught.value.code.code == "FLX-3514"
+    text = str(caught.value)
+    assert "'sim.reading'" in text and f"retention.ms={WEEK_MS}" in text
+    assert "retention.ms=-1" in text and "topic.EXPOSE" in text
+    assert broker.read("sim.reading") == []
+    assert not any(c[0] == "begin" and c[1].endswith("sim.reading") for c in broker.calls)
+
+
+@pytest.mark.parametrize("retention_ms", ["-1", DECADE_S + "000"])
+def test_an_existing_topic_whose_retention_covers_the_stream_takes_it(
+    kept: Kept, reference: Mapping[str, List[Stored]], retention_ms: str
+) -> None:
+    broker = FakeBroker()
+    broker.add_topic("sim.reading", retention_ms=retention_ms, retention_bytes="-1")
+    deliver(kept, broker)
+    assert ("create", "sim.reading") not in broker.calls
+    assert broker.read("sim.reading") == reference["sim.reading"]
+
+
+def test_a_topic_that_deletes_by_size_is_refused_before_a_producer_opens(kept: Kept) -> None:
+    broker = FakeBroker()
+    broker.add_topic("sim.reading", retention_ms="-1", retention_bytes="1073741824")
+    with pytest.raises(FluxError) as caught:
+        deliver(kept, broker)
+    assert caught.value.code.code == "FLX-3514"
+    assert "retention.bytes=1073741824" in str(caught.value)
+    assert "retention.bytes=-1" in str(caught.value)
+    assert broker.read("sim.reading") == []
+    assert not any(c[0] == "producer" and c[1].endswith("sim.reading") for c in broker.calls)
+
+
+def test_a_compacted_topic_is_not_held_to_a_retention_it_does_not_apply(kept: Kept) -> None:
+    broker = FakeBroker()
+    broker.add_topic(
+        "sim.device_current", cleanup_policy="compact", retention_ms=WEEK_MS, retention_bytes="1"
+    )
+    deliver(kept, broker)
+    assert len(broker.read("sim.device_current")) == 60
+
+
+@pytest.mark.parametrize(
+    ("configs", "limit"),
+    [
+        ({"retention_ms": WEEK_MS}, f"retention.ms={WEEK_MS}"),
+        ({"retention_ms": "-1", "retention_bytes": "1000"}, "retention.bytes=1000"),
+    ],
+)
+def test_a_compacted_topic_that_also_deletes_is_held_to_its_retention(
+    kept: Kept, configs: Mapping[str, str], limit: str
+) -> None:
+    broker = FakeBroker()
+    broker.add_topic("sim.device_current", cleanup_policy="compact,delete", **configs)
+    with pytest.raises(FluxError) as caught:
+        deliver(kept, broker)
+    assert caught.value.code.code == "FLX-3514" and limit in str(caught.value)
+    assert broker.read("sim.device_current") == []
+
+
+def test_a_paced_stream_is_refused_before_its_first_wait(kept: Kept) -> None:
+    broker = FakeBroker()
+    broker.add_topic("sim.reading", retention_ms=WEEK_MS)
+    clock = FakeClock(WALL_2026)
+    sink = _sink(kept, target_of(broker, {"pace": "x86400"}, clock=clock), "reading")
+    sink.open(_header(sink))
+    text = kept.layout.emit_path("reading").read_text(encoding="utf-8")
+    for line in text.splitlines():
+        sink.write(json.loads(line))
+    with pytest.raises(FluxError) as caught:
+        sink.close()
+    assert caught.value.code.code == "FLX-3514" and f"retention.ms={WEEK_MS}" in str(caught.value)
+    assert clock.sleeps == [] and broker.read("sim.reading") == []
+    assert ("begin", sink.transactional_id) not in broker.calls
+
+
+@pytest.mark.parametrize("value", ["\u00b2", "--5", "+5", "5.0", "1" * 20, "1" * 5000])
+def test_a_retention_value_that_is_not_a_long_is_not_read_as_one(value: str) -> None:
+    info = TopicInfo(partitions=1, configs={"retention.ms": value, "retention.bytes": value})
+    assert kafka._time_limit(info) is None
+    kafka._refuse_size_limit("sim.reading", info)
+
+
+def test_a_cleanup_policy_is_read_without_regard_to_case(kept: Kept) -> None:
+    broker = FakeBroker()
+    broker.add_topic("sim.reading", cleanup_policy=" Delete", retention_bytes="1000")
+    with pytest.raises(FluxError) as caught:
+        deliver(kept, broker)
+    assert caught.value.code.code == "FLX-3514" and "retention.bytes=1000" in str(caught.value)
+
+
+def test_a_record_needs_an_hour_of_the_topics_retention_left() -> None:
+    week, now = int(WEEK_MS), 1_800_000_000_000
+    last_kept = now - (week - kafka.RETENTION_MARGIN_MS)
+    kafka._refuse_expired("sim.reading", week, 3, last_kept, now)
+    with pytest.raises(FluxError) as caught:
+        kafka._refuse_expired("sim.reading", week, 3, last_kept - 1, now)
+    assert caught.value.code.code == "FLX-3514"
+    assert "row 3" in str(caught.value) and "less than an hour left" in str(caught.value)
+    kafka._refuse_expired("sim.reading", None, 3, 1, now)
+
+
+def test_a_paced_stream_whose_oldest_record_is_at_the_epoch_is_refused_for_that(
+    kept: Kept,
+) -> None:
+    broker = FakeBroker()
+    broker.add_topic("sim.reading", retention_ms=WEEK_MS)
+    sink = _sink(kept, target_of(broker, {"pace": "x86400"}), "reading")
+    sink.open(_header(sink))
+    record = KafkaRecord(b"1", {"a": 1}, 0, (), 7, b"1")
+    sink._buffer = [(record, b"{}")]
+    with pytest.raises(FluxError) as caught:
+        sink._send_paced()
+    assert "1970-01-01T00:00:00Z" in str(caught.value)
+
+
+def test_a_topic_that_names_no_retention_is_not_refused_and_is_logged(
+    kept: Kept, caplog: pytest.LogCaptureFixture
+) -> None:
+    broker = FakeBroker()
+    broker.add_topic("sim.reading")  # a stand-in that reports neither value
+    assert "retention.ms" not in broker.topics["sim.reading"].configs
+    with caplog.at_level(logging.WARNING, logger="flux_engine.sinks.kafka"):
+        deliver(kept, broker)
+    assert len(broker.read("sim.reading")) == 600
+    warned = [r.getMessage() for r in caplog.records if "sim.reading" in r.getMessage()]
+    assert warned and "retention.ms or retention.bytes" in warned[0]
+
+
+@pytest.mark.parametrize("paced", [False, True])
+def test_check_time_refuses_a_record_with_less_than_an_hour_of_the_topics_retention_left(
+    kept: Kept, paced: bool
+) -> None:
+    options = {"pace": "x86400"} if paced else {}
+    sink = _sink(kept, target_of(FakeBroker(), options, clock=FakeClock(WALL_2026)), "reading")
+    sink._retention = int(WEEK_MS)
+    last_kept = WALL_2026 - (int(WEEK_MS) - kafka.RETENTION_MARGIN_MS)
+    sink._check_time(KafkaRecord(b"1", {"a": 1}, last_kept, (), 4, b"1"))
+    with pytest.raises(FluxError) as caught:
+        sink._check_time(KafkaRecord(b"1", {"a": 1}, last_kept - 1, (), 5, b"1"))
+    assert caught.value.code.code == "FLX-3514"
+    assert "row 5" in str(caught.value) and f"retention.ms={WEEK_MS}" in str(caught.value)
+    sink._retention = None
+    sink._check_time(KafkaRecord(b"1", {"a": 1}, 1, (), 6, b"1"))
+
+
+def test_an_old_record_late_in_an_unpaced_stream_is_never_sent_and_stops_the_stream_there(
+    kept: Kept, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rows are not in event-time order, so the first record past a limit can come late."""
+    monkeypatch.setattr(kafka, "_AGE_EVERY", 8)
+    clean = FakeBroker()
+    deliver(kept, clean)
+    stamps = [stored.timestamp for stored in clean.logs["sim.device_change"]]
+    late = stamps.index(min(stamps))
+    assert late > 0 and stamps[0] > min(stamps), "the stream's oldest record is not its first"
+    inside = min(stamps[:late])
+    retention = str(WALL_2026 - inside + kafka.RETENTION_MARGIN_MS)
+
+    def limited() -> FakeBroker:
+        broker = FakeBroker()
+        broker.add_topic("sim.device_change", retention_ms=retention, retention_bytes="-1")
+        return broker
+
+    one = limited()
+    with pytest.raises(FluxError) as caught:
+        deliver(kept, one)
+    assert caught.value.code.code == "FLX-3514" and f"retention.ms={retention}" in str(caught.value)
+    assert one.read("sim.device_change") == [], "one transaction: nothing of it is committed"
+
+    rolling = limited()
+    with pytest.raises(FluxError):
+        deliver(kept, rolling, {"commit-every": "1"}, clock=_TickingClock(0.25))
+    sent = rolling.read("sim.device_change")
+    assert 0 < len(sent) < late, "the parts committed before the old record are all it sent"
+    assert min(stored.timestamp for stored in sent) >= inside
+    group = rolling.producers[0].group
+    assert json.loads(rolling.committed[(group, "sim.device_change")])["records"] == len(sent)
 
 
 @pytest.mark.parametrize("stamp", [-1, 0])
@@ -2077,6 +2323,7 @@ def test_the_registry_credential_goes_over_https_and_http_stays_for_loopback_wit
         ("pace", "x0.0000000001", "0.001"),
         ("commit-every", "0.09", "0.1"),
         ("timeout", "3601", "3600"),
+        ("retention", "9007199254741", "9007199254740"),
     ],
 )
 def test_a_number_past_its_bound_is_refused_naming_the_option_and_the_limit(
