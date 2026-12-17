@@ -27,6 +27,14 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - A key laid out on a grid works out the grid point of a drawn date or decimal against the kind names held as module
   constants, as the inverse function already did, in place of two enum lookups for every value. The function takes
   about a tenth of the time it took for a date or an integer. No run, plan or digest changes.
+- A run with several jobs works each per-run table out once, in the process that starts its workers, and hands it to
+  them with the plans: a counted layout, a history's entities per parent and largest count, a period or event layout,
+  the source rows of a projection, the thresholds of a weighted pick and a version view. Each worker used to work out
+  every table its slices read, drawing and reading the same parent rows again: at 16 jobs the invoice world built 32
+  counted layouts where one job builds 2, and the history world 26 counted layouts, 12 period layouts and 13
+  projection sources where one job builds 4, 1 and 3. Each now builds what one job builds, and the invoice world draws
+  1.35 times one job's Philox blocks at 4 jobs, where it drew 2.2 times. A period layout pickles without its compiled
+  `when`, which a worker compiles again. Bytes are unchanged at every job count and across shards.
 
 ### Fixed
 

@@ -104,17 +104,37 @@ def _building(label: str) -> Make:
     return make
 
 
+def _worked_out(label: str) -> Optional[int]:
+    """How many tables of *label* this process worked out itself, when the engine counts them.
+
+    A process that is handed a table holds it in its own store too, so a new entry in the store no
+    longer says the process built it. An engine without the hand-over does not count them.
+    """
+    handover = sys.modules.get("flux_engine.generator.handover")
+    counted = getattr(handover, "builds", None)
+    return int(counted().get(label, 0)) if callable(counted) else None
+
+
 def _kept(label: str, memo: str) -> Make:
-    """A build counted as a new entry in the module's own memo, for a function that keeps one."""
+    """A build counted as a new entry in the module's own memo, for a function that keeps one.
+
+    Where the engine counts the tables a process worked out (:func:`_worked_out`), that count
+    decides: a table handed over is no build.
+    """
 
     def make(real: Callable[..., Any], module: Any) -> Callable[..., Any]:
         @functools.wraps(real)
         def kept(*args: Any, **kwargs: Any) -> Any:
             held = getattr(module, memo, None)
             before = len(held) if isinstance(held, dict) else None
+            worked = _worked_out(label)
             out = real(*args, **kwargs)
             held = getattr(module, memo, None)
-            if before is not None and isinstance(held, dict) and len(held) != before:
+            after = _worked_out(label)
+            if after is not None:
+                if after > (worked or 0):
+                    _add(BUILDS, label, 1)
+            elif before is not None and isinstance(held, dict) and len(held) != before:
                 _add(BUILDS, label, 1)
             return out
 

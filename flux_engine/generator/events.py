@@ -43,7 +43,6 @@ from flux_engine.core import kernel2
 from flux_engine.core.errors import FluxError
 from flux_engine.core.rng import bounded_uint, uniform53
 from flux_engine.core.seedtree import SeedTreeRoot, counter_stream, key_label, path_key
-from flux_engine.generator import memo_check
 from flux_engine.generator.history import HistoryPlan, _StartTable, _table_over, unit_of
 from flux_engine.generator.paths import LAG_PATH_SHAPE, lag_path
 from flux_engine.generator.relations import run_set_key
@@ -178,15 +177,9 @@ def layout_of(chain: HistoryPlan, projection: "ProjectionPlan") -> EventLayout:
             )
         return _kept(candidates, mask)
 
-    found = _LAYOUTS.get(held)
-    if found is not None:
-        memo_check.check_hit("event layouts", found, build)
-    else:
-        found = build()
-        if len(_LAYOUTS) >= _LAYOUTS_KEPT:
-            _LAYOUTS.clear()
-        _LAYOUTS[held] = found
-    return found
+    from flux_engine.generator import handover  # loaded on the first table, not at start-up
+
+    return handover.table("event layouts", _LAYOUTS, _LAYOUTS_KEPT, held, build)
 
 
 def count(chain: HistoryPlan, projection: "ProjectionPlan") -> int:

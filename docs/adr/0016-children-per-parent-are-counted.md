@@ -408,3 +408,26 @@ until 32 are left. The counts that hold the most parents stay apart, and no pare
   the entry of the minimum alone. So does an emit projected from a history, whose foreign key the history sets: its
   history's parent takes the minimum alone, as before, and the key's statistics are not used for it.
 - A contract with no `minChildren` gives the bundle it gave before; the shape is written only where a minimum is.
+
+## Amendment of 2026-12-17: a run with workers works each per-run table out once
+
+The sections above say each process that reads a counted relationship works the layout out over every parent row, "once per
+process". With workers that cost was paid once per worker as well: a run at 16 jobs worked out the same counted layout in
+every worker that read it, and drew the same Philox blocks in each. A layout is a pure function of the run root and the
+plan's declarations, so the process that starts the pool now works it out once and hands it to the workers.
+
+- The same holds for each table of this kind: a counted layout, the entities per parent a history's version counts read, a
+  period or event layout, the source row of each projected row, a version view, and the thresholds of a weighted pick
+  (ADR 0023 section 4). Each is kept in its own memo under the key its build reads, as before.
+- The pool's process works the tables out before it starts its workers, as the first row that reads each would, and sends
+  them in the same pickle as the plans, so a key that holds an object of a plan finds that very object in the worker. A
+  worker looks a table up in the memo under the same key, finds the one it was handed, and keeps it for the process's life.
+  A refusal a table's build raises (`FLX-3403`) is left to the slice that meets it, which raises it in the order one process
+  gives refusals.
+- A table that cannot be pickled is left out of what is handed, and a worker works it out itself. Nothing in a table, a key
+  or an order of draws changes, so every output byte, fingerprint and digest is the same at `--jobs 1`, `--jobs 4` and
+  `--shard`.
+- "Once per process" above reads as: once per run for a run with workers, and once per process for a run without.
+  The same reading holds for the statements of ADR 0017 (the chains and lifetimes a history's slices read) and ADR 0023
+  (a weighted pick's thresholds) that a cost is paid once per process.
+  `FLUX_CHECK_MEMOS` builds a table that was handed again and compares it, as it does for one a process kept itself.

@@ -165,6 +165,13 @@ BOUNDS: Tuple[Bound, ...] = (
     Bound("links", 20, 4, "lookups", 1.75, "each worker reads the parents of its slices"),
     Bound("temporal", 12, 4, "philox_blocks", 1.27, "a worker's first slice draws its tables"),
     Bound("temporal", 12, 4, "lookups", 2.27, "each worker reads the parents of its slices"),
+    # The process that starts the pool works the per-run tables out and hands them over.
+    Bound("counts", 10, 4, "philox_blocks", 1.35, "the counted layouts are drawn once"),
+    Bound("counts", 10, 4, "build:counted layouts", 1.0, "handed to the workers"),
+    Bound("history", 5, 4, "philox_blocks", 1.22, "the per-run tables are drawn once"),
+    Bound("history", 5, 4, "build:counted layouts", 1.0, "handed to the workers"),
+    Bound("history", 5, 4, "build:period layouts", 1.0, "handed to the workers"),
+    Bound("history", 5, 4, "build:projection sources", 1.0, "handed to the workers"),
 )
 
 
