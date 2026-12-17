@@ -48,9 +48,11 @@ not. The kernel's writers take the writing function as an argument instead.
 
 from __future__ import annotations
 
+import errno
 import os
 import secrets
 import stat
+import sys
 from pathlib import Path
 from typing import IO, Any, BinaryIO, List, Optional, Sequence, Tuple, Union
 
@@ -69,6 +71,7 @@ __all__ = [
     "read_text_nofollow",
     "refuse_links_within",
     "require_real_directory",
+    "sync_file",
     "write_blocks_atomic",
     "write_bytes_atomic",
     "write_text_atomic",
@@ -106,6 +109,12 @@ FLX_2118: ErrorCode = register(
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 
+#: ``fcntl`` command that makes the drive write out its own cache (51 in ``<sys/fcntl.h>``); macOS only, where ``os.fsync`` does not.
+_F_FULLFSYNC: Optional[int] = 51 if sys.platform == "darwin" else None
+
+#: What a filesystem that cannot do ``F_FULLFSYNC`` (a network mount, say) answers with.
+_NO_FULL_FSYNC = frozenset({errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOTTY, errno.EINVAL})
+
 
 class UnsafeFileError(FluxError, OSError):
     """``FLX-2117``, also an ``OSError``.
@@ -131,7 +140,35 @@ def _lstat_is_link(path: Path) -> bool:
         return False
 
 
-def _fsync_directory(directory: Path) -> None:
+def sync_file(descriptor: int, *, to_drive: bool = False) -> None:
+    """Flush the file behind *descriptor*; with *to_drive*, the drive's own write cache too.
+
+    ``os.fsync`` is enough on Linux, where it asks the drive to flush. On macOS it hands the
+    bytes to the drive and returns, and the drive may still hold them in a cache that a power
+    cut empties: ``fcntl(F_FULLFSYNC)`` is what asks it to write them out, and it costs
+    milliseconds where ``os.fsync`` costs microseconds. So the commit points of a clone ask
+    for it (*to_drive*), and the rest of the engine's writes do not. A filesystem that has
+    no ``F_FULLFSYNC`` answers ``ENOTSUP``, ``ENOTTY`` or ``EINVAL``, and gets ``os.fsync``
+    instead; any other error, ``EIO`` or ``ENOSPC`` for one, is the caller's. Where the drive
+    cache is flushed by ``os.fsync`` already, *to_drive* is the same call.
+    """
+    if to_drive and _F_FULLFSYNC is not None:
+        import fcntl
+
+        while True:
+            try:
+                fcntl.fcntl(descriptor, _F_FULLFSYNC)
+                return
+            except InterruptedError:  # pragma: no cover - a signal; flush again
+                continue
+            except OSError as error:
+                if error.errno not in _NO_FULL_FSYNC:
+                    raise
+                break
+    os.fsync(descriptor)
+
+
+def _fsync_directory(directory: Path, *, to_drive: bool = False) -> None:
     """Make a rename durable, where the platform can; best effort, as a staged write is."""
     if os.name != "posix":
         return
@@ -140,7 +177,7 @@ def _fsync_directory(directory: Path) -> None:
     except OSError:
         return
     try:
-        os.fsync(descriptor)
+        sync_file(descriptor, to_drive=to_drive)
     except OSError:
         pass
     finally:
@@ -159,7 +196,9 @@ def _create_staged(target: Path) -> Tuple[int, str]:
     raise FileExistsError(f"no unused staged name beside {target}")  # pragma: no cover
 
 
-def _write_atomic(path: PathLike, data: Union[bytes, str, Sequence[bytes]]) -> Path:
+def _write_atomic(
+    path: PathLike, data: Union[bytes, str, Sequence[bytes]], *, to_drive: bool = False
+) -> Path:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     # Created here, not by mkstemp, with the mode a plain open would ask for: the
@@ -177,24 +216,26 @@ def _write_atomic(path: PathLike, data: Union[bytes, str, Sequence[bytes]]) -> P
             for piece in pieces:
                 stream.write(piece)
             stream.flush()
-            os.fsync(stream.fileno())
+            sync_file(stream.fileno(), to_drive=to_drive)
         os.replace(staged, target)
-        _fsync_directory(target.parent)
+        _fsync_directory(target.parent, to_drive=to_drive)
     except BaseException:
         Path(staged).unlink(missing_ok=True)
         raise
     return target
 
 
-def write_bytes_atomic(path: PathLike, data: bytes) -> Path:
+def write_bytes_atomic(path: PathLike, data: bytes, *, to_drive: bool = False) -> Path:
     """Write *data* to *path* through a staged file and one ``os.replace``.
 
     The staged file sits in the target's own directory, is synced, and takes the
     target's name in one rename: the name either is not there or holds the whole
     document, and a link at the name is replaced, not written through. Parent
-    directories are created. Returns *path*.
+    directories are created. With *to_drive* the file and the rename are flushed
+    through the drive's write cache too (:func:`sync_file`), for a commit point.
+    Returns *path*.
     """
-    return _write_atomic(path, data)
+    return _write_atomic(path, data, to_drive=to_drive)
 
 
 def write_blocks_atomic(path: PathLike, blocks: Sequence[bytes]) -> Path:
