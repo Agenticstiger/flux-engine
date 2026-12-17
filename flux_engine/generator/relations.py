@@ -436,9 +436,9 @@ def _values_of_units(kind: str, exponent: int, units: List[int]) -> List[Any]:
 
 def _units_of_value(kind: str, exponent: int, value: Any) -> int:
     """The grid point a drawn value lies on: the inverse of :func:`_value_of_units`."""
-    if kind == LogicalKind.DATE.value:
+    if kind == _DATE_KIND:
         return int(value.toordinal() - DATE_EPOCH_ORDINAL)
-    if kind == LogicalKind.DECIMAL.value:
+    if kind == _DECIMAL_KIND:
         if isinstance(value, (Decimal, int)):
             # Exact integers all the way, with no Fraction built for each value.
             numerator, denominator = value.as_integer_ratio()

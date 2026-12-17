@@ -24,6 +24,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
 ### Changed
 
+- A key laid out on a grid works out the grid point of a drawn date or decimal against the kind names held as module
+  constants, as the inverse function already did, in place of two enum lookups for every value. The function takes
+  about a tenth of the time it took for a date or an integer. No run, plan or digest changes.
 - A run with several jobs works each per-run table out once, in the process that starts its workers, and hands it to
   them with the plans: a counted layout, a history's entities per parent and largest count, a period or event layout,
   the source rows of a projection, the thresholds of a weighted pick and a version view. Each worker used to work out
