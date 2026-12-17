@@ -13,6 +13,10 @@ degree-one case of this record. **Amended 2026-11-28:** a weight table a clique 
 columns is cited once in the register, and each of its rows with no mass once
 ([the amendment](#amendment-of-2026-11-28-a-weight-table-is-cited-once)).
 
+**Amended 2026-12-17:** the status says what is built and what is not.
+
+**Built:** the junction tree and its draw, a weight table cited once in the register, and, from [ADR 0040](./0040-an-artefact-store-read-by-size-then-digest.md), a table of at least 1,024 cells kept in the bundle's store, so the 4 MiB file bound no longer limits it. **Not built:** a denser form in memory. A stored table is rebuilt as nested decimal texts of about 100 bytes a cell, so a load restores at most the cells one blob at the cap (32 MiB, about 4.2 million cells) holds, and a table past that cap, or spelled to more than 18 places, stays in the Simulation, where the 4 MiB bound still applies.
+
 ## Context
 
 Borrow-before-build search: "private-pgm junction tree synthetic data" (2026-11-21); fetched
