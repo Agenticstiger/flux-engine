@@ -187,8 +187,8 @@ alone ([The sample mode](./sample.md)); its result's `stage` is `"sample"`. Its 
 columns' `sensitivity` let a reader see them, and `principal=` names that reader (with the protected
 view only). A policy the view cannot apply is refused with `FLX-3415`, before any row is made.
 
-Ten more callables reach a living clone: `clone_try`, `clone_up`, `clone_status`,
-`clone_pause`, `clone_resume`, `clone_speed`, `clone_stop`, `clone_export`, `clone_fork` and `clone_gc`. Each takes a bundle (`clone_try`,
+Eleven more callables reach a living clone: `clone_try`, `clone_up`, `clone_status`,
+`clone_pause`, `clone_resume`, `clone_speed`, `clone_stop`, `clone_export`, `clone_fork`, `clone_entry_add` and `clone_gc`. Each takes a bundle (`clone_try`,
 `clone_up`) or a clone directory positionally, everything else by keyword, and returns a
 `StageResult` whose `stage` is `"clone-try"`, `"clone-up"`, and so on. `clone_status` carries a
 `CloneView` as `artifacts["view"]`, beside the status document `fluxsim clone status --json` prints, and
@@ -207,6 +207,10 @@ clone from its first `at` ticks; `clone_gc(paths, *, dry_run=False)` removes the
 returns a `StageResult` named `"clone-export"`, `"clone-fork"` or `"clone-gc"` whose `artifacts` is the report's
 document, the one `fluxsim clone <verb> --json` prints. A clone that does not hold, a target that exists or a link
 in the way is exit code 1; a bad argument is exit code 2.
+`clone_entry_add(clone_dir, *, parameter, group=None, value, bundle_dir=None, state_dir=None)` gives a clone no process
+runs an entry from its next tick (`"clone-entry-add"`): its `artifacts` hold the kernel's `status` (`accepted`,
+`pulledBack` or `refused`), its `reason`, the `entry` as written and the tick it takes effect `from`. A refused entry
+writes nothing and is exit code 1.
 
 `envelope(result)` turns any of those results into the document `fluxsim <stage> --json`
 prints for it: `formatVersion`, `stage`, `exitCode`, `ok`, `artifacts` and `error`, in plain

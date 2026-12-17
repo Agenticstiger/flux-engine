@@ -1357,7 +1357,8 @@ class CloneDirectory:
         check, which runs after repair, does not.
         """
         _audit(self._root)
-        expected = {"clone.json", "leaves.ndjson", "segments", _SOURCE_NAME}
+        # ``entries.ndjson`` is the entries log (flux_engine.clone.entries): bound by the leaves, not read here.
+        expected = {"clone.json", "leaves.ndjson", "segments", _SOURCE_NAME, "entries.ndjson"}
         expected |= {CHECKPOINT_STORE, CHECKPOINT_RECEIPT}
         expected |= set(CONTROL_FILES)
         if sys.platform == "win32":  # pragma: no cover - the lock file is Windows only

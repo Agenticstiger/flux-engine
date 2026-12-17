@@ -474,3 +474,65 @@ are in no leaf, manifest, checkpoint or receipt.
 - `clone start` and `clone fork` make the folders above the clone's directory that are missing
   for the owner alone (`0700`, whatever the umask), as the export does, and on a failure remove only the folders they
   made themselves.
+
+## Amendment of 2026-12-17: the entries log
+
+- **Status.** Section 6's entries log is built: `entries.ndjson` in the clone directory,
+  `fluxsim clone entry add CLONE FILE` (`add_entry` in `flux_engine.clone.run`, the facade callable
+  `clone_entry_add`), `fluxsim clone replay --entries FILE`, the entries line and the
+  `divergence:klPerWindow` window line of `clone verify`, and a fork that carries the entries in force
+  by its tick. The Simulation's `spec.clone.open` is read as flux-spec 0.6.0's schema states it; the tick
+  still comes from `--tick` and the window is still `P7D`, as the amendments above say.
+- **What an entry can change.** An `open` key is `<exposeId>.<path>`, and this engine names three paths
+  under a continued history's emit: `end.hazardPerYear` (a multiplier on the hazard of ending),
+  `dwell.rate` (a multiplier on the rate at which an exponential dwell ends a version, so 2 halves the
+  dwell) and `transitions.<column>` (a row of a tracked column's `transitions`). A group is a level of
+  each column `by` names, and version 1 groups by tracked columns only; a row's `by` holds its own
+  column, whose level is the state the row leaves. A histogram dwell and the history's own `length` are
+  not re-timed in version 1, so `dwell.rate` is open only when every dwell a version can draw is
+  exponential. An `open` key this engine does not change is not refused when the clone starts: it takes
+  no entry, and `entry add` says why. A multiplier is refused outside `times`, past `klPerWindow` over its
+  parameter's groups, and, when its parameter declares `klPerDecision`, when its own divergence
+  `m ln m - m + 1` passes that cap; a multiplier is refused, never pulled back.
+- **When an entry takes effect.** `from` is the first tick not yet generated. A stream takes steps past
+  the end of a tick to find the events recorded in it (a `dayBefore` end, or a TIMESTAMP chain whose
+  records are dates), so the law an entry sets holds from one past the latest step start the tick before
+  could take, at the first instant of the chain's unit after it. Every step a clone has taken, written or
+  waiting on its lag, starts before that instant and stays as it was. A version open across it is
+  re-timed on its one recorded quantile, by the change of time of section 6, and so is a version a
+  multiplier of 0 kept from changing, which a later entry with a multiplier above 0 ends. The arithmetic
+  is the kernel's binary64, piece by piece, and a multiplier of 1 on every piece gives the kernel's draw
+  bit for bit.
+- **The leaf.** A tick's `entries` is the SHA-256 of the lines of the entries that take effect at it, in
+  the order the log holds them, each followed by a line feed, as a stream's tick digest is taken; it is
+  `null` for a tick no entry takes effect at, so a clone with no entry keeps every byte.
+- **A clone no process runs.** `entry add` takes the directory's lock, so a clone that is running or
+  paused refuses it; version 1 has no entry over the control file of ADR 0045. The bundle and the
+  recorded run are read as a resume reads them, to know the parameters and their law. A writer that
+  opens the clone cuts a part of a line a crash left at the end of the log; a last line that reads as a
+  whole entry but lacks its line feed, and a log above its size cap, are refused rather than cut.
+  `clone replay --entries FILE` refuses a FILE that does not exist.
+- **A row nothing fits.** When no value of the tilt path is within the cap, the proposal is refused and
+  nothing is written, rather than an entry of the bundle's row: a row of the grid is rarely the bundle's
+  row exactly. An entry whose row is the bundle's row returns its group to the bundle's law.
+- **Verify.** The log is read into the regenerated world, so a deleted, changed or reordered entry fails
+  the record line at its tick, and a resume refuses it. The log is also replayed under the rules that
+  accepted it (shape, `seq` and `from`, each multiplier's range, the groups of a parameter and the caps),
+  and an entry whose `from` is past the tick after the last committed one does not hold either; a log
+  that does not hold fails the entries line, which now decides the exit code, and every entry in force is
+  named by the digest of its line. An entry the law can apply is applied even when it breaks a bound, so
+  the regenerated world and the window lines are the log's as written; one it cannot apply (a parameter
+  that is not open, or a group or a value of another shape) is left out of the law, and its line stays in
+  its tick's digest. A window in which a parameter that declares `klPerWindow` has an entry
+  in force gets a `divergence:klPerWindow` line: each such parameter's groups are summed at the window's
+  end and held to that parameter's own cap, and the line fails when one passes it. The window's
+  divergence along entity paths, which section 8 reports beside it, is not reported yet. This replaces
+  what the amendment on verify says of the entries and the divergence line.
+- **Checkpoints.** A header's `entries` is the count of entries in force by its tick, and a resume
+  refuses a checkpoint whose count is not the log's: a log that lost an entry is refused, never resumed
+  past. `arrivalCursor` and `outcomes` stay 0. This replaces that part of the amendment on checkpoints
+  and resume.
+- **Threat rows.** C3: a proposal outside its bounds, past its caps or ranked by its author is refused or
+  pulled back, and `from`, `author` and `seq` are the kernel's (`tests/clone/test_law.py`,
+  `tests/clone/test_entries.py`). C5: deleting an entry fails `verify` at its tick, a resume refuses the
+  clone, and a replay through that tick gives another head and is refused (`tests/clone/test_entries.py`). C11: a checkpoint whose entries count is not the log's is refused.

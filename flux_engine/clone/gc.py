@@ -97,7 +97,14 @@ def _names(*names: str) -> Pattern[str]:
 #: leaves (``.<hex>.tmp``) are the layout's too, at every level.
 _LEVELS: Dict[str, Tuple[Pattern[str], _Rules]] = {
     "root": (
-        _names("source.json", "clone.json", "leaves.ndjson", "checkpoints.json", *CONTROL_FILES),
+        _names(
+            "source.json",
+            "clone.json",
+            "leaves.ndjson",
+            "entries.ndjson",
+            "checkpoints.json",
+            *CONTROL_FILES,
+        ),
         ((_names("segments"), "segments"), (_names("checkpoints"), "store")),
     ),
     "segments": (re.compile(r"\A[0-9]{12}\.manifest\.json\Z"), ((_names("streams"), "streams"),)),

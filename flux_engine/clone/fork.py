@@ -37,6 +37,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional, Union
 
+from flux_engine.clone import entries as entries_mod
 from flux_engine.clone import leaf as leaf_mod
 from flux_engine.clone.directory import (
     CloneDirectory,
@@ -139,10 +140,14 @@ def _failing_line(report: VerifyReport) -> str:
         tick, stream, row = report.order.failing
         where = "" if row is None else f", row {row}"
         return f"the order line fails at tick {tick} in {stream}{where}"
+    if report.entries.get("status") == "fail":
+        return "the entries line fails: the entries log does not hold"
     for window in report.windows:
         for name, line in window.lines.items():
             if line.failing is not None:
                 return f"{name} fails in window {window.window} in {line.failing.stream}"
+            if line.status != "pass":
+                return f"{name} fails in window {window.window}"
     return "a line of the report does not hold"
 
 
@@ -221,6 +226,7 @@ def fork_clone(
         try:
             with child:
                 try:
+                    _copy_entries(regenerated, target, tick)
                     _copy_ticks(parent, child, tick)
                     if child.head() != head:
                         raise CloneDirectoryError(
@@ -274,6 +280,19 @@ def _write_checkpoints(
     checkpoints.write(0)
     checkpoints.world = regenerated.world
     checkpoints.write(tick)
+
+
+def _copy_entries(regenerated: Regenerated, target: Path, tick: int) -> None:
+    """The entries in force by *tick* into the fork's own log: the ones its first *tick* leaves bind.
+
+    An entry of the parent that takes effect after *tick* is not the fork's, so the fork diverges
+    from its parent by the entries it is given next, which go on from the last ``seq`` it holds.
+    """
+    book = regenerated.world.book
+    assert book is not None
+    kept = [entry.line() for entry in book.through(tick)]
+    if kept:
+        entries_mod.write_lines(entries_mod.log_path(target), kept)
 
 
 def _copy_ticks(parent: CloneDirectory, child: CloneDirectory, tick: int) -> None:

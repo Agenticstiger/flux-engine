@@ -52,6 +52,23 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
         Example("fluxsim clone tui", "list the clones under the working directory"),
         Example("fluxsim clone tui --root ./clones --read-only", "look, and change nothing"),
     ),
+    "clone entry": (
+        Example(
+            "fluxsim clone entry add ./clone ./entry.json",
+            "give a stopped clone the entry in entry.json, from its next tick",
+        ),
+    ),
+    "clone entry add": (
+        Example(
+            "fluxsim clone entry add ./clone ./entry.json",
+            'entry.json is {"parameter": "membership_version.end.hazardPerYear", '
+            '"group": {"plan": "basic"}, "value": 1500}: 1.5 times the hazard',
+        ),
+        Example(
+            "fluxsim clone entry add ./clone ./entry.json --json",
+            "the kernel's verdict (accepted, pulledBack or refused) and the entry as written",
+        ),
+    ),
     "clone pause": (
         Example("fluxsim clone pause ./clone", "stop after the tick in hand, checkpoint and wait"),
     ),
@@ -548,9 +565,72 @@ def _add_replay_parser(
         "--tick", default="P1D", metavar="DURATION", help="the length of a tick (default P1D)"
     )
     replay_p.add_argument("--simulation-id", default=None, help="the Simulation to clone")
+    replay_p.add_argument(
+        "--entries",
+        default=None,
+        metavar="FILE",
+        help=(
+            "the entries log the head was made under, a clone's entries.ndjson "
+            "(default: none, for a clone no entry changed)"
+        ),
+    )
     _add_state_dir(replay_p)
     _add_json_flag(replay_p)
     replay_p.set_defaults(stage_name="clone-replay")
+
+
+def _add_entry_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone entry add`` to *clone_sub*."""
+    entry_p = clone_sub.add_parser(
+        "entry",
+        help="change what a clone's law allows, from its next tick: entry add",
+        description=(
+            "An entry is the only way to change a running clone's law. The Simulation's "
+            "spec.clone.open names each parameter that may change and its bounds. fluxsim clone "
+            "entry add CLONE FILE gives a clone no process runs an entry from its next tick: FILE "
+            "is a JSON object of parameter, group and value, the kernel sets the author, the "
+            "entry's place in the log and its tick, and checks it against its bounds before it "
+            "writes the entry to the clone's entries.ndjson. See fluxsim clone entry add --help."
+        ),
+    )
+    entry_sub = entry_p.add_subparsers(dest="entry_command", title="commands", metavar="<command>")
+    add_p = entry_sub.add_parser(
+        "add",
+        help="give a clone an entry, checked and written before the next tick is drawn",
+        description=(
+            "Give the clone an entry from FILE, a JSON object with parameter, group and value: "
+            "the parameter as spec.clone.open keys it, a level for each column of its by, and a "
+            "multiplier in thousandths (1500 is 1.5 times the bundle's rate) or a transition row "
+            "from each state the bundle allows to a weight in millionths that totals 1000000. "
+            "The kernel sets the author, the entry's place in the log and the tick it takes "
+            "effect from, the first one not yet generated, and checks the entry against its "
+            "bounds: a multiplier outside times, or past klPerDecision or klPerWindow, is refused, "
+            "and a row past "
+            "klPerDecision or what klPerWindow leaves is pulled back towards the bundle's row. The "
+            "clone must be one no process runs. Exit 0 when the entry is written, accepted or "
+            "pulled back; exit 1 when the kernel refuses it or the clone directory does not hold; "
+            "exit 2 for a FILE that is not such an object."
+        ),
+    )
+    add_p.add_argument("clone", help="the clone directory")
+    add_p.add_argument("file", metavar="FILE", help="a JSON object: parameter, group and value")
+    add_p.add_argument(
+        "--bundle",
+        default=None,
+        help="the bundle (default: the one the clone started from, in its source.json)",
+    )
+    add_p.add_argument(
+        "--state-dir",
+        default=None,
+        help=(
+            "the run-state directory of the recorded run "
+            "(default: the one the clone started from, in its source.json)"
+        ),
+    )
+    _add_json_flag(add_p)
+    add_p.set_defaults(stage_name="clone-entry-add")
 
 
 def _add_verify_parser(
@@ -576,9 +656,13 @@ def _add_verify_parser(
             "When a tick is not what the bundle gives, later ticks are not checked, and the report "
             "names them. The report names the bundle and the state directory it used, each with where "
             "it came from, and the run id, the input digest and the run digest it checked; a "
-            "failing entity is named by its ordinal, never by its key. The privacy receipt (none recorded: never a pass), the entries and the "
-            "statistical lines are not yet checked. Exit 0 when the record, the order and every "
-            "window hold; exit 1 when one does not, and for a directory that does not hold "
+            "failing entity is named by its ordinal, never by its key. The entries log is read into "
+            "the regeneration and replayed under the rules that accepted it, each entry in force is "
+            "named by the digest of its line, and in a window where a parameter that declares "
+            "klPerWindow has an entry in force its groups are held to that cap. The privacy receipt "
+            "(none recorded: never a pass) and the statistical lines are not yet checked. Exit 0 "
+            "when the record, the order, the entries log and every window hold; exit 1 when one "
+            "does not, and for a directory that does not hold "
             "(FLX-3408), a recorded run that does not generate again (FLX-3407) or whose files do "
             "not give its run digest (FLX-2110); exit 2 for a --through outside the committed ticks, "
             "a bundle that is not a directory and a clone with no committed tick."
@@ -615,7 +699,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         "clone",
         help=(
             "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, "
-            "start, step, replay, verify, export, fork, gc, try, tui"
+            "start, step, replay, entry, verify, export, fork, gc, try, tui"
         ),
         description=(
             "A living clone runs the world of a recorded run on past the end of its history, "
@@ -637,6 +721,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     _add_stop_parser(clone_sub)
     _add_tui_parser(clone_sub)
     _add_replay_parser(clone_sub)
+    _add_entry_parser(clone_sub)
     _add_verify_parser(clone_sub)
     _add_export_parser(clone_sub)
     _add_fork_parser(clone_sub)
@@ -1153,6 +1238,7 @@ def _cmd_clone_replay(args: argparse.Namespace) -> int:
             assert_head=args.assert_head,
             tick_ms=parse_tick(args.tick),
             simulation_id=args.simulation_id,
+            entries=args.entries,
         )
         return (
             {"head": found, "through": args.through},
@@ -1160,6 +1246,76 @@ def _cmd_clone_replay(args: argparse.Namespace) -> int:
         )
 
     return _guarded(args, "clone-replay", work)
+
+
+#: The most bytes of an entry file read.
+_ENTRY_FILE_BYTES = 1024 * 1024
+
+
+def _entry_document(path: str) -> Dict[str, Any]:
+    """The author's entry in *path*: a JSON object of parameter, group (optional) and value."""
+    import json
+
+    from flux_engine.clone.run import CloneUsageError
+    from flux_engine.safeio import read_bytes_nofollow
+
+    try:
+        data = read_bytes_nofollow(path, _ENTRY_FILE_BYTES + 1)
+    except OSError as error:
+        raise CloneUsageError(f"the entry file cannot be read: {error.strerror or error}") from None
+    if len(data) > _ENTRY_FILE_BYTES:
+        raise CloneUsageError(f"the entry file is above {_ENTRY_FILE_BYTES} bytes")
+    try:
+        document = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        raise CloneUsageError("the entry file is not JSON") from None
+    if not isinstance(document, dict) or not {"parameter", "value"} <= set(document) <= {
+        "parameter",
+        "group",
+        "value",
+    }:
+        raise CloneUsageError(
+            "an entry file is a JSON object of parameter, group and value; the kernel sets the "
+            "author, seq and from"
+        )
+    group = document.get("group", {})
+    if not isinstance(document["parameter"], str) or not isinstance(group, dict):
+        raise CloneUsageError("parameter is text and group an object from each column to a level")
+    return {"parameter": document["parameter"], "group": group, "value": document["value"]}
+
+
+def _entry_text(report: Any) -> str:
+    verdict = report.verdict
+    if verdict.entry is None:
+        return f"refused: {verdict.reason}"
+    said = "pulled back" if verdict.status == "pulledBack" else "accepted"
+    text = (
+        f"entry {verdict.entry.seq} {said}: {verdict.entry.parameter} takes effect from tick "
+        f"{report.from_tick}"
+    )
+    if verdict.status == "pulledBack":
+        text += f"\n{verdict.reason}"
+    return text
+
+
+def _cmd_clone_entry(args: argparse.Namespace) -> int:
+    def work() -> Tuple[Any, ...]:
+        from flux_engine.clone.run import add_entry
+
+        held = _entry_document(args.file)
+        report = add_entry(
+            args.clone,
+            held["parameter"],
+            held["group"],
+            held["value"],
+            bundle_dir=args.bundle,
+            state_dir=args.state_dir,
+        )
+        if report.verdict.entry is None:
+            return report.as_document(), "", 1, f"clone: refused: {report.verdict.reason}"
+        return report.as_document(), _entry_text(report)
+
+    return _guarded(args, "clone-entry-add", work, args.clone)
 
 
 def _range_text(noun: str, first: int, last: int) -> str:
@@ -1220,6 +1376,8 @@ def _line_text(name: str, line: Any) -> str:
     """One enforced line of a window: its status, its entities and, if it fails, the first that does."""
     from flux_engine.seam.coverage import printable
 
+    if name == "divergence:klPerWindow":
+        return f"  {name}: {line.status}"
     text = f"  {name}: {line.status}, {line.entities} entities"
     if line.failing is not None:
         entity = "" if line.failing.entity is None else f"entity {line.failing.entity} "
@@ -1235,6 +1393,12 @@ def _window_lines(window: Any) -> List[str]:
     verdict = "pass" if window.ok else "FAIL"
     lines = [f"window {window.window} (ticks {window.first}-{window.last}{cut}): {verdict}"]
     lines.extend(_line_text(name, line) for name, line in window.lines.items())
+    from decimal import Decimal
+
+    for held in window.divergence:
+        cap = "no cap" if held["cap"] is None else f"cap {held['cap']}"
+        nats = f"{Decimal(held['nats']):.6g}"
+        lines.append(f"  {held['parameter']}: {nats} nats from the bundle's law ({cap})")
     return lines
 
 
@@ -1255,7 +1419,12 @@ def _verify_text(report: Any) -> str:
     if report.not_checked is not None:
         lines.append(_not_checked_line(report.not_checked))
     lines.append(f"privacy receipt: {report.privacy_receipt['detail']}")
-    lines.append(f"entries: {report.entries['detail']}")
+    entries = report.entries
+    if entries["status"] == "none":
+        lines.append(f"entries: {entries['detail']}")
+    else:
+        verdict = "pass" if entries["status"] == "pass" else "FAIL"
+        lines.append(f"entries: {verdict}: {entries['detail']}")
     lines.append("the clone holds" if report.ok else "the clone does not hold")
     return "\n".join(lines)
 

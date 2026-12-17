@@ -241,7 +241,8 @@ def _forged(recorded: Recorded, tmp_path: Path, name: str, **changes: Any) -> Pa
             "tree edge",
         ),
         ({"header": lambda d: d["rows"].update({EVENTS: d["rows"][EVENTS] + 1})}, "row counts"),
-        ({"header": lambda d: d.update(entries=1)}, "entries is not 0"),
+        ({"header": lambda d: d.update(entries=1)}, "count of entries"),
+        ({"header": lambda d: d.update(outcomes=1)}, "outcomes is not 0"),
         ({"entry": lambda d: d.update(head="sha256:" + "00" * 32)}, "receipt's head"),
         ({"lines": lambda found: found.pop()}, "does not name its entities"),
         (

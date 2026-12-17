@@ -34,6 +34,18 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - The `:` palette of `fluxsim clone tui` takes `fork NAME [AT] [TTL]`, `export DIR [THROUGH]` and `collect [dry-run]`
   for the selected clone. A fork named by a bare name goes under `.flux/clones` and joins the list; a place that is a
   clone or lies inside one is refused, and `--read-only` and Windows refuse all three, as they refuse every action.
+- A living clone takes entries: `fluxsim clone entry add CLONE FILE` (and `clone_entry_add`) changes what the
+  Simulation's `spec.clone.open` lets change, from the clone's next tick. An entry is a multiplier on a continued
+  history's hazard of ending (`<emit>.end.hazardPerYear`) or on the rate of its exponential dwell (`<emit>.dwell.rate`),
+  or a row of a tracked column's transitions (`<emit>.transitions.<column>`), for a group of levels. The kernel checks
+  it against its bounds: a multiplier outside `times`, or past `klPerDecision` or `klPerWindow`, is refused, and a row
+  past `klPerDecision` or what `klPerWindow` leaves is pulled back along the tilt path towards the bundle's row, or
+  refused when no row on that path fits. It is written to the clone's `entries.ndjson` and synced before the first row
+  it shapes, and the leaf of the tick it takes effect at binds its digest, so `clone replay --entries FILE` gives the
+  head again and a deleted entry fails `clone verify` and refuses a resume. `clone verify` reads the log, names each
+  entry in force by its digest and holds each window to `klPerWindow`; a fork carries the entries in force by its tick
+  and diverges by the ones it is given next. A clone with no entry keeps every byte, and the clone must be one no
+  process runs.
 
 ### Fixed
 

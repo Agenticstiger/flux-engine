@@ -27,7 +27,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Union
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Union
 
 from flux_engine.api.clone import (
     CloneReach,
@@ -49,6 +49,7 @@ __all__ = [
     "UpOptions",
     "check_ttl",
     "control_stage",
+    "entry_stage",
     "export_stage",
     "fork_stage",
     "gc_stage",
@@ -352,6 +353,44 @@ def fork_stage(
         return StageResult(stage="clone-fork", exit_code=0, _artifacts=report.as_document())
 
     return _guarded("clone-fork", work)
+
+
+def entry_stage(
+    clone_dir: Union[str, Path],
+    *,
+    parameter: str,
+    group: Optional[Mapping[str, str]] = None,
+    value: Any,
+    bundle_dir: Union[str, Path, None] = None,
+    state_dir: Union[str, Path, None] = None,
+) -> StageResult:
+    """``clone entry add``: give a clone no process runs an entry, from its next tick.
+
+    ``artifacts`` is the :meth:`~flux_engine.clone.run.EntryReport.as_document` of the report. A
+    refused entry, which writes nothing, is exit code 1 with the kernel's reason.
+    """
+
+    def work() -> StageResult:
+        from flux_engine.clone.run import add_entry
+
+        report = add_entry(
+            clone_dir,
+            parameter,
+            {} if group is None else group,
+            value,
+            bundle_dir=bundle_dir,
+            state_dir=state_dir,
+        )
+        if report.verdict.entry is None:
+            return StageResult(
+                stage="clone-entry-add",
+                exit_code=1,
+                _artifacts=report.as_document(),
+                stderr=f"clone: refused: {report.verdict.reason}",
+            )
+        return StageResult(stage="clone-entry-add", exit_code=0, _artifacts=report.as_document())
+
+    return _guarded("clone-entry-add", work)
 
 
 def gc_stage(paths: Sequence[Union[str, Path]], *, dry_run: bool = False) -> StageResult:

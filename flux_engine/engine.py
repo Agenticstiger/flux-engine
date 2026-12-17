@@ -34,7 +34,7 @@ ran the command.
 
 The clone callables (``clone_try``, ``clone_up``, ``clone_status``, ``clone_pause``,
 ``clone_resume``, ``clone_speed``, ``clone_stop``, ``clone_export``, ``clone_fork``,
-``clone_gc``) are the one way a surface reaches a living clone
+``clone_entry_add``, ``clone_gc``) are the one way a surface reaches a living clone
 (ADR 0045); their results are named ``clone-<verb>``.
 
 Kernel packages (``core``, ``world``, ``runtime``, ``expr``, ``seam``) may
@@ -69,6 +69,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "apply",
+    "clone_entry_add",
     "clone_export",
     "clone_fork",
     "clone_gc",
@@ -751,6 +752,37 @@ async def clone_fork(
         clone_dir_new=clone_dir_new,
         at=at,
         ttl=ttl,
+        bundle_dir=bundle_dir,
+        state_dir=state_dir,
+    )
+
+
+async def clone_entry_add(
+    clone_dir: Union[str, Path],
+    *,
+    parameter: str,
+    group: Optional[Mapping[str, str]] = None,
+    value: Any,
+    bundle_dir: Union[str, Path, None] = None,
+    state_dir: Union[str, Path, None] = None,
+    timeout: Optional[float] = None,
+) -> StageResult:
+    """``fluxsim clone entry add``: give a clone no process runs an entry, from its next tick.
+
+    *parameter* is a key of the Simulation's ``spec.clone.open``, *group* a level for each column
+    of its ``by``, and *value* a multiplier in thousandths or a transition row in millionths. The
+    kernel checks it against its bounds and writes it, pulled back when a row is past its cap.
+    ``artifacts`` is the report's document: ``status``, ``reason``, ``entry``, ``divergence``,
+    ``from``. A refused entry writes nothing and is exit code 1.
+    """
+    return await _clone_call(
+        "entry_stage",
+        "entry-add",
+        timeout,
+        clone_dir=clone_dir,
+        parameter=parameter,
+        group=group,
+        value=value,
         bundle_dir=bundle_dir,
         state_dir=state_dir,
     )

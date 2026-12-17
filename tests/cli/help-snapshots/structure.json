@@ -143,7 +143,7 @@
           },
           {
             "name": "clone",
-            "help": "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, start, step, replay, verify, export, fork, gc, try, tui"
+            "help": "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, start, step, replay, entry, verify, export, fork, gc, try, tui"
           },
           {
             "name": "mcp",
@@ -2707,6 +2707,7 @@
           "stop",
           "tui",
           "replay",
+          "entry",
           "verify",
           "export",
           "fork",
@@ -2756,6 +2757,10 @@
           {
             "name": "replay",
             "help": "recompute a clone's head from the bundle and the run alone"
+          },
+          {
+            "name": "entry",
+            "help": "change what a clone's law allows, from its next tick: entry add"
           },
           {
             "name": "verify",
@@ -4274,6 +4279,21 @@
       {
         "class": "_StoreAction",
         "option_strings": [
+          "--entries"
+        ],
+        "dest": "entries",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the entries log the head was made under, a clone's entries.ndjson (default: none, for a clone no entry changed)",
+        "metavar": "FILE",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
           "--state-dir"
         ],
         "dest": "state_dir",
@@ -4304,11 +4324,180 @@
       }
     ]
   },
+  "fluxsim clone entry": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim clone entry",
+    "usage": null,
+    "description": "An entry is the only way to change a running clone's law. The Simulation's spec.clone.open names each parameter that may change and its bounds. fluxsim clone entry add CLONE FILE gives a clone no process runs an entry from its next tick: FILE is a JSON object of parameter, group and value, the kernel sets the author, the entry's place in the log and its tick, and checks it against its bounds before it writes the entry to the clone's entries.ndjson. See fluxsim clone entry add --help.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {},
+    "examples": [
+      {
+        "command": "fluxsim clone entry add ./clone ./entry.json",
+        "note": "give a stopped clone the entry in entry.json, from its next tick"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_SubParsersAction",
+        "option_strings": [],
+        "dest": "entry_command",
+        "nargs": "A...",
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": null,
+        "metavar": "<command>",
+        "choices": [
+          "add"
+        ],
+        "commands": [
+          {
+            "name": "add",
+            "help": "give a clone an entry, checked and written before the next tick is drawn"
+          }
+        ]
+      }
+    ]
+  },
+  "fluxsim clone entry add": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim clone entry add",
+    "usage": null,
+    "description": "Give the clone an entry from FILE, a JSON object with parameter, group and value: the parameter as spec.clone.open keys it, a level for each column of its by, and a multiplier in thousandths (1500 is 1.5 times the bundle's rate) or a transition row from each state the bundle allows to a weight in millionths that totals 1000000. The kernel sets the author, the entry's place in the log and the tick it takes effect from, the first one not yet generated, and checks the entry against its bounds: a multiplier outside times, or past klPerDecision or klPerWindow, is refused, and a row past klPerDecision or what klPerWindow leaves is pulled back towards the bundle's row. The clone must be one no process runs. Exit 0 when the entry is written, accepted or pulled back; exit 1 when the kernel refuses it or the clone directory does not hold; exit 2 for a FILE that is not such an object.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'clone-entry-add'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim clone entry add ./clone ./entry.json",
+        "note": "entry.json is {\"parameter\": \"membership_version.end.hazardPerYear\", \"group\": {\"plan\": \"basic\"}, \"value\": 1500}: 1.5 times the hazard"
+      },
+      {
+        "command": "fluxsim clone entry add ./clone ./entry.json --json",
+        "note": "the kernel's verdict (accepted, pulledBack or refused) and the entry as written"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [],
+        "dest": "clone",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "the clone directory",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [],
+        "dest": "file",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "a JSON object: parameter, group and value",
+        "metavar": "FILE",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--bundle"
+        ],
+        "dest": "bundle",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the bundle (default: the one the clone started from, in its source.json)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--state-dir"
+        ],
+        "dest": "state_dir",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the run-state directory of the recorded run (default: the one the clone started from, in its source.json)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "-j",
+          "--json"
+        ],
+        "dest": "json",
+        "nargs": 0,
+        "const": "True",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
   "fluxsim clone verify": {
     "class": "_FluxArgumentParser",
     "prog": "fluxsim clone verify",
     "usage": null,
-    "description": "Read a clone directory without writing to it and check it. The record: every stored stream file is digested again, the head is rebuilt, and the world is regenerated from the bundle and the recorded run, so each tick's stored bytes and leaf must equal what the bundle gives, and the head the report prints is the bundle's; when a tick is not, the report prints the stored head and says it is not the bundle's. The report gives the tick length, which the head depends on. The order: the stored rows of a tick are in record order and record times do not go back. Each window of seven days from G: the history's lines (ADR 0017 section 14) and the events' lines (ADR 0027 section 10) on the versions table as the continuation made it, one violating entity failing the line. The directory's own check also covers every committed tick's stored file, its manifest and the head, whatever --through says, and a directory that does not hold is refused (FLX-3408); the regeneration, the order and the windows run through --through. When a tick is not what the bundle gives, later ticks are not checked, and the report names them. The report names the bundle and the state directory it used, each with where it came from, and the run id, the input digest and the run digest it checked; a failing entity is named by its ordinal, never by its key. The privacy receipt (none recorded: never a pass), the entries and the statistical lines are not yet checked. Exit 0 when the record, the order and every window hold; exit 1 when one does not, and for a directory that does not hold (FLX-3408), a recorded run that does not generate again (FLX-3407) or whose files do not give its run digest (FLX-2110); exit 2 for a --through outside the committed ticks, a bundle that is not a directory and a clone with no committed tick.",
+    "description": "Read a clone directory without writing to it and check it. The record: every stored stream file is digested again, the head is rebuilt, and the world is regenerated from the bundle and the recorded run, so each tick's stored bytes and leaf must equal what the bundle gives, and the head the report prints is the bundle's; when a tick is not, the report prints the stored head and says it is not the bundle's. The report gives the tick length, which the head depends on. The order: the stored rows of a tick are in record order and record times do not go back. Each window of seven days from G: the history's lines (ADR 0017 section 14) and the events' lines (ADR 0027 section 10) on the versions table as the continuation made it, one violating entity failing the line. The directory's own check also covers every committed tick's stored file, its manifest and the head, whatever --through says, and a directory that does not hold is refused (FLX-3408); the regeneration, the order and the windows run through --through. When a tick is not what the bundle gives, later ticks are not checked, and the report names them. The report names the bundle and the state directory it used, each with where it came from, and the run id, the input digest and the run digest it checked; a failing entity is named by its ordinal, never by its key. The entries log is read into the regeneration and replayed under the rules that accepted it, each entry in force is named by the digest of its line, and in a window where a parameter that declares klPerWindow has an entry in force its groups are held to that cap. The privacy receipt (none recorded: never a pass) and the statistical lines are not yet checked. Exit 0 when the record, the order, the entries log and every window hold; exit 1 when one does not, and for a directory that does not hold (FLX-3408), a recorded run that does not generate again (FLX-3407) or whose files do not give its run digest (FLX-2110); exit 2 for a --through outside the committed ticks, a bundle that is not a directory and a clone with no committed tick.",
     "epilog": null,
     "formatter_class": "_HelpFormatter",
     "defaults": {
