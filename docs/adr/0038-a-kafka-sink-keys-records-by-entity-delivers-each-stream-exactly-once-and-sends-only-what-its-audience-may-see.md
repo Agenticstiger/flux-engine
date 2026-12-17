@@ -11,7 +11,11 @@ versions), [ADR 0020](./0020-privacy-grades.md) (privacy grades), [ADR 0027](./0
 (a history projects a snapshot, change events and periodic rows) and
 [ADR 0031](./0031-the-report-the-story-and-publishing.md) (sinks take credentials only from the environment).
 
-**Amended 2026-11-29:** a living clone keeps its progress on a compacted topic of its own (see the last amendment).
+**Amended 2026-11-29:** a living clone keeps its progress on a compacted topic of its own (see the amendment of
+that date).
+
+**Amended 2026-12-17:** a topic keeps the stream it was sent: the sink creates topics without a retention limit and
+refuses a topic whose retention would delete the stream (see the amendment of that date).
 
 ## Context
 
@@ -387,3 +391,35 @@ from its own. `fluxsim run --sink kafka:` keeps section 9 exactly: the group
 offset and `sink-receipts.json`, no new topic and no new rights. A clone needs the right to create its own compacted
 topic, or a topic named by an option, with Write granted to the clone's principal only. The audience gate and the secret handling of this record apply to a clone's streams
 unchanged.
+
+## Amendment of 2026-12-17: a topic keeps the stream it was sent
+
+Section 4 created a missing topic with the brokers' default retention and read no retention on an existing one.
+Brokers delete by record time: a log segment goes once the latest timestamp in it is older than `retention.ms`, at
+the next retention check. Section 6 writes event time, and a simulated history is usually older than the default
+seven days, so a delivery was committed in full and then deleted. On Apache Kafka 4.4.0, with the retention check
+every 5 seconds, 1,000 committed records with a 2024 timestamp read back 1,000 right after the commit and 0 a minute
+later on a topic with the default retention; with `retention.ms=-1` all 1,000 stayed. A `retention.bytes` limit drops
+a partition's oldest records the same way once its log outgrows the limit.
+
+A topic the sink creates now keeps every record: `retention.ms=-1` and `retention.bytes=-1`, beside section 4's
+`partitions`, `replication-factor` and compaction. The option `retention` (`forever`, the default, or a number of
+seconds, at least 7200 and at most 9007199254740) sets `retention.ms` instead, for a topic meant to forget; it shapes
+only a topic the sink creates, and a stream it then refuses leaves that topic behind, empty. The sink's clients also set `allow.auto.create.topics=false`: a producer or admin client that asks for a topic's metadata makes brokers that allow auto-creation create it with their defaults, before the sink can create it with its own configuration. Both values are read on every topic with the others section 4 checks, and a topic
+whose cleanup policy deletes (`delete`, alone or with `compact`) is held to them (`FLX-3514`):
+
+- a `retention.bytes` limit is refused when the topic is checked, before a producer opens, since a stream is read
+  row by row and its size is not known before it is sent;
+- a `retention.ms` limit stops the stream before the first record with less than an hour of it left, read against
+  the wall clock like section 6's limits: the brokers check every 5 minutes by default, and their clocks and the
+  sink's may differ, so a record just inside the limit would be gone soon after the commit. An unpaced stream in one
+  transaction is aborted with nothing committed; parts that `commit-every` committed earlier hold only records inside the limit. Rows are not in event-time order and the sink sees them one at a time, so the first record past the limit can come late in the stream; no record past it is ever sent. A
+  paced stream is held whole until its last row (section 10), so its oldest record is checked, with every limit of
+  section 6, before the first wait.
+
+A compacted topic without `delete` deletes nothing by time or size and is not held to either value. A topic that
+reports neither (a stand-in broker) is not refused, and the sink logs a warning that it could not check it. A record
+inside a topic's `retention.ms` still goes when it ages past it, as the topic's owner chose; the sink refuses only
+what the brokers would delete within the hour, and what it cannot show to fit. The refusal names the topic, the limit and the remedies: lift the limit, choose another topic with
+`topic.EXPOSE`, or run a window nearer the present. Nothing about the records' bytes, keys or timestamps changes,
+and no digest moves.

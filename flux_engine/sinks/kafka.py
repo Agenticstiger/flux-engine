@@ -16,8 +16,12 @@ declarations are read and before anything is contacted.
 
 **Where it goes.** A stream's topic is ``topic-prefix`` (``sim.``, never empty) plus the contract's
 topic for the expose, else the expose id; ``topic.EXPOSE=NAME`` names another. A missing topic is
-created (``partitions``, ``replication-factor``; a snapshot's topic is compacted); an existing one
-must keep event time (not ``LogAppendTime``) and, for a snapshot, be compacted. Only the
+created (``partitions``, ``replication-factor``; a snapshot's topic is compacted) and keeps what it
+holds without limit (``retention.ms`` and ``retention.bytes`` of -1), unless ``retention`` gives
+the seconds it keeps a record; an existing one must keep event time (not ``LogAppendTime``), for a
+snapshot be compacted, and not delete the stream: a topic with a ``retention.bytes`` limit is
+refused before anything is sent, and one with a ``retention.ms`` limit stops the stream before the
+first record with less than an hour of it left (``FLX-3514``). Only the
 bootstrap servers and the ``registry`` named here are contacted: a topic, host or registry the
 contract writes is never used.
 
@@ -93,6 +97,7 @@ from flux_engine.sinks._kafka_broker import (
     COMPRESSIONS,
     DEFAULT_COMPRESSION,
     LOGGER,
+    UNLIMITED,
     Broker,
     ClientSettings,
     ConfluentBroker,
@@ -148,6 +153,7 @@ OPTIONS: Tuple[str, ...] = (
     "registry-auth-env",
     "registry-ca-location",
     "replication-factor",
+    "retention",
     "sasl-mechanism",
     "sasl-password-env",
     "sasl-username-env",
@@ -181,6 +187,13 @@ PROGRESS_VERSION = 1
 #: an int16, ``commit-every`` is at least a tenth of a second and ``timeout`` at most an hour.
 MAX_PARTITIONS = 2147483647
 MAX_REPLICATION_FACTOR = 32767
+#: How long a record must still have of its topic's ``retention.ms`` when it is sent: the brokers
+#: check retention every 5 minutes by default, and their clocks and this machine's may differ.
+RETENTION_MARGIN_MS = 3_600_000
+#: ``retention`` is at least two hours, so a record sent at once still has the margin, and at most
+#: the milliseconds a double holds exactly, in seconds.
+MIN_RETENTION = 7200
+MAX_RETENTION = 9_007_199_254_740
 MIN_COMMIT_EVERY = 0.1
 MAX_TIMEOUT = 3600
 #: The most a paced stream may hold in memory, as serialized keys and values, before it is sent.
@@ -188,6 +201,8 @@ MAX_PACED_BUFFER = 1 << 30
 
 _LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", re.ASCII)
 _SECONDS = re.compile(r"[0-9]+(?:\.[0-9]+)?", re.ASCII)
+#: A topic configuration value that is a Java long: at most 19 digits, maybe negative.
+_LONG = re.compile(r"-?[0-9]{1,19}", re.ASCII)
 
 
 # -- the clock ---------------------------------------------------------------------
@@ -272,6 +287,25 @@ def _bounded(options: Mapping[str, str], key: str, *, most: int) -> Optional[int
     return value
 
 
+def _retention_ms(options: Mapping[str, str]) -> int:
+    """``retention`` as the milliseconds a created topic keeps a record; -1 for ``forever``."""
+    raw = options.get("retention")
+    if raw is None:
+        return UNLIMITED
+    text = raw.strip()
+    if text == "forever":
+        return UNLIMITED
+    shape = "retention is forever, or a number of seconds"
+    if _SECONDS.fullmatch(text) is None or len(text) > 32:
+        raise FluxError(FLX_3504, f"{shape}, at least {MIN_RETENTION}")
+    seconds = Fraction(text)
+    if seconds < MIN_RETENTION:
+        raise FluxError(FLX_3504, f"{shape}, at least {MIN_RETENTION}")
+    if seconds > MAX_RETENTION:
+        raise FluxError(FLX_3504, f"retention is at most {MAX_RETENTION} seconds")
+    return int(seconds * 1000)
+
+
 def _family(options: Mapping[str, str], prefix: str) -> Dict[str, str]:
     found: Dict[str, str] = {}
     for key, value in options.items():
@@ -334,6 +368,8 @@ class KafkaSettings:
     compression: str = DEFAULT_COMPRESSION
     partitions: Optional[int] = None
     replication_factor: Optional[int] = None
+    #: ``retention.ms`` of a topic the sink creates, in milliseconds; -1 keeps every record.
+    retention_ms: int = UNLIMITED
     timeout: float = 30.0
     security_protocol: str = "PLAINTEXT"
     sasl_mechanism: Optional[str] = None
@@ -521,6 +557,7 @@ class KafkaSettings:
             compression=compression,
             partitions=_bounded(fixed, "partitions", most=MAX_PARTITIONS),
             replication_factor=_bounded(fixed, "replication-factor", most=MAX_REPLICATION_FACTOR),
+            retention_ms=_retention_ms(fixed),
             timeout=_seconds(fixed, "timeout", 30.0, most=MAX_TIMEOUT),
             security_protocol=protocol,
             sasl_mechanism=(mechanism or "PLAIN") if sasl else None,
@@ -694,6 +731,79 @@ def _read_progress(text: Optional[str], digest: str) -> Optional[_Progress]:
     )
 
 
+# -- retention ---------------------------------------------------------------------
+
+
+def _deletes(info: TopicInfo) -> bool:
+    """Whether the topic's cleanup policy deletes records (``delete``, the default) at all."""
+    policy = info.configs.get("cleanup.policy", "delete")
+    return "delete" in [part.strip().lower() for part in policy.split(",")]
+
+
+def _limit(info: TopicInfo, name: str) -> Optional[int]:
+    """The topic's *name* as a number when it is a limit (not -1) and the topic deletes, else
+    ``None``. A topic that reports no value, or one that is not a number, is not held to it."""
+    value = info.configs.get(name, "").strip()
+    if not _deletes(info) or _LONG.fullmatch(value) is None or int(value) < 0:
+        return None
+    return int(value)
+
+
+def _time_limit(info: TopicInfo) -> Optional[int]:
+    """The topic's ``retention.ms`` when it deletes records by their time, else ``None``."""
+    return _limit(info, "retention.ms")
+
+
+def _refuse_size_limit(topic: str, info: TopicInfo) -> None:
+    """``FLX-3514`` when the topic deletes by size, checked before anything is sent.
+
+    ``retention.bytes`` caps each partition's log and drops its oldest records past the cap. A
+    stream is read row by row, so its size is not known before it is sent, and a stream that
+    outgrew the cap would lose its first records after it was committed.
+    """
+    limit = _limit(info, "retention.bytes")
+    if limit is None:
+        return
+    raise FluxError(
+        FLX_3514,
+        f"topic {topic!r} has retention.bytes={limit}, which deletes a partition's oldest records "
+        "once its log is larger, and the stream's size is not known before it is sent; set "
+        "retention.bytes=-1, or choose another topic with --sink-opt topic.EXPOSE=NAME",
+    )
+
+
+def _refuse_expired(topic: str, retention: Optional[int], row: int, stamp: int, now: int) -> None:
+    """``FLX-3514`` when a record's event time *stamp* leaves it less than
+    :data:`RETENTION_MARGIN_MS` of the topic's *retention*.
+
+    The brokers delete a record once its time (for a log segment, the latest time in it) is older
+    than ``retention.ms``, at their next check, so a stream that sent it would be committed and
+    then lost within the hour.
+    """
+    if retention is not None and now - stamp > retention - RETENTION_MARGIN_MS:
+        raise FluxError(
+            FLX_3514,
+            f"topic {topic!r}: the record of row {row} has less than an hour left of the topic's "
+            f"retention.ms={retention}, so the brokers would delete it within the hour of the "
+            "commit; set retention.ms=-1 on the topic, or choose another topic with "
+            "--sink-opt topic.EXPOSE=NAME, or run a window nearer the present",
+        )
+
+
+def _warn_unreported(topic: str, info: TopicInfo) -> None:
+    """Log a deleting topic that reports no retention value the sink can read: it is not held to
+    one, so a cluster that hides them is shown and not refused."""
+    names = ("retention.ms", "retention.bytes")
+    missing = [n for n in names if _LONG.fullmatch(info.configs.get(n, "").strip()) is None]
+    if missing and _deletes(info):
+        LOGGER.warning(
+            "topic %r reports no %s the sink can read, so it cannot check that the topic keeps "
+            "the stream",
+            topic,
+            " or ".join(missing),
+        )
+
+
 class KafkaSink:
     """Writes one stream to one topic, exactly once.
 
@@ -738,6 +848,7 @@ class KafkaSink:
         self._fingerprint = ""
         self._info: Optional[TopicInfo] = None
         self._limits: Tuple[Tuple[str, int, bool], ...] = ()
+        self._retention: Optional[int] = None
         self._now = 0
         self._since_clock = 0
         self._serialize: Optional[ValueSerializer] = None
@@ -801,6 +912,7 @@ class KafkaSink:
         broker = self._owner.broker
         self._info, created = self._topic(broker)
         self._limits = self._limits_of(self._info)
+        self._retention = _time_limit(self._info)
         self._serialize = self._serializer()
         self._fingerprint = self._settings_fingerprint()
         # The producer first: opening it fences an earlier producer of this id, so nothing it
@@ -981,7 +1093,11 @@ class KafkaSink:
                 shape.topic,
                 partitions=settings.partitions,
                 replication_factor=settings.replication_factor,
-                configs={"cleanup.policy": "compact"} if shape.compacted else {},
+                configs={
+                    "retention.ms": str(settings.retention_ms),
+                    "retention.bytes": str(UNLIMITED),
+                    **({"cleanup.policy": "compact"} if shape.compacted else {}),
+                },
             )
         if info.configs.get("message.timestamp.type") == "LogAppendTime":
             raise FluxError(
@@ -997,6 +1113,8 @@ class KafkaSink:
                 f"(cleanup.policy={info.configs.get('cleanup.policy', 'delete')}); set "
                 "cleanup.policy=compact, or choose another topic with --sink-opt topic.EXPOSE=NAME",
             )
+        _refuse_size_limit(shape.topic, info)
+        _warn_unreported(shape.topic, info)
         return info, created
 
     def _serializer(self) -> ValueSerializer:
@@ -1036,7 +1154,7 @@ class KafkaSink:
                 "1970-01-01T00:00:00Z; brokers refuse a negative timestamp and a producer reads "
                 "0 as the current time; run a window that starts after it",
             )
-        if not self._limits:
+        if not self._limits and self._retention is None:
             return
         # A paced stream reads the wall clock for each record, since it waits between them. An
         # unpaced one reads it once for every `_CLOCK_EVERY` records, which take a few
@@ -1046,6 +1164,7 @@ class KafkaSink:
             self._since_clock = _CLOCK_EVERY
         self._since_clock -= 1
         now = self._now
+        _refuse_expired(self.shape.topic, self._retention, record.row, stamp, now)
         for name, limit, late in self._limits:
             if (now - stamp > limit) if late else (stamp - now > limit):
                 raise FluxError(
@@ -1145,6 +1264,8 @@ class KafkaSink:
         self._skipped += min(self._done, len(order))
         if not remaining:
             return
+        # Every record is held already: refuse the oldest one before the first wait, not after it.
+        self._check_time(min((records[index] for index in remaining), key=lambda r: r.timestamp_ms))
         pacer = Pacer(self._settings.pace, monotonic=clock.monotonic, sleep=clock.sleep)
         pacer.start(scheduled[remaining[0]])
         every = self._settings.commit_interval
