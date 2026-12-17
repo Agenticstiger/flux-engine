@@ -42,6 +42,7 @@ __all__ = [
     "Credentials",
     "TopicInfo",
     "TxnProducer",
+    "UNLIMITED",
     "is_loopback",
 ]
 
@@ -53,7 +54,12 @@ TOPIC_CONFIGS: Tuple[str, ...] = (
     "message.timestamp.type",
     "message.timestamp.before.max.ms",
     "message.timestamp.after.max.ms",
+    "retention.ms",
+    "retention.bytes",
 )
+
+#: ``retention.ms`` and ``retention.bytes`` of a topic that keeps what it holds without limit.
+UNLIMITED = -1
 
 #: The librdkafka partitioner that picks the partition Java's murmur2 picks.
 PARTITIONER = "murmur2_random"
@@ -287,6 +293,10 @@ class ConfluentBroker:
             "error_cb": self._on_error,
             # The client sends the brokers no metrics of its own (KIP-714).
             "enable.metrics.push": False,
+            # A producer and an admin client ask the brokers to create a topic they are asked
+            # about, when the brokers allow it, and the topic would take the brokers' defaults
+            # (seven days of retention) before the sink creates it with its own configuration.
+            "allow.auto.create.topics": False,
         }
         if client.security_protocol:
             conf["security.protocol"] = client.security_protocol
