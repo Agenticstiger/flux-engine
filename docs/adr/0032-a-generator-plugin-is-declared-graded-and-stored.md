@@ -6,7 +6,7 @@ title: "ADR 0032: a generator plugin is declared, graded and stored"
 
 ## Status
 
-Proposed 2026-11-22, for review. Amends [ADR 0020](./0020-privacy-grades.md): `P4` is no longer
+Accepted 2026-11-24, shipped in 0.10.0; proposed 2026-11-22. Amends [ADR 0020](./0020-privacy-grades.md): `P4` is no longer
 reserved, and `P5` is added. Kernel 0.2.0 only, and opt-in: a bundle that declares no plugin keeps
 every byte and every digest.
 

@@ -16,6 +16,10 @@ is handed a model's bytes is [ADR 0042](./0042-generator-plugins-run-in-a-sandbo
 **Amended 2026-11-29:** a living clone's checkpoints are the one store read from an unbound record and the one
 store the engine prunes (see the last amendment).
 
+**Amended 2026-12-17:** the status says what is built and what is not.
+
+**Built:** the layout, the descriptor, the one reader and the one writer, and four media types: the clique table, the markdown text, the record and the compressed NDJSON that a clone's checkpoints use. **Not built:** the media type of a generator's model, and so a model read from a store the person names.
+
 ## Context
 
 **Two kinds of file do not fit in a bundle's YAML.** A clique table written into the Simulation costs about 80 to 110
