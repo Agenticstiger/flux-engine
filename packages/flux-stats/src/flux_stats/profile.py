@@ -38,6 +38,7 @@ Borrowed, as patterns rather than dependencies:
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 import unicodedata
@@ -45,6 +46,7 @@ from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from types import MappingProxyType
 from typing import (
+    AbstractSet,
     Any,
     Callable,
     Dict,
@@ -3659,6 +3661,71 @@ def _require_chosen(
                 )
 
 
+def _first_nested_join(
+    relationships: Sequence[RelationshipEntry], joined: AbstractSet[str]
+) -> Optional[Tuple[int, int]]:
+    """The first relationship of a child in *joined* whose keys strictly hold another's, with that other.
+
+    The pair ``(index, other)`` is the least ``index`` of a relationship of a child in *joined* that
+    has a relationship ``other`` to the same child and the same parent whose key pairs are a strict
+    subset of its own, and the least such ``other``. Each relationship's key pairs are built once, and
+    the relationships of one child and parent are held by their distinct key sets, each with the
+    first index that holds it, so a relationship repeated any number of times is weighed once.
+
+    A set is weighed against the distinct smaller sets of its group, or against its own proper
+    subsets when there are fewer of those. What remains is, for each distinct set, the lesser of the
+    number of distinct smaller sets of its group and two to the power of its size, so time in
+    proportion to the number of relationships once that number passes two to the power of the
+    longest key, and in proportion to its square below that.
+    """
+    keys = [
+        frozenset(zip(entry.child_columns, entry.parent_columns, strict=True))
+        for entry in relationships
+    ]
+    groups: Dict[Tuple[str, str], Dict[int, Dict[FrozenSet[Tuple[str, str]], int]]] = {}
+    for index, entry in enumerate(relationships):
+        if entry.child_table in joined:
+            by_size = groups.setdefault((entry.child_table, entry.parent_table), {})
+            by_size.setdefault(len(keys[index]), {}).setdefault(keys[index], index)
+    nested_in: Dict[Tuple[Tuple[str, str], FrozenSet[Tuple[str, str]]], Optional[int]] = {}
+    for index, entry in enumerate(relationships):
+        if entry.child_table not in joined:
+            continue
+        group = (entry.child_table, entry.parent_table)
+        if (group, keys[index]) not in nested_in:
+            nested_in[(group, keys[index])] = _smallest_inner(keys[index], groups[group])
+        other = nested_in[(group, keys[index])]
+        if other is not None:
+            return index, other
+    return None
+
+
+def _smallest_inner(
+    pairs: FrozenSet[Tuple[str, str]],
+    by_size: Mapping[int, Mapping[FrozenSet[Tuple[str, str]], int]],
+) -> Optional[int]:
+    """The least first index of a key set in *by_size* that is a strict subset of *pairs*."""
+    size = len(pairs)
+    smaller = sum(len(held) for length, held in by_size.items() if length < size)
+    best: Optional[int] = None
+    if size < 64 and (1 << size) - 1 < smaller:
+        for length in range(size):
+            held = by_size.get(length)
+            if held is None:
+                continue
+            for part in itertools.combinations(pairs, length):
+                first = held.get(frozenset(part))
+                if first is not None and (best is None or first < best):
+                    best = first
+        return best
+    for length, held in by_size.items():
+        if length < size:
+            for inner, first in held.items():
+                if (best is None or first < best) and inner < pairs:
+                    best = first
+    return best
+
+
 def _check_joined_rows(
     relationships: Sequence[RelationshipEntry], rules: Mapping[str, DisclosureRule]
 ) -> None:
@@ -3677,26 +3744,16 @@ def _check_joined_rows(
     # out whole, its statistics over children per parent included, so every entry of such a child
     # is weighed, not only those with rules. A child without them reads as in every earlier format.
     joined = {entry.child_table for entry in relationships if entry.rules or entry.expressions}
-    for index, entry in enumerate(relationships):
-        if entry.child_table not in joined:
-            continue
-        pairs = set(zip(entry.child_columns, entry.parent_columns, strict=True))
-        for other, inner in enumerate(relationships):
-            if other == index:
-                continue
-            inner_pairs = set(zip(inner.child_columns, inner.parent_columns, strict=True))
-            if (
-                inner.child_table == entry.child_table
-                and inner.parent_table == entry.parent_table
-                and inner_pairs < pairs
-            ):
-                # Wherever the larger join joins, it reaches the smaller one's parent row: a
-                # profiler leaves it out (nested_joins).
-                raise refuse(
-                    f"profile.relationships[{index}]",
-                    f"its keys hold those of relationships[{other}] to the same parent, "
-                    "and a profiler leaves such a relationship out",
-                )
+    nested = _first_nested_join(relationships, joined) if joined else None
+    if nested is not None:
+        index, other = nested
+        # Wherever the larger join joins, it reaches the smaller one's parent row: a profiler
+        # leaves it out (nested_joins).
+        raise refuse(
+            f"profile.relationships[{index}]",
+            f"its keys hold those of relationships[{other}] to the same parent, "
+            "and a profiler leaves such a relationship out",
+        )
     by_child: Dict[str, List[Tuple[str, StatisticEntry]]] = {}
     for index, entry in enumerate(relationships):
         where = f"profile.relationships[{index}]"
