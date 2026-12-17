@@ -24,15 +24,26 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
 ### Changed
 
-- The engine requires flux-spec 0.6.1 or later in the 0.6 line (`flux-spec>=0.6.1,<0.7`, which was `>=0.6.0,<0.7`).
-  The FLUID 0.7.7 preview that flux-spec 0.6.0 carries refuses a contract that forge-cli 0.50 writes: a consumer's
-  `audience` and `clearance`, a `contributorKey` under `policy.privacy`, and the masking strategies `scale`, `shift` and
-  `permute` (`fluxsim init` exited 1 with FLX-3105). flux-spec 0.6.1 accepts them, so `init` writes a bundle from such a
-  contract and a profile of any tier, and `plan`, `run --verify` and `replay` accept it. flux-spec 0.6.0 is refused at
-  import, like any release outside the range. No run, plan or digest changes.
 - A key laid out on a grid works out the grid point of a drawn date or decimal against the kind names held as module
   constants, as the inverse function already did, in place of two enum lookups for every value. The function takes
   about a tenth of the time it took for a date or an integer. No run, plan or digest changes.
+
+## 0.17.0 - 2026-12-17
+
+A minor release. Profile format `1-8-0` carries a relationship's statistics over its joined rows, and kernel 0.2.0
+generates two more forms of rule from them: a `check` of bounds that the Simulation names a column for, and a `percent`
+band on a `derive`, a difference form or a bounds form. `fluxsim init` writes rule settings from such a profile and
+names the tier of a profile that is not `full`. The engine requires flux-spec 0.6.1 or later in the 0.6 line, so that a
+contract forge-cli 0.50 writes is accepted. No performance work shipped in this release.
+
+### Changed
+
+- The engine requires flux-spec 0.6.1 or later in the 0.6 line (`flux-spec>=0.6.1,<0.7`, which was `>=0.6.0,<0.7`).
+  The FLUID 0.7.7 preview that flux-spec 0.6.0 carries refuses a contract that forge-cli 0.50 writes: a consumer's
+  `audience` and `clearance`, a `contributorKey` under `policy.privacy`, and the masking strategies `scale`, `shift` and
+  `permute` (with flux-spec 0.6.0 installed, `fluxsim init` exited 1 with FLX-3105). flux-spec 0.6.1 accepts them, so
+  `init` writes a bundle from such a contract and a profile of any tier, and `plan`, `run --verify` and `replay` accept
+  it. flux-spec 0.6.0 is refused at import, like any release outside the range. No run, plan or digest changes.
 
 ### Added
 
@@ -54,9 +65,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   withholds every table, unless the declarations rule it out; and a margin no count publishes is walked over its whole
   domain, so the decision itself tells nothing of which values hold rows. It takes each relationship's join, and
   refuses a call over several relationships without them: the joins link the tables that read one parent column
-  through two relationships to that parent, whichever key each matches on. It
-  withholds every table unless the caller states the owner's choice to release them without noise. `flux_stats.expressions` forms an expression exactly on
-  the grid, and finds the declared bin that holds it.
+  through two relationships to that parent, whichever key each matches on. It withholds every table unless the caller
+  states the owner's choice to release them without noise. `flux_stats.expressions` forms an expression exactly on the
+  grid, and finds the declared bin that holds it.
 - A fidelity block's `relationships` entry declares rules and expressions over one of the expose's relationships
   (SEAM-FIDELITY-SPEC section 2), read against the contract's relationships and invariants. `verify` records each one
   as outside, not compared, until FLUX generates across relationships, which fails the fidelity leg (`verify` exits 1
@@ -85,9 +96,9 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   1-7-0 can state that its release was coarsened, that columns were transformed, or that statistics were perturbed; the
   output was the same for all of those, for a `full` profile and for a profile with no `confidentiality` block. It now
   holds one line ahead of the `profile:` line, for example `profile tier: distorted (3 columns transformed by scale,
-  shift, permute; 1 statistic perturbed)`, and `--json` holds the same statement under `confidentiality`. A profile of
-  the `full` tier, and one with no block, gets neither, and no file of a bundle changes. The line names no column and no
-  statistic.
+  shift, permute; 1 statistic perturbed)`, and `--json` holds the same facts under `confidentiality`, with the table,
+  column, kind and family of each transform. A profile of the `full` tier, and one with no block, gets neither, and no
+  file of a bundle changes. The line names no column and no statistic.
 - flux-stats: public names for units and for relationships. flux-stats now reads profile format `1-8-0` and the
   `relationships` of a fidelity block, and a release that adds a format or a reader is a new minor line below 1.0
   (ADR 0009, amendment of 2026-11-21, point 1).
