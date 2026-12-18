@@ -47,6 +47,13 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   and diverges by the ones it is given next. `clone verify --json` gains an `entries` line, `none` with a count of 0 for
   a clone with no entry. An entry is flushed through the drive's cache before the command returns. A clone with no
   entry keeps every byte, and the clone must be one no process runs.
+- A rule may determine a foreign key. On kernel 0.2.0 a `derive` whose whole value is a foreign key read through one
+  link to the same keys (a return that keeps its sale's customer) copies it, and a bounds form over a foreign key to an
+  ordered key laid out densely (a return dated four to a hundred and eighty days after its sale) draws a key the parent
+  holds inside its interval, with or without a `distribution`. Both were `FLX-6210`. A rule that reads through a link
+  such a rule sets is `FLX-6208` in its own emit and `FLX-6210` from another, a band that asks for a share of
+  violating rows, a key with gaps and an identifier key stay `FLX-6210`, and the plan lists `foreignKey` on such a
+  rule only, so no existing plan, golden or digest moves (EXPR-SPEC-2 section 6, ADR 0022 amendment of 2026-12-17).
 - flux-engine-agentic: a client for a model server on a loopback address, in no release (ADR 0044 section 7). It sends one
   `POST` to the chat route with the standard library, and every request carries a JSON Schema in `response_format`: a
   request cannot be built without one, and its schema may use only objects, strings, integers, enums and required fields.

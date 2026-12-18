@@ -58,10 +58,10 @@ NAMESPACE = "com.agentics.flux/1"
 #: by the invariant's id. The owner's rules are ``flux_e2e.rules`` and ``flux_e2e.link_rules``;
 #: this file runs alone, so it names the ones it needs. A setting is written only for a rule
 #: the contract carries, so a run without ``--link-rules`` writes none of the last. The date of
-#: a return is a foreign key to the calendar, and a rule that determines a foreign key is not
-#: generated yet (FLX-6210), so its rule is checked and the date keeps its own draw.
+#: a return is a foreign key to the calendar, and its rule is a bounds form over an ordered key.
 GENERATES = {
     "date_of_key": "d_date",
+    "return_date_after_sale": "sr_returned_date_sk",
     "return_quantity_within_sale": "sr_return_quantity",
 }
 #: The tolerances the bundle declares for a joined-row statistic the profile publishes

@@ -54,8 +54,7 @@ def test_a_toy_source_gets_a_rows_band_rounded_up_from_a_published_count():
         )
     by_id = {entry["id"]: entry for entry in written}
     copy = by_id["return_customer_of_sale"]
-    # Checked, not derived: a rule that determines a foreign key is not generated yet.
-    assert copy["check"] == f"sr_customer_sk = {SALE}.ss_customer_sk" and "derive" not in copy
+    assert (copy["derive"], copy["expr"]) == ("sr_customer_sk", f"{SALE}.ss_customer_sk")
     assert copy["when"] == f"{SALE}.ss_customer_sk IS NOT NULL"
     # 12 violating rows are published as 15, an integer, as a rule's band is.
     assert (copy["mustBeLessOrEqualTo"], copy["unit"]) == (15, "rows")
@@ -123,8 +122,8 @@ def test_the_sale_relationship_is_the_one_the_contract_declares():
 
 def test_the_bounds_rules_name_the_column_flux_generates():
     written = [{"id": rule.id} for rule in link_rules.LINK_RULES]
-    # The return's date is a foreign key, which no rule determines yet: it is checked only.
     assert link_rules.generates_settings(written) == {
+        "return_date_after_sale": {"generates": "sr_returned_date_sk"},
         "return_quantity_within_sale": {"generates": "sr_return_quantity"},
     }
     assert link_rules.generates_settings([{"id": "return_customer_of_sale"}]) == {}
