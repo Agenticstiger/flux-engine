@@ -79,6 +79,12 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   in the engine parses (ADR 0040, ADR 0042 section 4 step 3).
 - The generator registry no longer has a function that imports a plugin in the engine's own process: only the
   plugin's sandboxed worker imports one (ADR 0042).
+- The documentation has a research section, `docs/research/`: the published work the engine builds on and where it
+  departs from it, the nearest other tools, benchmark results with the commands and digests that repeat them, and how
+  to cite the engine. Its 168 sources are one BibTeX file, `docs/research/references.bib`, from which `make docs-gen`
+  writes a references page and a page of sources by decision record. `scripts/research_refs.py --check` holds the
+  file to a strict subset and `--online` compares each DOI and arXiv identifier with its source's record.
+  `CITATION.cff` also names the package on PyPI and the documentation.
 
 ### Changed
 
