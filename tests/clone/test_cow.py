@@ -9,6 +9,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import os
+import platform
 import sys
 from pathlib import Path
 from typing import Any
@@ -188,11 +189,80 @@ def test_the_linux_path_asks_ficlone_for_the_source_and_keeps_the_target_it_make
         os.write(target_fd, os.pread(source_fd, 1 << 30, 0))
 
     monkeypatch.setattr(cow, "sys", types.SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
     monkeypatch.setattr(fcntl, "ioctl", ficlone)
     result = cow.copy_file(_source(tmp_path), tmp_path / "copy")
     assert result.cloned and result.sha256 is None
     assert asked == [0x40049409]
     assert (tmp_path / "copy").read_bytes() == DATA
+
+
+@pytest.mark.parametrize(
+    ("machine", "request_number"),
+    [
+        ("x86_64", 0x40049409),
+        ("AMD64", 0x40049409),
+        ("i686", 0x40049409),
+        ("aarch64", 0x40049409),
+        ("armv7l", 0x40049409),
+        ("s390x", 0x40049409),
+        ("riscv64", 0x40049409),
+        ("loongarch64", 0x40049409),
+        ("ppc64le", 0x80049409),
+        ("ppc", 0x80049409),
+        ("mips64", 0x80049409),
+        ("alpha", 0x80049409),
+        ("sparc64", 0x80049409),
+    ],
+)
+def test_the_ficlone_request_number_is_the_one_of_the_architecture(
+    machine: str, request_number: int
+) -> None:
+    """``_IOW(0x94, 9, int)``: the direction bits differ on powerpc, mips, alpha and sparc."""
+    assert cow._ficlone_request(machine) == request_number
+
+
+@pytest.mark.parametrize("machine", ["", "e2k", "hppa", "unknown"])
+def test_an_architecture_whose_number_is_not_known_has_no_request(machine: str) -> None:
+    assert cow._ficlone_request(machine) is None
+
+
+@posix
+def test_the_request_number_of_a_powerpc_machine_is_the_one_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import fcntl
+    import types
+
+    asked: "list[int]" = []
+
+    def ficlone(target_fd: int, request: int, source_fd: int) -> None:
+        asked.append(request)
+        os.write(target_fd, os.pread(source_fd, 1 << 30, 0))
+
+    monkeypatch.setattr(cow, "sys", types.SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(platform, "machine", lambda: "ppc64le")
+    monkeypatch.setattr(fcntl, "ioctl", ficlone)
+    assert cow.copy_file(_source(tmp_path), tmp_path / "copy").cloned
+    assert asked == [0x80049409]
+
+
+@posix
+def test_a_machine_with_no_known_number_gets_a_plain_copy_and_no_ioctl(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import fcntl
+    import types
+
+    def never(*_: Any) -> None:
+        raise AssertionError("an unknown request number must not be sent")
+
+    monkeypatch.setattr(cow, "sys", types.SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(platform, "machine", lambda: "e2k")
+    monkeypatch.setattr(fcntl, "ioctl", never)
+    result = cow.copy_file(_source(tmp_path), tmp_path / "copy")
+    assert not result.cloned and (tmp_path / "copy").read_bytes() == DATA
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["copy", "source.ndjson"]
 
 
 @posix
