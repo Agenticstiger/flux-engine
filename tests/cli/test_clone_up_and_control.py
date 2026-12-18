@@ -711,9 +711,9 @@ def test_a_count_of_one_tick_is_not_plural(
     assert "resumed from genesis, 1 tick regenerated" in resumed and "ticks" not in resumed.replace(
         "ticks per second", ""
     ).replace("--ticks", "")
-    one = SimpleNamespace(record=SimpleNamespace(failing=None, verified_through=1))
+    one = SimpleNamespace(record=SimpleNamespace(failing=None, verified_through=1, verified_from=1))
     assert command._record_line(one) == "record: pass, 1 tick equal to the bundle's"
-    two = SimpleNamespace(record=SimpleNamespace(failing=None, verified_through=2))
+    two = SimpleNamespace(record=SimpleNamespace(failing=None, verified_through=2, verified_from=1))
     assert command._record_line(two) == "record: pass, 2 ticks equal to the bundle's"
 
 

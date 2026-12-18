@@ -323,6 +323,10 @@ def test_the_json_document_has_its_shape(recorded: Recorded, clone: Path) -> Non
         "order",
         "windows",
         "privacyReceipt",
+        "fromCheckpoint",
+        "windowLines",
+        "scope",
+        "skipped",
         "entries",
         "bundle",
         "stateDir",
@@ -331,8 +335,8 @@ def test_the_json_document_has_its_shape(recorded: Recorded, clone: Path) -> Non
         "genesis",
     }
     assert set(document["bundle"]) == {"path", "from"}
-    assert set(document["record"]) == {"status", "verifiedThrough", "failing"}
-    assert set(document["order"]) == {"status", "failing"}
+    assert set(document["record"]) == {"status", "verifiedFrom", "verifiedThrough", "failing"}
+    assert set(document["order"]) == {"status", "failing", "checkedAfter"}
     window: List[Any] = document["windows"]
     assert set(window[0]) == {"window", "ticks", "partial", "lines"}
     for line in window[0]["lines"].values():
@@ -731,7 +735,7 @@ def test_a_record_that_fails_at_tick_1_checked_no_order(
     document = verify_clone(held, state_dir=recorded.state).as_document()
     assert document["ok"] is False and document["checkedThrough"] == 0
     assert document["record"]["failing"] == {"tick": 1, "stream": EVENTS}
-    assert document["order"] == {"status": "not-checked", "failing": None}
+    assert document["order"] == {"status": "not-checked", "failing": None, "checkedAfter": 0}
 
 
 # -- what the clone is verified against -----------------------------------------------------------------

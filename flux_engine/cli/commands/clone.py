@@ -116,6 +116,10 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
             "fluxsim clone verify ./clone --through 14 --json",
             "the same through tick 14, as JSON",
         ),
+        Example(
+            "fluxsim clone verify ./clone --from-checkpoint",
+            "check only the ticks after the latest checkpoint, so the time follows the tail",
+        ),
     ),
     "clone try": (
         Example("fluxsim clone try", "ten days of the built-in demo world, in seconds"),
@@ -665,7 +669,14 @@ def _add_verify_parser(
             "does not, and for a directory that does not hold "
             "(FLX-3408), a recorded run that does not generate again (FLX-3407) or whose files do "
             "not give its run digest (FLX-2110); exit 2 for a --through outside the committed ticks, "
-            "a bundle that is not a directory and a clone with no committed tick."
+            "a bundle that is not a directory and a clone with no committed tick. With "
+            "--from-checkpoint the latest kept checkpoint before --through is restored, and only "
+            "the ticks after it are digested, regenerated and compared, so the time follows the "
+            "tail and not the clone's age. The ticks up to the checkpoint stand on its receipt and "
+            "tree edge, which must give the recorded head (FLX-3409), as a resume trusts them, and "
+            "the ticks after it are regenerated from the checkpoint's state, which no leaf binds; "
+            "the window lines are not run. The report says what was not checked, and the command "
+            "does not say the clone holds. With no checkpoint after genesis it checks in full."
         ),
     )
     verify_p.add_argument("clone", help="the clone directory")
@@ -687,6 +698,14 @@ def _add_verify_parser(
         help=(
             "the run-state directory of the recorded run "
             "(default: the one the clone started from, an absolute path in its source.json)"
+        ),
+    )
+    verify_p.add_argument(
+        "--from-checkpoint",
+        action="store_true",
+        help=(
+            "restore the latest kept checkpoint before --through and check only the ticks after "
+            "it; the window lines are not run"
         ),
     )
     _add_json_flag(verify_p)
@@ -1337,6 +1356,10 @@ def _sources_lines(report: Any) -> List[str]:
 
     if report.bundle_head is None:
         head = f"stored head {report.head}, not the bundle's: the record does not hold"
+    elif report.from_checkpoint is not None:
+        head = (
+            f"head {report.bundle_head} (regenerated after tick {report.from_checkpoint[0]} only)"
+        )
     else:
         head = f"head {report.bundle_head}"
     return [
@@ -1353,11 +1376,20 @@ def _record_line(report: Any) -> str:
     from flux_engine.seam.coverage import printable
 
     record = report.record
+    tail = record.verified_from > 1
     if record.failing is None:
-        return f"record: pass, {_ticks(record.verified_through)} equal to the bundle's"
+        span = (
+            _range_text("tick", record.verified_from, record.verified_through)
+            if tail
+            else _ticks(record.verified_through)
+        )
+        return f"record: pass, {span} equal to the bundle's"
     tick, stream = record.failing
     what = "the leaf" if stream is None else f"stream {printable(stream)}"
-    return f"record: FAIL, tick {tick}, {what}, is not what the bundle gives"
+    text = f"record: FAIL, tick {tick}, {what}, is not what the bundle gives"
+    if tail and tick == record.verified_from:
+        text += " (or the checkpoint does not hold: run the full check)"
+    return text
 
 
 def _order_line(report: Any) -> str:
@@ -1366,7 +1398,11 @@ def _order_line(report: Any) -> str:
     failing = report.order.failing
     if failing is None:
         through = report.checked_through
-        return f"order: pass through tick {through}" if through else "order: no tick checked"
+        if report.order.status != "pass":
+            return "order: no tick checked"
+        if report.order.checked_after:
+            return f"order: pass, {_range_text('tick', report.order.checked_after + 1, through)}"
+        return f"order: pass through tick {through}"
     tick, stream, row = failing
     where = "" if row is None else f", row {row}"
     return f"order: FAIL, tick {tick} of stream {printable(stream)}{where}"
@@ -1387,10 +1423,16 @@ def _line_text(name: str, line: Any) -> str:
     return text
 
 
-def _window_lines(window: Any) -> List[str]:
-    """A window's own line and one line for each of its enforced lines."""
+def _window_lines(window: Any, *, lines_run: bool = True) -> List[str]:
+    """A window's own line and one line for each of its enforced lines.
+
+    A window of a check from a checkpoint ran no line of the history or the events, so it does not say pass.
+    """
     cut = ", partial" if window.partial else ""
-    verdict = "pass" if window.ok else "FAIL"
+    if not window.ok:
+        verdict = "FAIL"
+    else:
+        verdict = "pass" if lines_run else "window lines not run"
     lines = [f"window {window.window} (ticks {window.first}-{window.last}{cut}): {verdict}"]
     lines.extend(_line_text(name, line) for name, line in window.lines.items())
     from decimal import Decimal
@@ -1412,10 +1454,16 @@ def _not_checked_line(skipped: Any) -> str:
 
 def _verify_text(report: Any) -> str:
     lines = _sources_lines(report)
+    if report.from_checkpoint is not None:
+        tick = report.from_checkpoint[0]
+        lines.append(
+            f"from the checkpoint at tick {tick}: ticks 1-{tick} stand on its receipt and tree edge "
+            "and were not regenerated; window lines: not checked"
+        )
     lines.append(_record_line(report))
     lines.append(_order_line(report))
     for window in report.windows:
-        lines.extend(_window_lines(window))
+        lines.extend(_window_lines(window, lines_run=report.full))
     if report.not_checked is not None:
         lines.append(_not_checked_line(report.not_checked))
     lines.append(f"privacy receipt: {report.privacy_receipt['detail']}")
@@ -1425,7 +1473,15 @@ def _verify_text(report: Any) -> str:
     else:
         verdict = "pass" if entries["status"] == "pass" else "FAIL"
         lines.append(f"entries: {verdict}: {entries['detail']}")
-    lines.append("the clone holds" if report.ok else "the clone does not hold")
+    if report.full:
+        lines.append("the clone holds" if report.ok else "the clone does not hold")
+    else:
+        lines.extend(f"not checked: {item}" for item in report.skipped)
+        lines.append(
+            "the ticks after the checkpoint hold; this is not a full verify"
+            if report.ok
+            else "the ticks after the checkpoint do not hold"
+        )
     return "\n".join(lines)
 
 
@@ -1438,6 +1494,7 @@ def _cmd_clone_verify(args: argparse.Namespace) -> int:
             through=args.through,
             bundle_dir=args.bundle,
             state_dir=args.state_dir,
+            from_checkpoint=args.from_checkpoint,
         )
         if report.ok:
             return report.as_document(), _verify_text(report), 0, ""

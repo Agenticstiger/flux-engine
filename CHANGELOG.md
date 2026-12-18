@@ -79,6 +79,13 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   in the engine parses (ADR 0040, ADR 0042 section 4 step 3).
 - The generator registry no longer has a function that imports a plugin in the engine's own process: only the
   plugin's sandboxed worker imports one (ADR 0042).
+- `fluxsim clone verify CLONE --from-checkpoint` (and `verify_clone(..., from_checkpoint=True)`) restores the latest
+  kept checkpoint before `--through` and digests, regenerates and compares only the ticks after it, so the time follows
+  the tail and not the clone's age. The ticks up to the checkpoint stand on its receipt and tree edge, which must give
+  the recorded head, as a resume trusts them, and the ticks after it are regenerated from the checkpoint's own state.
+  The window lines are not run, and the report says what was not checked (`scope`, `skipped` and `fromCheckpoint` in
+  `--json`); the command does not say the clone holds. Without the flag verify checks the whole clone as before, and a
+  clone with no checkpoint after genesis is checked in full.
 - The documentation has a research section, `docs/research/`: the published work the engine builds on and where it
   departs from it, the nearest other tools, benchmark results with the commands and digests that repeat them, and how
   to cite the engine. Its 168 sources are one BibTeX file, `docs/research/references.bib`, from which `make docs-gen`
