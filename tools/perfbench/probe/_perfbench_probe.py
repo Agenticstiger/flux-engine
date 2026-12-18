@@ -5,7 +5,7 @@
 """The probe perfbench loads into every Python process of a probe run (see sitecustomize.py).
 
 It counts work, never time: Philox blocks drawn, parent rows looked up, and the per-run
-tables built (counted layouts, period layouts, history chains, projection sources), and it
+tables built (counted layouts, period layouts, history rows, history chains, projection sources), and it
 notes CPU time per ``--timings`` phase of the run's own process, per slice and per worker.
 Each process writes one JSON file into ``PERFBENCH_PROBE_DIR`` as it ends. No plan, receipt,
 digest or run file sees any of it, and perfbench checks that a probed run's bytes equal an
@@ -104,6 +104,46 @@ def _building(label: str) -> Make:
     return make
 
 
+_HISTORY_READERS = (
+    "flux_engine.generator.periods",
+    "flux_engine.generator.events",
+    "flux_engine.generator.projections",
+)
+
+
+def _history_rows(key: str) -> Make:
+    """Count the rows a projected emit's own module asks the history to make, per call.
+
+    Only a call from the periods, events or projection module counts: those regenerate the
+    history rows their slice spans, while the rest of the run asks for rows of its own emits.
+    """
+
+    def make(real: Callable[..., Any], module: Any) -> Callable[..., Any]:
+        @functools.wraps(real)
+        def counted(*args: Any, **kwargs: Any) -> Any:
+            counting = False
+            drawn = COUNTS.get("philox_blocks", 0)
+            try:
+                caller = sys._getframe(1).f_globals.get("__name__", "")
+                if caller in _HISTORY_READERS:
+                    low = args[1] if len(args) > 1 else kwargs["start"]
+                    high = args[2] if len(args) > 2 else kwargs["stop"]
+                    _add(COUNTS, key, int(high) - int(low))
+                    _add(COUNTS, f"{key}_{caller.rsplit('.', 1)[-1]}", int(high) - int(low))
+                    counting = True
+            except Exception:  # noqa: BLE001  a counter must never change what the call does
+                _add(COUNTS, "probe_errors", 1)
+            try:
+                return real(*args, **kwargs)
+            finally:
+                if counting:
+                    _add(COUNTS, f"{key}_philox", COUNTS.get("philox_blocks", 0) - drawn)
+
+        return counted
+
+    return make
+
+
 def _worked_out(label: str) -> Optional[int]:
     """How many tables of *label* this process worked out itself, when the engine counts them.
 
@@ -178,8 +218,12 @@ HOOKS: Dict[str, List[Tuple[str, Make]]] = {
     "flux_engine.generator.relations": [
         ("RelationReader._view_batch", _counting("lookups", _rows_argument)),
     ],
+    "flux_engine.generator.rows": [("generate_row_slice", _history_rows("history_rows"))],
     "flux_engine.generator.counts": [("counted_layout", _building("counted layouts"))],
-    "flux_engine.generator.periods": [("_build", _building("period layouts"))],
+    "flux_engine.generator.periods": [
+        ("_build", _building("period layouts")),
+        ("history_rows", _kept("history rows", "_HISTORY_ROWS")),
+    ],
     "flux_engine.generator.history": [("_chain", _building("history chains"))],
     "flux_engine.generator.projections": [
         ("sources_of", _kept("projection sources", "_SOURCES")),

@@ -87,6 +87,7 @@ from flux_engine.generator import memo_check
 from flux_engine.generator.associations import pairings_of, seed_pairings
 from flux_engine.generator.dates import DatesTally
 from flux_engine.generator.history import hand_chains, seed_chains
+from flux_engine.generator.periods import PeriodLayout, warm_history_rows
 from flux_engine.generator.projections import chain_of, sources_of
 from flux_engine.generator.relations import RelationReader, history_pick_of
 from flux_engine.generator.rows import GeneratorPlan, generate_row_slice, written_rows
@@ -414,7 +415,9 @@ def _prime(plan: GeneratorPlan, root: SeedTreeRoot) -> None:
     reader = RelationReader(root)
     if plan.projection is not None:
         if plan.rows:
-            sources_of(plan, root)
+            found = sources_of(plan, root)
+            if isinstance(found, PeriodLayout):
+                warm_history_rows(plan, found, root)
         reader.prime(plan.projection.history)
     else:
         reader.prime(plan)

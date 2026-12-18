@@ -428,7 +428,13 @@ def test_a_saved_run_keeps_its_own_failures_when_judged_again(tmp_path: Path) ->
 
 def test_the_repositorys_targets_name_what_the_harness_measures() -> None:
     targets = verdicts.load_targets(TOOLS / "targets.json")
-    builders = {"counted layouts", "period layouts", "history chains", "projection sources"}
+    builders = {
+        "counted layouts",
+        "period layouts",
+        "history rows",
+        "history chains",
+        "projection sources",
+    }
     kinds = {"speedup", "work_ratio", "builds", "wall", "memory", "bytes"}
 
     for row in targets["targets"]:

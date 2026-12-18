@@ -217,6 +217,13 @@ BOUNDS: Tuple[Bound, ...] = (
     Bound("history", 5, 4, "build:counted layouts", 1.0, "handed to the workers"),
     Bound("history", 5, 4, "build:period layouts", 1.0, "handed to the workers"),
     Bound("history", 5, 4, "build:projection sources", 1.0, "handed to the workers"),
+    # A periodic emit's history rows are one table the pool's process hands over.
+    Bound("history", 5, 4, "build:history rows", 1.0, "handed to the workers"),
+    Bound(
+        "history", 5, 4, "history_rows", 1.0, "the history rows of a periodic emit are made once"
+    ),
+    Bound("history", 5, 4, "philox_blocks", 1.06, "the history rows are drawn once"),
+    Bound("history", 5, 4, "lookups", 3.0, "the history rows are read once"),
 )
 
 

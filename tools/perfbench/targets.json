@@ -38,7 +38,7 @@
       "kind": "builds",
       "cases": "all",
       "jobs": "all-cpus",
-      "builders": ["counted layouts", "period layouts", "history chains", "projection sources"],
+      "builders": ["counted layouts", "period layouts", "history rows", "history chains", "projection sources"],
       "max_over_one_job": 1.0,
       "why": "a table one run needs is built once at any job count, as at one job"
     },
