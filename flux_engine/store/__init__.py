@@ -21,6 +21,7 @@ from typing import Any
 _HOMES = {
     "prune_blobs": "blobs",
     "read_blob": "blobs",
+    "read_blob_buffer": "blobs",
     "read_document": "blobs",
     "store_files": "blobs",
     "write_blob": "blobs",
@@ -30,6 +31,7 @@ _HOMES = {
     "parse_descriptor": "descriptor",
     "CLIQUE_TABLE": "media",
     "MEDIA_TYPES": "media",
+    "MODEL_WEIGHTS": "media",
     "NDJSON_GZIP": "media",
     "RECORD_JSON": "media",
     "TEXT_MARKDOWN": "media",
@@ -49,6 +51,7 @@ def __getattr__(name: str) -> Any:
 __all__ = [
     "CLIQUE_TABLE",
     "MEDIA_TYPES",
+    "MODEL_WEIGHTS",
     "NDJSON_GZIP",
     "RECORD_JSON",
     "TEXT_MARKDOWN",
@@ -60,6 +63,7 @@ __all__ = [
     "parse_descriptor",
     "prune_blobs",
     "read_blob",
+    "read_blob_buffer",
     "read_document",
     "read_markdown",
     "store_files",

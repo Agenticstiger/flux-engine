@@ -19,6 +19,7 @@ from flux_engine.store import (
     Descriptor,
     blobs,
     read_blob,
+    read_blob_buffer,
     read_document,
     write_blob,
 )
@@ -280,3 +281,33 @@ def test_an_os_error_while_reading_is_a_refusal(
     monkeypatch.setattr(blobs, "_read_chunk", failing)
     error = refused(store, written)
     assert "the blob cannot be read" in str(error)
+
+
+def test_a_blob_is_read_into_one_buffer_and_held_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A model-sized read does not build a list of pieces and then a joined copy of them."""
+    import tracemalloc
+
+    from flux_engine.store import MODEL_WEIGHTS
+
+    size = 8 * 1024 * 1024
+    store = tmp_path / "models"
+    descriptor = write_blob(store, MODEL_WEIGHTS, os.urandom(size))
+    tracemalloc.start()
+    try:
+        data = read_blob_buffer(store, descriptor)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert isinstance(data, bytearray) and len(data) == size
+    assert peak < size + 3 * blobs.CHUNK_BYTES
+    assert bytes(data) == read_blob(store, descriptor)
+
+
+def test_a_store_path_with_a_control_character_is_quoted_in_the_refusal(tmp_path: Path) -> None:
+    store = tmp_path / "bad\nname"
+    with pytest.raises(FluxError) as caught:
+        read_blob(store, {"mediaType": TEXT_MARKDOWN, "digest": "sha256:" + "0" * 64, "size": 1})
+    assert "\n" not in str(caught.value).split("blob")[0]
+    assert "\\n" in str(caught.value)

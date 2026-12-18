@@ -36,6 +36,7 @@ from flux_engine.stages.staging import has_stage, stage_root
 from flux_engine.stages.stored import declared_for_run, stored_generators
 from flux_engine.starter import scaffold
 
+from ._inprocess import load as load_in_process
 from .conftest import (
     CALLS,
     EXPOSE,
@@ -557,7 +558,7 @@ def test_the_environment_digest_is_the_same_before_and_after_a_plugin_loads(
 ) -> None:
     before = environment.environment_digest(installed)
     resolved = registry.resolve("learned", "fxgen-plugin", "1.0", generator_path=installed)
-    registry.load(resolved)
+    load_in_process(resolved)
     assert environment.environment_digest(installed) == before
     assert environment.environment_digest() != before
 

@@ -17,6 +17,7 @@ from flux_engine.core.errors import FluxError
 from flux_engine.store import (
     CLIQUE_TABLE,
     MEDIA_TYPES,
+    MODEL_WEIGHTS,
     NDJSON_GZIP,
     RECORD_JSON,
     TEXT_MARKDOWN,
@@ -98,6 +99,7 @@ def test_the_table_is_closed_and_has_the_caps_the_record_states() -> None:
         TEXT_MARKDOWN: 1024**2,
         RECORD_JSON: 16 * 1024**2,
         NDJSON_GZIP: 1024**3,
+        MODEL_WEIGHTS: 1024**3,
     }
     with pytest.raises(TypeError):
         MEDIA_TYPES["text/plain"] = MEDIA_TYPES[TEXT_MARKDOWN]  # type: ignore[index]

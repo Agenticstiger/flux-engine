@@ -37,6 +37,11 @@ FLUX bundle and never in the FLUID contract:
   loss as ``epsilon`` and ``delta`` or as ``rho``, and the accounting) and ``model.digest`` is
   required. For ``P5``, ``privacy`` is refused and ``model.digest`` is optional. The engine checks
   the form of the account, never how the model was trained.
+* ``model`` may also name the model's ``size`` and ``mediaType``
+  (``application/vnd.cncf.model.weight.v1.raw``), together: the engine then reads the model's
+  bytes from the artefact store the command names with ``--generator-store`` (ADR 0040), by their
+  size and then their digest, and hands them to the plugin in its worker (ADR 0042 section 4
+  step 3). With the digest alone the plugin is handed nothing.
 * ``reproducibility`` is ``bytes``, ``environment`` or ``none``.
 * ``options`` is plain data: strings, exact decimals, booleans, lists and mappings. A mapping key
   anywhere inside it that names a credential is refused, and the refusal names the key and never a
@@ -61,6 +66,8 @@ from flux_engine.core.canonical import FLX_1003, JCS_MAX_SAFE_INTEGER, nfc
 from flux_engine.core.credentials import credential_option, credential_value
 from flux_engine.core.errors import ErrorCode, FluxError
 from flux_engine.core.grades import Pattern
+from flux_engine.store.descriptor import Descriptor, parse_descriptor
+from flux_engine.store.media import MODEL_WEIGHTS
 
 __all__ = [
     "GENERATORS_KEY",
@@ -70,6 +77,7 @@ __all__ = [
     "REPRODUCIBILITY",
     "bound_into_h",
     "declaration_for",
+    "model_document",
     "read_generators_block",
 ]
 
@@ -177,7 +185,10 @@ class GeneratorDeclaration:
     ``version`` is the exact version of ``distribution`` that must provide the entry point
     ``plugin``. ``options`` is plain data and is never to be changed: a copy of what the bundle
     declared. ``privacy`` is set for ``P4`` and ``None`` for ``P5``. ``model_digest`` is
-    ``sha256:`` and 64 lowercase hex digits, required for ``P4``.
+    ``sha256:`` and 64 lowercase hex digits, required for ``P4``. ``model`` is the model's full
+    descriptor when the declaration also names its ``size`` and ``mediaType``: the engine then reads
+    the model's bytes from the store the command names and hands them to the plugin (ADR 0040,
+    ADR 0042 section 4 step 3). A digest alone is ``None`` here, and the plugin is handed nothing.
     """
 
     expose_id: str
@@ -189,6 +200,7 @@ class GeneratorDeclaration:
     privacy: Optional[PrivacyAccount] = None
     model_digest: Optional[str] = None
     options: Mapping[str, Any] = field(default_factory=dict)
+    model: Optional[Descriptor] = None
 
     def to_document(self) -> Dict[str, Any]:
         """The declaration as it is bound into ``H``, only the parts declared."""
@@ -201,11 +213,18 @@ class GeneratorDeclaration:
         }
         if self.privacy is not None:
             document["privacy"] = self.privacy.to_document()
-        if self.model_digest is not None:
+        if self.model is not None:
+            document["model"] = model_document(self.model)
+        elif self.model_digest is not None:
             document["model"] = {"digest": self.model_digest}
         if self.options:
             document["options"] = _copy(self.options)
         return document
+
+
+def model_document(model: Descriptor) -> Dict[str, Any]:
+    """A model's descriptor as a declaration and a plan write it: its digest, size and media type."""
+    return {"digest": model.digest, "size": model.size, "mediaType": model.media_type}
 
 
 def declaration_for(
@@ -398,18 +417,47 @@ def _read_ledger(block: Mapping[str, Any], where: str, code: ErrorCode) -> Dict[
     return found
 
 
-def _read_model_digest(block: Any, where: str, code: ErrorCode) -> Optional[str]:
-    """The ``model.digest`` an entry declares, or ``None`` when it declares no model."""
+_MODEL_KEYS = ("digest", "size", "mediaType")
+
+
+def _read_model(
+    block: Any, where: str, code: ErrorCode
+) -> Tuple[Optional[str], Optional[Descriptor]]:
+    """The ``model.digest`` an entry declares, and the model's descriptor when it names one.
+
+    ``model`` holds ``digest``, and ``size`` and ``mediaType`` together when the engine is to hand
+    the plugin its model's bytes; a digest alone keeps the plugin's statement checked against it
+    and hands nothing. ``(None, None)`` when the entry declares no model.
+    """
     if block is None:
-        return None
-    if not isinstance(block, Mapping) or any(str(key) != "digest" for key in block):
-        raise FluxError(code, f"{where} is a mapping holding only 'digest'")
+        return None, None
+    if not isinstance(block, Mapping) or any(str(key) not in _MODEL_KEYS for key in block):
+        raise FluxError(
+            code,
+            f"{where} is a mapping holding 'digest', with 'size' and 'mediaType' beside it when "
+            "the engine hands the plugin its model",
+        )
+    described = "size" in block or "mediaType" in block
     if "digest" not in block:
-        return None
+        if described:
+            raise FluxError(code, f"{where} names a size or a media type and no digest")
+        return None, None
     digest = block["digest"]
     if not isinstance(digest, str) or not _DIGEST.fullmatch(digest):
         raise FluxError(code, f"{where}.digest is 'sha256:' and 64 lowercase hex digits")
-    return digest
+    if not described:
+        return digest, None
+    if "size" not in block or "mediaType" not in block:
+        raise FluxError(code, f"{where} names 'size' and 'mediaType' together, or neither")
+    if block["mediaType"] != MODEL_WEIGHTS:
+        raise FluxError(code, f"{where}.mediaType is {MODEL_WEIGHTS!r}, the store's model type")
+    try:
+        model = parse_descriptor(
+            {"mediaType": MODEL_WEIGHTS, "digest": digest, "size": block["size"]}
+        )
+    except FluxError as error:
+        raise FluxError(code, f"{where}: {error.detail}") from None
+    return digest, model
 
 
 def _read_options(block: Any, where: str, code: ErrorCode) -> Dict[str, Any]:
@@ -529,7 +577,7 @@ def _read_entry(expose_id: str, entry: Any, *, where: str, code: ErrorCode) -> G
         raise FluxError(
             code, f"{where} is graded P5, a model with no privacy account, and declares privacy"
         )
-    digest = _read_model_digest(entry.get("model"), f"{where}.model", code)
+    digest, model = _read_model(entry.get("model"), f"{where}.model", code)
     if grade is Pattern.P4 and digest is None:
         raise FluxError(code, f"{where} is graded P4 and declares no model.digest")
     options = _read_options(entry.get("options"), f"{where}.options", code)
@@ -543,6 +591,7 @@ def _read_entry(expose_id: str, entry: Any, *, where: str, code: ErrorCode) -> G
         privacy=privacy,
         model_digest=digest,
         options=options,
+        model=model,
     )
 
 

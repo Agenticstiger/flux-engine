@@ -933,6 +933,9 @@ class StoredGenerator:
     #: ``cpuSeconds``, ``memoryBytes``), as the plan records them; ``None`` when it records none.
     sandbox_policy: Optional[str] = None
     sandbox_limits: Optional[Mapping[str, Optional[int]]] = None
+    #: The model the engine read from the store and handed the plugin (``digest``, ``size`` and
+    #: ``mediaType``), as the bundle declares it; ``None`` when it handed none.
+    model: Optional[Mapping[str, Any]] = None
 
 
 #: What each recorded reproducibility means for a stored plugin run, in a replay's terms.
@@ -1046,6 +1049,15 @@ def render_reproducibility_section(
             item.sandbox if item.sandbox is not None else "", _SANDBOX_UNKNOWN
         )
         line += _sandbox_record(item)
+        if item.model is not None:
+            line += (
+                " Its model is the bytes the engine handed the plugin: "
+                f"{_cell(str(item.model.get('mediaType')), 'an unknown media type')}, "
+                f"{_cell(str(item.model.get('digest')), 'an unreadable digest')}, "
+                f"{_cell(str(item.model.get('size')), 'an unknown size')} bytes, read from the "
+                "store the command named, by their size and then their digest, and never opened "
+                "by the plugin."
+            )
         lines.append(line)
     blocks.append("\n".join(lines))
     environments = sorted({item.environment_digest for item in stored if item.environment_digest})

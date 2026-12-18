@@ -31,6 +31,8 @@ __all__ = [
     "FLX_3124",
     "FLX_3126",
     "FLX_3127",
+    "FLX_3128",
+    "FLX_3129",
 ]
 
 FLX_3114: ErrorCode = register(
@@ -177,7 +179,7 @@ FLX_3123: ErrorCode = register(
     "plan.json, which sits in a state directory that can be "
     "written by someone else: a plan.json whose generators record is missing or differs from "
     "the declaration (the plugin, its distribution and version, the grade, the privacy "
-    "account or the model digest) is refused by apply, replay and ship, and the message "
+    "account, the model digest or the model's descriptor) is refused by apply, replay and ship, and the message "
     "quotes no value; plan the run again. replay verifies by generating again, so it is "
     "refused, and says that it verified nothing and that the stored bytes are the run of "
     "record, for a plugin the bundle declares none, for an editable install, and for one "
@@ -230,4 +232,30 @@ FLX_3127: ErrorCode = register(
     "error, the message quotes the end of it, scrubbed and cut short. A plugin that needs more time or memory than the limits "
     "allow, or one that writes to its standard streams in a way the sandbox refuses, is the "
     "plugin's to change.",
+)
+
+FLX_3128: ErrorCode = register(
+    "FLX-3128",
+    "a generator plugin's model needs a store the command names",
+    "The bundle declares a generator plugin's model by its digest, its size and its media type, "
+    "so the engine reads the model's bytes from an artefact store and hands them to the plugin "
+    "in its worker. The store is named only on the command line, with --generator-store DIR, "
+    "never by a bundle, a profile or an environment variable, and this command named none, or "
+    "named one that is, or lies inside, the state directory where the engine writes its runs, so it "
+    "was refused before any plugin code ran. The message names the exposes that declare a model, and the store when it is the store that was refused. Add "
+    "--generator-store (or the store of the AllowedGenerators a Python caller passes as allow_generators) with the directory that holds the model, laid out as an OCI image layout "
+    "(an oci-layout file, index.json and blobs/sha256/), and run the command again. A declaration "
+    "that names its model by its digest alone is handed no bytes and needs no store.",
+)
+
+FLX_3129: ErrorCode = register(
+    "FLX-3129",
+    "a generator plugin did not take the model the engine handed it",
+    "The engine read the plugin's model from the store by its size and then its digest, checked "
+    "the plugin's statement, and sent the bytes to the plugin's worker, where the plugin's "
+    "load_model(data) takes them. The plugin has no load_model method, or the method raised. The "
+    "message names the plugin and the expose, and the class of the exception when one was "
+    "raised; it never quotes the exception's text or a byte of the model. Give the plugin a "
+    "load_model method that reads the model from bytes in memory (the plugin never opens a file "
+    "in its sandbox), or correct the model, and run the command again.",
 )

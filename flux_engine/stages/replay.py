@@ -28,7 +28,7 @@ from flux_engine.api.stages import StageResult
 from flux_engine.core.errors import FluxError
 from flux_engine.generators import environment as _environment
 from flux_engine.generators.errors import FLX_3123
-from flux_engine.generators.loading import forbidden_roots
+from flux_engine.generators.loading import REPLAY_SCRATCH_PREFIX, forbidden_roots
 from flux_engine.generators.registry import resolve
 from flux_engine.safeio import read_bytes_nofollow, require_real_directory, write_bytes_atomic
 from flux_engine.seam.coverage import printable
@@ -131,7 +131,7 @@ def _replay(
         # never inside it, so nothing that lists the runs sees it, and it is gone when we leave.
         try:
             require_real_directory(state, create=True)
-            scratch = Path(tempfile.mkdtemp(prefix=".replay-", dir=state))
+            scratch = Path(tempfile.mkdtemp(prefix=REPLAY_SCRATCH_PREFIX, dir=state))
         except FluxError as error:
             return _refused(error)
         except OSError as failure:

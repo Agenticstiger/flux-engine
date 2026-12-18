@@ -88,6 +88,7 @@ from flux_engine.safeio import (
 )
 from flux_engine.seam.coverage import ExposeCoverage, printable
 from flux_engine.seam.declared import NotGenerated, render_not_generated
+from flux_engine.seam.generators import model_document
 from flux_engine.seam.history import (
     END_SHARE_OF_ENTITIES,
     VERSION_COUNTS_FIT,
@@ -565,7 +566,9 @@ def _generator_entries(result: "_pipeline.PipelineResult") -> Dict[str, Any]:
 
     The entry point, the distribution and its version, whether the install is editable, the grade,
     the privacy account (``P4``), the reproducibility the run is recorded with, the environment
-    digest the engine measured, the model digest (when declared) and how its worker ran: the
+    digest the engine measured, the model digest (when declared), the model's descriptor (when the
+    declaration names its size and media type, so the engine handed the plugin its bytes) and how
+    its worker ran: the
     mechanism (``none`` for a worker with no sandbox around it), the digest of that mechanism's
     path-free policy, and the limits on wall clock, CPU and memory. An editable install is recorded
     ``none`` whatever the declaration says, because its code lies in a source tree that changes
@@ -593,6 +596,8 @@ def _generator_entries(result: "_pipeline.PipelineResult") -> Dict[str, Any]:
             entry["privacy"] = declaration.privacy.to_document()
         if declaration.model_digest is not None:
             entry["modelDigest"] = declaration.model_digest
+        if declaration.model is not None:
+            entry["model"] = model_document(declaration.model)
         entries[expose_id] = entry
     return {GENERATORS_PLAN_KEY: entries}
 

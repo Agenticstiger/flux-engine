@@ -157,7 +157,7 @@ class ServerReport:
 
 
 class _DeadlineSocket(socket.socket):
-    """A socket whose every read is held to one deadline, however the reader asks.
+    """A socket whose every read and write is held to one deadline, however the caller asks.
 
     :mod:`http.client` reads the status line and the headers a line at a time through the
     socket's own file object, so a per-read timeout lets a server that sends a byte at a time
@@ -180,6 +180,14 @@ class _DeadlineSocket(socket.socket):
     def recv(self, bufsize: int, flags: int = 0) -> bytes:
         self.settimeout(self._remaining())
         return super().recv(bufsize, flags)
+
+    def send(self, data: Any, flags: int = 0) -> int:
+        self.settimeout(self._remaining())
+        return super().send(data, flags)
+
+    def sendall(self, data: Any, flags: int = 0) -> None:
+        self.settimeout(self._remaining())
+        super().sendall(data, flags)
 
 
 class _NoAnswer(Exception):

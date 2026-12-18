@@ -20,7 +20,8 @@
 There is no environment variable and no bundle key for it: like ``--allow-generator`` it is the word of
 the person on their own command line. The choice travels with the allowed names, as
 :class:`AllowedGenerators`, so every stage hands it on unchanged; a plain sequence of names means
-``auto``.
+``auto``. So does ``--generator-store``, the artefact store a plugin's model is read from (ADR 0040):
+also the person's word, never a bundle's.
 
 The worker (:mod:`._worker`), its protocol (:mod:`._wire`, :mod:`._limits`) and the Linux confinement
 (:mod:`._linux`) import the standard library only. This module imports nothing heavier, so the worker
@@ -29,6 +30,7 @@ loads it first; :mod:`._host`, which starts and talks to the worker, loads only 
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Iterable, Optional, Tuple
 
 __all__ = [
@@ -38,6 +40,7 @@ __all__ = [
     "NONE",
     "AllowedGenerators",
     "mode_of",
+    "store_of",
 ]
 
 #: Run the plugin in a sandboxed worker, under the first sandbox a probe shows working here.
@@ -55,31 +58,44 @@ DEFAULT_MODE = AUTO
 
 
 class AllowedGenerators(Tuple[str, ...]):
-    """The plugins a command allows (``--allow-generator``) and how they run (``--generator-sandbox``).
+    """The plugins a command allows (``--allow-generator``), how they run (``--generator-sandbox``)
+    and where their models are read from (``--generator-store``).
 
     A tuple of entry-point names, so every stage that takes a sequence of names takes it, with the
-    sandbox mode beside them. ``sandbox`` ``None`` means the default (:data:`DEFAULT_MODE`).
+    sandbox mode and the store beside them. ``sandbox`` ``None`` means the default
+    (:data:`DEFAULT_MODE`); ``store`` ``None`` means the command named no store.
     """
 
     sandbox: Optional[str]
+    store: Optional[Path]
 
     def __new__(
-        cls, names: Iterable[str] = (), sandbox: Optional[str] = None
+        cls,
+        names: Iterable[str] = (),
+        sandbox: Optional[str] = None,
+        store: Optional[Any] = None,
     ) -> "AllowedGenerators":
         if sandbox is not None and sandbox not in MODES:
             raise ValueError(f"the generator sandbox is one of {', '.join(MODES)}, not {sandbox!r}")
         made = super().__new__(cls, tuple(names))
         made.sandbox = sandbox
+        made.store = None if store is None else Path(store)
         return made
 
     def __reduce__(self) -> Any:
-        return (AllowedGenerators, (tuple(self), self.sandbox))
+        return (AllowedGenerators, (tuple(self), self.sandbox, self.store))
 
     def __repr__(self) -> str:
-        return f"AllowedGenerators({tuple(self)!r}, sandbox={self.sandbox!r})"
+        return f"AllowedGenerators({tuple(self)!r}, sandbox={self.sandbox!r}, store={self.store!r})"
 
 
 def mode_of(allowed: Iterable[str]) -> str:
     """One of :data:`MODES`: what *allowed* says, or the default when it says nothing."""
     mode = getattr(allowed, "sandbox", None)
     return mode if mode in MODES else DEFAULT_MODE
+
+
+def store_of(allowed: Iterable[str]) -> Optional[Path]:
+    """The store *allowed* names for plugins' models, or ``None`` when it names none."""
+    store = getattr(allowed, "store", None)
+    return store if isinstance(store, Path) else None

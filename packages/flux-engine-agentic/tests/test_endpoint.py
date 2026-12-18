@@ -278,3 +278,25 @@ def test_the_parser_accepts_exactly_what_an_independent_reading_of_the_rule_acce
         assert parsed.port == int(expected.group(2))
         assert parsed.host == ("::1" if expected.group(1) == "[::1]" else "127.0.0.1")
     assert accepted > 0
+
+
+@pytest.mark.parametrize(
+    ("host", "port"),
+    [
+        ("localhost", 9931),
+        ("example.com", 80),
+        ("127.0.0.2", 9931),
+        ("0.0.0.0", 9931),
+        ("::ffff:127.0.0.1", 9931),
+        ("[::1]", 9931),
+        ("127.0.0.1\r\nX: y", 9931),
+        ("127.0.0.1", 0),
+        ("127.0.0.1", 65536),
+        ("127.0.0.1", True),
+        ("127.0.0.1", "9931"),
+    ],
+)
+def test_an_endpoint_built_directly_is_held_to_the_same_rule(host: str, port: object) -> None:
+    with pytest.raises(FluxError) as raised:
+        Endpoint(host, port)  # type: ignore[arg-type]
+    assert str(raised.value).startswith("FLX-4106: ")

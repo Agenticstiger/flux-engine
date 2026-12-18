@@ -23,7 +23,7 @@ the agentic tier ships separately and can be uninstalled without touching
 anything else.
 
 The same module owns what the core needs to know about that distribution: the
-refusals its commands share (``FLX-4105`` to ``FLX-4109`` and ``FLX-4111`` to ``FLX-4116``),
+refusals its commands share (``FLX-4105`` to ``FLX-4109`` and ``FLX-4111`` to ``FLX-4118``),
 :func:`schema_error_messages`, which validates a document for it, :func:`ed25519_verifies`, which
 checks a signature for it, and
 :func:`load_agentic_distribution`, the one place the core imports it. The
@@ -231,6 +231,48 @@ FLX_4116: ErrorCode = register(
     "the model lock names is not listed with the lock's sha256. A failed model lock is the "
     "lock's own refusal, `FLX-4108` or `FLX-4109`. Every failure is printed by path and nothing "
     "is repaired or fetched. The command is planned and in no release.",
+)
+
+FLX_4117: ErrorCode = register(
+    "FLX-4117",
+    "a model server does not honour the response schema it was sent",
+    "Before a model-assisted clone asks a server anything, the client sends it two fixed "
+    "requests, each with a JSON Schema in `response_format` and a prompt that asks for plain "
+    "prose. A server that holds the model to the schema can answer only with a document that "
+    "matches it. The server is refused when a request gets no answer (a timeout, an error "
+    "status, a redirect, a reply cut short, unframed or over 16 MiB, or no connection), when "
+    "the reply is not one readable chat completion, when the answer is prose, sits in a code "
+    "fence or is not one whole JSON document, when it is JSON that breaks the schema, or when "
+    "the two answers name different models. Some servers accept the field and ignore it, and a "
+    "server's `strict` flag is never trusted. The message names the case that failed and what "
+    "came back, without quoting the answer. The check is of an honest server and not a "
+    "defence: a process that holds the port can pass it, which is the loopback trust "
+    "assumption, and every later answer still goes through the engine's own checks. It calls "
+    "the model twice, and a server that has not loaded its model yet may need up to two "
+    "minutes for each call. Nothing the server said is kept but the model name it reported. "
+    "The model-assisted mode is planned and in no release.",
+)
+
+FLX_4118: ErrorCode = register(
+    "FLX-4118",
+    "a model call is refused before it is sent",
+    "The client refuses a call without opening a connection when the request is not one it may "
+    "send: the model name is empty, not printable ASCII or over 512 characters; a message is "
+    "not text; the schema's name is not 1 to 64 letters, digits, underscores or hyphens; the "
+    "schema is not an object schema, nests deeper than 8 levels, or uses more than objects, "
+    "strings, integers, enums and required fields (every node needs a `type`, an object lists "
+    "its `properties` and sets `additionalProperties` to false, an array, a `$ref`, `oneOf`, a "
+    "`pattern` or a `format` is refused, and so is a schema no answer could satisfy, such as a "
+    "`required` name the object does not list, a repeated enum value, an integer enum value "
+    "outside the `minimum` and `maximum`, or a `minimum` above the `maximum`; its integers are "
+    "whole numbers within 2^53, and a `title` or `description` is text of at most 1000 "
+    "characters); the token budget is not a whole number from 1 to 65536; the seed is not a "
+    "whole number from 0 to 2147483647; the request holds what JSON cannot carry or is over "
+    "1 MiB; the request's bytes do not hash to the prompt digest the call names; or the "
+    "deadline is not a number of seconds above 0 and at most 3600. A client is refused when its "
+    "reply cap is not from 1 byte to 16 MiB, or its API key is empty, over 4096 characters, or "
+    "holds a space or a character that is not printable ASCII. The message never quotes the "
+    "key. Nothing was sent. The model-assisted mode is planned and in no release.",
 )
 
 #: The step the refusal of :func:`load_agentic_distribution` ends with. The distribution is not

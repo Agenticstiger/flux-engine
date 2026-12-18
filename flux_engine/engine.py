@@ -168,7 +168,9 @@ async def plan(
 ) -> StageResult:
     """``fluxsim plan``, off the event loop.
 
-    *allow_generators* names the generator plugins the person allows to be imported (``--allow-generator``).
+    *allow_generators* names the generator plugins the person allows to be imported (``--allow-generator``);
+    to name the store a declared model is read from (``--generator-store``) pass a
+    :class:`flux_engine.generators.sandbox.AllowedGenerators` built with ``store=``.
     *max_rows* is the rows each periodic emit may be estimated to derive (``--max-rows``).
 
     *on_event* is called with each progress event, in order, from the stage's own thread
@@ -221,7 +223,9 @@ async def apply(
 ) -> StageResult:
     """``fluxsim apply``, off the event loop.
 
-    *allow_generators* names the generator plugins the person allows to be imported (``--allow-generator``).
+    *allow_generators* names the generator plugins the person allows to be imported (``--allow-generator``);
+    to name the store a declared model is read from (``--generator-store``) pass a
+    :class:`flux_engine.generators.sandbox.AllowedGenerators` built with ``store=``.
 
     *on_event* is called with each progress event, in order, from the stage's own thread
     (:mod:`flux_engine.stages.progress`); an exception it raises fails the stage.
@@ -284,7 +288,9 @@ async def run(
 ) -> StageResult:
     """``fluxsim run`` (``plan`` + ``apply``, with ``--verify``/``--sink``/``--ship`` sugar), off the event loop.
 
-    *allow_generators* names the generator plugins the person allows to be imported (``--allow-generator``).
+    *allow_generators* names the generator plugins the person allows to be imported (``--allow-generator``);
+    to name the store a declared model is read from (``--generator-store``) pass a
+    :class:`flux_engine.generators.sandbox.AllowedGenerators` built with ``store=``.
     *most_rows* bounds the rows the plans hold before any is drawn; a plan above it raises
     ``PlannedRowsAboveCeiling``, which is not a ``FluxError`` and so is not turned into a result.
 
@@ -436,7 +442,9 @@ async def replay(
 ) -> StageResult:
     """``fluxsim replay --assert-digest``, off the event loop.
 
-    *allow_generators* names the generator plugins the person allows to be imported (``--allow-generator``).
+    *allow_generators* names the generator plugins the person allows to be imported (``--allow-generator``);
+    to name the store a declared model is read from (``--generator-store``) pass a
+    :class:`flux_engine.generators.sandbox.AllowedGenerators` built with ``store=``.
 
     *on_event* is called with each progress event, in order, from the stage's own thread
     (:mod:`flux_engine.stages.progress`); an exception it raises fails the stage.

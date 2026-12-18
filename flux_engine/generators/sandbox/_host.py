@@ -71,6 +71,7 @@ __all__ = [
     "MECHANISMS",
     "SEATBELT",
     "Limits",
+    "NoModelHook",
     "PluginRaised",
     "SandboxedGenerator",
     "choose",
@@ -562,6 +563,22 @@ class _Worker:
         except (OSError, ValueError) as error:
             raise _Gone(self.how_it_ended()) from error
 
+    def put_payload(self, data: bytes) -> None:
+        """Send one payload frame of raw bytes, the model a ``model`` request announced."""
+        if len(data) > _limits.MODEL_LIMIT:
+            raise RequestNotSent(
+                f"is larger than the {_limits.MODEL_LIMIT >> 30} GiB a model sent to the worker "
+                "may be"
+            )
+        stream = self.process.stdin
+        assert stream is not None
+        if self._busy is None:
+            self._busy = time.monotonic()
+        try:
+            _frames.write_payload(stream, data, _limits.MODEL_LIMIT)
+        except (OSError, ValueError) as error:
+            raise _Gone(self.how_it_ended()) from error
+
     def take(self) -> Dict[str, Any]:
         stream = self.process.stdout
         assert stream is not None
@@ -631,6 +648,10 @@ class _Worker:
 
 class PluginRaised(Exception):
     """An exception the plugin raised in its worker; its class carries the plugin's class name."""
+
+
+class NoModelHook(Exception):
+    """The plugin was handed its model and has no ``load_model`` method to take it."""
 
 
 _RAISED: Dict[str, type] = {}
@@ -713,6 +734,38 @@ class SandboxedGenerator:
         except _wire.WireError as error:
             raise self._gone(_Gone(f"it sent a statement that does not read ({error})")) from None
         except (RequestNotSent, _wire.TooDeep) as error:
+            raise self._unsent(error) from None
+        finally:
+            self._worker.idle()
+
+    def load_model(self, descriptor: Any, data: bytes) -> None:
+        """Hand the plugin its model: a ``model`` request naming it, then its bytes in one frame.
+
+        The worker checks that the frame holds the size its ``model`` request names before the plugin's
+        ``load_model(data)`` takes it. :class:`NoModelHook` when the plugin has no such method, an
+        exception of the plugin's class name when it raised, and ``FLX-3127`` for a worker that
+        ends or answers with anything else.
+        """
+        try:
+            self._worker.put(
+                {
+                    "op": "model",
+                    "mediaType": descriptor.media_type,
+                    "digest": descriptor.digest,
+                    "size": len(data),
+                }
+            )
+            self._worker.put_payload(data)
+            reply = self._worker.take()
+            if reply.get("op") == "raised":
+                raise _raised(reply.get("class"))
+            if reply.get("op") == "noLoadModel":
+                raise NoModelHook()
+            if reply.get("op") != "loaded":
+                raise _Gone("it answered a model with something else")
+        except _Gone as error:
+            raise self._gone(error) from None
+        except RequestNotSent as error:
             raise self._unsent(error) from None
         finally:
             self._worker.idle()

@@ -40,6 +40,7 @@ from flux_engine.stages.layout import RunLayout
 from flux_engine.stages.plan import plan
 from flux_engine.stages.validate import validate
 
+from ._inprocess import load as load_in_process
 from .conftest import (
     CALLS,
     EXPOSE,
@@ -518,7 +519,7 @@ def test_a_range_of_a_bytes_plugin_is_the_same_however_it_is_split(
     result = _run(plugin_bundle(tmp_path))
     outcome = result.emit(EXPOSE)
     assert outcome.plan is not None and outcome.plan.plugin is not None
-    loaded = registry.load(
+    loaded = load_in_process(
         registry.resolve("learned", "fxgen-plugin", "1.0", generator_path=installed)
     )
     plugin = loaded({})

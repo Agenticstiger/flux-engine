@@ -203,7 +203,7 @@ def test_a_grade_other_than_p4_and_p5_is_refused(tmp_path: Path, grade: str) -> 
         ({"model": {"digest": "sha256:" + "AB" * 32}}, "64 lowercase hex digits"),
         ({"model": {"digest": "sha256:" + "ab" * 31}}, "64 lowercase hex digits"),
         ({"model": {"digest": "sha512:" + "ab" * 32}}, "64 lowercase hex digits"),
-        ({"model": {"digest": "sha256:" + "ab" * 32, "path": "m.bin"}}, "holding only 'digest'"),
+        ({"model": {"digest": "sha256:" + "ab" * 32, "path": "m.bin"}}, "holding 'digest'"),
         ({"plugin": "my plugin"}, "an entry-point name"),
         ({"plugin": "../learned"}, "an entry-point name"),
         ({"plugin": "pkg.module:factory"}, "an entry-point name"),

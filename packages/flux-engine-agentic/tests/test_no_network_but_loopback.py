@@ -144,6 +144,24 @@ def test_a_probe_of_a_server_connects_to_its_loopback_port_only(
     assert [address[1] for address in recorder.connects] == [server.port]
 
 
+def test_a_call_and_the_conformance_check_connect_to_the_servers_loopback_port_only(
+    recorder: Recorder, stub: Make
+) -> None:
+    from chat_stub import MODEL, honouring
+
+    from flux_engine_agentic.client import ModelClient
+    from flux_engine_agentic.conformance import check_conformance
+    from flux_engine_agentic.endpoint import Endpoint
+
+    server = stub(honouring())
+    recorder.connects.clear()  # the stub's own listener is not the package's doing
+    check_conformance(ModelClient(Endpoint.on_port(server.port)), MODEL, deadline=5.0)
+    assert len(recorder.connects) == 2  # one connection per call, none for the check itself
+    _assert_only_loopback(recorder, (server.port,))
+    assert recorder.created == []
+    assert recorder.lookups == []
+
+
 def test_a_refused_endpoint_opens_no_connection(
     recorder: Recorder, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -176,8 +194,11 @@ def test_the_package_has_the_modules_this_test_reads() -> None:
     names = {path.name for path in _package_sources()}
     assert {
         "__init__.py",
+        "chat.py",
         "claim.py",
         "cli.py",
+        "client.py",
+        "conformance.py",
         "endpoint.py",
         "kit.py",
         "kit_check.py",

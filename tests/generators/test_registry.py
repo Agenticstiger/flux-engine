@@ -20,6 +20,7 @@ import pytest
 from flux_engine.core.errors import FluxError
 from flux_engine.generators import registry
 
+from ._inprocess import load as load_in_process
 from .conftest import PACKAGE, make_distribution
 
 pytestmark = pytest.mark.unit
@@ -337,7 +338,7 @@ def test_a_plugin_in_the_environment_is_refused_even_when_the_directory_holds_it
 
 def test_the_plugin_directory_after_a_load_is_not_the_environment(site: Path) -> None:
     make_distribution(site)
-    registry.load(_resolve(site))
+    load_in_process(_resolve(site))
     assert str(site.resolve()) not in sys.path
     assert _resolve(site).name == "learned"
     assert [info.refusal for info in registry.available(site) if info.name == "learned"] == [""]
@@ -457,8 +458,8 @@ def test_load_installs_one_finder_after_the_engines_own_and_no_sys_path_entry(si
     make_distribution(site)
     resolved = _resolve(site)
     before = list(sys.meta_path)
-    registry.load(resolved)
-    registry.load(resolved)
+    load_in_process(resolved)
+    load_in_process(resolved)
     added = [finder for finder in sys.meta_path if finder not in before]
     assert len(added) == 1
     assert sys.meta_path[: len(before)] == before and sys.meta_path[-1] is added[0]
@@ -475,7 +476,7 @@ def test_the_directorys_metadata_never_reaches_importlib_metadata(site: Path) ->
         + "[flux_engine.sinks]\nplugged = fxgenpkg.plugin:factory\n",
         encoding="utf-8",
     )
-    registry.load(_resolve(site))
+    load_in_process(_resolve(site))
     sinks = importlib.metadata.entry_points(group="flux_engine.sinks")
     assert "plugged" not in {point.name for point in sinks}
     assert "learned" not in {
@@ -507,7 +508,7 @@ def test_a_plugin_and_its_declared_dependencies_import_from_the_directory_and_no
     resolved = _resolve(site)
     assert {PACKAGE, "fxdeppkg"} <= resolved.import_names
     assert "fxunrelated" not in resolved.import_names
-    assert registry.load(resolved)({}) == ("plugin", "directory")
+    assert load_in_process(resolved)({}) == ("plugin", "directory")
     with pytest.raises(ModuleNotFoundError):
         importlib.import_module("fxunrelated")
 
@@ -528,7 +529,7 @@ def test_a_dependency_the_environment_also_provides_is_served_by_the_environment
     (environment / "fxdeppkg" / "__init__.py").write_text('WHERE = "environment"\n')
     monkeypatch.syspath_prepend(str(environment))
     importlib.invalidate_caches()
-    assert registry.load(_resolve(site))({}) == ("plugin", "environment")
+    assert load_in_process(_resolve(site))({}) == ("plugin", "environment")
 
 
 # While a plugin loads in the engine's process, what it and its dependencies may provide is
@@ -932,7 +933,7 @@ def test_a_record_path_with_control_characters_is_quoted(site: Path) -> None:
 def test_load_returns_the_entry_point_object(site: Path) -> None:
     make_distribution(site)
     resolved = _resolve(site)
-    factory = registry.load(resolved)
+    factory = load_in_process(resolved)
     assert factory({"a": "1"}) == ("plugin", {"a": "1"})
 
 
@@ -945,7 +946,7 @@ def test_a_module_of_the_environment_with_the_plugins_name_is_refused_at_load(
     make_distribution(swapped, dist="fxgen-swap", entry="swapped")
     monkeypatch.syspath_prepend(str(swapped))
     with pytest.raises(FluxError) as caught:
-        registry.load(resolved)
+        load_in_process(resolved)
     assert code_of(caught) == "FLX-3118"
     assert str(swapped.resolve()) in str(caught.value)
 
@@ -964,7 +965,7 @@ def test_a_module_swapped_in_sys_modules_after_resolve_is_refused(
     fake.factory.__module__ = f"{PACKAGE}.plugin"
     monkeypatch.setitem(sys.modules, f"{PACKAGE}.plugin", fake)
     with pytest.raises(FluxError) as caught:
-        registry.load(resolved)
+        load_in_process(resolved)
     assert code_of(caught) == "FLX-3118"
 
 
@@ -984,7 +985,7 @@ def test_a_file_dropped_from_record_after_resolve_is_refused(site: Path) -> None
         entry_point=resolved.entry_point,
     )
     with pytest.raises(FluxError) as caught:
-        registry.load(trimmed)
+        load_in_process(trimmed)
     assert code_of(caught) == "FLX-3118"
     assert "RECORD" in str(caught.value)
 
@@ -993,6 +994,6 @@ def test_an_entry_point_that_cannot_be_imported_is_refused(site: Path) -> None:
     make_distribution(site, value=f"{PACKAGE}.plugin:missing")
     resolved = _resolve(site)
     with pytest.raises(FluxError) as caught:
-        registry.load(resolved)
+        load_in_process(resolved)
     assert code_of(caught) == "FLX-3124"
     assert "AttributeError" in str(caught.value)

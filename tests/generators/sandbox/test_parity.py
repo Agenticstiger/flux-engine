@@ -29,6 +29,7 @@ from flux_engine.generators.sandbox import AllowedGenerators, _host
 from flux_engine.stages.plan import plan
 from flux_engine.stages.run import run as run_stage
 
+from .._inprocess import load as load_in_process
 from ..conftest import PACKAGE, edit_emit, make_distribution, plugin_bundle
 from .conftest import LABEL, mechanism
 
@@ -376,7 +377,7 @@ def test_the_worker_adds_at_most_half_a_second_to_a_run_of_32561_rows_of_13_int_
         for name in [m for m in sys.modules if m == PACKAGE or m.startswith(PACKAGE + ".")]:
             del sys.modules[name]
         importlib.invalidate_caches()
-        plugin = registry.load(resolved)({})
+        plugin = load_in_process(resolved)({})
         plugin.statement(asked)
         return plugin.generate(asked, 0, _COST_ROWS)
 
