@@ -20,7 +20,15 @@ a release.
 
 Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
-## Unreleased
+## 0.17.1 - 2026-12-18
+
+A patch release. A topic that the Kafka sink creates keeps every record it is sent, so a history with old event
+times is no longer deleted by the brokers' retention check, and an existing topic whose retention would delete such
+a history now refuses it with `FLX-3514`: set `retention.ms=-1` on that topic, or deliver to another one. A living
+clone writes its commit points through the drive cache on macOS and follows a clock that steps of the wall clock do
+not move. A run with several jobs works each per-run table out once, in the process that starts its workers, and a
+key laid out on a grid works out the grid point of a drawn date or decimal faster. Every run, plan and digest is as
+it was.
 
 ### Changed
 
@@ -42,8 +50,10 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   manifest, the checkpoint receipt and the cut of `leaves.ndjson` at repair (`fcntl(F_FULLFSYNC)`). The flush of a
   manifest takes the tick's stream files before it along. There `os.fsync` hands the bytes to the drive, which can
   still hold them in a volatile cache that a power cut empties. A filesystem without the call (a network mount) gets
-  `os.fsync`, as before. Each such flush costs a few milliseconds on macOS (about 7 ms against 0.1 ms on an Apple
-  SSD), one a tick and two a checkpoint; other writes, and other systems, are unchanged.
+  `os.fsync`, as before. Each such flush costs 4 to 7 ms on the Apple SSDs it was measured on, against 0.1 ms or less
+  for `os.fsync`, and a tick makes two, one for its manifest and one for the directory that holds the rename, so a
+  tick takes about 8 to 14 ms longer there; a checkpoint makes two as well, for its receipt and its directory. Other
+  writes, and other systems, are unchanged.
 - A `live` clone reads the time of day once at each start and resume, then follows it on a clock that is never stepped
   and goes on counting while the machine sleeps (`CLOCK_BOOTTIME` on Linux, `CLOCK_MONOTONIC` on macOS). A step of the
   wall clock (a time sync, a manual change) no longer moves its ticks: a step forward made every later tick late,
@@ -55,10 +65,12 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   topic the sink creates now keeps every record (`retention.ms=-1`, `retention.bytes=-1`); the new option
   `retention=SECONDS` (at least 7200) sets a limit instead. An existing topic with a `retention.bytes` limit is refused
   with `FLX-3514` before a producer opens, and one with a `retention.ms` limit before the first record with less than
-  an hour of it left is sent (a paced stream before its first wait). A compacted topic without `delete` is not held to
-  either, and a topic that reports neither value is logged and not refused. The sink's clients no longer ask the brokers
-  to create a topic they are asked about, so on a broker with auto-creation on the sink, not the broker, creates the topic.
-  No record's bytes and no digest change.
+  an hour of it left is sent (a paced stream before its first wait). A topic that the sink created before this release
+  holds the brokers' default retention, so a history older than that is now refused there, where 0.17.0 delivered it
+  and the brokers then deleted it: set `retention.ms=-1` (and `retention.bytes=-1`) on the topic to keep it, or deliver
+  to another topic. A compacted topic without `delete` is not held to either, and a topic that reports neither value is
+  logged and not refused. The sink's clients no longer ask the brokers to create a topic they are asked about, so on a
+  broker with auto-creation on the sink, not the broker, creates the topic. No record's bytes and no digest change.
 
 ## 0.17.0 - 2026-12-17
 

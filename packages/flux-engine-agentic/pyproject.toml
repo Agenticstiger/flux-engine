@@ -16,7 +16,7 @@ build-backend = "setuptools.build_meta"
 name = "flux-engine-agentic"
 # The engine's own version for now. It is not released yet; when it is, the release
 # guard and the release workflow take it in with the other two distributions.
-version = "0.17.0"
+version = "0.17.1"
 description = "FLUX engine, groundwork for a planned model-assisted mode in no release: finds the model servers on this machine. Loopback only, downloads nothing, reports nothing."
 readme = "README.md"
 requires-python = ">=3.11"
