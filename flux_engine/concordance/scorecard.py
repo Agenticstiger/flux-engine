@@ -84,6 +84,7 @@ __all__ = [
     "SCHEMA_URL_1_4_0",
     "SCHEMA_URL_1_5_0",
     "SCHEMA_URL_1_6_0",
+    "SCHEMA_URL_1_7_0",
     "SCORECARD_FILE",
     "Aggregate",
     "ContractShape",
@@ -131,6 +132,12 @@ SCHEMA_URL_1_5_0 = (
 #: row (§3a): every other scorecard keeps the format it named before, byte for byte.
 SCHEMA_URL_1_6_0 = (
     "https://agenticstiger.github.io/flux/engine/spec/scorecard/1-6-0/FluxScorecard.json"
+)
+
+#: Format ``1-7-0``, written only by a scorecard that holds a ``daysBetween`` row (SCORECARD-SPEC.md
+#: section 3, ADR 0046): every other scorecard keeps the format it named before, byte for byte.
+SCHEMA_URL_1_7_0 = (
+    "https://agenticstiger.github.io/flux/engine/spec/scorecard/1-7-0/FluxScorecard.json"
 )
 
 #: The ``reference`` member of a scorecard formed against what the run's bundle declares.
@@ -866,6 +873,8 @@ class Scorecard:
     def _format(self) -> str:
         """The schema the document names: the oldest format that can hold every row it has."""
         rows = [prop for table in self.tables for prop in table.properties]
+        if any(prop.kind == PropertyKind.DAYS_BETWEEN.value for prop in rows):
+            return SCHEMA_URL_1_7_0
         if self.profile_digest is None or (
             self.queries is not None
             and any(row.status == "skipped" for row in self.queries.queries)

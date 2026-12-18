@@ -465,7 +465,7 @@ def measure_decoded(
     """
     kind = declaration.kind
     column = columns[declaration.columns[0]]
-    if kind is PropertyKind.CORRELATION:
+    if kind is PropertyKind.CORRELATION or kind is PropertyKind.DAYS_BETWEEN:
         return None
     if kind is PropertyKind.LEVEL_HISTOGRAM:
         return _measure_levels(rows, indices, key, column)

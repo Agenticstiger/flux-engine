@@ -93,8 +93,8 @@ CONTRACT_SCORED_DIMENSIONS: FrozenSet[str] = frozenset({"crossTable", "invariant
 
 #: The dimensions scored from what the pinned profile publishes rather than from a declared
 #: property: ``temporal`` scores each histogram of a published calendar (SCORECARD-SPEC.md §3,
-#: format 1-4-0). A threshold on one is accepted without a declared property, and is not met when
-#: nothing under it was scored.
+#: format 1-4-0), and a declared ``daysBetween`` property (format 1-7-0). A threshold on one is
+#: accepted without a declared property, and is not met when nothing under it was scored.
 PROFILE_SCORED_DIMENSIONS: FrozenSet[str] = frozenset({"temporal"})
 
 #: The dimension scored from the consumers' queries (ADR 0028 section 7, format 1-4-0): the smaller
@@ -151,13 +151,16 @@ def dimension_of(kind: str, grouped: bool) -> str:
 
     ``support`` asks whether every synthetic value is one the reference
     holds, which is the structure of the column rather than its shape, so it
-    is scored in ``structure`` with or without ``groupBy``. A ``correlation`` and a
+    is scored in ``structure`` with or without ``groupBy``. A ``daysBetween`` is the days between two
+    dates of a record, so it is ``temporal``, grouped or not. A ``correlation`` and a
     ``rankCorrelation`` relate two columns, and so does any property grouped by a second column
     of its table: all are ``joint``. Every other kind describes one column
     and is a marginal.
     """
     if kind == "support":
         return "structure"
+    if kind == "daysBetween":
+        return "temporal"
     if kind in _JOINT_KINDS or (grouped and kind in _KINDS_BY_COLUMN):
         return "joint"
     if kind in _KINDS_BY_COLUMN:

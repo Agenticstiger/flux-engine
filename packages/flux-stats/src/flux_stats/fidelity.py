@@ -115,6 +115,7 @@ from flux_stats.reading import (
     parse_date_days,
     parse_rfc3339_ms,
     read_column,
+    read_day_gaps,
     read_pairs,
 )
 from flux_stats.registry import (
@@ -704,6 +705,7 @@ class PropertyKind(str, Enum):
     QUANTILE = "quantile"
     LEVEL_HISTOGRAM = "levelHistogram"
     RANK_CORRELATION = "rankCorrelation"
+    DAYS_BETWEEN = "daysBetween"
 
 
 class ToleranceKind(str, Enum):
@@ -751,6 +753,7 @@ _TOLERANCE_KINDS: Mapping[PropertyKind, Tuple[ToleranceKind, ...]] = MappingProx
         PropertyKind.QUANTILE: (ToleranceKind.ABSOLUTE,),
         PropertyKind.LEVEL_HISTOGRAM: (ToleranceKind.DISTANCE,),
         PropertyKind.RANK_CORRELATION: (ToleranceKind.ABSOLUTE,),
+        PropertyKind.DAYS_BETWEEN: (ToleranceKind.DISTANCE,),
     }
 )
 
@@ -767,6 +770,7 @@ _COLUMN_KINDS: Mapping[PropertyKind, ColumnKind] = MappingProxyType(
         PropertyKind.QUANTILE: ColumnKind.RANGE,
         PropertyKind.LEVEL_HISTOGRAM: ColumnKind.SUPPORT,
         PropertyKind.RANK_CORRELATION: ColumnKind.RANGE,
+        PropertyKind.DAYS_BETWEEN: ColumnKind.RANGE,
     }
 )
 
@@ -1735,6 +1739,13 @@ def _property_columns(raw: Mapping[str, Any], kind: PropertyKind, subject: str) 
             raise FluxError(FLX_5033, f"{subject}: {noun} declares two columns, got {len(names)}")
         if names[0] == names[1]:
             raise FluxError(FLX_5033, f"{subject}: {noun} needs two distinct columns")
+    elif kind is PropertyKind.DAYS_BETWEEN:
+        # The start, then the end: the order is part of the property, as a correlation's pair is.
+        if len(names) != 2 or names[0] == names[1]:
+            raise FluxError(
+                FLX_5030,
+                f"{subject}: a daysBetween property names two distinct columns, start then end",
+            )
     elif len(names) != 1:
         raise FluxError(FLX_5030, f"{subject}: a {kind.value} property names one column")
     return names
@@ -1778,6 +1789,26 @@ def _parse_bins(
         )
     if not grid.is_on_grid(edges[0]) or not grid.is_on_grid(edges[-1]):  # pragma: no cover
         raise FluxError(FLX_5032, f"{subject}.bins do not land on the declared grid")
+    return tuple(edges)
+
+
+def _parse_day_bins(raw: Any, subject: str) -> Tuple[Fraction, ...]:
+    """Read the edges of a ``daysBetween`` property: at least two strictly increasing whole numbers of days.
+
+    The first and the last edge bound the values counted (ADR 0046); they need not equal a range derived
+    from the two columns', because the gaps a profile bins are the ones it observed. A gap outside them
+    is refused when the records are read.
+    """
+    try:
+        edges = _read_edges(raw, ValueDomain.NUMBER, subject)
+    except FluxError as error:
+        if error.code.code != "FLX-5022":
+            raise
+        # A date or an instant is no number of days: the reader of a number refuses its spelling.
+        raise FluxError(FLX_5032, f"{subject}.bins are whole numbers of days") from None
+    for index, edge in enumerate(edges):
+        if edge.denominator != 1:
+            raise FluxError(FLX_5032, f"{subject}.bins[{index}] is not a whole number of days")
     return tuple(edges)
 
 
@@ -1924,6 +1955,7 @@ def _parse_property(
     raw: Any,
     columns: Mapping[str, ColumnDeclaration],
     grid: Grid,
+    own_columns: FrozenSet[str] = frozenset(),
 ) -> PropertyDeclaration:
     subject = f"fidelity.properties[{index}]"
     mapping = _require_mapping(raw, subject)
@@ -1938,6 +1970,11 @@ def _parse_property(
 
     if kind is PropertyKind.RANK_CORRELATION and ("groupBy" in mapping or "groupByBins" in mapping):
         raise FluxError(FLX_5030, f"{subject}: a rank correlation is ungrouped")
+    if kind is PropertyKind.DAYS_BETWEEN and "groupByBins" in mapping:
+        raise FluxError(
+            FLX_5030,
+            f"{subject}: a daysBetween property is grouped by a support column or not at all",
+        )
     names = _property_columns(mapping, kind, subject)
     wanted_kind = _COLUMN_KINDS[kind]
     for name in names:
@@ -1956,6 +1993,16 @@ def _parse_property(
                 f"{subject}: a {kind.value} comparison needs a {wanted_kind.value} column, "
                 f"and {name!r} declares a {columns[name].kind.value}",
             )
+
+    if kind is PropertyKind.DAYS_BETWEEN:
+        for name in names:
+            if columns[name].domain is not ValueDomain.DATE:
+                # How a timestamp's gap rounds is stated by no format, so no kind states one (ADR 0046).
+                raise FluxError(
+                    FLX_5030,
+                    f"{subject}: a daysBetween property reads two DATE columns with a range written in "
+                    f"days, and {name!r} is not one",
+                )
 
     group_by: Optional[str] = None
     if "groupBy" in mapping:
@@ -1976,6 +2023,12 @@ def _parse_property(
             )
         if group_by in names:
             raise FluxError(FLX_5030, f"{subject}: groupBy repeats the property's own column")
+        if kind is PropertyKind.DAYS_BETWEEN and group_by not in own_columns:
+            raise FluxError(
+                FLX_5030,
+                f"{subject}: a daysBetween property is grouped by a column of its own expose, "
+                f"not of a linked row ({group_by!r})",
+            )
 
     group_by_bins = _parse_group_by_bins(mapping, names, columns, grid, subject, group_by)
     if "tolerance" not in mapping and kind is PropertyKind.RANK_CORRELATION:
@@ -1993,6 +2046,10 @@ def _parse_property(
         # A quantile may carry bins, under a histogram's rules (ADR 0012): it
         # is then formed and compared as the bin that holds it, ``quantile/2``.
         bins = _parse_bins(mapping["bins"], columns[names[0]], grid, subject)
+    elif kind is PropertyKind.DAYS_BETWEEN:
+        if "bins" not in mapping:
+            raise FluxError(FLX_5034, f"{subject} needs bins")
+        bins = _parse_day_bins(mapping["bins"], subject)
     elif "bins" in mapping:
         if kind is PropertyKind.LEVEL_HISTOGRAM:
             # The column's declared support is the cell set; a second
@@ -2461,7 +2518,7 @@ def parse_fidelity_block(
     # profile gives only order statistics): it is legal, and `verify` reports it
     # as not scored rather than as verified.
     properties = tuple(
-        _parse_property(index, entry, parsed_columns, encoding.grid)
+        _parse_property(index, entry, parsed_columns, encoding.grid, frozenset(expose_columns))
         for index, entry in enumerate(raw_properties)
     )
 
@@ -2585,6 +2642,18 @@ def measure_group(
             grid,
         )
         return statistic.measure(key, pairs, Parameters())
+
+    if kind is PropertyKind.DAYS_BETWEEN:
+        edges = tuple(int(edge) for edge in declaration.bins)
+        gaps = read_day_gaps(
+            rows,
+            indices,
+            columns[declaration.columns[0]],
+            columns[declaration.columns[1]],
+            edges[0],
+            edges[-1],
+        )
+        return statistic.measure(key, gaps, Parameters(edges=edges))
 
     column = columns[declaration.columns[0]]
     values = read_column(rows, indices, column, partial(encode_value, column=column, grid=grid))

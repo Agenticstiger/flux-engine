@@ -13,6 +13,8 @@ exercised is a failure here rather than a quiet gap.
 
 ``vectorsVersion`` 2 added ``levelHistogram`` as a block of its own under
 ``kinds``, with a contract, a committed slice and pins of its own.
+``vectorsVersion`` 4 added ``daysBetween`` (ADR 0046) the same way: the whole days from one DATE column
+to another, counted on declared bins of whole days.
 ``vectorsVersion`` 3 added ``quantileBins`` the same way: a quantile that
 declares ``bins``, measured and compared by ``quantile/2``, whose statistic
 spells the bin that holds the order statistic and never the witness. Version
@@ -25,6 +27,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from datetime import date
 from fractions import Fraction
 from typing import Any, Dict, List, Mapping, Sequence
 
@@ -525,3 +528,142 @@ def test_the_quantile_bins_block_exercises_each_edge_of_the_margin() -> None:
     } <= ids
     refused = {case["id"] for case in block["evaluations"] if case["expect"]["refused"]}
     assert refused == {"value-out-of-range"}
+
+
+# ---------------------------------------------------------------------------
+# Version 4: the days between two dates (daysBetween/1, ADR 0046)
+# ---------------------------------------------------------------------------
+
+
+def _day_table(
+    rows: Sequence[Mapping[str, Any]], edges: Sequence[int], group_by: str | None
+) -> Dict[str, Counter] | None:
+    """Rows counted per (group, bin) by date arithmetic alone; ``None`` for a gap outside the edges.
+
+    A record with a null start or end is dropped. A bin holds its lower edge and not its upper, and the
+    last holds both.
+    """
+    held: Dict[str, Counter] = {}
+    for row in rows:
+        if row["ordered_on"] is None or row["delivered_on"] is None:
+            continue
+        gap = (date.fromisoformat(row["delivered_on"]) - date.fromisoformat(row["ordered_on"])).days
+        if not edges[0] <= gap <= edges[-1]:
+            return None
+        index = (
+            len(edges) - 2
+            if gap == edges[-1]
+            else max(i for i in range(len(edges)) if edges[i] <= gap)
+        )
+        held.setdefault(row[group_by] if group_by else "", Counter())[index] += 1
+    return held
+
+
+def _days_between_verdicts(
+    block: Mapping[str, Any], synthetic: Sequence[Mapping[str, Any]]
+) -> Dict[str, str]:
+    """Each ``daysBetween`` verdict, re-derived from the rows alone, by counting gaps.
+
+    Compares each group's shares by total variation in exact rationals, against the margin the block's own
+    plan fragment pins. A property the check refuses (a gap outside the edges, a group below
+    ``records.min``, two sides that group differently) has no verdict and is left out: it fails closed.
+    """
+    fidelity = block["extension"]["fidelity"]
+    minimum = fidelity["records"]["min"]
+    verdicts: Dict[str, str] = {}
+    for declared, planned in zip(
+        fidelity["properties"], block["expect"]["plan"]["properties"], strict=True
+    ):
+        edges = [int(edge) for edge in declared["bins"]]
+        group_by = declared.get("groupBy")
+        committed = _day_table(block["committedSlice"], edges, group_by)
+        held = _day_table(synthetic, edges, group_by)
+        if committed is None or held is None or set(committed) != set(held):
+            continue
+        if any(sum(counts.values()) < minimum for counts in held.values()):
+            continue
+        margin = parse_exact(planned["margin"])
+        within = all(total_variation(committed[g], held[g]) <= margin for g in committed)
+        verdicts[planned["propertyId"]] = "within" if within else "outside"
+    return verdicts
+
+
+@pytest.mark.parametrize("identifier", evaluation_ids("daysBetween"))
+def test_a_published_days_between_verdict_is_total_variation_against_the_margin(identifier) -> None:
+    block = published_block("daysBetween")
+    case = evaluation_case(identifier, "daysBetween")
+    outcomes = case["expect"]["outcomes"]
+    verdicts = _days_between_verdicts(block, case["syntheticRows"])
+    for property_id, verdict in verdicts.items():
+        assert outcomes[property_id] == verdict, case["note"]
+    for property_id in set(outcomes) - set(verdicts):
+        assert outcomes[property_id] == "outside", "a refused property is outside"
+        assert case["expect"]["refused"], case["note"]
+
+
+def test_the_days_between_statistic_is_the_count_of_gaps_per_bin_spelled_as_a_histogram() -> None:
+    block = published_block("daysBetween")
+    for declared, pinned in zip(
+        block["extension"]["fidelity"]["properties"],
+        block["expect"]["statistic"]["properties"],
+        strict=True,
+    ):
+        edges = [int(edge) for edge in declared["bins"]]
+        table = _day_table(block["committedSlice"], edges, declared.get("groupBy"))
+        assert table is not None
+        spelled = [
+            {
+                "group": key,
+                "k": sum(table[key].values()),
+                "binCounts": [table[key][i] for i in range(len(edges) - 1)],
+            }
+            for key in sorted(table)
+        ]
+        assert pinned["groups"] == spelled
+        assert pinned["property"] == "daysBetween"
+
+
+def test_the_days_between_block_exercises_both_forms_and_every_outcome() -> None:
+    block = published_block("daysBetween")
+    properties = block["extension"]["fidelity"]["properties"]
+    assert {"groupBy" in entry for entry in properties} == {True, False}, "grouped and ungrouped"
+    seen: Dict[str, set] = {}
+    for case in block["evaluations"]:
+        for property_id, outcome in case["expect"]["outcomes"].items():
+            seen.setdefault(property_id, set()).add(outcome)
+    assert set(seen) == {entry["propertyId"] for entry in block["expect"]["plan"]["properties"]}
+    for property_id, outcomes in sorted(seen.items()):
+        assert outcomes == {"within", "outside"}, f"{property_id} is only ever {outcomes}"
+
+
+def test_the_days_between_block_exercises_each_rule_of_the_kind() -> None:
+    block = published_block("daysBetween")
+    ids = {case["id"] for case in block["evaluations"]}
+    assert {
+        "whole-days-not-dates",
+        "null-half-excluded",
+        "on-the-margin",
+        "one-record-past-the-margin",
+        "edge-days-cross-their-bins",
+        "gap-below-the-first-edge",
+        "gap-above-the-last-edge",
+        "group-below-records-min",
+    } <= ids
+    # The committed slice holds a negative gap, a gap at every lower edge and at the last edge, a null end,
+    # and a declared level order that is not sorted (so a group's key order is pinned).
+    edges = [int(edge) for edge in block["extension"]["fidelity"]["properties"][0]["bins"]]
+    gaps = {
+        (date.fromisoformat(row["delivered_on"]) - date.fromisoformat(row["ordered_on"])).days
+        for row in block["committedSlice"]
+        if row["delivered_on"] is not None
+    }
+    assert min(gaps) == edges[0] and max(gaps) == edges[-1] and set(edges[1:-1]) <= gaps
+    assert any(row["delivered_on"] is None for row in block["committedSlice"])
+    levels = block["extension"]["fidelity"]["columns"]["market"]["support"]["values"]
+    assert levels != sorted(levels)
+    refused = {case["id"] for case in block["evaluations"] if case["expect"]["refused"]}
+    assert refused == {
+        "gap-below-the-first-edge",
+        "gap-above-the-last-edge",
+        "group-below-records-min",
+    }
