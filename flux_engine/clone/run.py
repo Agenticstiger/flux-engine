@@ -1169,8 +1169,35 @@ def _rows_through(directory: CloneDirectory, tick: int) -> Dict[str, int]:
     return totals
 
 
+def _require_entry_leaves(world: _World, leaves: Sequence[bytes], tick: int) -> None:
+    """Each tick up to *tick* an entry takes effect at binds the digest of the log's entries there, in its stored leaf.
+
+    The stored leaves through *tick* are the ones the receipt's head and the checkpoint's edge
+    give, so an entry of the log that was changed after it was bound no longer matches its leaf.
+    """
+    book = world.book
+    if book is None:
+        return
+    for entry_tick in sorted({entry.from_tick for entry in book.through(tick)}):
+        try:
+            stored = leaf_mod.read_leaf(leaves[entry_tick]).get("entries")
+        except leaf_mod.LeafError as error:
+            raise _checkpoint_refused(
+                tick, f"the leaf of tick {entry_tick} is not a leaf: {error}"
+            ) from error
+        if stored != book.digest_at(entry_tick):
+            raise _checkpoint_refused(
+                tick,
+                f"the leaf of tick {entry_tick} binds other entries than the log holds there",
+            )
+
+
 def _restore_latest(
-    world: _World, directory: CloneDirectory, entries: Optional[Sequence[ReceiptEntry]]
+    world: _World,
+    directory: CloneDirectory,
+    entries: Optional[Sequence[ReceiptEntry]],
+    *,
+    limit: Optional[int] = None,
 ) -> Optional[int]:
     """Restore *world* from the latest kept checkpoint that holds; its tick, or ``None`` for none.
 
@@ -1178,10 +1205,24 @@ def _restore_latest(
     engine does not read: the caller regenerates from genesis. Any other checkpoint that does not
     hold is refused (``FLX-3409``) rather than passed over, so a damaged or forged checkpoint is
     said, and ``--from genesis`` is the way past it.
+
+    With *limit* the world is restored for a check of the ticks after the checkpoint, not for a
+    resume: only a checkpoint at or before *limit* counts, genesis is never restored (the caller
+    regenerates from it), a receipt entry past the last tick this handle loaded is passed over (a
+    live writer has committed since), and the checkpoint's row counts are not compared with the
+    segments of every earlier tick. Nothing but the header and the receipt binds a count: one that
+    is not the stream's moves the keys of every later row of a stream that keys by its row number,
+    which the check regenerates and compares, so it shows as a tail that does not hold. Each entry
+    in force by the checkpoint is held to the digest its own leaf binds, since the check does not
+    regenerate that tick.
     """
     if not entries:
         return None
     committed = directory.committed_tick()
+    if limit is not None:
+        entries = [entry for entry in entries if entry.tick <= committed]
+        if not entries:
+            return None
     if entries[-1].tick > committed:
         raise CheckpointError(
             f"the checkpoint receipt records tick {entries[-1].tick}, after the last committed "
@@ -1191,6 +1232,10 @@ def _restore_latest(
     streams = list(directory.manifest["streams"])
     for entry in reversed(entries):
         tick = entry.tick
+        if limit is not None and tick > limit:
+            continue
+        if limit is not None and tick == 0:
+            return None
         recorded = leaf_mod.head(leaves[: tick + 1])
         if entry.head != recorded:
             raise _checkpoint_refused(tick, "the receipt's head is not the recorded leaves' head")
@@ -1211,12 +1256,14 @@ def _restore_latest(
         edge = [bytes.fromhex(item[len("sha256:") :]) for item in header.tree_edge]
         if "sha256:" + tree.edge_root(edge, tick + 1).hex() != recorded:
             raise _checkpoint_refused(tick, "its tree edge does not give the recorded head")
-        if dict(header.rows) != _rows_through(directory, tick):
+        if limit is None and dict(header.rows) != _rows_through(directory, tick):
             raise _checkpoint_refused(tick, "its row counts are not the segments' counts")
         if header.entries != world.entries_through(tick):
             raise _checkpoint_refused(
                 tick, "its count of entries is not the count the entries log has in force by it"
             )
+        if limit is not None:
+            _require_entry_leaves(world, leaves, tick)
         lines = checkpoint_mod.read_body(
             directory.checkpoint_store,
             header,

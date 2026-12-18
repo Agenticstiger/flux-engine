@@ -538,3 +538,53 @@ are in no leaf, manifest, checkpoint or receipt.
   pulled back, and `from`, `author` and `seq` are the kernel's (`tests/clone/test_law.py`,
   `tests/clone/test_entries.py`). C5: deleting an entry fails `verify` at its tick, a resume refuses the
   clone, and a replay through that tick gives another head and is refused (`tests/clone/test_entries.py`). C11: a checkpoint whose entries count is not the log's is refused.
+
+## Amendment of 2026-12-17: verify from a checkpoint
+
+- **Status.** `fluxsim clone verify CLONE --from-checkpoint` (`verify_clone(..., from_checkpoint=True)`) is built.
+  Without the flag verify is what the amendment on verify says: the whole clone is digested and regenerated from
+  genesis, so its time grows with the clone's age. With it the time follows the tail. The mode is opt-in and is never
+  a full verify (below).
+- **What it does.** It restores the latest kept checkpoint before `--through` that holds (genesis is never restored,
+  and a checkpoint at `--through` would leave no tick to check), digests the stored files and manifests of the ticks
+  after it, regenerates those ticks from the restored world and compares each stream's bytes and each leaf with the
+  stored ones, checks the order of their rows, and reads and replays the entries log. A clone with no checkpoint
+  after genesis, and a `--through` at or before the first one, is checked in full, and the report's
+  `fromCheckpoint` is null. A receipt entry past the last tick the reader loaded (a live writer has committed since) is passed over.
+- **What the ticks up to the checkpoint rest on.** The restore is the one a resume makes, except that the checkpoint's
+  row counts are not compared with the segments of every earlier tick. The receipt's head must be the head of the
+  recorded leaves through its tick, the header's tree edge must give that head, its entries count must be the log's,
+  and its clone id, plan digest and kernel must be the clone's (`FLX-3409` otherwise). Each entry of the log in
+  force by the checkpoint must also be the one its own leaf binds: the leaf of the tick it takes effect at must carry
+  the digest of the log's entries there, so an entry whose line was changed after it was bound is refused. The stream
+  files, manifests and leaf lines of the ticks up to the checkpoint are not read again, so they bind nobody who
+  can write the directory: a prefix tick changed together with its manifest and leaf, with the checkpoint's header
+  and the receipt rewritten to match, passes. Only an edge and a head the writer left alone catch a change, and the
+  full check is the answer. For that reason the document of a check from a checkpoint gives `head` as null, with the
+  stored one in `storedHead`.
+- **What the ticks after it rest on.** The checkpoint's state: its body (each entity's cursor and the events that
+  wait) and its row counts. No leaf binds them; the receipt names the header by descriptor and the header names the
+  body, and the store's reader checks the stored size and then the digest of each blob before a byte is parsed, so one
+  changed byte of a kept checkpoint is refused (`FLX-3409`; `tests/clone/test_verify_from_checkpoint.py`). Whoever
+  can write the directory can write a header, a body and the descriptors that name them, which leave the head and
+  the edge as they were, and a tail regenerated from that state; that is the forgery section 4 states as the trust
+  assumption, and the full check is the answer to it. A row count that is not the stream's moves the keys of every
+  later row of a stream that keys by its row number, which the tail regenerates and compares, so it shows as a tail
+  that does not hold (the report then says the checkpoint may not hold, and a resume would refuse it as `FLX-3409`);
+  a stream with no row in the tail does not read it. The entries log commits to entries, not to checkpoints.
+- **It is never a full verify.** The report's `scope` is `from-checkpoint` (`full` otherwise), `fromCheckpoint` names
+  the checkpoint's tick and head, `record.verifiedFrom` and the order line give the ticks that were checked, and
+  `skipped` lists in words what was not done: the ticks up to the checkpoint, the window lines, the checkpoint's
+  state and its row counts. The command ends with "this is not a full verify" in place of "the clone holds", and its
+  exit code reads the ticks after the checkpoint, so a pass is a pass of those. A pass does not mean the next resume
+  accepts the checkpoint, which still compares its row counts.
+- **What it does not run.** The window lines. The versions table they read is made by every step the continuation
+  took from genesis, and a checkpoint holds no row, so the lines of a window cannot be run from one without
+  regenerating the ticks before it. The windows are laid out from the first tick checked, the first of them is
+  partial when it starts inside a week, and the `divergence:klPerWindow` line, which reads the entries and not the
+  table, still runs. `clone export` and `clone fork` regenerate the whole clone and never use the mode.
+- **What is left that grows with age.** Opening the directory lists its segments and reads the leaf lines, the
+  directory's check lists its layout and recomputes the head over the leaves, and a restore recomputes the head of
+  the leaves through the checkpoint. Each is small beside a digest and a regeneration of every tick: a clone of 6,400
+  ticks spends about 0.4 seconds on them, where the full check spends a digest and a regeneration on every tick, on
+  the order of a millisecond each.

@@ -1472,8 +1472,8 @@ class CloneDirectory:
     # -- verifying ------------------------------------------------------------------------
 
     @_guarded_io
-    def check(self) -> str:
-        """Recompute the whole record and return the head, or raise :class:`CloneDirectoryError`.
+    def check(self, after: int = 0) -> str:
+        """Recompute the record and return the head, or raise :class:`CloneDirectoryError`.
 
         Every committed tick's stream files are read (a chunk at a time) and digested again and
         compared with its segment manifest, its manifest's leaf is rebuilt and compared with the
@@ -1482,6 +1482,10 @@ class CloneDirectory:
         repair has not yet swept is not a stray. A reader's check also lets the stream files of
         tick ``committed + 1`` stand, which a live writer writes before its manifest; a writer's
         check, which runs after repair, does not.
+
+        With *after* the files, manifests and leaf lines of ticks ``1..after`` are not read again:
+        a check from a checkpoint (:func:`~flux_engine.clone.verify.verify_clone`), whose tree edge
+        stands for those ticks. The layout and the head are still checked in full.
         """
         _audit(self._root)
         # ``entries.ndjson`` is the entries log (flux_engine.clone.entries): bound by the leaves, not read here.
@@ -1496,7 +1500,7 @@ class CloneDirectory:
         names = list(self._manifest["streams"])
         committed = self.committed_tick()
         self._check_segments(names, committed)
-        for tick in range(1, committed + 1):
+        for tick in range(max(after, 0) + 1, committed + 1):
             document = self.segment_manifest(tick)
             for name in names:
                 actual = _stream_tick_of_file(self._stream_path(name, tick), f"{name} tick {tick}")
