@@ -18,11 +18,12 @@ so a clone or a stream named with a control or a bidirectional character is show
 
 from __future__ import annotations
 
+import re
 import sys
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from flux_engine.clone import browse, stages
 from flux_engine.core.errors import FluxError
@@ -30,10 +31,12 @@ from flux_engine.seam.coverage import printable
 
 __all__ = [
     "Action",
+    "CHANGES_THE_LIST",
     "ClonesModel",
     "CommandError",
     "Entry",
     "READ_ERRORS",
+    "PALETTE_HINT",
     "READ_ONLY_REFUSAL",
     "detail_lines",
     "effective_read_only",
@@ -52,8 +55,19 @@ ACTION_WAIT_SECONDS = 3.0
 
 READ_ONLY_REFUSAL = "read-only: actions are refused"
 HEADINGS = ("clone", "state", "tick", "ticks/s", "lag", "rows", "badge")
-_VERBS = ("pause", "resume", "speed", "stop")
-_USAGE = "commands: pause, resume, speed PACE, stop"
+_CONTROLS = ("pause", "resume", "speed", "stop")
+_VERBS = _CONTROLS + ("fork", "export", "collect")
+#: What the command line takes, as its placeholder and the keys line show it.
+PALETTE_HINT = (
+    "pause, resume, speed PACE, stop, fork NAME [AT] [TTL], export DIR [THROUGH], collect [dry-run]"
+)
+_USAGE = "commands: " + PALETTE_HINT
+#: The verbs whose outcome adds or removes a clone, so the root is looked at again after them.
+CHANGES_THE_LIST = ("fork", "collect")
+#: Where a fork named by a bare name goes, under the root: where ``clone up`` puts a clone.
+FORK_FOLDER = Path(".flux") / "clones"
+#: A tick as the command line takes it: digits only.
+_TICK = re.compile(r"[0-9]{1,9}\Z")
 #: What a reading or a glance may refuse with: the clone is not (or no longer) one that opens.
 _UNREADABLE = (FluxError, stages.CloneError, OSError, ValueError)
 #: What a control request may raise besides a refusal it reports: shown, never a trace.
@@ -299,10 +313,55 @@ class CommandError(ValueError):
 
 @dataclass(frozen=True)
 class Action:
-    """A control request the palette asks for: a verb, and the pace for ``speed``."""
+    """What the palette asks for: a verb, and what it takes.
+
+    *pace* is the pace of ``speed``. *place* is where a ``fork`` or an ``export`` writes, as typed;
+    *tick* is the tick a fork is made at or an export runs through, and *ttl* a fork's time to live;
+    *dry_run* makes a ``collect`` list what it would remove and remove nothing.
+    """
 
     verb: str
     pace: Optional[str] = None
+    place: Optional[str] = None
+    tick: Optional[int] = None
+    ttl: Optional[str] = None
+    dry_run: bool = False
+
+
+def _fork_command(rest: List[str]) -> Action:
+    """``fork NAME [AT] [TTL]``: the tick and the ttl in either order, each at most once."""
+    usage = "fork takes the new clone's name or path, then a tick and a ttl if you want them"
+    if not rest:
+        raise CommandError(f"{usage}: fork NAME [AT] [TTL]")
+    tick: Optional[int] = None
+    ttl: Optional[str] = None
+    for word in rest[1:]:
+        if _TICK.match(word) and tick is None:
+            tick = int(word)
+        elif word[:1] in ("P", "p") and ttl is None:
+            ttl = word.upper()
+        else:
+            raise CommandError(f"fork: {shown(word)} is neither a tick nor a ttl such as P7D")
+    return Action("fork", place=rest[0], tick=tick, ttl=ttl)
+
+
+def _export_command(rest: List[str]) -> Action:
+    """``export DIR [THROUGH]``."""
+    if not 1 <= len(rest) <= 2 or (len(rest) == 2 and not _TICK.match(rest[1])):
+        raise CommandError(
+            "export takes the folder to write the run under, then a tick if you want one: "
+            "export DIR [THROUGH]"
+        )
+    return Action("export", place=rest[0], tick=int(rest[1]) if len(rest) == 2 else None)
+
+
+def _collect_command(rest: List[str]) -> Action:
+    """``collect`` or ``collect dry-run``."""
+    if rest == []:
+        return Action("collect")
+    if [word.lower() for word in rest] == ["dry-run"]:
+        return Action("collect", dry_run=True)
+    raise CommandError("collect takes nothing, or dry-run")
 
 
 def parse_command(text: str) -> Action:
@@ -313,6 +372,12 @@ def parse_command(text: str) -> Action:
     verb, rest = words[0].lower(), words[1:]
     if verb not in _VERBS:
         raise CommandError(f"unknown command {shown(words[0])}; {_USAGE}")
+    if verb == "fork":
+        return _fork_command(rest)
+    if verb == "export":
+        return _export_command(rest)
+    if verb == "collect":
+        return _collect_command(rest)
     if verb == "speed":
         if len(rest) != 1:
             raise CommandError("speed takes one pace: max, realtime, live or xN")
@@ -322,13 +387,108 @@ def parse_command(text: str) -> Action:
     return Action(verb)
 
 
-def run_action(action: Action, clone_dir: Path, *, read_only: bool) -> str:
-    """Send *action* to the clone in *clone_dir* as the ``tui`` surface; the line to show about it.
+def _place(root: Path, text: str, *, fork: bool) -> Path:
+    """Where a fork or an export writes: *text* under *root*, a bare fork name where ``clone up`` puts a clone.
 
-    Read-only, and Windows, refuse it before anything is written.
+    Refused: an absolute path, a path with ``..`` in it, and a clone or a place inside one, which
+    would leave in a clone's directory an entry its own audit refuses.
+    """
+    relative = Path(text)
+    if relative.is_absolute() or ".." in relative.parts:
+        raise CommandError(f"{shown(text)}: give a path under the root, with no .. in it")
+    if fork and len(relative.parts) == 1:
+        relative = FORK_FOLDER / relative
+    place = root / relative
+    for where in (place, *place.parents):
+        if (where / "clone.json").exists():
+            raise CommandError(
+                f"{shown(text)} is a clone or lies inside one: give a place beside it"
+            )
+        if where == root:
+            break
+    return place
+
+
+def _from_root(root: Path, text: object) -> str:
+    """*text*, a path, shown from *root* when it lies under it."""
+    try:
+        return shown(Path(str(text)).relative_to(root).as_posix())
+    except ValueError:
+        return shown(text)
+
+
+def _forked(document: Mapping[str, Any], root: Path) -> str:
+    expiry = (
+        "no expiry"
+        if document["expiresAt"] is None
+        else f"expires {shown(document['expiresAt'])}, then collect removes it"
+    )
+    return (
+        f"fork: made {_from_root(root, document['cloneDir'])} at tick {document['tick']}, "
+        f"{expiry}"
+    )
+
+
+def _exported(document: Mapping[str, Any], root: Path, to: Path) -> str:
+    return (
+        f"export: run {shown(document['runId'])} written to {_from_root(root, document['runDir'])}; "
+        f"next: fluxsim verify BUNDLE --run-id {shown(document['runId'])} "
+        f"--state-dir {_from_root(root, to)}"
+    )
+
+
+def _collected(document: Mapping[str, Any]) -> str:
+    removed = "would remove" if document["dryRun"] else "removed"
+    text = (
+        f"collect: {removed} {len(document['removed'])}, kept {len(document['kept'])}, "
+        f"not expired {len(document['notExpired'])}"
+    )
+    reasons = [shown(entry["reason"]) for entry in document["kept"] if entry.get("reason")]
+    if reasons:
+        text += "; kept: " + "; ".join(reasons)
+    if document["dryRun"]:
+        text += "; dry run: nothing was removed"
+    return text
+
+
+def _make(action: Action, clone_dir: Path, root: Path) -> str:
+    """Run a fork, an export or a collect on the clone in *clone_dir*; the line to show about it."""
+    if action.verb == "collect":
+        result = stages.gc_stage([clone_dir], dry_run=action.dry_run)
+        if result.success:
+            return _collected(result.artifacts)
+    else:
+        place = _place(root, str(action.place), fork=action.verb == "fork")
+        if action.verb == "fork":
+            result = stages.fork_stage(
+                clone_dir, clone_dir_new=place, at=action.tick, ttl=action.ttl
+            )
+            if result.success:
+                return _forked(result.artifacts, root)
+        else:
+            result = stages.export_stage(clone_dir, to=place, through=action.tick)
+            if result.success:
+                return _exported(result.artifacts, root, place)
+    return f"{action.verb}: {shown(result.stderr or 'refused')}"
+
+
+def run_action(
+    action: Action, clone_dir: Path, *, read_only: bool, root: Optional[Path] = None
+) -> str:
+    """Run *action* on the clone in *clone_dir* as the ``tui`` surface; the line to show about it.
+
+    A control request goes through the control file. A fork, an export and a collect run their
+    stage: a fork or an export writes under *root* (the clone's own folder when it is not given),
+    and a collect removes the clone only when it is a fork whose expiry has passed. Read-only, and
+    Windows, refuse every action before anything is written.
     """
     if effective_read_only(read_only)[0]:
         return READ_ONLY_REFUSAL
+    if action.verb not in _CONTROLS:
+        try:
+            return _make(action, clone_dir, clone_dir.parent if root is None else root)
+        except CommandError as error:
+            return f"{action.verb}: {error}"
     result = stages.control_stage(
         action.verb, clone_dir, pace=action.pace, surface="tui", wait=ACTION_WAIT_SECONDS
     )

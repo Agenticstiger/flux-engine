@@ -2,10 +2,14 @@ usage: fluxsim clone tui [-h] [--root DIR] [--read-only]
 
 A terminal view of the clones under a root: each one's state, tick, ticks per
 second, rows per stream, lag and privacy badge, refreshed every second, and a
-detail for the one you open (enter). Press : for a command line (pause,
-resume, speed PACE, stop), which asks the running clone through its control
-file as the tui surface, and ? for the keys. It needs the [tui] extra: pip
-install 'flux-sim-engine[tui]'. On Windows it runs read-only.
+detail for the one you open (enter). Press : for a command line that acts on
+the selected clone as the tui surface: pause, resume, speed PACE and stop ask
+the running clone through its control file; fork NAME [AT] [TTL] makes a fork
+of it (a bare name goes under .flux/clones in the root, a path is taken under
+the root); export DIR [THROUGH] writes it as a run under DIR; collect [dry-
+run] removes it when it is a fork whose expiry has passed. Press ? for the
+keys. It needs the [tui] extra: pip install 'flux-sim-engine[tui]'. On Windows
+it runs read-only.
 
 examples:
   # list the clones under the working directory

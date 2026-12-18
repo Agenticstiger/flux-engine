@@ -52,6 +52,12 @@ WRITE_TOOLS = [
     "clone_speed_complete",
     "clone_stop_prepare",
     "clone_stop_complete",
+    "clone_fork_prepare",
+    "clone_fork_complete",
+    "clone_export_prepare",
+    "clone_export_complete",
+    "clone_collect_prepare",
+    "clone_collect_complete",
 ]
 
 
@@ -116,7 +122,8 @@ def test_with_the_flag_the_list_adds_a_prepare_and_a_complete_tool_for_each_writ
             assert annotations.read_only_hint is True, name
         else:
             assert annotations.read_only_hint is False, name
-            assert annotations.destructive_hint is (name == "clone_stop_complete"), name
+            destructive = name in ("clone_stop_complete", "clone_collect_complete")
+            assert annotations.destructive_hint is destructive, name
     assert listed["clone_up_complete"].annotations.idempotent_hint is False
     assert [spec.name for spec in TOOL_TABLE] == READ_TOOLS + WRITE_TOOLS
 
@@ -162,6 +169,12 @@ WRITE_ARGUMENTS: Dict[str, Dict[str, Any]] = {
     "clone_speed_complete": {"token": "token", "clone_dir": "one", "pace": "x60"},
     "clone_stop_prepare": {"clone_dir": "one"},
     "clone_stop_complete": {"token": "token", "clone_dir": "one"},
+    "clone_fork_prepare": {"clone_dir": "one", "clone_dir_new": "two"},
+    "clone_fork_complete": {"token": "token", "clone_dir": "one", "clone_dir_new": "two"},
+    "clone_export_prepare": {"clone_dir": "one", "to": "out"},
+    "clone_export_complete": {"token": "token", "clone_dir": "one", "to": "out"},
+    "clone_collect_prepare": {"paths": ["forks"]},
+    "clone_collect_complete": {"token": "token", "paths": ["forks"]},
 }
 
 

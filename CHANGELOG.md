@@ -20,6 +20,50 @@ a release.
 
 Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
+## Unreleased
+
+### Added
+
+- `fluxsim mcp --allow-writes` serves fork, export and collect for living clones, each as a prepare tool and a complete
+  tool: `clone_fork_prepare` and `clone_fork_complete`, `clone_export_prepare` and `clone_export_complete`, and
+  `clone_collect_prepare` and `clone_collect_complete`. A fork and an export are planned at a tick and bound to the
+  clone's head through it; a collect's plan is a dry run of the sweep, bound to the forks it would remove, and the
+  complete step refuses when that set changed. They keep the refusals of `fluxsim clone fork`, `clone export` and
+  `clone gc`, read the recorded run only from inside the root, and return no path outside it.
+  `clone_collect_complete` is annotated destructive.
+- The `:` palette of `fluxsim clone tui` takes `fork NAME [AT] [TTL]`, `export DIR [THROUGH]` and `collect [dry-run]`
+  for the selected clone. A fork named by a bare name goes under `.flux/clones` and joins the list; a place that is a
+  clone or lies inside one is refused, and `--read-only` and Windows refuse all three, as they refuse every action.
+- A living clone takes entries: `fluxsim clone entry add CLONE FILE` (and `clone_entry_add`) changes what the
+  Simulation's `spec.clone.open` lets change, from the clone's next tick. An entry is a multiplier on a continued
+  history's hazard of ending (`<emit>.end.hazardPerYear`) or on the rate of its exponential dwell (`<emit>.dwell.rate`),
+  or a row of a tracked column's transitions (`<emit>.transitions.<column>`), for a group of levels. The kernel checks
+  it against its bounds: a multiplier outside `times`, or past `klPerDecision` or `klPerWindow`, is refused, and a row
+  past `klPerDecision` or what `klPerWindow` leaves is pulled back along the tilt path towards the bundle's row, or
+  refused when no row on that path fits. It is written to the clone's `entries.ndjson` and synced before the first row
+  it shapes, and the leaf of the tick it takes effect at binds its digest, so `clone replay --entries FILE` gives the
+  head again and a deleted entry fails `clone verify` and refuses a resume. `clone verify` reads the log, names each
+  entry in force by its digest and holds each window to `klPerWindow`; a fork carries the entries in force by its tick
+  and diverges by the ones it is given next. `clone verify --json` gains an `entries` line, `none` with a count of 0 for
+  a clone with no entry. An entry is flushed through the drive's cache before the command returns. A clone with no
+  entry keeps every byte, and the clone must be one no process runs.
+
+### Changed
+
+- `clone fork` makes a fork's stream files as file clones where the filesystem has them (APFS, and btrfs or XFS with
+  reflinks), through `fclonefileat(2)` on macOS and `ioctl(FICLONE)` on Linux, so the copy time stays about the same
+  as the clone grows: 20 ticks of 21 MB took 51 ms and 20 ticks of 336 MB took 67 ms, against 97 ms and 1153 ms by
+  plain copy on APFS, on a loaded machine. A filesystem or a pair of folders that cannot clone gets a plain copy, as
+  before, and the files are the same bytes either way. A clone is made only of a stream file that is the file the fork
+  checked: one that was written after the check is refused. The fork still verifies its parent through the tick first,
+  so that time is unchanged; a fork now flushes the drive's cache once at its end, not once a tick.
+
+### Fixed
+
+- `fluxsim clone gc PATH`, where `PATH` is a directory a cut sweep left half removed (`.flux-gc-` and 16 hex digits),
+  finishes the removal, as a sweep of its folder does. It was read as a clone, or as a folder once its `clone.json`
+  was gone, and was not finished.
+
 ## 0.17.1 - 2026-12-18
 
 A patch release. A topic that the Kafka sink creates keeps every record it is sent, so a history with old event

@@ -11,6 +11,7 @@
     leaves.ndjson                                   one canonical leaf per line, genesis first
     segments/streams/<exposeId>/<tick:012d>.ndjson  one stream's rows for one tick
     segments/<tick:012d>.manifest.json              the tick's commit: streams, entries, leaf
+    entries.ndjson                                  the entries log, present once an entry is given
     checkpoints/                                    the checkpoints' store (ADR 0040)
     checkpoints.json                                the checkpoints kept, written after their blobs
     control.json, control.lock, live.json           how a running clone is steered (not bound by anything)
@@ -39,7 +40,8 @@ and the leaf line leaves a committed tick with no leaf line. :meth:`CloneDirecto
 every writer open, under the lock: it removes the files of an uncommitted tick, cuts a leaf line
 or part of one beyond the last manifest, and writes back a committed tick's missing leaf line from
 its manifest (the leaf is a pure function of the manifest, and its digest is checked). This is
-threat row C10 of ADR 0043: a torn tick never reaches the head.
+threat row C10 of ADR 0043: a torn tick never reaches the head. A fork makes a tick the same way
+(:meth:`CloneDirectory.adopt_tick`), but flushes the drive's cache once at its end, not once a tick.
 
 **A start that fails leaves nothing.** :meth:`CloneDirectory.create` checks and encodes the manifest,
 the source and the genesis leaf before its first write, and if a write fails it removes the files and
@@ -71,6 +73,7 @@ import functools
 import json
 import os
 import re
+import secrets
 import stat
 import sys
 import time
@@ -91,6 +94,7 @@ from typing import (
 
 from flux_engine import safeio
 from flux_engine.api.accuracy import IDENTIFIER_PATTERN
+from flux_engine.clone import cow
 from flux_engine.clone import leaf as leaf_mod
 from flux_engine.clone.leaf import LeafError, StreamTick
 from flux_engine.core.canonical import canonical_bytes, sha256_hex, sha256_hex_chunks
@@ -1208,12 +1212,17 @@ class CloneDirectory:
             _real_dir(self._stream_dir(name), create=True)
 
     @_guarded_io
-    def write_tick(self, k: int, streams: Mapping[str, bytes], leaf: bytes) -> None:
+    def write_tick(
+        self, k: int, streams: Mapping[str, bytes], leaf: bytes, *, durable: bool = True
+    ) -> None:
         """Commit tick *k*, which must be the committed tick plus one.
 
         *streams* holds every stream's NDJSON bytes for the tick (empty bytes for a stream with
         no row) and *leaf* is the tick's leaf, which must say exactly what *streams* digest to.
         Order: each stream file, then the segment manifest (the commit), then the leaf line.
+        The manifest is flushed through the drive's cache (:func:`flux_engine.safeio.sync_file`)
+        unless *durable* is ``False``: a writer of many ticks at once says so and ends with
+        :meth:`flush_to_drive`.
         """
         self._require_writer()
         if k != self.committed_tick() + 1:
@@ -1241,7 +1250,7 @@ class CloneDirectory:
             safeio.write_bytes_atomic(
                 self._manifest_path(k),
                 _segment_manifest_bytes(k, parts, leaf) + b"\n",
-                to_drive=True,
+                to_drive=durable,
             )
             self._append_leaf(leaf)
         except BaseException:
@@ -1250,6 +1259,124 @@ class CloneDirectory:
             self._broken = True
             raise
         self._leaves.append(leaf)
+
+    @_guarded_io
+    def adopt_tick(
+        self,
+        source: "CloneDirectory",
+        k: int,
+        leaf: bytes,
+        *,
+        checked: Optional[Mapping[Tuple[str, int], cow.Identity]] = None,
+    ) -> int:
+        """Commit tick *k* as a copy of *source*'s tick *k*, whose leaf is *leaf*; the stream files cloned.
+
+        The same commit as :meth:`write_tick`, with each stream file made by :func:`flux_engine.clone.cow.copy_file`:
+        a clone that shares the source's blocks where the filesystem has them, a plain copy otherwise,
+        so the time it takes does not grow with the size of the file. The bytes of a clone are not read
+        again: the caller has verified that the source holds (``fork`` regenerates the ticks it takes),
+        and a plain copy is checked against the digest the source's segment manifest names. *checked* maps
+        ``(stream, tick)`` to :func:`flux_engine.clone.cow.identity` of the file as it was when the caller
+        checked it; a source file that is not that file any more is refused. The leaf
+        and the segment manifest are the source's. Nothing is flushed through the drive's cache tick by
+        tick; end with :meth:`flush_to_drive`. Returns how many stream files were cloned.
+        """
+        self._require_writer()
+        if k != self.committed_tick() + 1:
+            raise CloneDirectoryError(
+                f"tick {k} is out of order: the next tick is {self.committed_tick() + 1}"
+            )
+        names = list(self._manifest["streams"])
+        if sorted(source._manifest["streams"]) != sorted(names):
+            raise CloneDirectoryError("a tick is adopted from a clone with the same streams")
+        segment = source._segment(k)
+        if segment["leaf"] != _digest(leaf):
+            raise CloneDirectoryError(f"leaf {k} is not the one segment manifest {k} names")
+        parts: Dict[str, StreamTick] = segment["streams"]
+        try:
+            document = leaf_mod.read_leaf(leaf)
+        except LeafError as error:
+            raise CloneDirectoryError(str(error)) from error
+        if document["tick"] != k or document["streams"] != {
+            name: part.as_document() for name, part in parts.items()
+        }:
+            raise CloneDirectoryError(f"leaf {k} does not say what its segment manifest says")
+        self._require_real_layout(names)
+        cloned = 0
+        try:
+            for name in names:
+                cloned += self._adopt_stream(
+                    source,
+                    name,
+                    k,
+                    parts[name],
+                    None if checked is None else checked.get((name, k)),
+                )
+            safeio.write_bytes_atomic(
+                self._manifest_path(k), _segment_manifest_bytes(k, parts, leaf) + b"\n"
+            )
+            self._append_leaf(leaf)
+        except BaseException:
+            self._broken = True
+            raise
+        self._leaves.append(leaf)
+        return cloned
+
+    def _adopt_stream(
+        self,
+        source: "CloneDirectory",
+        name: str,
+        k: int,
+        part: StreamTick,
+        expect: Optional[cow.Identity],
+    ) -> int:
+        """One stream file of tick *k*, copied from *source* to a staged name and renamed; 1 when cloned."""
+        target = self._stream_path(name, k)
+        staged = target.parent / f".{target.name}-{secrets.token_hex(8)}.tmp"
+        try:
+            result = cow.copy_file(source._stream_path(name, k), staged, expect=expect)
+            if result.sha256 is not None and "sha256:" + result.sha256 != part.digest:
+                raise CloneDirectoryError(
+                    f"stream file {name} of tick {k} is not what its segment manifest names"
+                )
+            os.replace(staged, target)
+            safeio._fsync_directory(target.parent)
+        except BaseException:
+            staged.unlink(missing_ok=True)
+            raise
+        return 1 if result.cloned else 0
+
+    @_guarded_io
+    def stream_identity(self, expose_id: str, tick: int) -> cow.Identity:
+        """:func:`flux_engine.clone.cow.identity` of the plain file that holds stream *expose_id* for tick *tick*."""
+        if not 1 <= tick <= self.committed_tick():
+            raise CloneDirectoryError(f"tick {tick} is not committed")
+        path = self._stream_path(expose_id, tick)
+        found = os.lstat(path)
+        if not stat.S_ISREG(found.st_mode):
+            raise CloneDirectoryError(f"stream {expose_id} tick {tick} is not a plain file: {path}")
+        return cow.identity(found)
+
+    @_guarded_io
+    def flush_to_drive(self) -> None:
+        """Make what was written without :meth:`write_tick`'s own flush durable: the folders, then the drive's cache.
+
+        The folders that hold the renames are flushed, and the leaves file is flushed through the
+        drive's cache, which on macOS takes everything the drive has been given before it.
+        """
+        self._require_writer()
+        folders = [self._segments(), self._segments() / _STREAMS_DIR]
+        folders += [self._stream_dir(name) for name in self._manifest["streams"]]
+        for folder in folders:
+            safeio._fsync_directory(folder)
+        safeio._fsync_directory(self._root)
+        descriptor = os.open(
+            self._root / "leaves.ndjson", os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
+        )
+        try:
+            safeio.sync_file(descriptor, to_drive=True)
+        finally:
+            os.close(descriptor)
 
     # -- checkpoints ----------------------------------------------------------------------
 
@@ -1357,7 +1484,8 @@ class CloneDirectory:
         check, which runs after repair, does not.
         """
         _audit(self._root)
-        expected = {"clone.json", "leaves.ndjson", "segments", _SOURCE_NAME}
+        # ``entries.ndjson`` is the entries log (flux_engine.clone.entries): bound by the leaves, not read here.
+        expected = {"clone.json", "leaves.ndjson", "segments", _SOURCE_NAME, "entries.ndjson"}
         expected |= {CHECKPOINT_STORE, CHECKPOINT_RECEIPT}
         expected |= set(CONTROL_FILES)
         if sys.platform == "win32":  # pragma: no cover - the lock file is Windows only

@@ -1,6 +1,6 @@
 usage: fluxsim clone replay [-h] --run-id RUN_ID --through N --assert-head
                             sha256:HEX [--tick DURATION]
-                            [--simulation-id SIMULATION_ID]
+                            [--simulation-id SIMULATION_ID] [--entries FILE]
                             [--state-dir STATE_DIR] [-j]
                             bundle
 
@@ -26,6 +26,9 @@ options:
   --tick DURATION       the length of a tick (default P1D)
   --simulation-id SIMULATION_ID
                         the Simulation to clone
+  --entries FILE        the entries log the head was made under, a clone's
+                        entries.ndjson (default: none, for a clone no entry
+                        changed)
   --state-dir STATE_DIR
                         run-state directory (default: ./.flux)
   -j, --json            emit machine-readable JSON

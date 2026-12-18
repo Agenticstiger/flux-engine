@@ -528,13 +528,13 @@ def test_a_line_that_is_no_command_is_said_and_sends_nothing(
     said: List[str] = []
 
     async def script(pilot: Any) -> None:
-        for line in ("fork", "speed", "pause now", "x\x1b[2J"):
+        for line in ("frob", "speed", "pause now", "x\x1b[2J"):
             await _command(pilot, line)
             said.append(app.last_message)
 
     _drive(app, script)
     assert requests.calls == []
-    assert said[0].startswith("unknown command fork;") and "speed PACE" in said[0]
+    assert said[0].startswith("unknown command frob;") and "speed PACE" in said[0]
     assert said[1] == "speed takes one pace: max, realtime, live or xN"
     assert said[2] == "pause takes no argument"
     assert "\x1b" not in said[3]
@@ -587,7 +587,7 @@ def test_the_keys_in_force_name_the_palette_when_actions_are_on(root: Path) -> N
         keys.append(app.last_message)
 
     _drive(app, script)
-    assert ": command (pause, resume, speed PACE, stop)" in keys[0] and "q quit" in keys[0]
+    assert f": command ({_model.PALETTE_HINT})" in keys[0] and "q quit" in keys[0]
 
 
 def test_on_windows_actions_are_refused_and_the_view_runs_read_only(
