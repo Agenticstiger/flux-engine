@@ -110,12 +110,25 @@ Merged as [e80e7f3a](https://github.com/Agenticstiger/flux-engine/commit/e80e7f3
 
 ### CPU time per record
 
-Measured on a broker that keeps nothing, so the figures are the sink's own: CPU time per record
-(`time.process_time`), five interleaved pairs in alternating order, one fresh process per case, each side
-built from a `git archive` of its commit, with no other heavy job running (load average 4.8 to 7.7). The
-streams are the devices bundle at 100,000 rows, the default size of
-`tests/bench/test_kafka_sink_overhead.py` (`make bench`), whose figures include a CPU rate. Medians, with the
-range of the five:
+Measured over a broker that keeps nothing, with 3 partitions, so the figures are the sink's own. The driver
+that produced them was a script run for the pull request and is not in the repository, so this is its
+method, and the table cannot be repeated to the digit from a checkout.
+
+- **Two trees.** The base,
+  [cf29f0bf](https://github.com/Agenticstiger/flux-engine/commit/cf29f0bf3670529c5b3d93c793d7c7bdcaea4afa),
+  and the change as it stood before its last rebase onto `main`, which does not touch the sink (the merged
+  commit [e80e7f3a](https://github.com/Agenticstiger/flux-engine/commit/e80e7f3a295d636e484399fb34ff05f773593014)
+  has the same sink). Each was a `git archive` snapshot run from its own unpacked tree, with `PYTHONPATH=.` and
+  the same virtual environment.
+- **Runs.** Bytecode warm (`PYTHONDONTWRITEBYTECODE` unset) after one warm-up run per case. Five pairs,
+  interleaved, the order alternating from pair to pair, and one fresh process per case. Each process timed
+  the sink's CPU seconds (`time.process_time`, not the wall clock) and kept its best of 3 runs for JSON and of
+  2 for Avro. The table is the median of the five pairs' bests, with their range.
+- **Machine.** Nothing else heavy was running, with a load average of 4.8 to 7.7.
+- **Streams.** Those of the devices bundle that `tests/bench/test_kafka_sink_overhead.py` builds: JSON change
+  events (118,000 records), JSON plain rows (100,000) and Avro change events through an in-memory registry
+  client (118,000). That test measures the same quantity with a harness of its own, and its figures are not the
+  table's; `make bench` on two checkouts repeats the comparison, not these numbers.
 
 | Stream | Records | Before | After | Change |
 |---|---|---|---|---|
