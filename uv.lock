@@ -1027,7 +1027,7 @@ wheels = [
 
 [[package]]
 name = "flux-sim-engine"
-version = "0.17.0"
+version = "0.17.1"
 source = { editable = "." }
 dependencies = [
     { name = "cloudevents" },
@@ -1190,7 +1190,7 @@ wheels = [
 
 [[package]]
 name = "flux-stats"
-version = "0.17.0"
+version = "0.17.1"
 source = { editable = "packages/flux-stats" }
 
 [package.optional-dependencies]
