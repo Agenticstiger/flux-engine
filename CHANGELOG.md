@@ -42,7 +42,13 @@ it was.
   counted layouts where one job builds 2, and the history world 26 counted layouts, 12 period layouts and 13
   projection sources where one job builds 4, 1 and 3. Each now builds what one job builds, and the invoice world draws
   1.35 times one job's Philox blocks at 4 jobs, where it drew 2.2 times. A period layout pickles without its compiled
-  `when`, which a worker compiles again. Bytes are unchanged at every job count and across shards.
+  `when`, which a worker compiles again. Bytes are unchanged at every job count and across shards. The tables travel
+  in the pickle that carries the plans, once for each worker (about 0.7 MB for the invoice world at scale 30), and a
+  worker keeps them until its run ends. The process that starts the workers works them out, one after another,
+  before it hands them the plans: for the invoice world at scale 420 (504,000 parents) that is about 1 s of its CPU
+  time and about 120 MB more resident memory (270 MB against 150 MB at 4 jobs), while the resident memory of all the
+  processes together peaks at 1.2 GB where it peaked at 1.9 GB at 8 jobs. No world measured, at 1, 4 and 8 jobs, is
+  slower by more than its own spread.
 
 ### Fixed
 
