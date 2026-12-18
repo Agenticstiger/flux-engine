@@ -58,6 +58,7 @@ since a pass asks for each cell's address once.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Dict, Optional, Protocol, Sequence, Tuple
 
 from flux_engine.core.canonical import canonical_bytes
@@ -537,11 +538,13 @@ GENERATOR_RULE_PATH_SHAPE = PathShape(
 )
 
 
+@lru_cache(maxsize=1 << 12)
 def dates_rule_text(column: str) -> str:
     """``R`` of a date column that a lifetime's duration or a ``within`` entry sets (ADR 0024 section 6).
 
     The canonical JSON (KERNEL-SPEC §2) of ``["dates", <column>]``. Its first element is no
-    element a contract or a bundle rule's ``R`` holds.
+    element a contract or a bundle rule's ``R`` holds. Kept per column name: a row's dates stream
+    asks for it on every row.
     """
     return canonical_bytes(["dates", _require_name(column, "column")]).decode("utf-8")
 
