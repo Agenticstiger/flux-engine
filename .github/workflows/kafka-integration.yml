@@ -9,8 +9,9 @@ name: Kafka integration
 # and against a three-node cluster that fails under it (a node killed, the
 # network broken through Toxiproxy, TLS with SCRAM), started by
 # tests/sinks/test_kafka_failures.py.
-# Pulling two images and starting a broker is slow and needs Docker, so this
-# is off the per-pull-request path: it runs once a day, on demand, and when
+# Pulling the images and starting the brokers is slow and needs Docker, so
+# the whole of it is off the per-pull-request path, where ci.yml's Kafka smoke
+# job runs a few of these tests. It runs once a day, on demand, and when
 # another workflow calls it (ci.yml does on a manual run, so a run of the
 # whole suite includes it).
 on:
