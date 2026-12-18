@@ -31,6 +31,7 @@ path = [
   ".gitignore",
   ".github/**/*.md",
   "docs/**",
+  "tools/docs/selftest/**",
   "skills/**",
   "e2e/aws/README.md",
   "e2e/roundtrip/README.md",

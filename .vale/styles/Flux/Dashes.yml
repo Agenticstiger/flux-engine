@@ -1,0 +1,13 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# The documentation is written without em or en dashes: a comma, a colon or a
+# new sentence says the same.
+extends: existence
+message: "Use a comma, a colon or a new sentence instead of '%s'."
+level: error
+nonword: true
+tokens:
+  - '\x{2014}'
+  - '\x{2013}'

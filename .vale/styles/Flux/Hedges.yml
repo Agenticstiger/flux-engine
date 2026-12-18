@@ -1,0 +1,15 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Words that tell the reader something is easy, or obvious, do not help them.
+extends: existence
+message: "Leave out '%s'."
+level: warning
+ignorecase: true
+tokens:
+  - simply
+  - obviously
+  - of course
+  - easily
+  - just

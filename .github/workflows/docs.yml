@@ -1,0 +1,150 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: Docs
+
+# The documentation's own checks: prose style and the names of FLUX terms (Vale), Markdown
+# structure (markdownlint-cli2), every link that stays in this repository with its anchor
+# (lychee, offline), and CITATION.cff against the release it names. Once a week it also
+# checks the links to other sites, and the sources of docs/research/references.bib against
+# the records they cite.
+#
+# Each check is a `make` target, so a contributor runs the same program on the same files:
+# `make docs-lint` (CONTRIBUTING.md). The tools are pinned. scripts/docs_tools.sh installs Vale
+# and lychee at the versions the repository names, each release archive checked against its
+# published sha256, and markdownlint-cli2 from a lockfile with an integrity hash for every
+# package. PyYAML and uv are pinned by version below, and cffconvert by version, with its own
+# dependencies resolved as of a date (the Makefile's `uvx --exclude-newer`).
+#
+# This is not one of the jobs `CI gate` in ci.yml waits for, on purpose. It needs the
+# network to fetch its tools, so a download that fails should show up here as a red check
+# and not hold up an unrelated merge. Whether it blocks a merge is the repository's setting
+# for required checks.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Mondays 06:13 UTC, after the weekly matrix in ci.yml (04:17) and the first run (05:41).
+    - cron: "13 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # The Makefile's tool prefix; empty so `python` resolves on PATH, as in ci.yml.
+  BIN: ""
+
+jobs:
+  checks:
+    name: Prose, structure, links and citation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # CITATION.cff must not be older than the newest release tag.
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # markdownlint-cli2 0.25.0 needs Node 22 or later.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      # PyYAML reads CITATION.cff; uv runs cffconvert (see the Makefile). Both are pinned by
+      # version, as first-run.yml pins uv.
+      - name: Install the checkers
+        run: |
+          python -m pip install --quiet "pyyaml==6.0.4" "uv==0.11.23"
+          make docs-tools
+
+      - name: Prose (Vale)
+        run: make docs-prose
+
+      - name: Markdown structure (markdownlint-cli2)
+        run: make docs-markdown
+
+      - name: Links that stay in this repository (lychee, offline)
+        run: make docs-links
+
+      - name: CITATION.cff against the release (and cffconvert)
+        run: make citation-check
+
+      # Each check above must refuse a bad page and accept a good one.
+      - name: The checks fail on purpose
+        run: make docs-guards
+
+  external-links:
+    name: Links to other sites, and the sources
+    # A site that moved or vanished is found here, once a week, not on a pull request.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Install the checkers
+        run: make docs-tools
+
+      - name: Links to other sites (lychee)
+        run: |
+          set -o pipefail
+          make docs-links-external | tee lychee-report.txt
+
+      - name: The links that failed
+        if: failure()
+        run: |
+          {
+            echo '### Links that failed'
+            echo
+            echo '```text'
+            grep -E '^\[(ERROR|TIMEOUT)\]|^\[[A-Za-z0-9/._-]+\]:$' lychee-report.txt || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The entries of docs/research/references.bib, read again from Crossref, DataCite and
+      # arXiv: a mismatch fails. Exit 3 means some source could not be reached, which says
+      # nothing about the entry, so it is shown as a warning; the run fails when not one
+      # identifier could be read, because then nothing was checked.
+      - name: References against their sources
+        if: ${{ !cancelled() }}
+        run: |
+          status=0
+          python scripts/research_refs.py --online > references.log 2>&1 || status=$?
+          cat references.log
+          summary="$(grep '^read ' references.log || true)"
+          if printf '%s\n' "$summary" | grep -q '^read 0 identifiers'; then
+            echo "::error title=Nothing was checked::$summary"
+            exit 1
+          fi
+          if [ "$status" -eq 3 ]; then
+            echo "::warning title=Some sources could not be reached::$summary"
+            exit 0
+          fi
+          exit "$status"

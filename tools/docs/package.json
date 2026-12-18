@@ -1,0 +1,9 @@
+{
+  "name": "flux-engine-docs-tools",
+  "private": true,
+  "description": "The Markdown checker the documentation checks pin; installed by scripts/docs_tools.sh.",
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "markdownlint-cli2": "0.25.0"
+  }
+}

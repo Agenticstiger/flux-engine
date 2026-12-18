@@ -1,0 +1,22 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# The names this documentation spells one way: the specification and the contract
+# format in capitals, the command in lower case, and the tools as their projects
+# write them.
+extends: substitution
+message: "Write '%s', not '%s'."
+level: error
+ignorecase: false
+swap:
+  Flux: FLUX
+  Fluid: FLUID
+  Fluxsim: fluxsim
+  Github: GitHub
+  Pypi: PyPI
+  Duckdb: DuckDB
+  DuckDb: DuckDB
+  Json: JSON
+  Yaml: YAML
+  Mcp: MCP

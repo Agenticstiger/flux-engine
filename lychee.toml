@@ -1,0 +1,28 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Links in the documentation, checked by lychee with this file. `make docs-links`
+# checks, offline, every link that stays in this repository, with its anchor, on
+# every change. `make docs-links-external` checks the links to other sites once a
+# week (.github/workflows/docs.yml), where a site that moved or vanished is found
+# without holding up a change.
+
+include_fragments = "full"
+max_retries = 3
+retry_wait_time = 2
+timeout = 20
+max_concurrency = 16
+user_agent = "flux-engine-docs-links"
+
+# 403 is a site that refuses automated readers and 429 one that asks them to slow
+# down: neither says the page is gone.
+accept = "200..=299, 403, 429"
+
+exclude = [
+  # A pattern in a command's help text, `EXPOSE_ID=file://PATH`, not a link.
+  '^file://path/?$',
+  # Placeholders in examples.
+  '^https?://(localhost|127\.0\.0\.1)([:/]|$)',
+  '^https?://([a-z0-9-]+\.)*example\.(com|org)([:/]|$)',
+]
