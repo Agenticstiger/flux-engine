@@ -52,6 +52,7 @@ from flux_engine.core.errors import FluxError
 from flux_stats import GroupStatistic, StatisticDefinition
 from flux_stats.definitions import (
     CORRELATION,
+    DAYS_BETWEEN,
     LEVEL_HISTOGRAM,
     MARGINAL_HISTOGRAM,
     MEAN,
@@ -225,6 +226,9 @@ _SCORERS: Dict[str, _Scorer] = {
         statistic, synthetic, reference
     ),
     LEVEL_HISTOGRAM.identifier: lambda statistic, synthetic, reference, width, edges: _cells(
+        statistic, synthetic, reference
+    ),
+    DAYS_BETWEEN.identifier: lambda statistic, synthetic, reference, width, edges: _cells(
         statistic, synthetic, reference
     ),
     SUPPORT.identifier: lambda statistic, synthetic, reference, width, edges: _support(

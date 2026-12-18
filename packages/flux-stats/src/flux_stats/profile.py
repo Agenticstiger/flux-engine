@@ -1022,6 +1022,21 @@ class Profile:
             for statistic in pair.statistics
         )
 
+    def date_pair_statistics(
+        self, expose_id: str, columns: Sequence[str]
+    ) -> Tuple[StatisticEntry, ...]:
+        """Every statistic of the days from the first column to the second, in that order (``datePairs``)."""
+        table = self.tables.get(expose_id)
+        if table is None:
+            return ()
+        wanted = tuple(columns)
+        return tuple(
+            statistic
+            for pair in table.date_pairs
+            if (pair.start, pair.end) == wanted
+            for statistic in pair.statistics
+        )
+
     def column(self, expose_id: str, column: str) -> Optional[ColumnEntry]:
         """One column's entry, or ``None``."""
         table = self.tables.get(expose_id)

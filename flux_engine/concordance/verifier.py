@@ -62,6 +62,7 @@ from flux_engine.core.digest import DigestRef, digest_of_stream
 from flux_engine.core.errors import FluxError
 from flux_stats import Check, StatisticDefinition, definition_for_property
 from flux_stats.cliques import edge_text
+from flux_stats.definitions import MARGINAL_HISTOGRAM
 from flux_stats.fidelity import BinsGrouping
 from flux_stats.fixedpoint import FLX_5005, require_sample
 from flux_stats.noise import sampling_widening, widening
@@ -1003,7 +1004,7 @@ def _cell_labels(kind: PropertyKind, reference: StatisticEntry) -> Tuple[str, ..
     """
     if kind is PropertyKind.LEVEL_HISTOGRAM:
         return tuple(reference.levels)
-    if kind is PropertyKind.MARGINAL_HISTOGRAM:
+    if kind in (PropertyKind.MARGINAL_HISTOGRAM, PropertyKind.DAYS_BETWEEN):
         return tuple(
             f"{render_exact(low)} to {render_exact(high)}"
             for low, high in zip(reference.bins, reference.bins[1:], strict=False)
@@ -1201,6 +1202,8 @@ class ClearProfile:
             )
         if declaration.kind is PropertyKind.RANK_CORRELATION:
             return self._rank_reference(entry)
+        if declaration.kind is PropertyKind.DAYS_BETWEEN:
+            return self._days_between_reference(entry)
         levels: Tuple[str, ...] = ()
         if declaration.kind is PropertyKind.LEVEL_HISTOGRAM:
             levels = level_cells(block.columns[declaration.columns[0]])
@@ -1290,6 +1293,57 @@ class ClearProfile:
             raise FluxError(
                 FLX_5037,
                 f"the profile holds {statistic.identifier} over this property's columns, but "
+                f"not with this property's {_listed(nearest)}",
+            )
+        raise FluxError(
+            FLX_5037,
+            f"the profile holds no {statistic.identifier} statistic over this property's columns",
+        )
+
+    def _days_between_reference(self, entry: CompiledProperty) -> StatisticEntry:
+        """The profile's histogram of the days between the property's two columns, or refuse (``FLX-5037``).
+
+        It is the ``marginalHistogram/1`` of a table's ``datePairs`` entry for the same start and end, in
+        that order, over the same bin edges (already whole days) and the same ``groupBy`` (ADR 0046). The
+        profile format is unchanged: a profile with no such entry refuses the property.
+        """
+        declaration = entry.declaration
+        statistic = definition_for_property(declaration)
+        expose_id = self.compiled.block.expose_id
+        if declaration.group_by in self.link_groupings:
+            raise FluxError(
+                FLX_5037,
+                "a daysBetween property is not grouped by a column of a linked row",
+            )
+        candidates = [
+            candidate
+            for candidate in self.profile.date_pair_statistics(expose_id, declaration.columns)
+            if candidate.identifier == MARGINAL_HISTOGRAM.identifier
+        ]
+        nearest: Optional[List[str]] = None
+        for candidate in candidates:
+            differs = [
+                name
+                for name, same in (
+                    (
+                        "groupBy",
+                        candidate.group_by == declaration.group_by
+                        and candidate.group_by_link is None
+                        and candidate.group_by_bins is None
+                        and not candidate.per,
+                    ),
+                    ("bins", candidate.bins == declaration.bins),
+                )
+                if not same
+            ]
+            if not differs:
+                return candidate
+            if nearest is None or len(differs) < len(nearest):
+                nearest = differs
+        if nearest:
+            raise FluxError(
+                FLX_5037,
+                "the profile holds a histogram of the days between this property's columns, but "
                 f"not with this property's {_listed(nearest)}",
             )
         raise FluxError(
@@ -1388,6 +1442,8 @@ class ClearProfile:
         """
         if reference.noise is None or reference.derived or reference.group_by_link is not None:
             return None
+        if entry.declaration.kind is PropertyKind.DAYS_BETWEEN:
+            return None  # a gap is read from no one column, so no column's clique answers it
         column = table.columns.get(entry.declaration.columns[0])
         if column is None:
             return None

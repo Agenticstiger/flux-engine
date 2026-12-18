@@ -51,6 +51,7 @@ from flux_stats.registry import (
 
 __all__ = [
     "CORRELATION",
+    "DAYS_BETWEEN",
     "LEVEL_HISTOGRAM",
     "MARGINAL_HISTOGRAM",
     "MEAN",
@@ -202,6 +203,23 @@ MARGINAL_HISTOGRAM = register(
         spell=_spell_bins,
         compare=_compare_bins,
         on_grid=True,
+        cell_table=True,
+    )
+)
+
+#: ``daysBetween/1`` (ADR 0046): the whole days from one DATE column to another, counted on bins of whole days.
+#: The quantities are a histogram's and are spelled as one, so a group of it is a ``marginalHistogram``
+#: group byte for byte. The edges are whole days, not grid values, so the grid moves no record across one
+#: (``on_grid`` is false), and the comparison is the histogram's total variation.
+DAYS_BETWEEN = register(
+    StatisticDefinition(
+        identifier="daysBetween/1",
+        kind="daysBetween",
+        summary="k and one record count per declared bin of whole days from the start date to the end date",
+        measure=_measure_bins,
+        spell=_spell_bins,
+        compare=_compare_bins,
+        on_grid=False,
         cell_table=True,
     )
 )

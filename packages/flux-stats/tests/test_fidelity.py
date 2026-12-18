@@ -144,7 +144,10 @@ def test_a_well_formed_block_parses() -> None:
     assert block.failure_action is FailureAction.WITHHOLD_BUNDLE
     assert block.encoding.fractional_bits == 4
     assert (block.records.minimum, block.records.maximum) == (2, 8)
-    assert {declaration.kind for declaration in block.properties} == set(PropertyKind)
+    # daysBetween needs two DATE columns this block does not have: test_days_between.py parses it.
+    assert {declaration.kind for declaration in block.properties} == set(PropertyKind) - {
+        PropertyKind.DAYS_BETWEEN
+    }
 
 
 def test_no_declared_column_is_refused_unless_the_caller_allows_it() -> None:
