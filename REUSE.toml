@@ -30,6 +30,7 @@ path = [
   "CITATION.cff",
   ".gitignore",
   ".github/**/*.md",
+  "changes/*.md",
   "docs/**",
   "skills/**",
   "e2e/aws/README.md",
