@@ -7,7 +7,7 @@ editLink: false
 
 # Sources by decision record
 
-40 of the 42 decision records cite a source outside this project. For each, the sources are grouped by what the record does with them. The entries are on the [references](./references.md) page.
+40 of the 43 decision records cite a source outside this project. For each, the sources are grouped by what the record does with them. The entries are on the [references](./references.md) page.
 
 ## [ADR 0001: diverge from Mesa for the simulation substrate](../adr/0001-diverge-from-mesa.md)
 

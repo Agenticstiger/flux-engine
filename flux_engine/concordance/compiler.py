@@ -203,6 +203,9 @@ _FORMED_INTERMEDIATES: Mapping[PropertyKind, Tuple[str, ...]] = MappingProxyType
         PropertyKind.MEAN: ("value", "sum", "meanComparison"),
         PropertyKind.MARGINAL_HISTOGRAM: ("value", "totalVariationComparison"),
         PropertyKind.LEVEL_HISTOGRAM: ("totalVariationComparison",),
+        # A day count is an integer and the edges are whole days, so no value is encoded: the
+        # comparison forms the cross-multiplied total-variation inequality alone (ADR 0046).
+        PropertyKind.DAYS_BETWEEN: ("totalVariationComparison",),
         PropertyKind.SUPPORT: (),
         PropertyKind.QUANTILE: ("value",),
         # A rank correlation forms exact integers (``S`` or ``A4``) in unbounded precision and
@@ -278,7 +281,7 @@ def property_magnitudes(
     formed = _FORMED_INTERMEDIATES[declaration.kind]
     if not formed:
         return {}
-    if declaration.kind is PropertyKind.LEVEL_HISTOGRAM:
+    if declaration.kind in (PropertyKind.LEVEL_HISTOGRAM, PropertyKind.DAYS_BETWEEN):
         # A support column has no range to bound an encoded value by, and
         # the one intermediate a level histogram forms, ``2*d*k**2``, does
         # not read one: the zero interval stands for "no value is
@@ -312,6 +315,10 @@ def _epsilon_of(block: FidelityBlock, declaration: PropertyDeclaration) -> Fract
         # Both sides are the statistic of the grid values, formed by one function, and a tie is a
         # tie on the grid (ADR 0035 decision 7): the grid is part of the definition, so it adds
         # no error to bound.
+        return epsilon_support()
+    if kind is PropertyKind.DAYS_BETWEEN:
+        # A gap is a whole number of days and every edge is one, so the grid moves no record across
+        # an edge: the bound is zero (ADR 0046).
         return epsilon_support()
     if kind is PropertyKind.SUPPORT or kind is PropertyKind.LEVEL_HISTOGRAM:
         # Neither encodes a value: a support check compares member lists,
@@ -371,7 +378,11 @@ def _compile_property(block: FidelityBlock, declaration: PropertyDeclaration) ->
         margin=margin,
         margin_units=units,
         magnitudes=MappingProxyType(dict(sorted(magnitudes.items()))),
-        edges=tuple(block.grid.quantise(edge, subject="bin edge") for edge in declaration.bins),
+        edges=(
+            tuple(int(edge) for edge in declaration.bins)
+            if declaration.kind is PropertyKind.DAYS_BETWEEN
+            else tuple(block.grid.quantise(edge, subject="bin edge") for edge in declaration.bins)
+        ),
     )
 
 

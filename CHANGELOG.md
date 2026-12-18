@@ -86,6 +86,17 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   The window lines are not run, and the report says what was not checked (`scope`, `skipped` and `fromCheckpoint` in
   `--json`); the command does not say the clone holds. Without the flag verify checks the whole clone as before, and a
   clone with no checkpoint after genesis is checked in full.
+- A fidelity property can state the days between two DATE columns: `daysBetween` declares `columns: [start, end]`,
+  `bins` of whole days, an optional `groupBy` (a support column) and a total-variation tolerance, and counts the days
+  `end - start` per bin, group by group (SEAM-FIDELITY-SPEC section 2, ADR 0046). It reads DATE columns only: a
+  TIMESTAMP column is refused with `FLX-5030`. The profile format does not change, and every `1-8-0` profile stays
+  valid: the property reads the table's `datePairs` histogram for the same two columns, and a profile without that entry
+  refuses it with `FLX-5037`. The scorecard gains a `daysBetween` row in the `temporal` dimension, and a scorecard names
+  format `1-7-0` only when it holds one; every other scorecard keeps the format it named before, byte for byte. A bundle
+  that does not declare the kind keeps its digests and plans. flux-stats gains a registered statistic, `daysBetween/1`,
+  so its next release is a minor version (ADR 0009). The how-to
+  [check transition counts and day gaps](docs/how-to/check-transition-counts-and-day-gaps.md) also shows how a
+  `levelHistogram` grouped by the state a record moves from states a transition count table, which needed no new kind.
 - The documentation has a research section, `docs/research/`: the published work the engine builds on and where it
   departs from it, the nearest other tools, benchmark results with the commands and digests that repeat them, and how
   to cite the engine. Its 168 sources are one BibTeX file, `docs/research/references.bib`, from which `make docs-gen`

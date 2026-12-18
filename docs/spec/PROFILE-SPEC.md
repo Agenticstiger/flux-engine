@@ -1667,6 +1667,17 @@ exactly, before it compares anything:
   and the check converts the profile's edges and keys before it matches them;
 - a profile that reads the column as a `number` holds days, and is read as such.
 
+**A `daysBetween` property.** The profile answers it when its table for the block's `exposeId` has a `datePairs`
+entry whose `start` and `end` are the property's `columns`, in that order, and that entry holds a
+`marginalHistogram/1` with the same bin edges, which are already whole days (no conversion applies), and the same
+`groupBy` (or none), a support column of the table. The profile's `fractionalBits` need not equal the block's.
+`groupByBins`, a link `groupBy` and a number `groupBy` are refused (`FLX-5030`). The reference group is read from that
+statistic, group by group, as for any histogram, over the cells the profile publishes. A profile without the entry,
+or whose entry lacks that histogram, refuses the property with `FLX-5037` and says which part is missing. The
+profile's `order` (the share of rows whose `end` is after, before or the same as their `start`) is not read by this
+property. **The profile format does not change:** `datePairs` is format `1-3-0`, and every profile of formats `1-3-0`
+to `1-8-0` that holds the entry answers the property.
+
 The fail-closed conditions of SEAM-FIDELITY-SPEC §5 hold on the profile's
 side as they do on a committed state's:
 
