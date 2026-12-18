@@ -26,8 +26,8 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DOCS = REPO_ROOT / "docs"
 
-#: The sections of the documentation, in Diataxis terms.
-SECTIONS = ("tutorial", "how-to", "reference", "explanation")
+#: The sections of the documentation: the four of Diataxis, and the research behind the engine.
+SECTIONS = ("tutorial", "how-to", "reference", "explanation", "research")
 
 pytestmark = pytest.mark.unit
 
@@ -334,7 +334,7 @@ def test_every_link_in_the_readme_leads_somewhere() -> None:
     assert broken == [], f"README.md links to nothing: {broken}"
 
 
-def test_the_landing_page_links_to_all_four_sections() -> None:
+def test_the_landing_page_links_to_every_section() -> None:
     linked = {(DOCS / path_part).resolve() for _target, path_part, _ in _links(DOCS / "README.md")}
     for section in SECTIONS:
         assert (DOCS / section / "README.md").resolve() in linked, section

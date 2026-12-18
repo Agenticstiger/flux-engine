@@ -30,6 +30,7 @@ install, and how a run moves through them.
 | Understand why | [Explanation](./explanation/README.md) | Background: the architecture, the loop, determinism, the seam, the evidence pack, running offline, and where FLUX fits among other tools. |
 | Read the rules | [Specifications](./spec/README.md) | What the engine must do, rule by rule: the kernel, the seam, the expression languages, the profile and the scores. |
 | See why it was decided | [Decision records](./adr/README.md) | One record per design decision, with what else was considered. |
+| Read the sources | [Research](./research/README.md) | The published work the engine builds on, how it compares, measured results with the commands to repeat them, and how to cite it. |
 
 Every command and file on the tutorial, how-to and explanation pages is run by the
 project's tests, so what you read is what the engine does. The exceptions are the lines

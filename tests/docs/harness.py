@@ -124,6 +124,10 @@ LEFT_OUT = {
     "docs/adr": "decision records, written as of their date",
     "docs/spec": "the kernel, expression and seam specifications; reference text, not a walkthrough",
     "docs/RELEASING.md": "the release procedure for maintainers",
+    "docs/research": (
+        "sources and measured results; its benchmark commands take minutes on a quiet machine, "
+        "and scripts/research_refs.py holds its references"
+    ),
 }
 
 #: Folders that another owner keeps, with checks of its own. They are left out

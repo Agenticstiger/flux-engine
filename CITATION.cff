@@ -5,6 +5,8 @@ type: software
 authors:
   - name: "The FLUX Project authors"
 repository-code: "https://github.com/Agenticstiger/flux-engine"
+repository-artifact: "https://pypi.org/project/flux-sim-engine/"
+url: "https://agenticstiger.github.io/flux/engine/"
 version: "0.17.1"
 date-released: "2026-12-18"
 license: Apache-2.0

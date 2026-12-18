@@ -97,6 +97,12 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   so its next release is a minor version (ADR 0009). The how-to
   [check transition counts and day gaps](docs/how-to/check-transition-counts-and-day-gaps.md) also shows how a
   `levelHistogram` grouped by the state a record moves from states a transition count table, which needed no new kind.
+- The documentation has a research section, `docs/research/`: the published work the engine builds on and where it
+  departs from it, the nearest other tools, benchmark results with the commands and digests that repeat them, and how
+  to cite the engine. Its 168 sources are one BibTeX file, `docs/research/references.bib`, from which `make docs-gen`
+  writes a references page and a page of sources by decision record. `scripts/research_refs.py --check` holds the
+  file to a strict subset and `--online` compares each DOI and arXiv identifier with its source's record.
+  `CITATION.cff` also names the package on PyPI and the documentation.
 
 ### Changed
 

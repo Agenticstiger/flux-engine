@@ -63,7 +63,7 @@ flowchart TB
 
 *Records stay where they live. Rows come from the contract and the bundle, and the profile only scores the run. `fluid profile` writes column metrics, a row count and, where its output checks allow, an ungrouped mean of each number column. A check on such a mean is scored; a check that reads any other statistic is refused (`FLX-5037`).*
 
-The data owner keeps the records. `fluid profile`, a command in the `profile` extra of [forge-cli](https://github.com/Agenticstiger/forge-cli), reads one table of a contract where its records live and writes a profile. Before a number leaves, it applies disclosure rules whose defaults come from ACRO, an open-source tool that helps people check statistical outputs before release: a count under 10 is withheld, and counts are rounded to a multiple of 5. These are output-checking conventions, not a privacy guarantee ([ADR 0003](../adr/0003-sdv-bsl-and-aggregate-only-rule.md)).
+The data owner keeps the records. `fluid profile`, a command in the `profile` extra of [forge-cli](https://github.com/Agenticstiger/forge-cli), reads one table of a contract where its records live and writes a profile. Before a number leaves, it applies disclosure rules whose defaults come from [ACRO](../research/references.md#acro), an open-source tool that helps people check statistical outputs before release: a count under 10 is withheld, and counts are rounded to a multiple of 5. These are output-checking conventions, not a privacy guarantee ([ADR 0003](../adr/0003-sdv-bsl-and-aggregate-only-rule.md)).
 
 Three documents cross over: the contract, the profile and the bundle. The engine does not draw rows from a profile. `fluxsim init --contract --profile` writes the Simulation's numbers from the profile's published aggregates, and its parameter register says what each number rests on: the profile, the contract, or an assumption with its reason. The numbers can also be written by hand. The engine draws the rows from those numbers and the contract, and uses the profile only to check and score the run. A Simulation that uses a profile pins it by its digest, and it can pin the contract the same way (it must, when the contract declares keys). `fluxsim` refuses a pinned document that has changed. Out come the synthetic tables, which consumers query as they would the real ones, and an evidence pack that anyone can check offline.
 
@@ -71,7 +71,7 @@ One path does not keep to this yet. A *fidelity check* compares statistics of th
 
 ## The parts you install
 
-C4 calls a separately installed piece a *container*. FLUX has five.
+[C4](../research/references.md#c4model) calls a separately installed piece a *container*. FLUX has five.
 
 | Part | What it owns | Who installs it |
 |---|---|---|
@@ -322,10 +322,11 @@ Where a pattern is borrowed, a docstring or a decision record names the source. 
 - **Pages that run.** Every command and file on these pages runs as a test (`tests/docs/`), the generated reference pages must match the code, and every link and named path must resolve.
 - **Accuracy and determinism.** Every pull request runs the digest tests on Ubuntu under Python 3.11, 3.12, 3.13 and 3.14 and on macOS under 3.12; the weekly run and each release tag run all seven combinations. The [accuracy program](../accuracy/DESIGN.md) measures whether the samplers draw from the distributions they declare and whether the fidelity check accepts and withholds when it should; PractRand tests streams that sit side by side in the seed tree, and mutation testing runs weekly on the kernel's numerics.
 - **End to end on AWS.** `e2e/aws/` plays both sides with a TPC-DS-shaped source on S3, Glue and Athena. The generator side gets only the contract, the profile and the script that writes the Simulation from them, and runs under `env -i` and, on macOS, a sandbox that refuses the network and the owner's files. Judges compare the two copies: FLUX's own `verify`, consumer queries run on both, key integrity, and optionally SDMetrics. The harness runs by hand against a sandbox account, not in CI; [its README](https://github.com/Agenticstiger/flux-engine/blob/main/e2e/aws/README.md) says how.
-- **The privacy judge.** An optional judge of the same harness runs Anonymeter's singling-out, linkability and inference attacks, with people held out of the profile as the control. The source is TPC-DS-shaped and holds no real people, so it measures the method, not a customer base, and it is not a privacy guarantee.
+- **The privacy judge.** An optional judge of the same harness runs [Anonymeter's](../research/references.md#giomi2023) singling-out, linkability and inference attacks, with people held out of the profile as the control. The source is TPC-DS-shaped and holds no real people, so it measures the method, not a customer base, and it is not a privacy guarantee.
 
 ## Read next
 
+- [Research](../research/README.md): the published work these choices rest on, measured results with the commands to repeat them, and how to cite the engine.
 - [The six-step loop](./the-six-step-loop.md): each step with its commands and files.
 - [Determinism and the seed tree](./determinism-and-the-seed-tree.md), [the FLUID seam](./the-seam.md) and [the evidence pack](./the-evidence-pack.md).
 
@@ -342,10 +343,10 @@ The specifications:
 
 The decision records:
 
-- [ADR 0001](../adr/0001-diverge-from-mesa.md): the engine writes its own scheduler, clock and seed tree instead of depending on Mesa.
-- [ADR 0002](../adr/0002-flux-expr-diverges-from-cel.md): `flux-expr/1` is a small closed grammar of its own, not CEL.
+- [ADR 0001](../adr/0001-diverge-from-mesa.md): the engine writes its own scheduler, clock and seed tree instead of depending on [Mesa](../research/references.md#terhoeven2025).
+- [ADR 0002](../adr/0002-flux-expr-diverges-from-cel.md): `flux-expr/1` is a small closed grammar of its own, not [CEL](../research/references.md#cel).
 - [ADR 0003](../adr/0003-sdv-bsl-and-aggregate-only-rule.md): aggregates only; the engine never reads a record of the data it imitates, except through `--committed-slice`, which is to move into the profiler; and the profiler's disclosure defaults.
-- [ADR 0004](../adr/0004-concordia-tinytroupe-adapt-the-pattern.md): the agentic tier adapts Concordia's and TinyTroupe's patterns and depends on neither.
+- [ADR 0004](../adr/0004-concordia-tinytroupe-adapt-the-pattern.md): the agentic tier adapts [Concordia's](../research/references.md#vezhnevets2023) and [TinyTroupe's](../research/references.md#salem2025) patterns and depends on neither.
 - [ADR 0005](../adr/0005-depend-on-flux-spec.md): the engine depends on `flux-spec`, and its vendored copy is retired.
 - [ADR 0006](../adr/0006-input-digest-is-a-closed-set.md): `inputDigest` covers a closed set of files, and the loader refuses anything else.
 - [ADR 0008](../adr/0008-flux-expr-2-derived-columns-and-rules.md): `flux-expr/2` implements FLUID SQL/1 and adds FLUX's extensions.
