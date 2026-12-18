@@ -12,6 +12,7 @@ size, hands it to the plugin's ``load_model(data)`` and answers ``loaded``, ``no
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -176,8 +177,10 @@ def test_a_second_model_ends_the_worker(site: Path) -> None:
     generator = start(site, _KEEPS)
     try:
         generator.load_model(_DESCRIPTOR, b"xyz")
-        generator._worker.put({"op": "model", "size": 3})
-        generator._worker.put_payload(b"xyz")
+        # The worker ends on the second request's header, so its payload may meet a closed pipe.
+        with contextlib.suppress(_host._Gone):
+            generator._worker.put({"op": "model", "size": 3})
+            generator._worker.put_payload(b"xyz")
         _ended(generator)
     finally:
         generator.close()
