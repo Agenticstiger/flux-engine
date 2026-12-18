@@ -364,3 +364,9 @@ $ grep -E '"(ok|exitCode)"' ../report.json
 ```
 
 See the [`ship` reference](../reference/cli/ship.md), [`FLX-8001`](../reference/errors/FLX-8001.md) and [the evidence pack](../explanation/the-evidence-pack.md).
+
+## Read next
+
+- [The evidence pack, and what it does not claim](../explanation/the-evidence-pack.md): what a recipient can check, and what the pack leaves unsaid.
+- [Score a run against a profile, in full or sampled](./score-a-run-against-a-profile.md): add the scores of a run to what you ship.
+- [fluxsim ship](../reference/cli/ship.md): every argument and option.

@@ -57,3 +57,8 @@ timings (seconds, wall clock; outside every digest):
 ```
 
 The numbers appear in the output and under `timings` in the `--json` envelope. No plan, receipt, digest or file of a run carries them, so a run's bytes are the same with and without the flag. An emit made by worker processes is one line: the time from handing its slices out to joining its lines.
+
+## Read next
+
+- [Determinism and the seed tree](../explanation/determinism-and-the-seed-tree.md): why shards and jobs give the same bytes.
+- [Load a simulation into a database](./load-a-simulation-into-a-database.md): write the rows to files or a database.

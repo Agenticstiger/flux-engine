@@ -171,3 +171,9 @@ $ fluxsim --json validate .
 ```
 
 See [the command reference](../reference/cli/README.md) for each flag, [the seam](./the-seam.md) for what the attestation file holds, and [the evidence pack](./the-evidence-pack.md) for what `ship` writes.
+
+## Read next
+
+- [Ship with evidence](../how-to/ship-with-evidence.md): the last step, in practice.
+- [Determinism and the seed tree](./determinism-and-the-seed-tree.md): why a run repeats exactly.
+- [Command line](../reference/cli/README.md): every command, its options and exit codes.

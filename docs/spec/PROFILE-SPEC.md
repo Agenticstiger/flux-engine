@@ -1,5 +1,7 @@
 # Profile document: normative specification (format 1-8-0)
 
+> **In short.** A profile is a JSON document of aggregate statistics about the data a bundle imitates, computed by a profiler where the data lives. The engine reads a profile and never a record. This page fixes format 1-8-0: what a profile may hold, and how a Simulation pins one by its digest.
+
 A profile is a JSON document of aggregate statistics about the data a bundle
 imitates. A profiler computes it where the data lives and lets out only
 aggregates (ADR 0003, as amended on 2026-11-16). The engine reads a profile,

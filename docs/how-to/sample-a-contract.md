@@ -192,3 +192,8 @@ assert document["ok"] and document["artifacts"]["ports"][0]["rows"][0]["plant_id
 ```
 
 `deadline` is seconds, checked between chunks of rows; past it the sample stops with `FLX-3417` and returns nothing partial. The engine cannot stop a thread, so a host that needs a hard limit still enforces it from outside.
+
+## Read next
+
+- [Write a bundle from a profile](./write-a-bundle-from-a-profile.md): when you also hold a profile of the data.
+- [Use the FLUID seam](./use-the-fluid-seam.md): change a contract and keep the pinned digest honest.

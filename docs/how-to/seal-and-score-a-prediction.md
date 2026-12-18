@@ -168,3 +168,8 @@ The other refusals:
 See [the evidence pack](../explanation/the-evidence-pack.md#how-a-claim-could-grow) for how
 this fits beside the pack, and the [`accuracy` reference](../reference/cli/accuracy.md) for
 every option.
+
+## Read next
+
+- [Forecast the next state and score it](./forecast-the-next-state.md): make forecasts and score them.
+- [fluxsim accuracy](../reference/cli/accuracy.md): every argument and option of the commands that seal, score and record.

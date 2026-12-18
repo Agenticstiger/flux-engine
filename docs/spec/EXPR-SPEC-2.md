@@ -1,5 +1,7 @@
 # flux-expr/2: normative specification (v0.1)
 
+> **In short.** flux-expr/2 is the expression language for the rules about valid data that a FLUID contract declares, and for the FLUX-side rules that only a generator needs. The status paragraph below lists what the engine generates from such rules today and what is still to come.
+
 **Status: accepted 2026-11-16 ([ADR 0008](../adr/0008-flux-expr-2-derived-columns-and-rules.md)). The engine
 implements the language (`flux_engine.expr2`: §2 to §5, §11 and the language's codes of §12). It also generates
 from the `derive` rules of a contract that read the row's own columns, and from difference forms over days (§6). The

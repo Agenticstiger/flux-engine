@@ -163,3 +163,9 @@ The contract's `binding` block is read for one thing: the first value of `bindin
 From FLUID 0.7.7 on, the engine reads a contract's primary and foreign keys from the contract, refuses one that does not resolve, and refuses a Simulation that restates one. The emits a Simulation generates from statistics (those with a `fidelity` block) are generated together: every key is laid out from the row index, so none repeats, and every foreign key takes a key its parent's rows hold ([KERNEL-SPEC.md](../spec/KERNEL-SPEC.md) §8.2). A relationship whose target is not generated from statistics in the same Simulation is refused ([FLX-3403](../reference/errors/FLX-3403.md)). An emit without a `fidelity` block still takes its rows from the run's moments. [Using the seam](../how-to/use-the-fluid-seam.md#keys-from-the-contract) shows a contract with keys.
 
 For more, see [using the seam](../how-to/use-the-fluid-seam.md) and [the evidence pack](./the-evidence-pack.md).
+
+## Read next
+
+- [Use the FLUID seam](../how-to/use-the-fluid-seam.md): change a contract and keep the pinned digest honest.
+- [Sample a contract](../how-to/sample-a-contract.md): make a few thousand rows in the shape of a contract, from the contract alone.
+- [Architecture and patterns](./architecture.md): how the seam fits with the other parts.

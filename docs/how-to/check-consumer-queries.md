@@ -444,3 +444,8 @@ fluxsim calibrate --fit declared --profile pinned.profile.json --held-out held-o
   move, or in a better pinned profile, never in the held-out profile, which the fit must not see.
 - The queries' rates are one measure of fit. They sit beside the scorecard's other dimensions and do not
   replace them.
+
+## Read next
+
+- [Calibrate from aggregates: declare a scorecard](./calibrate-from-aggregates.md): declare where a number came from and read its scorecard back.
+- [Ship with evidence](./ship-with-evidence.md): pack the run and hand it on.

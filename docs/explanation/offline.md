@@ -93,3 +93,9 @@ sudo unshare --net scripts/offline_journey.sh
 - A plugin run with `--generator-sandbox none` is unconfined, and a sandbox is not a promise about a plugin you have not reviewed. See above.
 
 See also [the evidence pack, and what it does not claim](./the-evidence-pack.md) and [load a simulation into a database](../how-to/load-a-simulation-into-a-database.md).
+
+## Read next
+
+- [Load a simulation into a database](../how-to/load-a-simulation-into-a-database.md): write rows to files, a database or an object store.
+- [Stream a simulation into Kafka](../how-to/stream-a-simulation-into-kafka.md): send a run's streams to Kafka topics.
+- [The evidence pack, and what it does not claim](./the-evidence-pack.md): what a pack holds, and what a recipient can check offline.

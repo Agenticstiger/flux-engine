@@ -1,5 +1,7 @@
 # The accuracy program: design
 
+> **In short.** The accuracy program measures whether the engine is right, not only whether it repeats: that its samplers draw from the distributions they declare, that the fidelity check accepts and withholds when it should, and that the seed tree's streams behave as independent streams. It runs at two tiers, and its results are measured, not established. The latest results are in [REPORT.md](REPORT.md).
+
 This note says what the accuracy program measures, how, and what has to hold
 before a result counts as a pass. The page that reports the latest results is
 [REPORT.md](REPORT.md). That page is generated from the nightly artefact and

@@ -381,3 +381,8 @@ mysink = "my_package.sink:target"
 These sink types are new and are not yet part of the governed `flux_engine.api` surface, so they may still change before they join it.
 
 Kafka topics are not a sink here. Write Parquet and load it with the tools you already use for that.
+
+## Read next
+
+- [Stream a simulation into Kafka](./stream-a-simulation-into-kafka.md): send a run's streams to Kafka topics.
+- [Runs offline: your data and your model stay yours](../explanation/offline.md): every place the network can be touched, and how to keep it off.

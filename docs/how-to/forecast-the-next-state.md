@@ -335,3 +335,8 @@ declarations above. Three things hold the series together:
 
 A Wald interval, which the effect's interval is, covers less than it says on small counts. The
 scores in the pack show that rather than hide it.
+
+## Read next
+
+- [Seal and score a prediction](./seal-and-score-a-prediction.md): seal a prediction before its outcome is known, then score it.
+- [Score a run against a profile, in full or sampled](./score-a-run-against-a-profile.md): score a run against a data owner's profile.

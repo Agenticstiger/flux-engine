@@ -1,12 +1,13 @@
 ---
 title: "Reference"
-description: "The command line, every error code, the Python API and the schemas this version validates against."
+description: "A glossary, the command line, every error code, the Python API and the schemas this version validates against."
 ---
 
 # Reference
 
 Lookup pages. Most are generated from the code, so they cannot drift from it.
 
+- [Glossary](./glossary.md): short definitions of the words these docs use, each with a link to the page that explains it.
 - [Command line](./cli/README.md): every `fluxsim` command, its options, exit codes and environment.
 - [Error codes](./errors/README.md): every `FLX-nnnn` code, one page each. `fluxsim explain FLX-nnnn` prints the same text offline.
 - [Python API](./python-api.md): `flux_engine.api` and `flux_engine.engine`, name by name.

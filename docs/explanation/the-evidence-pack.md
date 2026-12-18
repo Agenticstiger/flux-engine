@@ -286,3 +286,8 @@ it is: a precise account of what was run, and a plain list of what was not shown
 
 See also [the six-step loop](./the-six-step-loop.md) for how `ship` fits after `verify`,
 and [the command reference](../reference/cli/ship.md) for every flag.
+
+## Read next
+
+- [Ship with evidence](../how-to/ship-with-evidence.md): pack a run, pass the fidelity gate and sign the record.
+- [Score a run against a profile, in full or sampled](../how-to/score-a-run-against-a-profile.md): see how close a run is to a data owner's profile.

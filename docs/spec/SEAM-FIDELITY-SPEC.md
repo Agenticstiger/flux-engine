@@ -1,5 +1,7 @@
 # Seam generator and fidelity check: normative specification (v0.1)
 
+> **In short.** This page specifies the generator that picks how each column of a contract is drawn (section 1), the fidelity block a Simulation declares to say what its rows must look like (section 2), and the verifier, the record and the gate that check the rows when you ship (sections 5 to 7).
+
 ## 1. The contract-schema generator (`generator/`)
 
 Input: a resolved expose (`seam/contract.py: compile_expose`) → ordered columns with `LogicalType`. For each column
