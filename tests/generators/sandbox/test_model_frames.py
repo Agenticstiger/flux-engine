@@ -186,6 +186,35 @@ def test_a_second_model_ends_the_worker(site: Path) -> None:
         generator.close()
 
 
+def test_a_payload_sent_after_the_worker_ended_is_the_worker_ending_not_a_broken_pipe(
+    site: Path,
+) -> None:
+    generator = start(site, _KEEPS)
+    try:
+        generator.load_model(_DESCRIPTOR, b"xyz")
+        generator._worker.put({"op": "model", "size": 3})
+        generator._worker.process.wait(
+            timeout=30
+        )  # the worker has refused the second model and left
+        with pytest.raises(_host._Gone, match="exit status"):
+            generator._worker.put_payload(b"xyz")
+    finally:
+        generator.close()
+
+
+def test_a_model_handed_to_a_worker_that_already_ended_is_flx_3127(site: Path) -> None:
+    generator = start(site, _KEEPS)
+    try:
+        generator.load_model(_DESCRIPTOR, b"xyz")
+        generator._worker.put({"op": "model", "size": 3})
+        generator._worker.process.wait(timeout=30)
+        with pytest.raises(FluxError) as refused:
+            generator.load_model(_DESCRIPTOR, b"xyz")
+        assert refused.value.code.code == "FLX-3127"
+    finally:
+        generator.close()
+
+
 _ASYNC = """
 class Generator:
     def statement(self, request):
