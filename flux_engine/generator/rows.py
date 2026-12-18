@@ -2522,6 +2522,68 @@ def generate_row_slice(
     )
 
 
+def generate_rows_at(
+    plan: GeneratorPlan, indices: Sequence[int], *, root: SeedTreeRoot
+) -> Optional[Tuple[Tuple[Any, ...], ...]]:
+    """Rows *indices* of *plan*, each as :func:`generate_row_slice` writes it, made together.
+
+    A row is a function of the plan, the root and its number, so row ``i`` here is row
+    ``indices[i]`` of the slice that holds it. The cells come from one column pass over all the
+    rows, where a slice of one row each pays that pass's fixed cost for every row. The parent
+    rows their links reach are then made together too, and the rules are applied to each run of
+    numbers that count up by one, as a slice of those rows applies them.
+
+    ``None`` when the rows are the slices' own: a plan that is not counter based, that projects,
+    that a plugin generates or whose rules hold a window over siblings, a column the column path
+    refuses, or any failure at all. A row that raises then raises when it is read by itself, and
+    nothing here raises. *indices* are distinct, each in ``[0, plan.rows)``.
+    """
+    if (
+        not plan.counter_based
+        or plan.projection is not None
+        or plan.plugin is not None
+        or (plan.rules is not None and plan.rules.windowed)
+        or len(indices) == 0
+    ):
+        return None
+    try:
+        streams = _stream_source(plan, root, None)
+        if not isinstance(streams, CellStreams):
+            return None
+        from flux_engine.generator import columns as _columns
+
+        array = np.asarray(indices, dtype=np.int64)
+        if int(array.min()) < 0 or int(array.max()) >= plan.rows:
+            return None  # a row that does not exist raises when it is read by itself
+        drawn = _columns.column_rows_at(plan, array, streams)
+        if drawn is None:
+            return None
+        rows = _with_end_values(plan, 0, drawn, streams, array)
+        if plan.rules is None or not (plan.rules.order or plan.rules.links):
+            return rows
+        from flux_engine.generator.relations import RelationReader, make_parents_ahead
+        from flux_engine.generator.rules import apply_rules
+
+        reader = RelationReader(root)
+        reader.know(plan)
+        make_parents_ahead(plan, indices, reader)
+        out: List[Tuple[Any, ...]] = []
+        for first, stop in _runs(indices):
+            out.extend(apply_rules(plan, rows[first:stop], indices[first], root=root))
+        return tuple(out)
+    except Exception:
+        return None
+
+
+def _runs(numbers: Sequence[int]) -> Iterator[Tuple[int, int]]:
+    """The positions ``[first, stop)`` of each run of *numbers* that counts up by one."""
+    first = 0
+    for at in range(1, len(numbers) + 1):
+        if at == len(numbers) or numbers[at] != numbers[at - 1] + 1:
+            yield first, at
+            first = at
+
+
 def cells_before_rules(
     plan: GeneratorPlan,
     start: int,
@@ -2575,9 +2637,16 @@ def _cell_rows(
 
 
 def _with_end_values(
-    plan: GeneratorPlan, start: int, rows: Tuple[Tuple[Any, ...], ...], streams: _Source
+    plan: GeneratorPlan,
+    start: int,
+    rows: Tuple[Tuple[Any, ...], ...],
+    streams: _Source,
+    indices: "Optional[np.ndarray]" = None,
 ) -> Tuple[Tuple[Any, ...], ...]:
-    """*rows*, with the end value written in the end column of each ending version among them."""
+    """*rows*, with the end value written in the end column of each ending version among them.
+
+    *rows* are rows *start* onward, or the rows numbered *indices* when it is given.
+    """
     from flux_engine.generator.relations import history_pick_of, owner_of
 
     pick = history_pick_of(plan)
@@ -2586,7 +2655,9 @@ def _with_end_values(
         return rows
     reader = _relation_reader(streams, plan)
     ending = reader.ending_rows(
-        owner_of(plan), pick, np.arange(start, start + len(rows), dtype=np.int64)
+        owner_of(plan),
+        pick,
+        np.arange(start, start + len(rows), dtype=np.int64) if indices is None else indices,
     )
     if not ending.any():
         return rows
