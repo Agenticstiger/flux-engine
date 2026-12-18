@@ -77,7 +77,9 @@ from flux_engine.cli.commands.clone import (
     _cmd_clone_export,
     _cmd_clone_fork,
     _cmd_clone_gc,
+    _cmd_clone_head,
     _cmd_clone_pause,
+    _cmd_clone_prove,
     _cmd_clone_replay,
     _cmd_clone_resume,
     _cmd_clone_speed,
@@ -383,6 +385,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "speed": _cmd_clone_speed,
             "stop": _cmd_clone_stop,
             "tui": _cmd_clone_tui,
+            "prove": _cmd_clone_prove,
+            "head": _cmd_clone_head,
         }
         if args.clone_command == "entry" and getattr(args, "entry_command", None) != "add":
             _children(_children(parser)["clone"])["entry"].error(
@@ -392,7 +396,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return _run_command(clone_dispatch[args.clone_command], args)
         _children(parser)["clone"].error(
             "clone requires a subcommand: start, step, resume, status, replay, entry, verify, "
-            "export, fork, gc, try, up, pause, speed, stop, tui"
+            "export, fork, gc, try, up, pause, speed, stop, tui, prove, head"
         )
 
     if args.command == "accuracy":

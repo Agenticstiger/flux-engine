@@ -103,6 +103,14 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   writes a references page and a page of sources by decision record. `scripts/research_refs.py --check` holds the
   file to a strict subset and `--online` compares each DOI and arXiv identifier with its source's record.
   `CITATION.cff` also names the package on PyPI and the documentation.
+- `fluxsim clone prove` gives and checks proofs about a clone's tree head, and `fluxsim clone head` prints the head
+  signed. `clone prove CLONE --leaf TICK` writes a document that shows the leaf of a tick is in the tree, and
+  `--consistent-from TICK` one that shows the head at that tick is a prefix of the head now (RFC 9162). `clone prove
+  --check FILE` checks a document without the clone, and says whether the head it reaches is anchored: by the clone,
+  by `--head`, or by a signed head given with `--checkpoint` and `--trust-key`. `clone head CLONE --signing-key FILE`
+  prints the head as a C2SP checkpoint in a signed note, Ed25519, under an origin that names the clone, and
+  `clone head --check FILE --trust-key KEY` checks one. The proofs were in the engine and nothing called them. No
+  tick, leaf, head or digest changes.
 
 ### Changed
 

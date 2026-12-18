@@ -40,5 +40,8 @@ commands:
   fork        make a new clone that holds a clone's first ticks and carries on
               from them
   gc          remove the forks whose expiry has passed
+  prove       give a proof about a clone's tree head, or check one
+  head        print a clone's tree head, signed as a checkpoint, or check a
+              signed one
 
 docs: https://agenticstiger.github.io/flux/engine/reference/cli/clone.html

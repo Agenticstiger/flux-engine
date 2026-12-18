@@ -588,3 +588,39 @@ are in no leaf, manifest, checkpoint or receipt.
   the leaves through the checkpoint. Each is small beside a digest and a regeneration of every tick: a clone of 6,400
   ticks spends about 0.4 seconds on them, where the full check spends a digest and a regeneration on every tick, on
   the order of a millisecond each.
+
+## Amendment of 2026-12-18: proofs and a signed head
+
+Section 3's tree could prove inclusion and consistency, and nothing asked it to. `fluxsim clone prove` and `fluxsim
+clone head` ask it (`flux_engine/clone/prove.py`).
+
+- **Inclusion.** `clone prove CLONE --leaf TICK` writes a document: the leaf of that tick, as text, the audit path
+  (RFC 9162 section 2.1.3) and the head of the tree through the clone's last committed tick. Leaf `k` is the leaf of
+  tick `k`, and leaf 0 is genesis. The document is canonical JSON, `format: flux-clone-inclusion-proof/1`, and its
+  members are closed.
+- **Consistency.** `clone prove CLONE --consistent-from TICK` writes the proof (section 2.1.4) that the head at that
+  tick is a prefix of the head now, as `flux-clone-consistency-proof/1`.
+- **Checking.** `clone prove --check FILE` needs no clone. The leaf must be a clone leaf of the tick the document says,
+  and the path must reach the head. That says the document agrees with itself, and the report says what no trusted
+  source settled: the head it reaches, the head a consistency proof starts from, and the tick it ends at. A path does
+  not fix the size of the tree it reaches into: a leaf in a left subtree checks the same under a root whatever the
+  right side holds, so the tick a proof ends at is the document's claim until the clone or a signed head gives it.
+  The sources are the clone (whose id the document must carry), `--head` and `--old-head`, and a signed head given
+  with `--checkpoint` and the public key that signed it as `--trust-key`, under the origin of the document's clone or
+  `--origin`. Each source given is checked, and none replaces another.
+- **The signed head.** `clone head CLONE --signing-key FILE` prints the head as a C2SP `tlog-checkpoint` inside a C2SP
+  `signed-note`, signed with Ed25519: the origin line, the number of leaves (the committed tick plus one) and the
+  root in base64, then a blank line and one signature line. The origin is `flux-clone/` and the clone's id, and is
+  the name of the key; `--origin` names another. The key id is the first four bytes of the SHA-256 of the name, a
+  newline, the type byte `0x01` and the public key, as the specification has it, and `--json` prints the verifier
+  key text a signed-note reader takes. A reader checks the note against the public key it trusts, never against a
+  key the note names. `clone head --check FILE --trust-key KEY` does it, and with the clone also checks that the clone
+  has the signed head at that size. Signing keys are read as `--signing-key` is read elsewhere, as a 32-byte seed in
+  a file, raw or hex.
+- **What checks it.** The proofs are checked in the tests by a verifier written from the RFC's definitions that shares
+  no code with `tree.py`, for every leaf and every old size of trees up to 17 leaves, and a changed leaf, node, head
+  or tick fails both, as does a size that changes the shape of the path; a size that does not is the claim above, and
+  a test pins that an anchor catches it. The signature of the signed-note specification's own example note is checked
+  with `cryptography` alone, and the note this writes is read back by a second parser written in the test.
+- **Not changed.** No tick, leaf, head or digest. No new error code: a document or note that does not hold is a result
+  of the command (exit 1), not a refusal.
