@@ -317,6 +317,8 @@ class Header:
     body: Descriptor
     plain_size: int
     plain_digest: str
+    #: How many entries of the clone's log are in force at the tick: those whose ``from`` is at or before it.
+    entries: int = 0
 
 
 def _header_document(
@@ -329,13 +331,14 @@ def _header_document(
     tree_edge: Sequence[str],
     body: Descriptor,
     plain: bytes,
+    entries: int = 0,
 ) -> Dict[str, Any]:
     return {
         "arrivalCursor": 0,
         "body": body.as_document(),
         "checkpoint": CHECKPOINT_FORMAT,
         "cloneId": clone_id,
-        "entries": 0,
+        "entries": entries,
         "kernel": kernel,
         "outcomes": 0,
         "plain": {"digest": "sha256:" + sha256_hex(plain), "size": len(plain)},
@@ -359,10 +362,12 @@ def _read_header(data: bytes, tick: int, streams: Sequence[str]) -> Header:
         raise _refuse(tick, "the header does not hold exactly the members its format defines")
     if _whole(document["tick"], "the header's tick", tick) != tick:
         raise _refuse(tick, "the header is of another tick than the receipt says")
-    # Nothing commits inside a tick, and no entry or outcome exists yet: any other value is forged.
-    for name in ("arrivalCursor", "entries", "outcomes"):
+    # Nothing commits inside a tick, and no arrival or outcome exists yet: any other value is forged.
+    # The entries count is the log's own, which the clone compares with the log before it reads the body.
+    for name in ("arrivalCursor", "outcomes"):
         if _whole(document[name], name, tick) != 0:
             raise _refuse(tick, f"{name} is not 0, and nothing this engine writes sets it")
+    entries = _whole(document["entries"], "entries", tick)
     for name in ("kernel", "cloneId", "planDigest"):
         if not isinstance(document[name], str):
             raise _refuse(tick, f"{name} is not text")
@@ -405,6 +410,7 @@ def _read_header(data: bytes, tick: int, streams: Sequence[str]) -> Header:
         body=body,
         plain_size=plain_size,
         plain_digest=plain_digest,
+        entries=entries,
     )
 
 
@@ -490,6 +496,7 @@ def write_checkpoint(
     rows: Mapping[str, int],
     tree_edge: Sequence[str],
     plain: bytes,
+    entries: int = 0,
 ) -> ReceiptEntry:
     """Write the body, then the header, to *store*; the receipt entry that commits them.
 
@@ -510,6 +517,7 @@ def write_checkpoint(
         tree_edge=tree_edge,
         body=body,
         plain=plain,
+        entries=entries,
     )
     header = write_blob(store, RECORD_JSON, canonical_bytes(document))
     return ReceiptEntry(tick, head, header)

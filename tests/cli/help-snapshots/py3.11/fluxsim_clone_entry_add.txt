@@ -1,0 +1,38 @@
+usage: fluxsim clone entry add [-h] [--bundle BUNDLE] [--state-dir STATE_DIR]
+                               [-j]
+                               clone FILE
+
+Give the clone an entry from FILE, a JSON object with parameter, group and
+value: the parameter as spec.clone.open keys it, a level for each column of
+its by, and a multiplier in thousandths (1500 is 1.5 times the bundle's rate)
+or a transition row from each state the bundle allows to a weight in
+millionths that totals 1000000. The kernel sets the author, the entry's place
+in the log and the tick it takes effect from, the first one not yet generated,
+and checks the entry against its bounds: a multiplier outside times, or past
+klPerDecision or klPerWindow, is refused, and a row past klPerDecision or what
+klPerWindow leaves is pulled back towards the bundle's row. The clone must be
+one no process runs. Exit 0 when the entry is written, accepted or pulled
+back; exit 1 when the kernel refuses it or the clone directory does not hold;
+exit 2 for a FILE that is not such an object.
+
+examples:
+  # entry.json is {"parameter": "membership_version.end.hazardPerYear", "group": {"plan": "basic"}, "value": 1500}: 1.5 times the hazard
+  fluxsim clone entry add ./clone ./entry.json
+
+  # the kernel's verdict (accepted, pulledBack or refused) and the entry as written
+  fluxsim clone entry add ./clone ./entry.json --json
+
+arguments:
+  clone                 the clone directory
+  FILE                  a JSON object: parameter, group and value
+
+options:
+  -h, --help            show this help message and exit
+  --bundle BUNDLE       the bundle (default: the one the clone started from,
+                        in its source.json)
+  --state-dir STATE_DIR
+                        the run-state directory of the recorded run (default:
+                        the one the clone started from, in its source.json)
+  -j, --json            emit machine-readable JSON
+
+docs: https://agenticstiger.github.io/flux/engine/reference/cli/clone.html

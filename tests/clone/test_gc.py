@@ -217,6 +217,22 @@ def test_a_staged_leftover_of_a_cut_gc_is_finished_by_the_next(tmp_path: Path) -
     assert report.kept == ()
 
 
+def test_a_staged_leftover_named_by_itself_is_finished_as_a_sweep_of_its_folder_would(
+    tmp_path: Path,
+) -> None:
+    _make(tmp_path / "cut", expires=5)
+    staged = tmp_path / ".flux-gc-0123456789abcdef"
+    (tmp_path / "cut").rename(staged)
+    (staged / "clone.json").unlink()
+    planned = collect([staged], dry_run=True, clock=_clock())
+    assert [entry.path for entry in planned.removed] == [str(staged)]
+    assert staged.exists()
+    report = collect([staged], clock=_clock())
+    assert [entry.path for entry in report.removed] == [str(staged)]
+    assert not staged.exists()
+    assert report.kept == () and report.not_expired == ()
+
+
 def test_a_staged_leftover_holding_an_unknown_file_is_kept_with_its_file(tmp_path: Path) -> None:
     _make(tmp_path / "cut", expires=5)
     staged = tmp_path / ".flux-gc-0123456789abcdef"

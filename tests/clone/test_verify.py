@@ -124,7 +124,7 @@ def test_the_privacy_receipt_is_not_recorded_and_never_passes(
     document = verify_clone(clone, through=2, state_dir=recorded.state).as_document()
     assert document["privacyReceipt"]["status"] == "not-recorded"
     assert document["privacyReceipt"]["detail"] == "none recorded"
-    assert document["entries"] == {"status": "none", "detail": "no entries"}
+    assert document["entries"] == {"status": "none", "detail": "no entries", "count": 0}
 
 
 def test_verify_writes_nothing(recorded: Recorded, clone: Path, tmp_path: Path) -> None:

@@ -71,6 +71,7 @@ from typing import (
 )
 
 from flux_engine.clone import checkpoint as checkpoint_mod
+from flux_engine.clone import entries as entries_mod
 from flux_engine.clone import leaf as leaf_mod
 from flux_engine.clone import tree
 from flux_engine.clone.checkpoint import BodyLine, CheckpointError, ReceiptEntry, UnknownCheckpoint
@@ -82,6 +83,7 @@ from flux_engine.clone.continuation import (
     Step,
     check_step_rate,
     horizon_states,
+    retime,
     start_cursor,
 )
 from flux_engine.clone.directory import CloneDirectory, CloneDirectoryError, new_manifest
@@ -127,6 +129,8 @@ __all__ = [
     "CloneStatus",
     "CloneUsageError",
     "WallClock",
+    "EntryReport",
+    "add_entry",
     "parse_instant",
     "parse_pace",
     "replay_clone",
@@ -659,6 +663,21 @@ class _Stream:
         rows = tuple(zip(*columns, strict=True))
         return with_rules(own_plan, rows, first, root=self.root)
 
+    # -- entries --
+
+    def retime(self) -> None:
+        """Re-time each entity's open version under the law an entry has just set.
+
+        The law holds from past the lookahead of the tick before (:meth:`_World.boundary`), so every
+        step the stream has taken, written or waiting, starts before it and stays as it was. Only
+        the change of each open version, drawn when the version started, is drawn again on its
+        recorded quantile (:func:`~flux_engine.clone.continuation.retime`).
+        """
+        for entity, held in list(self.cursors.items()):
+            moved = retime(self.cont, held.steps)
+            if moved is not held.steps:
+                self.cursors[entity] = EventCursor(moved, held.record)
+
     # -- checkpoints --
 
     def snapshot(self) -> Iterator[BodyLine]:
@@ -748,6 +767,32 @@ class _World:
         self.block_digest = ""
         self.history_emit = ""
         self.simulation_id = ""
+        #: The entries log in memory, over the Simulation's ``spec.clone.open``.
+        self.book: Optional[entries_mod.EntryBook] = None
+
+    def load_entries(self, lines: Sequence[bytes]) -> List[str]:
+        """Read the stored entries log into the world's book; what does not hold in it, in words.
+
+        The world stands at genesis: each entry takes effect when :meth:`step` reaches its tick,
+        or when :meth:`restore` stands the world at a tick it is in force by.
+        """
+        assert self.book is not None
+        return self.book.load(lines)
+
+    def boundary(self, cont: Continuation, tick: int) -> int:
+        """The first instant, in *cont*'s chain unit, the law an entry sets at *tick* holds from.
+
+        One past the latest step start the tick before could take: the lookahead of every stream
+        that reads *cont*, at the end of tick ``tick - 1`` (at ``G`` for tick 1). A stream takes steps
+        past the end of a tick to find the events recorded in it, so a law that held from the tick's
+        own start would meet steps already taken under the old one.
+        """
+        end = self.g_ms + (tick - 1) * self.tick_ms
+        return 1 + max(stream._through(end) for stream in self.streams if stream.cont is cont)
+
+    def entries_through(self, tick: int) -> int:
+        """How many entries are in force by *tick*."""
+        return 0 if self.book is None else self.book.count_through(tick)
 
     def last_tick(self) -> Optional[int]:
         """The last tick whose whole lookahead is by the reach; ``None`` for no reach."""
@@ -763,9 +808,17 @@ class _World:
         a tick that ends past the reach is refused only when a change or a record does.
         """
         _, end = tick_bounds(self.g_ms, self.tick_ms, k)
+        bound: Optional[str] = None
+        if self.book is not None and self.book.at_tick(k):
+            # An entry takes effect at its tick: the law is set from past the last tick's
+            # lookahead, and each open version is re-timed on its recorded quantile.
+            self.book.compile(k)
+            for stream in self.streams:
+                stream.retime()
+            bound = self.book.digest_at(k)
         data = {stream.expose_id: stream.tick_bytes(end) for stream in self.streams}
         parts = {name: StreamTick.of(content) for name, content in data.items()}
-        return data, leaf_mod.tick_leaf(k, parts, None)
+        return data, leaf_mod.tick_leaf(k, parts, bound)
 
     def snapshot(self) -> Iterator[BodyLine]:
         """Every stream's lines, sorted by stream then entity, made one at a time."""
@@ -776,6 +829,9 @@ class _World:
         return {stream.expose_id: stream.placed for stream in self.streams}
 
     def restore(self, rows: Mapping[str, int], lines: Sequence[BodyLine], tick: int) -> None:
+        if self.book is not None and tick > 0:
+            # The cursors of the body stand under the law in force by this tick.
+            self.book.compile(tick)
         end = self.g_ms if tick == 0 else tick_bounds(self.g_ms, self.tick_ms, tick)[1]
         by_stream: Dict[str, List[BodyLine]] = {stream.expose_id: [] for stream in self.streams}
         for line in lines:
@@ -904,6 +960,13 @@ def _build(world: _World, result: Any, tick_ms: int) -> None:
         world.streams.append(
             _Stream(result, held, states[nfc(held.history.rule.emit)], world.reach)
         )
+    continuations: List[Any] = []
+    for stream in world.streams:
+        if all(stream.cont is not seen for seen in continuations):
+            continuations.append(stream.cont)
+    world.book = entries_mod.EntryBook.build(
+        result.cast.simulation, continuations, boundary=world.boundary
+    )
 
 
 # -- the directory --------------------------------------------------------------------------------
@@ -1017,6 +1080,7 @@ class _Checkpoints:
             rows=rows if rows is not None else world.rows(),
             tree_edge=["sha256:" + node.hex() for node in tree.edge_of(leaves)],
             plain=plain,
+            entries=world.entries_through(tick),
         )
         entries = checkpoint_mod.kept([item for item in self.entries if item.tick < tick] + [entry])
         directory.write_receipt(checkpoint_mod.encode_receipt(entries))
@@ -1149,6 +1213,10 @@ def _restore_latest(
             raise _checkpoint_refused(tick, "its tree edge does not give the recorded head")
         if dict(header.rows) != _rows_through(directory, tick):
             raise _checkpoint_refused(tick, "its row counts are not the segments' counts")
+        if header.entries != world.entries_through(tick):
+            raise _checkpoint_refused(
+                tick, "its count of entries is not the count the entries log has in force by it"
+            )
         lines = checkpoint_mod.read_body(
             directory.checkpoint_store,
             header,
@@ -1703,6 +1771,7 @@ def resume_clone(
             tick_ms=int(manifest["tickMs"]),
         )
         _require_same_clone(world, manifest)
+        _load_entries(world, directory.path, trim=True)
         wall = clock or WallClock()
         entries = None if from_genesis else _receipt_entries(directory)
         genesis: Optional[Tuple[Optional[bytes], Dict[str, int]]] = None
@@ -1764,6 +1833,25 @@ def resume_clone(
         )
 
 
+def _load_entries(world: _World, clone_dir: Union[str, Path], *, trim: bool = False) -> None:
+    """Read the clone's entries log into *world*; a log that does not hold is ``FLX-3408``.
+
+    With *trim*, which a writer that holds the lock passes, a part of a line left by a crash while
+    appending is cut first.
+    """
+    path = entries_mod.log_path(clone_dir)
+    try:
+        if trim:
+            entries_mod.trim_partial_line(path)
+        lines = entries_mod.read_lines(path)
+    except (entries_mod.EntryError, OSError) as error:
+        raise CloneDirectoryError(f"the entries log cannot be read: {error}") from None
+    problems = world.load_entries(lines)
+    if problems:
+        more = f" (and {len(problems) - 1} more)" if len(problems) > 1 else ""
+        raise CloneDirectoryError(f"the entries log does not hold: {problems[0]}{more}")
+
+
 def _require_same_clone(world: _World, manifest: Mapping[str, Any]) -> None:
     preimage = manifest["preimage"]
     wanted = {
@@ -1792,10 +1880,13 @@ def replay_clone(
     tick_ms: int = 86_400_000,
     simulation_id: Optional[str] = None,
     zone: Optional[str] = None,
+    entries: Union[str, Path, None] = None,
 ) -> str:
     """The head after *through* ticks, recomputed in memory from the bundle and the recorded run.
 
-    Refused (``FLX-3407``) when it is not *assert_head*. Nothing is written.
+    Refused (``FLX-3407``) when it is not *assert_head*. Nothing is written. *entries* is the
+    entries log the head was made under (a clone's ``entries.ndjson``); without it the clone is
+    taken to have no entry, and a head made under entries is not the one it gives.
     """
     if isinstance(through, bool) or through < 0:
         raise CloneUsageError(f"--through is a whole number, 0 or more: {through!r}")
@@ -1808,6 +1899,18 @@ def replay_clone(
         tick_ms=tick_ms,
     )
     _target(world, 0, through, None)
+    if entries is not None:
+        if not os.path.lexists(entries):
+            raise CloneUsageError(
+                f"the entries log {entries} does not exist; give a clone's entries.ndjson"
+            )
+        try:
+            lines = entries_mod.read_lines(entries)
+        except (entries_mod.EntryError, OSError) as error:
+            raise CloneDirectoryError(f"the entries log cannot be read: {error}") from None
+        problems = world.load_entries(lines)
+        if problems:
+            raise CloneDirectoryError(f"the entries log does not hold: {problems[0]}")
     leaves = [leaf_mod.genesis_leaf(world.run_digest)]
     for k in range(1, through + 1):
         leaves.append(world.step(k)[1])
@@ -1820,6 +1923,92 @@ def replay_clone(
             f"{_tick_text(tick_ms)}",
         )
     return found
+
+
+@dataclass(frozen=True)
+class EntryReport:
+    """What :func:`add_entry` did: the clone, the tick the entry takes effect from, and the kernel's verdict."""
+
+    clone_id: str
+    committed: int
+    from_tick: int
+    verdict: entries_mod.Verdict
+
+    def as_document(self) -> Dict[str, Any]:
+        return {
+            "cloneId": self.clone_id,
+            "committed": self.committed,
+            "from": self.from_tick,
+            **self.verdict.as_document(),
+        }
+
+
+def add_entry(
+    clone_dir: Union[str, Path],
+    parameter: str,
+    group: Mapping[str, str],
+    value: Any,
+    *,
+    author: str = "person",
+    bundle_dir: Union[str, Path, None] = None,
+    state_dir: Union[str, Path, None] = None,
+) -> EntryReport:
+    """Give a clone an entry (ADR 0043 section 6): the kernel checks it, then writes and syncs its line.
+
+    The entry takes effect from the first tick not yet generated, so the clone must be one no
+    process runs (the directory's lock is taken, and a clone that is running or paused holds it).
+    The bundle and the recorded run are read as a resume reads them, to know the parameters
+    ``spec.clone.open`` opens and the law they change, and the log written so far is held to the same
+    rules again before the new entry is judged. A refused proposal writes nothing. The tick the
+    entry is for is the report's ``from_tick``; a clone at the end of its reach takes none.
+    """
+    from flux_engine.clone.control import require_private_directory
+
+    require_private_directory(clone_dir)
+    try:
+        directory = CloneDirectory.open(clone_dir, writer=True)
+    except CloneDirectoryError as error:
+        raise CloneDirectoryError(
+            f"{error.detail}; an entry is added to a clone no process runs: stop it first"
+        ) from error
+    with directory:
+        manifest = directory.manifest
+        source = directory.read_source()
+        bundle = bundle_dir if bundle_dir is not None else source.get("bundle")
+        state = state_dir if state_dir is not None else source.get("stateDir")
+        if bundle is None:
+            raise CloneDirectoryError("the clone does not say where its bundle is; give --bundle")
+        world = _genesis(
+            bundle,
+            run_id=str(source["runId"]),
+            state_dir=state,
+            simulation_id=source.get("simulationId"),
+            zone=source.get("zone"),
+            tick_ms=int(manifest["tickMs"]),
+        )
+        _require_same_clone(world, manifest)
+        _load_entries(world, directory.path, trim=True)
+        assert world.book is not None
+        committed = directory.committed_tick()
+        tick = committed + 1
+        last = world.last_tick()
+        if last is not None and tick > last:
+            verdict = entries_mod.Verdict(
+                entries_mod.REFUSED,
+                f"the clone has reached its last tick, {last}; no later tick can hold an entry",
+            )
+        else:
+            try:
+                verdict = world.book.propose(parameter, group, value, author=author, tick=tick)
+            except entries_mod.EntryError as error:
+                raise CloneUsageError(str(error)) from None
+        if verdict.entry is not None:
+            try:
+                entries_mod.append_line(entries_mod.log_path(directory.path), verdict.entry.line())
+            except OSError as error:
+                raise CloneDirectoryError(f"the entries log cannot be written: {error}") from None
+            world.book.record(verdict.entry)
+        return EntryReport(directory.clone_id, committed, tick, verdict)
 
 
 def clone_status(clone_dir: Union[str, Path]) -> CloneStatus:

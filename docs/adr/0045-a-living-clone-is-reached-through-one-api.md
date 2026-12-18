@@ -22,10 +22,10 @@ badge's "declared numbers only" and "unverified" readings; `fluxsim mcp` (sectio
 status, peek, try), its prepare and complete tools for start (detached), pause, resume, speed and stop, the clone
 skill, and the `[mcp]` extra; and the terminal view, `clone tui`, in the `[tui]` extra (a list of the clones under a
 root, a clone's detail, the `:` palette for pause, resume, speed and stop as the `tui` surface, `?` and a footer for
-the keys, and `--read-only`, also spelled `--readonly`). The server has no tool yet for fork, export or collect, and
-none for `verify`; the palette does not offer fork yet.
+the keys, and `--read-only`, also spelled `--readonly`); the server tools and the palette entries for fork, export and
+collect (the amendment of 2026-12-17 below). The server has no tool for `verify` yet.
 
-**Not built:** the server tools and the palette entry for fork, export and collect; the Kafka target and `--local`; and the badge's "verified", which waits for a run that records a privacy receipt.
+**Not built:** the Kafka target and `--local`; and the badge's "verified", which waits for a run that records a privacy receipt.
 
 ## Context
 
@@ -169,7 +169,7 @@ socket in version 1.
 `fluxsim clone tui` lists the clones under a project root and shows each one's state, tick, ticks per second, rows
 per table, lag and badge. It finds them with the same bounded finder every surface uses, so a clone in the default
 directory of `clone up` (`.flux/clones/<name>`) is there. A `:` palette runs pause, resume, speed and stop as the `tui`
-surface; it does not offer fork yet. `?` shows the keys in force, and a footer keeps the main ones
+surface, and fork, export and collect on the selected clone (the amendment of 2026-12-17). `?` shows the keys in force, and a footer keeps the main ones
 visible. `--read-only` (also spelled `--readonly`) hides every action. It is built on Textual in a `[tui]` extra,
 imported only by this command; it reads and acts only through the stage functions the facade wraps, and its tests
 drive it headless.
@@ -198,8 +198,8 @@ extra imported only by this command.
   150 seconds for the clone to come up. A changed argument or changed content needs a new prepare. Tokens live in the server process's memory
   only, are used once, and are gone when it ends. Prepare then complete lets the host show the person the plan
   before it is carried out; the gate on writing at all is `--allow-writes`, which the person sets when they start
-  the server. Write tools carry the destructive annotation where they are. The server has no tool for forking,
-  exporting or collecting yet.
+  the server. Write tools carry the destructive annotation where they are. Forking, exporting and collecting are
+  write tools of the same two steps (the amendment of 2026-12-17).
 - **One project.** Every path argument is resolved inside the root and refused if it leaves it or crosses a link. The root is the
   project directory: the top of a file system and the user's home directory are refused as a root. The
   server opens no network connection of its own; a Kafka target is reached only through a started clone's sink, with
@@ -284,3 +284,47 @@ its description and is reviewed against this table before it merges.
 - A host that needs to steer a clone across machines: a local daemon over the same facade, then a socket, would
   replace the file as the way in.
 - A second clone kernel or a hosted clone: the badge and the records would need a field naming where the clone runs.
+
+## Amendment of 2026-12-17: fork, export and collect on the server and in the palette
+
+- **Status.** Built: the server tools `clone_fork_prepare` and `clone_fork_complete`, `clone_export_prepare` and
+  `clone_export_complete`, and `clone_collect_prepare` and `clone_collect_complete`, offered with `--allow-writes`
+  as the other write tools are; and the palette's `fork NAME [AT] [TTL]`, `export DIR [THROUGH]` and
+  `collect [dry-run]`. Each reaches the clone through the facade callables `clone_fork`, `clone_export` and
+  `clone_gc`, or the stage functions they wrap, and keeps the refusals of ADR 0043's amendment of 2026-12-03:
+  a clone that does not hold is not forked or exported (`FLX-3407`), a tick outside the committed ticks and a
+  ttl that is not a fixed duration above zero are usage errors, and a sweep removes only a fork whose expiry has
+  passed, that no process holds and that the user owns.
+- **Fork and export on the server.** The prepare step checks the tick and the ttl, and binds its token to the
+  clone's id and its head through the planned tick, as a control's token is bound; the complete step runs at that
+  tick even when the clone has run on. The new clone's directory and the export's folder are resolved inside the
+  root and refused when they are a clone or lie inside one, a run or the demo world, and a fork's must be missing
+  or empty, so a plan is not issued for a place the complete step would refuse. Both read the recorded run from the
+  state directory the clone's `source.json` names (the project's `.flux` when it names none), and only when that
+  lies inside the root and is reached through no link, so a client cannot have the server copy a run in from
+  outside the project; a clone whose recorded run is kept outside the root is refused at the prepare step. The
+  bundle is the one the clone started from, as `source.json` names it: the clone's owner wrote that file, no tool
+  writes it with a path a client chose, and the bundle is only read, to regenerate the recorded run; nothing of it
+  is returned. Neither removes anything, and neither is annotated destructive.
+- **Collect on the server.** The prepare step is a dry run of the sweep over at most 20 paths inside the root; it
+  refuses a sweep that would remove nothing, and binds its token to the set of forks it would remove, each by its
+  path and id. The complete step sweeps once more as a dry run, refuses when that set changed, and only then sweeps
+  the forks the plan named, each by its own directory, so a fork that expires between the two sweeps is not
+  removed unseen; the sweep itself checks each fork again as it removes it. A directory a cut sweep left half
+  removed, which a sweep of its folder lists among what it removes, is finished by its own path the same way:
+  `clone gc` given such a directory now finishes it, where it read it as a clone before. The complete tool is annotated
+  destructive.
+- **Waiting.** The complete steps of a fork, an export and a collect wait up to 150 seconds, as a start's does. A
+  facade call's timeout stops only the waiting, so a step whose wait ends first says that the work goes on in the
+  server, not just that it timed out.
+- **In the palette.** The three act on the selected clone, as the controls do, and are refused, as every action
+  is, by `--read-only` and on Windows. A fork named by a bare name goes where `clone up` puts a clone
+  (`.flux/clones/NAME` under the root), so it joins the list; a path, and an export's folder, are taken under the
+  root, and an absolute path, one with `..`, and a clone or a place inside one are refused before anything runs. `collect` sweeps the selected
+  clone alone, and `collect dry-run` says what it would remove. The list is looked at again after a fork and a
+  collect.
+- **Threat model.** Two rows of the table above gain these tests. Elevation of privilege (a client writes without
+  the person's choice): the six tools are absent without `--allow-writes`, each refuses without it, and a token
+  used twice, with other arguments, or for another clone or another set of forks is refused and spent.
+  Information disclosure (a client reads outside the project): a new directory or an export folder that leaves
+  the root or crosses a link is refused, and no result names a path outside the root.
