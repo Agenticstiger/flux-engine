@@ -38,10 +38,12 @@ purpose, and the checker is the point.
 from __future__ import annotations
 
 import argparse
+import datetime
 import difflib
 import http.client
 import json
 import re
+import string
 import sys
 import time
 import unicodedata
@@ -51,7 +53,7 @@ import urllib.request
 import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DOCS_ROOT = REPO_ROOT / "docs"
@@ -108,15 +110,21 @@ REQUIRED: Dict[str, Tuple[Tuple[str, ...], ...]] = {
 KNOWN_FIELDS = frozenset(
     "author editor organization title year month journal booktitle volume number pages publisher "
     "institution school address edition series doi eprint archiveprefix primaryclass url urldate "
-    "isbn version license type note shorttitle adr doc".split()
+    "isbn version license type note shorttitle match adr doc".split()
 )
 
 _ENTRY = re.compile(r"^@([A-Za-z]+)[ \t]*\{[ \t]*([^,\s{}]+)[ \t]*,", re.M)
 _FIELD = re.compile(r"\s*([A-Za-z][A-Za-z0-9_-]*)\s*=\s*")
 _KEY = re.compile(r"[a-z][a-z0-9]*")
 _DOI = re.compile(r"10\.\d{4,9}/\S+")
-_ARXIV = re.compile(r"\d{4}\.\d{4,5}")
+_ARXIV = re.compile(r"\d{2}(?:0[1-9]|1[0-2])\.\d{4,5}")  # YYMM.NNNN or YYMM.NNNNN
 _YEAR = re.compile(r"\d{4}")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_DOC_PATH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*\.md")
+#: A backslash command in a value (``\'e``, ``\textit``): the file is UTF-8, so a letter is written as it is.
+_LATEX = re.compile(r"\\(?![&%_$#{}\\])")
+#: Particles of a surname, which alone do not say two surnames are the same.
+_PARTICLES = frozenset("van von der den de del della di da du la le ter ten el al bin ibn".split())
 _ADR_TOKEN = re.compile(r"(\d{4})\s+([a-z]+)")
 
 
@@ -141,18 +149,25 @@ class Entry:
 
 
 def _braced(text: str, start: int) -> Tuple[str, int]:
-    """The text inside the braces that open at *start*, and the index after the closing one."""
+    """The text inside the braces that open at *start*, and the index after the closing one.
+
+    A backslash makes the character after it an ordinary one, so ``\\{`` and ``\\}`` are not braces,
+    and ``\\\\}`` is a backslash followed by a closing brace.
+    """
     depth = 0
-    for index in range(start, len(text)):
+    index = start
+    while index < len(text):
         char = text[index]
         if char == "\\":
+            index += 2
             continue
-        if char == "{" and text[index - 1] != "\\":
+        if char == "{":
             depth += 1
-        elif char == "}" and text[index - 1] != "\\":
+        elif char == "}":
             depth -= 1
             if depth == 0:
                 return text[start + 1 : index], index + 1
+        index += 1
     raise BibError(f"line {text.count(chr(10), 0, start) + 1}: a brace is never closed")
 
 
@@ -185,8 +200,11 @@ def parse_bib(text: str) -> List[Entry]:
             if label in fields:
                 raise BibError(f"{match.group(2)}: the field {label} appears twice")
             fields[label] = " ".join(value.split())
-            comma = re.compile(r"\s*,?").match(text, index)
-            index = comma.end() if comma else index
+            after = re.compile(r"\s*(,)?\s*").match(text, index)
+            assert after is not None  # every part of the pattern may be empty
+            index = after.end()
+            if not after.group(1) and not text.startswith("}", index):
+                raise BibError(f"{match.group(2)}: a comma is missing after the field {label}")
         closing = re.compile(r"\s*\}").match(text, index)
         if closing is None:
             raise BibError(f"{match.group(2)}: the entry does not end with a closing brace")
@@ -212,43 +230,72 @@ def _adr_tokens(value: str) -> List[Tuple[str, str]]:
 
 
 def plain(value: str) -> str:
-    """BibTeX text as plain text: the protecting braces and the common escapes taken out."""
-    value = re.sub(r"\\([&%_$#])", r"\1", value)
-    return value.replace("{", "").replace("}", "")
-
-
-def _split_authors(value: str) -> List[str]:
-    names: List[str] = []
-    depth = 0
-    current = ""
+    """BibTeX text as plain text: the grouping braces dropped, an escaped character as itself."""
+    out = []
     index = 0
     while index < len(value):
         char = value[index]
+        if char == "\\" and index + 1 < len(value) and value[index + 1] in "&%_$#{}\\":
+            out.append(value[index + 1])
+            index += 2
+        elif char in "{}":
+            index += 1
+        else:
+            out.append(char)
+            index += 1
+    return "".join(out)
+
+
+def _depth_split(text: str, separator: str) -> List[str]:
+    """*text* cut at *separator* wherever no brace is open; each part keeps its own braces."""
+    parts: List[str] = []
+    depth = 0
+    current = ""
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char == "\\" and index + 1 < len(text):
+            current += text[index : index + 2]
+            index += 2
+            continue
         depth += char == "{"
         depth -= char == "}"
-        if depth == 0 and value.startswith(" and ", index):
-            names.append(current.strip())
+        if depth == 0 and text.startswith(separator, index):
+            parts.append(current)
             current = ""
-            index += 5
+            index += len(separator)
             continue
         current += char
         index += 1
-    if current.strip():
-        names.append(current.strip())
-    return names
+    parts.append(current)
+    return parts
+
+
+def _split_authors(value: str) -> List[str]:
+    return [part.strip() for part in _depth_split(value, " and ") if part.strip()]
+
+
+def _name_parts(name: str) -> Tuple[str, str]:
+    """``(family, given)`` of one name: ``Last, First``, ``Last, Jr., First`` or ``First Last``.
+
+    A name that is one brace group, such as ``{The FLUX Project authors}``, is a body: all family.
+    """
+    name = name.strip()
+    if name.startswith("{") and name.endswith("}") and _braced(name, 0)[1] == len(name):
+        return plain(name), ""
+    segments = _depth_split(name, ",")
+    if len(segments) > 1:
+        return plain(segments[0]).strip(), plain(segments[-1]).strip()
+    words = [word for word in _depth_split(name, " ") if word]
+    return plain(words[-1]) if words else "", plain(" ".join(words[:-1]))
 
 
 def _surname(name: str) -> str:
-    if name.startswith("{") and name.endswith("}"):
-        return plain(name)
-    if "," in name:
-        return plain(name.split(",", 1)[0]).strip()
-    return plain(name.split()[-1])
+    return _name_parts(name)[0]
 
 
 def _initials(name: str) -> str:
-    given = name.split(",", 1)[1] if "," in name else " ".join(name.split()[:-1])
-    parts = [part for part in re.split(r"[\s.]+", plain(given)) if part]
+    parts = [part for part in re.split(r"[\s.]+", _name_parts(name)[1]) if part]
     return " ".join(f"{part[0]}." for part in parts)
 
 
@@ -296,7 +343,11 @@ def labels(entries: Sequence[Entry]) -> Dict[str, str]:
     for text, keys in seen.items():
         if len(keys) > 1:
             for index, key in enumerate(sorted(keys)):
-                result[key] = f"{text}{chr(ord('a') + index)}"
+                letter = string.ascii_lowercase[index % 26] * (index // 26 + 1)
+                # A letter reads as part of a year ("2014a"); after anything else it is set apart.
+                result[key] = (
+                    f"{text}{letter}" if re.search(r"\d{4}$", text) else f"{text} ({letter})"
+                )
     return result
 
 
@@ -338,11 +389,61 @@ def adr_files(docs: Path = DOCS_ROOT) -> Dict[str, Path]:
     }
 
 
+#: Words of an address that name no source: a host of many projects, a path of every site.
+_GENERIC = frozenset(
+    "github gitlab readthedocs docs index spec specification latest stable main master readme "
+    "blob tree wiki html pdf org com www".split()
+)
+
+
+def mentions(entry: Entry, text: str) -> bool:
+    """Whether *text* names the source of *entry*: by identifier, author, body, title or address.
+
+    This is what holds the ``adr`` and ``doc`` fields to the pages they name: a decision record
+    that no longer cites a source cannot stay listed as citing it. A source a page names in other
+    words than these says so in a ``match`` field, a regular expression read without regard to case.
+    A word short enough to turn up anywhere ("a", "on") never counts.
+    """
+    low = text.lower()
+    candidates: List[str] = []
+
+    def add(candidate: str, shortest: int = 3) -> None:
+        if len(candidate) >= shortest:
+            candidates.append(candidate.lower())
+
+    for name in ("doi", "eprint", "number"):
+        add(entry.get(name))
+    if entry.get("type") and entry.get("number"):
+        add(f"{plain(entry.get('type'))} {entry.get('number')}")
+        add(f"{plain(entry.get('type'))}{entry.get('number')}")
+    for author in authors_of(entry):
+        add(_surname(author))
+    for name in ("organization", "institution", "shorttitle"):
+        add(plain(entry.get(name)))
+    words = plain(entry.get("title")).lower().split(":")[0].split()
+    add(" ".join(words[:3]), 8)
+    add(words[0] if words else "", 5)
+    if entry.get("url"):
+        parts = [part for part in re.split(r"[/#?]", entry.get("url").split("://", 1)[-1]) if part]
+        host = parts[0].split(".")
+        for word in [host[-2] if len(host) > 1 else host[0], *parts[-1:]]:
+            if word.lower() not in _GENERIC:
+                add(word.rsplit(".", 1)[0] if word.endswith((".md", ".pdf", ".html")) else word, 4)
+    stem = re.sub(r"\d+$", "", entry.key)
+    for size in range(5, len(stem) + 1):
+        add(stem[:size])
+    if any(candidate in low for candidate in candidates):
+        return True
+    return bool(entry.get("match")) and re.search(entry.get("match"), text, re.I) is not None
+
+
 def problems(entries: Sequence[Entry], docs: Path = DOCS_ROOT) -> List[str]:
-    """Everything wrong with *entries* that needs no network; an empty list means sound."""
+    """Everything wrong with *entries* that needs only the files; an empty list means sound."""
     found: List[str] = []
     adrs = adr_files(docs)
     seen: Dict[str, int] = {}
+    if not entries:
+        found.append("the file holds no entry")
     keys = [entry.key for entry in entries]
     if keys != sorted(keys):
         found.append("the entries are not in key order (sort them by key)")
@@ -358,20 +459,25 @@ def problems(entries: Sequence[Entry], docs: Path = DOCS_ROOT) -> List[str]:
         if entry.kind not in REQUIRED:
             found.append(f"{where}: the type @{entry.kind} is not one of {sorted(REQUIRED)}")
             continue
-        for name in entry.fields:
+        for name, value in entry.fields.items():
             if name not in KNOWN_FIELDS:
                 found.append(f"{where}: the field {name} is not one this project reads")
+            if name != "match" and _LATEX.search(value):  # a match is a regular expression
+                found.append(
+                    f"{where}: {name} holds a backslash command; write the letter as UTF-8"
+                )
         for alternatives in REQUIRED[entry.kind]:
             if not any(entry.get(name) for name in alternatives):
                 found.append(f"{where}: needs {' or '.join(alternatives)}")
-        if entry.get("year") and not _YEAR.fullmatch(entry.get("year")):
-            found.append(f"{where}: the year is four digits")
+        year = entry.get("year")
+        if year and not (_YEAR.fullmatch(year) and 1000 <= int(year) <= 2999):
+            found.append(f"{where}: the year is four digits, from 1000 to 2999")
         if entry.get("doi") and not _DOI.fullmatch(entry.get("doi")):
             found.append(f"{where}: the doi is written 10.xxxx/yyyy, without a URL")
         if entry.get("eprint"):
             if not _ARXIV.fullmatch(entry.get("eprint")) or entry.get("archiveprefix") != "arXiv":
                 found.append(
-                    f"{where}: an eprint is a new-style arXiv identifier with archiveprefix {{arXiv}}"
+                    f"{where}: an eprint is a new-style arXiv identifier (YYMM.NNNNN) with archiveprefix {{arXiv}}"
                 )
         if entry.get("url") and not entry.get("url").startswith("https://"):
             found.append(f"{where}: the url is https")
@@ -379,18 +485,48 @@ def problems(entries: Sequence[Entry], docs: Path = DOCS_ROOT) -> List[str]:
             found.append(f"{where}: names no way to find the source (doi, eprint, url or isbn)")
         if entry.kind in ("software", "misc", "online") and not entry.get("urldate"):
             found.append(f"{where}: a web source says the day it was read (urldate, YYYY-MM-DD)")
+        if entry.get("urldate"):
+            try:
+                if not _DATE.fullmatch(entry.get("urldate")):
+                    raise ValueError(entry.get("urldate"))
+                datetime.date.fromisoformat(entry.get("urldate"))
+            except ValueError:
+                found.append(f"{where}: urldate {entry.get('urldate')!r} is not a day, YYYY-MM-DD")
+        if entry.get("match"):
+            try:
+                re.compile(entry.get("match"))
+            except re.error as error:
+                found.append(f"{where}: match is not a regular expression: {error}")
         if not entry.adrs and not entry.docs:
             found.append(f"{where}: is cited by nothing (adr or doc)")
+        numbers = [number for number, _ in entry.adrs]
+        if len(set(numbers)) != len(numbers):
+            found.append(f"{where}: adr names a decision record twice")
         for number, relation in entry.adrs:
+            if number == "????":
+                found.append(f"{where}: adr {relation!r} is not of the form 'NNNN relation'")
+                continue
             if number not in adrs:
                 found.append(f"{where}: adr {number} is not a decision record")
+            elif not mentions(entry, adrs[number].read_text(encoding="utf-8")):
+                found.append(
+                    f"{where}: ADR {number} does not mention it (add a match field if it names it otherwise)"
+                )
             if relation not in RELATIONS:
                 found.append(
                     f"{where}: adr {number} {relation}: the relation is one of {', '.join(RELATIONS)}"
                 )
+        if len(set(entry.docs)) != len(entry.docs):
+            found.append(f"{where}: doc names a page twice")
         for path in entry.docs:
-            if not (docs / path).is_file():
-                found.append(f"{where}: doc {path} is not a page")
+            page = docs / path
+            under = not (".." in path.split("/") or path.startswith("/"))
+            if not (_DOC_PATH.fullmatch(path) and under and page.is_file()):
+                found.append(f"{where}: doc {path} is not a page under docs/")
+            elif not mentions(entry, page.read_text(encoding="utf-8")):
+                found.append(
+                    f"{where}: {path} does not mention it (add a match field if it names it otherwise)"
+                )
     return found
 
 
@@ -402,8 +538,25 @@ def load(path: Path = BIB_PATH) -> List[Entry]:
 
 
 def _title_of(page: Path) -> str:
-    match = re.search(r"^title:\s*\"(.*)\"\s*$", page.read_text(encoding="utf-8"), re.M)
-    return match.group(1) if match else page.stem
+    """The title in a page's front matter, with its quotes taken off; the file's name without one."""
+    front = re.match(r"---\n(.*?)\n---\n", page.read_text(encoding="utf-8"), re.S)
+    match = re.search(r"^title:[ \t]*(.+?)[ \t]*$", front.group(1), re.M) if front else None
+    if match is None:
+        return page.stem
+    value = match.group(1)
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        inner = value[1:-1]
+        return re.sub(r'\\(["\\])', r"\1", inner) if value[0] == '"' else inner.replace("''", "'")
+    return value
+
+
+def _target(url: str) -> str:
+    """*url* as the target of a Markdown link: a space, a parenthesis or a bracket is percent-encoded."""
+    return urllib.parse.quote(url, safe=":/?#@!$&'*+,;=%-._~")
+
+
+def _link_text(text: str) -> str:
+    return _safe(text).replace("[", "\\[").replace("]", "\\]")
 
 
 def _citation(entry: Entry) -> str:
@@ -411,7 +564,7 @@ def _citation(entry: Entry) -> str:
     who = _safe(_full_authors(entry))
     parts = [f"{who} ({entry.get('year')})." if entry.get("year") else f"{who}."]
     title = _safe(plain(entry.get("title")))
-    parts.append(title if title.endswith(("?", ".")) else title + ".")
+    parts.append(title if title.endswith(("?", ".", "!")) else title + ".")
     venue = plain(entry.get("journal") or entry.get("booktitle"))
     if venue:
         detail = f"*{_safe(venue)}*"
@@ -419,6 +572,8 @@ def _citation(entry: Entry) -> str:
             detail += f" {_safe(plain(entry.get('volume')))}"
             if entry.get("number"):
                 detail += f"({_safe(plain(entry.get('number')))})"
+        elif entry.get("number"):
+            detail += f", no. {_safe(plain(entry.get('number')))}"
         if entry.get("pages"):
             detail += f", pages {_safe(plain(entry.get('pages')))}"
         parts.append(detail + ".")
@@ -435,12 +590,12 @@ def _citation(entry: Entry) -> str:
     links = []
     if entry.get("doi"):
         doi = entry.get("doi")
-        links.append(f"[doi:{doi}](https://doi.org/{doi})")
+        links.append(f"[doi:{_link_text(doi)}]({_target('https://doi.org/' + doi)})")
     if entry.get("eprint"):
         eprint = entry.get("eprint")
         links.append(f"[arXiv:{eprint}](https://arxiv.org/abs/{eprint})")
     if entry.get("url") and not entry.get("doi"):
-        links.append(f"[{_safe(_short(entry.get('url')))}]({entry.get('url')})")
+        links.append(f"[{_link_text(_short(entry.get('url')))}]({_target(entry.get('url'))})")
     if entry.get("urldate"):
         links.append(f"read {entry.get('urldate')}")
     if entry.get("note"):
@@ -462,7 +617,7 @@ def _cited_in(entry: Entry, docs: Path) -> str:
     for number, relation in entry.adrs:
         pieces.append(f"[ADR {number}](../adr/{adrs[number].name}) ({relation})")
     for path in entry.docs:
-        pieces.append(f"[{_safe(_title_of(docs / path))}](../{path})")
+        pieces.append(f"[{_link_text(_title_of(docs / path))}](../{_target(path)})")
     return "Cited in: " + ", ".join(pieces) + "."
 
 
@@ -540,7 +695,7 @@ def research_pages(docs: Path = DOCS_ROOT) -> Dict[str, str]:
     path = docs / "research" / "references.bib"
     try:
         entries = load(path)
-    except BibError as error:
+    except (BibError, OSError, UnicodeDecodeError) as error:
         raise ValueError(f"docs/research/references.bib: {error}") from None
     found = problems(entries, docs)
     if found:
@@ -557,7 +712,11 @@ Fetch = Callable[[str], Optional[bytes]]
 
 
 def fetch(url: str, *, tries: int = 3) -> Optional[bytes]:
-    """The body at *url*, or ``None`` when the source says it has none; other failures raise."""
+    """The body at *url*, or ``None`` when the source says it has none; other failures raise.
+
+    A busy or failing source (429 and 5xx), a connection that breaks, and a body that is cut short
+    are tried again, waiting as long as the source asks in ``Retry-After`` (30 seconds at most).
+    """
     request = urllib.request.Request(
         url,
         headers={
@@ -566,18 +725,24 @@ def fetch(url: str, *, tries: int = 3) -> Optional[bytes]:
         },
     )
     for attempt in range(tries):
+        delay = 2.0 * (attempt + 1)
         try:
             with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
                 return bytes(response.read())
         except urllib.error.HTTPError as error:
-            if error.code in (404, 410):
+            code = error.code
+            asked = error.headers.get("Retry-After", "") if error.headers else ""
+            error.close()
+            if code in (404, 410):
                 return None
-            if error.code not in (429, 500, 502, 503, 504) or attempt == tries - 1:
+            if code not in (429, 500, 502, 503, 504) or attempt == tries - 1:
                 raise
-        except (urllib.error.URLError, TimeoutError):
+            if asked.isdigit():
+                delay = min(30.0, float(asked))
+        except (OSError, http.client.HTTPException):  # no route, a timeout, a reset, a short body
             if attempt == tries - 1:
                 raise
-        time.sleep(2.0 * (attempt + 1))
+        time.sleep(delay)
     return None
 
 
@@ -661,28 +826,49 @@ def arxiv_record(identifier: str, get: Fetch = fetch) -> Optional[Record]:
     )
 
 
+def _same_title(wanted: str, have: str) -> bool:
+    """Whether two folded titles name one work: alike, or one is the other without its subtitle."""
+    if not wanted or not have:
+        return False
+    if difflib.SequenceMatcher(None, wanted, have).ratio() >= 0.9:
+        return True
+    short, long = sorted((wanted, have), key=len)
+    return len(short.split()) >= 3 and long.startswith(short + " ")
+
+
+def _same_surname(wanted: str, found: Sequence[str]) -> bool:
+    """Whether a source's first surnames include *wanted*: equal, or sharing a whole word of it
+    (``van der Walt`` and ``Walt``), never a fragment (``Li`` and ``Lipton``)."""
+    first = _fold(wanted)
+    mine = set(first.split()) - _PARTICLES or set(first.split())
+    for surname in found[:3]:
+        folded = _fold(surname)
+        if folded and (folded == first or mine & (set(folded.split()) - _PARTICLES)):
+            return True
+    return False
+
+
 def compare(entry: Entry, record: Record, source: str) -> List[str]:
-    """What differs between an entry and the source's record; empty means they agree."""
+    """What differs between an entry and the source's record; empty means they agree.
+
+    Letters are folded (accents off) but not transliterated, so Müller and Mueller are reported:
+    the point is that a person looks.
+    """
     found = []
-    wanted = _fold(plain(entry.get("title")))
-    have = _fold(record.title)
-    ratio = difflib.SequenceMatcher(None, wanted, have).ratio()
-    # An empty side would be "in" anything, so it never counts as a match.
-    if not have or not wanted or (ratio < 0.9 and wanted not in have and have not in wanted):
+    if not _same_title(_fold(plain(entry.get("title"))), _fold(record.title)):
         found.append(
             f"title: the entry says {plain(entry.get('title'))!r}, {source} says {record.title!r}"
         )
     names = authors_of(entry)
-    surnames = [_fold(surname) for surname in record.surnames[:3] if _fold(surname)]
-    if names and record.surnames and not names[0].startswith("{"):
-        first = _fold(_surname(names[0]))
-        if not first or not any(first in surname or surname in first for surname in surnames):
+    surnames = [surname for surname in record.surnames[:3] if _fold(surname)]
+    if names and surnames and not names[0].startswith("{"):
+        if not _same_surname(_surname(names[0]), surnames):
             found.append(
-                f"first author: the entry says {_surname(names[0])!r}, {source} says {record.surnames[:3]}"
+                f"first author: the entry says {_surname(names[0])!r}, {source} says {surnames}"
             )
     year = int(entry.get("year") or 0)
     low, high = record.years
-    if low and not low - 1 <= year <= high + 1:
+    if year and low and not low - 1 <= year <= high + 1:
         said = str(low) if low == high else f"{low} to {high}"
         found.append(f"year: the entry says {year}, {source} says {said}")
     return found
@@ -700,12 +886,13 @@ def verify_online(
     """``(mismatches, unreachable, checked)``: each entry with a DOI or an arXiv identifier is read
     from its source and compared.
 
-    Between calls it waits *pause* seconds, by default 0.3 after Crossref and 3 after arXiv, which
-    asks for three seconds between calls to its API.
+    Calls to one source are kept *pause* seconds apart, by default 0.3 for Crossref and 3 for arXiv,
+    which asks for three seconds between calls to its API; nothing waits after the last call.
     """
     mismatches: List[str] = []
     unreachable: List[str] = []
     checked = 0
+    last: Dict[str, float] = {}
     for entry in entries:
         checks: List[Tuple[str, str]] = []
         doi = entry.get("doi")
@@ -715,6 +902,10 @@ def verify_online(
         if entry.get("eprint"):
             checks.append(("arXiv", entry.get("eprint")))
         for source, identifier in checks:
+            gap = (3.0 if source == "arXiv" else 0.3) if pause is None else pause
+            wait = gap - (time.monotonic() - last[source]) if source in last else 0.0
+            if wait > 0:
+                time.sleep(wait)
             try:
                 record = _read(source, identifier, get)
             except (
@@ -722,20 +913,21 @@ def verify_online(
                 http.client.HTTPException,  # a body cut short
                 ValueError,  # a body that is not JSON
                 KeyError,  # JSON without the record's envelope
+                TypeError,  # JSON of another shape
+                AttributeError,  # JSON of another shape
+                IndexError,  # an empty list where the record's first item should be
                 ElementTree.ParseError,
             ) as error:
+                last[source] = time.monotonic()
                 unreachable.append(f"{entry.key}: could not read {source}: {error}")
                 continue
+            last[source] = time.monotonic()
             checked += 1
             if record is None:
                 mismatches.append(f"{entry.key}: {source} has no record of {identifier}")
                 continue
             for difference in compare(entry, record, source):
                 mismatches.append(f"{entry.key}: {difference}")
-            if pause is None:
-                time.sleep(3.0 if source == "arXiv" else 0.3)
-            elif pause:
-                time.sleep(pause)
     return mismatches, unreachable, checked
 
 
@@ -747,9 +939,23 @@ def _bibtex_name(person: Dict[str, str]) -> str:
     return f"{family}, {given}" if given else "{" + (person.get("name") or family) + "}"
 
 
+def _plain_text(value: str) -> str:
+    """Text copied from a source's record, safe inside a braced value: no brace of its own."""
+    return value.replace("{", "").replace("}", "")
+
+
+def _year_of(message: Dict[str, Any]) -> str:
+    for name in ("published", "issued", "published-print", "published-online"):
+        parts = (message.get(name) or {}).get("date-parts") or [[]]
+        if parts[0] and parts[0][0]:
+            return str(parts[0][0])
+    return ""
+
+
 def suggest(identifier: str, get: Fetch = fetch) -> str:
     """An entry made from the source's own record, for a person to read and complete."""
     scheme, _, value = identifier.partition(":")
+    scheme = scheme.lower()
     if scheme == "doi":
         body = get("https://api.crossref.org/works/" + urllib.parse.quote(value, safe="/"))
         if body is None:
@@ -766,13 +972,18 @@ def suggest(identifier: str, get: Fetch = fetch) -> str:
         }
         kind = kinds.get(message.get("type", ""), "misc")
         people = message.get("author") or message.get("editor") or []
-        year = (
-            (message.get("published") or message.get("issued") or {}).get("date-parts") or [[0]]
-        )[0][0]
+        year = _year_of(message)
+        if not year:
+            raise SystemExit(f"the record of {value} carries no date; write the entry by hand")
         first = _surname(_bibtex_name(people[0])).lower() if people else "unknown"
-        key = re.sub(
-            r"[^a-z]", "", unicodedata.normalize("NFKD", first).encode("ascii", "ignore").decode()
-        ) + str(year)
+        key = (
+            re.sub(
+                r"[^a-z]",
+                "",
+                unicodedata.normalize("NFKD", first).encode("ascii", "ignore").decode(),
+            )
+            + year
+        )
         rows = {
             "author": " and ".join(_bibtex_name(person) for person in people),
             "title": " ".join((message.get("title") or [""])[:1])
@@ -784,13 +995,17 @@ def suggest(identifier: str, get: Fetch = fetch) -> str:
             "number": message.get("issue", ""),
             "pages": message.get("page", ""),
             "publisher": message.get("publisher", "") if kind in ("book", "techreport") else "",
-            "year": str(year),
+            "year": year,
             "doi": value,
         }
     elif scheme == "arxiv":
         record = arxiv_record(value, get)
         if record is None:
             raise SystemExit(f"arXiv has no record of {value}")
+        if not record.names:
+            raise SystemExit(
+                f"the arXiv record of {value} names no author; write the entry by hand"
+            )
         key = re.sub(r"[^a-z]", "", record.surnames[0].lower()) + str(record.years[0])
         rows = {
             "author": " and ".join(record.names),
@@ -803,7 +1018,7 @@ def suggest(identifier: str, get: Fetch = fetch) -> str:
         kind = "article"
     else:
         raise SystemExit("--suggest takes doi:<doi> or arxiv:<id>")
-    body_lines = [f"  {name} = {{{text}}}," for name, text in rows.items() if text]
+    body_lines = [f"  {name} = {{{_plain_text(text)}}}," for name, text in rows.items() if text]
     return "\n".join([f"@{kind}{{{key},"] + body_lines + ["  adr = {},", "}"])
 
 
@@ -835,13 +1050,31 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "--only", metavar="KEY", action="append", help="with --online: only these keys"
     )
     args = parser.parse_args(argv)
+    if args.only and not args.online:
+        parser.error("--only goes with --online")
     if args.suggest:
-        print(suggest(args.suggest))
+        try:
+            print(suggest(args.suggest))
+        except (
+            OSError,
+            http.client.HTTPException,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+            IndexError,
+            ElementTree.ParseError,
+        ) as error:
+            print(f"could not read the source: {error}", file=sys.stderr)
+            return 3
         return 0
     try:
         entries = load(args.bib)
     except BibError as error:
         print(f"{args.bib}: {error}", file=sys.stderr)
+        return 1
+    except (OSError, UnicodeDecodeError) as error:
+        print(f"{args.bib}: cannot be read: {error}", file=sys.stderr)
         return 1
     found = problems(entries)
     for problem in found:
@@ -852,6 +1085,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     print(f"{args.bib}: {len(entries)} entries, all well formed")
     if not args.online:
         return 0
+    unknown = sorted(set(args.only or []) - {entry.key for entry in entries})
+    if unknown:
+        parser.error(f"--only names no entry: {', '.join(unknown)}")
     chosen = [entry for entry in entries if not args.only or entry.key in args.only]
     mismatches, unreachable, checked = verify_online(chosen)
     for line in mismatches:

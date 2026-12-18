@@ -17,7 +17,8 @@ only what the decisions say about them.
 ## The nearest projects
 
 Versions are the latest release on PyPI, and licences are as PyPI or GitHub state them, both read on
-18 December 2026.
+18 December 2026. [Where FLUX fits](../explanation/compared.md) gives the versions it read on 27 November 2026,
+so a version there can be older than the one here (Faker is an example).
 
 | Project | What it is | Latest release | Licence | What the engine took | Where it departs |
 |---|---|---|---|---|---|

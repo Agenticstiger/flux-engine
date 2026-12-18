@@ -17,7 +17,7 @@ record](../accuracy/REPORT.md) and the [fidelity bench](../accuracy/FIDELITY-BEN
 | Chain world, 54,300 rows, one job | 8.36 s | 1.79 s | 4.7 times faster | engine, after 0.17.1 |
 | Chain world, 181,000 rows, one job | 60.20 s | 6.68 s | 9.0 times faster | engine, after 0.17.1 |
 | Kafka sink, CPU time per record, JSON change events | 5.15 µs | 1.75 µs | 2.9 times less | engine, after 0.17.1 |
-| Kafka sink against a real broker, JSON change events | | 176,433 records/s | the aim of 300,000 is not met | engine, after 0.17.1 |
+| Kafka sink against a real broker, JSON change events | | 176,433 records/s | the aim stated in pull request 196, 300,000, is not met | engine, after 0.17.1 |
 | `fluid profile`, 1,000,000 rows of 16 columns | 189.43 s | 2.76 s | 69 times faster | forge-cli 0.51.0 |
 
 "After 0.17.1" marks code on `main` that the latest release does not have yet, as the rest of these pages do.
@@ -140,7 +140,8 @@ Avro does not move because the registry serializer's framing of each record domi
 
 ### Against a real broker
 
-The aim of 300,000 records per second for JSON change events against a real broker is **not met**.
+The aim that [pull request 196](https://github.com/Agenticstiger/flux-engine/pull/196) states, 300,000
+records per second for JSON change events against a real broker, is **not met**.
 Measured on the change before its last rebase onto `main`, which does not touch the sink, with `python -m tests.bench.kafka_real_broker` (the `kafka` extra and Docker; 190,000 rows and the
 best of 3 runs by default) on Apache Kafka 4.4.0, one KRaft node with 3 partitions, and the Karapace 6.2.4
 registry, both images pinned by digest in the module. The bench ran alone, with bytecode warm (load average

@@ -682,15 +682,25 @@ def result_schema_copies(source: Path = RESULT_SCHEMAS) -> Dict[str, str]:
 # --------------------------------------------------------------------------- driver
 
 
+_RESEARCH_REFS: Optional[ModuleType] = None
+
+
 def _research_refs() -> ModuleType:
-    """``scripts/research_refs.py``, loaded by path: this file is run as a script and loaded by path too."""
-    path = Path(__file__).resolve().parent / "research_refs.py"
-    spec = importlib.util.spec_from_file_location("research_refs", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    """``scripts/research_refs.py``, loaded by path once: this file is run as a script and loaded by path too."""
+    global _RESEARCH_REFS
+    if _RESEARCH_REFS is None:
+        path = Path(__file__).resolve().parent / "research_refs.py"
+        spec = importlib.util.spec_from_file_location("research_refs", path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            sys.modules.pop(spec.name, None)
+            raise
+        _RESEARCH_REFS = module
+    return _RESEARCH_REFS
 
 
 def research_pages() -> Dict[str, str]:
