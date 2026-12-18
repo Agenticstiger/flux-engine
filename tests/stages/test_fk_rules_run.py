@@ -498,3 +498,51 @@ def test_every_copy_on_a_required_foreign_key_is_checked_not_only_the_last(tmp_p
     )
     caught = _refusal(tmp_path, contract=contract)
     assert caught.startswith("FLX-6210") and "requires" in caught
+
+
+_DECIMAL_2 = '"DECIMAL(10,2)"'
+_DECIMAL_4 = '"DECIMAL(12,4)"'
+
+
+def _retyped(*, key: str = "INT", sale_day: str = "INT", return_day: str = "INT") -> str:
+    """The contract with the calendar's key, and the sale's and the return's foreign keys to it, retyped."""
+    return (
+        _contract_with(
+            "{ name: d_sk, type: INT, required: true }",
+            f"{{ name: d_sk, type: {key}, required: true }}",
+        )
+        .replace(
+            "{ name: s_day, type: INT, required: false }",
+            f"{{ name: s_day, type: {sale_day}, required: false }}",
+            1,
+        )
+        .replace(
+            "{ name: r_day, type: INT, required: false }",
+            f"{{ name: r_day, type: {return_day}, required: false }}",
+            1,
+        )
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("label", "types", "days_range"),
+    [
+        ("another kind (a decimal over an integer key)", {"return_day": _DECIMAL_4}, ""),
+        (
+            "another scale (a finer decimal over a decimal key)",
+            {"key": _DECIMAL_2, "sale_day": _DECIMAL_2, "return_day": _DECIMAL_4},
+            "max: '8.99'",
+        ),
+    ],
+)
+def test_a_foreign_key_of_another_type_than_its_key_is_refused_before_a_rule_draws_it(
+    tmp_path: Path, label: str, types: Dict[str, str], days_range: str
+) -> None:
+    """The relationship check (FLX-3403) refuses a foreign key typed unlike its key, so a bounds form never meets one.
+
+    A bounds form draws in the column's own units, which are the key's only when the type is the same;
+    a finer decimal would write values the parent does not hold.
+    """
+    caught = _refusal(tmp_path, contract=_retyped(**types), days_range=days_range)
+    assert caught.startswith("FLX-3403") and "declare both columns with one type" in caught, label
