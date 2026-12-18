@@ -42,24 +42,24 @@ firing for one subject is one row.
 
 The scenario path (`seam/mapping.py`, `stages/pipeline.py`):
 
-* **the moment is the detector fire**, not the journey transition. A transition exists only where a Journey's
+- **the moment is the detector fire**, not the journey transition. A transition exists only where a Journey's
   trigger held and a persona reaction was drawn, so journey-driven rows would silently drop every burst the
   detector found outside a journey's reach; the detection also carries its matched events, so every mapped column
   has a source.
-* **the mapping is resolved at plan time**, once per emit, by three steps in fixed order, first match wins:
-  (1) the extension block's `mapping` override; (2) the vertical's alias table (`verticals/<pack>.py`, e.g.
+- **the mapping is resolved at plan time**, once per emit, by three steps in fixed order, first match wins:
+  (1) the extension block's `mapping` override; (2) the vertical's alias table (`verticals/<pack>.py`, for example
   `subscriber_id → subject.id`, `aborted_at → event.time`, `amount → event.data.amount`, `market →
   subject.market`); (3) the column's own name, searched under `event.data.`, `subject.`, `subject.traits.` in
   that order. A **required** column no step resolves is `FLX-3302`, naming the column, before any row exists; an
   optional one renders JSON `null`.
-* **an INT column's source is checked in the same step**: it must be integral (KERNEL-SPEC §9), read off the
+- **an INT column's source is checked in the same step**: it must be integral (KERNEL-SPEC §9), read off the
   declared families and never off the values a run drew, or the emit is `FLX-3303`, naming the column and the
   source, before any row exists. A `Decimal` from an integral source reaches the renderer as the exact `int` it
   equals.
-* the moment's event is the **last** matched event of the detection: the one that completed the pattern.
-* rows are scheduled through KERNEL-SPEC §7's scheduler at `phase = EMIT`, keyed on that event's instant, and
+- the moment's event is the **last** matched event of the detection: the one that completed the pattern.
+- rows are scheduled through KERNEL-SPEC §7's scheduler at `phase = EMIT`, keyed on that event's instant, and
   written through the same `EmitWriter`; `outputDigest` is unchanged (§8 of KERNEL-SPEC, computed above the sink).
-* a declared `rows` **caps** a scenario-driven stream; a run with fewer moments emits what it has and never pads.
+- a declared `rows` **caps** a scenario-driven stream; a run with fewer moments emits what it has and never pads.
 
 **Coverage.** Whichever way an emit's rows are produced, every column has one producer, and the plan says which:
 `declared` (its entry under `fidelity.columns` decides the draw, or, for a foreign key, decides the value it then
@@ -411,6 +411,7 @@ spec:
       exposeId: payment_recovery_moment
       fluidVersion: "^0.7.3"
 ```
+
 Rules enforced by `fluxsim validate` (offline): every `column` and `groupBy` is a member of the referenced expose
 schema; every key of `extensions[...].emits` is an `exposeId` the Simulation actually emits; bins are strictly
 increasing and partition the declared range; a `levelHistogram` names a `support` column and carries no `bins`;
@@ -791,6 +792,7 @@ that reason, under the id `relationship:<name>:rule:<rule>` or `relationship:<na
 ## 5. Verifier (`concordance/verifier.py`, `ClearStatistic` backend)
 
 Inputs: the contract set (recomputes `H`, `G`), `S`, `C1`, `C2`, and D′ (recomputes D′'s statistics on the same grid and D′'s digest = `outputDigest`). Evaluates each property in the integer cross-multiplied form:
+
 - mean: `|Sx·n′ − Sx′·k| ≤ τ′·k·n′` (absolute) or the relative homogenised form;
 - total variation: `Σ_bins |n′·c − k·c′| ≤ 2·τ′·k·n′`;
 - level histogram: the same form over the declared levels, `Σ_levels |n′·c − k·c′| ≤ 2·τ′·k·n′`, with `ε = 0`;
@@ -825,6 +827,7 @@ profile path's outcomes in a scorecard per property, table, dimension and overal
   "signature": { "alg": "ed25519", "keyId", "sig" }
 }
 ```
+
 The scope statement is generated from a fixed template, never hand-edited; its `doesNotCertify` list is the
 register-discipline guard. The record is signed by the verifier key (ed25519 via `cryptography`), and travels in the
 evidence pack under `run/fidelity-record-<exposeId>.json`.

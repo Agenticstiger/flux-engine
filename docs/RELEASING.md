@@ -106,7 +106,7 @@ The package version is the set of strings below, and only that set.
    `CI gate`.
 4. **Tag the merge commit and push the tag** (see "Tags and attestations"):
 
-   ```
+   ```text
    git tag -a --no-sign vX.Y.Z -m "flux-sim-engine and flux-stats X.Y.Z" <the merge commit>
    git push origin vX.Y.Z
    ```
@@ -182,7 +182,7 @@ attests the build provenance of the four distribution files, and the
 attestation names the workflow, the repository and the commit that produced
 them. Check a downloaded file against it:
 
-```
+```text
 gh attestation verify <file> --repo Agenticstiger/flux-engine
 ```
 
@@ -277,7 +277,7 @@ artifact is kept.
 
 Nothing has been published at that point, so the fix is to move the tag:
 
-```
+```text
 git push origin :refs/tags/vX.Y.Z
 git tag -d vX.Y.Z
 # fix the pull request, merge it, then tag again

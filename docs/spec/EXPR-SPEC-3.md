@@ -137,7 +137,7 @@ No new code is raised. The codes of EXPR-SPEC-2 section 12 apply:
 | Code | When |
 |---|---|
 | `FLX-6102` | a FLUX-side rule declares a language other than `flux-expr/2` and `flux-expr/3` |
-| `FLX-6103` | `EXTRACT` or `||` in a core text, or any extension form under `flux-expr/2`; a field other than `YEAR`, `MONTH` and `DAY`; an `ADD_` call or an `EXTRACT` with the wrong shape |
+| `FLX-6103` | `EXTRACT` or `\|\|` in a core text, or any extension form under `flux-expr/2`; a field other than `YEAR`, `MONTH` and `DAY`; an `ADD_` call or an `EXTRACT` with the wrong shape |
 | `FLX-6104` | a NULL literal as the operand of `EXTRACT`, as an argument of an `ADD_` function, or as every operand of `\|\|` |
 | `FLX-6109` | an operand of another type than section 3 gives |
 | `FLX-6110` | a concatenation derived into an enum column |

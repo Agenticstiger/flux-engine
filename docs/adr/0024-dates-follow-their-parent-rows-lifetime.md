@@ -416,7 +416,7 @@ whose contract declares a range are counted against it (NULL is never outside; n
 rule has it (`>= 2001-01-01 and < 2006-01-01`, or `>= 2024-01-01` alone), while the `plan` note names the
 inclusive ends drawn (2001-01-01 to 2005-12-31):
 
-```
+```text
   ranges: <expose>.<column>: <n> of <rows> rows are outside the declared range (<range>)
 ```
 
@@ -471,7 +471,6 @@ entities of a parent that closed before that day had no room, which `plan` refus
   one version, `FLX-3403` names the range's first day beside the parents' lifetimes and says to widen the range.
 - **What moves.** A bundle whose only range on a history was such an entry's no longer records `rangeSetters`, and
   its versions keep the first starts they had before the amendment above. No released version held such a range.
-
 
 ## Amendment of 2026-11-26: a snapshot whose history sets both dates takes no lifetime
 
@@ -577,8 +576,6 @@ plan reads the first and last edges as its range (`declared_bounds`). The wideni
   a bins-only date is not widened past it, or past the days a derive over the column keeps in range, and its entry is
   left out as for a declared range.
 - **What does not move.** A bins-only column no entry asks to widen declares no `range`, and keeps its bytes.
-
-
 
 ## Amendment of 2026-11-26: `init` declares the contract's range on an order lifetime's end
 

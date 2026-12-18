@@ -54,20 +54,23 @@ that names a different kernel from its plan's is refused (`FLX-2113`).
 
 ## 3. Seed tree (`core/seedtree.py`, `flux-seed/1`)
 
-```
+```text
 effective_seed = Simulation.spec.seed if present else World.spec.seed          # both int64
 root_label     = b"flux-seed/1" + b"\x00" + H_bytes + b"\x00" + effective_seed.to_bytes(8, "big", signed=True)
 root           = int.from_bytes(sha256(root_label).digest(), "big")
 ```
+
 `H` is the contract digest of the seam (the `jcs-document` digest over the FLUID document + the `emits[]` entry +
 the declared column set, §8). When a Simulation has several `emits[]`, `H_bytes` is the sha256 of the concatenation
 of the per-emit digests in `emits[]` order. **Changing the contract changes every stream.**
 
 Stream derivation is by **path**, never by spawn order:
-```
+
+```text
 label(path) = b"\x1f".join(NFC(str(part)).encode("utf-8") for part in path)
 stream(path) = Generator(PCG64(SeedSequence(int.from_bytes(sha256(b"flux-seed/1\x00" + root_bytes + b"\x00" + label).digest(), "big"))))
 ```
+
 `PCG64` is named explicitly (never `default_rng`). numpy is used **only** as the bit source
 (`bit_generator.random_raw()`); no numpy distribution function is called on any digest path.
 
@@ -118,7 +121,7 @@ Never: `random`, `numpy.random.Generator.<distribution>`, `math.exp/log/erf` on 
 `permute(key, domain, index)` is a bijection of `[0, domain)` for every 32-byte `key`, read at one index without
 building the rest, so the value a key takes at row `i` is computed in whichever process holds row `i` (§8.2):
 
-```
+```text
 b = bit_length(domain - 1); u = b // 2; v = b - u        # left part u bits, right part v bits (FF1's split)
 x = index
 repeat:                                                   # cycle walking (Black and Rogaway, 2002)
@@ -148,6 +151,7 @@ Property: sum equals `n` exactly; invariant to input order; changing the seed ne
 ## 6. Temperature dials (`runtime/temperature.py`)
 
 A dial `t ∈ [0,1]` for an outcome with authored rate `p` over an eligible set of subjects is realised as:
+
 1. partition the eligible subjects (in canonical ordinal order) by LRM into a **frozen share** `1−t` and a
    **stochastic share** `t`;
 2. in the frozen share, exactly `LRM(count, p)` subjects (the first ones in ordinal order) get the positive outcome,
@@ -170,11 +174,13 @@ A dial `t ∈ [0,1]` for an outcome with authored rate `p` over an eligible set 
 
 Rows are emitted in scheduler order as **arrays aligned to an ordered header** taken from the expose's declared
 column order (JCS sorts object keys, so objects would erase the order):
-```
+
+```text
 header       = {"exposeId", "columns": [name...], "types": [logical type...], "contractDigest"}
 line(row)    = JCS([v1, v2, ...]) + b"\n"           # values rendered per §9
 outputDigest = "sha256:" + hex(sha256(b"flux-emit/1\x00" + JCS(header) + b"\x00" + concat(line(row) for row in rows)))
 ```
+
 Domain `jcs-ndjson-stream`. Computed **above** the sink; the sink cannot influence it. `contractDigest` is recomputed
 from the in-bundle `.fluid.yml` (`jcs-document`) and compared with the declared `provenance.contractDigest`
 (`FLX-3101` on mismatch). The seam digest `H` used in §3 is the `jcs-document` digest of
@@ -374,12 +380,14 @@ The trace is the closed list of observable decisions, each a canonical JSON obje
 Kernel internals are never traced. Component digests: `populationDigest` (cohort+market+trait ops),
 `eventDigest` (signal+detect), `journeyDigest` (transition), `deliveryDigest` (deliver+suppress), `assignmentDigest`,
 per-emit `outputDigest` (§8), `decisionsDigest` (raw bytes of `decisions.ndjson`). The run digest document:
-```
+
+```text
 {"runFormatVersion": 1, "traceVersion": "flux-trace/1", "kernelVersion": ..., "inputDigest": ..., "planDigest": ...,
  "components": {"population": ..., "events": ..., "journeys": ..., "delivery": ..., "assignment": ..., "emits": {exposeId: ...}, "decisions": ...}}
 runDigest = jcs-document digest of that document
 golden.baselineDigest ≡ runDigest
 ```
+
 A golden failure names the component that moved. `--update-golden` requires `--reason` and a
 `GOLDEN-CHANGELOG.md` row (CI-enforced).
 

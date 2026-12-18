@@ -8,7 +8,7 @@ the cold path must not carry a parser-generator dependency.
 
 ## 1. Grammar (EBNF)
 
-```
+```text
 expr        = or_expr ;
 or_expr     = and_expr , { "||" , and_expr } ;
 and_expr    = not_expr , { "&&" , not_expr } ;
@@ -56,6 +56,7 @@ evaluate to `false`, `!= null` to `true`, and `isNull()` to `true`. Methods on `
 A versioned, canonical JSON document (`attrmodel/1`) whose digest is inside `inputDigest`.
 
 ### `subject` scope: `Segment.spec.query`, `Journey` guards
+
 | path | type | source |
 |---|---|---|
 | `id` | string | subject id |
@@ -66,15 +67,18 @@ A versioned, canonical JSON document (`attrmodel/1`) whose digest is inside `inp
 | `traits.<name>` | number (scalar or normal) \| enum(levels) (categorical) | Persona trait declarations |
 | `worldview.<name>` | number | Persona worldview |
 | vertical-pack attributes (telco: `products: set<string>`, `tenureMonths: number`, `latePaymentCount: number`, `arpu: number`) | per pack | `World.spec.vertical` → `verticals/<pack>.py` (v0.1 stopgap; FLUX 0.6 RFC moves the declaration into the spec) |
+
 Bare `lifecycle`, `products`, … are sugar for `subject.<name>` where unambiguous.
 
 ### `event` scope: `Detector.pattern[].predicate`, `Journey.spec.trigger.condition`
+
 CloudEvents context: `type`, `source`, `time` (string, RFC 3339), `subject` (the subject id); payload fields typed
 from the Signal's `dataschema` when it is a bundled/fetchable JSON Schema, else from a `signalAttributes` block in
 the vertical pack (telco `sig-payment-aborted`: `amount: number`, `attempts: number`, `channel: string`). Payload
 paths are addressed as `data.<field>`; bare `amount` is sugar for `data.amount`.
 
 ### `observed` scope: `Playback.spec.personaMapping[].behaviorPattern`
+
 Aggregate features per observed subject computed by the ingest step (telco: `late_payment_count: number`,
 `tenure_months: number`, `arpu: number`). Never raw records.
 
