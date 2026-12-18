@@ -1,6 +1,6 @@
 ---
 title: "fluxsim clone"
-description: "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, start, step, replay, verify, export, fork, gc, try, tui"
+description: "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, start, step, replay, entry, verify, export, fork, gc, try, tui"
 editLink: false
 ---
 
@@ -25,6 +25,7 @@ A living clone runs the world of a recorded run on past the end of its history, 
 | [`fluxsim clone stop`](#fluxsim-clone-stop) | ask a running clone to stop |
 | [`fluxsim clone tui`](#fluxsim-clone-tui) | a terminal view of the clones under a directory |
 | [`fluxsim clone replay`](#fluxsim-clone-replay) | recompute a clone's head from the bundle and the run alone |
+| [`fluxsim clone entry`](#fluxsim-clone-entry) | change what a clone's law allows, from its next tick: entry add |
 | [`fluxsim clone verify`](#fluxsim-clone-verify) | read a clone back and check its record, its row order and its windows |
 | [`fluxsim clone export`](#fluxsim-clone-export) | write a clone, as of a tick, as a run that fluxsim verify takes |
 | [`fluxsim clone fork`](#fluxsim-clone-fork) | make a new clone that holds a clone's first ticks and carries on from them |
@@ -361,7 +362,7 @@ fluxsim clone stop ./clone
 
 ## `fluxsim clone tui`
 
-A terminal view of the clones under a root: each one's state, tick, ticks per second, rows per stream, lag and privacy badge, refreshed every second, and a detail for the one you open (enter). Press : for a command line (pause, resume, speed PACE, stop), which asks the running clone through its control file as the tui surface, and ? for the keys. It needs the [tui] extra: pip install 'flux-sim-engine[tui]'. On Windows it runs read-only.
+A terminal view of the clones under a root: each one's state, tick, ticks per second, rows per stream, lag and privacy badge, refreshed every second, and a detail for the one you open (enter). Press : for a command line that acts on the selected clone as the tui surface: pause, resume, speed PACE and stop ask the running clone through its control file; fork NAME [AT] [TTL] makes a fork of it (a bare name goes under .flux/clones in the root, a path is taken under the root); export DIR [THROUGH] writes it as a run under DIR; collect [dry-run] removes it when it is a fork whose expiry has passed. Press ? for the keys. It needs the [tui] extra: pip install 'flux-sim-engine[tui]'. On Windows it runs read-only.
 
 ### Synopsis
 
@@ -419,12 +420,30 @@ fluxsim clone replay ./bundle --run-id de72fa4b22711c52 --through 30 \
 | `--assert-head` | `sha256:HEX` | the head the replay must reproduce, as sha256:&lt;64 hex chars&gt; **(required)** |
 | `--tick` | `DURATION` | the length of a tick (default P1D) |
 | `--simulation-id` | `SIMULATION_ID` | the Simulation to clone |
+| `--entries` | `FILE` | the entries log the head was made under, a clone's entries.ndjson (default: none, for a clone no entry changed) |
 | `--state-dir` | `STATE_DIR` | run-state directory (default: ./.flux) |
 | `-j, --json` |  | emit machine-readable JSON |
 
+## `fluxsim clone entry`
+
+An entry is the only way to change a running clone's law. The Simulation's spec.clone.open names each parameter that may change and its bounds. fluxsim clone entry add CLONE FILE gives a clone no process runs an entry from its next tick: FILE is a JSON object of parameter, group and value, the kernel sets the author, the entry's place in the log and its tick, and checks it against its bounds before it writes the entry to the clone's entries.ndjson. See fluxsim clone entry add --help.
+
+### Synopsis
+
+```text
+fluxsim clone entry <command>
+```
+
+### Examples
+
+```bash
+# give a stopped clone the entry in entry.json, from its next tick
+fluxsim clone entry add ./clone ./entry.json
+```
+
 ## `fluxsim clone verify`
 
-Read a clone directory without writing to it and check it. The record: every stored stream file is digested again, the head is rebuilt, and the world is regenerated from the bundle and the recorded run, so each tick's stored bytes and leaf must equal what the bundle gives, and the head the report prints is the bundle's; when a tick is not, the report prints the stored head and says it is not the bundle's. The report gives the tick length, which the head depends on. The order: the stored rows of a tick are in record order and record times do not go back. Each window of seven days from G: the history's lines (ADR 0017 section 14) and the events' lines (ADR 0027 section 10) on the versions table as the continuation made it, one violating entity failing the line. The directory's own check also covers every committed tick's stored file, its manifest and the head, whatever --through says, and a directory that does not hold is refused (FLX-3408); the regeneration, the order and the windows run through --through. When a tick is not what the bundle gives, later ticks are not checked, and the report names them. The report names the bundle and the state directory it used, each with where it came from, and the run id, the input digest and the run digest it checked; a failing entity is named by its ordinal, never by its key. The privacy receipt (none recorded: never a pass), the entries and the statistical lines are not yet checked. Exit 0 when the record, the order and every window hold; exit 1 when one does not, and for a directory that does not hold (FLX-3408), a recorded run that does not generate again (FLX-3407) or whose files do not give its run digest (FLX-2110); exit 2 for a --through outside the committed ticks, a bundle that is not a directory and a clone with no committed tick.
+Read a clone directory without writing to it and check it. The record: every stored stream file is digested again, the head is rebuilt, and the world is regenerated from the bundle and the recorded run, so each tick's stored bytes and leaf must equal what the bundle gives, and the head the report prints is the bundle's; when a tick is not, the report prints the stored head and says it is not the bundle's. The report gives the tick length, which the head depends on. The order: the stored rows of a tick are in record order and record times do not go back. Each window of seven days from G: the history's lines (ADR 0017 section 14) and the events' lines (ADR 0027 section 10) on the versions table as the continuation made it, one violating entity failing the line. The directory's own check also covers every committed tick's stored file, its manifest and the head, whatever --through says, and a directory that does not hold is refused (FLX-3408); the regeneration, the order and the windows run through --through. When a tick is not what the bundle gives, later ticks are not checked, and the report names them. The report names the bundle and the state directory it used, each with where it came from, and the run id, the input digest and the run digest it checked; a failing entity is named by its ordinal, never by its key. The entries log is read into the regeneration and replayed under the rules that accepted it, each entry in force is named by the digest of its line, and in a window where a parameter that declares klPerWindow has an entry in force its groups are held to that cap. The privacy receipt (none recorded: never a pass) and the statistical lines are not yet checked. Exit 0 when the record, the order, the entries log and every window hold; exit 1 when one does not, and for a directory that does not hold (FLX-3408), a recorded run that does not generate again (FLX-3407) or whose files do not give its run digest (FLX-2110); exit 2 for a --through outside the committed ticks, a bundle that is not a directory and a clone with no committed tick.
 
 ### Synopsis
 

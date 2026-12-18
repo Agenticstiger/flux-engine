@@ -73,6 +73,7 @@ from flux_engine.cli.commands.accuracy import _require_rfc3339 as _require_rfc33
 from flux_engine.cli.commands.apply import _cmd_apply
 from flux_engine.cli.commands.calibrate import _cmd_calibrate, check_fit_options
 from flux_engine.cli.commands.clone import (
+    _cmd_clone_entry,
     _cmd_clone_export,
     _cmd_clone_fork,
     _cmd_clone_gc,
@@ -371,6 +372,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "resume": _cmd_clone_resume,
             "status": _cmd_clone_status,
             "replay": _cmd_clone_replay,
+            "entry": _cmd_clone_entry,
             "verify": _cmd_clone_verify,
             "export": _cmd_clone_export,
             "fork": _cmd_clone_fork,
@@ -382,11 +384,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "stop": _cmd_clone_stop,
             "tui": _cmd_clone_tui,
         }
+        if args.clone_command == "entry" and getattr(args, "entry_command", None) != "add":
+            _children(_children(parser)["clone"])["entry"].error(
+                "clone entry requires a subcommand: add"
+            )
         if args.clone_command in clone_dispatch:
             return _run_command(clone_dispatch[args.clone_command], args)
         _children(parser)["clone"].error(
-            "clone requires a subcommand: start, step, resume, status, replay, verify, export, "
-            "fork, gc, try, up, pause, speed, stop, tui"
+            "clone requires a subcommand: start, step, resume, status, replay, entry, verify, "
+            "export, fork, gc, try, up, pause, speed, stop, tui"
         )
 
     if args.command == "accuracy":

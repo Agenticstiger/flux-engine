@@ -10,6 +10,7 @@ applied once for the module. The clone has nine one-day ticks.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shutil
@@ -22,6 +23,7 @@ import pytest
 from flux_engine.clone import (
     CloneUsageError,
     WallClock,
+    cow,
     resume_clone,
     start_clone,
     verify_clone,
@@ -202,17 +204,30 @@ def test_a_directory_that_holds_something_is_refused_and_left_as_it_was(
     assert [path.name for path in target.iterdir()] == ["keep.txt"]
 
 
+def _the_disk_fills_at_tick_three(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the write of tick 3 fail, whether a fork clones its ticks or copies them."""
+    real_adopt, real_write = CloneDirectory.adopt_tick, CloneDirectory.write_tick
+
+    def adopt(
+        self: CloneDirectory, source: CloneDirectory, k: int, leaf: bytes, **kwargs: Any
+    ) -> int:
+        if k == 3:
+            raise CloneDirectoryError("the disk is full")
+        return real_adopt(self, source, k, leaf, **kwargs)
+
+    def write(self: CloneDirectory, k: int, streams: Any, leaf: bytes, **kwargs: Any) -> None:
+        if k == 3:
+            raise CloneDirectoryError("the disk is full")
+        real_write(self, k, streams, leaf, **kwargs)
+
+    monkeypatch.setattr(CloneDirectory, "adopt_tick", adopt)
+    monkeypatch.setattr(CloneDirectory, "write_tick", write)
+
+
 def test_a_failed_copy_removes_what_the_fork_made(
     recorded: Recorded, clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real = CloneDirectory.write_tick
-
-    def broken(self: CloneDirectory, k: int, streams: Any, leaf: bytes) -> None:
-        if k == 3:
-            raise CloneDirectoryError("the disk is full")
-        real(self, k, streams, leaf)
-
-    monkeypatch.setattr(CloneDirectory, "write_tick", broken)
+    _the_disk_fills_at_tick_three(monkeypatch)
     with pytest.raises(CloneDirectoryError, match="the disk is full"):
         _fork(recorded, clone, tmp_path / "made" / "fork", at=4)
     assert not (tmp_path / "made" / "fork").exists()
@@ -416,15 +431,119 @@ def test_a_failed_fork_leaves_a_folder_another_user_made_first(
     recorded: Recorded, clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _another_user_makes_first(monkeypatch, tmp_path / "a")
-    real = CloneDirectory.write_tick
-
-    def broken(self: CloneDirectory, k: int, streams: Any, leaf: bytes) -> None:
-        if k == 3:
-            raise CloneDirectoryError("the disk is full")
-        real(self, k, streams, leaf)
-
-    monkeypatch.setattr(CloneDirectory, "write_tick", broken)
+    _the_disk_fills_at_tick_three(monkeypatch)
     with pytest.raises(CloneDirectoryError, match="the disk is full"):
         _fork(recorded, clone, tmp_path / "a" / "b" / "fork", at=4)
     assert (tmp_path / "a").is_dir()
     assert not (tmp_path / "a" / "b").exists()
+
+
+# -- the files of a fork are clones where the system has them, and copies where it has not -----
+
+
+def _bytes_of_ticks(root: Path) -> Dict[str, bytes]:
+    """Every file a fork takes from its parent: the segments and the leaves, by name."""
+    return {
+        name: data
+        for name, data in _tree(root).items()
+        if name.startswith("segments") or name == "leaves.ndjson"
+    }
+
+
+def test_a_fork_made_with_clones_is_byte_for_byte_a_fork_made_with_copies(
+    recorded: Recorded, clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fork(recorded, clone, tmp_path / "cloned", at=6)
+    with monkeypatch.context() as plain:
+        plain.setattr(cow, "supported", lambda: False)
+        _fork(recorded, clone, tmp_path / "copied", at=6)
+    cloned, copied = _bytes_of_ticks(tmp_path / "cloned"), _bytes_of_ticks(tmp_path / "copied")
+    assert cloned == copied and any(name.startswith("segments") for name in cloned)
+    parent = _tree(clone)
+    for name, data in cloned.items():
+        if name.startswith("segments"):
+            assert parent[name] == data, "a fork's segment file is the parent's, byte for byte"
+    assert verify_clone(tmp_path / "cloned", state_dir=recorded.state).ok
+
+
+def test_a_fork_on_a_filesystem_that_cannot_clone_is_made_by_copying(
+    recorded: Recorded, clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*_: Any) -> None:
+        raise OSError(errno.ENOTSUP, "Operation not supported")
+
+    monkeypatch.setattr(cow, "_clone_macos", refuse)
+    monkeypatch.setattr(cow, "_clone_linux", refuse)
+    report = _fork(recorded, clone, tmp_path / "fork")
+    assert report.tick == TICKS
+    parent = _tree(clone)
+    forked = _bytes_of_ticks(tmp_path / "fork")
+    assert forked and all(parent[name] == data for name, data in forked.items())
+    assert verify_clone(tmp_path / "fork", state_dir=recorded.state).ok
+    assert [p.name for p in (tmp_path / "fork").rglob("*") if p.name.endswith(".tmp")] == []
+
+
+@pytest.mark.parametrize("cloning", [True, False], ids=["cloned", "copied"])
+def test_a_fork_flushes_the_drive_once_for_its_ticks_not_once_each(
+    recorded: Recorded,
+    clone: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cloning: bool,
+) -> None:
+    from flux_engine import safeio
+
+    real = safeio.sync_file
+    asked: "list[tuple[str, bool]]" = []
+
+    def sync_file(descriptor: int, *, to_drive: bool = False) -> None:
+        asked.append(("", to_drive))
+        real(descriptor, to_drive=to_drive)
+
+    monkeypatch.setattr(safeio, "sync_file", sync_file)
+    if not cloning:
+        monkeypatch.setattr(cow, "supported", lambda: False)
+    _fork(recorded, clone, tmp_path / "fork")
+    # One flush for the ticks at the end, and the few the checkpoints and the first writes make: far
+    # fewer than the nine ticks, where a flush at each tick would make at least nine.
+    assert 1 <= sum(1 for _, to_drive in asked if to_drive) < TICKS
+
+
+def test_on_a_volume_that_clones_a_forks_stream_files_are_clones(
+    recorded: Recorded, clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = cow.copy_file
+    made: "list[bool]" = []
+
+    def spy(source: Path, target: Path, **kwargs: Any) -> cow.CopyResult:
+        result = real(source, target, **kwargs)
+        made.append(result.cloned)
+        return result
+
+    monkeypatch.setattr(cow, "copy_file", spy)
+    _fork(recorded, clone, tmp_path / "fork", at=5)
+    streams = len(CloneDirectory.open(clone).manifest["streams"])
+    assert len(made) == 5 * streams, "each stream file of each tick is made by cow.copy_file"
+    if not any(made):
+        pytest.skip("this volume does not clone files")
+    assert all(made), "a volume that clones one file clones them all"
+
+
+def test_a_stream_file_touched_after_the_check_is_not_cloned_into_a_fork(
+    recorded: Recorded, clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if not cow.supported():
+        pytest.skip("a fork copies the bytes and checks them here")
+    real = fork_module.regenerate
+
+    def touch_after_the_check(*args: Any, **kwargs: Any) -> Any:
+        found = real(*args, **kwargs)
+        touched = _stream(clone, 2)
+        stamp = touched.stat().st_mtime_ns + 1_000_000_000
+        os.utime(touched, ns=(stamp, stamp))
+        return found
+
+    monkeypatch.setattr(fork_module, "regenerate", touch_after_the_check)
+    with pytest.raises(CloneDirectoryError, match="EIO"):
+        _fork(recorded, clone, tmp_path / "fork", at=4)
+    assert not (tmp_path / "fork").exists()

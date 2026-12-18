@@ -50,9 +50,18 @@ history), never by its key. Entities the window did not touch are not read again
 **Memory.** The recorded history's rows are held, as ``fluxsim verify`` holds them. Stored event rows
 are read one tick at a time and only the current window's are kept.
 
+**The entries log and the divergence line** (ADR 0043 sections 6 and 8). The clone's ``entries.ndjson``
+is read into the regenerated world, so every tick is regenerated under the entries in force at it
+and its leaf binds their digest: a deleted, changed or reordered entry fails the record line at its
+tick. The log itself is replayed under the rules that accepted it (shape, ``seq`` and ``from``, the
+range of each multiplier, the groups of a parameter, the caps), and a log that does not hold fails
+the entries line. Each window's ``divergence:klPerWindow`` line sums, for each parameter that
+declares ``klPerWindow``, the divergence from the bundle of every group's law in force at the
+window's end and fails when it passes the cap, which only a damaged log can show. Each entry in
+force is named by the digest of its line.
+
 **Not yet checked.** The privacy receipt (a ``flux-clone-leaf/1`` genesis leaf carries none, so the
-line says "none recorded" and is never a pass), the entries and the divergence line (no entries log
-exists: "no entries"), and the statistical lines.
+line says "none recorded" and is never a pass) and the statistical lines.
 """
 
 from __future__ import annotations
@@ -78,6 +87,7 @@ from typing import (
     Union,
 )
 
+from flux_engine.clone import entries as entries_mod
 from flux_engine.clone import leaf as leaf_mod
 from flux_engine.clone.continuation import END_CLOSE, Step
 from flux_engine.clone.deltas import CLOSE, version_deltas
@@ -95,6 +105,7 @@ from flux_engine.concordance.history_checks import history_shares, moment_ms, op
 from flux_engine.concordance.projection_checks import entity_columns, events_shares
 from flux_engine.concordance.rule_shares import stored_rows
 from flux_engine.concordance.shares import Holds
+from flux_engine.core.canonical import sha256_hex
 from flux_engine.core.digest import digest_of_document
 from flux_engine.core.errors import FluxError
 from flux_engine.expr2.check import PREDICATE, check
@@ -126,6 +137,9 @@ __all__ = [
 
 #: A window is seven days (``P7D``) of ticks, laid from ``G``, until a spec pin reads ``spec.clone.window``.
 WINDOW_MS = 7 * DAY_MS
+
+#: The name of the window line that holds the groups of each capped parameter to ``klPerWindow``.
+DIVERGENCE_LINE = "divergence:klPerWindow"
 
 PASS = "pass"
 FAIL = "fail"
@@ -211,18 +225,24 @@ class WindowReport:
     last: int
     partial: bool
     lines: Mapping[str, LineResult]
+    #: For each parameter with an entry in force at the window's end: the divergence from the bundle
+    #: of its groups' law, in nats, and the cap per window it is held to (``None`` for none).
+    divergence: Tuple[Mapping[str, Optional[str]], ...] = ()
 
     @property
     def ok(self) -> bool:
         return all(line.status == PASS for line in self.lines.values())
 
     def as_document(self) -> Dict[str, Any]:
-        return {
+        document: Dict[str, Any] = {
             "window": self.window,
             "ticks": [self.first, self.last],
             "partial": self.partial,
             "lines": {name: line.as_document() for name, line in self.lines.items()},
         }
+        if self.divergence:
+            document["divergence"] = [dict(held) for held in self.divergence]
+        return document
 
 
 @dataclass(frozen=True)
@@ -319,9 +339,10 @@ class VerifyReport:
     privacy_receipt: Mapping[str, str] = field(
         default_factory=lambda: {"status": NOT_RECORDED, "detail": "none recorded"}
     )
-    #: No entries log exists yet, so the divergence line has nothing to read.
-    entries: Mapping[str, str] = field(
-        default_factory=lambda: {"status": "none", "detail": "no entries"}
+    #: The entries line: ``none`` for a clone with no entry, else ``pass`` or ``fail`` (a log that
+    #: does not hold), with the count and each entry in force named by the digest of its line.
+    entries: Mapping[str, Any] = field(
+        default_factory=lambda: {"status": "none", "detail": "no entries", "count": 0}
     )
 
     @property
@@ -344,10 +365,11 @@ class VerifyReport:
 
     @property
     def ok(self) -> bool:
-        """Whether the record, the order and every window's lines hold. The two lines not yet checked do not decide."""
+        """Whether the record, the order, the entries log and every window's lines hold. The privacy receipt, not yet checked, does not decide."""
         return (
             self.record.status == PASS
             and self.order.status == PASS
+            and self.entries.get("status") != FAIL
             and all(window.ok for window in self.windows)
         )
 
@@ -876,6 +898,63 @@ def verify_clone(
     return regenerate(clone_dir, through=through, bundle_dir=bundle_dir, state_dir=state_dir).report
 
 
+def _read_entries(world: _World, directory: CloneDirectory) -> Tuple[List[bytes], List[str]]:
+    """The stored entries log, read into *world*'s book; its lines and what does not hold in it.
+
+    An unreadable log (a link, a file too large) is a directory that does not hold; a log that
+    reads but breaks a rule is a problem the entries line reports, and the book keeps the entries
+    that read so the ticks are still regenerated under them.
+    """
+    try:
+        lines = entries_mod.read_lines(entries_mod.log_path(directory.path))
+    except (entries_mod.EntryError, OSError) as error:
+        raise CloneDirectoryError(f"the entries log cannot be read: {error}") from None
+    return lines, world.load_entries(lines)
+
+
+def _entries_line(
+    world: _World, stored: Sequence[bytes], problems: Sequence[str], last: int, committed: int
+) -> Dict[str, Any]:
+    """The report's entries line: ``none``, or ``pass`` / ``fail`` for the log, with each entry in force by *last* named by its digest."""
+    book = world.book
+    assert book is not None
+    found = list(problems)
+    for entry in book.entries:
+        if entry.from_tick > committed + 1:
+            found.append(
+                f"entry {entry.seq}: from {entry.from_tick} is past the next tick, {committed + 1}"
+            )
+    if not stored and not found:
+        return {"status": "none", "detail": "no entries", "count": 0}
+    forced = book.through(last)
+    named = [
+        {
+            "seq": entry.seq,
+            "from": entry.from_tick,
+            "author": entry.author,
+            "parameter": entry.parameter,
+            "digest": "sha256:" + sha256_hex(entry.line()),
+        }
+        for entry in forced
+    ]
+    status = FAIL if found else PASS
+    detail = (
+        found[0] + (f" (and {len(found) - 1} more)" if len(found) > 1 else "")
+        if found
+        else (
+            f"{len(stored)} {'entry' if len(stored) == 1 else 'entries'}, "
+            f"{len(forced)} in force by tick {last}"
+        )
+    )
+    return {
+        "status": status,
+        "detail": detail,
+        "count": len(stored),
+        "inForce": named,
+        "problems": found,
+    }
+
+
 @dataclass(frozen=True)
 class Regenerated:
     """A verify's report with the world it regenerated: when the report holds, standing at its last tick.
@@ -933,6 +1012,7 @@ def regenerate(
             tick_ms=int(manifest["tickMs"]),
         )
         _require_same_clone(world, manifest)
+        stored, problems = _read_entries(world, directory)
         pairs = _recorded_pairs(world, source, where.state, keep_steps=keep_steps)
         leaves = directory.leaves()
         if leaves[0] != leaf_mod.genesis_leaf(world.run_digest):
@@ -964,6 +1044,7 @@ def regenerate(
             genesis=world.run_digest,
             tick_ms=world.tick_ms,
             not_checked=skipped,
+            entries=_entries_line(world, stored, problems, last, directory.committed_tick()),
         )
         return Regenerated(report, world, tuple(pairs), dict(source), where.bundle, where.state)
 
@@ -1140,4 +1221,37 @@ def _finish_window(
         pair.end_window()
         rows[pair.events_id] = []
         numbers[pair.events_id] = []
-    return WindowReport(window, first, last_in_window, partial, merged)
+    forced = _divergence(world, last_in_window)
+    if any(item["cap"] is not None for item in forced):
+        over = any(item["over"] == "true" for item in forced)
+        merged[DIVERGENCE_LINE] = LineResult(FAIL if over else PASS, 0)
+    return WindowReport(
+        window,
+        first,
+        last_in_window,
+        partial,
+        merged,
+        tuple({name: value for name, value in item.items() if name != "over"} for item in forced),
+    )
+
+
+def _divergence(world: _World, tick: int) -> List[Dict[str, Optional[str]]]:
+    """Each parameter with an entry in force by *tick*: its groups' divergence from the bundle, its cap, and whether it is over."""
+    book = world.book
+    assert book is not None
+    found: List[Dict[str, Optional[str]]] = []
+    for key in sorted(book.parameters):
+        parameter = book.parameters[key]
+        if parameter.problem is not None or not book.in_force(parameter, tick):
+            continue
+        total = book.window_total(key, tick)
+        cap = parameter.kl_per_window
+        found.append(
+            {
+                "parameter": key,
+                "nats": format(total, "f"),
+                "cap": None if cap is None else format(cap, "f"),
+                "over": "true" if cap is not None and total > cap else "false",
+            }
+        )
+    return found

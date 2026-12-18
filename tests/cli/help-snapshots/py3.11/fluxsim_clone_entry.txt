@@ -1,0 +1,22 @@
+usage: fluxsim clone entry [-h] <command> ...
+
+An entry is the only way to change a running clone's law. The Simulation's
+spec.clone.open names each parameter that may change and its bounds. fluxsim
+clone entry add CLONE FILE gives a clone no process runs an entry from its
+next tick: FILE is a JSON object of parameter, group and value, the kernel
+sets the author, the entry's place in the log and its tick, and checks it
+against its bounds before it writes the entry to the clone's entries.ndjson.
+See fluxsim clone entry add --help.
+
+examples:
+  # give a stopped clone the entry in entry.json, from its next tick
+  fluxsim clone entry add ./clone ./entry.json
+
+options:
+  -h, --help  show this help message and exit
+
+commands:
+  add         give a clone an entry, checked and written before the next tick
+              is drawn
+
+docs: https://agenticstiger.github.io/flux/engine/reference/cli/clone.html

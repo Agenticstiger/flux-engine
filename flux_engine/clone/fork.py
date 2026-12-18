@@ -4,9 +4,12 @@
 
 """``clone fork``: a new clone that holds the first K ticks of a parent and carries on from them.
 
-A fork is a full copy, not a link: the new directory holds its own leaves, its own stream bytes and
-its own checkpoint, so nothing about it depends on the parent, which can be stepped, forked again or
-removed. It has the parent's ``g``, tick length, genesis, input digest, kernel, streams and source, a
+A fork is a full copy, not a link: the new directory holds its own leaves, its own stream files, its
+own checkpoint and the entries in force by the tick it takes (``entries.ndjson``), so nothing about it
+depends on the parent, which can be stepped, forked again or removed. Where the filesystem has file clones (APFS, and btrfs or XFS with reflinks) a stream file is a
+clone that shares the parent's blocks until either is written, so the copy takes the same time for a
+clone of any size (:mod:`flux_engine.clone.cow`); elsewhere the bytes are copied. The files are the
+same either way, byte for byte. It has the parent's ``g``, tick length, genesis, input digest, kernel, streams and source, a
 fresh nonce (so a new ``cloneId``) and a ``fork`` member in ``clone.json`` that names the parent, the
 tick, the head through it and the instant after which ``clone gc`` may collect it. The head of a fork
 through K is the parent's head through K, since the head never reads the identity.
@@ -35,8 +38,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional, Union
+from typing import Any, Dict, Optional, Tuple, Union
 
+from flux_engine.clone import cow
+from flux_engine.clone import entries as entries_mod
 from flux_engine.clone import leaf as leaf_mod
 from flux_engine.clone.directory import (
     CloneDirectory,
@@ -54,7 +59,7 @@ from flux_engine.core.clonecodes import FLX_3407
 from flux_engine.core.errors import FluxError
 from flux_engine.seam.coverage import printable
 
-__all__ = ["ForkReport", "fork_clone"]
+__all__ = ["ForkReport", "check_ttl", "fork_clone"]
 
 #: The most bytes of one stream file a fork reads into memory to copy.
 _STREAM_LIMIT = 1 << 30
@@ -113,6 +118,11 @@ def _expires_at(ttl: Optional[str], now_ms: int) -> Optional[int]:
     return expires
 
 
+def check_ttl(ttl: Optional[str]) -> None:
+    """Refuse, as a usage error, a *ttl* that :func:`fork_clone` would refuse; return for one it takes."""
+    _expires_at(ttl, WallClock().now_ms())
+
+
 def _tick_to_fork_at(at: Optional[int], committed: int) -> int:
     if committed < 1:
         raise CloneUsageError("nothing to fork: the clone has committed no tick")
@@ -134,10 +144,14 @@ def _failing_line(report: VerifyReport) -> str:
         tick, stream, row = report.order.failing
         where = "" if row is None else f", row {row}"
         return f"the order line fails at tick {tick} in {stream}{where}"
+    if report.entries.get("status") == "fail":
+        return "the entries line fails: the entries log does not hold"
     for window in report.windows:
         for name, line in window.lines.items():
             if line.failing is not None:
                 return f"{name} fails in window {window.window} in {line.failing.stream}"
+            if line.status != "pass":
+                return f"{name} fails in window {window.window}"
     return "a line of the report does not hold"
 
 
@@ -174,6 +188,9 @@ def fork_clone(
     with CloneDirectory.open(clone_dir) as parent:
         tick = _tick_to_fork_at(at, parent.committed_tick())
         check_start_directory(clone_dir_new)
+        # What each stream file is before the parent is verified: a clone is made only of a file
+        # that is still this one when it is copied.
+        checked = _identities(parent, tick) if cow.supported() else None
         regenerated = regenerate(
             clone_dir, through=tick, bundle_dir=bundle_dir, state_dir=state_dir
         )
@@ -216,7 +233,8 @@ def fork_clone(
         try:
             with child:
                 try:
-                    _copy_ticks(parent, child, tick)
+                    _copy_entries(regenerated, target, tick)
+                    _copy_ticks(parent, child, tick, checked)
                     if child.head() != head:
                         raise CloneDirectoryError(
                             "the fork's head is not the parent's through the tick"
@@ -271,19 +289,55 @@ def _write_checkpoints(
     checkpoints.write(tick)
 
 
-def _copy_ticks(parent: CloneDirectory, child: CloneDirectory, tick: int) -> None:
-    """Ticks 1 to *tick* of *parent* into *child*: the stream bytes and the leaf, each leaf the same."""
+def _copy_entries(regenerated: Regenerated, target: Path, tick: int) -> None:
+    """The entries in force by *tick* into the fork's own log: the ones its first *tick* leaves bind.
+
+    An entry of the parent that takes effect after *tick* is not the fork's, so the fork diverges
+    from its parent by the entries it is given next, which go on from the last ``seq`` it holds.
+    """
+    book = regenerated.world.book
+    assert book is not None
+    kept = [entry.line() for entry in book.through(tick)]
+    if kept:
+        entries_mod.write_lines(entries_mod.log_path(target), kept)
+
+
+def _identities(parent: CloneDirectory, tick: int) -> Dict[Tuple[str, int], cow.Identity]:
+    """The identity of each stream file of ticks 1 to *tick* of *parent*, to check a clone against."""
+    names = list(parent.manifest["streams"])
+    return {
+        (name, k): parent.stream_identity(name, k) for k in range(1, tick + 1) for name in names
+    }
+
+
+def _copy_ticks(
+    parent: CloneDirectory,
+    child: CloneDirectory,
+    tick: int,
+    checked: Optional[Dict[Tuple[str, int], cow.Identity]] = None,
+) -> None:
+    """Ticks 1 to *tick* of *parent* into *child*: the stream bytes and the leaf, each leaf the same.
+
+    Where the system has file clones (:mod:`flux_engine.clone.cow`) the stream files are cloned, not
+    read and written, so the time does not grow with the bytes of the clone; elsewhere each tick is
+    read, checked against its leaf and written. Either way nothing is flushed through the drive's cache
+    tick by tick, and the fork ends with one flush of the whole.
+    """
     names = list(parent.manifest["streams"])
     leaves = parent.leaves()
     for k in range(1, tick + 1):
-        streams: Dict[str, bytes] = {}
-        for name in names:
-            data = parent.read_stream_tick(name, k, limit=_STREAM_LIMIT)
-            if data is None:
-                raise CloneDirectoryError(
-                    f"a stream file of tick {k} is above {_STREAM_LIMIT} bytes and is not copied"
-                )
-            streams[name] = data
-        child.write_tick(k, streams, leaves[k])
+        if cow.supported():
+            child.adopt_tick(parent, k, leaves[k], checked=checked)
+        else:
+            streams: Dict[str, bytes] = {}
+            for name in names:
+                data = parent.read_stream_tick(name, k, limit=_STREAM_LIMIT)
+                if data is None:
+                    raise CloneDirectoryError(
+                        f"a stream file of tick {k} is above {_STREAM_LIMIT} bytes and is not copied"
+                    )
+                streams[name] = data
+            child.write_tick(k, streams, leaves[k], durable=False)
         if child.leaves()[k] != leaves[k]:
             raise CloneDirectoryError(f"the fork's leaf {k} is not the parent's")
+    child.flush_to_drive()

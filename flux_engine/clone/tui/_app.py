@@ -49,7 +49,7 @@ class DetailScreen(Screen[None]):
         yield Header()
         yield Static("", id="detail", markup=False)
         yield Static("", id="message", markup=False)
-        yield Palette(placeholder="pause, resume, speed PACE, stop", id="palette")
+        yield Palette(placeholder=_model.PALETTE_HINT, id="palette")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -110,7 +110,7 @@ class CloneApp(App[None]):
         yield Header()
         yield DataTable(id="clones", cursor_type="row", zebra_stripes=True)
         yield Static("", id="message", markup=False)
-        yield Palette(placeholder="pause, resume, speed PACE, stop", id="palette")
+        yield Palette(placeholder=_model.PALETTE_HINT, id="palette")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -230,7 +230,7 @@ class CloneApp(App[None]):
         if self.read_only:
             keys.append("read-only: no actions")
         else:
-            keys.insert(2, ": command (pause, resume, speed PACE, stop)")
+            keys.insert(2, f": command ({_model.PALETTE_HINT})")
         return "  ".join(keys)
 
     def action_keys(self) -> None:
@@ -295,7 +295,13 @@ class CloneApp(App[None]):
 
     def _act(self, action: _model.Action, target: Path) -> None:
         try:
-            said = _model.run_action(action, target, read_only=self.read_only)
+            said = _model.run_action(action, target, read_only=self.read_only, root=self.model.root)
         except _model.READ_ERRORS as error:
             said = f"{action.verb}: {_model.shown(error)}"
         self._said(said)
+        if action.verb in _model.CHANGES_THE_LIST:
+            # A fork adds a clone and a collect may remove one: look at the root again, and keep
+            # the outcome on the message line (a cut-short scan is said by the next rescan).
+            with self._reading:
+                self.model.scan()
+            self.call_from_thread(self.redraw)
