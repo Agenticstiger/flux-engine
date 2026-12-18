@@ -389,23 +389,36 @@ def _run_slice(task: Tuple[str, int, int, bool]) -> _SliceOutcome:
 
 
 def _pairings(emits: Mapping[str, _EmitJob], root: SeedTreeRoot) -> Dict[Any, Any]:
-    """The distinct association pairings the emits read, worked out in this process (ADR 0039)."""
-    return pairings_of([plan for plan, _ in emits.values()], root)
+    """The distinct association pairings the emits read, worked out in this process (ADR 0039).
+
+    A pairing that does not fit in the budget of what the workers are handed
+    (:func:`~flux_engine.generator.handover.afford`) is left out, and each worker works it out
+    itself, as it did before they were handed.
+    """
+    from flux_engine.generator import handover
+
+    found = pairings_of([plan for plan, _ in emits.values()], root)
+    return {key: pairing for key, pairing in found.items() if handover.afford(pairing)}
 
 
 def _chains(emits: Mapping[str, _EmitJob], root: SeedTreeRoot) -> Dict[Any, Any]:
     """The version layout of every history the emits read, worked out in this process, one build each.
 
     Each is the layout its own plan's history returned, so a layout this process holds for another
-    run, or for another key, is never handed over.
+    run, or for another key, is never handed over. One that does not fit in the budget of what the
+    workers are handed (:func:`~flux_engine.generator.handover.afford`) is left out, and each
+    worker works it out itself.
     """
+    from flux_engine.generator import handover
+
     layouts = []
     for plan, _ in emits.values():
         histories = [plan] if plan.projection is None else [plan, plan.projection.history]
         for history in histories:
             if history_pick_of(history) is not None:
                 layouts.append(chain_of(history, root))
-    return hand_chains(layouts)
+    handed = hand_chains(layouts)
+    return {key: layout for key, layout in handed.items() if handover.afford(layout)}
 
 
 def _prime(plan: GeneratorPlan, root: SeedTreeRoot) -> None:
