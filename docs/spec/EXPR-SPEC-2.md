@@ -288,7 +288,8 @@ the message says that kernel 0.2.0 generates it. The year, month and week forms 
 another row in a way the paragraphs below do not name, determine a column in a way the engine does not generate yet, and the
 plan refuses each with `FLX-6210`. So does a
 determined column that is a key or a foreign key, a relationship's `toColumns` in the expose, or the `given` of
-another column's draw, and an emit that declares no `fidelity` block. A dependency (§8) is the one rule that may
+another column's draw, and an emit that declares no `fidelity` block. A dependency (§8), and on kernel 0.2.0 the two forms of §6's "A foreign key a rule
+determines" (a copy of a foreign key, and a bounds form over an ordered key), are the rules that may
 determine a foreign key, and only a single-column one.
 A `check` with no `generates` generates nothing and is only recorded in the plan. Several `derive` rules on one
 column are one source, and a `derive` together with a `generates` on the same column, like two `generates`, is
@@ -341,7 +342,8 @@ follows, and [ADR 0022](../adr/0022-rows-read-their-linked-rows.md) implements t
 FLUX-side chain of to-one relationships), a difference form in days whose `k` and `x` read a link, and the `when` of
 either, and a bounds form whose bounds read the row and its links, with or without a `distribution`, and the share of
 violating rows below 100 % of each of these (§7), as the paragraphs below say. **Still `FLX-6210`** are a rule that
-determines a key or a foreign key (a copy of a foreign key and a bounds form over an ordered key included), and every rule
+determines a key, and one that determines a foreign key in any way but the two forms below (a copy of a foreign key,
+and a bounds form over an ordered key), and every rule
 over a link, every bounds form and every share below 100 % on kernel 0.1.0, whose message says that kernel 0.2.0
 generates it. The rest of this subsection states the whole design, so a form not named here as generating is one a later
 step brings.
@@ -439,6 +441,20 @@ when what it writes is a key the parent holds:
   any other form writes its value only when it is one of them. A row whose value is no key, or whose interval holds
   none, keeps the key its foreign key drew, the pick being drawn either way, and is traced as infeasible (§7).
 
+**What kernel 0.2.0 generates.** A `derive` whose whole value is `<relationship>.<column>`, one hop, where the column is
+itself a one-column foreign key of the reached expose to the same target and the same keys as the foreign key it sets;
+and a bounds form (with or without a `distribution`) over a foreign key to an ordered key laid out with every value
+between its first and its last, so that the keys inside any interval are the values inside it. The foreign key is a
+single column of a many-to-one, left-joined relationship, picked `uniform` or `declared`, of an emit that has no history.
+The pick that named the parent row is not moved, so no rule, and no other emit, reads through the link the foreign key
+belongs to: a rule of the emit itself that does is `FLX-6208`, and one of another emit `FLX-6210`, as is a column drawn
+`given` the linked row, and a column that a composite foreign key also sets is `FLX-6210`, since the row its key names is
+then no single pick's. So is a copy into a column the contract requires, unless the link's columns and the source
+column are required too, since the copy writes NULL where the link reaches no row. A row whose interval holds no key keeps the key its foreign key drew and is traced as
+infeasible (§7); a copy of a NULL source writes NULL. A band that asks for a share of violating rows, a foreign key to
+an identifier or to a key with gaps, and a copy of a column that is not a foreign key to the same keys are `FLX-6210`.
+The plan lists `foreignKey: true` on such a rule, and only on such a rule, so every plan that had no such rule keeps its bytes.
+
 A rule that determines a key, a column of a several-column foreign key, the foreign key of a one-to-one relationship,
 or a foreign key to an identifier key or a several-column key other than by a copy, is `FLX-6210`. The values a rule
 writes are not moved to the nearest key: the value is the relation itself, so a moved value would break it, where a
@@ -449,7 +465,8 @@ taking the nearest key keeps their distribution.
 inside the interval, or uniform over it at the column's grain, where the values of a foreign key are the parent's keys
 inside the interval. On a foreign key the draw is from levels, from bins, from a `distribution`, or uniform over those
 keys. A continuous family on a foreign key to an ordered key laid out sparsely is `FLX-6210`; over one laid out
-densely, its value at the key's grain is a key. The rule's FLUX setting may instead declare the draw's **distribution relative to a parent value**,
+densely, its value at the key's grain is a key. This version generates a bounds form over a densely laid out key only,
+and refuses a key with gaps before any row is drawn. The rule's FLUX setting may instead declare the draw's **distribution relative to a parent value**,
 the histogram that `fluid profile` publishes over the joined rows of a relationship:
 
 ```yaml

@@ -526,7 +526,7 @@ def test_children_stay_refused_on_kernel_0_2_0(rule: Dict[str, Any]) -> None:
 
 def test_a_rule_that_determines_a_foreign_key_through_a_link_is_refused() -> None:
     rule = {"id": "r", "derive": "i_account", "expr": "account.a_id"}
-    assert "key or foreign key" in refused(chain_contract([rule]))
+    assert "not a foreign key to the same keys" in refused(chain_contract([rule]))
 
 
 def test_a_percent_band_of_positive_width_on_a_rule_over_a_link_generates_a_share_of_violations() -> (

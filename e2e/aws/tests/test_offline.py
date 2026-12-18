@@ -173,11 +173,7 @@ def test_the_bundle_names_the_column_a_difference_form_generates():
 
     assert bundle.GENERATES == {
         **{rule.id: rule.generates for rule in rules.RULES if rule.generates},
-        **{
-            rule.id: rule.generates
-            for rule in link_rules.LINK_RULES
-            if rule.generates and not rule.foreign
-        },
+        **{rule.id: rule.generates for rule in link_rules.LINK_RULES if rule.generates},
     }
 
 
