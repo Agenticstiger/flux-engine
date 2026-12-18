@@ -45,7 +45,6 @@ from flux_engine.core.seedtree import SeedTreeRoot
 from flux_engine.core.sizing import MOST_ROWS
 from flux_engine.expr2.check import Checked
 from flux_engine.expr2.functions import add_months
-from flux_engine.generator import memo_check
 from flux_engine.generator import rows as _rows
 from flux_engine.generator.counts import CountClass, classes_of, digest_key, slot_values
 from flux_engine.generator.history import HistoryPlan
@@ -500,6 +499,37 @@ class PeriodLayout:
             return np.ones(pairs.shape[0], dtype=bool)
         return found.mask[pairs]
 
+    def __reduce__(self) -> Tuple[Any, ...]:
+        """Pickled without each kind's compiled ``when``, which holds closures; loading compiles it again.
+
+        A pool's process hands a layout to its workers (:mod:`flux_engine.generator.handover`).
+        The compiled predicate is a function of the entry's text and the view alone, so the
+        worker's copy reads every pair as the original does.
+        """
+        kinds = tuple(replace(kind, checked=None) for kind in self.kinds)
+        compiled = tuple(kind.checked is not None for kind in self.kinds)
+        values = tuple(getattr(self, name) for name in self.__dataclass_fields__)
+        at = list(self.__dataclass_fields__).index("kinds")
+        return (_loaded_layout, (values[:at] + (kinds,) + values[at + 1 :], compiled))
+
+
+def _loaded_layout(values: Tuple[Any, ...], compiled: Tuple[bool, ...]) -> PeriodLayout:
+    """A pickled :class:`PeriodLayout` with each ``when`` that was compiled compiled again."""
+    layout = PeriodLayout(*values)
+    declared = layout.entry.kinds or (PeriodKind(),)
+    kinds = tuple(
+        (
+            replace(
+                kind,
+                checked=layout.view.compile_when(str(source.when), {layout.entry.column: "DATE"}),
+            )
+            if again
+            else kind
+        )
+        for kind, source, again in zip(layout.kinds, declared, compiled, strict=True)
+    )
+    return replace(layout, kinds=kinds)
+
 
 def period_matrix(layout: PeriodLayout, period: int) -> Tuple["np.ndarray", "np.ndarray"]:
     """The pairs of *period* and, for each, the rows each kind gives it: ``(pairs, pairs x kinds)``.
@@ -618,15 +648,11 @@ def layout_of(chain: HistoryPlan, projection: "ProjectionPlan") -> PeriodLayout:
         repr(entry),
         projection.window,
     )
-    found = _LAYOUTS.get(held)
-    if found is not None:
-        memo_check.check_hit("period layouts", found, lambda: _build(chain, projection))
-    else:
-        found = _build(chain, projection)
-        if len(_LAYOUTS) >= _LAYOUTS_KEPT:
-            _LAYOUTS.clear()
-        _LAYOUTS[held] = found
-    return found
+    from flux_engine.generator import handover  # loaded on the first table, not at start-up
+
+    return handover.table(
+        "period layouts", _LAYOUTS, _LAYOUTS_KEPT, held, lambda: _build(chain, projection)
+    )
 
 
 def count(chain: HistoryPlan, projection: "ProjectionPlan") -> int:

@@ -999,15 +999,9 @@ def sources_of(plan: GeneratorPlan, root: SeedTreeRoot) -> Any:
             chain_of(projection.history, root), replace(projection, root=root)
         )
 
-    found = _SOURCES.get(held)
-    if found is not None:
-        memo_check.check_hit("projection sources", found, build)
-    else:
-        found = build()
-        if len(_SOURCES) >= _SOURCES_KEPT:
-            _SOURCES.clear()
-        _SOURCES[held] = found
-    return found
+    from flux_engine.generator import handover  # loaded on the first table, not at start-up
+
+    return handover.table("projection sources", _SOURCES, _SOURCES_KEPT, held, build)
 
 
 def clear_sources() -> None:

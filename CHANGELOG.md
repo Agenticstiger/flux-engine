@@ -48,6 +48,28 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   a clone with no entry. An entry is flushed through the drive's cache before the command returns. A clone with no
   entry keeps every byte, and the clone must be one no process runs.
 
+### Changed
+
+- A key laid out on a grid works out the grid point of a drawn date or decimal against the kind names held as module
+  constants, as the inverse function already did, in place of two enum lookups for every value. The function takes
+  about a tenth of the time it took for a date or an integer. No run, plan or digest changes.
+- A run with several jobs works each per-run table out once, in the process that starts its workers, and hands it to
+  them with the plans: a counted layout, a history's entities per parent and largest count, a period or event layout,
+  the source rows of a projection, the thresholds of a weighted pick and a version view. Each worker used to work out
+  every table its slices read, drawing and reading the same parent rows again: at 16 jobs the invoice world built 32
+  counted layouts where one job builds 2, and the history world 26 counted layouts, 12 period layouts and 13
+  projection sources where one job builds 4, 1 and 3. Each now builds what one job builds, and the invoice world draws
+  1.35 times one job's Philox blocks at 4 jobs, where it drew 2.2 times. A period layout pickles without its compiled
+  `when`, which a worker compiles again. Bytes are unchanged at every job count and across shards.
+
+- `clone fork` makes a fork's stream files as file clones where the filesystem has them (APFS, and btrfs or XFS with
+  reflinks), through `fclonefileat(2)` on macOS and `ioctl(FICLONE)` on Linux, so the copy time stays about the same
+  as the clone grows: 20 ticks of 21 MB took 51 ms and 20 ticks of 336 MB took 67 ms, against 97 ms and 1153 ms by
+  plain copy on APFS, on a loaded machine. A filesystem or a pair of folders that cannot clone gets a plain copy, as
+  before, and the files are the same bytes either way. A clone is made only of a stream file that is the file the fork
+  checked: one that was written after the check is refused. The fork still verifies its parent through the tick first,
+  so that time is unchanged; a fork now flushes the drive's cache once at its end, not once a tick.
+
 ### Fixed
 
 - On macOS a living clone now asks the drive to write out its own cache at each commit point: a tick's segment
@@ -61,19 +83,19 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   wall clock (a time sync, a manual change) no longer moves its ticks: a step forward made every later tick late,
   which `--behind fail` refused, and a step back made the clone wait the step out. After the machine sleeps the clone
   catches up, as before. No tick, row or digest changes.
+- The Kafka sink no longer delivers a history that the brokers delete right after. A topic it creates kept the
+  brokers' default retention of seven days, and brokers delete by record time, so a stream whose event times were
+  older (a history from 2024, say) was committed in full and gone at the next retention check: 1,000 records to 0. A
+  topic the sink creates now keeps every record (`retention.ms=-1`, `retention.bytes=-1`); the new option
+  `retention=SECONDS` (at least 7200) sets a limit instead. An existing topic with a `retention.bytes` limit is refused
+  with `FLX-3514` before a producer opens, and one with a `retention.ms` limit before the first record with less than
+  an hour of it left is sent (a paced stream before its first wait). A compacted topic without `delete` is not held to
+  either, and a topic that reports neither value is logged and not refused. The sink's clients no longer ask the brokers
+  to create a topic they are asked about, so on a broker with auto-creation on the sink, not the broker, creates the topic.
+  No record's bytes and no digest change.
 - `fluxsim clone gc PATH`, where `PATH` is a directory a cut sweep left half removed (`.flux-gc-` and 16 hex digits),
   finishes the removal, as a sweep of its folder does. It was read as a clone, or as a folder once its `clone.json`
   was gone, and was not finished.
-
-### Changed
-
-- `clone fork` makes a fork's stream files as file clones where the filesystem has them (APFS, and btrfs or XFS with
-  reflinks), through `fclonefileat(2)` on macOS and `ioctl(FICLONE)` on Linux, so the copy time stays about the same
-  as the clone grows: 20 ticks of 21 MB took 51 ms and 20 ticks of 336 MB took 67 ms, against 97 ms and 1153 ms by
-  plain copy on APFS, on a loaded machine. A filesystem or a pair of folders that cannot clone gets a plain copy, as
-  before, and the files are the same bytes either way. A clone is made only of a stream file that is the file the fork
-  checked: one that was written after the check is refused. The fork still verifies its parent through the tick first,
-  so that time is unchanged; a fork now flushes the drive's cache once at its end, not once a tick.
 
 ## 0.17.0 - 2026-12-17
 

@@ -16,7 +16,10 @@ the devices bundle and read every topic back with a read-committed consumer:
 * every value decodes through the registry, Avro and JSON Schema, to what was sent;
 * once the brokers drop a stream's progress (its group deleted, as the retention would), a stream
   the run's record says reached the topic, whole or in part, is refused with nothing sent, and the
-  same cluster without the topics takes the run again.
+  same cluster without the topics takes the run again;
+* a delivered history keeps every record past the brokers' retention check (every 5 s here) that
+  empties a topic with the default retention of the same old records, and an existing topic whose
+  retention would delete the stream is refused before a record of it is sent.
 
 Skipped without confluent-kafka or a working Docker.
 """
@@ -25,6 +28,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import shutil
 import socket
 import subprocess
@@ -40,8 +44,8 @@ import pytest
 
 confluent_kafka = pytest.importorskip("confluent_kafka")
 
-from confluent_kafka import Consumer, KafkaError  # noqa: E402
-from confluent_kafka.admin import AdminClient  # noqa: E402
+from confluent_kafka import Consumer, KafkaError, Producer, TopicPartition  # noqa: E402
+from confluent_kafka.admin import AdminClient, ConfigResource, NewTopic  # noqa: E402
 from confluent_kafka.schema_registry import SchemaRegistryClient  # noqa: E402
 from confluent_kafka.schema_registry.avro import AvroDeserializer  # noqa: E402
 from confluent_kafka.schema_registry.json_schema import JSONDeserializer  # noqa: E402
@@ -79,6 +83,8 @@ KAFKA_IMAGE = (
 )
 REGISTRY_IMAGE = "ghcr.io/aiven-open/karapace:6.2.4@sha256:005eda40272a09f34e60605ae40b1c205c0a5119164b8a090a51ad7f939f79f3"
 PARTITIONS = 3
+#: How often the broker deletes what its topics' retention no longer covers (300000 by default).
+RETENTION_CHECK_MS = 5000
 
 
 # -- the cluster ------------------------------------------------------------------------
@@ -145,7 +151,8 @@ def cluster() -> Iterator[Cluster]:
             "-e", "KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1",
             "-e", "KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS=0",
             "-e", f"KAFKA_NUM_PARTITIONS={PARTITIONS}",
-            "-e", "KAFKA_AUTO_CREATE_TOPICS_ENABLE=false",
+            "-e", "KAFKA_AUTO_CREATE_TOPICS_ENABLE=true",
+            "-e", f"KAFKA_LOG_RETENTION_CHECK_INTERVAL_MS={RETENTION_CHECK_MS}",
             KAFKA_IMAGE,
         )  # fmt: skip
         _docker(
@@ -687,3 +694,108 @@ def test_a_json_schema_topic_decodes_through_the_registry_to_what_was_sent(
                 assert decode(message.value, SerializationContext(topic, MessageField.VALUE))
                 body = json.loads(message.value[5:], parse_float=Decimal)
                 _same(body, record.value)
+
+
+# -- (5) retention -------------------------------------------------------------------------
+
+#: 2024-01-01T00:00:00Z: an event time well past a topic's default retention of seven days.
+OLD_EVENT_MS = 1_704_067_200_000
+
+
+def _create_topic(cluster: Cluster, topic: str, **configs: str) -> None:
+    """*topic* with one partition and *configs* over the broker's defaults (retention included)."""
+    admin = AdminClient({"bootstrap.servers": cluster.bootstrap})
+    wanted = NewTopic(topic, num_partitions=1, replication_factor=1, config=dict(configs))
+    admin.create_topics([wanted], operation_timeout=30)[topic].result()
+    _wait("the topic", lambda: topic in admin.list_topics(timeout=5).topics, 60)
+
+
+def _offsets(cluster: Cluster, topic: str) -> Tuple[int, int]:
+    """The first and next offsets of partition 0: equal once retention deleted every record."""
+    consumer = Consumer({"bootstrap.servers": cluster.bootstrap, "group.id": uuid.uuid4().hex})
+    try:
+        low, high = consumer.get_watermark_offsets(TopicPartition(topic, 0), timeout=10)
+        return int(low), int(high)
+    finally:
+        consumer.close()
+
+
+def test_a_delivered_history_outlives_the_retention_check_that_empties_a_default_topic(
+    cluster: Cluster, kept: Kept, tmp_path: Path
+) -> None:
+    prefix = "kept."
+    bundle = tmp_path / "bundle"
+    shutil.copytree(kept.bundle, bundle)
+    result = run(
+        bundle,
+        state_dir=tmp_path / "state",
+        profile=PROFILE,
+        sink=f"kafka:{cluster.bootstrap}",
+        sink_options=_options(cluster, **{"topic-prefix": prefix}),
+    )
+    assert result.success, result.stderr
+    expected = {f"{prefix}{expose}": kept.expected(expose) for expose in EXPOSES}
+    assert min(r.timestamp_ms for records in expected.values() for r in records) < OLD_EVENT_MS
+    # The same kind of history on a topic with the broker's default retention, sent after it.
+    control = f"control.{uuid.uuid4().hex[:8]}"
+    _create_topic(cluster, control)
+    producer = Producer({"bootstrap.servers": cluster.bootstrap, "enable.idempotence": True})
+    for index in range(1000):
+        producer.produce(control, key=b"k%d" % index, value=b"{}", timestamp=OLD_EVENT_MS)
+    assert producer.flush(30) == 0
+    assert _offsets(cluster, control)[1] == 1000
+    # Once the control topic is empty, a retention check has run since the run's last commit.
+    _wait("the retention check", lambda: len(set(_offsets(cluster, control))) == 1, 120)
+    found = read_back(cluster, {topic: len(records) for topic, records in expected.items()})
+    for topic, records in expected.items():
+        _check_topic(found[topic], records)
+
+
+@pytest.mark.parametrize(
+    ("configs", "limit"),
+    [({}, "retention.ms=604800000"), ({"retention.bytes": "1048576"}, "retention.bytes=1048576")],
+)
+def test_an_existing_topic_whose_retention_would_delete_the_stream_is_refused_before_sending(
+    cluster: Cluster, kept: Kept, tmp_path: Path, configs: Mapping[str, str], limit: str
+) -> None:
+    prefix = f"held{uuid.uuid4().hex[:6]}."
+    _create_topic(cluster, f"{prefix}reading", **configs)
+    bundle = tmp_path / "bundle"
+    shutil.copytree(kept.bundle, bundle)
+    result = run(
+        bundle,
+        state_dir=tmp_path / "state",
+        profile=PROFILE,
+        sink=f"kafka:{cluster.bootstrap}",
+        sink_options=_options(cluster, **{"topic-prefix": prefix}),
+    )
+    assert result.exit_code == 1 and result.error_code == "FLX-3514", result.stderr
+    assert limit in result.stderr and f"{prefix}reading" in result.stderr
+    assert _offsets(cluster, f"{prefix}reading") == (0, 0)
+
+
+def test_a_topic_the_sink_created_with_a_finite_retention_holds_the_stream_to_it(
+    cluster: Cluster, kept: Kept, tmp_path: Path
+) -> None:
+    prefix = f"short{uuid.uuid4().hex[:6]}."
+    bundle = tmp_path / "bundle"
+    shutil.copytree(kept.bundle, bundle)
+    result = run(
+        bundle,
+        state_dir=tmp_path / "state",
+        profile=PROFILE,
+        sink=f"kafka:{cluster.bootstrap}",
+        sink_options=_options(cluster, **{"topic-prefix": prefix, "retention": "7200"}),
+    )
+    assert result.exit_code == 1 and result.error_code == "FLX-3514", result.stderr
+    assert "retention.ms=7200000" in result.stderr
+    # The first stream refused is the only topic the run created, and its error names it.
+    named = re.search(rf"topic '({re.escape(prefix)}[a-z_]+)'", result.stderr)
+    assert named is not None, result.stderr
+    topic = named.group(1)
+    admin = AdminClient({"bootstrap.servers": cluster.bootstrap})
+    resource = ConfigResource(ConfigResource.Type.TOPIC, topic)
+    entries = admin.describe_configs([resource])[resource].result(30)
+    assert entries["retention.ms"].value == "7200000"
+    assert entries["retention.bytes"].value == "-1"
+    assert _offsets(cluster, topic) == (0, 0)

@@ -108,7 +108,6 @@ from flux_engine.core.permute import PERMUTE_MAX_DOMAIN, permute, permute2
 from flux_engine.core.rng import DrawStream, bernoulli, bounded_uint, uniform53
 from flux_engine.core.seedtree import SeedTreeRoot, digest_bytes, path_label
 from flux_engine.expr2.errors import FLX_6106, FLX_6208, FLX_6210, Expr2Error
-from flux_engine.generator import memo_check
 from flux_engine.generator import rows as _rows
 from flux_engine.generator.associations import PairedSide, paired_sides, pairing_for
 from flux_engine.generator.counts import (
@@ -138,6 +137,7 @@ from flux_engine.generator.history import (
     entity_chain,
     entity_states,
     instant_ms,
+    largest_count,
     open_end_unit,
     plan_history,
     tracked_levels_kept,
@@ -436,9 +436,9 @@ def _values_of_units(kind: str, exponent: int, units: List[int]) -> List[Any]:
 
 def _units_of_value(kind: str, exponent: int, value: Any) -> int:
     """The grid point a drawn value lies on: the inverse of :func:`_value_of_units`."""
-    if kind == LogicalKind.DATE.value:
+    if kind == _DATE_KIND:
         return int(value.toordinal() - DATE_EPOCH_ORDINAL)
-    if kind == LogicalKind.DECIMAL.value:
+    if kind == _DECIMAL_KIND:
         if isinstance(value, (Decimal, int)):
             # Exact integers all the way, with no Fraction built for each value.
             numerator, denominator = value.as_integer_ratio()
@@ -1114,6 +1114,34 @@ class RelationReader:
         for _, read in plan.reads:
             self.know(read)
 
+    def prime(self, plan: "_rows.GeneratorPlan") -> None:
+        """Work out every table over a whole parent that *plan*, and each plan it reads, reads.
+
+        The counted layout, the weighted thresholds and the history layout of each foreign key,
+        and the largest count of each history, each under the key a row that reads it would use,
+        and so each worked out once for a process that holds it
+        (:mod:`flux_engine.generator.handover`). A pool's process primes
+        its plans so that its workers are handed the tables instead of working them out again.
+        """
+        self.know(plan)
+        for known in list(self._plans.values()):
+            pick = history_pick_of(known)
+            if pick is not None:
+                # The largest count, which the history plan's document reads (its fit's work).
+                largest_count(pick.entities, pick.laid_rows, pick.entry.versions)
+            if known.relations is None:
+                continue
+            owner = owner_of(known)
+            for _, driver in known.relations.drivers:
+                if not isinstance(driver, ForeignKey):
+                    continue
+                if driver.pick == "counted":
+                    self._layout(owner, driver)
+                elif driver.pick == "weighted":
+                    self._thresholds(driver)
+                elif driver.pick == "history":
+                    self._history_of(owner, driver)
+
     def streams(self, sim_id: str, expose_id: str) -> CellStreams:
         found = self._streams.get((sim_id, expose_id))
         if found is None:
@@ -1447,14 +1475,9 @@ class RelationReader:
                 short.child, short.parent = owner.expose_id, driver.parent.expose_id
                 raise
 
-        found = _LAYOUTS.get(held)
-        if found is not None:
-            memo_check.check_hit("counted layouts", found, build)
-        else:
-            found = build()
-            if len(_LAYOUTS) >= _LAYOUTS_KEPT:
-                _LAYOUTS.clear()
-            _LAYOUTS[held] = found
+        from flux_engine.generator import handover  # loaded on the first table, not at start-up
+
+        found = handover.table("counted layouts", _LAYOUTS, _LAYOUTS_KEPT, held, build)
         self._layouts[address] = found
         return found
 
@@ -1755,20 +1778,18 @@ class RelationReader:
         assert driver.weight is not None  # relate_plans sets it for this pick
         if driver.weight_values is not None:
             reference = driver.weight_values
-            held = ("reference", reference.digest, reference.column)
-            found = _THRESHOLDS.get(held)
+            from flux_engine.generator import handover  # loaded on the first table, not at start-up
 
-            def from_reference() -> Tuple[int, ...]:
-                return weight_thresholds(reference.values, f"reference column {reference.column!r}")
-
-            if found is not None:
-                memo_check.check_hit(
-                    "weighted pick thresholds", found, from_reference, once_for=(self, driver)
-                )
-            else:
-                found = from_reference()
-                _remember(held, found)
-            return found
+            return handover.table(
+                "weighted pick thresholds",
+                _THRESHOLDS,
+                _THRESHOLDS_KEPT,
+                ("reference", reference.digest, reference.column),
+                lambda: weight_thresholds(
+                    reference.values, f"reference column {reference.column!r}"
+                ),
+                once_for=(self, driver),
+            )
         parent = self._plans.get(driver.parent.expose_id)
         if parent is None:
             raise _refuse(
@@ -1786,27 +1807,16 @@ class RelationReader:
             driver.weight,
         )
         weight = driver.weight
+        from flux_engine.generator import handover  # loaded on the first table, not at start-up
 
-        def from_parent() -> Tuple[int, ...]:
-            position = [column_plan.column.name for column_plan in parent.columns].index(weight)
-            weights: List[Any] = []
-            for start in range(0, parent.rows, _WEIGHT_CHUNK):
-                stop = min(start + _WEIGHT_CHUNK, parent.rows)
-                weights.extend(
-                    row[position]
-                    for row in _rows.generate_row_slice(parent, start, stop, root=root)
-                )
-            return weight_thresholds(weights, f"column {weight!r} of {parent.expose.expose_id!r}")
-
-        found = _THRESHOLDS.get(key)
-        if found is not None:
-            memo_check.check_hit(
-                "weighted pick thresholds", found, from_parent, once_for=(self, driver)
-            )
-        else:
-            found = from_parent()
-            _remember(key, found)
-        return found
+        return handover.table(
+            "weighted pick thresholds",
+            _THRESHOLDS,
+            _THRESHOLDS_KEPT,
+            key,
+            lambda: _parent_thresholds(parent, weight, root),
+            once_for=(self, driver),
+        )
 
     def _point(self, owner: _Owner, composite: CompositeKey, row: int) -> Tuple[int, ...]:
         """Each part's index in the point *composite* decoded to at *row*, cached."""
@@ -2252,14 +2262,12 @@ _LAYOUTS_KEPT = 4
 
 
 def clear_layouts() -> None:
-    """Forget the counted layouts this process worked out; a run calls it when it ends."""
+    """Forget the counted layouts and weighted-pick thresholds this process worked out.
+
+    A run calls it when it ends.
+    """
     _LAYOUTS.clear()
-
-
-def _remember(key: Tuple[Any, ...], thresholds: Tuple[int, ...]) -> None:
-    if len(_THRESHOLDS) >= _THRESHOLDS_KEPT:
-        _THRESHOLDS.clear()
-    _THRESHOLDS[key] = thresholds
+    _THRESHOLDS.clear()
 
 
 def _expected_of(value: Any, row: int) -> Fraction:
@@ -2309,6 +2317,23 @@ def weight_thresholds(values: Sequence[Any], where: str) -> Tuple[int, ...]:
         running += weight
         thresholds.append((running << 53) // total)
     return tuple(thresholds)
+
+
+def _parent_thresholds(
+    parent: "_rows.GeneratorPlan", weight: str, root: SeedTreeRoot
+) -> Tuple[int, ...]:
+    """The thresholds of a weighted pick over the cells *parent*'s own pass writes in *weight*.
+
+    Read a chunk at a time (:func:`generate_row_slice` over the plan the child reads).
+    """
+    position = [column_plan.column.name for column_plan in parent.columns].index(weight)
+    weights: List[Any] = []
+    for start in range(0, parent.rows, _WEIGHT_CHUNK):
+        stop = min(start + _WEIGHT_CHUNK, parent.rows)
+        weights.extend(
+            row[position] for row in _rows.generate_row_slice(parent, start, stop, root=root)
+        )
+    return weight_thresholds(weights, f"column {weight!r} of {parent.expose.expose_id!r}")
 
 
 def _foreign_driver(plan: "_rows.GeneratorPlan", relationship: str) -> Optional[ForeignKey]:

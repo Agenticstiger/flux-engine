@@ -65,7 +65,18 @@ import threading
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from decimal import setcontext
-from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 from flux_engine.core import kernel2
 from flux_engine.core.errors import ErrorCode, FluxError, is_registered
@@ -76,8 +87,8 @@ from flux_engine.generator import memo_check
 from flux_engine.generator.associations import pairings_of, seed_pairings
 from flux_engine.generator.dates import DatesTally
 from flux_engine.generator.history import hand_chains, seed_chains
-from flux_engine.generator.projections import chain_of
-from flux_engine.generator.relations import history_pick_of
+from flux_engine.generator.projections import chain_of, sources_of
+from flux_engine.generator.relations import RelationReader, history_pick_of
 from flux_engine.generator.rows import GeneratorPlan, generate_row_slice, written_rows
 from flux_engine.generator.rules import new_tally
 from flux_engine.seam.contract import CompiledExpose
@@ -90,6 +101,9 @@ from flux_engine.stages._prewarm import (
     pool_context,
 )
 from flux_stats.integers import is_int_at_least
+
+if TYPE_CHECKING:
+    from flux_engine.generator.handover import Tables
 
 __all__ = [
     "MIN_ROWS_PER_JOB",
@@ -307,13 +321,17 @@ def _take_run() -> None:
         if data is None:
             _WORKER["closed"] = True
             return
-        emits, root, pairings, chains = pickle.loads(data)
+        emits, root, pairings, chains, tables = pickle.loads(data)
         # An association that holds each pair once is worked out once, by the process that
         # starts the pool, and every worker holds it as that process does (ADR 0039).
         seed_pairings(pairings)
         # A history's version layout reads every entity, so it too is worked out once, there,
         # and a worker holds it as that process does (ADR 0017, the amendment of 2026-11-28).
         seed_chains(chains)
+        # The rest of the tables a run reads over a whole parent are worked out there once too.
+        from flux_engine.generator import handover
+
+        handover.seed(tables)
     except BaseException as error:
         _WORKER["failure"] = error
         raise
@@ -389,9 +407,71 @@ def _chains(emits: Mapping[str, _EmitJob], root: SeedTreeRoot) -> Dict[Any, Any]
     return hand_chains(layouts)
 
 
+def _prime(plan: GeneratorPlan, root: SeedTreeRoot) -> None:
+    """Work out, in this process, the tables the slices of *plan* read over a whole parent."""
+    if plan.counter_based:
+        kernel2.require_subnormals()
+    reader = RelationReader(root)
+    if plan.projection is not None:
+        if plan.rows:
+            sources_of(plan, root)
+        reader.prime(plan.projection.history)
+    else:
+        reader.prime(plan)
+
+
 def _context() -> Any:
     """The multiprocessing context workers start from (see :func:`~flux_engine.stages._prewarm.pool_context`)."""
     return pool_context()
+
+
+def _payload(emits: Mapping[str, _EmitJob], root: SeedTreeRoot) -> bytes:
+    """What every worker is handed once: the plans, the run root and the tables worked out here.
+
+    The tables travel in the one pickle with the plans, so a key that holds an object of a plan
+    (a hook, a declaration) finds that very object in the worker. A table that cannot be pickled
+    is left out (:func:`_picklable`), and each worker works it out as it always did.
+    """
+    from flux_engine.generator import handover
+
+    with handover.recording() as tables:
+        pairings = _pairings(emits, root)
+        chains = _chains(emits, root)
+        # A table a worker would work out for itself on its first slice (a counted layout, the
+        # entities per parent, a period or event layout, the sources of a projection, the
+        # thresholds of a weighted pick, a version view) is worked out here, as the first row
+        # that reads it would. A refusal is left to the slice that meets it, which raises it in
+        # the order one process gives them.
+        for plan, _ in emits.values():
+            try:
+                _prime(plan, root)
+            except FluxError:
+                continue
+    try:
+        return pickle.dumps(
+            (emits, root, pairings, chains, tables), protocol=pickle.HIGHEST_PROTOCOL
+        )
+    except _UNPICKLABLE:
+        return pickle.dumps(
+            (emits, root, pairings, chains, _picklable(tables)), protocol=pickle.HIGHEST_PROTOCOL
+        )
+
+
+#: What :func:`pickle.dumps` raises for an object it cannot pickle, such as a local function.
+_UNPICKLABLE = (pickle.PicklingError, TypeError, AttributeError)
+
+
+def _picklable(tables: Tables) -> Tables:
+    """*tables* without each table that cannot be pickled, which its workers then work out."""
+    kept: Tables = {}
+    for memo, found in tables.items():
+        for key, table in found.items():
+            try:
+                pickle.dumps((key, table), protocol=pickle.HIGHEST_PROTOCOL)
+            except _UNPICKLABLE:
+                continue
+            kept.setdefault(memo, {})[key] = table
+    return kept
 
 
 @dataclass(frozen=True)
@@ -539,10 +619,7 @@ class FramedPool:
         self._emits = dict(emits)
         if workers is not None:
             self._slices_for = min(self.workers, workers)
-        payload = pickle.dumps(
-            (self._emits, root, _pairings(self._emits, root), _chains(self._emits, root)),
-            protocol=pickle.HIGHEST_PROTOCOL,
-        )
+        payload = _payload(self._emits, root)
         # One copy a worker: each takes one, the first time it needs the plans.
         for _ in range(self.workers):
             self._handover.put(payload)

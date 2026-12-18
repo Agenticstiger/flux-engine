@@ -20,7 +20,6 @@ from contextlib import nullcontext
 from dataclasses import replace
 from importlib import import_module
 from pathlib import Path
-from typing import Any, List
 
 import pytest
 
@@ -32,6 +31,7 @@ from flux_engine.stages import pipeline
 from ._fleet import HISTORY, run_bundle
 from ._fleet import bundle as fleet_bundle
 from ._same_run import assert_same_run_at_one_and_four_jobs, assert_shares_join_to_the_run
+from ._workers import ask_the_workers
 from .test_history_version_counts_run import _every_memo
 
 pytestmark = pytest.mark.integration
@@ -52,21 +52,8 @@ def test_a_run_with_workers_works_the_layout_out_once_and_makes_the_bytes_one_jo
 ) -> None:
     bundle = _big(tmp_path)
     _every_memo()
-    asked: List[int] = []
-    real = parallel.FramedPool.close
-
-    def counting(self: Any, *, failed: bool = False) -> None:
-        # Ask each worker, before it is shut down, how many layouts it worked out itself. A pool
-        # started early and closed for a size the plans did not call for was never handed them:
-        # its workers still wait for plans, so they have nothing to say and are not asked.
-        if self._bound:
-            asked.extend(
-                future.result()
-                for future in [self._pool.submit(history.chain_builds) for _ in range(16)]
-            )
-        real(self, failed=failed)
-
-    monkeypatch.setattr(parallel.FramedPool, "close", counting)
+    # How many layouts each worker worked out itself.
+    asked = ask_the_workers(monkeypatch, history.chain_builds)
     before = history.chain_builds()
     four = pipeline.execute(bundle, jobs=4, kernel=KERNEL_V2)
     built = history.chain_builds() - before

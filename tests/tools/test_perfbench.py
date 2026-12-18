@@ -678,6 +678,81 @@ def test_a_probe_hook_that_failed_fails_the_probe_run() -> None:
         verdicts.summarize_probe([main])
 
 
+def _kept_table(monkeypatch: pytest.MonkeyPatch, *, counts_builds: bool) -> Any:
+    """A function that keeps one table per key in a store, wrapped as the probe wraps ``sources_of``."""
+    module = ModuleType("kept_tables")
+    module.STORE = {}  # type: ignore[attr-defined]
+    worked: Dict[str, int] = {}
+    handed = {"sources": object()}
+    handover = ModuleType("flux_engine.generator.handover")
+    if counts_builds:
+        handover.builds = lambda: dict(worked)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "flux_engine.generator.handover", handover)
+
+    def table(key: str) -> Any:
+        if key not in module.STORE:
+            if key in handed:
+                module.STORE[key] = handed[key]
+            else:
+                worked["sources"] = worked.get("sources", 0) + 1
+                module.STORE[key] = object()
+        return module.STORE[key]
+
+    probe.BUILDS.clear()
+    return probe._kept("sources", "STORE")(table, module)
+
+
+def test_a_table_handed_to_a_process_is_no_build_of_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    table = _kept_table(monkeypatch, counts_builds=True)
+
+    table("sources")  # handed over, held in the store
+    table("sources")
+    table("made")  # worked out here
+    table("made")
+
+    assert probe.BUILDS == {"sources": 1}
+    probe.BUILDS.clear()
+
+
+def test_an_engine_that_does_not_count_its_builds_is_read_from_its_store(monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    table = _kept_table(monkeypatch, counts_builds=False)
+
+    table("sources")
+    table("sources")
+    table("made")
+
+    assert probe.BUILDS == {"sources": 2}
+    probe.BUILDS.clear()
+
+
+def test_the_probe_counts_a_table_the_engine_works_out_again_and_not_one_it_was_handed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from flux_engine.generator import handover
+
+    monkeypatch.setattr(handover, "_BUILT", {})
+    monkeypatch.setattr(handover, "_HANDED", {})
+    module = ModuleType("kept_real_tables")
+    module.STORE = {}  # type: ignore[attr-defined]
+
+    def sources(key: str) -> Any:
+        return handover.table("sources", module.STORE, 8, (key,), object)
+
+    wrapped = probe._kept("sources", "STORE")(sources, module)
+    handed = object()
+    handover.seed({"sources": {("handed",): handed}})
+    probe.BUILDS.clear()
+
+    assert wrapped("handed") is handed and wrapped("handed") is handed
+    assert probe.BUILDS == {}, "a handed table counted as a build"
+    wrapped("again")  # a worker that works the table out itself, as it did before the hand-over
+    wrapped("again")
+    assert probe.BUILDS == {"sources": 1}
+    probe.BUILDS.clear()
+
+
 def test_the_linux_probe_reports_no_footprint_it_did_not_read(monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
     import io
 
