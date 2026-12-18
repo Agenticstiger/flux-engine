@@ -140,12 +140,17 @@ def _clone_macos(source_fd: int, target: Path) -> None:
             raise OSError(code, os.strerror(code), str(target))
 
 
+def _mode_of(source_fd: int) -> int:
+    """The permission bits of the file open on *source_fd*, without setuid, setgid or sticky."""
+    return os.fstat(source_fd).st_mode & 0o777
+
+
 def _clone_linux(source_fd: int, target: Path) -> None:
     """Make *target* (new) share the blocks of the file open on *source_fd*; ``OSError`` on failure."""
     import fcntl
 
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    descriptor = os.open(target, flags, 0o666)
+    descriptor = os.open(target, flags, _mode_of(source_fd))
     try:
         fcntl.ioctl(descriptor, _FICLONE, source_fd)
         os.fsync(descriptor)
@@ -159,7 +164,7 @@ def _clone_linux(source_fd: int, target: Path) -> None:
 def _copy_plain(source_fd: int, target: Path) -> str:
     """Copy the file open on *source_fd* to *target* (new), flushed; the SHA-256 of what was read."""
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    descriptor = os.open(target, flags, 0o666)
+    descriptor = os.open(target, flags, _mode_of(source_fd))
 
     def written() -> Iterator[bytes]:
         while True:

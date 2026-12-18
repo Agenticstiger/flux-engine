@@ -253,14 +253,74 @@ def test_a_source_that_is_not_the_file_that_was_checked_is_refused_before_anythi
 
 
 @posix
-def test_a_plain_copy_has_the_mode_a_plain_open_asks_for(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("mode", "expected"), [(0o600, 0o600), (0o640, 0o640), (0o644, 0o644), (0o4755, 0o755)]
+)
+def test_a_plain_copy_has_the_mode_of_its_source_whatever_the_umask(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: int, expected: int
 ) -> None:
     _refuse_clone(monkeypatch, errno.ENOTSUP)
-    cow.copy_file(_source(tmp_path), tmp_path / "copy")
-    descriptor = os.open(tmp_path / "plain", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
-    os.close(descriptor)
-    assert (tmp_path / "copy").stat().st_mode & 0o777 == (tmp_path / "plain").stat().st_mode & 0o777
+    source = _source(tmp_path)
+    source.chmod(mode)
+    previous = os.umask(0)
+    try:
+        cow.copy_file(source, tmp_path / "copy")
+    finally:
+        os.umask(previous)
+    assert (tmp_path / "copy").stat().st_mode & 0o7777 == expected
+
+
+@posix
+@pytest.mark.parametrize(
+    ("mode", "expected"), [(0o600, 0o600), (0o640, 0o640), (0o644, 0o644), (0o4755, 0o755)]
+)
+def test_the_file_a_linux_clone_creates_has_the_mode_of_its_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: int, expected: int
+) -> None:
+    import fcntl
+
+    monkeypatch.setattr(
+        fcntl, "ioctl", lambda *_: 0
+    )  # the call itself needs a filesystem with reflinks
+    source = _source(tmp_path)
+    source.chmod(mode)
+    descriptor = os.open(source, os.O_RDONLY)
+    previous = os.umask(0)
+    try:
+        cow._clone_linux(descriptor, tmp_path / "copy")
+    finally:
+        os.umask(previous)
+        os.close(descriptor)
+    assert (tmp_path / "copy").stat().st_mode & 0o7777 == expected
+
+
+@posix
+def test_a_copy_never_asks_for_the_special_bits_of_its_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Setuid, setgid and sticky are not carried: the new file is asked for with permission bits only."""
+    import fcntl
+
+    monkeypatch.setattr(fcntl, "ioctl", lambda *_: 0)
+    asked: list[int] = []
+    real_open = os.open
+
+    def open_recording(path: Any, flags: int, mode: int = 0o777, **kwargs: Any) -> int:
+        if flags & os.O_CREAT:
+            asked.append(mode)
+        return real_open(path, flags, mode, **kwargs)
+
+    monkeypatch.setattr(os, "open", open_recording)
+    source = _source(tmp_path)
+    source.chmod(0o7755)
+    descriptor = real_open(source, os.O_RDONLY)
+    try:
+        cow._clone_linux(descriptor, tmp_path / "linux")
+        _refuse_clone(monkeypatch, errno.ENOTSUP)
+        cow.copy_file(source, tmp_path / "plain")
+    finally:
+        os.close(descriptor)
+    assert asked and all(mode == 0o755 for mode in asked)
 
 
 @posix
