@@ -101,6 +101,13 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
 - `fluxsim clone gc PATH`, where `PATH` is a directory a cut sweep left half removed (`.flux-gc-` and 16 hex digits),
   finishes the removal, as a sweep of its folder does. It was read as a clone, or as a folder once its `clone.json`
   was gone, and was not finished.
+- The Kafka sink no longer leaves a committed stream on one broker's disk of a larger cluster. A topic it created took
+  the brokers' default replication (one replica unless the cluster says otherwise), and it read neither the replication
+  nor `min.insync.replicas` of an existing topic. On a cluster of three brokers or more, a topic the sink creates now
+  keeps three replicas and needs two in sync (`min.insync.replicas=2`), a `replication-factor` below 3 is refused with
+  `FLX-3504` before the topic is created, and an existing topic with fewer than three replicas or a
+  `min.insync.replicas` below 2 is refused with `FLX-3514` before anything is sent. A cluster of one or two brokers is
+  unchanged.
 
 ## 0.17.1 - 2026-12-18
 
@@ -131,6 +138,15 @@ it was.
   time and about 120 MB more resident memory (270 MB against 150 MB at 4 jobs), while the resident memory of all the
   processes together peaks at 1.2 GB where it peaked at 1.9 GB at 8 jobs. No world measured, at 1, 4 and 8 jobs, is
   slower by more than its own spread.
+- The Kafka sink builds a stream's records up to 4,096 rows at a time (fewer when the rows are wide), a column at a
+  time, the way the file sinks render their lines: each column's keys, event times and JSON text are worked out once
+  for the batch, through a lookup table where a column repeats its values, and each value's JSON is its column texts
+  put into a template made once for the stream. Keys, values, headers and timestamps are the same bytes as before.
+  Without a registry, building and queueing a change event takes about a third of the processor time it did. A
+  refused row now stops the stream when the batch that holds it is built, at the latest when the stream ends, rather
+  than when the row arrives; the refusal, its code and its message, and the records sent before it, are as before. With
+  `commit-every`, the last part committed before a refusal can end up to one interval earlier, and a resume sends the
+  difference again.
 
 ### Fixed
 

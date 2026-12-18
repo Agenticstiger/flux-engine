@@ -15,7 +15,8 @@ versions), [ADR 0020](./0020-privacy-grades.md) (privacy grades), [ADR 0027](./0
 that date).
 
 **Amended 2026-12-17:** a topic keeps the stream it was sent: the sink creates topics without a retention limit and
-refuses a topic whose retention would delete the stream (see the amendment of that date).
+refuses a topic whose retention would delete the stream; and on three brokers or more a topic keeps three replicas and
+needs two in sync (see the two amendments of that date).
 
 ## Context
 
@@ -423,3 +424,24 @@ inside a topic's `retention.ms` still goes when it ages past it, as the topic's 
 what the brokers would delete within the hour, and what it cannot show to fit. The refusal names the topic, the limit and the remedies: lift the limit, choose another topic with
 `topic.EXPOSE`, or run a window nearer the present. Nothing about the records' bytes, keys or timestamps changes,
 and no digest moves.
+
+## Amendment of 2026-12-17: three replicas on three brokers
+
+Section 4 created a missing topic with the brokers' default replication, which is one replica unless the cluster says
+otherwise (`default.replication.factor`), and read neither the replication of an existing topic nor its
+`min.insync.replicas`. The producer is idempotent, so it waits for every replica in sync (`acks=all`), but with one
+replica, or with `min.insync.replicas=1`, a committed transaction lives on one broker's disk, and a broker that fails
+loses it after section 9 has recorded it as delivered.
+
+The adapter now reads the fewest replicas any partition of a topic has from the metadata it already reads, and
+`min.insync.replicas` with section 4's other values, and it keeps the number of brokers that metadata names, as it
+keeps the cluster's id. On a cluster of three brokers or more:
+
+- a topic the sink creates gets `replication-factor` 3, or the option when it is larger, and
+  `min.insync.replicas=2`; a `replication-factor` below 3 is `FLX-3504` before the topic is created;
+- a topic with fewer than three replicas of a partition, or a `min.insync.replicas` below 2, is `FLX-3514` when it is
+  checked, before a producer opens, naming the topic and the value.
+
+A cluster of one or two brokers cannot hold three replicas, so there the sink creates topics as before and checks
+neither value; a run against one broker, as in the tests and the how-to's sketch, is unchanged. A topic that reports
+neither value (a stand-in broker) is not held to them. Nothing about the records, the receipts or any digest changes.

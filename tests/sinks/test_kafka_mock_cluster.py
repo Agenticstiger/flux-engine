@@ -42,6 +42,7 @@ from .test_kafka_sink import (  # noqa: E402
     _kept,
     _sink,
     deliver,
+    kept_rows,
 )
 
 pytestmark = pytest.mark.unit
@@ -144,9 +145,15 @@ def test_a_record_at_the_epoch_is_refused_before_anything_is_sent(
 ) -> None:
     sink = _sink(kept, _target(bootstrap), "site")
     sink.open(_header(sink))
+    rows = kept_rows(kept, "site")
+    assert sink.shape.timestamp_column is not None
+    rows[0][sink.shape.columns.index(sink.shape.timestamp_column)] = "1970-01-01"
     with pytest.raises(FluxError) as caught:
-        sink.write([1, "eu", "1970-01-01"])
+        for row in rows:
+            sink.write(row)
+        sink.close()
     assert caught.value.code.code == "FLX-3514"
+    assert "row 0" in str(caught.value)
     sink.close()
     assert sink.receipt is None
 

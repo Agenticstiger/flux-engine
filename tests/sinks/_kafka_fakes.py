@@ -205,13 +205,24 @@ class FakeBroker:
         self.failing_topics: Dict[str, Failure] = {}
         self.closes = 0
         self.cluster: Optional[str] = "fake-cluster"
+        #: How many brokers the metadata names; ``None`` as an adapter that read none.
+        self.broker_count: Optional[int] = 1
         self._open: Dict[str, FakeTxn] = {}
 
-    def add_topic(self, topic: str, *, partitions: Optional[int] = None, **configs: str) -> None:
+    def add_topic(
+        self,
+        topic: str,
+        *,
+        partitions: Optional[int] = None,
+        replicas: Optional[int] = None,
+        **configs: str,
+    ) -> None:
         """Create *topic* ahead of a delivery; ``configs`` use ``_`` for ``.`` in a name."""
         named = {key.replace("_", "."): value for key, value in configs.items()}
         self.topics[topic] = TopicInfo(
-            partitions=partitions or self.default_partitions, configs={**DEFAULT_CONFIGS, **named}
+            partitions=partitions or self.default_partitions,
+            configs={**DEFAULT_CONFIGS, **named},
+            replication_factor=replicas,
         )
         self.logs.setdefault(topic, [])
 
@@ -231,6 +242,7 @@ class FakeBroker:
         self.topics[topic] = TopicInfo(
             partitions=partitions or self.default_partitions,
             configs={**DEFAULT_CONFIGS, **configs},
+            replication_factor=replication_factor,
         )
         self.logs.setdefault(topic, [])
         return self.topics[topic]
@@ -262,6 +274,9 @@ class FakeBroker:
 
     def cluster_id(self) -> Optional[str]:
         return self.cluster
+
+    def brokers(self) -> Optional[int]:
+        return self.broker_count
 
     def close(self) -> None:
         self.closes += 1

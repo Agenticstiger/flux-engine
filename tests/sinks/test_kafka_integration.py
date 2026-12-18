@@ -19,13 +19,16 @@ the devices bundle and read every topic back with a read-committed consumer:
   same cluster without the topics takes the run again;
 * a delivered history keeps every record past the brokers' retention check (every 5 s here) that
   empties a topic with the default retention of the same old records, and an existing topic whose
-  retention would delete the stream is refused before a record of it is sent.
+  retention would delete the stream is refused before a record of it is sent;
+* on a cluster of three brokers, a topic the sink creates keeps three replicas and needs two in
+  sync, and a topic that keeps fewer or acknowledges with one is refused before anything is sent.
 
 Skipped without confluent-kafka or a working Docker.
 """
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import json
 import re
@@ -45,7 +48,7 @@ import pytest
 confluent_kafka = pytest.importorskip("confluent_kafka")
 
 from confluent_kafka import Consumer, KafkaError, Producer, TopicPartition  # noqa: E402
-from confluent_kafka.admin import AdminClient, ConfigResource, NewTopic  # noqa: E402
+from confluent_kafka.admin import AdminClient, ConfigResource, ConfigSource, NewTopic  # noqa: E402
 from confluent_kafka.schema_registry import SchemaRegistryClient  # noqa: E402
 from confluent_kafka.schema_registry.avro import AvroDeserializer  # noqa: E402
 from confluent_kafka.schema_registry.json_schema import JSONDeserializer  # noqa: E402
@@ -465,6 +468,9 @@ class _FaultyBroker:
     def cluster_id(self) -> Optional[str]:
         return self.inner.cluster_id()
 
+    def brokers(self) -> Optional[int]:
+        return self.inner.brokers()
+
     def close(self) -> None:
         self.inner.close()
 
@@ -799,3 +805,155 @@ def test_a_topic_the_sink_created_with_a_finite_retention_holds_the_stream_to_it
     assert entries["retention.ms"].value == "7200000"
     assert entries["retention.bytes"].value == "-1"
     assert _offsets(cluster, topic) == (0, 0)
+
+
+def test_a_topic_the_sink_created_on_one_broker_sets_no_in_sync_minimum_and_delivers(
+    cluster: Cluster, kept: Kept, tmp_path: Path
+) -> None:
+    prefix = f"one{uuid.uuid4().hex[:6]}."
+    bundle = tmp_path / "bundle"
+    shutil.copytree(kept.bundle, bundle)
+    result = run(
+        bundle,
+        state_dir=tmp_path / "state",
+        profile=PROFILE,
+        sink=f"kafka:{cluster.bootstrap}",
+        sink_options=_options(cluster, **{"topic-prefix": prefix}),
+    )
+    assert result.success, result.stderr
+    admin = AdminClient({"bootstrap.servers": cluster.bootstrap})
+    for expose in EXPOSES:
+        resource = ConfigResource(ConfigResource.Type.TOPIC, f"{prefix}{expose}")
+        entries = admin.describe_configs([resource])[resource].result(30)
+        # One broker cannot keep two in sync, so the topic takes the broker's own value (1).
+        assert entries["min.insync.replicas"].value == "1", expose
+        assert entries["min.insync.replicas"].source != ConfigSource.DYNAMIC_TOPIC_CONFIG, expose
+    counts = {f"{prefix}{expose}": len(kept.expected(expose)) for expose in EXPOSES}
+    found = read_back(cluster, counts)
+    assert {topic: len(messages) for topic, messages in found.items()} == counts
+
+
+# -- (6) durability on three brokers ---------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def three_brokers() -> Iterator[str]:
+    """The bootstrap servers of a KRaft cluster of three nodes, each a broker and a controller."""
+    if not _docker_works():
+        pytest.skip("needs Docker to start Kafka")
+    tag = uuid.uuid4().hex[:10]
+    network = f"flux-sink-net3-{tag}"
+    names = [f"flux-sink-kafka{node}-{tag}" for node in (1, 2, 3)]
+    ports = [_free_port() for _ in names]
+    cluster_id = base64.urlsafe_b64encode(uuid.uuid4().bytes).decode().rstrip("=")
+    voters = ",".join(f"{node}@{name}:9093" for node, name in enumerate(names, 1))
+    try:
+        _docker("network", "create", network)
+        for node, (name, port) in enumerate(zip(names, ports, strict=True), 1):
+            _docker(
+                "run", "-d", "--name", name, "--network", network, "-p", f"127.0.0.1:{port}:{port}",
+                "-e", f"KAFKA_NODE_ID={node}",
+                "-e", "KAFKA_PROCESS_ROLES=broker,controller",
+                "-e", f"CLUSTER_ID={cluster_id}",
+                "-e", f"KAFKA_LISTENERS=INTERNAL://:19092,EXTERNAL://:{port},CONTROLLER://:9093",
+                "-e", f"KAFKA_ADVERTISED_LISTENERS=INTERNAL://{name}:19092,EXTERNAL://127.0.0.1:{port}",
+                "-e", "KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT",
+                "-e", "KAFKA_INTER_BROKER_LISTENER_NAME=INTERNAL",
+                "-e", "KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER",
+                "-e", f"KAFKA_CONTROLLER_QUORUM_VOTERS={voters}",
+                "-e", "KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS=0",
+                "-e", f"KAFKA_NUM_PARTITIONS={PARTITIONS}",
+                "-e", "KAFKA_AUTO_CREATE_TOPICS_ENABLE=false",
+                "-e", "KAFKA_HEAP_OPTS=-Xmx512m -Xms512m",
+                KAFKA_IMAGE,
+            )  # fmt: skip
+        bootstrap = ",".join(f"127.0.0.1:{port}" for port in ports)
+        admin = AdminClient({"bootstrap.servers": bootstrap})
+        _wait("three brokers", lambda: len(admin.list_topics(timeout=3).brokers) == 3, 240)
+        # The brokers list before the group coordinator has loaded: a read of a stream's progress
+        # fails with NOT_COORDINATOR until it has.
+        probe = Consumer({"bootstrap.servers": bootstrap, "group.id": "flux-sink-ready"})
+        try:
+            _wait(
+                "the group coordinator",
+                lambda: bool(probe.committed([TopicPartition("flux-sink-ready", 0)], timeout=3)),
+                120,
+            )
+        finally:
+            probe.close()
+        yield bootstrap
+    finally:
+        subprocess.run(["docker", "rm", "-f", "-v", *names], capture_output=True)
+        subprocess.run(["docker", "network", "rm", network], capture_output=True)
+
+
+def _run_into(bootstrap: str, kept: Kept, root: Path, **options: str) -> Any:
+    bundle = root / "bundle"
+    shutil.copytree(kept.bundle, bundle)
+    return run(
+        bundle,
+        state_dir=root / "state",
+        profile=PROFILE,
+        sink=f"kafka:{bootstrap}",
+        sink_options={"audience": "internal", "timeout": "60", **options},
+    )
+
+
+def test_on_three_brokers_a_created_topic_keeps_three_replicas_and_needs_two_in_sync(
+    three_brokers: str, kept: Kept, tmp_path: Path
+) -> None:
+    prefix = "three."
+    result = _run_into(three_brokers, kept, tmp_path, **{"topic-prefix": prefix})
+    assert result.success, result.stderr
+    topics = [f"{prefix}{expose}" for expose in EXPOSES]
+    admin = AdminClient({"bootstrap.servers": three_brokers})
+    metadata = admin.list_topics(timeout=30)
+    for topic in topics:
+        replicas = {len(p.replicas) for p in metadata.topics[topic].partitions.values()}
+        assert replicas == {3}, topic
+        resource = ConfigResource(ConfigResource.Type.TOPIC, topic)
+        entries = admin.describe_configs([resource])[resource].result(30)
+        assert entries["min.insync.replicas"].value == "2", topic
+    counts = {f"{prefix}{expose}": len(kept.expected(expose)) for expose in EXPOSES}
+    found = read_back(Cluster(three_brokers, ""), counts)
+    assert {topic: len(messages) for topic, messages in found.items()} == counts
+
+
+@pytest.mark.parametrize(
+    ("replicas", "configs", "fragment"),
+    [
+        (1, {}, "keeps 1 replica of a partition"),
+        (3, {"min.insync.replicas": "1"}, "min.insync.replicas=1"),
+    ],
+)
+def test_on_three_brokers_a_topic_that_could_lose_a_commit_is_refused_before_sending(
+    three_brokers: str,
+    kept: Kept,
+    tmp_path: Path,
+    replicas: int,
+    configs: Mapping[str, str],
+    fragment: str,
+) -> None:
+    prefix = f"weak{uuid.uuid4().hex[:6]}."
+    topic = f"{prefix}reading"
+    admin = AdminClient({"bootstrap.servers": three_brokers})
+    wanted = NewTopic(topic, num_partitions=1, replication_factor=replicas, config=dict(configs))
+    admin.create_topics([wanted], operation_timeout=30)[topic].result()
+    _wait("the topic", lambda: topic in admin.list_topics(timeout=5).topics, 60)
+    result = _run_into(three_brokers, kept, tmp_path, **{"topic-prefix": prefix})
+    assert result.exit_code == 1 and result.error_code == "FLX-3514", result.stderr
+    assert fragment in result.stderr and topic in result.stderr
+    assert _offsets(Cluster(three_brokers, ""), topic) == (0, 0)
+
+
+def test_on_three_brokers_a_replication_factor_below_three_is_refused_before_creating(
+    three_brokers: str, kept: Kept, tmp_path: Path
+) -> None:
+    prefix = f"rf{uuid.uuid4().hex[:6]}."
+    result = _run_into(
+        three_brokers, kept, tmp_path, **{"topic-prefix": prefix, "replication-factor": "2"}
+    )
+    assert result.exit_code == 1 and result.error_code == "FLX-3504", result.stderr
+    assert "replication-factor=2" in result.stderr
+    topics = AdminClient({"bootstrap.servers": three_brokers}).list_topics(timeout=10).topics
+    assert not [name for name in topics if name.startswith(prefix)]
