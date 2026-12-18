@@ -305,7 +305,7 @@ def test_a_copy_never_asks_for_the_special_bits_of_its_source(
     asked: list[int] = []
     real_open = os.open
 
-    def open_recording(path: Any, flags: int, mode: int = 0o777, **kwargs: Any) -> int:
+    def open_recording(path: Any, flags: int, mode: int = 0o600, **kwargs: Any) -> int:
         if flags & os.O_CREAT:
             asked.append(mode)
         return real_open(path, flags, mode, **kwargs)
