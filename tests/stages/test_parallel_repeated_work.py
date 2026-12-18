@@ -73,6 +73,51 @@ def single_row_slices(monkeypatch: pytest.MonkeyPatch) -> List[Tuple[str, int]]:
     return seen
 
 
+def test_a_child_has_the_parent_rows_it_reads_made_ahead_not_one_by_one(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    single_row_slices: List[Tuple[str, int]],
+    harness: ModuleType,
+) -> None:
+    # Parents larger than what a run keeps of them, at a test's scale: none is made whole.
+    monkeypatch.setattr(relations, "_FINALS_KEPT", 64)
+    bundle = harness._chain_bundle(tmp_path / "chain")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(relations, "followed_relationships", lambda plan: ())
+        relations._finals_store().clear()
+        expected = _digests(pipeline.execute(bundle, scale=Decimal(2), jobs=1))
+    by_itself = len(single_row_slices)
+    single_row_slices.clear()
+    relations._finals_store().clear()
+    got = _digests(pipeline.execute(bundle, scale=Decimal(2), jobs=1))
+
+    assert got == expected
+    # Before: every parent row a date within a lifetime read was made by a slice of its own.
+    assert by_itself > 1000
+    assert single_row_slices == []
+
+
+def test_a_pass_holds_the_picks_of_the_rows_it_reads_ahead_and_not_those_of_the_rows_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harness: ModuleType
+) -> None:
+    monkeypatch.setattr(relations, "_FINALS_KEPT", 64)
+    held: List[int] = []
+    real = relations.RelationReader.parents_ahead
+
+    def watching(self: Any, plan: Any, relationship: str, rows: Any) -> Any:
+        found = real(self, plan, relationship, rows)
+        held.extend(len(picks) for picks in self._ready.values())
+        return found
+
+    monkeypatch.setattr(relations.RelationReader, "parents_ahead", watching)
+    bundle = harness._chain_bundle(tmp_path / "chain")
+    relations._finals_store().clear()
+    pipeline.execute(bundle, scale=Decimal(2), jobs=1)
+
+    assert held and max(held) <= 64
+
+
 def test_a_parent_read_row_by_row_is_made_whole_after_a_share_of_it(
     tmp_path: Path, single_row_slices: List[Tuple[str, int]]
 ) -> None:

@@ -89,6 +89,12 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   before, and the files are the same bytes either way. A clone is made only of a stream file that is the file the fork
   checked: one that was written after the check is refused. The fork still verifies its parent through the tick first,
   so that time is unchanged; a fork now flushes the drive's cache once at its end, not once a tick.
+- A child's pass over its rows reads the parent rows its `within` and `lifetimes` rules reach in batches, in place of
+  one parent row at a time. Where a parent is too large to keep whole, every read made it again as a one-row slice (about
+  214,000 slices for 181,000 rows of the chain bundle at scale 100); the rows a chunk of the child reaches are now made
+  together, through a new `column_rows_at` and `generate_rows_at`, and kept for the pass. One job of that bundle at
+  scale 30 takes about a fifth of the time it took. The text a dates rule is written from is kept per column name.
+  No run, plan or digest changes: the bytes are those of the one-row path at `--jobs 1`, `--jobs 4` and `--shard`.
 
 ### Fixed
 

@@ -87,6 +87,7 @@ from typing import (
     Callable,
     Dict,
     FrozenSet,
+    Iterable,
     Iterator,
     List,
     Mapping,
@@ -320,6 +321,55 @@ def _finals_store() -> "WeakKeyDictionary[SeedTreeRoot, Dict[Tuple[str, str], Tu
     if found is None:
         found = WeakKeyDictionary()
         _FINALS_HERE.store = found
+    return found
+
+
+# The stream tables of each emit the latest runs have drawn through a reader. A table is a pure function
+# of the root and the emit, and a reader is made for every pass: each made its own and worked out its
+# keys again. A table holds its root, so a table held by a weak key on that root would keep it alive;
+# the tables of the last few roots are kept instead. Each thread keeps its own, so no lock is needed.
+_STREAMS_HERE = local()
+_STREAMS_ROOTS_KEPT = 4
+
+
+def _shared_streams(root: SeedTreeRoot) -> Dict[Tuple[str, str], CellStreams]:
+    """The stream tables kept for *root*, by ``(sim_id, expose_id)``."""
+    store: Optional["OrderedDict[SeedTreeRoot, Dict[Tuple[str, str], CellStreams]]"] = getattr(
+        _STREAMS_HERE, "store", None
+    )
+    if store is None:
+        store = OrderedDict()
+        _STREAMS_HERE.store = store
+    found = store.get(root)
+    if found is None:
+        found = {}
+        store[root] = found
+        while len(store) > _STREAMS_ROOTS_KEPT:
+            store.popitem(last=False)
+    else:
+        store.move_to_end(root)
+    return found
+
+
+# The parent rows each foreign key picked for the rows last read ahead, held by the run's root
+# (RelationReader.parents_ahead), with the plan they were picked for: the rows read ahead are then
+# set by passes with readers of their own. One batch per relationship, so it holds at most the rows
+# of one read ahead.
+_AHEAD_HERE = local()
+
+_Picked = Dict[Tuple[str, str, str], Tuple[Any, Dict[int, Tuple[bool, int]]]]
+
+
+def _picked_ahead(root: SeedTreeRoot) -> _Picked:
+    """The picks read ahead under *root*, with their plan, by sim, expose and relationship."""
+    store = getattr(_AHEAD_HERE, "store", None)
+    if store is None:
+        store = WeakKeyDictionary()
+        _AHEAD_HERE.store = store
+    found: Optional[_Picked] = store.get(root)
+    if found is None:
+        found = {}
+        store[root] = found
     return found
 
 
@@ -1145,7 +1195,11 @@ class RelationReader:
     def streams(self, sim_id: str, expose_id: str) -> CellStreams:
         found = self._streams.get((sim_id, expose_id))
         if found is None:
-            found = CellStreams(self.root, sim_id, expose_id)
+            shared = _shared_streams(self.root)
+            found = shared.get((sim_id, expose_id))
+            if found is None:
+                found = CellStreams(self.root, sim_id, expose_id)
+                shared[(sim_id, expose_id)] = found
             self._streams[(sim_id, expose_id)] = found
         return found
 
@@ -1289,7 +1343,7 @@ class RelationReader:
         memo = self._parents.get(key)
         if memo is not None and row in memo:
             return memo[row]
-        ready = self._ready.get(key, _NOTHING).get(row)
+        ready = self._pick_made_ahead(plan, key, row)
         if ready is not None:
             return None if ready[0] else ready[1]
         column_plan = plan.column_plan(driver.from_columns[0])
@@ -1312,6 +1366,17 @@ class RelationReader:
                 parent_row = self._foreign_parent(owner, column_plan, driver, row, None)
         self._record(owner, relationship, row, parent_row)
         return parent_row
+
+    def _pick_made_ahead(
+        self, plan: "_rows.GeneratorPlan", key: Tuple[str, str, str], row: int
+    ) -> Optional[Tuple[bool, int]]:
+        """The pick of *row* made before it was read: by a prefetch, or by a read ahead of *plan*."""
+        ready = self._ready.get(key, _NOTHING).get(row)
+        if ready is None:
+            ahead = _picked_ahead(self.root).get(key)
+            if ahead is not None and ahead[0] is plan:
+                ready = ahead[1].get(row)
+        return ready
 
     def foreign_on_stream(
         self,
@@ -1868,6 +1933,84 @@ class RelationReader:
             memo.move_to_end(row)
         return found
 
+    def final_rows(self, plan: "_rows.GeneratorPlan", rows: Sequence[int]) -> None:
+        """Make the final rows *rows* of *plan* that are not kept, in one pass, and keep them.
+
+        What :meth:`final_row` would make for each, a slice of one row at a time, made by one
+        column pass over all of them (:func:`flux_engine.generator.rows.generate_rows_at`), so
+        a later :meth:`final_row` of any of them reads it kept. Of the rows asked for, the
+        lowest :data:`_FINALS_KEPT` are made; the rest are made by themselves when read. A pass that fails,
+        or that the column path does not take, keeps nothing new: each row is then made by
+        itself when it is read, and raises there what it always raised.
+        """
+        memo = _finals_of(self.root, plan)
+        if memo.filling:
+            return
+        wanted = sorted(set(rows))[:_FINALS_KEPT]
+        todo: List[int] = []
+        for row in wanted:
+            if row in memo:
+                memo.move_to_end(row)
+            else:
+                todo.append(row)
+        if len(todo) < 2:
+            return  # a row by itself is what final_row makes
+        if (
+            plan.rows <= _FINALS_KEPT
+            and memo.singles + len(todo) >= max(_FILL_FLOOR, plan.rows // _FILL_SHARE)
+            and self._keep_whole(plan, memo)
+        ):
+            return
+        made = _rows.generate_rows_at(plan, todo, root=self.root)
+        if made is None:
+            return
+        for row, values in zip(todo, made, strict=True):
+            memo[row] = values
+        while len(memo) > _FINALS_KEPT:
+            memo.popitem(last=False)
+
+    def parents_ahead(
+        self, plan: "_rows.GeneratorPlan", relationship: str, rows: Sequence[int]
+    ) -> Optional[List[int]]:
+        """The parent rows *relationship*'s key picks at *rows* of *plan*, worked out together.
+
+        The rows its own draws pick, before any rule of the row sets the key: a rule may still
+        clear the key, so these are the rows the links are expected to reach, read ahead, never
+        a record of what they reached. The picks go where :meth:`parent_row` reads first, as a
+        slice's prefetch puts them. ``None`` when the per-row code must pick: a key that is not a
+        foreign key of one pick per row, a pick a drawn level of another column decides, or a
+        pick that reads other rows.
+        """
+        from flux_engine.generator import columns as _columns
+
+        if not rows or not plan.counter_based or plan.relations is None:
+            return None
+        driver = _foreign_driver(plan, relationship)
+        # The picks a slice's column pass works out ahead, on the plans it takes: those without a pick
+        # that a drawn level of another column decides. Other refusals leave the picks to the per-row code.
+        if driver is None or _columns._related_given(plan):
+            return None
+        column_plan = plan.column_plan(driver.from_columns[0])
+        owner = owner_of(plan)
+        array = np.asarray(rows, dtype=np.int64)
+        key = (owner.sim_id, owner.expose_id, relationship)
+        # Only the rows of this read are held, as for a column chunk: a pass holds no row of the last.
+        self._ready.pop(key, None)
+        with localcontext(_rows._KERNEL_CONTEXT):
+            self._prefetch_foreign(owner, column_plan, driver, array)
+        ready = self._ready.get(key, _NOTHING)
+        picked: Dict[int, Tuple[bool, int]] = {}
+        found: List[int] = []
+        for row in array.tolist():
+            pick = ready.get(row)
+            if pick is None:
+                return None
+            picked[row] = pick
+            if not pick[0]:
+                found.append(pick[1])
+        _picked_ahead(self.root)[key] = (plan, picked)
+        return found
+
     def _keep_whole(self, plan: "_rows.GeneratorPlan", memo: _Finals) -> bool:
         """Make every row of *plan* in one slice and keep them; ``False`` leaves *memo* as it was.
 
@@ -2364,6 +2507,89 @@ def _foreign_driver(plan: "_rows.GeneratorPlan", relationship: str) -> Optional[
             if isinstance(driver, ForeignKey) and driver.relationship == relationship:
                 return driver
     return None
+
+
+#: The fewest rows a pass has its parent rows made ahead for: a shorter one reads each by itself.
+_AHEAD_FLOOR = 32
+
+
+def read_ahead(
+    context: Any, rows: Sequence[Tuple[Any, ...]], start: int
+) -> Iterable[Tuple[Any, ...]]:
+    """*rows*, rows *start* onward of a pass, with the parent rows their links reach made ahead.
+
+    A rule that follows a link reads the parent's final row (:meth:`RelationReader.final_row`),
+    and a row made by itself pays a column pass of one row. A pass of :data:`_AHEAD_FLOOR` rows
+    or more has the parent rows of each next :data:`_FINALS_KEPT` of its rows made together and
+    kept (:func:`make_parents_ahead`) before it reaches them, so each read finds its row kept.
+    *context* is the pass (``flux_engine.generator.rules._Pass``), whose reader the reads go
+    through.
+    """
+    plan = context.plan
+    if len(rows) < _AHEAD_FLOOR or context.root is None or not followed_relationships(plan):
+        return rows
+    return _reading_ahead(context, rows, start)
+
+
+def _reading_ahead(
+    context: Any, rows: Sequence[Tuple[Any, ...]], start: int
+) -> Iterator[Tuple[Any, ...]]:
+    step = _FINALS_KEPT
+    for first in range(0, len(rows), step):
+        stop = min(len(rows), first + step)
+        make_parents_ahead(context.plan, range(start + first, start + stop), context.reader())
+        yield from rows[first:stop]
+
+
+def make_parents_ahead(
+    plan: "_rows.GeneratorPlan", rows: Sequence[int], reader: "RelationReader"
+) -> None:
+    """Make the final rows *plan*'s links reach from its rows *rows*, together, and keep them.
+
+    For each relationship a rule follows (:func:`followed_relationships`), the parent rows its
+    foreign key's own draws pick (:meth:`RelationReader.parents_ahead`) are made in one pass
+    (:meth:`RelationReader.final_rows`). A read ahead never raises: anything it meets is met again,
+    at the row and in the order it always was, when the row reads its parent.
+    """
+    for relationship in followed_relationships(plan):
+        try:
+            parents = reader.parents_ahead(plan, relationship, rows)
+            if parents:
+                reader.final_rows(_reached_plan(plan, relationship), parents)
+        except Exception:
+            continue  # the row's own read raises what it always raised, where it always did
+
+
+def followed_relationships(plan: "_rows.GeneratorPlan") -> Tuple[str, ...]:
+    """The relationships a rule of *plan* follows first from the row, to read a parent's final row.
+
+    Those of a ``within`` entry, and the first of each path a rule's text reads through a link. A
+    rule that reads the previous version is left out (a path it lists may start from that version),
+    and so is a relationship with an as-of entry, whose row is the version valid on the row's date.
+    """
+    rules = plan.rules
+    if rules is None or not plan.counter_based:
+        return ()
+    found: Dict[str, None] = {}
+    for rule in rules.rules:
+        if rule.within is not None and rule.within.relationship:
+            found.setdefault(rule.within.relationship[0])
+        if not rule.previous:
+            for path in rule.paths:
+                if path:
+                    found.setdefault(path[0])
+    return tuple(name for name in found if rules.asof_date(name) is None)
+
+
+def _reached_plan(plan: "_rows.GeneratorPlan", relationship: str) -> "_rows.GeneratorPlan":
+    """The plan of the expose *relationship* of *plan*'s expose reaches, as *plan* reads it."""
+    rules = plan.rules
+    assert rules is not None
+    target = rules.model.exposes[nfc(plan.expose.expose_id)].links[relationship].target
+    found = next((reached for expose_id, reached in plan.reads if expose_id == target), None)
+    if found is None:
+        raise KeyError(target)
+    return found
 
 
 def _bound_driver(plan: Optional["_rows.GeneratorPlan"], pick: HistoryPick) -> ForeignKey:
