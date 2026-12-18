@@ -752,7 +752,8 @@ def flux_schema_validator() -> Draft202012Validator:
     provider = importlib.import_module(Bundle.__module__)
     schema_path = Path(provider.FLUX_SCHEMA_PATH)
     schema = json.loads(schema_path.read_text())
-    Draft202012Validator.check_schema(schema)
+    # The schema is the one the pinned ``flux_spec`` ships, so it is not checked against the
+    # metaschema on every run (about 80 ms): ``tests/seam/test_flux_schema.py`` checks it once.
     return Draft202012Validator(schema, format_checker=FormatChecker())
 
 

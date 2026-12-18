@@ -110,6 +110,75 @@ def canonical_bytes(value: Any, *, decimals_as_numbers: bool = False) -> bytes:
     (:func:`flux_engine.core.digest.digest_of_contract`).
     """
     canonical = canonicalise(value, decimals_as_numbers=decimals_as_numbers)
+    if not decimals_as_numbers:
+        plain = _ascii_json_bytes(canonical)
+        if plain is not None:
+            return plain
+    return _jcs_bytes(canonical)
+
+
+def _ascii_json_bytes(canonical: Any) -> "bytes | None":
+    """The JCS bytes of *canonical* when the standard library's encoder writes them, else ``None``.
+
+    The shortcut is taken only where JCS (RFC 8785) and :func:`json.dumps` agree, and it checks that
+    itself, whatever its caller did to *canonical*:
+
+    * every value is exactly a ``str``, an ``int``, a ``bool``, ``None``, a ``list`` or a ``dict``
+      (no float, ``Decimal``, bytes, tuple, set or subclass of these), and every key is a ``str``:
+      JCS writes ``1.0`` as ``1`` and ``1e21`` its own way, and the encoder turns a key that is
+      not a string into one;
+    * every integer lies within the JCS domain, ``+-(2**53 - 1)``;
+    * the text is ASCII, where code point order and UTF-16 code unit order are one, so the keys
+      are in JCS order; the encoder is asked to sort them anyway, and no character needs the
+      surrogate or non-BMP rules;
+    * no ``NaN`` or infinity (``allow_nan=False``, and a float is refused above);
+    * no whitespace (separators ``,`` and ``:``), and the same escapes: both write the quote, the
+      backslash, ``\\b \\f \\n \\r \\t`` and any other control character as ``\\u00xx``, and write
+      nothing else as an escape in ASCII.
+
+    Anything else, or any error the encoder raises (a cycle, a depth, a type it cannot write), gives
+    ``None`` and the caller's bytes are ``rfc8785``'s, with its refusals.
+    """
+    try:
+        text = json.dumps(
+            canonical,
+            ensure_ascii=False,
+            allow_nan=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    except (TypeError, ValueError, RecursionError):
+        return None
+    if not text.isascii() or not _plain_json_types(canonical):
+        return None
+    return text.encode("ascii")
+
+
+def _plain_json_types(value: Any) -> bool:
+    """Whether *value* holds only the exact types :func:`_ascii_json_bytes` agrees with JCS on."""
+    pending = [value]
+    while pending:
+        node = pending.pop()
+        kind = type(node)
+        if kind is str or kind is bool or node is None:
+            continue
+        if kind is int:
+            if abs(node) > JCS_MAX_SAFE_INTEGER:
+                return False
+        elif kind is list:
+            pending.extend(node)
+        elif kind is dict:
+            for key, item in node.items():
+                if type(key) is not str:
+                    return False
+                pending.append(item)
+        else:
+            return False
+    return True
+
+
+def _jcs_bytes(canonical: Any) -> bytes:
+    """``rfc8785``'s bytes of a canonicalised structure, with its refusals as the engine's."""
     try:
         return rfc8785.dumps(canonical)
     except rfc8785.FloatDomainError as exc:  # pragma: no cover - canonicalise rejects floats
