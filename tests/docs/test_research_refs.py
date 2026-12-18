@@ -15,8 +15,10 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import socket
 import sys
 import urllib.error
+import urllib.request
 from pathlib import Path
 from types import ModuleType
 from typing import Dict, Optional
@@ -107,6 +109,21 @@ def test_the_cite_page_agrees_with_the_citation_file() -> None:
     assert fields["author"] == citation["authors"][0]["name"]
     assert fields["url"] == citation["repository-code"]
     assert fields["license"] == citation["license"]
+
+
+def test_checking_and_generating_make_no_network_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``make docs-check`` and ``--check`` stay offline and deterministic: only ``--online`` and
+    ``--suggest`` reach a source, and each does so through ``fetch``."""
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise AssertionError("a network call from the offline path")
+
+    monkeypatch.setattr(refs, "fetch", refuse)
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(socket, "socket", refuse)
+    pages = refs.research_pages(DOCS)
+    assert set(pages) == {"research/references.md", "research/by-decision.md"}
+    assert refs.main(["--check"]) == 0
 
 
 # --- reading -----------------------------------------------------------------------------
