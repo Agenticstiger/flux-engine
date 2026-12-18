@@ -1,6 +1,6 @@
 ---
 title: "How-to guides"
-description: "Steps for one goal each: model customers, add a journey, use the FLUID seam, calibrate from aggregates, draw a column given another, draw a column given the bin of another, draw number columns together, ship with evidence, write a bundle from a profile, write a bundle from a private release, score a run against a profile, seal and score a prediction, forecast the next state and score it, load a simulation into a database, size a run, split it and time it, publish a catalogue whole, give every parent its children, check consumer queries and calibrate to them, fix values and seed rows, give an entity a history, project a history, keep dates inside their parent's lifetime, sample a contract, stream a simulation into Kafka."
+description: "Steps for one goal each: model customers, add a journey, use the FLUID seam, calibrate from aggregates, draw a column given another, draw a column given the bin of another, draw number columns together, ship with evidence, write a bundle from a profile, write a bundle from a private release, score a run against a profile, seal and score a prediction, forecast the next state and score it, load a simulation into a database, size a run, split it and time it, publish a catalogue whole, give every parent its children, check consumer queries and calibrate to them, fix values and seed rows, give an entity a history, project a history, keep dates inside their parent's lifetime, sample a contract, stream a simulation into Kafka, check transition counts and day gaps."
 ---
 
 # How-to guides
@@ -33,5 +33,6 @@ from a fresh project made with `fluxsim init`.
 - [Load a simulation into a database](./load-a-simulation-into-a-database.md): write the rows to Parquet or Arrow IPC files, or into SQLite, DuckDB, PostgreSQL, Snowflake or BigQuery.
 - [Sample a contract](./sample-a-contract.md): make rows with the exact shape of a FLUID contract's ports from the contract alone, reproduce them byte for byte, and read what is refused.
 - [Stream a simulation into Kafka](./stream-a-simulation-into-kafka.md): send each stream to Kafka topics keyed by entity, with event time in the record timestamp, a history's changes as Debezium records, exactly-once delivery, optional pacing, and a gate on who may read the topics.
+- [Check transition counts and day gaps](./check-transition-counts-and-day-gaps.md): state a table of moves from one state to another with a `levelHistogram` grouped by the state a record moves from, and the days between two DATE columns with a `daysBetween` property, and see what a profile must hold to answer it.
 
 For why things work the way they do, see [Explanation](../explanation/README.md).
