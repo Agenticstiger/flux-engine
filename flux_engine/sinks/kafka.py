@@ -45,11 +45,11 @@ registered under the topic's ``-value`` subject. Without it a value is compact J
 stream's column order.
 
 **Exactly once.** One idempotent transactional producer per stream and run, under a stable
-``transactional.id``. An unpaced stream is one transaction, the whole stream, unless
-``commit-every`` is given; then it also commits every that many seconds. A transaction may stay
-open for ``transaction-timeout`` seconds (900 by default, as the brokers allow; at least 1, the
-producer's minimum), and an unpaced
-stream that cannot finish inside it is refused rather than left to the brokers' timeout. Each
+``transactional.id``. An unpaced stream commits every ``commit-every`` seconds (20 by default, a
+third of ``transaction-timeout``, at most 30), so a stream that finishes sooner is one transaction;
+``commit-every=never`` keeps it in one. A transaction may stay open for ``transaction-timeout``
+seconds (60 by default; at least 1, the producer's minimum), and an unpaced stream held to one
+transaction that cannot finish inside it is refused rather than left to the brokers' timeout. Each
 transaction also commits the stream's progress as an offset of a consumer group of the same name,
 so a retried delivery resumes after its last committed record and a second delivery of a finished
 stream sends nothing. The producer is opened (which fences an earlier one) before the progress is
@@ -209,6 +209,13 @@ DURABLE_MIN_INSYNC = 2
 MIN_RETENTION = 7200
 MAX_RETENTION = 9_007_199_254_740
 MIN_COMMIT_EVERY = 0.1
+#: The seconds a transaction may stay open unless ``transaction-timeout`` says otherwise: the
+#: longest a killed producer can hold back a read committed consumer, which waits for its
+#: transaction to be settled.
+DEFAULT_TRANSACTION_TIMEOUT = 60.0
+#: The seconds between the commits of an unpaced stream unless ``commit-every`` says otherwise, at
+#: most; a third of the transaction timeout when that is less (the commit keeps two thirds of it).
+DEFAULT_COMMIT_EVERY = 30.0
 MAX_TIMEOUT = 3600
 #: The most a paced stream may hold in memory, as serialized keys and values, before it is sent.
 MAX_PACED_BUFFER = 1 << 30
@@ -377,8 +384,9 @@ class KafkaSettings:
     registry_ca_location: Optional[str] = None
     value_format: str = "avro"
     pace: Pace = field(default_factory=lambda: parse_pace(None))
+    #: Seconds between the commits of an unpaced stream; ``None`` keeps it in one transaction.
     commit_every: Optional[float] = None
-    transaction_timeout: float = 900.0
+    transaction_timeout: float = DEFAULT_TRANSACTION_TIMEOUT
     compression: str = DEFAULT_COMPRESSION
     partitions: Optional[int] = None
     replication_factor: Optional[int] = None
@@ -530,12 +538,19 @@ class KafkaSettings:
         if ssl_ca is not None and protocol not in ("SSL", "SASL_SSL"):
             raise FluxError(FLX_3504, "the option ssl-ca-location needs a TLS security-protocol")
         pace = parse_pace(text_option(fixed, "pace"))
+        never = fixed.get("commit-every", "").strip().lower() == "never"
+        if never and pace.paced:
+            raise FluxError(
+                FLX_3504,
+                "the option commit-every=never is for an unpaced stream: a paced stream commits "
+                "at least every commit-every seconds",
+            )
         commit_every = (
             _seconds(fixed, "commit-every", 1.0, least=MIN_COMMIT_EVERY)
-            if "commit-every" in fixed
+            if "commit-every" in fixed and not never
             else None
         )
-        transaction_timeout = _seconds(fixed, "transaction-timeout", 900.0)
+        transaction_timeout = _seconds(fixed, "transaction-timeout", DEFAULT_TRANSACTION_TIMEOUT)
         if transaction_timeout < MIN_TRANSACTION_TIMEOUT:
             raise FluxError(
                 FLX_3504,
@@ -548,6 +563,8 @@ class KafkaSettings:
                 f"the option transaction-timeout is at most {MAX_TRANSACTION_TIMEOUT} seconds "
                 f"({MAX_TRANSACTION_TIMEOUT * 1000} ms, within the producer's limit of 2147483647 ms)",
             )
+        if "commit-every" not in fixed and not pace.paced:
+            commit_every = min(DEFAULT_COMMIT_EVERY, transaction_timeout / 3)
         interval = commit_every if commit_every is not None else (1.0 if pace.paced else None)
         if interval is not None and interval > transaction_timeout / 3:
             raise FluxError(
