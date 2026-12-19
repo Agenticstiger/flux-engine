@@ -10,7 +10,7 @@ import os
 import tempfile
 import time
 from pathlib import Path
-from typing import List
+from typing import List, Tuple
 
 import pytest
 
@@ -24,6 +24,7 @@ from .harness import (
     flowchart_problems,
     matches,
     run_page,
+    shell_scripts,
     skips,
     split_console,
 )
@@ -449,6 +450,71 @@ def test_a_skip_before_a_text_block_or_prose_does_not_count_as_adjacent() -> Non
     first, second = skips(text)
     assert first.before == "text"
     assert second.before is None
+
+
+# --- the shell a page runs -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param(
+            "intro\n\n```console\n$ fluxsim init demo\ncreated demo\n$ cd demo\n```\n",
+            [(3, "fluxsim init demo\ncd demo")],
+            id="a console block gives its commands and not what they print",
+        ),
+        pytest.param(
+            "```bash\nset -x\nfluxsim run .\n```\n\n```text\n$ fluxsim not-run\n```\n\n"
+            "```python\nprint(1)\n```\n\n```yaml\nkey: fluxsim\n```\n",
+            [(1, "set -x\nfluxsim run .\n")],
+            id="a bash block gives its whole text and no other language gives any",
+        ),
+        pytest.param(
+            "```bash\nfluxsim b\n```\n\n```console\n$ fluxsim c\n```\n\n```bash\nfluxsim d\n```\n",
+            [(1, "fluxsim b\n"), (5, "fluxsim c"), (9, "fluxsim d\n")],
+            id="the blocks come in page order whatever the language",
+        ),
+        pytest.param(
+            '<!-- skip: next "installs the package" -->\n```bash\nuvx fluxsim init\n```\n\n'
+            "```console\n$ fluxsim init\n```\n",
+            [(6, "fluxsim init")],
+            id="a block a skip directive leaves out is not run",
+        ),
+        pytest.param(
+            '<!-- skip: next "hops the text block" -->\n```text\n$ x\n```\n\n'
+            "```console\n$ fluxsim a\n```\n\n```console\n$ fluxsim b\n```\n",
+            [(10, "fluxsim b")],
+            id="a skip leaves out the next block that runs and hops a text block",
+        ),
+        pytest.param(
+            '<!-- skip: start "a stretch" -->\n```console\n$ fluxsim a\n```\n'
+            "```bash\nfluxsim b\n```\n<!-- skip: end -->\n```console\n$ fluxsim c\n```\n"
+            '<!-- skip: start "to the end" -->\n```console\n$ fluxsim d\n```\n',
+            [(9, "fluxsim c")],
+            id="a skip start leaves out every block up to its end or the end of the page",
+        ),
+    ],
+)
+def test_the_shell_of_a_page_is_the_blocks_that_run(
+    text: str, expected: List[Tuple[int, str]]
+) -> None:
+    assert shell_scripts(text) == expected
+
+
+def test_the_shell_found_is_the_shell_a_page_runs(tmp_path: Path) -> None:
+    text = (
+        '<!-- skip: next "left out on purpose" -->\n```bash\ntouch skipped\n```\n\n'
+        "```bash\ntouch ran\n```\n"
+    )
+    run_page(_page(tmp_path, text), tmp_path)
+    assert (tmp_path / "ran").exists()
+    assert not (tmp_path / "skipped").exists()
+    assert [script.strip() for _line, script in shell_scripts(text)] == ["touch ran"]
+
+
+def test_a_dollar_prompt_with_nothing_after_it_is_a_command_with_no_words() -> None:
+    steps = split_console("$ \n$ fluxsim init x\ncreated\n")
+    assert [step.command for step in steps] == ["", "fluxsim init x"]
 
 
 # --- diagrams ------------------------------------------------------------------------------

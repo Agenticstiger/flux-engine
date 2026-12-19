@@ -101,6 +101,14 @@ workflow's checks on your files, with the same configuration:
 - `make docs-guards` runs each of those on pages in `tools/docs/selftest` that it must refuse and one
   it must accept.
 
+`make docs-check` also holds every `fluxsim` command to the pages. Each command is run by a `console` or
+`bash` block of a tested page, or it is listed in `NO_EXAMPLE_YET` in `tests/docs/cli_coverage.py` with
+the reason no page runs it yet. The list only gets shorter. A pull request that adds a command adds a
+block that runs it. When no page can run it, the pull request adds the list entry, raises
+`COMMANDS_WITHOUT_AN_EXAMPLE` in `tests/docs/test_cli_coverage.py` by one, and says why in its
+description. A pull request that makes a page run a listed command deletes the entry and lowers the
+count. `python -m tests.docs.cli_coverage --list` shows where each command runs.
+
 The `Docs` workflow also checks the links to other sites each week (`make docs-links-external`).
 
 No CI job runs [the end-to-end harness](e2e/aws/README.md) under `e2e/aws/`.
@@ -152,6 +160,11 @@ user sees changes, such as a refactor, a comment or a test.
   `docs/reference/glossary.md`, in alphabetical order, as a definition of at
   most 40 words and a `See` line that links the page that explains it.
   `tests/docs/test_navigation.py` holds the shape of all three.
+- **A new command comes with an example that runs.** Every `fluxsim` command is run by a `console` or
+  `bash` block of a page that `tests/docs` tests, or is listed in `tests/docs/cli_coverage.py` with the
+  reason it has none yet. Add the block to the page that fits the command. If no page can run it, add
+  the list entry, raise the count in `tests/docs/test_cli_coverage.py` by one, and say why in the pull
+  request. `tests/docs/test_cli_coverage.py` holds it.
 - **No proof-system backends here.** The engine ships the `ProofSystem` port
   and `NoProofSystem`, the no-op that fills it. Real proof-system backends are
   out of scope for this repository and live in a separate commercial plugin,

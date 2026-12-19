@@ -662,12 +662,18 @@ first-run:
 # page is missing, differs from what the code would generate, or is left over
 # from a command or code that is gone. It is not a separate CI step:
 # tests/docs/test_generated_docs.py runs the same check inside the suite, on
-# every cell, which is what turns drift into a red run.
+# every cell, which is what turns drift into a red run. It also holds each
+# command to the pages: every `fluxsim` command is run by a console or bash
+# block of a tested page, or is listed in tests/docs/cli_coverage.py with the
+# reason it has none yet, and that list may only get shorter
+# (tests/docs/test_cli_coverage.py holds it in the suite, as above).
+# `python -m tests.docs.cli_coverage --list` shows where each command runs.
 docs-gen:
 	$(BIN)python scripts/gen_docs.py
 
 docs-check:
 	$(BIN)python scripts/gen_docs.py --check
+	$(BIN)python -m tests.docs.cli_coverage
 
 # The prose, structure, link and citation checks of the documentation, in the
 # `Docs` workflow (.github/workflows/docs.yml) and here, as the same programs
