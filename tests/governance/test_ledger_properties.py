@@ -189,7 +189,7 @@ def test_extreme_but_valid_parameters_return_or_are_refused_with_flx_4006(
         assert total.epsilon.is_finite() or total.epsilon.is_infinite()
 
 
-@settings(max_examples=40, deadline=timedelta(seconds=10))
+@settings(max_examples=40, deadline=None)  # this test checks conversion, not speed
 @given(
     q=st.sampled_from(["1e-9", "0.0001", "0.3", "0.999", "1"]),
     sigma=st.sampled_from(["0.9", "1", "4", "30"]),

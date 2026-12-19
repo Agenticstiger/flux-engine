@@ -1,6 +1,6 @@
 ---
 title: "fluxsim clone"
-description: "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, start, step, replay, entry, verify, export, fork, gc, try, tui"
+description: "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, start, step, replay, entry, verify, export, fork, gc, prove, head, try, tui"
 editLink: false
 ---
 
@@ -30,6 +30,8 @@ A living clone runs the world of a recorded run on past the end of its history, 
 | [`fluxsim clone export`](#fluxsim-clone-export) | write a clone, as of a tick, as a run that fluxsim verify takes |
 | [`fluxsim clone fork`](#fluxsim-clone-fork) | make a new clone that holds a clone's first ticks and carries on from them |
 | [`fluxsim clone gc`](#fluxsim-clone-gc) | remove the forks whose expiry has passed |
+| [`fluxsim clone prove`](#fluxsim-clone-prove) | give a proof about a clone's tree head, or check one |
+| [`fluxsim clone head`](#fluxsim-clone-head) | print a clone's tree head, signed as a checkpoint, or check a signed one |
 
 ## `fluxsim clone start`
 
@@ -575,6 +577,85 @@ fluxsim clone gc ./forks --dry-run
 | Option | Value | Description |
 |---|---|---|
 | `--dry-run` |  | list what would be removed and remove nothing |
+| `-j, --json` |  | emit machine-readable JSON |
+
+## `fluxsim clone prove`
+
+Prove something about a clone's tree head, in a document that anyone can check without the clone, or check such a document. --leaf TICK gives an inclusion proof: the leaf of that tick is in the tree over the clone's committed leaves (tick 0 is genesis). --consistent-from TICK gives a consistency proof: the head at that tick is a prefix of the clone's head now, so a clone that has gone on has kept every tick it had. Both print the document, canonical JSON, and read the clone without writing to it. --check FILE checks a document. A check says whether the document agrees with itself, and the report says which of its facts a trusted source settled: the head it reaches, the head a consistency proof starts from, and the tick it ends at (a path does not fix that tick, so it is the document's claim until a source gives it). The sources are the clone (whose id the document must carry), --head and --old-head, and --checkpoint, a signed head from clone head, with the --trust-key that signed it and the origin the document's clone has, or --origin. Every source given is checked, and none replaces another; --head and --checkpoint are two ways to name the head, so they are not given together. Exit 0 when the document holds and reaches each source given; exit 1 when it does not, when FILE is a link or too big, and for a clone directory that does not hold or is missing (FLX-3408); exit 2 for a tick the clone does not have, a FILE that is missing and a mix of arguments that has no meaning.
+
+### Synopsis
+
+```text
+fluxsim clone prove [options] [<clone>]
+```
+
+### Examples
+
+```bash
+# print the proof that the leaf of tick 14 is in the clone's tree head
+fluxsim clone prove ./clone --leaf 14
+
+# print the proof that the head at tick 10 is a prefix of the head now
+fluxsim clone prove ./clone --consistent-from 10
+
+# check a saved proof, and that its head is the clone's
+fluxsim clone prove ./clone --check leaf-14.json
+```
+
+### Arguments
+
+| Argument | Description |
+|---|---|
+| `clone` (optional) | the clone directory (needed to give a proof; with --check, it anchors the document) |
+
+### Options
+
+| Option | Value | Description |
+|---|---|---|
+| `--leaf` | `TICK` | give the proof that the leaf of this tick is in the clone's tree head |
+| `--consistent-from` | `TICK` | give the proof that the head at this tick is a prefix of the clone's head now |
+| `--check` | `FILE` | check the proof document in FILE |
+| `--head` | `SHA256` | the head the document must reach (an inclusion proof's head, a consistency proof's new head) |
+| `--old-head` | `SHA256` | the head a consistency proof must start from |
+| `--checkpoint` | `FILE` | a signed head (clone head --signing-key) that gives the head and the tick the document must reach; needs --trust-key |
+| `--origin` | `NAME` | the origin and key name --checkpoint must carry (default: the one the document's clone has) |
+| `--trust-key` | `FILE` | file holding the 32-byte ed25519 public key (raw or hex) that signed --checkpoint |
+| `-j, --json` |  | emit machine-readable JSON |
+
+## `fluxsim clone head`
+
+Print the clone's tree head and the tick it is through. With --signing-key, print it as a signed checkpoint in the C2SP formats (tlog-checkpoint inside a signed-note, Ed25519): the origin line names the clone, then the number of leaves (the committed tick plus one) and the root. The origin is also the name of the key: flux-clone/ and the clone's id unless --origin gives another. The note is printed as it is, so it can be saved and given to a reader; with --json it comes with the verifier key text and the public key, which a reader gives back as --trust-key. --check FILE checks a signed head against --trust-key, the public key a reader trusts, and prints the checkpoint it holds. Given the clone, it also checks that the origin is the clone's (or --origin) and that the clone has the head the note signed at that size; without the clone the origin is the note's own and is not compared with anything. Exit 0 when the head was printed or the note checks; exit 1 when a note does not, or does not match the clone, and for a clone directory that does not hold or is missing (FLX-3408); exit 2 for arguments that have no meaning, such as --check without --trust-key.
+
+### Synopsis
+
+```text
+fluxsim clone head [options] [<clone>]
+```
+
+### Examples
+
+```bash
+# the tree head, and the tick it is through
+fluxsim clone head ./clone
+
+# the same, as JSON: with --signing-key it also carries the signed note
+fluxsim clone head ./clone --json
+```
+
+### Arguments
+
+| Argument | Description |
+|---|---|
+| `clone` (optional) | the clone directory (needed to print a head; with --check, it is compared with the note) |
+
+### Options
+
+| Option | Value | Description |
+|---|---|---|
+| `--signing-key` | `FILE` | file holding the 32-byte ed25519 seed (raw or hex) to sign the head with |
+| `--origin` | `NAME` | the origin line and key name to sign under, or the one --check must find (default: the clone's) |
+| `--check` | `FILE` | check the signed head in FILE |
+| `--trust-key` | `FILE` | file holding the 32-byte ed25519 public key (raw or hex) the note must be signed with |
 | `-j, --json` |  | emit machine-readable JSON |
 
 [All commands](./README.md)

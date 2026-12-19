@@ -18,6 +18,8 @@ from flux_engine.cli._args import (
     _add_json_flag,
     _add_state_dir,
     _digest_type,
+    _signing_key_type,
+    _trust_key_type,
 )
 from flux_engine.cli._output import _print_result
 from flux_engine.cli._parser import Example
@@ -139,6 +141,27 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
         Example(
             "fluxsim clone fork ./clone --clone-dir ./what-if --at 14 --ttl P7D",
             "a new clone from tick 14, marked to expire in seven days",
+        ),
+    ),
+    "clone prove": (
+        Example(
+            "fluxsim clone prove ./clone --leaf 14",
+            "print the proof that the leaf of tick 14 is in the clone's tree head",
+        ),
+        Example(
+            "fluxsim clone prove ./clone --consistent-from 10",
+            "print the proof that the head at tick 10 is a prefix of the head now",
+        ),
+        Example(
+            "fluxsim clone prove ./clone --check leaf-14.json",
+            "check a saved proof, and that its head is the clone's",
+        ),
+    ),
+    "clone head": (
+        Example("fluxsim clone head ./clone", "the tree head, and the tick it is through"),
+        Example(
+            "fluxsim clone head ./clone --json",
+            "the same, as JSON: with --signing-key it also carries the signed note",
         ),
     ),
     "clone gc": (
@@ -718,7 +741,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         "clone",
         help=(
             "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, "
-            "start, step, replay, entry, verify, export, fork, gc, try, tui"
+            "start, step, replay, entry, verify, export, fork, gc, prove, head, try, tui"
         ),
         description=(
             "A living clone runs the world of a recorded run on past the end of its history, "
@@ -745,6 +768,8 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     _add_export_parser(clone_sub)
     _add_fork_parser(clone_sub)
     _add_gc_parser(clone_sub)
+    _add_prove_parser(clone_sub)
+    _add_head_parser(clone_sub)
 
 
 def _head_type(value: str) -> str:
@@ -1945,3 +1970,473 @@ def _cmd_clone_gc(args: argparse.Namespace) -> int:
         return report.as_document(), _gc_text(report)
 
     return _guarded(args, "clone-gc", work)
+
+
+def _add_prove_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone prove`` to *clone_sub*."""
+    prove_p = clone_sub.add_parser(
+        "prove",
+        help="give a proof about a clone's tree head, or check one",
+        description=(
+            "Prove something about a clone's tree head, in a document that anyone can check "
+            "without the clone, or check such a document. --leaf TICK gives an inclusion proof: "
+            "the leaf of that tick is in the tree over the clone's committed leaves (tick 0 is "
+            "genesis). --consistent-from TICK gives a consistency proof: the head at that tick is "
+            "a prefix of the clone's head now, so a clone that has gone on has kept every tick it "
+            "had. Both print the document, canonical JSON, and read the clone without writing to "
+            "it. --check FILE checks a document. A check says whether the document agrees with "
+            "itself, and the report says which of its facts a trusted source settled: the head it "
+            "reaches, the head a consistency proof starts from, and the tick it ends at (a path "
+            "does not fix that tick, so it is the document's claim until a source gives it). The "
+            "sources are the clone (whose id the document must carry), --head and --old-head, and "
+            "--checkpoint, a signed head from clone head, with the --trust-key that signed it and "
+            "the origin the document's clone has, or --origin. Every source given is checked, "
+            "and none replaces another; --head and --checkpoint are two ways to name the head, "
+            "so they are not given together. Exit 0 when the document holds and reaches each source "
+            "given; exit 1 when it does not, when FILE is a link or too big, and for a clone "
+            "directory that does not hold or is missing (FLX-3408); exit 2 for a tick the clone "
+            "does not have, a FILE that is missing and a mix of arguments that has no meaning."
+        ),
+    )
+    prove_p.add_argument(
+        "clone",
+        nargs="?",
+        help="the clone directory (needed to give a proof; with --check, it anchors the document)",
+    )
+    mode = prove_p.add_mutually_exclusive_group(required=True)
+    mode.add_argument(
+        "--leaf",
+        type=int,
+        default=None,
+        metavar="TICK",
+        help="give the proof that the leaf of this tick is in the clone's tree head",
+    )
+    mode.add_argument(
+        "--consistent-from",
+        type=int,
+        default=None,
+        metavar="TICK",
+        help="give the proof that the head at this tick is a prefix of the clone's head now",
+    )
+    mode.add_argument(
+        "--check",
+        default=None,
+        metavar="FILE",
+        help="check the proof document in FILE",
+    )
+    prove_p.add_argument(
+        "--head",
+        type=_proof_head_type,
+        default=None,
+        metavar="SHA256",
+        help="the head the document must reach (an inclusion proof's head, a consistency proof's new head)",
+    )
+    prove_p.add_argument(
+        "--old-head",
+        type=_proof_head_type,
+        default=None,
+        metavar="SHA256",
+        help="the head a consistency proof must start from",
+    )
+    prove_p.add_argument(
+        "--checkpoint",
+        default=None,
+        metavar="FILE",
+        help="a signed head (clone head --signing-key) that gives the head and the tick the document must reach; needs --trust-key",
+    )
+    prove_p.add_argument(
+        "--origin",
+        default=None,
+        metavar="NAME",
+        help="the origin and key name --checkpoint must carry (default: the one the document's clone has)",
+    )
+    prove_p.add_argument(
+        "--trust-key",
+        type=_trust_key_type,
+        default=None,
+        metavar="FILE",
+        help="file holding the 32-byte ed25519 public key (raw or hex) that signed --checkpoint",
+    )
+    _add_json_flag(prove_p)
+    prove_p.set_defaults(stage_name="clone-prove")
+
+
+def _add_head_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone head`` to *clone_sub*."""
+    head_p = clone_sub.add_parser(
+        "head",
+        help="print a clone's tree head, signed as a checkpoint, or check a signed one",
+        description=(
+            "Print the clone's tree head and the tick it is through. With --signing-key, print it "
+            "as a signed checkpoint in the C2SP formats (tlog-checkpoint inside a signed-note, "
+            "Ed25519): the origin line names the clone, then the number of leaves (the committed "
+            "tick plus one) and the root. The origin is also the name of the key: "
+            "flux-clone/ and the clone's id unless --origin gives another. The note is printed as "
+            "it is, so it can be saved and given to a reader; with --json it comes with the "
+            "verifier key text and the public key, which a reader gives back as --trust-key. "
+            "--check FILE checks a signed head against --trust-key, the public key a reader trusts, "
+            "and prints the checkpoint it holds. Given the clone, it also checks that the origin "
+            "is the clone's (or --origin) and that the clone has the head the note signed at that "
+            "size; without the clone the origin is the note's own and is not compared with "
+            "anything. Exit 0 when the head was printed or the note checks; exit 1 when a note "
+            "does not, or does not match the clone, and for a clone directory that does not hold "
+            "or is missing (FLX-3408); exit 2 for arguments that have no meaning, such as --check "
+            "without --trust-key."
+        ),
+    )
+    head_p.add_argument(
+        "clone",
+        nargs="?",
+        help="the clone directory (needed to print a head; with --check, it is compared with the note)",
+    )
+    head_p.add_argument(
+        "--signing-key",
+        type=_signing_key_type,
+        default=None,
+        metavar="FILE",
+        help="file holding the 32-byte ed25519 seed (raw or hex) to sign the head with",
+    )
+    head_p.add_argument(
+        "--origin",
+        default=None,
+        metavar="NAME",
+        help="the origin line and key name to sign under, or the one --check must find (default: the clone's)",
+    )
+    head_p.add_argument(
+        "--check",
+        default=None,
+        metavar="FILE",
+        help="check the signed head in FILE",
+    )
+    head_p.add_argument(
+        "--trust-key",
+        type=_trust_key_type,
+        default=None,
+        metavar="FILE",
+        help="file holding the 32-byte ed25519 public key (raw or hex) the note must be signed with",
+    )
+    _add_json_flag(head_p)
+    head_p.set_defaults(stage_name="clone-head")
+
+
+def _prove_usage(message: str) -> Exception:
+    from flux_engine.clone.run import CloneUsageError
+
+    return CloneUsageError(message)
+
+
+def _proof_head_type(value: str) -> str:
+    """:func:`_digest_type` for the head flags of ``clone prove``: its refusal names a head, not a digest."""
+    try:
+        return _digest_type(value)
+    except argparse.ArgumentTypeError as error:
+        raise argparse.ArgumentTypeError(str(error).replace("--assert-digest", "a head")) from None
+
+
+def _read_proof_file(path: str) -> bytes:
+    """The bytes of a document or a note: a regular file, read from the file that was opened, bounded."""
+    from flux_engine import safeio
+    from flux_engine.clone import prove
+    from flux_engine.core.errors import FluxError
+
+    try:
+        data = safeio.read_bytes_nofollow(path, prove.MAX_BYTES + 1)
+    except FluxError:
+        raise
+    except OSError as error:
+        raise _prove_usage(f"{path}: {error.strerror or error}") from error
+    if len(data) > prove.MAX_BYTES:
+        raise prove.ProofError(f"{path} is more than {prove.MAX_BYTES} bytes")
+    return data
+
+
+def _open_leaves(path: str) -> Tuple[List[bytes], str]:
+    """The committed leaves and the id of the clone at *path*, read without taking the writer lock."""
+    from flux_engine.clone.directory import CloneDirectory
+
+    with CloneDirectory.open(path) as directory:
+        return directory.leaves(), directory.clone_id
+
+
+def _clone_head_at(leaves: Sequence[bytes], tick: Any) -> str:
+    from flux_engine.clone import leaf as leaf_mod
+    from flux_engine.clone import prove
+
+    if isinstance(tick, bool) or not isinstance(tick, int) or not 0 <= tick < len(leaves):
+        raise prove.ProofError(f"the clone has not reached tick {tick}")
+    return leaf_mod.head(leaves[: tick + 1])
+
+
+def _cmd_clone_prove(args: argparse.Namespace) -> int:
+    def work() -> Tuple[Dict[str, Any], str, int, str]:
+        from flux_engine.clone import prove
+
+        checking = args.check is not None
+        if not checking and (
+            args.head is not None
+            or args.old_head is not None
+            or args.checkpoint is not None
+            or args.trust_key is not None
+            or args.origin is not None
+        ):
+            raise _prove_usage(
+                "--head, --old-head, --checkpoint, --trust-key and --origin anchor a document; "
+                "they go with --check"
+            )
+        if args.clone is None and not checking:
+            raise _prove_usage("giving a proof needs the clone directory")
+        if (args.checkpoint is None) != (args.trust_key is None):
+            raise _prove_usage("--checkpoint and --trust-key go together")
+        if args.origin is not None and args.checkpoint is None:
+            raise _prove_usage("--origin names the origin of --checkpoint; it goes with it")
+        if args.head is not None and args.checkpoint is not None:
+            raise _prove_usage("give one anchor for the head: --head or --checkpoint")
+
+        if not checking:
+            leaves, made_of = _open_leaves(args.clone)
+            tick = args.leaf if args.leaf is not None else args.consistent_from
+            try:
+                document = (
+                    prove.inclusion_document(leaves, made_of, tick)
+                    if args.leaf is not None
+                    else prove.consistency_document(leaves, made_of, tick)
+                )
+            except prove.ProofUsageError as error:
+                raise _prove_usage(str(error)) from error
+            return document, prove.document_text(document), 0, ""
+
+        try:
+            document = prove.read_document(_read_proof_file(args.check))
+            kind = prove.kind_of(document)
+            if kind == "inclusion" and args.old_head is not None:
+                raise _prove_usage(
+                    "--old-head is the start of a consistency proof; this is an inclusion proof"
+                )
+            held: Optional[List[bytes]] = None
+            clone_id: Optional[str] = None
+            if args.clone is not None:
+                held, clone_id = _open_leaves(args.clone)
+            checkpoint = None
+            if args.checkpoint is not None:
+                try:
+                    name = (
+                        args.origin if args.origin is not None else prove.document_origin(document)
+                    )
+                    note = _read_proof_file(args.checkpoint)
+                    checkpoint = prove.verify_signed_head(note, args.trust_key, name=name)
+                except prove.ProofError as error:
+                    return (
+                        {"ok": False, "reason": str(error)},
+                        "",
+                        1,
+                        f"the checkpoint does not hold: {error}",
+                    )
+            return _check_proof(document, kind, args, checkpoint, held, clone_id)
+        except prove.ProofError as error:
+            return {"ok": False, "reason": str(error)}, "", 1, f"the proof does not hold: {error}"
+
+    return _guarded(args, "clone-prove", work, args.clone)
+
+
+def _check_proof(
+    document: Dict[str, Any],
+    kind: str,
+    args: argparse.Namespace,
+    checkpoint: Any,
+    leaves: Optional[List[bytes]],
+    clone_id: Optional[str],
+) -> Tuple[Dict[str, Any], str, int, str]:
+    """Check *document* alone, then against every anchor given: each one is checked, none replaces another."""
+    from flux_engine.clone import prove
+
+    inclusion = kind == "inclusion"
+    check = prove.verify_inclusion_document if inclusion else prove.verify_consistency_document
+    end = "throughTick" if inclusion else "newTick"
+    end_key = "through" if inclusion else "new_tick"
+    head = check(document).head
+    head_by: List[str] = []
+    ticks_by: List[str] = []
+    old_by: List[str] = []
+
+    def against(label: str, **facts: Any) -> None:
+        try:
+            got = check(document, **facts)
+        except prove.ProofError as error:
+            raise prove.ProofError(f"{label}: {error}") from error
+        for found, settled in (
+            (head_by, got.anchored),
+            (ticks_by, got.ticks_fixed),
+            (old_by, got.old_anchored),
+        ):
+            if settled:
+                found.append(label)
+
+    if leaves is not None:
+        if document["cloneId"] != clone_id:
+            raise prove.ProofError(
+                f"the document is of clone {document['cloneId']}, and this clone is {clone_id}"
+            )
+        reached = document[end]
+        facts: Dict[str, Any] = {
+            "head" if inclusion else "new_head": _clone_head_at(leaves, reached),
+            end_key: reached,
+        }
+        if not inclusion:
+            facts.update(
+                old_head=_clone_head_at(leaves, document["oldTick"]), old_tick=document["oldTick"]
+            )
+        against("the clone", **facts)
+    if args.head is not None or args.old_head is not None:
+        facts = {"head" if inclusion else "new_head": args.head}
+        if not inclusion:
+            facts["old_head"] = args.old_head
+        against("--head" if args.head is not None else "--old-head", **facts)
+    if checkpoint is not None:
+        against(
+            "the checkpoint",
+            **{"head" if inclusion else "new_head": checkpoint.head, end_key: checkpoint.tick},
+        )
+
+    tick = document["tick"] if inclusion else document["oldTick"]
+    artifacts: Dict[str, Any] = {
+        "ok": True,
+        "kind": kind,
+        "head": head,
+        "anchored": bool(head_by),
+        "ticksConfirmed": bool(ticks_by),
+        "anchors": sorted(set(head_by + ticks_by + old_by)),
+    }
+    if inclusion:
+        said = f"the leaf of tick {tick} is in the tree through tick {document[end]}"
+    else:
+        artifacts["oldAnchored"] = bool(old_by)
+        said = f"the head at tick {tick} is a prefix of the head at tick {document[end]}"
+    lines = [f"the {kind} proof holds: {said}, head {head}"]
+    lines.append(
+        "head: "
+        + (
+            f"matched against {_and(head_by)}"
+            if head_by
+            else "the document's own; nothing trusted was given"
+        )
+    )
+    if not inclusion:
+        lines.append(
+            "old head: "
+            + (
+                f"matched against {_and(old_by)}"
+                if old_by
+                else "the document's own; nothing trusted was given"
+            )
+        )
+    lines.append(
+        f"tick {document[end]}: "
+        + (
+            f"confirmed by {_and(ticks_by)}"
+            if ticks_by
+            else "the document's claim; a path does not fix it, and only the clone or a signed head does"
+        )
+    )
+    return artifacts, "\n".join(lines), 0, ""
+
+
+def _and(labels: Sequence[str]) -> str:
+    return " and ".join(labels)
+
+
+def _cmd_clone_head(args: argparse.Namespace) -> int:
+    def work() -> Tuple[Dict[str, Any], str, int, str]:
+        from flux_engine.clone import prove
+
+        if args.check is None and args.trust_key is not None:
+            raise _prove_usage("--trust-key checks a signed head; it goes with --check")
+        if args.check is not None:
+            if args.signing_key is not None:
+                raise _prove_usage("--check reads a signed head, and --signing-key makes one")
+            if args.trust_key is None:
+                raise _prove_usage(
+                    "--check needs --trust-key, the public key the note must verify with"
+                )
+        elif args.clone is None:
+            raise _prove_usage("printing a head needs the clone directory")
+        elif args.origin is not None and args.signing_key is None:
+            raise _prove_usage(
+                "--origin names the key a head is signed under; it goes with --signing-key"
+            )
+
+        if args.check is not None:
+            try:
+                held: Optional[List[bytes]] = None
+                clone_id: Optional[str] = None
+                if args.clone is not None:
+                    held, clone_id = _open_leaves(args.clone)
+                name = args.origin
+                if name is None and clone_id is not None:
+                    name = prove.origin_of(clone_id)
+                note = _read_proof_file(args.check)
+                checkpoint = prove.verify_signed_head(note, args.trust_key, name=name)
+                if held is not None and _clone_head_at(held, checkpoint.tick) != checkpoint.head:
+                    raise prove.ProofError(
+                        f"the clone's head at tick {checkpoint.tick} is not the head the note signed"
+                    )
+            except prove.ProofError as error:
+                return (
+                    {"ok": False, "reason": str(error)},
+                    "",
+                    1,
+                    f"the signed head does not hold: {error}",
+                )
+            artifacts: Dict[str, Any] = {
+                "ok": True,
+                "origin": checkpoint.origin,
+                "tick": checkpoint.tick,
+                "size": checkpoint.size,
+                "head": checkpoint.head,
+                "matchesClone": held is not None,
+            }
+            text = (
+                f"signed head: {checkpoint.origin}, through tick {checkpoint.tick} "
+                f"({checkpoint.size} leaves), head {checkpoint.head}"
+            )
+            text += (
+                f"\nthe clone has this head at that tick, and the origin is {checkpoint.origin}"
+                if held is not None
+                else "\nnot compared with a clone: give the clone directory to check the origin and the head"
+            )
+            return artifacts, text, 0, ""
+
+        leaves, clone_id = _open_leaves(args.clone)
+        from flux_engine.clone import leaf as leaf_mod
+
+        head = leaf_mod.head(leaves)
+        facts: Dict[str, Any] = {
+            "cloneId": clone_id,
+            "tick": len(leaves) - 1,
+            "size": len(leaves),
+            "head": head,
+        }
+        if args.signing_key is None:
+            facts["origin"] = prove.origin_of(clone_id)
+            return (
+                facts,
+                f"head {head} through tick {facts['tick']} ({facts['size']} leaves)",
+                0,
+                "",
+            )
+        try:
+            signed = prove.signed_head(leaves, clone_id, args.signing_key, origin=args.origin)
+        except prove.ProofUsageError as error:
+            raise _prove_usage(str(error)) from error
+        facts.update(
+            origin=signed.origin,
+            note=signed.note.decode("utf-8"),
+            verifierKey=signed.verifier_key,
+            publicKey=signed.public_key.hex(),
+        )
+        return facts, signed.note.decode("utf-8").removesuffix("\n"), 0, ""
+
+    return _guarded(args, "clone-head", work, args.clone)
