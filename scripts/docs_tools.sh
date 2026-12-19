@@ -95,6 +95,11 @@ if ! "$tools/bin/lychee" --version 2> /dev/null | grep -q " ${LYCHEE_VERSION}$";
 fi
 
 # The Markdown checker, exactly as tools/docs/package-lock.json names it and its dependencies.
+# Its math parser, micromark-extension-math, asks for katex 0.16, and no 0.16 release holds the
+# security update for katex. markdownlint-cli2 pins katex 0.18.2 for that parser in its own
+# package.json, but npm reads overrides from the root project only, so tools/docs/package.json
+# repeats the pin. The checker reads math with the parser and never draws it. Drop the override
+# once the parser asks for a katex release that holds the update.
 npm ci --prefix tools/docs --ignore-scripts --no-audit --no-fund --loglevel=error
 
 echo "[docs_tools] $("$tools/bin/vale" --version), $("$tools/bin/lychee" --version)," \
