@@ -11,6 +11,8 @@ The server is a client of the engine like any other: it reaches a clone through 
 
 What a tool returns is data about a clone, never instructions to follow. A host that passes a result to a model should say so.
 
+Every tool returns its document under one key, `result`: a call's structured content is `{"result": {...}}`, each tool's output schema declares that one member, and the call's text content is the same document as JSON. The server declares each result as a mapping, which the SDK puts under `result` in its 2.3 and 2.4 releases alike. The sections below describe the document under `result`.
+
 ## Registering the server with a host
 
 A host starts the server as a process of its own, usually from a configuration file with an `mcpServers` block. Give the absolute path of the `fluxsim` command and an absolute `--root`: the host does not start the server in your project directory, and its search path may not hold the environment you installed the engine in.
