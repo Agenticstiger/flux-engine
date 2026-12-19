@@ -554,6 +554,10 @@ class ConfluentBroker:
                     "partitioner": PARTITIONER,
                     "transaction.timeout.ms": int(self._client.transaction_timeout * 1000),
                     "compression.type": compression,
+                    # Only a failed delivery is reported. An acknowledged record needs no word
+                    # back, since a commit flushes until every record is acknowledged or failed,
+                    # and a report costs a Python call and a message object per record.
+                    "delivery.report.only.error": True,
                     **(PACED_PRODUCER if paced else UNPACED_PRODUCER),
                 }
             )
@@ -632,6 +636,9 @@ class _ConfluentTxn:
         #: ``open``: a transaction is begun; ``idle``: it was committed; ``aborted``: it was aborted;
         #: ``fatal``: the producer is gone.
         self._state = "open"
+        # Bound once: :meth:`produce` runs for every record, and binding is a cost of its own.
+        self._send: Any = producer.produce
+        self._on_delivery: Any = self._delivered
 
     def _delivered(self, error: Any, _message: Any) -> None:
         if error is not None:
@@ -757,34 +764,61 @@ class _ConfluentTxn:
         headers: Sequence[Tuple[str, bytes]],
     ) -> None:
         self._require_usable()
-        self._raise_failures()
+        if self._failures:
+            self._raise_failures()
+        try:
+            self._send(
+                topic,
+                key=key,
+                value=value,
+                timestamp=timestamp_ms,
+                headers=list(headers),
+                on_delivery=self._on_delivery,
+            )
+        except BufferError:
+            self._send_when_room(topic, key, value, timestamp_ms, headers)
+        except Exception as exc:  # noqa: BLE001
+            raise self._classed(exc, "could not queue a record", error_class(exc)) from None
+        self._queued += 1
+        if self._queued % POLL_EVERY == 0:
+            self._producer.poll(0)
+
+    def _send_when_room(
+        self,
+        topic: str,
+        key: bytes,
+        value: Optional[bytes],
+        timestamp_ms: int,
+        headers: Sequence[Tuple[str, bytes]],
+    ) -> None:
+        """Queue a record that found the local queue full, once deliveries have made room.
+
+        A whole timeout with the queue still full is a failure.
+        """
         deadline = 0.0
         while True:
+            self._producer.poll(FULL_QUEUE_WAIT)
+            now = time.monotonic()
+            if deadline == 0.0:
+                deadline = now + self._timeout
+            elif now >= deadline:
+                raise self._owner._fail(
+                    BufferError("the local queue stayed full"), "could not queue a record"
+                ) from None
             try:
-                self._producer.produce(
+                self._send(
                     topic,
                     key=key,
                     value=value,
                     timestamp=timestamp_ms,
                     headers=list(headers),
-                    on_delivery=self._delivered,
+                    on_delivery=self._on_delivery,
                 )
-                break
+                return
             except BufferError:
-                # The local queue is full: let deliveries drain, then try again.
-                self._producer.poll(FULL_QUEUE_WAIT)
-                now = time.monotonic()
-                if deadline == 0.0:
-                    deadline = now + self._timeout
-                elif now >= deadline:
-                    raise self._owner._fail(
-                        BufferError("the local queue stayed full"), "could not queue a record"
-                    ) from None
+                continue
             except Exception as exc:  # noqa: BLE001
                 raise self._classed(exc, "could not queue a record", error_class(exc)) from None
-        self._queued += 1
-        if self._queued % POLL_EVERY == 0:
-            self._producer.poll(0)
 
     def _flush(self) -> None:
         """Flush until nothing is unacknowledged; a whole timeout with no progress is a failure."""
@@ -828,4 +862,5 @@ class _ConfluentTxn:
             self._consumer.close()
         except Exception:  # noqa: BLE001
             LOGGER.debug("closing the group consumer failed", exc_info=False)
-        self._producer = None
+        # The bound callables hold the producer and this object too: let both go.
+        self._producer = self._send = self._on_delivery = None
