@@ -20,11 +20,15 @@ name: Docs
 # This is not one of the jobs `CI gate` in ci.yml waits for, on purpose. It needs the
 # network to fetch its tools, so a download that fails should show up here as a red check
 # and not hold up an unrelated merge. Whether it blocks a merge is the repository's setting
-# for required checks.
+# for required checks. A merge queue waits for the checks it requires on its own ref, so the
+# workflow also runs on `merge_group`. The pull request's run already checked the pages, so
+# the job passes at once there, under the same name, as in changelog.yml.
 on:
   pull_request:
   push:
     branches: [main]
+  merge_group:
+    types: [checks_requested]
   schedule:
     # Mondays 06:13 UTC, after the weekly matrix in ci.yml (04:17) and the first run (05:41).
     - cron: "13 6 * * 1"
@@ -51,7 +55,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: A merge group passes
+        if: github.event_name == 'merge_group'
+        run: echo "The pull request's own run checked the documentation."
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name != 'merge_group'
         with:
           persist-credentials: false
           # CITATION.cff must not be older than the newest release tag.
@@ -59,35 +68,43 @@ jobs:
           fetch-tags: true
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: github.event_name != 'merge_group'
         with:
           python-version: "3.12"
 
       # markdownlint-cli2 0.25.0 needs Node 22 or later.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: github.event_name != 'merge_group'
         with:
           node-version: "22"
 
       # PyYAML reads CITATION.cff; uv runs cffconvert (see the Makefile). Both are pinned by
       # version, as first-run.yml pins uv.
       - name: Install the checkers
+        if: github.event_name != 'merge_group'
         run: |
           python -m pip install --quiet "pyyaml==6.0.4" "uv==0.11.23"
           make docs-tools
 
       - name: Prose (Vale)
+        if: github.event_name != 'merge_group'
         run: make docs-prose
 
       - name: Markdown structure (markdownlint-cli2)
+        if: github.event_name != 'merge_group'
         run: make docs-markdown
 
       - name: Links that stay in this repository (lychee, offline)
+        if: github.event_name != 'merge_group'
         run: make docs-links
 
       - name: CITATION.cff against the release (and cffconvert)
+        if: github.event_name != 'merge_group'
         run: make citation-check
 
       # Each check above must refuse a bad page and accept a good one.
       - name: The checks fail on purpose
+        if: github.event_name != 'merge_group'
         run: make docs-guards
 
   external-links:
