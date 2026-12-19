@@ -23,10 +23,13 @@ at ``pace=max``:
   the plan and apply time, of the whole run;
 * the ceilings, which show how much of the time is the sink's own: the records the sink sent
   (JSON events, the best run) sent again by a bare confluent-kafka producer under the sink's own
-  producer settings (transactional with a delivery callback, transactional without one, and
-  idempotent with no transaction), and by Kafka's own ``kafka-producer-perf-test`` from the
-  broker container, transactional, with the same values as its payloads (``--no-ceilings`` skips
-  them);
+  producer settings (transactional with a delivery callback for every record, transactional
+  without one, idempotent with no transaction, and transactional with a callback and reports for
+  failed records only, which is how the sink runs), and by Kafka's own
+  ``kafka-producer-perf-test`` from the broker container, transactional, with the same values as
+  its payloads. It then prints the sink's processor time split into the produce call (the
+  last bare client's, which is like the sink) and the rest, which builds the records
+  (``--no-ceilings`` skips them);
 * a ``read_committed`` read-back of the topic the best run of each case wrote: the record count
   must equal the sink's receipt, no record may arrive twice (a record is its ``flux.row`` header
   and whether it is a tombstone), and no key's event time may go backwards in its partition
@@ -323,7 +326,12 @@ def _create_topic(cluster: Cluster, name: str, partitions: int = 3) -> None:
 
 
 def raw_client(
-    cluster: Cluster, sent: Sequence[Sent], *, transactional: bool, callback: bool
+    cluster: Cluster,
+    sent: Sequence[Sent],
+    *,
+    transactional: bool,
+    callback: bool,
+    only_errors: bool = False,
 ) -> Dict[str, float]:
     """Send *sent* with a bare confluent-kafka producer under the sink's own settings.
 
@@ -332,10 +340,12 @@ def raw_client(
     seconds run from the first ``produce`` (and the transaction's begin) to the commit, or to the
     flush when there is no transaction; the producer's setup is not counted. Headers are turned
     into lists before the clock starts. It polls once for every 1,000 records, as the sink does.
+    With *only_errors* the producer asks for a delivery report only for a failed record
+    (``delivery.report.only.error``), as the sink does; without it every record is reported.
     """
     topic = f"raw{uuid.uuid4().hex[:10]}"
     _create_topic(cluster, topic)
-    producer = _raw_producer(cluster, transactional=transactional)
+    producer = _raw_producer(cluster, transactional=transactional, only_errors=only_errors)
     failures: List[str] = []
 
     def delivered(error: Any, _message: Any) -> None:
@@ -362,7 +372,7 @@ def raw_client(
     }
 
 
-def _raw_producer(cluster: Cluster, *, transactional: bool) -> Any:
+def _raw_producer(cluster: Cluster, *, transactional: bool, only_errors: bool) -> Any:
     from confluent_kafka import Producer
 
     conf: Dict[str, Any] = {
@@ -372,6 +382,8 @@ def _raw_producer(cluster: Cluster, *, transactional: bool) -> Any:
         "compression.type": "lz4",
         **UNPACED_PRODUCER,
     }
+    if only_errors:
+        conf["delivery.report.only.error"] = True
     if transactional:
         conf["transactional.id"] = f"flux-bench-raw-{uuid.uuid4().hex[:10]}"
         conf["transaction.timeout.ms"] = 900_000
@@ -522,11 +534,16 @@ def read_back(cluster: Cluster, topic: str, expected: int) -> Dict[str, Any]:
     return tally.figures(expected)
 
 
+# The label, whether it is transactional, whether it has a delivery callback, and whether the
+# producer is told to report only failed records. The sink is the last transactional row: a
+# callback, with reports for failures only.
 _RAW_CASES = (
-    ("raw client, txn, callback", True, True),
-    ("raw client, txn, no callback", True, False),
-    ("raw client, idempotent, no txn", False, True),
+    ("raw client, txn, callback", True, True, False),
+    ("raw client, txn, no callback", True, False, False),
+    ("raw client, idempotent, no txn", False, True, False),
+    ("raw client, txn, errors only", True, True, True),
 )
+_LIKE_THE_SINK = "raw client, txn, errors only"
 
 
 def _line(label: str, found: Mapping[str, Any], *, cpu: bool = True) -> None:
@@ -572,8 +589,15 @@ def sink_cases(
 def ceilings(cluster: Cluster, sent: Sequence[Sent], runs: int, sink: Mapping[str, Any]) -> None:
     """The bare clients' figures for the records the sink sent, and the sink's share of each."""
     found: Dict[str, Dict[str, float]] = {}
-    for label, transactional, callback in _RAW_CASES:
-        once = partial(raw_client, cluster, sent, transactional=transactional, callback=callback)
+    for label, transactional, callback, only_errors in _RAW_CASES:
+        once = partial(
+            raw_client,
+            cluster,
+            sent,
+            transactional=transactional,
+            callback=callback,
+            only_errors=only_errors,
+        )
         found[label] = best_of(runs, once)
         _line(label, found[label])
     found["Java producer, txn"] = best_of(runs, partial(java_client, cluster, sent))
@@ -583,6 +607,12 @@ def ceilings(cluster: Cluster, sent: Sequence[Sent], runs: int, sink: Mapping[st
         print(
             f"  sink, events json: {rate / (figures['records'] / figures['seconds']):>6.0%} of {label}"
         )
+    like_sink = found[_LIKE_THE_SINK]["cpu"]
+    print(
+        f"  sink, events json, processor time: {sink['cpu']:.2f} s, of which the produce call is "
+        f"{like_sink:.2f} s ({_LIKE_THE_SINK}, same records and settings) and building the "
+        f"records is the rest, {sink['cpu'] - like_sink:.2f} s"
+    )
 
 
 def every_stream(
