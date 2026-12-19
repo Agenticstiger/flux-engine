@@ -850,7 +850,7 @@ For a group of `m` cells, each with a count of variance `v`, whose noisy values 
 exact estimated number of records) and whose point estimate is spelled as whole counts over `K`
 records (PROFILE-SPEC.md §3a):
 
-```
+```text
 w = sqrt(m) * ( sqrt(m * v) + sqrt(10 * v) ) / T  +  m / (2 * K)
 ```
 
@@ -927,7 +927,7 @@ the same bound as §9 with the sampling variance in place of noise. For a group 
 the run's rows in the group and `p` the largest share of the reference, each cell's count has a variance of
 at most `v = n * p`, because the counts of one multinomial draw have a covariance of at most `n * diag(share)`:
 
-```
+```text
 w = sqrt(m) * ( sqrt(m * v) + sqrt(10 * v) ) / n  +  m / (2 * n)
 ```
 

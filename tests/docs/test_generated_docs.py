@@ -299,6 +299,43 @@ def test_a_generated_page_holds_nothing_a_vue_template_would_read(path: Path) ->
     assert "<" not in prose.replace("&lt;", "")
 
 
+_CELL_SPLIT = re.compile(r"(?<!\\)\|")
+
+
+def _tables(text: str) -> List[List[List[str]]]:
+    """Each table of *text* as its rows of cells, split where GFM splits: at a pipe that is not
+    escaped, in a code span too."""
+    tables: List[List[List[str]]] = []
+    current: List[List[str]] = []
+    for line in text.splitlines():
+        if line.startswith("|"):
+            current.append(_CELL_SPLIT.split(line.strip())[1:-1])
+        elif current:
+            tables.append(current)
+            current = []
+    if current:
+        tables.append(current)
+    return tables
+
+
+@pytest.mark.parametrize("path", _generated_pages(), ids=lambda p: p.relative_to(DOCS).as_posix())
+def test_every_row_of_a_generated_table_has_as_many_cells_as_its_header(path: Path) -> None:
+    """A pipe in a value, such as `VALUE|COLUMN=VALUE`, ends a cell unless it is escaped."""
+    for table in _tables(path.read_text(encoding="utf-8")):
+        widths = {len(row) for row in table}
+        assert len(widths) == 1, table
+
+
+def test_an_option_value_with_a_pipe_does_not_split_its_cell() -> None:
+    rows = [
+        row
+        for table in _tables((DOCS / "reference" / "cli" / "story.md").read_text(encoding="utf-8"))
+        for row in table
+    ]
+    row = next(row for row in rows if row[0].strip() == "`--key`")
+    assert row[1].strip() == "`VALUE\\|COLUMN=VALUE`" and len(row) == 3
+
+
 def test_the_escape_keeps_code_spans_and_neutralises_everything_else() -> None:
     assert gen_docs.prose("under `<state_dir>/golden/`, run <id> {{x}}") == (
         "under `<state_dir>/golden/`, run &lt;id&gt; &#123;&#123;x&#125;&#125;"

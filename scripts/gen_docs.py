@@ -277,7 +277,8 @@ def _command_section(parser: argparse.ArgumentParser, level: int, *, whole_page:
         lines += [f"{mark} Options", "", "| Option | Value | Description |", "|---|---|---|"]
         for o in options:
             required = " **(required)**" if o.required else ""
-            value = f"`{o.value}`" if o.value else ""
+            # A pipe inside a code span still ends a table cell, so it is escaped (GFM).
+            value = "`" + o.value.replace("|", "\\|") + "`" if o.value else ""
             lines.append(f"| `{o.flags}` | {value} | {_cell(o.help)}{required} |")
         lines.append("")
     return lines

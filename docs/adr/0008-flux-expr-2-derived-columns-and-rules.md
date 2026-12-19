@@ -34,6 +34,7 @@ the reference, flux-expr/1 valid and unchanged, a declared version, and refusals
 
 These relations describe the data a contract stands for, not only a synthetic copy of it, so they belong in the
 contract. FLUID already carries the keys (RFC-semantics-tier1). `RFC-data-rules.md` carries the rest:
+
 - invariants, each a `check`, a `derive` with `expr` or `aggregate`, or a `dependency`, with a band of violating rows
   in ODCS's operators;
 - identifier formats and placeholder values;

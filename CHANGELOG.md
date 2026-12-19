@@ -111,6 +111,15 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   prints the head as a C2SP checkpoint in a signed note, Ed25519, under an origin that names the clone, and
   `clone head --check FILE --trust-key KEY` checks one. The proofs were in the engine and nothing called them. No
   tick, leaf, head or digest changes.
+- The documentation is checked on every pull request by a new `Docs` workflow, and on a laptop by `make docs-lint`,
+  which runs the same pinned tools: Vale for prose (no em or en dashes, FLUX and FLUID in capitals, no Latin
+  abbreviations), markdownlint-cli2 for structure, lychee for every link that stays in the repository and its anchor,
+  and `scripts/check_citation.py` with cffconvert for `CITATION.cff`, which has to name the version in `pyproject.toml`
+  and the date of the newest changelog section, may not trail a newer release tag, and has to be valid Citation File
+  Format. `make docs-guards` shows each check refusing a page written to fail it. Every Monday the workflow also checks
+  the links to other sites and the sources in `docs/research/references.bib` against their records. The checks found
+  markup that the site drew wrongly, now fixed: a pipe inside a code span ended a table cell, so the generated options
+  table of `fluxsim story` escapes it.
 
 ### Changed
 

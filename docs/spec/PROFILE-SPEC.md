@@ -1440,8 +1440,7 @@ A profile of a tier that is not `full` holds no relationship `rules` or `express
 | Key | Holds | What it limits, and what the reader checks |
 |---|---|---|
 | `maxBins` | An integer from 1 to 1000. | A `marginalHistogram/1` and a `quantile/2` of a sensitive column, and a `groupByBins` over one, hold at most that many bins, so at most one edge more. The reader checks the edges. |
-| `maxLevels` | An integer from 1 to 1000. | A `levelHistogram/1` of a sensitive column lists at most that many levels and one more, named `other`, which stands for the rest, so a list of more than `maxLevels` holds `other`. A declared level named `other` is refused in a coarse profile, a
-writer's duty. `other` sorts among the levels by code point like any level. A `support/1` of one lists members under the same rule in each group. The reader checks the lists, and that their levels are distinct and sorted. |
+| `maxLevels` | An integer from 1 to 1000. | A `levelHistogram/1` of a sensitive column lists at most that many levels and one more, named `other`, which stands for the rest, so a list of more than `maxLevels` holds `other`. A declared level named `other` is refused in a coarse profile, a writer's duty. `other` sorts among the levels by code point like any level. A `support/1` of one lists members under the same rule in each group. The reader checks the lists, and that their levels are distinct and sorted. |
 | `shareStep` | A decimal string above 0 and at most 1. | Each published count of a sensitive column's histogram is a multiple of `max(roundingBase, ceil(shareStep * k))`, `k` the group's published count, so that no share is finer than the step. Counts keep the threshold and the base of their disclosure rule (§2). The reader does not check this, and a writer keeps it. |
 
 The reader checks the limits for the places listed above. The groups of a `groupBy` or a `groupByLink` over a sensitive
@@ -1812,6 +1811,7 @@ that rule as follows. Format `1-0-0` implements none of them.
   results arrive as other registered definitions in a query's `statistics`, such as `quantile/1`
   over a numeric result. Each cell keeps its own status, so a withheld cell is censored as
   §7 censors one today.
+
 ## 9. Prior art
 
 - **OpenDP** (docs.opendp.org, `opendp.measures`): the words measure, privacy unit, privacy loss

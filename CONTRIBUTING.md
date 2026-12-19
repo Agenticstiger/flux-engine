@@ -80,6 +80,29 @@ needs pytest-benchmark (`uv sync --extra dev --group accuracy`) and, for the
 Kafka sink, the `kafka` extra. `python -m tests.bench.kafka_real_broker` times
 the Kafka sink against a real broker and registry and needs Docker.
 
+If you change a page under `docs/`, run the documentation checks too:
+
+```bash
+make docs-tools
+make docs-lint
+```
+
+`make docs-tools` installs Vale, lychee and markdownlint-cli2 at the versions the repository
+pins into `.tools/` and `tools/docs/node_modules/` (it needs Node 22 or later, and `make docs-lint`
+needs [uv](https://docs.astral.sh/uv/) for the citation check). `make docs-lint` then runs the `Docs`
+workflow's checks on your files, with the same configuration:
+
+- `make docs-prose` is Vale, with the rules of `.vale/styles/Flux`: no em or en dashes, FLUX and FLUID
+  in capitals, no Latin abbreviations (write "for example"), and a warning for hedging words;
+- `make docs-markdown` is markdownlint-cli2, as `.markdownlint-cli2.yaml` sets it;
+- `make docs-links` is lychee, offline: every link that stays in the repository, and its anchor;
+- `make citation-check` holds `CITATION.cff` to the version and date of the release it names and to
+  the Citation File Format schema;
+- `make docs-guards` runs each of those on pages in `tools/docs/selftest` that it must refuse and one
+  it must accept.
+
+The `Docs` workflow also checks the links to other sites each week (`make docs-links-external`).
+
 No CI job runs [the end-to-end harness](e2e/aws/README.md) under `e2e/aws/`.
 It is a uv project of its own that checks FLUX the way a data owner would use
 it, against a relational source on AWS, and is run by hand. Its privacy judge
@@ -165,7 +188,7 @@ Every file also states its licence and copyright holder, in the format of the
 `make check`) fails on a file that does not. A new Python file, script or
 workflow starts with this header, which `reuse annotate` writes:
 
-```
+```text
 # Copyright 2026 Agentics Transformation Limited
 #
 # SPDX-License-Identifier: Apache-2.0

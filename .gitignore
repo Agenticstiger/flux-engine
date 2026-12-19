@@ -37,3 +37,8 @@ htmlcov/
 .idea/
 .vscode/
 *.swp
+
+# The documentation checkers scripts/docs_tools.sh installs.
+.tools/
+tools/docs/node_modules/
+.lycheecache
