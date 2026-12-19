@@ -129,6 +129,20 @@ def test_with_the_flag_the_list_adds_a_prepare_and_a_complete_tool_for_each_writ
 
 
 @POSIX
+def test_every_tool_returns_its_document_under_result_whichever_sdk_version_serves_it(
+    project: Path,
+) -> None:
+    # mcp 2.3 wraps a ``Dict[str, Any]`` result as ``{"result": ...}`` and 2.4 does not, so the
+    # server states the wrapper itself and a client reads the same shape from either.
+    listed = _listed(project, True)
+    for name, tool in listed.items():
+        schema = tool.output_schema
+        assert list(schema["properties"]) == ["result"] and schema["required"] == ["result"], name
+    document = _call(project, "clone_list", {}).structured_content
+    assert list(document) == ["result"]
+
+
+@POSIX
 def test_the_server_says_results_are_data_and_a_plan_goes_to_the_person_first(
     project: Path,
 ) -> None:

@@ -140,6 +140,10 @@ Headings follow `## X.Y.Z - YYYY-MM-DD`.
   `FLX-3504` before the topic is created, and an existing topic with fewer than three replicas or a
   `min.insync.replicas` below 2 is refused with `FLX-3514` before anything is sent. A cluster of one or two brokers is
   unchanged.
+- `fluxsim mcp` returns each tool's document under `result` with `mcp` 2.4 too, as it does with 2.3. The SDK's 2.4
+  release stopped wrapping a dictionary result, so a client got the document's own keys at the top level and a tool's
+  output schema changed with the installed SDK. The server now declares the wrapper itself; with 2.3 the tool list and
+  every result are unchanged.
 
 ## 0.17.1 - 2026-12-18
 
