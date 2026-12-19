@@ -18,6 +18,7 @@ so a clone or a stream named with a control or a bidirectional character is show
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 import time
@@ -25,6 +26,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+from flux_engine import safeio
 from flux_engine.clone import browse, stages
 from flux_engine.core.errors import FluxError
 from flux_engine.seam.coverage import printable
@@ -390,15 +392,30 @@ def parse_command(text: str) -> Action:
 def _place(root: Path, text: str, *, fork: bool) -> Path:
     """Where a fork or an export writes: *text* under *root*, a bare fork name where ``clone up`` puts a clone.
 
-    Refused: an absolute path, a path with ``..`` in it, and a clone or a place inside one, which
-    would leave in a clone's directory an entry its own audit refuses.
+    Refused: a path with a drive or a root (absolute, or rooted on Windows), a path with ``..`` in
+    it, a place whose part that exists is a link or not a folder, ``.flux/clones`` included for a
+    bare fork name (a link could lead out of the root, so it is refused as the MCP tools refuse it),
+    and a clone or a place inside one, which would leave in a clone's directory an entry its own
+    audit refuses.
     """
     relative = Path(text)
-    if relative.is_absolute() or ".." in relative.parts:
+    if relative.anchor or ".." in relative.parts:
         raise CommandError(f"{shown(text)}: give a path under the root, with no .. in it")
     if fork and len(relative.parts) == 1:
         relative = FORK_FOLDER / relative
     place = root / relative
+    current = root
+    for part in relative.parts:
+        current = current / part
+        if not os.path.lexists(current):
+            break
+        try:
+            safeio.require_real_directory(current)
+        except FluxError:
+            raise CommandError(
+                f"{shown(relative.as_posix())} crosses a link or a file: "
+                "give a place under the root through folders"
+            ) from None
     for where in (place, *place.parents):
         if (where / "clone.json").exists():
             raise CommandError(

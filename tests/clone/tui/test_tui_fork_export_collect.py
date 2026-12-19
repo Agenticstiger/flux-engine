@@ -10,6 +10,7 @@ clone of the demo world, and forks, exports and collects it for real once.
 
 from __future__ import annotations
 
+import os
 import shutil
 import time
 from pathlib import Path
@@ -153,15 +154,72 @@ def test_a_fork_path_and_an_export_folder_are_taken_under_the_root(
     )
 
 
+def _refused(fake: _Stages, root: Path, line: str, clone: str = "library") -> str:
+    """What the palette says to *line* for the clone *root*/*clone*, which must run no stage."""
+    said = _model.run_action(_model.parse_command(line), root / clone, read_only=False, root=root)
+    assert fake.calls == [], said
+    return said
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symbolic links")
+@pytest.mark.parametrize(
+    "link, line, named",
+    [
+        ("out", "fork out/copy", "out/copy"),
+        ("out", "export out", "out"),
+        ("out", "export out/inner", "out/inner"),
+        ("deep/out", "export deep/out/inner", "deep/out/inner"),
+        (".flux", "fork copy", ".flux/clones/copy"),
+        (".flux/clones", "fork copy", ".flux/clones/copy"),
+    ],
+)
+def test_a_place_that_crosses_a_link_is_refused_before_anything_runs(
+    tmp_path: Path, fake: _Stages, link: str, line: str, named: str
+) -> None:
+    root = tmp_path / "project"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    linked = root / link
+    linked.parent.mkdir(parents=True)
+    # A relative link out of the root: out -> ../outside (one more .. for each folder it is in).
+    os.symlink(Path(*[".."] * len(Path(link).parts)) / "outside", linked)
+    assert linked.resolve() == outside.resolve()
+    assert f"{named} crosses a link or a file" in _refused(fake, root, line)
+    assert list(outside.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["export notes.txt", "export notes.txt/inner", "fork notes.txt/copy", "export gone/inner"],
+)
+def test_a_place_through_a_file_or_a_dangling_link_is_refused_before_anything_runs(
+    tmp_path: Path, fake: _Stages, line: str
+) -> None:
+    (tmp_path / "notes.txt").write_text("a file, not a folder")
+    if hasattr(os, "symlink"):
+        os.symlink("not-there", tmp_path / "gone")
+    elif "gone" in line:
+        pytest.skip("needs symbolic links")
+    assert "crosses a link or a file" in _refused(fake, tmp_path, line)
+    assert not (tmp_path / "not-there").exists()
+
+
+def test_a_place_through_real_folders_is_taken_as_before(tmp_path: Path, fake: _Stages) -> None:
+    (tmp_path / "out" / "inner").mkdir(parents=True)
+    said = _model.run_action(
+        _model.parse_command("export out/inner/runs 2"),
+        tmp_path / "library",
+        read_only=False,
+        root=tmp_path,
+    )
+    assert fake.calls[0]["to"] == tmp_path / "out" / "inner" / "runs", said
+
+
 @pytest.mark.parametrize("line", ["fork /tmp/copy", "fork ../copy", "export ../out", "export /out"])
 def test_a_place_outside_the_root_is_refused_before_anything_runs(
     tmp_path: Path, fake: _Stages, line: str
 ) -> None:
-    said = _model.run_action(
-        _model.parse_command(line), tmp_path / "library", read_only=False, root=tmp_path
-    )
-    assert "give a path under the root" in said
-    assert fake.calls == []
+    assert "give a path under the root" in _refused(fake, tmp_path, line)
 
 
 @pytest.mark.parametrize("line", ["export library", "export library/out", "fork library/inner"])
@@ -171,9 +229,7 @@ def test_a_place_that_is_a_clone_or_lies_inside_one_is_refused_before_anything_r
     clone = tmp_path / "library"
     clone.mkdir()
     (clone / "clone.json").write_text("{}")
-    said = _model.run_action(_model.parse_command(line), clone, read_only=False, root=tmp_path)
-    assert "is a clone or lies inside one" in said, said
-    assert fake.calls == []
+    assert "is a clone or lies inside one" in _refused(fake, tmp_path, line)
 
 
 def test_collect_sweeps_the_selected_clone_alone_and_says_why_it_was_kept(

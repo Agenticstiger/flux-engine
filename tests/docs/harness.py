@@ -82,6 +82,7 @@ __all__ = [
     "flowchart_problems",
     "matches",
     "run_page",
+    "shell_scripts",
     "skips",
     "split_console",
     "tested_pages",
@@ -222,7 +223,8 @@ def split_console(source: str) -> List[Step]:
 
 
 def _step(command: str) -> Step:
-    exit_marker = _EXPECTED_EXIT.search(command.splitlines()[-1])
+    lines = command.splitlines()
+    exit_marker = _EXPECTED_EXIT.search(lines[-1]) if lines else None
     return Step(
         command=command, expected=[], expected_exit=int(exit_marker.group(1)) if exit_marker else 0
     )
@@ -783,6 +785,63 @@ def skips(text: str) -> List[Skip]:
             )
         )
     return found
+
+
+def _skipped_starts(document: Document, text: str) -> Set[int]:
+    """The offsets of the fences that a skip directive leaves out, as Sybil acts on it.
+
+    ``skip: next`` leaves out the next block that Sybil runs, which is the next fence in
+    one of :data:`RUN_LANGUAGES` (a ``text`` or ``mermaid`` block is not an example, so it
+    is hopped over), and ``skip: start`` leaves out every such block up to the matching
+    ``skip: end``, or the end of the page. Sybil also evaluates a directive's reason and runs
+    the block when it is false (an empty string, a condition that does not hold); this reads
+    every directive as leaving the block out, which can only count fewer blocks, never more.
+    The pages may use no other directive than ``skip: next "reason"`` (``test_markdown_docs``).
+    """
+    examples = [fence for fence in _fences(document) if fence.info in RUN_LANGUAGES]
+    skipped: Set[int] = set()
+    open_since: Optional[int] = None
+    for region in sorted(SkipParser()(document), key=lambda found: found.start):
+        action = region.parsed[0]
+        if action == "next":
+            following = next((fence for fence in examples if fence.start >= region.end), None)
+            if following is not None:
+                skipped.add(following.start)
+        elif action == "start":
+            open_since = region.end
+        elif action == "end" and open_since is not None:
+            skipped.update(f.start for f in examples if open_since <= f.start < region.start)
+            open_since = None
+    if open_since is not None:
+        skipped.update(f.start for f in examples if f.start >= open_since)
+    return skipped
+
+
+def _not_run(example: Example) -> None:
+    raise AssertionError("shell_scripts finds blocks; it never runs one")
+
+
+def shell_scripts(text: str) -> List[Tuple[int, str]]:
+    """The shell that running the page *text* would execute: ``(line, script)`` for each block.
+
+    One entry for every ``console`` and ``bash`` block that no skip directive leaves out,
+    in page order, with the line the block's fence is on. A console block gives its
+    commands, without the output the page shows after them; a bash block gives its whole
+    text. This is what :func:`run_page` hands to the shell, found the same way, so a
+    caller that asks which commands the pages run is told about the blocks that run.
+    """
+    document = Document(text, "<page>")
+    skipped = _skipped_starts(document, text)
+    found: List[Tuple[int, str]] = []
+    for language in ("console", "bash"):
+        for region in CodeBlockParser(language, evaluator=_not_run)(document):
+            if region.start in skipped:
+                continue
+            source = str(region.parsed)
+            if language == "console":
+                source = "\n".join(step.command for step in split_console(source))
+            found.append((text.count("\n", 0, region.start) + 1, source))
+    return sorted(found)
 
 
 def all_markdown(root: Path) -> Iterable[Path]:
