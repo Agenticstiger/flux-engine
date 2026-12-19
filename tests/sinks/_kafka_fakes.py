@@ -17,11 +17,11 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.core.errors import FluxError
-from flux_engine.sinks._kafka_broker import TopicInfo, TxnProducer
+from flux_engine.sinks._kafka_broker import ConfluentBroker, Credentials, TopicInfo, TxnProducer
 from flux_engine.sinks._kafka_serdes import RegistryAccess, ValueSerializer, compact_json
 from flux_engine.sinks._kafka_shape import StreamShape
 from flux_engine.sinks.errors import FLX_3505
-from flux_engine.sinks.kafka import Clock
+from flux_engine.sinks.kafka import Clock, KafkaSettings
 
 DEFAULT_CONFIGS: Mapping[str, str] = {
     "cleanup.policy": "delete",
@@ -204,6 +204,8 @@ class FakeBroker:
         #: A fault for the producer of one topic's stream, taken before ``failures``.
         self.failing_topics: Dict[str, Failure] = {}
         self.closes = 0
+        #: The client names the sink gave, in order (not in ``calls``: it contacts nothing).
+        self.identified: List[str] = []
         self.cluster: Optional[str] = "fake-cluster"
         #: How many brokers the metadata names; ``None`` as an adapter that read none.
         self.broker_count: Optional[int] = 1
@@ -269,6 +271,9 @@ class FakeBroker:
         self.producers.append(producer)
         return producer
 
+    def identify(self, name: str) -> None:
+        self.identified.append(name)
+
     def versions(self) -> Mapping[str, str]:
         return {}
 
@@ -323,3 +328,9 @@ class _Labelled:
 
     def __call__(self, value: Mapping[str, Any], *, topic: str) -> bytes:
         return compact_json(dict(value))
+
+
+def plain_broker(bootstrap: str, timeout: str = "20") -> ConfluentBroker:
+    """A real client over *bootstrap*: an internal audience, no credentials, nothing to scrub."""
+    settings = KafkaSettings.parse(bootstrap, {"audience": "internal", "timeout": timeout})
+    return ConfluentBroker(settings.client(), lambda: Credentials(), lambda: [])

@@ -23,13 +23,17 @@ Standard library and :mod:`flux_engine` only, until a method runs.
 from __future__ import annotations
 
 import ipaddress
+import json
 import logging
+import math
+import re
 import socket
 import time
 import weakref
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
 
+from flux_engine.core.canonical import sha256_hex
 from flux_engine.core.errors import FluxError
 from flux_engine.sinks._secrets import Known, scrub
 from flux_engine.sinks.errors import FLX_3504, FLX_3505
@@ -87,6 +91,12 @@ TXN_ATTEMPTS = 3
 
 #: How long the adapter waits between two reads of metadata that is not yet settled.
 _METADATA_WAIT = 0.2
+
+#: How often a producer reports its statistics (``statistics.interval.ms``, in milliseconds).
+STATISTICS_INTERVAL_MS = 10_000
+#: The longest a client name is (the brokers' logs and quotas carry it), and what it may hold.
+CLIENT_NAME_LIMIT = 200
+_CLIENT_NAME_UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 
 
 def _resolve(name: str) -> List[str]:
@@ -280,6 +290,18 @@ def _first_line(text: str) -> str:
     return (lines or [""])[0][:300]
 
 
+def _count(value: Any) -> float:
+    """*value* when it is a finite number a statistics report gave, else 0."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    return value if math.isfinite(value) else 0
+
+
+def _p99(window: Any) -> float:
+    """The 99th percentile of one of a report's window statistics, or 0 when it has none."""
+    return _count(window.get("p99") if isinstance(window, dict) else None)
+
+
 class ConfluentBroker:
     """:class:`Broker` over confluent-kafka's ``AdminClient``, ``Consumer`` and ``Producer``.
 
@@ -302,6 +324,11 @@ class ConfluentBroker:
         self._fatal_seen = False
         self._cluster: Optional[str] = None
         self._brokers: Optional[int] = None
+        #: What the clients call themselves to the brokers (``client.id``); the library's own
+        #: name until :meth:`identify` is called.
+        self._client_id: Optional[str] = None
+        #: The numbers of the producer's last statistics report; see :meth:`_on_stats`.
+        self._stats: Dict[str, float] = {}
 
     # -- plumbing -----------------------------------------------------------------
 
@@ -313,11 +340,96 @@ class ConfluentBroker:
         last = self._errors[-1] if self._errors else ""
         if not detail and last:
             detail = _first_line(scrub(last, self._known(), sink="kafka"))
+        trouble = self._trouble()
         return FluxError(
             FLX_3505,
             f"kafka: {doing}: {type(exc).__name__}{': ' + detail if detail else ''}"
-            f"{'; ' + note if note else ''}",
+            f"{'; ' + note if note else ''}{'; ' + trouble if trouble else ''}",
         )
+
+    def _trouble(self) -> str:
+        """What the producer's last report counted going wrong, or ``""`` when it counted none."""
+        stats = self._stats
+        retries, errors, timeouts = (
+            int(stats.get(name, 0)) for name in ("retries", "errors", "timeouts")
+        )
+        if not (retries or errors or timeouts):
+            return ""
+        return (
+            f"the client had counted {retries} {'retry' if retries == 1 else 'retries'}, "
+            f"{errors} transmission {'error' if errors == 1 else 'errors'} and "
+            f"{timeouts} {'timeout' if timeouts == 1 else 'timeouts'}, "
+            f"p99 round trip {stats.get('roundTripP99Ms', 0):g} ms"
+        )
+
+    def identify(self, name: str) -> None:
+        """Name the clients made from now on, for the run and slice they work for.
+
+        The brokers show the name in their logs, request metrics and quotas, so one delivery can
+        be told from another. A name that differs from the last one drops the admin client, which
+        carried it, and the next call makes a new one.
+        """
+        clean = _CLIENT_NAME_UNSAFE.sub("_", name)
+        if clean != name or len(clean) > CLIENT_NAME_LIMIT:
+            # Two names that clean to one text, or a name cut short of the slice that tells its
+            # stream apart, would be one client to the brokers: keep a hash of the whole name.
+            tag = sha256_hex(name.encode("utf-8", "replace"))[:8]
+            clean = f"{clean[: CLIENT_NAME_LIMIT - 9]}-{tag}"
+        if clean != self._client_id:
+            self._client_id = clean
+            self._admin = None
+
+    def _stats_conf(self) -> Dict[str, Any]:
+        """The settings that make a producer report its statistics to :meth:`_on_stats`.
+
+        An unpaced producer is polled every :data:`POLL_EVERY` records, which hands the client's
+        reports over. A paced one can sleep between two records for as long as the pace says
+        without polling, and the reports would pile up in the client, so it is not asked for them.
+        """
+        return {"statistics.interval.ms": STATISTICS_INTERVAL_MS, "stats_cb": self._on_stats}
+
+    def statistics(self) -> Mapping[str, float]:
+        """The numbers of the producer's last statistics report; empty before it made one."""
+        return dict(self._stats)
+
+    def _on_stats(self, text: Any) -> None:
+        """Keep the numbers of one statistics report (a JSON object the client hands over).
+
+        Only counts and times are kept, so nothing the report names (a broker's address, a topic,
+        a client's name) is carried on. An exception raised here would come out of the client's
+        next call, so nothing here may raise, and a report that cannot be read is ignored.
+        """
+        try:
+            report = json.loads(text)
+            if not isinstance(report, dict):
+                return
+            named = report.get("brokers")
+            brokers = (
+                [b for b in named.values() if isinstance(b, dict)]
+                if isinstance(named, dict)
+                else []
+            )
+            self._stats = {
+                "queuedRecords": _count(report.get("msg_cnt")),
+                "queuedBytes": _count(report.get("msg_size")),
+                "requests": _count(report.get("tx")),
+                "requestBytes": _count(report.get("tx_bytes")),
+                "records": _count(report.get("txmsgs")),
+                "recordBytes": _count(report.get("txmsg_bytes")),
+                "retries": sum(_count(b.get("txretries")) for b in brokers),
+                "errors": sum(_count(b.get("txerrs")) for b in brokers),
+                "timeouts": sum(_count(b.get("req_timeouts")) for b in brokers),
+                # The library reports a round trip in microseconds and a throttle in milliseconds.
+                "roundTripP99Ms": round(
+                    max((_p99(b.get("rtt")) for b in brokers), default=0) / 1000, 1
+                ),
+                "throttleP99Ms": round(
+                    max((_p99(b.get("throttle")) for b in brokers), default=0), 1
+                ),
+            }
+            LOGGER.debug("kafka client statistics: %s", self._stats)
+        except Exception:  # noqa: BLE001
+            LOGGER.debug("reading a client statistics report failed", exc_info=False)
 
     def _on_error(self, error: Any) -> None:
         """Keep the last errors the client reported, and whether one was fatal.
@@ -353,6 +465,8 @@ class ConfluentBroker:
             # (seven days of retention) before the sink creates it with its own configuration.
             "allow.auto.create.topics": False,
         }
+        if self._client_id:
+            conf["client.id"] = self._client_id
         if client.security_protocol:
             conf["security.protocol"] = client.security_protocol
         if client.sasl_mechanism:
@@ -500,9 +614,56 @@ class ConfluentBroker:
         except Exception as exc:  # noqa: BLE001
             raise self._fail(exc, "could not create the topic") from None
 
+    @staticmethod
+    def _coordinator_unsettled(error: Any) -> bool:
+        """Whether *error* says the group coordinator is not there yet.
+
+        A cluster that has just started builds its offsets topic when the first group asks, so
+        until a coordinator is elected an offset read answers one of these three, and the brokers
+        clear each by themselves. The client raises them from a plain code, with no retriable flag,
+        so the codes are matched, as the Kafka protocol marks all three retriable.
+        """
+        from confluent_kafka import KafkaError
+
+        code = getattr(error, "code", None)
+        return callable(code) and code() in (
+            KafkaError.COORDINATOR_LOAD_IN_PROGRESS,
+            KafkaError.COORDINATOR_NOT_AVAILABLE,
+            KafkaError.NOT_COORDINATOR,
+        )
+
+    def _committed(self, consumer: Any, topic: str) -> Any:
+        """What *consumer* reads as committed on partition 0 of *topic*.
+
+        An error that says the coordinator is not there yet is waited out, up to the timeout. When
+        the time is up that error, or the partition that carries it, is what comes back: no call is
+        made past the deadline, since it could only answer that it timed out.
+        """
+        from confluent_kafka import KafkaException, TopicPartition
+
+        deadline = time.monotonic() + self._client.timeout
+        outcome: Any = None
+        while True:
+            left = deadline - time.monotonic()
+            if outcome is not None and left <= 0:
+                if isinstance(outcome, BaseException):
+                    raise outcome
+                return outcome
+            try:
+                found = consumer.committed([TopicPartition(topic, 0)], timeout=max(left, 0.001))
+            except KafkaException as exc:
+                if not self._coordinator_unsettled(exc.args[0] if exc.args else None):
+                    raise
+                outcome = exc
+            else:
+                if not found or not self._coordinator_unsettled(found[0].error):
+                    return found
+                outcome = found
+            time.sleep(max(min(_METADATA_WAIT, deadline - time.monotonic()), 0.0))
+
     def progress(self, group: str, topic: str) -> Optional[str]:
         """The metadata *group* committed on partition 0 of *topic*, read committed."""
-        from confluent_kafka import Consumer, TopicPartition
+        from confluent_kafka import Consumer
 
         consumer = None
         try:
@@ -516,7 +677,7 @@ class ConfluentBroker:
             )
             if self._client.loopback_only:
                 self._check_brokers(consumer.list_topics(topic=topic, timeout=self._client.timeout))
-            found = consumer.committed([TopicPartition(topic, 0)], timeout=self._client.timeout)
+            found = self._committed(consumer, topic)
             if not found:
                 return None
             if found[0].error is not None:
@@ -545,6 +706,8 @@ class ConfluentBroker:
         timeout = self._client.timeout
         producer: Any = None
         consumer: Any = None
+        # The counts of an earlier producer are not this one's.
+        self._stats = {}
         try:
             producer = Producer(
                 {
@@ -559,6 +722,7 @@ class ConfluentBroker:
                     # and a report costs a Python call and a message object per record.
                     "delivery.report.only.error": True,
                     **(PACED_PRODUCER if paced else UNPACED_PRODUCER),
+                    **({} if paced else self._stats_conf()),
                 }
             )
             if self._client.loopback_only:

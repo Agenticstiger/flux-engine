@@ -33,7 +33,13 @@ from flux_engine.sinks._kafka_broker import ConfluentBroker, Credentials, TopicI
 from flux_engine.sinks.kafka import KafkaSettings, KafkaTarget  # noqa: E402
 from flux_engine.stages.deliver import deliver_run  # noqa: E402
 
-from ._kafka_fakes import DEFAULT_CONFIGS, FakeBroker, FakeClock, FakeSerdes  # noqa: E402
+from ._kafka_fakes import (
+    DEFAULT_CONFIGS,
+    FakeBroker,
+    FakeClock,
+    FakeSerdes,
+    plain_broker,
+)  # noqa: E402
 from .test_kafka_sink import (  # noqa: E402
     TOPICS,
     WALL_2026,
@@ -162,7 +168,7 @@ def test_the_progress_of_a_group_the_mock_does_not_keep_reads_as_no_progress(
     bootstrap: str,
 ) -> None:
     settings = KafkaSettings.parse(bootstrap, {"audience": "internal", "timeout": "20"})
-    broker = ConfluentBroker(settings.client(), lambda: Credentials(), lambda: [])
+    broker = plain_broker(bootstrap)
     _MockedAdmin(settings.client(), lambda: Credentials(), lambda: []).describe("sim.progress")
     assert broker.progress("flux-sink.no-such-run", "sim.progress") is None
     assert set(broker.versions()) == {"confluentKafka", "librdkafka"}

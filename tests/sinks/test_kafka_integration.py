@@ -73,7 +73,7 @@ from flux_engine.stages.deliver import deliver_run, write_progress, write_receip
 from flux_engine.stages.layout import RunLayout  # noqa: E402
 from flux_engine.stages.run import run  # noqa: E402
 
-from ._kafka_fakes import java_partition  # noqa: E402
+from ._kafka_fakes import java_partition, plain_broker  # noqa: E402
 
 pytestmark = [pytest.mark.integration, pytest.mark.slow]
 
@@ -1083,3 +1083,95 @@ def test_a_killed_producer_holds_back_a_read_committed_reader_for_no_longer_than
     # brokers abort one past its timeout at their next sweep, which runs every 10 s.
     assert max(visible.values()) > 3, f"the reader was not held back at all: {visible}"
     assert max(visible.values()) < 45, f"the reader waited {max(visible.values()):.0f} s for 10 s"
+
+
+# -- (8) a fresh cluster, the name of a client, and its statistics -----------------------
+
+
+@pytest.fixture
+def fresh_broker() -> Iterator[str]:
+    """A single node that is asked for its first group the moment it answers metadata.
+
+    Nothing waits for the group coordinator: a cluster that has just started has no offsets
+    topic until the first group asks for one.
+    """
+    if not _docker_works():
+        pytest.skip("needs Docker to start Kafka")
+    tag = uuid.uuid4().hex[:10]
+    network, name = f"flux-sink-netf-{tag}", f"flux-sink-kafkaf-{tag}"
+    port = _free_port()
+    try:
+        _docker("network", "create", network)
+        _docker(
+            "run", "-d", "--name", name, "--network", network, "-p", f"127.0.0.1:{port}:{port}",
+            "-e", "KAFKA_NODE_ID=1",
+            "-e", "KAFKA_PROCESS_ROLES=broker,controller",
+            "-e", f"KAFKA_LISTENERS=INTERNAL://:19092,EXTERNAL://:{port},CONTROLLER://:9093",
+            "-e", f"KAFKA_ADVERTISED_LISTENERS=INTERNAL://{name}:19092,EXTERNAL://127.0.0.1:{port}",
+            "-e", "KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT",
+            "-e", "KAFKA_INTER_BROKER_LISTENER_NAME=INTERNAL",
+            "-e", "KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER",
+            "-e", f"KAFKA_CONTROLLER_QUORUM_VOTERS=1@{name}:9093",
+            "-e", "KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1",
+            "-e", "KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1",
+            "-e", "KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1",
+            "-e", "KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS=0",
+            "-e", "KAFKA_AUTO_CREATE_TOPICS_ENABLE=false",
+            KAFKA_IMAGE,
+        )  # fmt: skip
+        bootstrap = f"127.0.0.1:{port}"
+        admin = AdminClient({"bootstrap.servers": bootstrap})
+        _wait("Kafka", lambda: len(admin.list_topics(timeout=3).brokers) == 1, 120)
+        yield bootstrap
+    finally:
+        subprocess.run(["docker", "rm", "-f", "-v", name], capture_output=True)
+        subprocess.run(["docker", "network", "rm", network], capture_output=True)
+
+
+def test_the_first_progress_read_on_a_cluster_that_just_started_waits_for_its_coordinator(
+    fresh_broker: str,
+) -> None:
+    broker = plain_broker(fresh_broker, "60")
+    started = time.monotonic()
+    assert broker.progress("flux-sink.fresh.group", "fresh.topic") is None
+    # The read after it finds the coordinator at once.
+    again = time.monotonic()
+    assert broker.progress("flux-sink.fresh.group", "fresh.topic") is None
+    assert time.monotonic() - again < 15, f"the first read took {again - started:.1f} s"
+
+
+def test_the_brokers_see_a_clients_name_and_the_producer_reports_its_statistics(
+    cluster: Cluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.sinks import _kafka_broker
+
+    monkeypatch.setattr(_kafka_broker, "STATISTICS_INTERVAL_MS", 1000)
+    broker, topic, tid = _txn_pair(cluster)
+    name = f"flux-sink.run-{uuid.uuid4().hex[:6]}.0123456789abcdef"
+    broker.identify(name)
+    group = f"flux-sink-names-{uuid.uuid4().hex[:8]}"
+    member = Consumer({**broker._conf(), "group.id": group, "auto.offset.reset": "earliest"})
+    try:
+        member.subscribe([topic])
+        admin = AdminClient({"bootstrap.servers": cluster.bootstrap})
+        seen: List[str] = []
+
+        def joined() -> bool:
+            member.poll(0.5)
+            described = admin.describe_consumer_groups([group])[group].result(timeout=10)
+            seen[:] = [m.client_id for m in described.members]
+            return bool(seen)
+
+        _wait("the consumer to join its group", joined, 60)
+        assert seen == [name], "the brokers know the client by the name it was given"
+    finally:
+        member.close()
+    txn = broker.transactional_producer(tid, tid)
+    try:
+        _send(txn, topic, 3000)
+        time.sleep(2.5)
+        txn.commit(topic=topic, records=3000, metadata="{}")
+    finally:
+        txn.close()
+    stats = broker.statistics()
+    assert stats["records"] >= 3000 and stats["requests"] > 0 and stats["errors"] == 0, stats

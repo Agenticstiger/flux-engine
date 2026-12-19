@@ -970,6 +970,11 @@ class KafkaSink:
         """The producer's identity and the progress group: stable for the run, stream and topic."""
         return f"flux-sink.{self.context.run_id}.{self.context.slice_key}.{self.shape.topic}"
 
+    @property
+    def client_name(self) -> str:
+        """What the clients of this run and slice call themselves to the brokers (``client.id``)."""
+        return f"flux-sink.{self.context.run_id}.{self.context.slice_key}"
+
     # -- the EmitSink protocol --------------------------------------------------
 
     def open(self, header: EmitHeader) -> None:
@@ -1016,6 +1021,11 @@ class KafkaSink:
             engine_version=_engine_version(),
         )
         broker = self._owner.broker
+        # A broker that can name its clients is told before it makes one (the fakes of the tests
+        # and the benchmarks do not take a name).
+        identify = getattr(broker, "identify", None)
+        if callable(identify):
+            identify(self.client_name)
         self._info, created = self._topic(broker)
         self._limits = self._limits_of(self._info)
         self._retention = _time_limit(self._info)
