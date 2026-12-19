@@ -146,6 +146,9 @@ Measured on the change before its last rebase onto `main`, which does not touch 
 best of 3 runs by default) on Apache Kafka 4.4.0, one KRaft node with 3 partitions, and the Karapace 6.2.4
 registry, both images pinned by digest in the module. The bench ran alone, with bytecode warm (load average
 3.2 to 12).
+These figures are that run's, made with the bench as it then was, which timed the sink through a broker wrapper that
+counts every record; the [Kafka guide](../how-to/stream-a-simulation-into-kafka.md#performance) gives a later run's,
+made for pull request 207 with the bench that times the sink's own adapter.
 
 | Case | Records | Seconds | Records/s | Value MB/s |
 |---|---|---|---|---|
