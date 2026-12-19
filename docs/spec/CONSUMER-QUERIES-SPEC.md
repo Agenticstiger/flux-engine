@@ -1,5 +1,7 @@
 # Consumer queries: normative specification
 
+> **In short.** A Simulation can declare the SQL questions its consumers ask. The engine checks them, counts them on a run in a locked DuckDB, reports their rates beside the profile's, and can fit declared numbers to them. This page fixes the rules; the design is [ADR 0028](../adr/0028-consumer-queries-run-locked-compile-requirements-and-calibrate.md).
+
 The people who read a dataset ask it questions in SQL. A Simulation declares those questions, the engine
 checks them, counts them on a run in a locked DuckDB, compiles what they need the copy to hold, reports
 their rates beside the profile's, and can fit declared numbers to them. The design is

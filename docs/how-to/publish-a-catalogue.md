@@ -85,3 +85,8 @@ The plan records the published rows, so `apply --run-id` and `verify` need no pr
 ```
 
 `EVIDENCE.md` lists each reference expose under Privacy Grade as released whole and outside the guarantee the grade states. A profile that holds `references` grades P1 at most, since the engine cannot tell that a published table is non-personal; the owner's release is what says so.
+
+## Read next
+
+- [Give every parent its children](./give-every-parent-its-children.md): declare how many children each parent has.
+- [Write a bundle from a profile](./write-a-bundle-from-a-profile.md): draft a whole bundle from a profile of the data.

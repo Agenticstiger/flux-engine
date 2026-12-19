@@ -1,5 +1,7 @@
 # Scorecard: normative specification (format 1-7-0)
 
+> **In short.** A scorecard says how close a run is to the profile its Simulation pins, as exact scores per property, per table, per fidelity dimension and for the whole run. `verify` and `ship` form it, and a Simulation can declare thresholds that make `ship` withhold a run.
+
 A scorecard says how close a run is to the profile its Simulation pins
 (PROFILE-SPEC.md), as exact scores per property, per table, per fidelity
 dimension and for the whole run. `fluxsim verify` and `fluxsim ship` form it

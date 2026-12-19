@@ -4,6 +4,8 @@ Describe your customers and what they do in YAML, and this engine turns that int
 
 Documentation: <https://agenticstiger.github.io/flux/engine/>
 
+New to FLUX, or do not write code? Read [FLUX in plain words](docs/explanation/in-plain-words.md) first.
+
 The pages in this repository describe the `main` branch, and the latest release on PyPI can lag behind it. The documentation site above holds a copy of them taken at a pinned engine version, so it can be older still. A feature that `main` has and the latest release lacks is marked where a page first mentions it, with the release it came after, for example *(added after 0.6.0)*. To run exactly what the pages describe, install the engine from `main`:
 
 ```text
@@ -77,10 +79,12 @@ FLUX makes rows from the numbers a bundle declares, never by fitting a model to 
 
 ## Where to go next
 
+- [FLUX in plain words](docs/explanation/in-plain-words.md): what FLUX makes, what you get and what it does not claim, with no code. The [glossary](docs/reference/glossary.md) defines each term.
 - [Tutorial](docs/tutorial/README.md): your first evidence pack in five minutes.
 - [How-to guides](docs/how-to/README.md): [model your customers](docs/how-to/model-customers.md), [add a journey](docs/how-to/add-a-journey.md), [use the FLUID seam](docs/how-to/use-the-fluid-seam.md), [calibrate from aggregates](docs/how-to/calibrate-from-aggregates.md), [draw a column given another](docs/how-to/draw-a-column-given-another.md), [ship with evidence](docs/how-to/ship-with-evidence.md), [score a run against a profile](docs/how-to/score-a-run-against-a-profile.md), [seal and score a prediction](docs/how-to/seal-and-score-a-prediction.md), [load a simulation into a database](docs/how-to/load-a-simulation-into-a-database.md).
 - [Explanation](docs/explanation/README.md): how the parts fit together, the six-step loop, determinism and the seed tree, the seam, and what an evidence pack does not claim, and [how it runs offline](docs/explanation/offline.md).
 - [Reference](docs/reference/README.md): every command, every error code, the Python API and the schemas.
+- [Research](docs/research/README.md): the published work the engine builds on, how it compares with other tools, measured results with the commands to repeat them, and how to cite it.
 - The FLUX specification: [Agenticstiger/flux](https://github.com/Agenticstiger/flux).
 
 ## Develop

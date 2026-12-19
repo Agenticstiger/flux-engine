@@ -386,3 +386,8 @@ and a slice or a `--sample` verify, which hold one emit's rows, refuse it.
 - A categorical column drawn given another is checked the same way: a grouped `levelHistogram` compares the generated (market, plan) counts with your slice's. A value outside a column's declared support is refused, not counted.
 - A column drawn given nothing is checked by an ungrouped `levelHistogram` over it. Two columns that no property counts together are not checked.
 - A pass says the generated rows sit inside the declared margins against this slice. It says nothing about rows the slice does not hold.
+
+## Read next
+
+- [Draw a column given the bin of another](./draw-a-column-given-the-bin-of-another.md): the same idea when the column it depends on is a number, using that number's bins.
+- [Draw number columns together](./draw-number-columns-together.md): draw two number columns together, with a stated rank correlation.

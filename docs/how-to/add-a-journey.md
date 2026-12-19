@@ -138,3 +138,9 @@ $ grep -c jr-support-callback .flux/runs/*/events.ndjson
 ```
 
 Rows went from 155 to 320: the new detector's firings are rows too. The journey produced 103 transition events.
+
+## Read next
+
+- [Model your customers](./model-customers.md): change the population, add a persona and add a segment.
+- [Forecast the next state and score it](./forecast-the-next-state.md): use a journey in a forecast of the next state, and score it.
+- [Ship with evidence](./ship-with-evidence.md): pack the run and hand it on.

@@ -471,3 +471,8 @@ The periods and the events start where the data does. A `periods` entry gets `fr
 When the contract ends entities by a marker (`lifecycle.endMarker`), the marked version is an entity's last and stays open to the window's end, so each kind of a `periods` entry gets a `when` that leaves it out, such as `when: status IS DISTINCT FROM 'ENDED'`, which holds on a version whose marker column has no value. The periodic rows then stop where the entity ends. A marker column the periods cannot read leaves the table unprojected, and the notes say why.
 
 A `periods` entry takes as many rows a pair as the data has. The profile counts the table's rows per entity of the history, and a plan of the bundle counts the (version, period) pairs per entity the history holds, so each pair takes the first over the second. When the table has one categorical column of its own, one the history does not hold, that is neither the period column nor a key, and that holds no NULL, each of its levels is a kind of its own: the kind writes the level with `overrides` and takes the level's share of the pair's rows, for example `count: { levels: ["2", "3"], levelWeights: ["0.7", "0.3"] }` for 2.3 rows. A count the profile withholds keeps one row a pair, and a level histogram it does not publish whole keeps one kind; the notes say which.
+
+## Read next
+
+- [Give an entity a history](./give-an-entity-a-history.md): declare the history that is projected.
+- [Load a simulation into a database](./load-a-simulation-into-a-database.md): write the rows to files or a database.

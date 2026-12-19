@@ -217,3 +217,8 @@ A committed slice and `verify --sample` do not score the property, because the s
 - A column drawn through a copula is independent of the categorical columns. To tie a number column to a category, draw it given the category ([Draw a column given another](./draw-a-column-given-another.md)), which makes it no copula column.
 - A column with few distinct values keeps its rank correlation less well, because ties limit what a rank correlation can say. A clique of the profile fits such a column better.
 - A Gaussian copula has no tail dependence: the extremes of two columns come together less often than in a heavy-tailed source.
+
+## Read next
+
+- [Score a run against a profile, in full or sampled](./score-a-run-against-a-profile.md): score the correlation against a profile.
+- [Draw a column given the bin of another](./draw-a-column-given-the-bin-of-another.md): draw a column given the bin of another.

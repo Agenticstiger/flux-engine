@@ -139,3 +139,8 @@ Adding a valid Segment on top of that changed no row, event or journey. It did c
 ## The journey reaction
 
 A Journey's `personaReactions` map a persona id to a `successProbability`, an `outcome` and a `nextState`. The starter has one entry, for `persona-pragmatic-family`. A run with the second persona and no entry for it validates and runs, and adding an entry left the events and journeys digests unchanged in the starter project. Add one anyway, so the journey states what each persona does. See [Add a journey](./add-a-journey.md).
+
+## Read next
+
+- [Add a journey](./add-a-journey.md): add a signal and a journey that moves customers.
+- [Write a bundle from a profile](./write-a-bundle-from-a-profile.md): draft a whole bundle from a profile of the data.
