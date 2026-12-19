@@ -20,6 +20,10 @@ a release.
 
 Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
+A change that is not released yet is a file under `changes/` (see `changes/README.md`), and
+`## Unreleased` holds what was written here before that. The release pull request folds both into the
+new release's section.
+
 ## Unreleased
 
 ### Added

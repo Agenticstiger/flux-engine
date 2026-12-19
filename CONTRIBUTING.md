@@ -115,6 +115,16 @@ from the profile with `fluxsim init`, runs it, and judges the copy against the
 truth. It is a uv project of its own too, is run by hand, and keeps its score
 history in `history.jsonl`.
 
+## Record the change
+
+A pull request that changes `flux_engine/`, or the source of `packages/flux-stats` or
+`packages/flux-engine-agentic`, adds a changelog fragment: one file under `changes/`, named after
+the branch, that holds the lines the release will say. `changes/README.md` shows the format. Do not
+edit `CHANGELOG.md`: the release pull request folds every fragment into it, so two pull requests
+never conflict over its lines. The `Changelog` check fails a pull request that has no fragment, and
+one that adds lines under `## Unreleased`. Label the pull request `skip-changelog` when nothing a
+user sees changes, such as a refactor, a comment or a test.
+
 ## What a good change looks like
 
 - **Tests with the code.** New behaviour comes with a test. A fix comes with

@@ -65,8 +65,16 @@ The package version is the set of strings below, and only that set.
    - `uv.lock`: the `flux-sim-engine` and `flux-stats` entries record the two
      projects' own versions, and `uv lock --check` fails while either differs
      from its `pyproject.toml`.
-   - `CHANGELOG.md`, turning the `## Unreleased` section into a
-     `## X.Y.Z - YYYY-MM-DD` section.
+   - `CHANGELOG.md` and `changes/`: run `python scripts/changelog_fragments.py fold X.Y.Z`
+     (add `--draft` to read the section first, and `--date YYYY-MM-DD` to name a day other than
+     today's). It moves what `## Unreleased` holds and every fragment under `changes/`, oldest first,
+     into a `## X.Y.Z - YYYY-MM-DD` section, and deletes the fragments. Run it in a full clone, so
+     the fragments come in the order they merged. If the release has an opening paragraph, write it
+     under `## Unreleased` before the fold: the fold puts it first in the section. Read the section
+     once. This pull request needs no fragment and no `skip-changelog` label: the check passes a
+     pull request that adds a release section to `CHANGELOG.md`. `scripts/release_guard.py` refuses
+     a tag with no such section, and a fragment left in `changes/` at the tag ships its change
+     without its notes.
    - `CITATION.cff`: `version` to `X.Y.Z`, and `date-released` to the date in
      that changelog heading. A test compares both.
    - `packages/flux-engine-agentic/`: `[project] version` in its `pyproject.toml` and the fallback literal in
