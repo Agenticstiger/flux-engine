@@ -14,8 +14,11 @@ scales the devices bundle so its change events number about 200,000 (``--rows`` 
 at ``pace=max``:
 
 * the events stream alone, as plain JSON and as Avro through the registry, ``--runs`` times each
-  on a fresh topic prefix: records per second and megabytes per second of the values, from
-  the first row to the commit that makes the stream readable;
+  on a fresh topic prefix and through the sink's own adapter: records per second and megabytes per
+  second of the values, from the first row to the commit that makes the stream readable. One more
+  delivery of each case, which is not timed, counts the bytes of the keys and values and keeps the
+  records the ceilings send again: counting and keeping every record costs the sink about a
+  quarter of its time;
 * every stream of the bundle, as plain JSON and as Avro: the wall time of the delivery, and with
   the plan and apply time, of the whole run;
 * the ceilings, which show how much of the time is the sink's own: the records the sink sent
@@ -243,15 +246,23 @@ class CountingBroker:
 
 
 def _target(
-    cluster: Cluster, options: Mapping[str, str], keep: Optional[List[Sent]] = None
-) -> Tuple[KafkaTarget, CountingBroker]:
+    cluster: Cluster,
+    options: Mapping[str, str],
+    keep: Optional[List[Sent]] = None,
+    *,
+    count: bool = True,
+) -> Tuple[KafkaTarget, Optional[CountingBroker]]:
+    """A target on *cluster*: through a :class:`CountingBroker`, or with *count* off the sink's own
+    adapter, which the timed runs use. Records can be kept only while counting."""
+    if keep is not None and not count:
+        raise ValueError("records are kept by the counting broker, so keep needs count")
     settings = KafkaSettings.parse(
         cluster.bootstrap, {"audience": "internal", "timeout": "120", **options}
     )
-    broker = CountingBroker(
-        ConfluentBroker(settings.client(), lambda: Credentials(), lambda: []), keep
-    )
-    return KafkaTarget(settings, broker=broker, serdes=ConfluentSerdes()), broker
+    adapter = ConfluentBroker(settings.client(), lambda: Credentials(), lambda: [])
+    counted = CountingBroker(adapter, keep) if count else None
+    broker = adapter if counted is None else counted
+    return KafkaTarget(settings, broker=broker, serdes=ConfluentSerdes()), counted
 
 
 def events_only(
@@ -259,10 +270,15 @@ def events_only(
     prepared: Prepared,
     options: Mapping[str, str],
     keep: Optional[List[Sent]] = None,
+    *,
+    count: bool = True,
 ) -> Dict[str, Any]:
-    """Deliver the events stream through one sink; records, seconds, value bytes and the topic."""
+    """Deliver the events stream through one sink; records, seconds, value bytes and the topic.
+
+    With *count* off the sink has its own adapter and no byte is counted (the bytes are ``0``).
+    """
     stream = prepared.stream(EVENTS)
-    target, counted = _target(cluster, options, keep)
+    target, counted = _target(cluster, options, keep, count=count)
     started, cpu_started = time.perf_counter(), time.process_time()
     sink = target.sink_for(stream.context)
     sink.open(stream.header)
@@ -277,8 +293,8 @@ def events_only(
         "records": records,
         "seconds": seconds,
         "cpu": cpu,
-        "bytes": counted.value_bytes,
-        "keys": counted.key_bytes,
+        "bytes": 0 if counted is None else counted.value_bytes,
+        "keys": 0 if counted is None else counted.key_bytes,
         "topic": str(sink.receipt.writer["topic"]),
     }
 
@@ -287,7 +303,7 @@ def whole_bundle(
     cluster: Cluster, prepared: Prepared, options: Mapping[str, str]
 ) -> Dict[str, float]:
     """Deliver every stream of the run through one sink; the records and the seconds."""
-    target, _ = _target(cluster, options)
+    target, _ = _target(cluster, options, count=False)
     started = time.perf_counter()
     receipts = deliver_run(prepared.layout, prepared.bundle, target=target)
     seconds = time.perf_counter() - started
@@ -530,20 +546,24 @@ def sink_cases(
     *,
     keep: bool,
 ) -> Tuple[Dict[str, Dict[str, Any]], List[Sent]]:
-    """The best of *runs* deliveries of the events stream for each case, and, with *keep*, the
-    records the best JSON delivery sent."""
+    """The best of *runs* timed deliveries of the events stream for each case, with the bytes of
+    one more delivery that counts them, and, with *keep*, the records the JSON case sent."""
     results: Dict[str, Dict[str, Any]] = {}
     sent: List[Sent] = []
     for name, options in cases:
+        # Not timed: it counts the bytes and keeps the records, which are the same in every run.
+        kept: Optional[List[Sent]] = [] if keep and name == "json" else None
+        prefix = f"evc{name}{uuid.uuid4().hex[:6]}."
+        counted = events_only(cluster, prepared, {**options, "topic-prefix": prefix}, kept)
+        sent = kept if kept is not None else sent
         best: Optional[Dict[str, Any]] = None
         for run_number in range(runs):
             prefix = f"ev{run_number}{name}{uuid.uuid4().hex[:6]}."
-            kept: Optional[List[Sent]] = [] if keep and name == "json" else None
-            found = events_only(cluster, prepared, {**options, "topic-prefix": prefix}, kept)
+            found = events_only(cluster, prepared, {**options, "topic-prefix": prefix}, count=False)
             if best is None or found["seconds"] < best["seconds"]:
                 best = found
-                sent = kept if kept is not None else sent
         assert best is not None
+        best = {**best, "bytes": counted["bytes"], "keys": counted["keys"]}
         results[name] = best
         _line(f"events, {name} (best of {runs})", best)
     return results, sent

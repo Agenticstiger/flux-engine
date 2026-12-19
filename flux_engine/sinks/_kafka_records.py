@@ -35,6 +35,7 @@ from datetime import date
 from functools import lru_cache
 from itertools import compress, repeat
 from json.encoder import encode_basestring
+from operator import itemgetter
 from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from flux_engine.core.clock import parse_rfc3339_ms
@@ -781,13 +782,15 @@ class _EnvelopeTexts:
         if len(present) == 1:
             return ops, self._templates[ops[0]].fill(tokens)
         # Each op's rows are filled from its own template, then put back in the rows' order.
-        placed: Dict[int, str] = {}
+        texts = [""] * view.size
         for op in present:
             where = list(compress(range(view.size), map(op.__eq__, ops)))
             template = self._templates[op]
-            picked = {slot: list(map(tokens[slot].__getitem__, where)) for slot in template.slots}
-            placed.update(zip(where, template.fill(picked), strict=True))
-        return ops, list(map(placed.__getitem__, range(view.size)))
+            pick = _picker(where)
+            picked = {slot: pick(tokens[slot]) for slot in template.slots}
+            for at, text in zip(where, template.fill(picked), strict=True):
+                texts[at] = text
+        return ops, texts
 
     def _ops_of(self, view: _View) -> List[str]:
         op = self._plan._op
@@ -814,6 +817,14 @@ class _EnvelopeTexts:
                 snapshot[view.last - view.first] = '"last"'
             tokens[_SNAPSHOT] = snapshot
         return tokens
+
+
+def _picker(where: Sequence[int]) -> Callable[[Sequence[str]], Sequence[str]]:
+    """What takes the items at *where*, in order, from a sequence, in one call."""
+    if len(where) == 1:
+        at = where[0]
+        return lambda items: (items[at],)
+    return itemgetter(*where)
 
 
 def _encoded(texts: Sequence[str]) -> List[bytes]:

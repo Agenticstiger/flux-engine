@@ -2401,6 +2401,9 @@ class _Draining:
         self.counts = list(counts)
         self.committed = False
 
+    def produce(self, topic: str, **kwargs: Any) -> None:
+        raise AssertionError("only the commit is under test here")
+
     def flush(self, timeout: float) -> int:
         return self.counts.pop(0)
 
