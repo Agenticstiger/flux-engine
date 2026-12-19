@@ -8,7 +8,7 @@ import functools
 import inspect
 import os
 import time
-from typing import Any, Callable, Union
+from typing import Any, Callable, Mapping, Union
 
 from flux_engine.mcp._errors import ToolFailure
 from flux_engine.mcp._paths import ProjectRoot
@@ -43,7 +43,12 @@ def _guarded(handler: Callable[..., Any], error: type) -> Callable[..., Any]:
         raise error(message) from None
 
     # The SDK builds the input schema from this; the handler's annotations are postponed strings.
-    call.__signature__ = inspect.signature(handler, eval_str=True)  # type: ignore[attr-defined]
+    # The result is declared a Mapping, which every supported SDK puts under ``{"result": ...}``:
+    # mcp 2.4 stopped doing so for ``Dict[str, Any]``, and a client reads one shape either way.
+    signature = inspect.signature(handler, eval_str=True)
+    call.__signature__ = signature.replace(  # type: ignore[attr-defined]
+        return_annotation=Mapping[str, Any]
+    )
     return call
 
 

@@ -1,0 +1,44 @@
+usage: fluxsim clone head [-h] [--signing-key FILE] [--origin NAME]
+                          [--check FILE] [--trust-key FILE] [-j]
+                          [clone]
+
+Print the clone's tree head and the tick it is through. With --signing-key,
+print it as a signed checkpoint in the C2SP formats (tlog-checkpoint inside a
+signed-note, Ed25519): the origin line names the clone, then the number of
+leaves (the committed tick plus one) and the root. The origin is also the name
+of the key: flux-clone/ and the clone's id unless --origin gives another. The
+note is printed as it is, so it can be saved and given to a reader; with
+--json it comes with the verifier key text and the public key, which a reader
+gives back as --trust-key. --check FILE checks a signed head against --trust-
+key, the public key a reader trusts, and prints the checkpoint it holds. Given
+the clone, it also checks that the origin is the clone's (or --origin) and
+that the clone has the head the note signed at that size; without the clone
+the origin is the note's own and is not compared with anything. Exit 0 when
+the head was printed or the note checks; exit 1 when a note does not, or does
+not match the clone, and for a clone directory that does not hold or is
+missing (FLX-3408); exit 2 for arguments that have no meaning, such as --check
+without --trust-key.
+
+examples:
+  # the tree head, and the tick it is through
+  fluxsim clone head ./clone
+
+  # the same, as JSON: with --signing-key it also carries the signed note
+  fluxsim clone head ./clone --json
+
+arguments:
+  clone               the clone directory (needed to print a head; with
+                      --check, it is compared with the note)
+
+options:
+  -h, --help          show this help message and exit
+  --signing-key FILE  file holding the 32-byte ed25519 seed (raw or hex) to
+                      sign the head with
+  --origin NAME       the origin line and key name to sign under, or the one
+                      --check must find (default: the clone's)
+  --check FILE        check the signed head in FILE
+  --trust-key FILE    file holding the 32-byte ed25519 public key (raw or hex)
+                      the note must be signed with
+  -j, --json          emit machine-readable JSON
+
+docs: https://agenticstiger.github.io/flux/engine/reference/cli/clone.html
