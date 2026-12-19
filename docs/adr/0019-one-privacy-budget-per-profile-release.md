@@ -362,7 +362,6 @@ whole histogram, the confidence the widening of point 7 is stated at.
 - A small release has no clear bin, so its dates are an assumption the run says it made, and
   `--strict` refuses it until the profile gives more.
 
-
 ## Amendment of 2026-11-26: a released number histogram is read where it stands clear of the noise
 
 ### Context

@@ -49,7 +49,8 @@
         fast-durations test-vectors test-digests test-memo-check test-memo-check-shard memo-partition test-determinism \
         test-slow test-slow-acceptance test-slow-rest test-slow-rest-shard slow-durations slow-partition \
         describe gate-conform packaging-smoke test-stats-alone test-agentic lineage-extra publish-extra kafka-extra kafka-integration \
-        third-party-licenses release-guard first-run docs-gen docs-check docs-test help-snapshots check bench
+        third-party-licenses release-guard first-run docs-gen docs-check docs-test help-snapshots check bench \
+        docs-tools docs-prose docs-markdown docs-links docs-links-external citation-check docs-guards docs-lint
 
 # Local runs use the repository virtualenv. CI installs into the runner's own
 # interpreter and sets BIN= (empty) in the workflow env, so every tool below
@@ -667,6 +668,60 @@ docs-gen:
 
 docs-check:
 	$(BIN)python scripts/gen_docs.py --check
+
+# The prose, structure, link and citation checks of the documentation, in the
+# `Docs` workflow (.github/workflows/docs.yml) and here, as the same programs
+# reading the same files: .vale.ini and .vale/styles/Flux for prose,
+# .markdownlint-cli2.yaml for Markdown structure, lychee.toml for links, and
+# scripts/check_citation.py with cffconvert for CITATION.cff. They are not part of
+# `ci-local`, which mirrors ci.yml: they fetch their pinned tools once
+# (scripts/docs_tools.sh, into .tools/), and a download that fails should show as
+# a red check of its own and not hold up an unrelated merge.
+DOCS_FILES := README.md CONTRIBUTING.md docs
+VALE := .tools/bin/vale
+LYCHEE := .tools/bin/lychee
+MARKDOWNLINT := tools/docs/node_modules/.bin/markdownlint-cli2
+
+# Installs Vale, lychee and markdownlint-cli2 at the versions the repository pins.
+docs-tools:
+	scripts/docs_tools.sh
+
+# Prose: dashes, the names FLUX and FLUID, Latin abbreviations, hedging words, and
+# Vale's own rules for repeated words. A finding at level error fails; a warning
+# is shown.
+docs-prose:
+	$(VALE) $(DOCS_FILES)
+
+# Markdown structure: headings, lists, fences and tables as VuePress and GitHub
+# draw them. The rules turned off are named in .markdownlint-cli2.yaml, each with
+# its reason.
+docs-markdown:
+	$(MARKDOWNLINT)
+
+# Every link that stays in this repository, with its anchor. Offline, so it runs
+# on every change and never waits on another site.
+docs-links:
+	$(LYCHEE) --offline --no-progress --config lychee.toml $(DOCS_FILES)
+
+# Links to other sites, which move or vanish without a change here: run by the
+# `Docs` workflow every week, not on a pull request.
+docs-links-external:
+	$(LYCHEE) --no-progress --config lychee.toml --cache --max-cache-age 1d $(DOCS_FILES)
+
+# CITATION.cff names the release a reader can install, and is valid Citation File
+# Format. cffconvert runs through uvx at its pinned version, and its own dependencies are
+# resolved as of the date below, so a release of one of them made after that date is not
+# picked up. Move the date when the pin moves.
+citation-check:
+	$(BIN)python scripts/check_citation.py
+	uvx --python 3.12 --exclude-newer 2026-12-18 --from cffconvert==2.0.0 cffconvert --validate -i CITATION.cff
+
+# Each check above fails once on purpose before it is trusted: tools/docs/selftest
+# holds a file that every check must refuse and one that every check must accept.
+docs-guards:
+	PYTHON=$(BIN)python scripts/docs_guards.sh
+
+docs-lint: docs-prose docs-markdown docs-links citation-check docs-guards
 
 # Runs every Markdown page as a test (tests/docs, harness.py says what a block
 # means): the commands run, the output is compared with the page, the files the

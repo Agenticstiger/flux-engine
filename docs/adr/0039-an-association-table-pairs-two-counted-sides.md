@@ -138,7 +138,6 @@ children by a column of its parent is listed unused, with that reason.
 - A table too large for one process to hold its pairs, which would need a repair that works slice by slice.
 - FLUID gaining a spelling for a pair key, which would move `distinct` into the contract.
 
-
 ## Amendment of 2026-11-26: a parent whose row count is an assumption does not set the pairs
 
 The rows of an association without a published `rowCount` were the inverse-variance mean of the two sides' totals. A

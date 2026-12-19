@@ -91,7 +91,6 @@ of its entry's `of`, which names an emit that a `history` entry declares.
   whose parent is a periodic emit is `FLX-3403` in this version, since that parent's rows grow with the window
   and every pick over them would move.
 
-
 ### 3. Snapshots
 
 The namespace key `snapshots` lists `{emit, of, ended}` entries.

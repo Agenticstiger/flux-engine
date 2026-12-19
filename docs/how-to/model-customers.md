@@ -115,6 +115,7 @@ spec:
 ```
 
 ## 6. Run and compare
+
 ```console
 $ fluxsim run .
 plan written to ...

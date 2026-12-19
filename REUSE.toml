@@ -32,6 +32,7 @@ path = [
   ".github/**/*.md",
   "changes/*.md",
   "docs/**",
+  "tools/docs/selftest/**",
   "skills/**",
   "e2e/aws/README.md",
   "e2e/roundtrip/README.md",
