@@ -149,8 +149,8 @@ def reference(kept: Kept) -> Dict[str, List[Stored]]:
 def test_the_defaults_and_every_option_are_read() -> None:
     parsed = KafkaSettings.parse(BOOTSTRAP, INTERNAL)
     assert parsed.audience == "internal" and parsed.shape.topic_prefix == "sim."
-    assert parsed.pace.text == "max" and parsed.commit_every is None and parsed.timeout == 30.0
-    assert parsed.commit_interval == 1.0 and parsed.transaction_timeout == 900.0
+    assert parsed.pace.text == "max" and parsed.commit_every == 20.0 and parsed.timeout == 30.0
+    assert parsed.commit_interval == 20.0 and parsed.transaction_timeout == 60.0
     assert parsed.registry is None and parsed.security_protocol == "PLAINTEXT"
     assert parsed.compression == "lz4" and parsed.retention_ms == -1
     full = KafkaSettings.parse(
@@ -1789,7 +1789,7 @@ def test_the_producer_carries_the_transaction_timeout_and_sends_no_metrics(
 ) -> None:
     _producer_of(monkeypatch)
     producer_conf, consumer_conf = _Recorder.configs[0], _Recorder.configs[1]
-    assert producer_conf["transaction.timeout.ms"] == 900_000
+    assert producer_conf["transaction.timeout.ms"] == 60_000
     assert producer_conf["enable.metrics.push"] is False
     assert consumer_conf["enable.metrics.push"] is False
     _producer_of(monkeypatch, {"transaction-timeout": "120.5", "timeout": "500"})
@@ -1871,7 +1871,12 @@ def test_a_stream_that_outgrows_its_one_transaction_is_refused_and_nothing_is_co
     monkeypatch.setattr(kafka, "_AGE_EVERY", age_every)
     broker = FakeBroker()
     with pytest.raises(FluxError) as caught:
-        deliver(kept, broker, {"transaction-timeout": "10"}, clock=_TickingClock(tick))
+        deliver(
+            kept,
+            broker,
+            {"transaction-timeout": "10", "commit-every": "never"},
+            clock=_TickingClock(tick),
+        )
     assert caught.value.code.code == "FLX-3514"
     text = str(caught.value)
     assert "transaction-timeout=10" in text and "commit-every=SECONDS" in text
@@ -1889,6 +1894,48 @@ def test_a_commit_every_that_is_given_lifts_the_one_transaction_limit(
         kept, broker, {"transaction-timeout": "30", "commit-every": "9"}, clock=_TickingClock(5)
     )
     assert visible(broker)
+
+
+def test_an_unpaced_stream_commits_every_twenty_seconds_unless_told_otherwise() -> None:
+    parsed = KafkaSettings.parse(BOOTSTRAP, INTERNAL)
+    assert (parsed.commit_every, parsed.transaction_timeout) == (20.0, 60.0)
+    # A third of the timeout, so the commit has two thirds of it left, and never more than 30 s.
+    shorter = KafkaSettings.parse(BOOTSTRAP, {**INTERNAL, "transaction-timeout": "30"})
+    assert shorter.commit_every == 10.0
+    longer = KafkaSettings.parse(BOOTSTRAP, {**INTERNAL, "transaction-timeout": "900"})
+    assert longer.commit_every == 30.0
+    given = KafkaSettings.parse(BOOTSTRAP, {**INTERNAL, "commit-every": "5"})
+    assert given.commit_every == 5.0
+    never = KafkaSettings.parse(BOOTSTRAP, {**INTERNAL, "commit-every": "never"})
+    assert never.commit_every is None
+    paced = KafkaSettings.parse(BOOTSTRAP, {**INTERNAL, "pace": "x2"})
+    assert paced.commit_every is None and paced.commit_interval == 1.0
+
+
+def test_commit_every_never_is_for_an_unpaced_stream_only() -> None:
+    with pytest.raises(FluxError) as caught:
+        KafkaSettings.parse(BOOTSTRAP, {**INTERNAL, "pace": "x2", "commit-every": "never"})
+    assert caught.value.code.code == "FLX-3504" and "commit-every" in str(caught.value)
+
+
+def test_a_stream_that_runs_past_twenty_seconds_commits_as_it_goes_by_default(
+    kept: Kept, reference: Mapping[str, List[Stored]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(kafka, "_AGE_EVERY", 8)
+    broker = FakeBroker()
+    receipts = deliver(kept, broker, {}, clock=_TickingClock(5.0))
+    assert max(r.writer["transactions"] for r in receipts) > 2
+    assert {t: _fingerprint(r) for t, r in visible(broker).items()} == {
+        t: _fingerprint(r) for t, r in reference.items()
+    }
+
+
+def test_a_stream_that_finishes_inside_the_interval_is_one_transaction_as_before(
+    kept: Kept,
+) -> None:
+    broker = FakeBroker()
+    receipts = deliver(kept, broker, {}, clock=_TickingClock(0.001))
+    assert {r.writer["transactions"] for r in receipts} == {1}
 
 
 # -- the producer fences before the progress is read; the settings are part of the progress ----
