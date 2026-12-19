@@ -65,6 +65,7 @@ __all__ = [
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _NO_PAGE = "no page runs it yet"
+_PLANNED = "planned and in no release: it needs a distribution that is not published"
 
 #: The commands that no tested page runs, each with why. It may only get shorter: a command
 #: that gets a run example comes out of it, and ``test_cli_coverage.py`` pins its length, so
@@ -72,34 +73,23 @@ _NO_PAGE = "no page runs it yet"
 NO_EXAMPLE_YET: Dict[str, str] = {
     "clone entry add": _NO_PAGE,
     "clone export": _NO_PAGE,
-    "clone fork": _NO_PAGE,
     "clone gc": _NO_PAGE,
-    "clone head": _NO_PAGE,
     "clone pause": _NO_PAGE,
-    "clone prove": _NO_PAGE,
-    "clone replay": _NO_PAGE,
-    "clone resume": _NO_PAGE,
     "clone speed": _NO_PAGE,
     "clone start": _NO_PAGE,
-    "clone status": _NO_PAGE,
-    "clone step": _NO_PAGE,
     "clone stop": _NO_PAGE,
-    "clone try": _NO_PAGE,
     "clone tui": "a terminal view for a person to watch; the harness runs commands without a terminal",
-    "clone up": _NO_PAGE,
-    "clone verify": _NO_PAGE,
     "describe": _NO_PAGE,
-    "explain": _NO_PAGE,
     "expr model": _NO_PAGE,
     "gate conform": _NO_PAGE,
     "gate decide": _NO_PAGE,
     "mcp": "it serves tools on standard input and output for a client to call, which a console block does not show",
-    "models bom": _NO_PAGE,
-    "models check": _NO_PAGE,
-    "models claim": _NO_PAGE,
-    "models lock": _NO_PAGE,
-    "offline-kit build": _NO_PAGE,
-    "offline-kit verify": _NO_PAGE,
+    "models bom": _PLANNED,
+    "models check": _PLANNED,
+    "models claim": _PLANNED,
+    "models lock": _PLANNED,
+    "offline-kit build": _PLANNED,
+    "offline-kit verify": _PLANNED,
     "story": _NO_PAGE,
 }
 
