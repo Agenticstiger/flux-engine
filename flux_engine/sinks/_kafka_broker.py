@@ -82,6 +82,8 @@ PACED_PRODUCER: Mapping[str, Any] = {"linger.ms": 5}
 #: A producer drains its delivery reports once for this many records, and when its queue is full.
 POLL_EVERY = 1000
 FULL_QUEUE_WAIT = 0.05
+#: How many times in all a transaction call is made while the client calls its error retriable.
+TXN_ATTEMPTS = 3
 
 #: How long the adapter waits between two reads of metadata that is not yet settled.
 _METADATA_WAIT = 0.2
@@ -245,9 +247,32 @@ class ClientSettings:
     sasl_mechanism: Optional[str] = None
     ssl_ca_location: Optional[str] = None
     #: The longest a transaction may stay open (``transaction.timeout.ms``), in seconds.
-    transaction_timeout: float = 900.0
+    transaction_timeout: float = 60.0
     #: Set when a credential travels without TLS: every broker the cluster advertises must be local.
     loopback_only: bool = False
+
+
+def error_class(exc: BaseException) -> Optional[str]:
+    """How the client sorts the error of a transactional call: ``fatal``, ``abortable``, ``retriable``.
+
+    librdkafka's rule: a fatal error leaves the producer unusable; an error that requires abort is
+    answered by aborting the transaction; a retriable one by making the call again. The first of
+    the three that holds is the class, and an error the client does not sort is ``None``.
+    """
+    return error_class_of(exc.args[0] if exc.args else None)
+
+
+def error_class_of(error: Any) -> Optional[str]:
+    """:func:`error_class` of a client's error object, as a delivery report gives it."""
+    for name, label in (
+        ("fatal", "fatal"),
+        ("txn_requires_abort", "abortable"),
+        ("retriable", "retriable"),
+    ):
+        test = getattr(error, name, None)
+        if callable(test) and test():
+            return label
+    return None
 
 
 def _first_line(text: str) -> str:
@@ -273,23 +298,42 @@ class ConfluentBroker:
         self._known = known
         self._admin: Any = None
         self._errors: List[str] = []
+        #: Set once the client reported a fatal error: whatever its next call raises is fatal too.
+        self._fatal_seen = False
         self._cluster: Optional[str] = None
         self._brokers: Optional[int] = None
 
     # -- plumbing -----------------------------------------------------------------
 
-    def _fail(self, exc: BaseException, doing: str) -> FluxError:
-        """The error to show for *exc*: scrubbed, one line, and never chained."""
+    def _fail(self, exc: BaseException, doing: str, note: str = "") -> FluxError:
+        """The error to show for *exc*: scrubbed, one line, and never chained.
+
+        *note* is what a caller can say about where the failure leaves the stream."""
         detail = _first_line(scrub(str(exc), self._known(), sink="kafka"))
         last = self._errors[-1] if self._errors else ""
         if not detail and last:
             detail = _first_line(scrub(last, self._known(), sink="kafka"))
         return FluxError(
-            FLX_3505, f"kafka: {doing}: {type(exc).__name__}{': ' + detail if detail else ''}"
+            FLX_3505,
+            f"kafka: {doing}: {type(exc).__name__}{': ' + detail if detail else ''}"
+            f"{'; ' + note if note else ''}",
         )
 
     def _on_error(self, error: Any) -> None:
-        self._errors.append(str(error))
+        """Keep the last errors the client reported, and whether one was fatal.
+
+        An exception raised here would come out of the client's next call, in place of the error
+        that call had to report, so nothing here may raise."""
+        try:
+            if bool(error.fatal()):
+                self._fatal_seen = True
+        except Exception:  # noqa: BLE001
+            LOGGER.debug("reading the class of a client error failed", exc_info=False)
+        try:
+            text = str(error)
+        except Exception:  # noqa: BLE001
+            text = type(error).__name__
+        self._errors.append(text)
         del self._errors[:-8]
 
     def _conf(self) -> Dict[str, Any]:
@@ -568,31 +612,141 @@ class ConfluentBroker:
 
 
 class _ConfluentTxn:
-    """:class:`TxnProducer` over one ``Producer`` and the group consumer that names its offsets."""
+    """:class:`TxnProducer` over one ``Producer`` and the group consumer that names its offsets.
+
+    A call that fails is acted on by the class the client gives its error (:func:`error_class`): a
+    retriable error is answered by calling again (:data:`TXN_ATTEMPTS` calls in all); an error that
+    requires abort by aborting the transaction at once, which leaves none of its records visible
+    and the stream resumable from its last commit; a fatal one, or any other error of the
+    transactional calls (librdkafka's advice), by dropping the producer, which is never called
+    again (not even to abort), since only a new delivery's producer can settle the transaction.
+    """
 
     def __init__(self, producer: Any, consumer: Any, owner: ConfluentBroker) -> None:
         self._producer = producer
         self._consumer = consumer
         self._owner = owner
         self._timeout = owner._client.timeout
-        self._failures: List[str] = []
+        self._failures: List[Tuple[str, Optional[str]]] = []
         self._queued = 0
+        #: ``open``: a transaction is begun; ``idle``: it was committed; ``aborted``: it was aborted;
+        #: ``fatal``: the producer is gone.
+        self._state = "open"
 
     def _delivered(self, error: Any, _message: Any) -> None:
         if error is not None:
-            self._failures.append(str(error))
+            self._failures.append((str(error), error_class_of(error)))
 
     def _raise_failures(self) -> None:
         if self._failures:
-            raise self._owner._fail(
-                RuntimeError(self._failures[0]), "a record was not acknowledged"
-            ) from None
+            text, kind = self._failures[0]
+            raise self._classed(RuntimeError(text), "a record was not acknowledged", kind) from None
+
+    def _classed(
+        self, exc: BaseException, doing: str, kind: Optional[str], tries: int = 0
+    ) -> FluxError:
+        """The error to show for *exc*, after doing what its class asks of the producer.
+
+        *tries* is how many times the call was made, when it was made again for a retriable error.
+        """
+        if kind == "unclassed":
+            self._state = "fatal"
+            return self._owner._fail(
+                exc,
+                doing,
+                "the client gave the error no class, which librdkafka asks to be treated as "
+                "fatal, so this producer cannot be used again; a new delivery reads the stream's "
+                "committed progress and sends only what is missing",
+            )
+        if kind == "fatal":
+            self._state = "fatal"
+            return self._owner._fail(
+                exc,
+                doing,
+                "the error is fatal, so this producer cannot be used again; the brokers settle "
+                "whether the transaction committed, and a new delivery reads the stream's "
+                "committed progress and sends only what is missing",
+            )
+        if kind == "abortable":
+            self._abort_now()
+            return self._owner._fail(
+                exc,
+                doing,
+                "the transaction was aborted, so none of its records is visible, and a new "
+                "delivery resumes after the last commit",
+            )
+        if kind == "retriable":
+            return self._owner._fail(
+                exc,
+                doing,
+                (
+                    f"the error is retriable but did not clear in {tries} tries"
+                    if tries > 1
+                    else "the error is retriable, and the call was not made again"
+                ),
+            )
+        return self._owner._fail(exc, doing)
+
+    def _abort_now(self, *, raising: bool = False) -> None:
+        """Abort the open transaction, trying again while the error is retriable.
+
+        Nothing is raised unless *raising*: a transaction that could not be aborted is the next
+        delivery's producer's to abort, and the error that led here is the one shown."""
+        if self._state != "open":
+            return
+        # One timeout in all, so a stream that ends against unreachable brokers is not held for
+        # a timeout per try.
+        give_up = time.monotonic() + self._timeout
+        for tries in range(1, TXN_ATTEMPTS + 1):
+            try:
+                self._producer.abort_transaction(self._timeout)
+                self._state = "aborted"
+                return
+            except Exception as exc:  # noqa: BLE001
+                kind = error_class(exc)
+                if kind == "retriable" and tries < TXN_ATTEMPTS and time.monotonic() < give_up:
+                    continue
+                if kind == "fatal":
+                    self._state = "fatal"
+                if raising:
+                    raise self._owner._fail(exc, "could not abort the transaction") from None
+                LOGGER.debug("aborting the transaction failed (%s)", kind, exc_info=False)
+                return
+
+    def _call(self, doing: str, call: Callable[..., Any], *args: Any) -> Any:
+        """``call(*args)``, again while its error is retriable; any other error is shown by class."""
+        tries = 0
+        while True:
+            tries += 1
+            try:
+                return call(*args)
+            except FluxError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                kind = error_class(exc)
+                if kind is None and hasattr(exc.args[0] if exc.args else None, "fatal"):
+                    # librdkafka: an error of the transactional API that is none of the three
+                    # classes is to be treated as fatal.
+                    kind = "unclassed"
+                elif kind is None and self._owner._fatal_seen:
+                    # The binding raised something of its own (not a client error) after the
+                    # client reported a fatal error: the producer is gone.
+                    kind = "fatal"
+                if kind == "retriable" and tries < TXN_ATTEMPTS:
+                    continue
+                raise self._classed(exc, doing, kind, tries) from None
+
+    def _require_usable(self) -> None:
+        if self._state == "fatal":
+            raise FluxError(
+                FLX_3505,
+                "kafka: the producer failed with a fatal error and cannot be used again",
+            )
 
     def begin(self) -> None:
-        try:
-            self._producer.begin_transaction()
-        except Exception as exc:  # noqa: BLE001
-            raise self._owner._fail(exc, "could not begin a transaction") from None
+        self._require_usable()
+        self._call("could not begin a transaction", self._producer.begin_transaction)
+        self._state = "open"
 
     def produce(
         self,
@@ -602,6 +756,7 @@ class _ConfluentTxn:
         timestamp_ms: int,
         headers: Sequence[Tuple[str, bytes]],
     ) -> None:
+        self._require_usable()
         self._raise_failures()
         deadline = 0.0
         while True:
@@ -626,7 +781,7 @@ class _ConfluentTxn:
                         BufferError("the local queue stayed full"), "could not queue a record"
                     ) from None
             except Exception as exc:  # noqa: BLE001
-                raise self._owner._fail(exc, "could not queue a record") from None
+                raise self._classed(exc, "could not queue a record", error_class(exc)) from None
         self._queued += 1
         if self._queued % POLL_EVERY == 0:
             self._producer.poll(0)
@@ -642,25 +797,31 @@ class _ConfluentTxn:
     def commit(self, *, topic: str, records: int, metadata: str) -> None:
         from confluent_kafka import TopicPartition
 
+        self._require_usable()
         try:
             self._flush()
-            self._raise_failures()
-            self._producer.send_offsets_to_transaction(
-                [TopicPartition(topic, 0, records, metadata)],
-                self._consumer.consumer_group_metadata(),
-                self._timeout,
-            )
-            self._producer.commit_transaction(self._timeout)
-        except FluxError:
-            raise
+        except Exception as exc:  # noqa: BLE001
+            raise self._classed(exc, "could not commit the transaction", error_class(exc)) from None
+        self._raise_failures()
+        try:
+            group = self._consumer.consumer_group_metadata()
         except Exception as exc:  # noqa: BLE001
             raise self._owner._fail(exc, "could not commit the transaction") from None
+        self._call(
+            "could not commit the transaction",
+            self._producer.send_offsets_to_transaction,
+            [TopicPartition(topic, 0, records, metadata)],
+            group,
+            self._timeout,
+        )
+        self._call(
+            "could not commit the transaction", self._producer.commit_transaction, self._timeout
+        )
+        self._state = "idle"
 
     def abort(self) -> None:
-        try:
-            self._producer.abort_transaction(self._timeout)
-        except Exception as exc:  # noqa: BLE001
-            raise self._owner._fail(exc, "could not abort the transaction") from None
+        """Abort the open transaction; nothing when it was aborted already or the producer is gone."""
+        self._abort_now(raising=True)
 
     def close(self) -> None:
         try:

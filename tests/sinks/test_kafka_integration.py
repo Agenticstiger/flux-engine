@@ -957,3 +957,129 @@ def test_on_three_brokers_a_replication_factor_below_three_is_refused_before_cre
     assert "replication-factor=2" in result.stderr
     topics = AdminClient({"bootstrap.servers": three_brokers}).list_topics(timeout=10).topics
     assert not [name for name in topics if name.startswith(prefix)]
+
+
+# -- (7) transaction faults, one per class of error ---------------------------------------
+
+
+def _txn_pair(
+    cluster: Cluster, *, transaction_timeout: str = "60"
+) -> Tuple[ConfluentBroker, str, str]:
+    """A broker adapter, a one-partition topic it created, and a transactional id for it."""
+    settings = KafkaSettings.parse(
+        cluster.bootstrap,
+        {"audience": "internal", "timeout": "30", "transaction-timeout": transaction_timeout},
+    )
+    broker = ConfluentBroker(settings.client(), lambda: Credentials(), lambda: [])
+    topic = f"fault.{uuid.uuid4().hex[:8]}"
+    broker.create(topic, partitions=1, replication_factor=None, configs={})
+    return broker, topic, f"flux-sink-fault-{uuid.uuid4().hex[:8]}"
+
+
+def _send(txn: TxnProducer, topic: str, count: int) -> None:
+    txn.begin()
+    for index in range(count):
+        txn.produce(topic, f"k{index}".encode(), b"v", 1_700_000_000_000 + index, [])
+
+
+def test_a_producer_that_a_newer_one_fenced_ends_with_a_fatal_error_and_leaves_nothing(
+    cluster: Cluster,
+) -> None:
+    broker, topic, tid = _txn_pair(cluster)
+    first = broker.transactional_producer(tid, tid)
+    _send(first, topic, 20)
+    second = broker.transactional_producer(tid, tid)  # the same id: it fences the first
+    with pytest.raises(FluxError) as caught:
+        first.commit(topic=topic, records=20, metadata="{}")
+    text = str(caught.value)
+    assert caught.value.code.code == "FLX-3505" and "fatal" in text, (
+        text,
+        repr(caught.value.__context__),
+    )
+    first.abort()  # a fatal producer is not asked to abort: nothing is raised
+    with pytest.raises(FluxError):
+        first.produce(topic, b"k", b"v", 1_700_000_000_000, [])
+    _send(second, topic, 5)
+    second.commit(topic=topic, records=5, metadata="{}")
+    found = read_back(cluster, {topic: 5})
+    assert [m.key for m in found[topic]] == [f"k{i}".encode() for i in range(5)]
+    first.close()
+    second.close()
+
+
+def test_a_transaction_the_brokers_timed_out_is_aborted_and_the_stream_resumes(
+    cluster: Cluster,
+) -> None:
+    broker, topic, tid = _txn_pair(cluster, transaction_timeout="1")
+    txn = broker.transactional_producer(tid, tid)
+    _send(txn, topic, 20)
+    time.sleep(14)  # past the timeout and the brokers' 10 s sweep for transactions past it
+    with pytest.raises(FluxError) as caught:
+        txn.commit(topic=topic, records=20, metadata="{}")
+    text = str(caught.value)
+    assert caught.value.code.code == "FLX-3505", text
+    assert "aborted" in text or "fatal" in text, text
+    txn.abort()
+    assert not read_back(cluster, {topic: 0}, settle=0, patience=6)[topic]
+    txn.close()
+    again = broker.transactional_producer(tid, tid)
+    _send(again, topic, 5)
+    again.commit(topic=topic, records=5, metadata="{}")
+    assert len(read_back(cluster, {topic: 5})[topic]) == 5
+    again.close()
+
+
+def test_a_killed_producer_holds_back_a_read_committed_reader_for_no_longer_than_its_timeout(
+    cluster: Cluster, kept: Kept
+) -> None:
+    prefix = "stall."
+    topic = f"{prefix}device_change"
+    target, broker = _target(cluster, **{"topic-prefix": prefix, "transaction-timeout": "10"})
+    broker.faults = [(50, True)]
+    with pytest.raises(FluxError):
+        deliver_run(kept.layout, kept.bundle, target=target)
+    assert broker.zombies[0].dead, "the producer died with its transaction open"
+    killed = time.monotonic()
+    # A record committed after the dead producer's records is not visible to a read committed
+    # reader until the dead producer's transaction is settled: the reader stops at the first
+    # open transaction. Commit one to each partition and time how long it stays out of sight.
+    probe = Producer(
+        {
+            "bootstrap.servers": cluster.bootstrap,
+            "transactional.id": f"flux-sink-probe-{uuid.uuid4().hex[:8]}",
+            "enable.idempotence": True,
+        }
+    )
+    probe.init_transactions(30)
+    probe.begin_transaction()
+    partitions = sorted(probe.list_topics(topic, timeout=30).topics[topic].partitions)
+    for number in partitions:
+        probe.produce(topic, key=b"probe", value=b"probe", partition=number)
+    probe.commit_transaction(30)
+    reader = Consumer(
+        {
+            "bootstrap.servers": cluster.bootstrap,
+            "group.id": f"flux-sink-reader-{uuid.uuid4().hex}",
+            "auto.offset.reset": "earliest",
+            "isolation.level": "read_committed",
+            "enable.auto.commit": False,
+        }
+    )
+    try:
+        reader.assign([TopicPartition(topic, number, 0) for number in partitions])
+        visible: Dict[int, float] = {}
+        while len(visible) < len(partitions) and time.monotonic() - killed < 90:
+            message = reader.poll(0.5)
+            if message is None or message.error() is not None:
+                continue
+            if message.key() == b"probe":
+                visible[message.partition()] = time.monotonic() - killed
+            else:
+                raise AssertionError("a record of the dead producer became visible")
+    finally:
+        reader.close()
+    assert len(visible) == len(partitions), "a partition stayed blocked past 90 s"
+    # The dead producer wrote to at least one partition, and its transaction runs for 10 s; the
+    # brokers abort one past its timeout at their next sweep, which runs every 10 s.
+    assert max(visible.values()) > 3, f"the reader was not held back at all: {visible}"
+    assert max(visible.values()) < 45, f"the reader waited {max(visible.values()):.0f} s for 10 s"
