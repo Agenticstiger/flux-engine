@@ -276,3 +276,8 @@ Every record carries headers that label it synthetic and name its stream: `flux.
 The run's `sink-receipts.json` holds one receipt for each stream. It names the topic and its partition count, the shape (`debezium` or `row`), the value format and subject, the key format, the pace, the compression, the transactions, the records sent and the records skipped as already delivered, the audience, and the grade. The grade is the run's, or, when `--profile` was given, the weaker of the run's and the one worked out from the profile, which is also recorded as `profileGrade`. `gradeSource` says which the grade was held to: `profile`, or `plan` when the grade is the run's own record alone. A stream that stopped after committing part of itself has an entry under `progress` instead, a receipt of the stream so far that counts the records `committed`. The file holds no credential.
 
 The streams are also in the run directory as NDJSON, as for every sink, and those files are what the `outputDigest` covers. The shapes the sink reads are in [ADR 0027](../adr/0027-a-history-projects-snapshots-events-and-periods.md), and the grades it gates on are in [ADR 0020](../adr/0020-privacy-grades.md).
+
+## Read next
+
+- [Runs offline: your data and your model stay yours](../explanation/offline.md): every place the network can be touched, and how to keep it off.
+- [Load a simulation into a database](./load-a-simulation-into-a-database.md): write rows to files, a database or an object store.

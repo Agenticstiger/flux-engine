@@ -5,22 +5,32 @@ description: "Documentation for the FLUX Simulation Engine: run a FLUX bundle de
 
 # FLUX Simulation Engine
 
-The FLUX Simulation Engine runs a [FLUX](https://agenticstiger.github.io/flux/) bundle, a
-declared universe of synthetic customers, against the
-[FLUID](https://open-data-protocol.github.io/fluid/) contract it refers to. The same
-bundle and the same seed give the same bytes on every system the project's CI checks
-(Linux on Python 3.11 to 3.14, and macOS on 3.11 to 3.13, with determinism checked on 3.12 for each change). A run that passes its checks can be packed into
-an evidence archive. Anyone can check offline that the archive's files match its
-manifest, and the report inside says plainly what the run does not show. The command is
-`fluxsim`.
+FLUX makes synthetic data: tables of made-up customers that have the shape of a real
+business's tables. The FLUX Simulation Engine, run with the command `fluxsim`, does the
+work. You describe the world in a **bundle**, a folder of plain text files. The engine makes
+the rows from what the bundle declares, and it makes no privacy claim about them. If the run
+passes its checks, it can also be packed into an **evidence pack**: an archive whose files
+anyone can check offline against its list of fingerprints, with a report that says plainly
+what the run does not show.
 
-New here? Start with [First evidence pack in five
-minutes](./tutorial/first-evidence-pack.md). It needs [uv](https://docs.astral.sh/uv/) and
-nothing else. For the whole picture first, read [Architecture and
-patterns](./explanation/architecture.md): what crosses over from the data, the parts you
-install, and how a run moves through them.
+The same bundle and the same **seed**, a number that fixes every random choice, give the
+same bytes on every system the project's CI checks (Linux on Python 3.11 to 3.14, and macOS on
+3.11 to 3.13, with determinism checked on 3.12 for each change). Technically, the engine
+runs a [FLUX](https://agenticstiger.github.io/flux/) bundle, a declared universe of
+synthetic customers, against the [FLUID](https://open-data-protocol.github.io/fluid/)
+contract it refers to: the agreed shape of the tables. The [glossary](./reference/glossary.md)
+gives a short definition of each main term.
 
-## How these docs are organised
+## What do you want to do?
+
+- **Understand what FLUX is, with no code.** Read [FLUX in plain words](./explanation/in-plain-words.md): what it makes, what you get from a run, and what it does not claim.
+- **Try it in five minutes.** Follow [First evidence pack in five minutes](./tutorial/first-evidence-pack.md): make a small project, run it, and pack the evidence. It needs [uv](https://docs.astral.sh/uv/) and nothing else.
+- **Check what a run can and cannot claim.** Read [The evidence pack, and what it does not claim](./explanation/the-evidence-pack.md): what a reviewer can check offline, and what the pack leaves unsaid.
+- **Build or change a bundle.** Open the [how-to guides](./how-to/README.md): one guide for each job, from modelling customers to shipping a run. To see how the parts fit first, read [Architecture and patterns](./explanation/architecture.md).
+- **Look something up.** Use the [reference](./reference/README.md): the command line, every error code, the Python API, the schemas and the [glossary](./reference/glossary.md).
+- **See the sources and the measurements.** Open the [research section](./research/README.md): the published work the engine builds on, benchmark results with the commands to repeat them, and how to cite the engine.
+
+## All the sections
 
 | You want to | Go to | It is |
 |---|---|---|

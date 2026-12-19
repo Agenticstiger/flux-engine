@@ -196,3 +196,8 @@ $ fluxsim validate .
 - The `grade` letter is yours. The engine leaves its own graded field empty.
 
 To measure predictions against outcomes you need a scoring step, which is outside this page. See [the six-step loop](../explanation/the-six-step-loop.md) and the [`calibrate` reference](../reference/cli/calibrate.md).
+
+## Read next
+
+- [Check consumer queries, calibrate to them](./check-consumer-queries.md): where fitting is done: calibrate numbers to the queries consumers run.
+- [Score a run against a profile, in full or sampled](./score-a-run-against-a-profile.md): score a run against a data owner's profile.

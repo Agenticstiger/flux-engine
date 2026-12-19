@@ -5,6 +5,8 @@ description: "Declare how many children each parent has with a counts entry, so 
 
 # Give every parent its children
 
+> **In short.** Declare how many children each parent has with a `counts` entry. Without one, a foreign key picks its parent one child at a time, and some parents get no child. With one, every parent gets its stated number of children, the histogram of children per parent is met, and a parent's summary holds.
+
 Use this page when the tables you generate are related and a parent should hold a stated number of children. A foreign key that picks its parent one child at a time leaves some parents with no child at all. With 1,000 invoices and 3,000 lines, about 50 invoices receive none. A total written on the invoice cannot hold, because no row knows every line that names it. A `counts` entry lays the children out parent by parent instead. It needs kernel 0.2.0, which a new plan takes, and the tables must be generated from statistics, as [Use the FLUID seam](./use-the-fluid-seam.md) describes.
 
 ## Declare the layout
@@ -621,3 +623,8 @@ assert all(max(held) - min(held) == len(held) - 1 for held in keys.values())
 ```
 
 Both are the same rows in the same order; only the key values differ. Code that needs a parent's children can read the rows by their foreign key and does not depend on the key's order.
+
+## Read next
+
+- [Give an entity a history](./give-an-entity-a-history.md): give each entity a chain of versions.
+- [Keep dates inside their parent's lifetime](./keep-dates-inside-their-parents-lifetime.md): keep a child's dates inside its parent's life.

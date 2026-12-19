@@ -61,3 +61,8 @@ that holds the entry answers it.
 `fluxsim verify` scores the property group by group, and the scorecard gets a `daysBetween` row in the `temporal`
 dimension. A scorecard names format `1-7-0` only when it holds such a row. A cell the profile withheld is
 censored, never counted as zero.
+
+## Read next
+
+- [Score a run against a profile, in full or sampled](./score-a-run-against-a-profile.md): score a run against a data owner's profile.
+- [Keep dates inside their parent's lifetime](./keep-dates-inside-their-parents-lifetime.md): keep dates in order and inside a parent's life.

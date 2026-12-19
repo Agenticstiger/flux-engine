@@ -437,3 +437,9 @@ The sources of the engine's own methods and standards are on the [references](..
 - FLUX: [ADR 0004](../adr/0004-concordia-tinytroupe-adapt-the-pattern.md), at release 0.17.1
 - [github.com/mesa/mesa](https://github.com/mesa/mesa), [SimPy time and scheduling](https://simpy.readthedocs.io/en/latest/topical_guides/time_and_scheduling.html)
 - [github.com/AgentTorch/AgentTorch](https://github.com/AgentTorch/AgentTorch), [github.com/tsinghua-fib-lab/AgentSociety](https://github.com/tsinghua-fib-lab/AgentSociety), [github.com/joonspk-research/generative_agents](https://github.com/joonspk-research/generative_agents)
+
+## Read next
+
+- [Prior art and comparison](../research/prior-art.md): the nearest tools, with sources, and what the engine took from each.
+- [First evidence pack in five minutes](../tutorial/first-evidence-pack.md): try FLUX on a small project, in five minutes.
+- [The evidence pack, and what it does not claim](./the-evidence-pack.md): what a run can show, and what the pack leaves unsaid.

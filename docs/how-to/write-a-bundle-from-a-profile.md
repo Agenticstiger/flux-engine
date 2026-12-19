@@ -460,3 +460,9 @@ refuses it ([FLX-3403](../reference/errors/FLX-3403.md)), and nothing is written
 profile has no table for the expose it references, profile that table too. If the command
 left that expose out for another reason, such as a JSON column, the relationship cannot be
 generated as the contract declares it.
+
+## Read next
+
+- [Write a bundle from a private release](./write-a-bundle-from-a-private-release.md): when the profile was released under differential privacy.
+- [Score a run against a profile, in full or sampled](./score-a-run-against-a-profile.md): score a run against a data owner's profile.
+- [How init reads a profile](../reference/how-init-reads-a-profile.md): the rules init applies to each statistic.

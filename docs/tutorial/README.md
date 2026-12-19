@@ -11,5 +11,5 @@ come away having done the thing rather than having read about it.
 - [First evidence pack in five minutes](./first-evidence-pack.md): create a small
   project, run it, verify it, pack the evidence, and change one number to see what moves.
 
-When you want to do something specific, the [how-to guides](../how-to/README.md) come
-next.
+If a word is new, the [glossary](../reference/glossary.md) defines it. When you want to do
+something specific, the [how-to guides](../how-to/README.md) come next.

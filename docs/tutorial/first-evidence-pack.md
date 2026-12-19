@@ -10,7 +10,8 @@ evidence archive, and then change one number to see what moves. Nothing here nee
 account, a network service or a checkout of the specification repository. Most of the
 five minutes is reading.
 
-You need [uv](https://docs.astral.sh/uv/) and a terminal.
+You need [uv](https://docs.astral.sh/uv/) and a terminal. If a word is new, the
+[glossary](../reference/glossary.md) defines it in a sentence.
 
 ## 1. Install the command
 
@@ -207,7 +208,7 @@ more: fluxsim explain FLX-2101  ...
 A run is tied to the exact bytes of the bundle that made it. Put the seed back and the
 old id works again.
 
-## Where to go next
+## Read next
 
 - Make the customers your own: [Model your customers](../how-to/model-customers.md).
 - Add behaviour: [Add a journey](../how-to/add-a-journey.md).

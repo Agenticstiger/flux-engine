@@ -145,6 +145,13 @@ user sees changes, such as a refactor, a comment or a test.
 - **Wording.** CI runs a vocabulary lint over the README, the docs, command
   help text and docstrings. When it flags a word, its message names the file
   and line. Reword and push again.
+- **Pages a reader can find their way through.** A tutorial, how-to or
+  explanation page ends with a `## Read next` section of links. A page of more
+  than 600 lines opens, within its first 40 lines, with a blockquote that
+  starts `**In short.**` and runs to at most five lines. A new term goes in
+  `docs/reference/glossary.md`, in alphabetical order, as a definition of at
+  most 40 words and a `See` line that links the page that explains it.
+  `tests/docs/test_navigation.py` holds the shape of all three.
 - **No proof-system backends here.** The engine ships the `ProofSystem` port
   and `NoProofSystem`, the no-op that fills it. Real proof-system backends are
   out of scope for this repository and live in a separate commercial plugin,

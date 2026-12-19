@@ -108,6 +108,7 @@ TESTED = (
     "docs/how-to",
     "docs/explanation",
     "docs/reference/README.md",
+    "docs/reference/glossary.md",
     "docs/reference/python-api.md",
     "docs/reference/schemas.md",
     "docs/reference/plan-and-run-directory.md",

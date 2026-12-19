@@ -130,3 +130,9 @@ Files .flux/runs/205ba6e504c40820/plan.json and ../other-state/runs/205ba6e504c4
 The workflow in `.github/workflows/ci.yml` runs the pinned-digest tests on every cell of its test matrix. They compare the plan, the run digest, the component digests and one-byte differentials against stored values. On a pull request or a push to main the cells are Ubuntu with Python 3.11, 3.12, 3.13 and 3.14, plus one macOS cell on 3.12 that runs only the determinism set. On the weekly schedule and on release tags, all seven combinations run the fast and the slow suites: Ubuntu with those four Python versions, and macOS with 3.11, 3.12 and 3.13.
 
 That is what is checked. It is stored digests on two operating systems and three Python versions, each cell with the one numpy that its install resolved within the range the project allows. No other operating system and no Windows runner are tested. Passing those tests shows the digests did not move on those machines. It does not show the engine is correct, and it does not show a run matches the real world. Whether the samplers draw from the distributions they declare, and whether the fidelity check accepts and withholds when it should, is measured separately by [the accuracy program](../accuracy/DESIGN.md). For what the evidence pack records, see [the evidence pack](./the-evidence-pack.md) and [the six-step loop](./the-six-step-loop.md). The published methods behind the draws, from the Philox generator to the normal quantile, are listed in [Foundations](../research/foundations.md#determinism-and-random-numbers).
+
+## Read next
+
+- [Size a run, split it and time it](../how-to/size-and-split-a-run.md): run in shares, and get the same bytes.
+- [Benchmarks and reproducibility](../research/benchmarks.md): measured results, with the commands and digests that repeat them.
+- [The six-step loop](./the-six-step-loop.md): how verify and ship check a run again.
