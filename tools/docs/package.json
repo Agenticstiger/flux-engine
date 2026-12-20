@@ -5,5 +5,8 @@
   "license": "Apache-2.0",
   "devDependencies": {
     "markdownlint-cli2": "0.25.0"
+  },
+  "overrides": {
+    "katex": "0.18.2"
   }
 }
