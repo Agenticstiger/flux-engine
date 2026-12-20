@@ -530,14 +530,17 @@ async def clone_try(
     tick: Optional[str] = None,
     timeout: Optional[float] = None,
     profile: Union[str, Path, None] = None,
+    scale: Union[str, int, float, None] = None,
 ) -> StageResult:
     """``fluxsim clone try``, off the event loop: a clone's first ticks, then gone.
 
     With no *bundle*, the built-in demo world. *ticks* is how many ticks to run, *rows* how many
     rows of each stream and tick the result holds, and *tick* a tick length such as ``PT6H``.
     *profile* is the profile document the bundle's Simulation pins, when it pins one, as ``run``
-    takes it. The result's ``artifacts["ticks"]`` holds one :class:`~flux_engine.api.clone.CloneTick`
-    per tick.
+    takes it. *scale* sizes the genesis as ``run`` takes it (``--scale``): every emit's rows and
+    every key column's span together; a try still refuses a genesis of more than a million rows.
+    The result's ``artifacts["ticks"]`` holds one :class:`~flux_engine.api.clone.CloneTick` per
+    tick.
     """
     return await _clone_call(
         "try_stage",
@@ -548,6 +551,7 @@ async def clone_try(
         rows=rows,
         tick=tick,
         profile=profile,
+        scale=scale,
     )
 
 
@@ -564,11 +568,14 @@ async def clone_up(
     state_dir: Union[str, Path, None] = None,
     timeout: Optional[float] = None,
     profile: Union[str, Path, None] = None,
+    scale: Union[str, int, float, None] = None,
 ) -> StageResult:
     """``fluxsim clone up``, off the event loop: run *bundle*'s genesis and start a clone of it.
 
     With no *bundle*, the built-in demo world, written under *state_dir*. *profile* is the profile
-    document the bundle's Simulation pins, when it pins one, as ``run`` takes it.
+    document the bundle's Simulation pins, when it pins one, as ``run`` takes it. *scale* sizes the
+    genesis run as ``run`` takes it (``--scale``): every emit's rows and every key column's span
+    together.
 
     A clone that runs on outlives a call (a facade call runs in a worker thread, its *timeout*
     only stops the waiting, and no signal handler can be set there), so without *detach* one of
@@ -593,6 +600,7 @@ async def clone_up(
         detach=detach,
         state_dir=state_dir,
         profile=profile,
+        scale=scale,
     )
 
 

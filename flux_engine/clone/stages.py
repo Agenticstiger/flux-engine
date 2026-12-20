@@ -108,11 +108,12 @@ def try_stage(
     rows: int = 3,
     tick: Optional[str] = None,
     profile: Union[str, Path, None] = None,
+    scale: Any = None,
 ) -> StageResult:
     """``clone try``: *ticks* ticks of *bundle* (the built-in demo world when ``None``), then gone.
 
     *profile* is the profile document the bundle's Simulation pins, when it pins one, as ``run``
-    takes it; the demo world pins none.
+    takes it; the demo world pins none. *scale* sizes the genesis as ``run`` takes it (``--scale``).
     """
 
     def work() -> StageResult:
@@ -122,7 +123,12 @@ def try_stage(
         if profile is not None and bundle is None:
             raise CloneUsageError(_NO_PROFILE_FOR_DEMO)
         report = try_clone(
-            bundle, ticks=ticks, rows=rows, tick_ms=parse_tick(tick), profile=profile
+            bundle,
+            ticks=ticks,
+            rows=rows,
+            tick_ms=parse_tick(tick),
+            profile=profile,
+            scale=scale,
         )
         document = report.as_document()
         document["ticks"] = tuple(
@@ -740,16 +746,21 @@ def _demo_clone_name() -> str:
     return (_safe_name(named[0]) if len(named) == 1 else "") or _DEMO_NAME
 
 
-def _genesis_run(bundle: Path, state: Path, profile: Union[str, Path, None] = None) -> str:
+def _genesis_run(
+    bundle: Path,
+    state: Path,
+    profile: Union[str, Path, None] = None,
+    scale: Any = None,
+) -> str:
     """Plan and apply *bundle* into *state*; the run's id, or its refusal raised.
 
     *profile* is the profile document the Simulation pins, when it pins one, as ``fluxsim run
-    --profile`` takes it.
+    --profile`` takes it. *scale* sizes the run as ``fluxsim run --scale`` does.
     """
     from flux_engine.core.errors import get
     from flux_engine.stages.run import run
 
-    result = run(bundle, state_dir=state, profile=profile)
+    result = run(bundle, state_dir=state, profile=profile, scale=scale)
     if not result.success:
         if result.error_code:
             code = get(result.error_code)
@@ -968,6 +979,8 @@ class _UpRequest:
     to: Optional[str]
     profile: Union[str, Path, None]
     foreground: bool
+    #: The size of the genesis run (``--scale``): text, a number or ``None``; ``_check_up`` reads it once.
+    scale: Any = None
 
 
 @dataclass(frozen=True)
@@ -978,6 +991,8 @@ class _UpPlan:
     stop_at: Optional[int]
     state: Path
     target: Path
+    #: The genesis run's size as the plan records it (plain text), or ``None`` when it was given none.
+    scale: Optional[str] = None
 
 
 def _require_a_stop(request: _UpRequest) -> None:
@@ -1007,8 +1022,9 @@ def _require_a_stop(request: _UpRequest) -> None:
 def _check_up(request: _UpRequest) -> _UpPlan:
     """Everything about *request* that can be refused before the genesis run, refused.
 
-    The stop condition's form, the pace, the tick, the profile, an ``until`` at or before the demo
-    world's G, and the clone directory (new or empty, and its owner and mode).
+    The stop condition's form, the pace, the tick, the profile, the size of the genesis (``FLX-3405``
+    for one that is no size), an ``until`` at or before the demo world's G, and the clone directory
+    (new or empty, and its owner and mode).
     """
     from flux_engine.clone.demo import DEMO_G_MS
     from flux_engine.clone.directory import check_start_directory
@@ -1027,6 +1043,11 @@ def _check_up(request: _UpRequest) -> _UpPlan:
         raise CloneUsageError(f"behind is wait or fail, not {request.behind!r}")
     if request.profile is not None and request.bundle is None:
         raise CloneUsageError(_NO_PROFILE_FOR_DEMO)
+    sized = None
+    if request.scale is not None:
+        from flux_engine.core.sizing import parse_scale, scale_text
+
+        sized = scale_text(parse_scale(request.scale))
     stop_at = None if request.until is None else parse_instant(request.until)
     if stop_at is not None and request.bundle is None:
         check_until_after_g(stop_at, DEMO_G_MS)
@@ -1035,7 +1056,7 @@ def _check_up(request: _UpRequest) -> _UpPlan:
     target = Path(request.clone_dir) if request.clone_dir is not None else state / "clones" / named
     _require_new_directory(target)
     check_start_directory(target)
-    return _UpPlan(tick_ms=tick_ms, stop_at=stop_at, state=state, target=target)
+    return _UpPlan(tick_ms=tick_ms, stop_at=stop_at, state=state, target=target, scale=sized)
 
 
 def up_stage(
@@ -1052,6 +1073,7 @@ def up_stage(
     to: Optional[str] = None,
     profile: Union[str, Path, None] = None,
     foreground: bool = False,
+    scale: Any = None,
 ) -> StageResult:
     """``clone up``: run *bundle*'s genesis, then start a clone of that run.
 
@@ -1060,11 +1082,13 @@ def up_stage(
     *detach* it is started as a child process (``fluxsim clone up``) and the call returns once the
     child has acknowledged its first request slot; from then on the clone is steered through its
     control file. A clone with neither *ticks* nor *until* needs a pace other than ``max``.
-    *profile* is the profile document the bundle's Simulation pins, when it pins one.
+    *profile* is the profile document the bundle's Simulation pins, when it pins one. *scale* sizes
+    the genesis run as ``fluxsim run --scale`` does: every emit's rows and every key column's span
+    move together, so the clone is made of the larger world and reaches the same key checks.
 
     Everything that can be checked before the genesis run is: the stop condition's form, the pace,
-    the tick, the profile, an ``until`` at or before the demo world's G, the target, and that the
-    clone directory is new or empty and its user's.
+    the tick, the profile, the scale, an ``until`` at or before the demo world's G, the target, and
+    that the clone directory is new or empty and its user's.
 
     *to* names where rows go besides the clone directory (``-`` for standard output, or a file),
     and *foreground* lets the clone run with no stop condition: it is for ``fluxsim clone up``
@@ -1083,6 +1107,7 @@ def up_stage(
         to,
         profile,
         foreground,
+        scale,
     )
     return _guarded("clone-up", lambda: _up(request))
 
@@ -1099,7 +1124,7 @@ def _up(request: _UpRequest) -> StageResult:
     sink = None if request.to is None else open_target(request.to)
     try:
         source = _demo_bundle(plan.state) if request.bundle is None else Path(request.bundle)
-        run_id = _genesis_run(source, plan.state, request.profile)
+        run_id = _genesis_run(source, plan.state, request.profile, plan.scale)
         if sink is not None:
             sink.columns_of = lambda stream: stream_columns(plan.state, run_id, stream)
         report = start_clone(
@@ -1119,6 +1144,9 @@ def _up(request: _UpRequest) -> StageResult:
             sink.close()
     document = report.as_document()
     document.update({"cloneDir": str(plan.target), "runId": run_id})
+    if plan.scale is not None:
+        # Present only for a sized start, so the document of an unsized one is what it was.
+        document["scale"] = plan.scale
     return StageResult(stage="clone-up", exit_code=0, _artifacts=document)
 
 
@@ -1174,6 +1202,7 @@ class UpOptions:
     pace: Optional[str] = None
     state_dir: Union[str, Path, None] = None
     profile: Union[str, Path, None] = None
+    scale: Any = None
 
 
 def up_plan_stage(
@@ -1187,7 +1216,11 @@ def up_plan_stage(
     is possible here), and that *bundle* opens or is the demo world. The artifacts name the clone
     directory and state directory, the tick length, the world (``demo`` or ``bundle``), the digest
     of what the clone would be made of (``bundleDigest``), its ``badge`` and the digest of the
-    profile it is made with (``profileDigest``, ``None`` when the bundle pins none). A surface
+    profile it is made with (``profileDigest``, ``None`` when the bundle pins none) and the size of
+    its genesis (``scale``, plain text, ``None`` when it is given none). The size is checked as a
+    number only: one the world cannot hold (a key column left fewer than two values, a layout left
+    too small) is refused when the genesis plans, which a detached start reports as its child's
+    refusal. A surface
     that shows a plan before it starts one calls this.
     """
     chosen = options or UpOptions()
@@ -1206,6 +1239,7 @@ def up_plan_stage(
             None,
             chosen.profile,
             False,
+            chosen.scale,
         )
         plan = _check_up(request)
         _require_detach_possible()
@@ -1222,6 +1256,7 @@ def up_plan_stage(
                 "bundleDigest": digest,
                 "badge": badge,
                 "profileDigest": profile_digest,
+                "scale": plan.scale,
             },
         )
 
@@ -1262,6 +1297,7 @@ def _detached_argv(request: _UpRequest, plan: _UpPlan) -> List[str]:
         ("--profile", None if request.profile is None else str(request.profile)),
         ("--ticks", None if request.ticks is None else str(request.ticks)),
         ("--until", request.until),
+        ("--scale", plan.scale),
     ):
         if value is not None:
             argv.append(f"{flag}={value}")

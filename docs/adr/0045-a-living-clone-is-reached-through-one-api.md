@@ -328,3 +328,34 @@ its description and is reviewed against this table before it merges.
   used twice, with other arguments, or for another clone or another set of forks is refused and spent.
   Information disclosure (a client reads outside the project): a new directory or an export folder that leaves
   the root or crosses a link is refused, and no result names a path outside the root.
+
+## Amendment of 2026-12-20: a clone of a larger world
+
+- **Status.** Built: `--scale F` on `fluxsim clone try` and `fluxsim clone up`, the `scale` keyword of the facade callables
+  `clone_try` and `clone_up`, and the `scale` argument of the server tools `clone_try` and `clone_up_prepare` and
+  `clone_up_complete`. It sizes the genesis run and nothing else: the genesis is `run` with the same `scale`, so every
+  emit's rows, the span of every integer or decimal key column and the entities of a history move together, and the
+  refusals of a size that does not hold (`FLX-3403` for a layout or key the size leaves too small, `FLX-3405` for a size
+  that is none) are the run's own. Scaling the rows alone would leave the keys' spans behind and refuse at the plan.
+- **Why not `clone start`.** `start` takes a recorded run, and a run records the size it was made at, as `apply --run-id`
+  does; a clone started from a run made with `--scale` is the larger world already, and `start` refuses `--scale` by
+  saying so, so a size is never given twice.
+- **The try's ceiling.** A try is a look: it still refuses a genesis above a million rows, and says the size it was
+  asked for and that `clone up` has no such ceiling. The demo world is 14,650 rows at scale 1, so a try runs it up to
+  about scale 68, and `clone up --scale 100` (1,465,000 rows, 100,000 members) is the way to a larger one.
+- **What the plan step does not see.** The prepare step checks a size as a number (`FLX-3405` for text that is none) and
+  cannot tell, without planning the world, that the size leaves a key column fewer than two values or a layout too
+  small; the genesis refuses that with the run's own code, and a detached start reports it as the refusal of its child.
+  A try is looked at sooner: a scaled genesis whose declared rows alone are above the ceiling is refused before any
+  emit is planned, with "at least" the rows they declare, so a size far above the ceiling costs a moment and not minutes.
+- **On the server.** `scale` is text, parsed as the command line parses it and recorded as the plan does (`2.50` and `2.5`
+  are one size), and the prepare step puts it in the plan and in the arguments its token is bound to: a start given
+  another scale than the plan is refused and its token spent. A detached start hands it to the child as `--scale=F`.
+- **Threat model.** Two rows of the table above gain these tests. Tampering (a start runs at another size than the person
+  was shown): the token is bound to the scale as the plan states it, and a test changes it between the two steps.
+  Denial of service (a client makes the read-only `clone_try` plan a very large world): a size is bounded as a run's is
+  (at most 1000000, and 10^10 rows an emit), the try's ceiling of a million rows is checked on the declared rows before
+  any emit is planned (a history is left out of that count, since one that keeps to its parent's lifetime holds fewer rows
+  than it declares), and a test refuses `--scale 10000` without planning (measured 0.5 s, where planning first took
+  210 s and 5 GB). A size from about 130 to about 1500 still plans before the ceiling refuses it, at most 18 s and
+  1 GB, so the server's `clone_try` also refuses a scale above 10 before any work, as it bounds ticks and rows: a try at 10 takes about 5 s, and one at 68, the most the demo world allows, about 33 s.

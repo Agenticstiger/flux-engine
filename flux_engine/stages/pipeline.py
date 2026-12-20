@@ -2212,7 +2212,10 @@ def execute(
 
     *most_rows* bounds the rows the plans of every emit hold together, derived and hidden emits
     included. When their sum is above it, :class:`PlannedRowsAboveCeiling` is raised after the
-    plans are made and before any row is drawn. ``None`` sets no bound and changes nothing.
+    plans are made and before any row is drawn. A scaled run is looked at sooner: when the rows its
+    emits declare, leaving out histories, are above it already, the error is raised before any
+    emit is planned, with ``at_least`` set, since the plans hold at least that many.
+    ``None`` sets no bound and changes nothing.
 
     *allow_generators* names the generator plugins the person allows to load (``--allow-generator``,
     ADR 0032 section 3): a plugin the bundle declares and this does not name is refused
@@ -2329,6 +2332,7 @@ def execute(
         declared_emits = resolved_emits
         if scale is not None and scale != 1:
             resolved_emits = scale_emits(resolved_emits, scale, era.scale_floors)
+            _require_declared_rows_within(resolved_emits, most_rows)
         # The pool's workers start now, sized from the rows the emits declare, and wait for
         # the plans while this process compiles, simulates and plans (stages._parallel).
         early_workers.start(_declared_pool_rows(resolved_emits, shard), jobs)
@@ -2810,10 +2814,14 @@ class PlannedRowsAboveCeiling(Exception):
     not a refusal of the bundle, so no stage turns it into a result.
     """
 
-    def __init__(self, rows: int, ceiling: int) -> None:
+    def __init__(self, rows: int, ceiling: int, *, at_least: bool = False) -> None:
         self.rows = rows
         self.ceiling = ceiling
-        super().__init__(f"the plans hold {rows} rows, more than the ceiling of {ceiling}")
+        #: True when *rows* is what the scaled emits declare alone, taken before the plans are made:
+        #: the plans hold at least that many, and more once their derived emits are counted.
+        self.at_least = at_least
+        said = "at least " if at_least else ""
+        super().__init__(f"the plans hold {said}{rows} rows, more than the ceiling of {ceiling}")
 
 
 def _require_rows_within(planned_emits: Sequence[Any], most_rows: Optional[int]) -> None:
@@ -2823,6 +2831,33 @@ def _require_rows_within(planned_emits: Sequence[Any], most_rows: Optional[int])
     rows = sum(planned.plan.rows for planned in planned_emits if planned.plan is not None)
     if rows > most_rows:
         raise PlannedRowsAboveCeiling(rows, most_rows)
+
+
+def _require_declared_rows_within(resolved_emits: Sequence[Any], most_rows: Optional[int]) -> None:
+    """Raise :class:`PlannedRowsAboveCeiling` when the rows the scaled emits declare are above *most_rows*.
+
+    A scaled run is looked at before its emits are planned, because planning a world of a hundred
+    million rows takes minutes and the answer is already known: an emit that declares its rows and
+    has a fidelity block or a plugin is planned at exactly those rows, so their sum is a floor of
+    what :func:`_require_rows_within` will count, and a floor above the ceiling is a refusal. A
+    history is left out: it is laid out from its chain, and one that keeps to its parent's lifetime
+    or validity range is planned again at the rows its layout holds, which can be fewer than it
+    declares (:func:`_settled_histories`). The other emits it leaves out (derived ones, and an
+    emit with neither) only add to the plans. Nothing changes for a run that is not scaled or has
+    no ceiling.
+    """
+    if most_rows is None:
+        return
+    rows = sum(
+        emit.declared_row_count
+        for emit in resolved_emits
+        if emit.declared_row_count is not None
+        and not emit.is_reference
+        and emit.expose_id not in emit.history_emits
+        and (emit.fidelity is not None or emit.generated_by_plugin)
+    )
+    if rows > most_rows:
+        raise PlannedRowsAboveCeiling(rows, most_rows, at_least=True)
 
 
 def _require_coverage(planned_emits: Sequence[Any], asked_by: Sequence[str]) -> None:

@@ -68,6 +68,7 @@ fluxsim clone start ./bundle --run-id de72fa4b22711c52 --clone-dir ./clone --tic
 | `--ticks` | `N` | stop after N more ticks |
 | `--until` | `T` | stop at the last tick that ends by T, an ISO 8601 date or UTC instant |
 | `--simulation-id` | `SIMULATION_ID` | the Simulation to clone |
+| `--scale` | `F` | refused: the run records the size it was made at; give --scale to fluxsim run |
 | `--state-dir` | `STATE_DIR` | run-state directory (default: ./.flux) |
 | `-j, --json` |  | emit machine-readable JSON |
 
@@ -187,6 +188,7 @@ fluxsim clone try ./library --watch
 | `--rows` | `N` | how many rows of each stream to print per tick (default 3) |
 | `--tick` | `DURATION` | the length of a tick: whole days, hours, minutes or seconds (default P1D) |
 | `--profile` | `FILE` | the profile document the bundle's Simulation pins, as fluxsim run --profile takes it: a bundle that fluxsim init wrote from a profile needs it |
+| `--scale` | `F` | the size of the genesis run, as fluxsim run --scale F: F multiplies every emit's rows and the span of every integer or decimal key column that declares a range, together (above 0, at most 1000000; 1 changes nothing); a try refuses a genesis of more than 1000000 rows, and the larger worlds are run with clone up |
 | `--watch` |  | try the bundle again each time one of its .flux.yml or .fluid.yml documents (or .yaml) or its flux.lock changes, until interrupted |
 | `--save` | `DIR` | write the demo world's bundle into DIR, a new or empty directory, and run nothing |
 | `-j, --json` |  | emit machine-readable JSON |
@@ -258,6 +260,7 @@ fluxsim clone up ./library --clone-dir ./clone --ticks 30 --to ./rows.ndjson
 | Option | Value | Description |
 |---|---|---|
 | `--profile` | `FILE` | the profile document the bundle's Simulation pins, as fluxsim run --profile takes it: a bundle that fluxsim init wrote from a profile needs it |
+| `--scale` | `F` | the size of the genesis run, as fluxsim run --scale F: F multiplies every emit's rows and the span of every integer or decimal key column that declares a range, together (above 0, at most 1000000; 1 changes nothing) |
 | `--to` | `TARGET` | where rows go besides the clone directory: - for standard output or a file path; each tick is relayed once it is committed, one JSON line per row naming its stream, tick and columns (a Kafka target is not built yet) |
 | `--clone-dir` | `CLONE_DIR` | the new directory the clone lives in (default: clones/&lt;simulation name&gt; in the state directory) |
 | `--tick` | `DURATION` | the length of a tick: whole days, hours, minutes or seconds (default P1D) |

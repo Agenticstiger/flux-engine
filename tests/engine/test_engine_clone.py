@@ -95,7 +95,7 @@ def test_clone_up_keeps_the_keywords_of_its_first_release() -> None:
         "state_dir",
         "timeout",
     ]
-    assert names[10:] == ["profile"]
+    assert names[10:] == ["profile", "scale"]
 
 
 @pytest.mark.unit
@@ -176,6 +176,7 @@ def test_clone_up_with_ticks_runs_the_genesis_and_a_clone_of_it(
     )
     assert result.success and result.stage == "clone-up"
     assert result.artifacts["stopped"] == "ticks" and result.artifacts["tick"] == 3
+    assert "scale" not in result.artifacts
     by_hand = start_clone(
         recorded.bundle,
         run_id=recorded.run_id,
@@ -1171,3 +1172,100 @@ def test_clone_gc_lists_a_fork_that_has_not_expired_and_refuses_a_missing_path(
     assert [Path(e["path"]).name for e in result.artifacts["notExpired"]] == ["a"]
     missing = _run(engine.clone_gc([tmp_path / "nowhere"]))
     assert missing.exit_code == 2
+
+
+def test_clone_up_sizes_the_genesis_run_it_makes(recorded: Recorded, tmp_path: Path) -> None:
+    result = _run(
+        engine.clone_up(
+            recorded.bundle,
+            ticks=1,
+            tick=TICK,
+            clone_dir=tmp_path / "clone",
+            state_dir=tmp_path / "state",
+            scale="2",
+        )
+    )
+    assert result.success, result.stderr
+    plan = json.loads(
+        (tmp_path / "state" / "runs" / str(result.artifacts["runId"]) / "plan.json").read_text()
+    )
+    assert plan["scale"] == "2"
+    assert result.artifacts["scale"] == "2"
+    assert result.artifacts["runId"] != recorded.run_id
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("scale", ["0", "-1", "nan", "1e3", "2x", "1000001", True, [2]])
+def test_clone_up_refuses_a_scale_that_is_no_size_before_any_run(
+    recorded: Recorded, tmp_path: Path, scale: Any
+) -> None:
+    result = _run(
+        engine.clone_up(
+            recorded.bundle,
+            ticks=1,
+            clone_dir=tmp_path / "clone",
+            state_dir=tmp_path / "state",
+            scale=scale,
+        )
+    )
+    assert result.exit_code != 0 and result.error_code == "FLX-3405"
+    assert not (tmp_path / "state").exists() and not (tmp_path / "clone").exists()
+
+
+@pytest.mark.unit
+def test_a_detached_start_hands_its_scale_to_the_child_as_the_plan_records_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(stages_module, "_up_command_available", lambda: True)
+    monkeypatch.setattr(stages_module, "_fluxsim", lambda: "/bin/fluxsim")
+    seen: List[Any] = []
+    target = tmp_path / "c"
+
+    def spawn(argv: Any, stderr: Any = None) -> Any:
+        seen.append(argv)
+        target.mkdir()
+        control_mod._write_owner_only(
+            target / "live.json",
+            LiveRecord(0, None, "running", "max", "0.000", 0, "ab" * 8, _Child.pid).to_bytes(),
+        )
+        return _Child()
+
+    monkeypatch.setattr(stages_module, "_spawn_clone_up", spawn)
+    result = _run(
+        engine.clone_up(
+            tmp_path,
+            detach=True,
+            clone_dir=target,
+            pace="x60",
+            state_dir=tmp_path / "s",
+            scale=2.50,
+        )
+    )
+    assert result.success
+    assert "--scale=2.5" in seen[0]
+
+
+@pytest.mark.unit
+def test_a_detached_start_with_no_scale_passes_none_to_the_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(stages_module, "_fluxsim", lambda: "/bin/fluxsim")
+    request = stages_module._UpRequest(
+        tmp_path,
+        None,
+        None,
+        tmp_path / "c",
+        None,
+        "x60",
+        None,
+        True,
+        tmp_path / "s",
+        None,
+        None,
+        False,
+    )
+    plan = stages_module._check_up(request)
+    assert plan.scale is None
+    assert not any(
+        part.startswith("--scale") for part in stages_module._detached_argv(request, plan)
+    )

@@ -7276,8 +7276,9 @@ def _trial_run(files: Sequence[StarterFile], profile_path: Path, scale: Optional
                 most_rows=_MOST_TRIAL_PLANNED_ROWS,
             )
         except PlannedRowsAboveCeiling as above:
+            said = "at least " if above.at_least else ""
             return _Trial(
-                unmade=f"the trial would generate {above.rows} rows, more than {above.ceiling}"
+                unmade=f"the trial would generate {said}{above.rows} rows, more than {above.ceiling}"
             )
         except FluxError as error:
             return _Trial(unmade=_named(error.code.code, str(error)))

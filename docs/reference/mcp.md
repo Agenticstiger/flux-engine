@@ -39,7 +39,7 @@ These are always served. Each is annotated read-only.
 | `clone_list` | none | the clones under the root: path, clone id, committed tick, state and privacy badge |
 | `clone_status` | `clone_dir` | what `fluxsim clone status --json` prints for the clone (its `artifacts`) |
 | `clone_peek` | `clone_dir`, `ticks`, `rows`, `stream` | the first rows of each stream for the last committed ticks, each row a mapping of column to value |
-| `clone_try` | `ticks`, `rows`, `tick` | what `fluxsim clone try --json` prints for the built-in demo world, run in a scratch directory that is removed |
+| `clone_try` | `ticks`, `rows`, `tick`, `scale` | what `fluxsim clone try --json` prints for the built-in demo world, run in a scratch directory that is removed |
 
 `clone_status` and `clone_try` return the same document the command prints under `artifacts`, so a client that knows one knows the other.
 
@@ -131,7 +131,7 @@ A row is a mapping of column to value, the columns in the order of the stream, n
 
 ### `clone_try`
 
-At most 30 ticks and 10 rows per stream. The result is the document of `fluxsim clone try --json`: `kind` (`try`), `world`, `bundle`, `genesis`, `head`, `g`, `streams`, `columns` for each stream, and `ticks`, one record for each with its `tick`, `from`, `to`, `counts` and `sample`.
+At most 30 ticks and 10 rows per stream. `scale` is text, a plain number above 0 and at most 10 as `fluxsim run --scale` reads it, and sizes the world's rows and key ranges together; a try refuses a world of more than a million rows (about scale 68), and a scale that is no size is refused by `FLX-3405`. The result is the document of `fluxsim clone try --json`, with `scale` added when one was given: `kind` (`try`), `world`, `bundle`, `genesis`, `head`, `g`, `streams`, `columns` for each stream, and `ticks`, one record for each with its `tick`, `from`, `to`, `counts` and `sample`.
 
 ## The write tools
 
@@ -141,7 +141,7 @@ Each write is two tools, and every control is a prepare and a complete, with no 
 
 | Prepare tool | Complete tool | What it does |
 |---|---|---|
-| `clone_up_prepare` | `clone_up_complete` | starts a clone of a bundle under the root, or of the demo world, as a process of its own; needs `ticks`, `until` or a pace other than `max`, and the `profile` argument (a file under the root) when the bundle pins a profile |
+| `clone_up_prepare` | `clone_up_complete` | starts a clone of a bundle under the root, or of the demo world, as a process of its own; needs `ticks`, `until` or a pace other than `max`, and the `profile` argument (a file under the root) when the bundle pins a profile; the `scale` argument (text, as for `clone_try`) sizes the genesis run, is part of the plan the token is bound to, and a start with another scale is refused (a scale of 1 is the same as none) |
 | `clone_pause_prepare` | `clone_pause_complete` | pauses a running clone after the tick in hand |
 | `clone_resume_prepare` | `clone_resume_complete` | runs a paused clone on at once |
 | `clone_speed_prepare` | `clone_speed_complete` | gives a running or paused clone a new pace within 200 ms |
@@ -167,6 +167,7 @@ A prepare tool returns:
     "profile": null,
     "profileDigest": null,
     "badge": "declared numbers only",
+    "scale": "1",
     "cloneDir": ".flux/clones/Lending-library",
     "stateDir": ".flux",
     "tick": "P1D",
