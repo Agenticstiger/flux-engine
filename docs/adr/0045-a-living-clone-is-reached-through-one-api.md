@@ -25,7 +25,7 @@ root, a clone's detail, the `:` palette for pause, resume, speed and stop as the
 the keys, and `--read-only`, also spelled `--readonly`); the server tools and the palette entries for fork, export and
 collect (the amendment of 2026-12-17 below). The server has no tool for `verify` yet.
 
-**Not built:** the Kafka target and `--local`; and the badge's "verified", which waits for a run that records a privacy receipt.
+**Not built:** `--local` (the Kafka target is built: the amendment of 2026-12-21 below); and the badge's "verified", which waits for a run that records a privacy receipt.
 
 ## Context
 
@@ -367,3 +367,50 @@ its description and is reviewed against this table before it merges.
   than it declares), and a test refuses `--scale 10000` without planning (measured 0.5 s, where planning first took
   210 s and 5 GB). A size from about 130 to about 1500 still plans before the ceiling refuses it, at most 18 s and
   1 GB, so the server's `clone_try` also refuses a scale above 10 before any work, as it bounds ticks and rows: a try at 10 takes about 5 s, and one at 68, the most the demo world allows, about 33 s.
+
+## Amendment of 2026-12-21: the Kafka target
+
+- **Status.** Built: `--to kafka:HOST:PORT` on `fluxsim clone up` and `fluxsim clone resume`, with `--to-opt KEY=VALUE`
+  for its settings (`clone start` and `step` take no target). The target is ADR 0043 section 5's Kafka row: a tick is
+  sent after its manifest is committed in the clone directory, as one transaction over the clone's topics (one topic a
+  stream) and one progress record on the clone's own topic, committed together or not at all. It reuses the sink's
+  pieces (ADR 0038): the audience gate, the stream shapes and record builder, the topic checks, the time guard and the
+  settings fingerprint, and adds to the broker the two members ADR 0043 names: a transaction that commits with no
+  consumer group's offset, and a read-committed read of the last record of a small topic.
+- **The progress record.** `{"clone", "head", "record", "settings", "tick"}`, keyed by the clone's id, on the topic
+  `flux-clone-<first 32 hex digits of the clone id>.progress` unless `--to-opt progress-topic=NAME` names another. The
+  clone makes it with one partition and `cleanup.policy=compact`, and needs the right to create that one topic. `head` is
+  the clone's head through `tick`, `record` how many records the tick holds and `settings` the fingerprint of the key,
+  value and topic settings of every stream. A commit inside a tick, which ADR 0043 allows a paced clone, is not built:
+  a tick is one transaction, and one that uses more than nine tenths of `transaction-timeout` is refused with
+  `FLX-3514`, naming the option.
+- **Fencing and resume.** One `transactional.id` belongs to a clone and a target. A resume opens that producer first,
+  which fences an earlier one and aborts what it left open, then reads the progress record. It refuses (`TargetRefused`,
+  exit 2) a record that is not a progress record, one that names another clone, one made with other settings, and one
+  whose head the clone's leaves do not give at its tick or whose tick the clone has not committed; none is written over.
+  A clone that has ticks, no progress record and a cluster that already holds its topics is refused too, since sending
+  them again could repeat records. Otherwise the ticks Kafka lacks are sent from the clone directory, and the clone goes
+  on. A tick committed in the directory and not in Kafka is therefore sent once, on the next resume.
+- **The gate is the sink's, unchanged.** A stream goes only to an audience whose minimum grade the run meets. A run that
+  pins no profile and declares no generator plugin has no grade, so it goes to no Kafka target: the built-in demo world
+  never streams to Kafka, and `clone up --to kafka:` of it is refused with `FLX-3512` before a topic is made. To stream a
+  clone, use a bundle whose Simulation pins a profile (`fluxsim init` from a profile writes one) and give `--profile
+  FILE` to `clone up`; an external audience also needs `--to-opt profile=FILE`, since its grade is worked out from the
+  profile itself at each resume. Treating a world of declared numbers only as internal-grade is a disclosure decision
+  this change does not take.
+- **Topics.** A topic the target makes keeps every record (`retention.ms=-1`, no size limit) unless `retention` says
+  another. An existing topic is refused before anything is sent when its retention would delete the stream (a size limit,
+  or an event time older than the retention leaves an hour of), when it replaces the event time (`LogAppendTime`), or
+  when its durability is too weak (`FLX-3514`); the progress topic is refused unless its `cleanup.policy` is `compact`
+  alone and it has one partition. These are the sink's own checks, called from both, not copied.
+- **Not built.** Values are plain JSON: `registry` is refused for a clone, and so is `pace`, since the clone sets its
+  own. `--local` is the next change. The MCP server gets no `to`: a client must not name a broker, and a Kafka target
+  is reached only through a clone the person started, with the person's options and environment. Credentials are the
+  environment variables the `-env` options name; a password given as an option is refused and never echoed.
+- **Threat model.** Four rows of the table above gain these tests. Spoofing and tampering (a forged, replayed or stale
+  progress record, one of another clone or made with other settings, a directory restored from an older copy): each is
+  refused on resume and left as it is; a second target for the same clone fences the first, whose next tick fails
+  and leaves nothing visible. Information disclosure (a stream reaches an audience the run's grade does not allow): the
+  gate refuses a run with no grade before a topic is made. Denial of service (a topic that would delete the stream, or a
+  progress topic that can be compacted away): each is refused before a record is sent.
+

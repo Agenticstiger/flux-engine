@@ -455,3 +455,51 @@ def test_the_progress_and_profile_options_are_the_clones_own_and_the_sinks_never
     )
     assert rest == {"audience": "external", "retention": "7d"}
     assert (progress, profile) == ("p", "f.json")
+
+
+def _cli(argv: List[str], capsys: pytest.CaptureFixture[str]) -> Any:
+    from flux_engine.cli import main
+
+    code = main(argv)
+    out, err = capsys.readouterr()
+    return code, out, err
+
+
+def test_to_opt_without_a_target_is_a_usage_error_before_anything_runs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    code, _, err = _cli(["clone", "up", "--ticks", "1", "--to-opt", "audience=internal"], capsys)
+    assert code == 2 and "--to-opt is for a target" in err
+    assert not any(tmp_path.iterdir())
+
+
+def test_to_opt_with_a_file_target_is_refused_before_anything_runs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    argv = ["clone", "up", "--ticks", "1", "--to", "rows.ndjson", "--to-opt", "audience=internal"]
+    code, _, err = _cli(argv, capsys)
+    assert code == 2 and "--to-opt is for a Kafka target" in err
+    assert not any(tmp_path.iterdir())
+
+
+def test_a_kafka_target_with_no_audience_is_refused_before_the_genesis_runs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    code, _, err = _cli(["clone", "up", "--ticks", "1", "--to", "kafka:localhost:9092"], capsys)
+    assert code == 1 and "FLX-3504" in err and "audience" in err
+    assert not any(tmp_path.iterdir()), "no state directory, no clone and no topic"
+
+
+def test_a_password_given_as_an_option_is_refused_and_never_echoed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    argv = ["clone", "up", "--ticks", "1", "--to", "kafka:localhost:9092"]
+    code, out, err = _cli(
+        [*argv, "--to-opt", "audience=internal", "--to-opt", "sasl-password=hunter2"], capsys
+    )
+    assert code == 1 and "hunter2" not in out + err
+    assert not any(tmp_path.iterdir())
