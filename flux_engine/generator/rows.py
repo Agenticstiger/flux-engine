@@ -2530,8 +2530,9 @@ def generate_rows_at(
     A row is a function of the plan, the root and its number, so row ``i`` here is row
     ``indices[i]`` of the slice that holds it. The cells come from one column pass over all the
     rows, where a slice of one row each pays that pass's fixed cost for every row. The parent
-    rows their links reach are then made together too, and the rules are applied to each run of
-    numbers that count up by one, as a slice of those rows applies them.
+    rows their links reach are then made together too, and the rules are applied to the rows
+    together where the column path takes them (:func:`~flux_engine.generator.rules.apply_rules_at`),
+    else to each run of numbers that count up by one, as a slice of those rows applies them.
 
     ``None`` when the rows are the slices' own: a plan that is not counter based, that projects,
     that a plugin generates or whose rules hold a window over siblings, a column the column path

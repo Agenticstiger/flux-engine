@@ -265,3 +265,26 @@ def test_a_step_is_the_array_paths_only_when_every_entry_is_a_plain_lifetime_thr
     assert not datearrays.takes(replace(step, duration=object()), planned)
     assert not datearrays.takes(replace(step, within=None), planned)
     assert Rates and Duration  # the kinds a step that is the rows' carries
+
+
+def test_parents_made_a_block_at_a_time_give_the_rows_of_parents_made_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.generator import rows as rows_module
+
+    at_once = _seen(_chain_run(tmp_path))
+    made: List[int] = []
+    real = rows_module.generate_rows_at
+
+    def counting(plan: Any, numbers: Any, **kwargs: Any) -> Any:
+        made.append(len(numbers))
+        return real(plan, numbers, **kwargs)
+
+    monkeypatch.setattr(datearrays, "PARENT_BLOCK", 7)
+    monkeypatch.setattr(rows_module, "generate_rows_at", counting)
+    (tmp_path / "blocks").mkdir()
+    by_blocks = _seen(_chain_run(tmp_path / "blocks"))
+
+    assert by_blocks == at_once
+    assert made and max(made) <= 7
+    assert len(made) > 3
