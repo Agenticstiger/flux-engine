@@ -491,24 +491,26 @@ def _type_name(node: Any) -> str:
     return str(node)
 
 
-def _avro_converter(node: Any, at: str, names: Dict[str, Any]) -> Tuple[Converter, bool]:
+def _avro_converter(
+    node: Any, at: str, names: Dict[str, Any], depth: int = 0
+) -> Tuple[Converter, bool]:
     """The converter of an Avro type, and whether it takes null."""
     if isinstance(node, list):
         branches = [item for item in node if item != "null"]
         nullable = len(branches) != len(node)
         if len(branches) != 1:
             raise _refuse(at, "a union of several types cannot take a rendered value")
-        inner, _ = _avro_converter(branches[0], at, names)
+        inner, _ = _avro_converter(branches[0], at, names, depth)
         return inner, nullable
     if isinstance(node, str) and node not in _PRIMITIVES:
         known = names.get(node)
         if known is None:
             raise _refuse(at, "the schema names a type it does not define")
-        return _avro_converter(known, at, names)
+        return _avro_converter(known, at, names, depth)
     if isinstance(node, Mapping) and node.get("type") == "record":
-        return _avro_record(node, at, names), False
+        return _avro_record(node, at, names, depth), False
     if isinstance(node, Mapping) and isinstance(node.get("type"), (list, Mapping)):
-        return _avro_converter(node["type"], at, names)
+        return _avro_converter(node["type"], at, names, depth)
     return _avro_leaf(node, at), False
 
 
@@ -523,14 +525,29 @@ def _qualified(record: Mapping[str, Any]) -> str:
 
 _MISSING = object()
 
+#: How many records may nest in a schema, or be reached through a name that refers to itself.
+#: Real schemas nest a handful of levels; a registry's schema that goes deeper, or loops, cannot
+#: take a rendered row and would otherwise run into Python's recursion limit.
+_MAX_DEPTH = 64
 
-def _avro_record(node: Mapping[str, Any], at: str, names: Dict[str, Any]) -> Converter:
+
+def _too_deep(at: str) -> FluxError:
+    return _refuse(
+        at, f"the schema nests records deeper than {_MAX_DEPTH} levels or refers to itself"
+    )
+
+
+def _avro_record(
+    node: Mapping[str, Any], at: str, names: Dict[str, Any], depth: int = 0
+) -> Converter:
+    if depth >= _MAX_DEPTH:
+        raise _too_deep(at)
     names[_qualified(node)] = node
     fields: List[Tuple[str, Converter, bool, bool, str]] = []
     for item in node.get("fields", []):
         name = str(item["name"])
         where = f"{at}.{name}" if at else name
-        convert, nullable = _avro_converter(item["type"], where, names)
+        convert, nullable = _avro_converter(item["type"], where, names, depth + 1)
         fields.append((name, convert, nullable, "default" in item, where))
     plan = tuple(fields)
 
@@ -562,6 +579,272 @@ def avro_converter(schema: Mapping[str, Any]) -> Converter:
     if schema.get("type") != "record":
         raise FluxError(FLX_3515, "the subject's schema is not a record, so no row fits it")
     return _avro_record(schema, "", {})
+
+
+# -- writing a rendered value straight to Avro bytes ----------------------------------
+
+Encoder = Callable[[Any], bytes]
+
+#: An encoder, the tag that picks the null branch of its union (``None`` when it has no null),
+#: and the tag that picks its own branch (empty outside a union).
+_Written = Tuple[Encoder, Optional[bytes], bytes]
+
+_AVRO_TIMESTAMPS = (
+    "timestamp-millis",
+    "local-timestamp-millis",
+    "timestamp-micros",
+    "local-timestamp-micros",
+)
+#: Texts up to this long keep their bytes in a cache, which is what a stream's constants need.
+_CACHED_TEXT = 64
+
+
+@lru_cache(maxsize=65536)
+def _long_bytes(number: int) -> bytes:
+    """An Avro long: zig-zag, then seven bits at a time with the high bit set on all but the last."""
+    zigzag = (number << 1) ^ (number >> 63)
+    out = bytearray()
+    while zigzag > 0x7F:
+        out.append(zigzag & 0x7F | 0x80)
+        zigzag >>= 7
+    out.append(zigzag)
+    return bytes(out)
+
+
+def _bytes_bytes(data: bytes) -> bytes:
+    """Avro bytes: the length as a long, then the bytes."""
+    return _long_bytes(len(data)) + data
+
+
+@lru_cache(maxsize=8192)
+def _cached_text_bytes(text: str) -> bytes:
+    return _bytes_bytes(text.encode("utf-8"))
+
+
+def _text_bytes(text: str) -> bytes:
+    """An Avro string: its length as a long, then its UTF-8."""
+    return (
+        _cached_text_bytes(text)
+        if len(text) <= _CACHED_TEXT
+        else _bytes_bytes(text.encode("utf-8"))
+    )
+
+
+def _decimal_bytes(value: Decimal, scale: int) -> bytes:
+    """An Avro decimal over bytes: the unscaled number big-endian, one byte wider than it needs.
+
+    The width is the one fastavro writes, ``(bit length + 8) // 8``, so -128 takes two bytes.
+    *value* has been fitted to *scale*, so the division is exact.
+    """
+    numerator, denominator = value.as_integer_ratio()
+    unscaled = numerator * 10**scale // denominator
+    data = unscaled.to_bytes((abs(unscaled).bit_length() + 8) // 8, "big", signed=True)
+    return _long_bytes(len(data)) + data
+
+
+def _boolean_bytes(value: bool) -> bytes:
+    return b"\x01" if value else b"\x00"
+
+
+def _convert_then(convert: Converter, encode: Callable[[Any], bytes]) -> Encoder:
+    """The converter's check and conversion of a value, then its bytes."""
+
+    def write(value: Any) -> bytes:
+        return encode(convert(value))
+
+    return write
+
+
+def _text_writer(convert: Converter) -> Encoder:
+    def write(value: Any) -> bytes:
+        if type(value) is str and len(value) <= _CACHED_TEXT:
+            return _cached_text_bytes(value)
+        return _text_bytes(value if type(value) is str else convert(value))
+
+    return write
+
+
+def _long_writer(convert: Converter, low: int, high: int) -> Encoder:
+    def write(value: Any) -> bytes:
+        if type(value) is int and low <= value <= high:
+            return _long_bytes(value)
+        return _long_bytes(convert(value))
+
+    return write
+
+
+def _plain_writer(base: str, convert: Converter) -> Encoder:
+    if base == "string":
+        return _text_writer(convert)
+    if base == "boolean":
+        return _convert_then(convert, _boolean_bytes)
+    if base == "bytes":
+        return _convert_then(convert, _bytes_bytes)
+    if base == "int":
+        return _long_writer(convert, -(2**31), 2**31 - 1)
+    return _long_writer(convert, -(2**63), 2**63 - 1)
+
+
+_PLAIN_KINDS = ("string", "int", "long", "boolean", "bytes")
+
+
+def _avro_leaf_writer(node: Any, at: str) -> Optional[Encoder]:
+    """The writer of a non-union, non-record type, from the converter of the same type.
+
+    The converter makes every check and every refusal; the writer adds only the bytes. ``None``
+    for a type or a logical type whose bytes this does not write, with no refusal of its own.
+    """
+    logical: Optional[str] = None
+    if isinstance(node, Mapping):
+        logical = node.get("logicalType")
+        base = node.get("type")
+    else:
+        base = node
+    if logical is None and base in _PLAIN_KINDS:
+        return _plain_writer(base, _avro_leaf(node, at))
+    # A timestamp over int is left to fastavro, which refuses a value past 32 bits in a union.
+    if base in ("int", "long") and (
+        logical == "date" or (logical in _AVRO_TIMESTAMPS and base == "long")
+    ):
+        return _convert_then(_avro_leaf(node, at), _long_bytes)
+    if base == "bytes" and logical == "decimal" and isinstance(node, Mapping):
+        scale = int(node.get("scale", 0))
+        return _convert_then(_avro_leaf(node, at), lambda value: _decimal_bytes(value, scale))
+    return None
+
+
+def _union_writer(
+    node: List[Any], at: str, names: Dict[str, Any], depth: int
+) -> Optional[_Written]:
+    """The writer of a union of one type with or without null, with the tags of its branches."""
+    branches = [(index, item) for index, item in enumerate(node) if item != "null"]
+    if len(branches) != 1:
+        return None
+    index, branch = branches[0]
+    inner = _avro_writer(branch, at, names, depth)
+    if inner is None or inner[1] is not None or inner[2]:
+        return None
+    null_tag = _long_bytes(node.index("null")) if "null" in node else None
+    return inner[0], null_tag, _long_bytes(index)
+
+
+def _avro_writer(node: Any, at: str, names: Dict[str, Any], depth: int = 0) -> Optional[_Written]:
+    """The writer of an Avro type, mirroring :func:`_avro_converter`; ``None`` when not covered."""
+    if isinstance(node, list):
+        return _union_writer(node, at, names, depth)
+    if isinstance(node, str) and node not in _PRIMITIVES:
+        known = names.get(node)
+        return None if known is None else _avro_writer(known, at, names, depth)
+    if isinstance(node, Mapping):
+        kind = node.get("type")
+        if kind == "record":
+            written = _avro_record_writer(node, at, names, depth)
+            return None if written is None else (written, None, b"")
+        if isinstance(kind, (list, Mapping)):
+            return None
+    leaf = _avro_leaf_writer(node, at)
+    return None if leaf is None else (leaf, None, b"")
+
+
+#: A record's field: its name, writer, null tag, branch tag, bytes when absent, and its path.
+_Field = Tuple[str, Encoder, Optional[bytes], bytes, Optional[bytes], str]
+
+
+def _field_writer(
+    item: Mapping[str, Any], at: str, names: Dict[str, Any], depth: int
+) -> Optional[_Field]:
+    name = str(item["name"])
+    where = f"{at}.{name}" if at else name
+    written = _avro_writer(item["type"], where, names, depth + 1)
+    if written is None:
+        return None
+    encode, null_tag, branch_tag = written
+    absent: Optional[bytes] = None
+    if "default" in item:
+        # Only a null default is written here; any other default is written by fastavro.
+        if item["default"] is not None or null_tag is None:
+            return None
+        absent = null_tag
+    return name, encode, null_tag, branch_tag, absent, where
+
+
+def _record_encoder(plan: Tuple[_Field, ...]) -> Encoder:
+    def write_record(value: Any) -> bytes:
+        if type(value) is not dict and not isinstance(value, _abc.Mapping):
+            value = {}
+        get = value.get
+        parts: List[bytes] = []
+        add = parts.append
+        for name, encode, null_tag, branch_tag, absent, where in plan:
+            item = get(name, _MISSING)
+            if item is None:
+                if null_tag is None:
+                    raise _refuse(where, "a null cannot go into a field that takes none")
+                add(null_tag)
+            elif item is _MISSING:
+                if absent is None:
+                    raise _refuse(where, "the value has no such field")
+                add(absent)
+            else:
+                if branch_tag:
+                    add(branch_tag)
+                add(encode(item))
+        return b"".join(parts)
+
+    return write_record
+
+
+def _avro_record_writer(
+    node: Mapping[str, Any], at: str, names: Dict[str, Any], depth: int = 0
+) -> Optional[Encoder]:
+    if depth >= _MAX_DEPTH:
+        return None
+    names[_qualified(node)] = node
+    plan: List[_Field] = []
+    for item in node.get("fields", []):
+        field = _field_writer(item, at, names, depth)
+        if field is None:
+            return None
+        plan.append(field)
+    return _record_encoder(tuple(plan))
+
+
+def _names_are_distinct(schema: Mapping[str, Any]) -> bool:
+    """Whether no two records of *schema* share a short name.
+
+    A name that refers to a record is looked up here by its text, as :func:`_avro_converter` does.
+    Avro looks it up in the namespace around it first, so two records with one short name in
+    different namespaces can be two different records to a reader and to the converter. Such a
+    schema is written by fastavro, which resolves names as Avro does.
+    """
+    seen = set()
+    stack: List[Any] = [schema]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, Mapping):
+            if node.get("type") == "record":
+                short = str(node.get("name", "")).rsplit(".", 1)[-1]
+                if short in seen:
+                    return False
+                seen.add(short)
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return True
+
+
+def avro_encoder(schema: Mapping[str, Any]) -> Optional[Encoder]:
+    """The writer of rendered values for the Avro *schema* that :func:`avro_converter` took.
+
+    It writes the bytes fastavro writes for the converter's value, and refuses what the converter
+    refuses, in the converter's words, but builds no value in between and skips fastavro's per-call
+    work. It covers strings, integers, booleans, bytes, dates, timestamps, decimals, nested records
+    and unions of one type with null; a schema with anything else (a default other than null, or two
+    records of one short name) gets ``None``, and its values go through the converter and fastavro.
+    """
+    if schema.get("type") != "record" or not _names_are_distinct(schema):
+        return None
+    return _avro_record_writer(schema, "", {})
 
 
 def _json_converter(node: Mapping[str, Any], at: str) -> Tuple[Converter, bool]:
@@ -758,11 +1041,13 @@ def _frame_head(schema_id: int) -> bytes:
 
 
 class _FramedAvro:
-    """Avro bytes behind Confluent's framing, written by fastavro into one reused buffer.
+    """Avro bytes behind Confluent's framing.
 
     The schema's id is known before the first record (it was registered or looked up once), so
-    nothing here asks the registry again. The bytes are those of confluent-kafka's
-    ``AvroSerializer`` for the same schema, id and value, which a test compares.
+    nothing here asks the registry again. A schema :func:`avro_encoder` covers is written by that
+    writer, straight from the rendered value; any other is converted, then written by fastavro into
+    one reused buffer. The bytes are those of confluent-kafka's ``AvroSerializer`` for the same
+    schema, id and value, which a test compares.
     """
 
     def __init__(
@@ -772,20 +1057,36 @@ class _FramedAvro:
         parsed: Any,
         convert: Converter,
         known: Callable[[], Sequence[Known]],
+        encode: Optional[Encoder] = None,
     ) -> None:
         from fastavro import schemaless_writer
 
         self.description = description
         self._parsed = parsed
         self._convert = convert
+        self._encode = encode
+        #: Rows the writer failed on and the converter and fastavro were left to settle.
+        self.stood_aside = 0
         self._known = known
         self._write = schemaless_writer
         head = _frame_head(schema_id)
+        self._prefix = head
         self._head = len(head)
         self._buffer = io.BytesIO(head)
         self._buffer.seek(self._head)
 
     def __call__(self, value: Mapping[str, Any], *, topic: str) -> bytes:
+        encode = self._encode
+        if encode is not None and value is not None:
+            try:
+                return self._prefix + encode(value)
+            except FluxError:
+                raise
+            except Exception:  # noqa: BLE001
+                # Fields are written in order, so a failure of the library (a surrogate in text)
+                # can come before the refusal of a later field. Convert the whole row first, as
+                # before: a refusal is then the converter's, and any other failure is fastavro's.
+                self.stood_aside += 1
         converted = self._convert(value)
         buffer = self._buffer
         buffer.seek(self._head)
@@ -949,7 +1250,12 @@ class ConfluentSerdes:
                 from fastavro import parse_schema
 
                 return _FramedAvro(
-                    description, registered.schema_id, parse_schema(document), convert, self._known
+                    description,
+                    registered.schema_id,
+                    parse_schema(document),
+                    convert,
+                    self._known,
+                    avro_encoder(document),
                 )
             inner: Any = AvroSerializer(client, registered.schema, conf=conf)
             kind = "avro"
@@ -992,4 +1298,5 @@ class ConfluentSerdes:
             parse_schema(document),
             avro_converter(document),
             self._known,
+            avro_encoder(document),
         )
