@@ -70,9 +70,11 @@ the lineage, publishing and Kafka sink tests against the real libraries, so
 install those extras first: `uv sync --extra dev --extra lineage --extra
 publish --extra kafka`, then `uv pip install "sqlalchemy>=2.0.18,<3"`.
 
-The tests that start a Kafka broker and a schema registry in Docker are not
-part of `make ci-local`. The `Kafka integration` workflow runs them daily and on
-demand, and `make kafka-integration` runs them where Docker is running.
+The tests that start Kafka brokers and a schema registry in Docker are not
+part of `make ci-local`. CI runs a few of them on every pull request
+(`make kafka-smoke`), and the `Kafka integration` workflow runs all of them
+daily and on demand. Where Docker is running, `make kafka-integration` and
+`make kafka-failures` run them too.
 
 Two benchmarks run by hand and on no CI. `make bench` runs
 `tests/bench/test_kafka_sink_overhead.py` and the other sink benchmarks; it

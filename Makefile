@@ -48,7 +48,7 @@
         test test-fast test-fast-cov test-fast-shard test-fast-cov-shard coverage-combine fast-partition \
         fast-durations test-vectors test-digests test-memo-check test-memo-check-shard memo-partition test-determinism \
         test-slow test-slow-acceptance test-slow-rest test-slow-rest-shard slow-durations slow-partition \
-        describe gate-conform packaging-smoke test-stats-alone test-agentic lineage-extra publish-extra kafka-extra kafka-integration \
+        describe gate-conform packaging-smoke test-stats-alone test-agentic lineage-extra publish-extra kafka-extra kafka-integration kafka-failures kafka-smoke \
         third-party-licenses release-guard first-run docs-gen docs-check docs-test help-snapshots check bench \
         docs-tools docs-prose docs-markdown docs-links docs-links-external citation-check docs-guards docs-lint
 
@@ -641,7 +641,29 @@ kafka-extra:
 kafka-integration:
 	@mkdir -p $(CI_SCRATCH)
 	$(BIN)pytest $(OFFLINE) -m slow -rs tests/sinks/test_kafka_integration.py --junitxml=$(CI_SCRATCH)/kafka-integration.xml
-	$(BIN)python -c "import sys, xml.etree.ElementTree as E; t = list(E.parse('$(CI_SCRATCH)/kafka-integration.xml').iter('testcase')); s = [c.get('name') for c in t if c.find('skipped') is not None]; sys.exit('kafka-integration: tests skipped: ' + ', '.join(s)) if s else sys.exit('kafka-integration: no test ran') if not t else print('kafka-integration: %d tests ran, none skipped' % len(t))"
+	$(BIN)python scripts/require_ran.py $(CI_SCRATCH)/kafka-integration.xml kafka-integration
+
+# The sink when the cluster fails under it: a three-node cluster behind Toxiproxy, with a node
+# killed, the network broken, and a TLS and SCRAM listener (tests/sinks/test_kafka_failures.py).
+# It also needs Docker, and fails in the same way when a test skips.
+kafka-failures:
+	@mkdir -p $(CI_SCRATCH)
+	$(BIN)pytest $(OFFLINE) -m slow -rs tests/sinks/test_kafka_failures.py --junitxml=$(CI_SCRATCH)/kafka-failures.xml
+	$(BIN)python scripts/require_ran.py $(CI_SCRATCH)/kafka-failures.xml kafka-failures
+
+# The part of both suites that CI's `Kafka smoke` job runs on every event: a delivery read back in
+# order, a producer that dies and one that aborts leaving nothing, a node killed in the middle of a
+# stream, and a delivery over TLS with SCRAM. The tests are named one by one, so a renamed test
+# fails the target instead of dropping out of it. It needs Docker, and fails when a test skips.
+KAFKA_SMOKE_TESTS = \
+	tests/sinks/test_kafka_integration.py::test_a_delivery_reads_back_in_order_on_javas_partitions_with_event_time \
+	tests/sinks/test_kafka_integration.py::test_a_dead_producer_and_an_aborted_one_leave_nothing_and_a_clean_delivery_leaves_each_record_once \
+	'tests/sinks/test_kafka_failures.py::test_a_node_killed_in_the_middle_of_a_stream_leaves_each_record_once[1]' \
+	tests/sinks/test_kafka_failures.py::test_a_delivery_over_tls_with_scram_reads_back_whole
+kafka-smoke:
+	@mkdir -p $(CI_SCRATCH)
+	$(BIN)pytest $(OFFLINE) -m slow -rs --junitxml=$(CI_SCRATCH)/kafka-smoke.xml $(KAFKA_SMOKE_TESTS)
+	$(BIN)python scripts/require_ran.py $(CI_SCRATCH)/kafka-smoke.xml kafka-smoke
 
 # ------------------------------------------------------------ First run
 # Mirrors the `First run` workflow, .github/workflows/first-run.yml. It is its
