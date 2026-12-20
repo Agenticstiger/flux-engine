@@ -82,6 +82,52 @@ printf '# A page\n\nAn en dash \xe2\x80\x93 in a sentence.\n' > "$tmp/endash.md"
 expect refuse "prose, an em dash"          'Flux\.Dashes'               "$vale" "$tmp/dashes.md"
 expect refuse "prose, an en dash"          'Flux\.Dashes'               "$vale" "$tmp/endash.md"
 
+# The reading grade is a warning, and a warning never fails a run, so a case says whether the rule
+# speaks (`warn`) or stays silent (`quiet`). A silent case also needs Vale to have exited cleanly
+# and to say how many pages it read, so that a tool that did not start is not taken for a page that
+# passed. The pages sit in a copy of the configuration at the path that its sections are matched
+# against: the one hard page is held where .vale.ini names the path and let go where it does not.
+expect_alert() {
+  local want=$1 name=$2 pattern=$3 out status=0
+  shift 3
+  out="$("$@" 2>&1)" || status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "  WRONG    $name: the check ended with status $status" >&2
+    failed=1
+  elif [ "$want" = warn ] && ! printf '%s' "$out" | grep -q -E "$pattern"; then
+    echo "  WRONG    $name: wanted /$pattern/, got none" >&2
+    failed=1
+  elif [ "$want" = quiet ] && printf '%s' "$out" | grep -q -E "$pattern"; then
+    echo "  WRONG    $name: wanted no /$pattern/, got:" >&2
+    printf '%s\n' "$out" | head -5 | sed 's/^/             /' >&2
+    failed=1
+  elif [ "$want" = quiet ] && ! printf '%s' "$out" | grep -q -E ' in [1-9][0-9]* files?\.'; then
+    echo "  WRONG    $name: the check read no page" >&2
+    failed=1
+  else
+    echo "  ok       $name ($want)"
+  fi
+}
+reading="$tmp/reading"
+mkdir "$reading"
+cp -R .vale.ini .vale "$reading/"
+vale_page() {  # SOURCE PATH: Vale on a copy of SOURCE at PATH, inside the copied configuration
+  mkdir -p "$reading/$(dirname "$2")"
+  cp "$1" "$reading/$2"
+  (cd "$reading" && "$root/$vale" "$2")
+}
+for path in README.md docs/README.md docs/adr/README.md docs/spec/README.md docs/reference/glossary.md \
+  docs/tutorial/hard.md docs/how-to/hard.md docs/explanation/hard.md; do
+  expect_alert warn  "prose, a hard page at $path"  'Flux\.ReadingLevel' vale_page "$dir/bad-reading.md" "$path"
+done
+for path in CONTRIBUTING.md docs/RELEASING.md docs/adr/0001-hard.md docs/spec/HARD-SPEC.md docs/research/hard.md \
+  docs/reference/cli/hard.md docs/reference/errors/hard.md; do
+  expect_alert quiet "prose, a hard page at $path, which is not held to a grade" 'Flux\.ReadingLevel' \
+    vale_page "$dir/bad-reading.md" "$path"
+done
+expect_alert quiet "prose, the good page, where a grade is held" 'Flux\.ReadingLevel' \
+  vale_page "$dir/good.md" docs/tutorial/good.md
+
 # The citation check names each way the file can disagree with the project, accepts a
 # pre-release cut, and refuses a tag that is not the version and a tag newer than the file.
 # Each case is a copy of this repository's own files with one thing changed. `--tag ""` keeps
