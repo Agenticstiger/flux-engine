@@ -7,7 +7,7 @@ editLink: false
 
 # Sources by decision record
 
-41 of the 44 decision records cite a source outside this project. For each, the sources are grouped by what the record does with them. The entries are on the [references](./references.md) page.
+42 of the 45 decision records cite a source outside this project. For each, the sources are grouped by what the record does with them. The entries are on the [references](./references.md) page.
 
 ## [ADR 0001: diverge from Mesa for the simulation substrate](../adr/0001-diverge-from-mesa.md)
 
@@ -228,3 +228,8 @@ editLink: false
 
 - **adopts**: [Berti and others 2024](./references.md#berti2024)
 - **adapts**: [pm4py](./references.md#pm4py)
+
+## [ADR 0048: a boundary state is one named document](../adr/0048-a-boundary-state-is-written-as-one-document-that-names-its-format.md)
+
+- **adopts**: [OpenLineage](./references.md#openlineage)
+- **compares**: [in-toto Attestation Framework](./references.md#intoto)

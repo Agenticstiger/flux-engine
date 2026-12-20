@@ -250,6 +250,34 @@ $ tar xzOf ../out-a/demo.flux.tgz demo/run/EVIDENCE.md | grep 'fidelity checked'
 
 The pass means the generated rows sit inside the declared margins against this slice. It says nothing about rows the slice does not hold.
 
+## Write what leaves, without the slice
+
+`ship` reads the slice itself. When the records must stay with the people who hold them, those people run `fluxsim boundary commit` on their side. It reads the bundle for the table's declarations and the slice for the records, and writes one JSON document of what may leave: the derived statistic, the commitment to the statistic, the state ordinal, the record count and the commitment time ([SEAM-FIDELITY-SPEC.md](../spec/SEAM-FIDELITY-SPEC.md) section 4). The document holds no record and no blinding value. The blinding value stays in the state directory, `.flux` here, which `ship` and `verify` use too, so one slice has one ordinal and one commitment whichever command forms it.
+
+```console
+$ fluxsim boundary commit . --committed-slice payment_recovery_moment=file://$(dirname "$PWD")/slice.ndjson -o ../state.json
+wrote ../state.json
+state 2 of payment_recovery_moment: 4 records, committed ...
+C2 sha256:...
+$ grep -E '^    "(recordCount|stateOrdinal)"' ../state.json
+    "recordCount": 4,
+    "stateOrdinal": 2
+```
+
+This is state 2 because the directory had already formed state 1 for the first slice above. A changed record set takes the next ordinal, and the same slice written again is the same state, with the same commitment.
+
+The document names its format in `_schemaURL`, and a reader refuses a format or a version it does not know. Read the [boundary state schema](../spec/boundary-state-1-0.schema.json) and [an example](../spec/boundary-state-1-0-example.json). Writing the document asks nothing of the check budget, so it can be written as often as needed, to a new name each time. A name that exists is never replaced.
+
+```console
+$ fluxsim boundary commit . --committed-slice payment_recovery_moment=file://$(dirname "$PWD")/slice.ndjson -o ../state.json   # exit 1
+FLX-5044: a boundary state document cannot be written or read -- the output ../state.json is taken, and the document is written to a new name only
+more: fluxsim explain FLX-5044  https://agenticstiger.github.io/flux/engine/reference/errors/FLX-5044.html
+```
+
+Know what the document carries before it leaves. Some of `S` is values of the data: the levels of a categorical column (the command refuses a level the bundle's declared support does not name), the keys of a grouped statistic, the exact sums and a quantile that has no bins. The slice reference is a path on the owner's machine. `C2` commits to `S` only, and the document is not signed. It is a statement the owner made, and `ship` and `verify` do not read it yet.
+
+The command opens the slice as a regular file only, so a link, a pipe, a device and a directory are refused, and it reads at most `--max-slice-bytes` of it (64 MiB unless you raise it; the file is held whole and parsed, which takes about ten times its size in memory for typical records).
+
 ## Sign the record
 
 Without a key, the fidelity record is signed by a key made in memory for that one invocation, and the report says that it attributes the records to no operator. To sign with your own key, give `--signing-key` a file holding a 32-byte ed25519 seed, raw or hex. With a key and nothing else, the report calls the signature self-attested.

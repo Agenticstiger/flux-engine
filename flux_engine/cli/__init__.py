@@ -71,6 +71,7 @@ from flux_engine.cli.commands.accuracy import (
 )
 from flux_engine.cli.commands.accuracy import _require_rfc3339 as _require_rfc3339
 from flux_engine.cli.commands.apply import _cmd_apply
+from flux_engine.cli.commands.boundary import _cmd_boundary_commit, check_boundary_commit_options
 from flux_engine.cli.commands.calibrate import _cmd_calibrate, check_fit_options
 from flux_engine.cli.commands.clone import (
     _cmd_clone_entry,
@@ -284,6 +285,8 @@ def _check_options(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
         check_statement_options(args, _children(parser)["verify"])
     if args.command == "validate":
         check_validate_options(args, _children(parser)["validate"])
+    if args.command == "boundary" and args.boundary_command == "commit":
+        check_boundary_commit_options(args, _children(_children(parser)["boundary"])["commit"])
     if args.command == "calibrate":
         check_fit_options(args, _children(parser)["calibrate"])
 
@@ -413,6 +416,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if args.command == "forecast":
         return _run_forecast(args, parser)
+
+    if args.command == "boundary":
+        if args.boundary_command == "commit":
+            _check_options(args, parser)
+            return _run_command(_cmd_boundary_commit, args)
+        _children(parser)["boundary"].error("boundary requires a subcommand: commit")
 
     if args.command == "gate":
         if args.gate_command == "conform":

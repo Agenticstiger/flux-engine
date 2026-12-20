@@ -11,12 +11,15 @@ that name, by anything with write access to the directory, must not turn the
 engine's write into a write somewhere else, and must not turn a read that feeds
 a digest or a report into a read of some other file.
 
-Three rules, held in one place so a call site cannot get them subtly wrong:
+Four rules, held in one place so a call site cannot get them subtly wrong:
 
 * **Replace, never write through.** :func:`write_text_atomic` and
   :func:`write_bytes_atomic` stage the bytes in the target's own directory and
   ``os.replace`` them over the name. A link at the name is replaced, not
   followed, and a reader never sees a half-written file.
+* **Create only a name nobody holds.** :func:`write_text_new` stages the text and
+  gives it the name with a hard link, which fails when the name is taken by a file,
+  a directory or a link, so an owner's output never replaces anything.
 * **Append only to a regular file.** :func:`open_append` and
   :func:`append_text` open with ``O_NOFOLLOW`` and check the descriptor, after
   the open, is a regular file (``FLX-2117``).
@@ -75,6 +78,7 @@ __all__ = [
     "write_blocks_atomic",
     "write_bytes_atomic",
     "write_text_atomic",
+    "write_text_new",
 ]
 
 FLX_2117: ErrorCode = register(
@@ -184,16 +188,25 @@ def _fsync_directory(directory: Path, *, to_drive: bool = False) -> None:
         os.close(descriptor)
 
 
+def _short(name: str) -> str:
+    """The first 100 bytes of *name*, for a staged name, as a name (a cut character is dropped)."""
+    cut = os.fsencode(name)[:100]
+    return os.fsdecode(cut) if name.isascii() else cut.decode("utf-8", errors="ignore")
+
+
 def _create_staged(target: Path) -> Tuple[int, str]:
     """A new, exclusive, hidden staged file beside *target*: its descriptor and name."""
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | _NOFOLLOW
     for _ in range(100):
-        staged = target.parent / f".{target.name}-{secrets.token_hex(8)}.tmp"
+        # The target's name is shortened: a staged name is longer than the name it stages, and a
+        # name near the file system's limit must still be writable.
+        staged = target.parent / f".{_short(target.name)}-{secrets.token_hex(8)}.tmp"
         try:
             return os.open(staged, flags, 0o666), str(staged)
         except FileExistsError:
             continue
-    raise FileExistsError(f"no unused staged name beside {target}")  # pragma: no cover
+    # Not a FileExistsError: callers read that as "the name is taken", and it is not.
+    raise OSError(errno.EBUSY, f"no unused staged name beside {target}")
 
 
 def _write_atomic(
@@ -250,6 +263,91 @@ def write_blocks_atomic(path: PathLike, blocks: Sequence[bytes]) -> Path:
 def write_text_atomic(path: PathLike, text: str) -> Path:
     """:func:`write_bytes_atomic` of *text* as UTF-8, with no newline translation."""
     return _write_atomic(path, text)
+
+
+#: What ``os.link`` fails with where the file system has no hard links, or where the name may not be
+#: given one: the write is refused, since the only other way to make the name is to replace one.
+_NO_HARD_LINKS = frozenset(
+    code
+    for code in (
+        getattr(errno, "ENOTSUP", None),
+        getattr(errno, "EOPNOTSUPP", None),
+        getattr(errno, "EPERM", None),
+        getattr(errno, "EMLINK", None),
+    )
+    if code is not None
+)
+
+
+def write_text_new(path: PathLike, text: str, *, mode: Optional[int] = None) -> Path:
+    """Write *text* (UTF-8) to *path*, which must not exist, in one step.
+
+    The text is staged in the target's own directory and synced, then given the target's
+    name with a hard link, which fails when the name is taken by anything at all: a file, a
+    directory or a link, even a dangling one. So an existing name is never replaced and a
+    link is never written through, and the name either is not there or holds the whole text.
+    The directory is not created and is resolved by path, as it is for every write here. With
+    *mode* the new file has that mode, whatever the umask. ``FileExistsError`` when the name is
+    taken, :class:`UnsafeFileError` (``FLX-2117``) when the file system has no hard links; the
+    staged file is removed either way.
+    """
+    target = Path(path)
+    handle, staged = _create_staged(target)
+    try:
+        try:
+            stream = os.fdopen(handle, "w", encoding="utf-8", newline="")
+        except BaseException:
+            os.close(handle)
+            raise
+        with stream:
+            if mode is not None and hasattr(os, "fchmod"):
+                os.fchmod(stream.fileno(), mode)
+            stream.write(text)
+            stream.flush()
+            sync_file(stream.fileno())
+            written = os.fstat(stream.fileno())
+        try:
+            os.link(staged, target, follow_symlinks=False)
+        except NotImplementedError as error:
+            raise _refusal(target, _NO_LINKS) from error
+        except OSError as error:
+            if error.errno in _NO_HARD_LINKS and not isinstance(error, FileExistsError):
+                raise _refusal(target, _NO_LINKS) from error
+            raise
+        mismatch: Optional[str] = None
+        try:
+            found = os.lstat(target)
+        except OSError:
+            mismatch = "could not be inspected after it was written"
+        else:
+            if not stat.S_ISREG(found.st_mode) or (found.st_dev, found.st_ino) != (
+                written.st_dev,
+                written.st_ino,
+            ):
+                mismatch = "was replaced by something else while it was written"
+        if mismatch is not None:
+            # What was linked is not what was written (the staged name was swapped before the
+            # link). It is taken off the name again, and the write has failed whatever happens to
+            # that cleanup.
+            try:
+                Path(target).unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise _refusal(target, mismatch)
+        _fsync_directory(target.parent)
+    finally:
+        try:
+            Path(staged).unlink(missing_ok=True)
+        except OSError:
+            # Best effort: a staged file that cannot be removed is a leftover, and it must not
+            # replace the error that brought us here, nor fail a write that is already committed.
+            pass
+    return target
+
+
+_NO_LINKS = (
+    "cannot be created: this file system may not support hard links, and a name is never replaced"
+)
 
 
 def _refusal(path: Path, why: str) -> UnsafeFileError:

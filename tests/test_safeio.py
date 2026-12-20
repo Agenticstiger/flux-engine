@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -24,6 +25,7 @@ from flux_engine.safeio import (
     write_blocks_atomic,
     write_bytes_atomic,
     write_text_atomic,
+    write_text_new,
 )
 
 pytestmark = pytest.mark.unit
@@ -84,6 +86,227 @@ def test_blocks_written_atomically_are_the_file_their_bytes_joined_make(tmp_path
         "joined.ndjson",
         "none.ndjson",
     ]
+
+
+def test_a_new_name_is_created_whole_and_nothing_is_staged_beside_it(tmp_path: Path) -> None:
+    target = tmp_path / "new.txt"
+    assert write_text_new(target, "line\r\n") == target
+    assert target.read_bytes() == b"line\r\n"
+    assert [path.name for path in tmp_path.iterdir()] == ["new.txt"]
+
+
+def test_a_name_that_is_taken_is_never_replaced(tmp_path: Path) -> None:
+    target = tmp_path / "taken.txt"
+    target.write_text("original", encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        write_text_new(target, "other")
+    assert target.read_text(encoding="utf-8") == "original"
+    assert [path.name for path in tmp_path.iterdir()] == ["taken.txt"]
+
+
+@SYMLINKS
+def test_a_link_at_the_name_is_not_written_through_even_when_it_dangles(tmp_path: Path) -> None:
+    victim = _victim(tmp_path)
+    live = tmp_path / "live-link"
+    live.symlink_to(victim)
+    dangling = tmp_path / "dangling-link"
+    dangling.symlink_to(tmp_path / "outside" / "not-yet.txt")
+    for link in (live, dangling):
+        with pytest.raises(FileExistsError):
+            write_text_new(link, "written through")
+    assert victim.read_text(encoding="utf-8") == "original"
+    assert not (tmp_path / "outside" / "not-yet.txt").exists()
+
+
+def test_a_missing_directory_is_not_made(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        write_text_new(tmp_path / "absent" / "new.txt", "text")
+    assert not (tmp_path / "absent").exists()
+
+
+def test_a_filesystem_that_cannot_link_is_a_catalogued_refusal_with_nothing_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_links(*_args: object, **_kwargs: object) -> None:
+        raise NotImplementedError("links are not supported")
+
+    monkeypatch.setattr(os, "link", no_links)
+    with pytest.raises(FluxError) as caught:
+        write_text_new(tmp_path / "new.txt", "text")
+    assert caught.value.code.code == "FLX-2117"
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_name_near_the_limit_of_the_file_system_can_still_be_written(tmp_path: Path) -> None:
+    name = "n" * 240 + ".txt"
+    assert write_text_new(tmp_path / name, "text").name == name
+    assert write_text_atomic(tmp_path / ("m" * 240 + ".txt"), "text").exists()
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith(".")) == []
+
+
+def test_a_staged_file_that_cannot_be_removed_after_the_link_does_not_fail_the_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = Path.unlink
+
+    def refuse(self: Path, missing_ok: bool = False) -> None:
+        if self.name.endswith(".tmp"):
+            raise PermissionError("cannot remove")
+        real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    target = write_text_new(tmp_path / "out.txt", "text")
+    assert target.read_text(encoding="utf-8") == "text"
+
+
+def test_running_out_of_staged_names_is_not_reported_as_a_taken_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import secrets
+
+    monkeypatch.setattr(secrets, "token_hex", lambda _n: "00")
+    (tmp_path / ".d.txt-00.tmp").write_text("x", encoding="utf-8")
+    with pytest.raises(OSError) as caught:
+        write_text_new(tmp_path / "d.txt", "text")
+    assert not isinstance(caught.value, FileExistsError)
+    assert not (tmp_path / "d.txt").exists()
+
+
+@pytest.mark.skipif(not os.path.isdir("/dev/fd"), reason="needs /dev/fd")
+def test_a_descriptor_is_not_leaked_when_the_stream_cannot_be_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = len(os.listdir("/dev/fd"))
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise OSError(24, "too many open files")
+
+    monkeypatch.setattr(os, "fdopen", broken)
+    with pytest.raises(OSError):
+        write_text_new(tmp_path / "out.txt", "text")
+    monkeypatch.undo()
+    assert len(os.listdir("/dev/fd")) == before
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("number", ["ENOTSUP", "EOPNOTSUPP", "EPERM", "EMLINK"])
+def test_a_filesystem_that_has_no_hard_links_is_a_refusal_never_a_replace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, number: str
+) -> None:
+    import errno
+
+    def no_links(*_args: object, **_kwargs: object) -> None:
+        raise OSError(getattr(errno, number), "no links")
+
+    monkeypatch.setattr(os, "link", no_links)
+    with pytest.raises(FluxError) as caught:
+        write_text_new(tmp_path / "new.txt", "text")
+    assert caught.value.code.code == "FLX-2117"
+    assert "hard link" in str(caught.value)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_directory_that_may_not_be_written_is_not_called_a_missing_link_feature(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+
+    def denied(*_args: object, **_kwargs: object) -> None:
+        raise OSError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(os, "link", denied)
+    with pytest.raises(PermissionError):
+        write_text_new(tmp_path / "new.txt", "text")
+
+
+def test_the_mode_a_new_file_is_given_is_the_one_asked_for(tmp_path: Path) -> None:
+    import stat as stat_module
+
+    target = write_text_new(tmp_path / "private.txt", "text", mode=0o600)
+    assert stat_module.S_IMODE(target.stat().st_mode) == 0o600
+
+
+@SYMLINKS
+def test_a_staged_file_swapped_for_a_link_before_it_is_linked_is_refused_and_not_left_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    victim = _victim(tmp_path)
+    real = os.link
+
+    def swap_then_link(source: Any, target: Any, **kwargs: Any) -> None:
+        Path(source).unlink()
+        Path(source).symlink_to(victim)
+        real(source, target, **kwargs)
+
+    monkeypatch.setattr(os, "link", swap_then_link)
+    out = tmp_path / "out"
+    out.mkdir()
+    with pytest.raises(FluxError) as caught:
+        write_text_new(out / "new.txt", "text")
+    assert caught.value.code.code == "FLX-2117"
+    assert victim.read_text(encoding="utf-8") == "original"
+    assert list(out.iterdir()) == []
+
+
+@SYMLINKS
+def test_a_swap_whose_cleanup_fails_is_still_the_catalogued_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    victim = _victim(tmp_path)
+    real_link = os.link
+    real_unlink = Path.unlink
+
+    def swap_then_link(source: Any, target: Any, **kwargs: Any) -> None:
+        Path(source).unlink()
+        Path(source).symlink_to(victim)
+        real_link(source, target, **kwargs)
+
+    def no_unlink(self: Path, missing_ok: bool = False) -> None:
+        if self.name == "new.txt":
+            raise PermissionError("cannot remove")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(os, "link", swap_then_link)
+    monkeypatch.setattr(Path, "unlink", no_unlink)
+    out = tmp_path / "out"
+    out.mkdir()
+    with pytest.raises(FluxError) as caught:
+        write_text_new(out / "new.txt", "text")
+    assert caught.value.code.code == "FLX-2117"
+    assert victim.read_text(encoding="utf-8") == "original"
+
+
+def test_a_name_that_cannot_be_inspected_after_the_link_is_the_catalogued_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = os.lstat
+
+    def fail(path: Any, *args: Any, **kwargs: Any) -> Any:
+        if Path(path).name == "new.txt":
+            raise FileNotFoundError("gone")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", fail)
+    with pytest.raises(FluxError) as caught:
+        write_text_new(tmp_path / "new.txt", "text")
+    assert caught.value.code.code == "FLX-2117"
+
+
+def test_a_staged_name_keeps_at_most_a_hundred_bytes_of_the_name_and_whole_characters() -> None:
+    from flux_engine.safeio import _short
+
+    wide = "\u6f22" * 80
+    cut = _short(wide)
+    assert len(cut.encode("utf-8")) <= 100
+    assert wide.startswith(cut) and len(cut) == 33
+    assert _short("a" * 300) == "a" * 100
+    assert _short("short.txt") == "short.txt"
+
+
+def test_a_long_name_of_wide_characters_can_still_be_written(tmp_path: Path) -> None:
+    name = "\u6f22" * 80 + ".txt"
+    assert write_text_new(tmp_path / name, "text").name == name
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".")] == []
 
 
 @SYMLINKS
