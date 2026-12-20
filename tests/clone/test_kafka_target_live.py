@@ -117,7 +117,7 @@ def target_of(cluster: Cluster, prefix: str) -> KafkaRowTarget:
         cluster.bootstrap, {"audience": "internal", "timeout": "60", "topic-prefix": prefix}
     )
     broker = ConfluentBroker(settings.client(), lambda: Credentials(), lambda: [])
-    return KafkaRowTarget(settings, broker=broker)
+    return KafkaRowTarget(settings, broker=broker, prefix_given=True)
 
 
 def read_all(cluster: Cluster, topic: str) -> List[Tuple[bytes, bytes]]:
@@ -266,3 +266,27 @@ def test_a_progress_record_of_another_clone_is_refused_and_left_as_it_is(
     again.close()
     last = progress_of(cluster, target)[-1]
     assert last == forged, "the foreign record was not written over"
+
+
+def test_two_clones_of_one_bundle_write_to_topics_of_their_own_by_default(
+    cluster: Cluster, recorded: Recorded, tmp_path: Path
+) -> None:
+    settings = KafkaSettings.parse(cluster.bootstrap, {"audience": "internal", "timeout": "60"})
+    topics: List[str] = []
+    for name in ("one", "two"):
+        (tmp_path / name).mkdir()
+        broker = ConfluentBroker(settings.client(), lambda: Credentials(), lambda: [])
+        target = KafkaRowTarget(settings, broker=broker)
+        run_clone(recorded, tmp_path / name, target, 2)
+        made = [
+            t
+            for t in AdminClient({"bootstrap.servers": cluster.bootstrap})
+            .list_topics(timeout=30)
+            .topics
+        ]
+        clone_id = json.loads((tmp_path / name / "clone" / "clone.json").read_text())["cloneId"]
+        topics.append(f"flux-clone-{clone_id.split(':', 1)[1][:32]}.{EVENTS}")
+        assert topics[-1] in made
+    assert topics[0] != topics[1]
+    one, two = (read_all(cluster, topic) for topic in topics)
+    assert len(one) == len(two) > 0

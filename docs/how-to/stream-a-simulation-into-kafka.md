@@ -323,6 +323,12 @@ The run's `sink-receipts.json` holds one receipt for each stream. It names the t
 
 The streams are also in the run directory as NDJSON, as for every sink, and those files are what the `outputDigest` covers. The shapes the sink reads are in [ADR 0027](../adr/0027-a-history-projects-snapshots-events-and-periods.md), and the grades it gates on are in [ADR 0020](../adr/0020-privacy-grades.md).
 
+## Stream a living clone
+
+`fluxsim clone up` and `fluxsim clone resume` take `--to kafka:HOST:PORT` and the same settings as `--sink-opt`, given as `--to-opt`. The audience gate above applies unchanged: a clone of a bundle whose Simulation pins no profile, the built-in demo world included, has no privacy grade and is refused with `FLX-3512`. Each tick is one transaction that holds the tick's records and the clone's progress on a compacted topic of its own, so a resume sends only the ticks Kafka lacks. A clone's topics are named `flux-clone-<clone id>.<stream>`, not `sim.<stream>` as `fluxsim run --sink kafka:` names them. The records of a clone do not name the clone, and their row numbers start again at 0 with each clone, so two clones of one bundle, or a clone and a run's delivery, would write into one topic and interleave. Each clone has a topic of its own instead. `--to-opt topic-prefix=PREFIX` gives the topics another name, and then the same prefix for two clones is your choice.
+
+The progress topic is an input the clone trusts to say how far it got. A record that is not the clone's, was made with other settings or does not match the clone's leaves is refused, but a genuine older record written again is true of the clone at its tick, and the clone would send the ticks after it a second time. Grant Write on the progress topic and on the clone's data topics to the clone's principal only, and read the data topics with `isolation.level=read_committed`.
+
 ## Read next
 
 - [Runs offline: your data and your model stay yours](../explanation/offline.md): every place the network can be touched, and how to keep it off.

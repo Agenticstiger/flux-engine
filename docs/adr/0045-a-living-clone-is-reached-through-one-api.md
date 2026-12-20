@@ -420,9 +420,23 @@ its description and is reviewed against this table before it merges.
   a progress topic deleted beside data topics that remain is refused, since sending on could repeat records. A detached
   start with a Kafka target (`up_stage(detach=True, to=...)`, which no surface offers) reports a refusal that comes after
   the child's first acknowledgement only in the child's own standard error, which is not kept.
-- **Threat model.** Four rows of the table above gain these tests. Spoofing and tampering (a forged, replayed or stale
-  progress record, one of another clone or made with other settings, a directory restored from an older copy): each is
-  refused on resume and left as it is; a second target for the same clone fences the first, whose next tick fails
+- **What a progress record can and cannot prove.** A record is checked against the clone: it must have the closed shape,
+  name this clone, carry this clone's settings fingerprint, name a tick the clone has committed, and carry the head the
+  clone's leaves give at that tick. A tombstone, a record of another clone, one made with other settings, a forged head
+  and a forged higher tick are each refused. A genuine older record written again under the clone's key passes every one
+  of those checks, since it is true of the clone at that tick, and the clone then sends the ticks after it again: the
+  topics hold those records twice. No check in the target can tell that apart from a clone that stopped there. The
+  defence is the cluster's: grant Write on the progress topic and on the clone's data topics to the clone's principal
+  only, as ADR 0043 section 5 says, and read the data topics with `isolation.level=read_committed`.
+- **Topics of a clone.** A clone's data topics are named `<topic-prefix><stream>`, and the prefix defaults to
+  `flux-clone-<first 32 hex digits of the clone id>.`, not the sink's `sim.`: the records of a clone carry no clone id,
+  so two clones of one run, or a clone and a `fluxsim run --sink kafka:` delivery, would otherwise interleave in one
+  topic with their row numbers starting again. `--to-opt topic-prefix=PREFIX` names another. The progress topic may not
+  start with `_`, which the brokers keep for their own, and a name of `.` or `..` is refused.
+- **Threat model.** Four rows of the table above gain these tests. Spoofing and tampering (a forged progress record, one
+  of another clone or made with other settings, a tombstone, a directory restored from an older copy, a state directory
+  of another run): each is refused on resume and left as it is; a genuine older record written again is not refused and
+  its limit is stated above; a second target for the same clone fences the first, whose next tick fails
   and leaves nothing visible. Information disclosure (a stream reaches an audience the run's grade does not allow): the
   gate refuses a run with no grade before a topic is made and, in `clone up`, before the clone directory is made (the
   genesis run stays, as a record of its own). Denial of service (a topic that would delete the stream, or a

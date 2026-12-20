@@ -282,7 +282,7 @@ class FakeBroker:
         found: Optional[bytes] = None
         for record in self.logs.get(topic, []):
             if record.key == key:
-                found = record.value
+                found = b"" if record.value is None else record.value
         return found
 
     def transactional_producer(

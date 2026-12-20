@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import re
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
@@ -111,11 +112,13 @@ def open_kafka_target(target: str, options: Mapping[str, str]) -> "KafkaRowTarge
     from flux_engine.sinks.kafka import known_strings_of, read_credentials
 
     rest, progress, profile = split_options(options)
-    if progress is not None and (_TOPIC.fullmatch(progress) is None or progress in (".", "..")):
+    if progress is not None and (
+        _TOPIC.fullmatch(progress) is None or progress in (".", "..") or progress.startswith("_")
+    ):
         raise FluxError(
             FLX_3504,
             "the option progress-topic takes a topic name: letters, digits, '.', '_' and '-', "
-            "at most 249 of them",
+            "at most 249 of them, and not one that starts with '_' (those are the brokers' own)",
         )
     with _clone_words():
         settings = KafkaSettings.parse(target, rest)
@@ -123,7 +126,13 @@ def open_kafka_target(target: str, options: Mapping[str, str]) -> "KafkaRowTarge
     broker = ConfluentBroker(
         settings.client(), lambda: read_credentials(settings), lambda: known_strings_of(settings)
     )
-    return KafkaRowTarget(settings, broker=broker, progress_topic=progress, profile=profile)
+    return KafkaRowTarget(
+        settings,
+        broker=broker,
+        progress_topic=progress,
+        profile=profile,
+        prefix_given="topic-prefix" in rest,
+    )
 
 
 class KafkaRowTarget:
@@ -137,6 +146,7 @@ class KafkaRowTarget:
         clock: Optional[Clock] = None,
         progress_topic: Optional[str] = None,
         profile: Optional[str] = None,
+        prefix_given: bool = False,
     ) -> None:
         if settings.registry is not None:
             raise FluxError(
@@ -154,6 +164,8 @@ class KafkaRowTarget:
         self._clock = clock or Clock()
         self._progress_topic = progress_topic
         self._profile = profile
+        #: Whether ``topic-prefix`` was given; without it a clone's topics are named from its id.
+        self._prefix_given = prefix_given
         #: A resume may name the bundle and the state directory (``--bundle``, ``--state-dir``).
         self._bundle_given: Optional[Path] = None
         self._state_given: Optional[Path] = None
@@ -394,12 +406,7 @@ class KafkaRowTarget:
         from flux_engine.stages.layout import RUN_FILE_REMEDY, RunLayout, read_json_object
 
         layout = RunLayout.for_state_dir(state, run_id)
-        recorded = privacy_grade_of(layout, bundle, profile=self._profile)
-        with _clone_words():
-            for name in streams if streams is not None else self._streams:
-                require_grade(self._settings.audience, recorded, expose_id=name)
-        if streams is not None:
-            return {}
+        # The receipt is read once, and the gate and the digests come from that one reading.
         try:
             receipt = read_json_object(layout.receipt_path, code=FLX_2109, remedy=RUN_FILE_REMEDY)
         except OSError:
@@ -408,6 +415,12 @@ class KafkaRowTarget:
                 "the run's receipt.json cannot be read, so the records could not say which "
                 "output they continue",
             ) from None
+        recorded = privacy_grade_of(layout, bundle, profile=self._profile, receipt=receipt)
+        with _clone_words():
+            for name in streams if streams is not None else self._streams:
+                require_grade(self._settings.audience, recorded, expose_id=name)
+        if streams is not None:
+            return {}
         emits = receipt.get("emits", {})
         digests: Dict[str, str] = {}
         for name in self._streams:
@@ -427,9 +440,16 @@ class KafkaRowTarget:
     ) -> Dict[str, StreamShape]:
         from flux_engine.clone.targets import stream_columns
 
+        shape_settings = self._settings.shape
+        if not self._prefix_given:
+            # Two clones of one run, or a clone and a `run --sink kafka:` delivery, must not write
+            # into one topic: their records carry no clone id and would interleave.
+            shape_settings = replace(
+                shape_settings, topic_prefix=f"flux-clone-{self._clone_hex()}."
+            )
         with _clone_words():
             shapes = dict(
-                stream_shapes(bundle, simulation_id, self._settings.shape, only=set(self._streams))
+                stream_shapes(bundle, simulation_id, shape_settings, only=set(self._streams))
             )
         for name in self._streams:
             columns = tuple(stream_columns(state, run_id, name))

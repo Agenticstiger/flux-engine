@@ -289,7 +289,10 @@ class Broker(Protocol):
         """The metadata *group* committed on partition 0 of *topic*, or ``None``."""
 
     def read_last(self, topic: str, key: bytes) -> Optional[bytes]:
-        """The value of the last committed record of *topic* with *key*, or ``None``.
+        """The value of the last committed record of *topic* with *key*, or ``None`` when there is none.
+
+        A tombstone (a record with no value) is ``b""``, so a deleted key is not read as a key that
+        was never written.
 
         Read as a ``read_committed`` consumer reads, from the start of partition 0 to its end; a
         topic that is not there holds nothing. It is for a small compacted topic of one writer (a
@@ -837,7 +840,9 @@ class ConfluentBroker:
                         return None
                     raise RuntimeError(str(error))
                 if message.key() == key:
-                    found = message.value()
+                    # A tombstone is a record: it says the key was deleted, which is not "never written".
+                    value = message.value()
+                    found = b"" if value is None else value
         except FluxError:
             raise
         except Exception as exc:  # noqa: BLE001

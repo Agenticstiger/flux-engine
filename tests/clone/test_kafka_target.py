@@ -54,7 +54,10 @@ def grade(monkeypatch: pytest.MonkeyPatch) -> None:
 def target_of(
     broker: FakeBroker, options: Optional[Dict[str, str]] = None, **named: Any
 ) -> KafkaRowTarget:
-    settings = KafkaSettings.parse("localhost:9092", {"audience": "internal", **(options or {})})
+    settings = KafkaSettings.parse(
+        "localhost:9092", {"audience": "internal", "topic-prefix": "sim.", **(options or {})}
+    )
+    named.setdefault("prefix_given", True)
     return KafkaRowTarget(settings, broker=broker, clock=FakeClock(WALL), **named)
 
 
@@ -733,8 +736,10 @@ def test_a_receipt_that_is_missing_is_a_refusal_and_not_a_raw_error(tmp_path: Pa
     again.close()
 
 
-@pytest.mark.parametrize("name", [".", ".."])
-def test_a_progress_topic_that_is_a_dot_name_is_refused(name: str) -> None:
+@pytest.mark.parametrize("name", [".", "..", "_schemas", "__consumer_offsets"])
+def test_a_progress_topic_that_is_a_dot_name_or_one_of_the_brokers_own_is_refused(
+    name: str,
+) -> None:
     with pytest.raises(FluxError, match="progress-topic"):
         open_kafka_target("localhost:9092", {"audience": "internal", "progress-topic": name})
 
@@ -775,3 +780,99 @@ def test_a_refusal_after_the_clone_was_made_says_where_the_clone_is_and_how_to_g
     assert f"the clone was made at {clone}" in result.stderr
     assert "fluxsim clone resume" in result.stderr and "--to kafka:localhost:9092" in result.stderr
     assert clone.exists()
+
+
+def test_a_tombstone_under_the_clones_key_is_refused_and_not_read_as_no_progress(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    broker = FakeBroker()
+    clone = run(recorded, tmp_path, broker, ticks=2)
+    topic = only_progress_topic(broker)
+    before = len(data(broker))
+    last = broker.logs[topic][-1]
+    broker.logs[topic].append(Stored(last.partition, last.key, None, last.timestamp, last.headers))
+    resumed = target_of(broker)
+    with pytest.raises(TargetRefused, match="is not a clone's progress record"):
+        resumed.attach(clone)
+    resumed.close()
+    assert len(data(broker)) == before, "nothing was sent again"
+
+
+def test_two_clones_of_one_run_write_to_topics_of_their_own_by_default(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    broker = FakeBroker()
+    for name in ("one", "two"):
+        (tmp_path / name).mkdir()
+        target = target_of(broker, prefix_given=False)
+        clone = tmp_path / name / "clone"
+        try:
+            start_clone(
+                recorded.bundle,
+                run_id=recorded.run_id,
+                state_dir=recorded.state,
+                clone_dir=clone,
+                tick_ms=DAY,
+                ticks=1,
+                relay=target,
+            )
+        finally:
+            target.close()
+    topics = sorted(name for name in broker.topics if not name.endswith(".progress"))
+    assert len(topics) == 2 and all(t.startswith("flux-clone-") for t in topics)
+    assert DATA_TOPIC not in broker.topics
+    held = [len(broker.logs[t]) for t in topics]
+    assert held[0] == held[1] > 0, "each clone's records are in its own topic"
+    progress = sorted(name for name in broker.topics if name.endswith(".progress"))
+    assert len(progress) == 2 and not set(progress) & set(topics), "no topic is shared"
+
+
+def test_a_prefix_that_is_given_is_the_one_used(recorded: Recorded, tmp_path: Path) -> None:
+    broker = FakeBroker()
+    run(recorded, tmp_path, broker, ticks=1, options={"topic-prefix": "mine."})
+    assert f"mine.{EVENTS}" in broker.topics and DATA_TOPIC not in broker.topics
+
+
+def test_a_detached_start_refuses_a_password_option_before_the_child_is_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.clone import stages
+
+    spawned: List[Any] = []
+    monkeypatch.setattr(stages, "_up_command_available", lambda: True)
+    monkeypatch.setattr(stages, "_fluxsim", lambda: "/bin/fluxsim")
+    monkeypatch.setattr(stages, "_spawn_clone_up", lambda argv, stderr=None: spawned.append(argv))
+    result = stages.up_stage(
+        None,
+        detach=True,
+        pace="x60",
+        clone_dir=tmp_path / "c",
+        state_dir=tmp_path / "s",
+        to="kafka:localhost:9092",
+        to_options={"audience": "internal", "sasl-password": "hunter2"},
+    )
+    assert not result.success and result.error_code == "FLX-3504"
+    assert "hunter2" not in result.stderr
+    assert spawned == []
+
+
+def test_a_failure_after_the_clone_exists_gets_no_resume_hint_for_a_file_target(
+    recorded: Recorded, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.clone import stages
+    from flux_engine.clone.run import CloneError
+
+    def made_then_failed(*args: Any, **kwargs: Any) -> Any:
+        kwargs["clone_dir"].mkdir()
+        raise CloneError("the clone did not hold")
+
+    monkeypatch.setattr("flux_engine.clone.run.start_clone", made_then_failed)
+    result = stages.up_stage(
+        recorded.bundle,
+        ticks=1,
+        clone_dir=tmp_path / "clone",
+        state_dir=tmp_path / "state",
+        to=str(tmp_path / "rows.ndjson"),
+    )
+    assert not result.success
+    assert "the clone did not hold" in result.stderr and "clone resume" not in result.stderr

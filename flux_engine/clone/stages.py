@@ -1170,7 +1170,12 @@ def _up(request: _UpRequest) -> StageResult:
                 relay=sink,
             )
         except (FluxError, CloneError) as error:
-            if sink is None or not plan.target.exists():
+            # Only a target that binds to the clone (the Kafka target) refuses after the clone is made.
+            if (
+                sink is None
+                or not callable(getattr(sink, "bind", None))
+                or not plan.target.exists()
+            ):
                 raise
             raise _where_the_clone_is(error, plan.target, request) from None
     finally:
@@ -1401,6 +1406,12 @@ def _detached(request: _UpRequest, plan: _UpPlan) -> StageResult:
     import tempfile
 
     _require_detach_possible()
+    if request.to is not None and request.to.startswith("kafka:"):
+        # The options are checked here, so a password given by mistake is refused and never
+        # reaches the child's argument list, which the process table shows.
+        from flux_engine.clone.targets import open_target
+
+        open_target(request.to, options=request.to_options).close()
     argv = _detached_argv(request, plan)
     with tempfile.TemporaryFile() as log:
         spawned = time.time_ns()
