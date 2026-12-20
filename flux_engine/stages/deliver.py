@@ -91,10 +91,52 @@ def _refuse_float(text: str) -> Any:
     raise FluxError(FLX_3505, "an emitted line holds a float, so it is not a line the engine wrote")
 
 
+#: Lines with more brackets than this are decoded by ``json.loads`` alone (see _line_scanner).
+_SCANNED_DEPTH = 256
+
+#: What :func:`_line_scanner` returns for a line it leaves to ``json.loads``.
+_UNSCANNED: Any = object()
+
+
+def _line_scanner() -> Callable[[bytes], Any]:
+    """What reads one emitted line, for the lines of one stream, or leaves it to ``json.loads``.
+
+    ``json.loads`` given a keyword builds a new decoder for every call, and for a line of a few
+    dozen bytes that costs several times the parse. This builds one decoder with the same
+    callbacks and gives each line to its ``raw_decode``, which ``JSONDecoder.decode`` calls and which is public API.
+
+    A line is read that way only when ``raw_decode`` reads exactly the one value it holds, from its
+    first byte to its last, and the line holds at most :data:`_SCANNED_DEPTH` brackets. Anything
+    else (a float or a constant, which are refused with the same error as before, a line that is
+    cut, doubled, spaced, in another encoding or empty, a line that nests deep) returns
+    :data:`_UNSCANNED`, and the caller gives it to ``json.loads`` from where it always did, so what
+    a line returns or raises is what it always did. Where Python's recursion limit stops a parse
+    depends on how deep the call is, which is why a deep line, and the call, stay as they were.
+    """
+    decoder = json.JSONDecoder(parse_float=_refuse_float, parse_constant=_refuse_float)
+    decode_value = decoder.raw_decode
+
+    def read(line: bytes) -> Any:
+        if line.count(b"[") + line.count(b"{") > _SCANNED_DEPTH:
+            return _UNSCANNED
+        try:
+            text = line.decode("utf-8")
+            row, end = decode_value(text)
+        except (StopIteration, ValueError, RecursionError):
+            return _UNSCANNED
+        return row if end == len(text) else _UNSCANNED
+
+    return read
+
+
 def stream_rows(outcome: "EmitOutcome") -> Iterator[List[Any]]:
     """The stream's rendered rows, decoded from the very lines its digest covers."""
+    read = _line_scanner()
     for line in outcome.writer.iter_lines():
-        yield json.loads(line, parse_float=_refuse_float, parse_constant=_refuse_float)
+        row = read(line)
+        if row is _UNSCANNED:
+            row = json.loads(line, parse_float=_refuse_float, parse_constant=_refuse_float)
+        yield row
 
 
 def _header(outcome: "EmitOutcome") -> EmitHeader:
@@ -565,8 +607,12 @@ def _partial(error: FluxError, context: StreamContext, delivered: int, total: in
 
 
 def _rows_of(data: bytes) -> Iterator[List[Any]]:
+    read = _line_scanner()
     for line in data.splitlines():
-        yield json.loads(line, parse_float=_refuse_float, parse_constant=_refuse_float)
+        row = read(line)
+        if row is _UNSCANNED:
+            row = json.loads(line, parse_float=_refuse_float, parse_constant=_refuse_float)
+        yield row
 
 
 def _write_stream(
