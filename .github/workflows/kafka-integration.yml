@@ -8,7 +8,9 @@ name: Kafka integration
 # registry, both started in Docker by tests/sinks/test_kafka_integration.py,
 # and against a three-node cluster that fails under it (a node killed, the
 # network broken through Toxiproxy, TLS with SCRAM), started by
-# tests/sinks/test_kafka_failures.py.
+# tests/sinks/test_kafka_failures.py, and against a broker that wants a token or a
+# client certificate, with a small token issuer, started by
+# tests/sinks/test_kafka_auth_integration.py.
 # Pulling the images and starting the brokers is slow and needs Docker, so
 # the whole of it is off the per-pull-request path, where ci.yml's Kafka smoke
 # job runs a few of these tests. It runs once a day, on demand, and when

@@ -192,7 +192,7 @@ fluxsim run . --profile ../devices.profile.json --sink kafka:localhost:9092 --si
 - **The contract names a subject** (`binding.properties.registry`). The stream is serialized against that subject, in the format `binding.serialization.value` names (Avro unless it names JSON), at the version `registry.version` names. The sink never registers a schema under a subject the contract names. A subject field that no column fills, a column the subject has no field for, or a value the field's type cannot hold exactly is `FLX-3515`, found before the first record where the schema shows it. So is a schema that nests records more than 64 levels deep, or refers to a record that refers back to itself. A Protobuf subject, a Glue registry and a run with no `registry` for a stream whose contract names a subject are `FLX-3515` too.
 - **No subject is named.** The schema is derived from the stream's columns and registered under the synthetic topic's `-value` subject in your registry. It is Avro by default and JSON Schema with `value-format=json`. The Avro types are those of forge's registry derivation: a DATE is `int` with `logicalType: date`, a TIMESTAMP is `long` with `timestamp-millis`, a DECIMAL is `bytes` with `logicalType: decimal`, and every field is nullable.
 
-`registry-auth-env` and `registry-ca-location` are in the credentials section below.
+`registry-auth-env`, `registry-token-env` and `registry-ca-location` are in the credentials section below.
 
 ## Exactly once, and resuming
 
@@ -257,6 +257,41 @@ fluxsim run . --profile ../devices.profile.json --sink kafka:broker-1.example.or
 
 A credential is sent only over TLS (`SASL_SSL`, an `https` registry), except a SASL credential to brokers that are all on this machine's loopback addresses. The registry's credential never goes in clear: with `registry-auth-env` every registry URL must be `https` (`FLX-3504`), because the registry client follows the environment's proxies (`HTTP_PROXY`, `ALL_PROXY`) and would send the header to a proxy in clear even for a registry on this machine. An `http` registry is for one without credentials. Over `SASL_PLAINTEXT`, which is allowed only there, use `sasl-mechanism=SCRAM-SHA-256` or `SCRAM-SHA-512`: `PLAIN` sends the password itself and is refused (`FLX-3504`). With `SASL_PLAINTEXT` the sink also reads the brokers the cluster advertises, on every client it opens (the admin client, the producer and the progress consumer), and refuses (`FLX-3504`) one that is not on this machine. A name counts as this machine only when it resolves and every address it resolves to is loopback: `localhost` is not trusted by its spelling, and `0.0.0.0` or a name that does not resolve is not loopback. Each client is given the loopback addresses the target's names resolve to when it is built, and a name that then resolves anywhere else is refused (`FLX-3504`). That settles where each client starts. The check of the advertised brokers reads the cluster's metadata when a client opens, and the client library has begun to log in to the brokers that metadata names by then, so the check stops the run and cannot stop the first exchange with a broker it refuses. It does not look again at brokers the cluster names later, or at a name that answers differently later. Over `SASL_PLAINTEXT` that exchange is SCRAM, which does not carry the password. Use `SASL_SSL` for a cluster you do not run yourself. `registry` may list several URLs separated by commas, each checked the same way (with `registry-auth-env`, all `https`). `ssl-ca-location` and `registry-ca-location` name certificate files. A missing variable is `FLX-3504`, naming the variable and never a value, and an error a library raises is scrubbed of every credential before it is shown. librdkafka's log goes to the `flux_engine.sinks.kafka` logger, never straight to the terminal, and each line is scrubbed of the credentials like an error.
 
+### Log in with a token from an identity provider
+
+For brokers that accept OAuth 2.0 tokens (SASL/OAUTHBEARER), set `sasl-mechanism=OAUTHBEARER` and name the issuer's token endpoint and the variables that hold the client's id and secret. The client library asks the endpoint for a token with the client credentials grant, keeps it, and asks again before it expires. The sink never reads, stores or logs the token.
+
+```text
+export OAUTH_CLIENT_ID=...
+export OAUTH_CLIENT_SECRET=...
+fluxsim run . --profile ../devices.profile.json --sink kafka:broker-1.example.org:9093 --sink-opt audience=external \
+  --sink-opt sasl-mechanism=OAUTHBEARER \
+  --sink-opt oauth-client-id-env=OAUTH_CLIENT_ID --sink-opt oauth-client-secret-env=OAUTH_CLIENT_SECRET \
+  --sink-opt oauth-endpoint=https://login.example.org/oauth2/token --sink-opt oauth-scope=kafka.write \
+  --sink-opt ssl-ca-location=/etc/ssl/kafka-ca.pem
+```
+
+`oauth-endpoint` is an `https` URL with no user information, query or fragment. `oauth-scope` is optional: scope names of letters, digits and `.` `_` `:` `/` `-`, separated by single spaces (the client library puts the scope into the token request as it is given, so a character that a form gives a meaning is refused). `oauth-ca-location` names the file, or the directory, of authorities that signed the issuer's certificate; without it the system's are used, and the check of the issuer's certificate and of the brokers' stays on. The protocol is `SASL_SSL`, and nothing else is accepted, on this machine too: anyone who sees a bearer token can replay it, so the exception that lets a password go to this machine without TLS does not apply (`FLX-3504`). The options of a user and a password (`sasl-username-env`, `sasl-password-env`) are not given with it. When the issuer refuses the client's id and secret, or the brokers refuse its token, the run stops at the first request to the brokers with a transport failure from the client library. The error adds the library's own line about the login when it logs one, such as the HTTP status, and the reason is in the issuer's own log.
+
+### Present a client certificate
+
+For brokers that ask for a client certificate (mutual TLS), name the certificate and its private key as PEM files. When the key is encrypted, `mtls-key-password-env` names the variable that holds its passphrase. Without a SASL option the protocol is `SSL`, and with one `SASL_SSL`; the certificate goes with a password login or a token, or alone.
+
+```text
+export KAFKA_KEY_PASSPHRASE=...
+fluxsim run . --profile ../devices.profile.json --sink kafka:broker-1.example.org:9093 --sink-opt audience=external \
+  --sink-opt ssl-ca-location=/etc/ssl/kafka-ca.pem \
+  --sink-opt mtls-certificate-location=/etc/ssl/flux-client.pem \
+  --sink-opt mtls-key-location=/etc/ssl/flux-client-key.pem \
+  --sink-opt mtls-key-password-env=KAFKA_KEY_PASSPHRASE
+```
+
+The two files are given together. They are looked at when a stream starts, and one that is missing or unreadable is `FLX-3504` that names its option and never its path. The key is opened there too: an encrypted key with no passphrase, a wrong passphrase, or a file that is no PEM private key is `FLX-3504` that names the option, never the passphrase. Keep the key readable by the account that runs the sink alone.
+
+### Give the registry a token or a certificate
+
+`registry-token-env` names a variable that holds a bearer token, which the registry client sends as `Authorization: Bearer TOKEN` with every request. A token is one run of letters, digits and `-` `.` `_` `~` `+` `/`, with `=` at the end (a JWT or an opaque token), so a space or a line break in it is refused (`FLX-3504`, naming the variable). Every registry URL must be `https`, as for `registry-auth-env`, and the two are not given together. `registry-certificate-location`, `registry-key-location` and `registry-key-password-env` give the registry client a certificate, as the `mtls-*` options do for the brokers, and need an `https` registry as well. The sink does not fetch a token for the registry: refresh the variable between runs. With a proxy set in the environment (`HTTPS_PROXY`, `ALL_PROXY`), the token endpoint and the registry are reached through it: TLS stays end to end, but the proxy sees the host names.
+
 ## The options
 
 | Option | Meaning |
@@ -274,6 +309,9 @@ A credential is sent only over TLS (`SASL_SSL`, an `https` registry), except a S
 | `retention` | how long a topic the sink creates keeps a record: `forever` (the default, `retention.ms=-1`) or a number of seconds, at least 7200 |
 | `timeout` | the time limit for a broker or registry call, in seconds; at most 3600 |
 | `security-protocol`, `sasl-mechanism`, `sasl-username-env`, `sasl-password-env`, `ssl-ca-location` | the connection |
+| `oauth-client-id-env`, `oauth-client-secret-env`, `oauth-endpoint`, `oauth-scope`, `oauth-ca-location` | the login of `sasl-mechanism=OAUTHBEARER`: the client's credentials, the issuer's endpoint and its authorities |
+| `mtls-certificate-location`, `mtls-key-location`, `mtls-key-password-env` | the client certificate of mutual TLS to the brokers |
+| `registry-token-env`, `registry-certificate-location`, `registry-key-location`, `registry-key-password-env` | the registry's bearer token and client certificate |
 
 Any other option is `FLX-3504`, as for every sink.
 

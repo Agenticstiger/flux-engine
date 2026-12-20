@@ -415,6 +415,20 @@ def _read_all(conf: Mapping[str, Any], counts: Mapping[str, int]) -> Dict[str, L
     return found
 
 
+def delivered_whole(
+    kept: Kept, bootstrap: str, read_conf: Mapping[str, Any], prefix: str, **more: str
+) -> None:
+    """Deliver the sample run to *bootstrap* with the sink's options, then read every topic back
+    with *read_conf* and check each record against what the run holds."""
+    records, counts = _expected(kept, prefix)
+    options = _options(prefix, **{"replication-factor": "1"}, **more)
+    receipts = deliver_run(kept.layout, kept.bundle, target=_target(bootstrap, options))
+    assert {r.table: r.writer["records"] for r in receipts} == counts
+    found = _read_all(read_conf, counts)
+    for topic, expected in records.items():
+        _check_topic(found[topic], expected)
+
+
 @pytest.fixture(scope="module")
 def secure(tmp_path_factory: pytest.TempPathFactory) -> Iterator[SecureBroker]:
     if not docker_works():
@@ -428,18 +442,13 @@ def test_a_delivery_over_tls_with_scram_reads_back_whole(
 ) -> None:
     monkeypatch.setenv("FLUX_TEST_KAFKA_USER", secure.user)
     monkeypatch.setenv("FLUX_TEST_KAFKA_PASSWORD", secure.password)
-    prefix = "tls."
-    records, counts = _expected(kept, prefix)
-    options = _options(
-        prefix,
-        **{"replication-factor": "1"},
+    delivered_whole(
+        kept,
+        secure.bootstrap,
+        secure.client_conf(),
+        "tls.",
         **secure.sink_options("FLUX_TEST_KAFKA_USER", "FLUX_TEST_KAFKA_PASSWORD"),
     )
-    receipts = deliver_run(kept.layout, kept.bundle, target=_target(secure.bootstrap, options))
-    assert {r.table: r.writer["records"] for r in receipts} == counts
-    found = _read_all(secure.client_conf(), counts)
-    for topic, expected in records.items():
-        _check_topic(found[topic], expected)
 
 
 def test_a_wrong_password_stops_the_run_before_any_topic_exists_and_is_not_repeated(

@@ -73,6 +73,12 @@ def free_port() -> int:
         return int(handle.getsockname()[1])
 
 
+def docker_remove(containers: Sequence[str], network: str) -> None:
+    """Remove *containers* with their volumes, then *network*; what is not there is ignored."""
+    for command in (["rm", "-f", "-v", *containers], ["network", "rm", network]):
+        subprocess.run(["docker", *command], capture_output=True, timeout=120)
+
+
 def docker(*args: str, timeout: int = 300) -> str:
     done = subprocess.run(
         ["docker", *args], check=True, capture_output=True, text=True, timeout=timeout
@@ -336,6 +342,23 @@ class BrokerCluster:
 # -- one broker with TLS and SCRAM -------------------------------------------------------------
 
 
+def _authority_usage() -> Any:
+    """The key usage of a certificate authority: it signs certificates."""
+    from cryptography import x509
+
+    return x509.KeyUsage(
+        digital_signature=True,
+        content_commitment=False,
+        key_encipherment=False,
+        data_encipherment=False,
+        key_agreement=False,
+        key_cert_sign=True,
+        crl_sign=True,
+        encipher_only=False,
+        decipher_only=False,
+    )
+
+
 @dataclass
 class Authority:
     """A throw-away certificate authority and the server certificate it signed."""
@@ -343,6 +366,8 @@ class Authority:
     directory: Path
     ca: Path = field(init=False)
     keystore: Path = field(init=False)
+    _ca_key: Any = field(init=False, repr=False)
+    _ca_cert: Any = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         from cryptography import x509
@@ -364,6 +389,8 @@ class Authority:
             .not_valid_before(now - dt.timedelta(minutes=5))
             .not_valid_after(now + dt.timedelta(days=2))
             .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+            .add_extension(_authority_usage(), critical=True)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()), False)
             .sign(ca_key, hashes.SHA256())
         )
         key = ec.generate_private_key(ec.SECP256R1())
@@ -385,6 +412,7 @@ class Authority:
             )
             .sign(ca_key, hashes.SHA256())
         )
+        self._ca_key, self._ca_cert = ca_key, ca_cert
         pem = serialization.Encoding.PEM
         self.ca = self.directory / "ca.pem"
         self.ca.write_bytes(ca_cert.public_bytes(pem))
@@ -398,13 +426,114 @@ class Authority:
         self.keystore.chmod(0o644)  # the broker's user reads it from a read-only mount
 
 
-class SecureBroker:
+def issue_certificate(
+    authority: "Authority", stem: str, *, client: bool = False, passphrase: Optional[str] = None
+) -> Tuple[Path, Path]:
+    """A certificate and its private key, signed by this authority, as ``STEM.pem`` and ``STEM-key.pem``.
+
+    A client's is for client authentication, a server's for ``localhost`` and ``127.0.0.1``. The
+    key is encrypted under *passphrase* when one is given.
+    """
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    now = dt.datetime.now(dt.timezone.utc)
+    key = ec.generate_private_key(ec.SECP256R1())
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"flux sink {stem}")]))
+        .issuer_name(authority._ca_cert.subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - dt.timedelta(minutes=5))
+        .not_valid_after(now + dt.timedelta(days=2))
+        .add_extension(
+            x509.AuthorityKeyIdentifier.from_issuer_public_key(authority._ca_key.public_key()),
+            critical=False,
+        )
+        .add_extension(
+            x509.ExtendedKeyUsage(
+                [ExtendedKeyUsageOID.CLIENT_AUTH if client else ExtendedKeyUsageOID.SERVER_AUTH]
+            ),
+            critical=False,
+        )
+        .add_extension(
+            x509.SubjectAlternativeName(
+                [x509.DNSName("localhost"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
+            ),
+            critical=False,
+        )
+    )
+    cert = builder.sign(authority._ca_key, hashes.SHA256())
+    encryption: Any = (
+        serialization.BestAvailableEncryption(passphrase.encode("utf-8"))
+        if passphrase
+        else serialization.NoEncryption()
+    )
+    pem = serialization.Encoding.PEM
+    certificate_file = authority.directory / f"{stem}.pem"
+    key_file = authority.directory / f"{stem}-key.pem"
+    certificate_file.write_bytes(cert.public_bytes(pem))
+    key_file.write_bytes(key.private_bytes(pem, serialization.PrivateFormat.PKCS8, encryption))
+    for written in (certificate_file, key_file):
+        written.chmod(0o644)  # a container's user reads a mounted file, a client reads its own
+    return certificate_file, key_file
+
+
+class SingleNode:
+    """One KRaft node in Docker, on a network of its own that is removed with it."""
+
+    def __init__(self, kind: str) -> None:
+        tag = uuid.uuid4().hex[:10]
+        self.network = f"flux-sink-{kind}-net-{tag}"
+        self.name = f"flux-sink-{kind}-k-{tag}"
+
+    def _start(self, settings: Mapping[str, str], ports: Sequence[int], mount: Path) -> None:
+        """Start the node with *settings* as its environment, the *ports* published on the loopback
+        and *mount* read-only at ``/certs``, and wait until the node answers."""
+        flags: List[str] = []
+        for key, value in settings.items():
+            flags += ["-e", f"{key}={value}"]
+        for port in ports:
+            flags += ["-p", f"127.0.0.1:{port}:{port}"]
+        docker("network", "create", self.network)
+        docker(
+            "run", "-d", "--name", self.name, "--network", self.network,
+            "--label", "flux-sink-test=1", "-v", f"{mount}:/certs:ro", *flags, KAFKA_IMAGE,
+        )  # fmt: skip
+        wait_for("the broker", self._ready, 180)
+
+    def _ready(self) -> bool:
+        probe = subprocess.run(
+            [
+                "docker", "exec", self.name, "/opt/kafka/bin/kafka-broker-api-versions.sh",
+                "--bootstrap-server", f"{self.name}:{INTERNAL_PORT}",
+            ],
+            capture_output=True,
+            timeout=60,
+        )  # fmt: skip
+        return probe.returncode == 0
+
+    def __exit__(self, *_: object) -> None:
+        docker_remove([self.name], self.network)
+
+    def _base_conf(self, bootstrap: str, protocol: str, ca: Path) -> Dict[str, Any]:
+        """The librdkafka settings every client of this node's TLS listeners has."""
+        return {
+            "bootstrap.servers": bootstrap,
+            "security.protocol": protocol,
+            "ssl.ca.location": str(ca),
+            "log_level": 0,
+        }
+
+
+class SecureBroker(SingleNode):
     """One KRaft node whose client listener is SASL_SSL with SCRAM-SHA-512."""
 
     def __init__(self, directory: Path) -> None:
-        tag = uuid.uuid4().hex[:10]
-        self.network = f"flux-sink-tls-net-{tag}"
-        self.name = f"flux-sink-tls-k-{tag}"
+        super().__init__("tls")
         self.port = free_port()
         self.authority = Authority(directory)
         self.user = f"flux-{uuid.uuid4().hex[:8]}"
@@ -455,17 +584,8 @@ class SecureBroker:
             "KAFKA_OPTS": "-Djava.security.auth.login.config=/certs/jaas.conf",
             "KAFKA_HEAP_OPTS": HEAP,
         }
-        flags: List[str] = []
-        for key, value in settings.items():
-            flags += ["-e", f"{key}={value}"]
         try:
-            docker("network", "create", self.network)
-            docker(
-                "run", "-d", "--name", self.name, "--network", self.network,
-                "-p", f"127.0.0.1:{self.port}:{self.port}",
-                "-v", f"{self._directory}:/certs:ro", *flags, KAFKA_IMAGE,
-            )  # fmt: skip
-            wait_for("the secure broker", self._ready, 180)
+            self._start(settings, [self.port], self._directory)
             docker(
                 "exec", self.name, "/opt/kafka/bin/kafka-configs.sh",
                 "--bootstrap-server", f"{self.name}:{INTERNAL_PORT}", "--alter",
@@ -480,31 +600,13 @@ class SecureBroker:
             raise
         return self
 
-    def _ready(self) -> bool:
-        probe = subprocess.run(
-            [
-                "docker", "exec", self.name, "/opt/kafka/bin/kafka-broker-api-versions.sh",
-                "--bootstrap-server", f"{self.name}:{INTERNAL_PORT}",
-            ],
-            capture_output=True,
-            timeout=60,
-        )  # fmt: skip
-        return probe.returncode == 0
-
-    def __exit__(self, *_: object) -> None:
-        subprocess.run(["docker", "rm", "-f", "-v", self.name], capture_output=True)
-        subprocess.run(["docker", "network", "rm", self.network], capture_output=True)
-
     def client_conf(self, *, password: Optional[str] = None) -> Dict[str, Any]:
         """librdkafka settings for a client of the client listener."""
         return {
-            "bootstrap.servers": self.bootstrap,
-            "security.protocol": "SASL_SSL",
+            **self._base_conf(self.bootstrap, "SASL_SSL", self.ca),
             "sasl.mechanism": "SCRAM-SHA-512",
             "sasl.username": self.user,
             "sasl.password": self.password if password is None else password,
-            "ssl.ca.location": str(self.ca),
-            "log_level": 0,
         }
 
     def sink_options(self, user_env: str, password_env: str) -> Dict[str, str]:
@@ -522,6 +624,9 @@ __all__: Tuple[str, ...] = (
     "Authority",
     "BrokerCluster",
     "SecureBroker",
+    "SingleNode",
+    "docker_remove",
+    "issue_certificate",
     "Toxiproxy",
     "group_coordinator_answers",
     "docker",

@@ -48,7 +48,7 @@ from flux_engine.core.clock import parse_rfc3339_ms
 from flux_engine.core.errors import FluxError
 from flux_engine.sinks._kafka_shape import Envelope, StreamShape
 from flux_engine.sinks._secrets import Known, scrub
-from flux_engine.sinks.errors import FLX_3515
+from flux_engine.sinks.errors import FLX_3504, FLX_3515
 
 __all__ = [
     "ConfluentSerdes",
@@ -76,6 +76,11 @@ class RegistryAccess:
     url: str
     auth: Optional[str] = field(default=None, repr=False)
     ca_location: Optional[str] = None
+    #: A bearer token, and a client certificate (its files, and the key's passphrase).
+    token: Optional[str] = field(default=None, repr=False)
+    certificate: Optional[str] = None
+    key: Optional[str] = None
+    key_password: Optional[str] = field(default=None, repr=False)
     #: The seconds the client waits for the registry to answer one request.
     timeout: float = 30.0
 
@@ -1152,6 +1157,25 @@ class _Registered:
         return data
 
 
+def _carry_token(client: Any, token: str) -> None:
+    """Have *client* send ``Authorization: Bearer TOKEN`` with every request.
+
+    The client's own bearer support is Confluent Cloud's: it requires the ``target-sr-cluster``
+    header of a logical cluster and sends it with each request, which another registry
+    has no use for. The HTTP session under it takes default headers, which join each request.
+    """
+    headers = getattr(
+        getattr(getattr(client, "_rest_client", None), "session", None), "headers", None
+    )
+    if headers is None:
+        raise FluxError(
+            FLX_3504,
+            "kafka: this schema registry client cannot carry a bearer token; "
+            "use registry-auth-env or another version of confluent-kafka",
+        )
+    headers["Authorization"] = f"Bearer {token}"
+
+
 class ConfluentSerdes:
     """Registry serializers over confluent-kafka's Avro and JSON Schema serdes.
 
@@ -1186,7 +1210,15 @@ class ConfluentSerdes:
             conf["basic.auth.user.info"] = registry.auth
         if registry.ca_location:
             conf["ssl.ca.location"] = registry.ca_location
-        return SchemaRegistryClient(conf)
+        if registry.certificate and registry.key:
+            conf["ssl.certificate.location"] = registry.certificate
+            conf["ssl.key.location"] = registry.key
+            if registry.key_password is not None:
+                conf["ssl.key.password"] = registry.key_password
+        client = SchemaRegistryClient(conf)
+        if registry.token:
+            _carry_token(client, registry.token)
+        return client
 
     def _fail(self, exc: BaseException, doing: str) -> FluxError:
         return _serializer_failure(exc, self._known, doing)

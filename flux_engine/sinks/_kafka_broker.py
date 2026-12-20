@@ -35,6 +35,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Seque
 
 from flux_engine.core.canonical import sha256_hex
 from flux_engine.core.errors import FluxError
+from flux_engine.sinks._kafka_auth import ClientCertificate, OAuth, auth_conf
 from flux_engine.sinks._secrets import Known, scrub
 from flux_engine.sinks.errors import FLX_3504, FLX_3505
 
@@ -186,6 +187,10 @@ class _ScrubLog(logging.Filter):
             text = record.getMessage()
             for owner in list(self.owners):
                 text = scrub(text, owner._known(), sink="kafka")
+            if "OIDC" in text:
+                # The login's failures come out of the library as log lines, not as errors.
+                for owner in list(self.owners):
+                    owner._note(text)
         except Exception:  # noqa: BLE001
             text = "(a log line withheld: it could not be scrubbed)"
         record.msg, record.args = text, None
@@ -287,6 +292,12 @@ class Credentials:
     sasl_username: Optional[str] = field(default=None, repr=False)
     sasl_password: Optional[str] = field(default=None, repr=False)
     registry_auth: Optional[str] = field(default=None, repr=False)
+    #: The OAuth client's id and secret (``OAUTHBEARER``), and the passphrases of the private keys.
+    oauth_client_id: Optional[str] = field(default=None, repr=False)
+    oauth_client_secret: Optional[str] = field(default=None, repr=False)
+    mtls_key_password: Optional[str] = field(default=None, repr=False)
+    registry_token: Optional[str] = field(default=None, repr=False)
+    registry_key_password: Optional[str] = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -298,6 +309,10 @@ class ClientSettings:
     security_protocol: Optional[str] = None
     sasl_mechanism: Optional[str] = None
     ssl_ca_location: Optional[str] = None
+    #: Where the OAuth login goes (``sasl-mechanism=OAUTHBEARER``) and the client certificate of
+    #: mutual TLS, as the options name them; the secrets are in :class:`Credentials`.
+    oauth: Optional[OAuth] = None
+    mtls: Optional[ClientCertificate] = None
     #: The longest a transaction may stay open (``transaction.timeout.ms``), in seconds.
     transaction_timeout: float = 60.0
     #: Set when a credential travels without TLS: every broker the cluster advertises must be local.
@@ -386,10 +401,13 @@ class ConfluentBroker:
         if not detail and last:
             detail = _first_line(scrub(last, self._known(), sink="kafka"))
         trouble = self._trouble()
+        login = next((line for line in reversed(self._errors) if "OIDC" in line), "")
+        said = _first_line(scrub(login, self._known(), sink="kafka")) if login else ""
         return FluxError(
             FLX_3505,
             f"kafka: {doing}: {type(exc).__name__}{': ' + detail if detail else ''}"
-            f"{'; ' + note if note else ''}{'; ' + trouble if trouble else ''}",
+            f"{'; ' + note if note else ''}{'; the login said: ' + said if said else ''}"
+            f"{'; ' + trouble if trouble else ''}",
         )
 
     def _trouble(self) -> str:
@@ -490,6 +508,10 @@ class ConfluentBroker:
             text = str(error)
         except Exception:  # noqa: BLE001
             text = type(error).__name__
+        self._note(text)
+
+    def _note(self, text: str) -> None:
+        """Keep *text* among the last things the client said went wrong."""
         self._errors.append(text)
         del self._errors[:-8]
 
@@ -517,15 +539,7 @@ class ConfluentBroker:
         }
         if self._client_id:
             conf["client.id"] = self._client_id
-        if client.security_protocol:
-            conf["security.protocol"] = client.security_protocol
-        if client.sasl_mechanism:
-            conf["sasl.mechanism"] = client.sasl_mechanism
-        if credentials.sasl_username is not None and credentials.sasl_password is not None:
-            conf["sasl.username"] = credentials.sasl_username
-            conf["sasl.password"] = credentials.sasl_password
-        if client.ssl_ca_location:
-            conf["ssl.ca.location"] = client.ssl_ca_location
+        conf.update(auth_conf(client, credentials))
         return conf
 
     def _admin_client(self) -> Any:
