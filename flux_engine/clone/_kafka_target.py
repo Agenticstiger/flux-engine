@@ -119,11 +119,10 @@ class KafkaRowTarget:
                 "a clone's Kafka target writes plain JSON values: the option registry is not built "
                 "for a clone yet",
             )
-        if settings.pace.paced or settings.commit_every is not None:
+        if settings.pace.paced:
             raise FluxError(
                 FLX_3504,
-                "a clone sets its own pace and commits once a tick: the options pace and "
-                "commit-every are not for a clone's Kafka target",
+                "a clone sets its own pace: the option pace is not for a clone's Kafka target",
             )
         self._settings = settings
         self._broker = broker
