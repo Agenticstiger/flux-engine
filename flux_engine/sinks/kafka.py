@@ -69,12 +69,15 @@ duplicates.
 time (divided by N), in event-time order within each key's order, and commits at least every
 ``commit-every`` seconds (1 by default). Keys, values, timestamps and headers are the same at every pace.
 
-**Credentials.** Never an option: ``sasl-username-env``, ``sasl-password-env`` and
-``registry-auth-env`` name environment variables, read when a stream starts. A credential goes
-only over TLS (``SASL_SSL``, an ``https`` registry), except a SASL credential to brokers that are
-all on this machine; the registry's credential never goes in clear, since its client follows the
-environment's proxies. Errors are scrubbed of every credential, and librdkafka logs to the
-``flux_engine.sinks.kafka`` logger.
+**Credentials.** Never an option: ``sasl-username-env``, ``sasl-password-env``,
+``oauth-client-id-env``, ``oauth-client-secret-env``, ``mtls-key-password-env``,
+``registry-auth-env``, ``registry-token-env`` and ``registry-key-password-env`` name environment
+variables, read when a stream starts. A credential goes only over TLS (``SASL_SSL``, ``SSL``, an
+``https`` registry), except a SASL password to brokers that are all on this machine; a bearer token
+has no such exception, and the registry's credential never goes in clear, since its client
+follows the environment's proxies. ``sasl-mechanism=OAUTHBEARER`` is the client library's own OIDC
+login against ``oauth-endpoint``. Errors are scrubbed of every credential, and librdkafka logs to
+the ``flux_engine.sinks.kafka`` logger.
 """
 
 from __future__ import annotations
@@ -87,7 +90,6 @@ import time
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any, Callable, ClassVar, Dict, List, Mapping, Optional, Sequence, Tuple
-from urllib.parse import urlsplit
 
 from flux_engine.api.emit import EmitHeader
 from flux_engine.core.canonical import canonical_bytes, sha256_hex
@@ -95,6 +97,17 @@ from flux_engine.core.errors import FluxError
 from flux_engine.core.grades import Pattern, weakest
 from flux_engine.core.target_label import target_label
 from flux_engine.seam.emit import FLX_3301
+from flux_engine.sinks._kafka_auth import (
+    AUTH_OPTIONS,
+    ClientCertificate,
+    OAuth,
+    bearer_token,
+    check_private_key,
+    clean_url,
+    parse_connection,
+    parse_registry_auth,
+    require_files,
+)
 from flux_engine.sinks._kafka_broker import (
     COMPRESSIONS,
     DEFAULT_COMPRESSION,
@@ -151,6 +164,7 @@ __all__ = [
 #: The options with a fixed name; ``topic.EXPOSE``, ``key.EXPOSE`` and ``timestamp.EXPOSE`` are
 #: the three families (ADR 0038 section 12).
 OPTIONS: Tuple[str, ...] = (
+    *AUTH_OPTIONS,
     "audience",
     "commit-every",
     "compression",
@@ -186,9 +200,6 @@ _TRANSACTION_SHARE = 0.9
 MAX_TRANSACTION_TIMEOUT = 2147483
 #: The shortest ``transaction-timeout`` the producer takes, in seconds: 1000 milliseconds.
 MIN_TRANSACTION_TIMEOUT = 1
-SCRAM_MECHANISMS: Tuple[str, ...] = ("SCRAM-SHA-256", "SCRAM-SHA-512")
-SECURITY_PROTOCOLS: Tuple[str, ...] = ("PLAINTEXT", "SSL", "SASL_PLAINTEXT", "SASL_SSL")
-SASL_MECHANISMS: Tuple[str, ...] = ("PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512")
 VALUE_FORMATS: Tuple[str, ...] = ("avro", "json")
 PROGRESS_VERSION = 1
 
@@ -344,31 +355,14 @@ def _registry_urls(value: str) -> List[str]:
 
 
 def _registry_url(value: str) -> str:
-    problem = FluxError(
+    if clean_url(value, ("http", "https")):
+        return value.rstrip("/")
+    raise FluxError(
         FLX_3504,
         "the option registry is an http or https URL (or several, separated by commas), each "
         "with no user information, query or fragment: the registry's credentials come from "
         "registry-auth-env",
     )
-    try:
-        parts = urlsplit(value)
-        port = parts.port
-    except ValueError:
-        raise problem from None
-    if (
-        parts.scheme not in ("http", "https")
-        or not parts.hostname
-        or parts.username is not None
-        or parts.password is not None
-        or parts.query
-        or parts.fragment
-        or "?" in value
-        or "#" in value
-        or any(char.isspace() for char in value)
-        or (port is not None and not 1 <= port <= 65535)
-    ):
-        raise problem
-    return value.rstrip("/")
 
 
 @dataclass(frozen=True)
@@ -398,9 +392,15 @@ class KafkaSettings:
     sasl_username_env: Optional[str] = None
     sasl_password_env: Optional[str] = None
     ssl_ca_location: Optional[str] = None
+    #: OAUTHBEARER's issuer, and the brokers' and the registry's client certificates.
+    oauth: Optional[OAuth] = None
+    mtls: Optional[ClientCertificate] = None
+    registry_token_env: Optional[str] = None
+    registry_certificate: Optional[ClientCertificate] = None
 
     @property
     def uses_sasl(self) -> bool:
+        """Whether a user and a password log in: the credential that must not travel in clear."""
         return self.sasl_username_env is not None
 
     @property
@@ -416,6 +416,8 @@ class KafkaSettings:
             security_protocol=self.security_protocol,
             sasl_mechanism=self.sasl_mechanism,
             ssl_ca_location=self.ssl_ca_location,
+            oauth=self.oauth,
+            mtls=self.mtls,
             transaction_timeout=self.transaction_timeout,
             loopback_only=self.uses_sasl and self.security_protocol == "SASL_PLAINTEXT",
         )
@@ -476,6 +478,7 @@ class KafkaSettings:
                 )
             if ca is not None and not secure:
                 raise FluxError(FLX_3504, "registry-ca-location needs an https registry")
+        registry_auth = parse_registry_auth(fixed, registry_urls, has_basic=auth_env is not None)
         if value_format is not None and value_format not in VALUE_FORMATS:
             raise FluxError(
                 FLX_3504,
@@ -489,54 +492,7 @@ class KafkaSettings:
                 f"the option compression takes one of {', '.join(COMPRESSIONS)}, "
                 f"not {compression!r}",
             )
-        user_env = text_option(fixed, "sasl-username-env")
-        password_env = text_option(fixed, "sasl-password-env")
-        if (user_env is None) != (password_env is None):
-            raise FluxError(
-                FLX_3504, "sasl-username-env and sasl-password-env are given together or not at all"
-            )
-        protocol = text_option(fixed, "security-protocol")
-        mechanism = text_option(fixed, "sasl-mechanism")
-        ssl_ca = text_option(fixed, "ssl-ca-location")
-        if protocol is not None and protocol not in SECURITY_PROTOCOLS:
-            raise FluxError(
-                FLX_3504,
-                f"the option security-protocol takes one of {', '.join(SECURITY_PROTOCOLS)}",
-            )
-        sasl = user_env is not None
-        if protocol is None:
-            protocol = "SASL_SSL" if sasl else "PLAINTEXT"
-        if sasl and not protocol.startswith("SASL_"):
-            raise FluxError(
-                FLX_3504,
-                "sasl credentials need security-protocol SASL_SSL (or SASL_PLAINTEXT on this machine)",
-            )
-        if not sasl and protocol.startswith("SASL_"):
-            raise FluxError(
-                FLX_3504,
-                f"security-protocol {protocol} needs sasl-username-env and sasl-password-env",
-            )
-        if sasl and protocol != "SASL_SSL" and not all(is_loopback(host) for host in hosts):
-            raise FluxError(
-                FLX_3504,
-                "a credential goes only over TLS: use security-protocol SASL_SSL, or point the "
-                "target at this machine",
-            )
-        if sasl and protocol == "SASL_PLAINTEXT" and (mechanism or "PLAIN") not in SCRAM_MECHANISMS:
-            raise FluxError(
-                FLX_3504,
-                "PLAIN sends the password itself, so over SASL_PLAINTEXT use "
-                "sasl-mechanism=SCRAM-SHA-256 or SCRAM-SHA-512, or security-protocol=SASL_SSL",
-            )
-        if mechanism is not None and not sasl:
-            raise FluxError(FLX_3504, "the option sasl-mechanism needs the sasl-*-env options")
-        if mechanism is not None and mechanism not in SASL_MECHANISMS:
-            raise FluxError(
-                FLX_3504,
-                f"the option sasl-mechanism takes one of {', '.join(SASL_MECHANISMS)}",
-            )
-        if ssl_ca is not None and protocol not in ("SSL", "SASL_SSL"):
-            raise FluxError(FLX_3504, "the option ssl-ca-location needs a TLS security-protocol")
+        connection = parse_connection(fixed, hosts, is_loopback=is_loopback)
         pace = parse_pace(text_option(fixed, "pace"))
         never = fixed.get("commit-every", "").strip().lower() == "never"
         if never and pace.paced:
@@ -590,11 +546,15 @@ class KafkaSettings:
             replication_factor=_bounded(fixed, "replication-factor", most=MAX_REPLICATION_FACTOR),
             retention_ms=_retention_ms(fixed),
             timeout=_seconds(fixed, "timeout", 30.0, most=MAX_TIMEOUT),
-            security_protocol=protocol,
-            sasl_mechanism=(mechanism or "PLAIN") if sasl else None,
-            sasl_username_env=user_env,
-            sasl_password_env=password_env,
-            ssl_ca_location=ssl_ca,
+            security_protocol=connection.security_protocol,
+            sasl_mechanism=connection.sasl_mechanism,
+            sasl_username_env=connection.sasl_username_env,
+            sasl_password_env=connection.sasl_password_env,
+            ssl_ca_location=connection.ssl_ca_location,
+            oauth=connection.oauth,
+            mtls=connection.mtls,
+            registry_token_env=registry_auth.token_env,
+            registry_certificate=registry_auth.certificate,
         )
 
 
@@ -605,21 +565,64 @@ def _environment(name: str) -> str:
     return value
 
 
+def _secret_variables(settings: KafkaSettings) -> Dict[str, Optional[str]]:
+    """The environment variable each secret of the settings comes from, by what it is."""
+    oauth, mtls, certificate = settings.oauth, settings.mtls, settings.registry_certificate
+    return {
+        "sasl_username": settings.sasl_username_env,
+        "sasl_password": settings.sasl_password_env,
+        "registry_auth": settings.registry_auth_env,
+        "oauth_client_id": oauth.client_id_env if oauth else None,
+        "oauth_client_secret": oauth.client_secret_env if oauth else None,
+        "mtls_key_password": mtls.key_password_env if mtls else None,
+        "registry_token": settings.registry_token_env,
+        "registry_key_password": certificate.key_password_env if certificate else None,
+    }
+
+
 def read_credentials(settings: KafkaSettings) -> Credentials:
-    """The credentials the ``-env`` options name, read now; ``FLX-3504`` naming a missing variable."""
-    user = password = auth = None
-    if settings.sasl_username_env is not None and settings.sasl_password_env is not None:
-        user = _environment(settings.sasl_username_env)
-        password = _environment(settings.sasl_password_env)
-    if settings.registry_auth_env is not None:
-        auth = _environment(settings.registry_auth_env)
-        if ":" not in auth:
-            raise FluxError(
-                FLX_3504,
-                f"the environment variable {settings.registry_auth_env} holds USER:PASSWORD, "
-                "and this one has no colon",
-            )
-    return Credentials(sasl_username=user, sasl_password=password, registry_auth=auth)
+    """The credentials the ``-env`` options name, read now; ``FLX-3504`` naming a missing variable.
+
+    The variables are read first, then the files the certificate options name: a missing one is
+    refused here, naming its option, before a client is built.
+    """
+    values = {
+        field_name: None if name is None else _environment(name)
+        for field_name, name in _secret_variables(settings).items()
+    }
+    oauth, mtls, certificate = settings.oauth, settings.mtls, settings.registry_certificate
+    require_files(
+        {
+            "oauth-ca-location": oauth.ca_location if oauth else None,
+            "mtls-certificate-location": mtls.certificate if mtls else None,
+            "mtls-key-location": mtls.key if mtls else None,
+            "registry-certificate-location": certificate.certificate if certificate else None,
+            "registry-key-location": certificate.key if certificate else None,
+        },
+        directories=("oauth-ca-location",),
+    )
+    auth = values["registry_auth"]
+    if auth is not None and ":" not in auth:
+        raise FluxError(
+            FLX_3504,
+            f"the environment variable {settings.registry_auth_env} holds USER:PASSWORD, "
+            "and this one has no colon",
+        )
+    if mtls:
+        check_private_key(
+            "mtls-key-location", mtls.key, values["mtls_key_password"], "mtls-key-password-env"
+        )
+    if certificate:
+        check_private_key(
+            "registry-key-location",
+            certificate.key,
+            values["registry_key_password"],
+            "registry-key-password-env",
+        )
+    token = values["registry_token"]
+    if token is not None:
+        bearer_token(token, variable=str(settings.registry_token_env))
+    return Credentials(**values)
 
 
 def known_strings_of(settings: KafkaSettings) -> List[Known]:
@@ -627,11 +630,7 @@ def known_strings_of(settings: KafkaSettings) -> List[Known]:
     known: List[Known] = [settings.target]
     if settings.registry:
         known.append(settings.registry)
-    for name in (
-        settings.sasl_username_env,
-        settings.sasl_password_env,
-        settings.registry_auth_env,
-    ):
+    for name in _secret_variables(settings).values():
         value = os.environ.get(name) if name else None
         if value:
             known.append((value, f"${name}"))
@@ -1341,6 +1340,12 @@ class KafkaSink:
             url=settings.registry,
             auth=self._credentials.registry_auth,
             ca_location=settings.registry_ca_location,
+            token=self._credentials.registry_token,
+            certificate=(
+                settings.registry_certificate.certificate if settings.registry_certificate else None
+            ),
+            key=settings.registry_certificate.key if settings.registry_certificate else None,
+            key_password=self._credentials.registry_key_password,
             timeout=settings.timeout,
         )
         return self._owner.serdes.serializer(

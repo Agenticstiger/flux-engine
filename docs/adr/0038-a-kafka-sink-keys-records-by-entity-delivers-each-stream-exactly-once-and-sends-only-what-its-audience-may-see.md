@@ -21,6 +21,10 @@ needs two in sync (see the two amendments of that date).
 **Amended 2026-12-20:** a login that must stay on this machine is given the addresses its target's names were judged
 to be, and the text of the check of the advertised brokers says when that check runs (see the amendment of that date).
 
+**Amended 2026-12-20:** the sink logs in with a token from an identity provider (SASL/OAUTHBEARER), presents a client
+certificate (mutual TLS), and sends a bearer token and a client certificate to a registry (see the amendment of that
+date).
+
 ## Context
 
 A simulation lands in files, databases, Iceberg and Delta through the sinks of `flux_engine.sinks`. Kafka is where
@@ -317,7 +321,7 @@ after committing part of itself has, under `progress` instead, a receipt of the 
 ### 12. Credentials and options
 
 A credential is never an option (`FLX-3508`) and never part of the target. SASL credentials come from the environment
-variables `sasl-username-env` and `sasl-password-env` name, with `security-protocol` and `sasl-mechanism` (`PLAIN`,
+variables `sasl-username-env` and `sasl-password-env` name, with `security-protocol` and `sasl-mechanism` (`OAUTHBEARER` is in the amendment of 2026-12-20; `PLAIN`,
 `SCRAM-SHA-256` or `SCRAM-SHA-512`); the registry's basic credentials come from the variable `registry-auth-env`
 names, as `USER:PASSWORD`. A credential is sent only over TLS (`SASL_SSL`, an `https` registry), except a SASL
 credential to brokers that are all this machine's loopback addresses. The registry's credential never goes in clear:
@@ -341,7 +345,7 @@ send the brokers metrics of its own (`enable.metrics.push` off, KIP-714). A miss
 variable and never a value, and an error a library raises is scrubbed of every credential before it is shown.
 librdkafka's log goes to the `flux_engine.sinks.kafka` logger, never to the terminal directly.
 
-The options are `audience`, `registry`, `registry-auth-env`, `registry-ca-location`, `topic-prefix`,
+The options are `audience`, `registry`, `registry-auth-env`, `registry-ca-location` (the options of a bearer token and a client certificate are in the amendment of 2026-12-20), `topic-prefix`,
 `topic.EXPOSE`, `key.EXPOSE`, `key-format`, `timestamp.EXPOSE`, `value-format`, `pace`, `commit-every`,
 `transaction-timeout`, `compression`, `partitions`, `replication-factor`, `timeout`, `security-protocol`,
 `sasl-mechanism`, `sasl-username-env`, `sasl-password-env` and `ssl-ca-location`. Their numbers are bounded, each
@@ -367,7 +371,7 @@ with no progress. A progress read that a partition error answers is `FLX-3505`, 
 
 ## What would change this decision
 
-- A Protobuf subject, a Glue registry or OAuth credentials asked for by a real deployment.
+- A Protobuf subject or a Glue registry asked for by a real deployment.
 - A need to interleave several topics in one event-time order, which needs the deliver stage to hand the sink every
   stream at once.
 - A consumer that needs Debezium's connector-specific `source` fields, which the sink would fill from the bundle.
@@ -494,3 +498,43 @@ them again when it connects. A name that answers differently the second time wou
   counting what reached it: the connection arrived a few milliseconds before the check raised.
 
 Nothing about the records, the receipts or any digest changes.
+
+## Amendment of 2026-12-20: a bearer token, a client certificate and a registry token
+
+Section 12 let the sink log in with a user and a password, and named OAuth credentials among the things that would
+change the decision. Brokers behind an identity provider, or that ask for a client certificate, were refused. Three
+ways in are added. Every secret is still the value of an environment variable that an option names (never an option,
+`FLX-3508`), goes only over TLS, and is scrubbed from every error and log line (a secret of three characters or more, as
+before).
+
+- **`sasl-mechanism=OAUTHBEARER`** is the client library's own OIDC login (`sasl.oauthbearer.method=oidc`): the OAuth
+  2.0 client credentials grant, for which the library asks the issuer's token endpoint, keeps the token and asks again
+  before it expires. The options are `oauth-client-id-env` and `oauth-client-secret-env` (the variables the client's
+  id and secret are in), `oauth-endpoint` (an `https` URL with no user information, query or fragment), `oauth-scope`
+  (scope names of letters, digits and `. _ : / -` joined by single spaces: the library puts the scope into the token
+  request as it is given, so the sink sends each space as `%20` and refuses a character a form gives a meaning) and
+  `oauth-ca-location` (a file or a directory of authorities for the issuer's certificate, `https.ca.location`; the
+  system's without it). The protocol is `SASL_SSL` and nothing else, on this machine too: whoever sees a bearer token can replay it, so
+  the loopback exception for a password does not apply (`FLX-3504`). It is not given with the user and the password
+  options. The sink never reads, stores or logs a token, and the library's checks of the issuer's and the brokers'
+  certificates stay at their defaults.
+- **Mutual TLS** is `mtls-certificate-location` and `mtls-key-location` (PEM files, given together) and
+  `mtls-key-password-env` (the variable of the key's passphrase), with `SSL`, which is the protocol when no SASL option
+  is given, or `SASL_SSL`. The files are looked at when a stream starts, and a missing one is `FLX-3504` that names its
+  option and never its path. The key is opened there too, so an encrypted key with no passphrase, a wrong passphrase or
+  a file that is no PEM private key is `FLX-3504` naming the option, and never the passphrase.
+- **The registry** takes `registry-token-env`, a bearer token sent as `Authorization: Bearer TOKEN`, and
+  `registry-certificate-location`, `registry-key-location` and `registry-key-password-env`, a client certificate. Each
+  needs every registry URL to be `https`, for the reason section 12 gives for `registry-auth-env`, and the token and
+  `registry-auth-env` are not given together. A token is one run of the characters RFC 6750 allows (letters, digits, `- . _ ~ + /`, and `=` at the end), so a space or a line
+  break cannot end the header's value. The registry client's own bearer mode is Confluent Cloud's: it requires the
+  `target-sr-cluster` header of a logical cluster and sends it with every request, which another registry has no use
+  for. The token is set as a default header of the client's HTTP session instead. The sink does not fetch a token for
+  the registry; a deployment that needs that, or a registry that signs in with the client credentials grant, passes a
+  token it fetched.
+
+Nothing about the records, the receipts or any digest changes.
+
+Prior art for this amendment: librdkafka 2.16's `sasl.oauthbearer.*`, `https.ca.location`, `ssl.certificate.location`
+and `ssl.key.*` settings (BSD-2-Clause); KIP-768 (the OIDC login the Java client and the brokers share); KIP-887's
+`EnvVarConfigProvider`, for secrets that come from the environment.
