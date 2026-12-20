@@ -286,6 +286,7 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 | [FLX-5041](./FLX-5041.md) | value is outside the domain the kernel can hash |
 | [FLX-5042](./FLX-5042.md) | the World names no vertical this engine ships |
 | [FLX-5043](./FLX-5043.md) | an event log cannot be read as an object-centric log |
+| [FLX-5044](./FLX-5044.md) | a boundary state document cannot be written or read |
 | [FLX-5050](./FLX-5050.md) | this process flushes subnormal results to zero |
 
 ## 6000: expression language

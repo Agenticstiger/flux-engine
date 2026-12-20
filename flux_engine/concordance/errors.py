@@ -47,6 +47,7 @@ __all__ = [
     "FLX_5037",
     "FLX_5039",
     "FLX_5043",
+    "FLX_5044",
     "FLX_8001",
     "FLX_8002",
     "FLX_8003",
@@ -147,6 +148,22 @@ FLX_5043: ErrorCode = register(
     "declaration it was read against, or raise a bound if the log is meant to be that large.",
 )
 
+FLX_5044: ErrorCode = register(
+    "FLX-5044",
+    "a boundary state document cannot be written or read",
+    "The owner's side writes what leaves the boundary as one document that names its format and "
+    "version (SEAM-FIDELITY-SPEC section 4). The write was refused because the output name is "
+    "taken, is a link, has no directory beside it or cannot be given a name without replacing "
+    "one (a file system with no hard links), because the document would not be one this reader "
+    "reads (a level of the data longer than the reader's string bound, say), or because the file "
+    "could not be written. The read was refused because the file is not a regular file, is larger "
+    "than the bound, is not UTF-8 JSON, holds a non-finite number, a binary floating-point "
+    "number, an integer past 2^53 - 1 or a key twice, names a format or version this reader does "
+    "not know, or has a member that is missing, unknown or of the wrong shape. The message names "
+    "the file and the place inside it, never a value from it. Write to a new name, or fetch the "
+    "document again.",
+)
+
 FLX_8001: ErrorCode = register(
     "FLX-8001",
     "the ship gate withheld the bundle",
@@ -205,6 +222,7 @@ OWNED_CODES: tuple[ErrorCode, ...] = (
     FLX_5037,
     FLX_5039,
     FLX_5043,
+    FLX_5044,
     FLX_8001,
     FLX_8002,
     FLX_8003,

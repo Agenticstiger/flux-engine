@@ -1,0 +1,113 @@
+{
+  "_producer": "https://github.com/Agenticstiger/flux-engine",
+  "_schemaURL": "https://agenticstiger.github.io/flux/engine/spec/boundary-state/1-0-0/FluxBoundaryState.json",
+  "state": {
+    "C2": "sha256:7d27ce399140c7b4b5101b556265fd0cff367ea6925ac85333a3342957b1a050",
+    "G": "sha256:da8a958865ed3a081742a042a8280a553d146a096ce8fc71c101dede6afb92fd",
+    "S": {
+      "exposeId": "recovery_moment",
+      "properties": [
+        {
+          "groups": [
+            {
+              "Sx": "576",
+              "group": "",
+              "k": 8
+            }
+          ],
+          "n": 8,
+          "property": "mean",
+          "propertyId": "000:mean:amount"
+        },
+        {
+          "groups": [
+            {
+              "binCounts": [
+                1,
+                2,
+                5
+              ],
+              "group": "",
+              "k": 8
+            }
+          ],
+          "n": 8,
+          "property": "marginalHistogram",
+          "propertyId": "001:marginalHistogram:amount"
+        },
+        {
+          "groups": [
+            {
+              "group": "",
+              "k": 8,
+              "support": [
+                "ie",
+                "uk"
+              ]
+            }
+          ],
+          "n": 8,
+          "property": "support",
+          "propertyId": "002:support:market"
+        },
+        {
+          "groups": [
+            {
+              "Sx": "256",
+              "group": "ie",
+              "k": 4
+            },
+            {
+              "Sx": "320",
+              "group": "uk",
+              "k": 4
+            }
+          ],
+          "n": 8,
+          "property": "mean",
+          "propertyId": "003:mean:amount@market"
+        },
+        {
+          "groups": [
+            {
+              "Sx": "576",
+              "Sxx": "52224",
+              "Sxy": "52224",
+              "Sy": "576",
+              "Syy": "52224",
+              "group": "",
+              "k": 8
+            }
+          ],
+          "n": 8,
+          "property": "correlation",
+          "propertyId": "004:correlation:amount+attempts"
+        },
+        {
+          "groups": [
+            {
+              "group": "",
+              "k": 8,
+              "quantileAtOrBelow": 4,
+              "quantileBelow": 3,
+              "quantileWitness": "64"
+            }
+          ],
+          "n": 8,
+          "property": "quantile",
+          "propertyId": "005:quantile:amount"
+        }
+      ],
+      "recordCount": 8
+    },
+    "committedAt": "2026-09-01T00:00:00.000Z",
+    "exposeId": "recovery_moment",
+    "recordCount": 8,
+    "slice": {
+      "firstLine": 1,
+      "lastLine": 8,
+      "uri": "file:///committed.ndjson"
+    },
+    "stateOrdinal": 1
+  }
+}

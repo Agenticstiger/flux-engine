@@ -1,0 +1,18 @@
+usage: fluxsim boundary [-h] <command> ...
+
+Run where the real records are. What leaves is a document of aggregates, never
+a record: `commit` writes it for one table.
+
+examples:
+  # fix the owner's records for one table and write the document that may leave
+  fluxsim boundary commit ./bundle \
+      --committed-slice payment_recovery_moment=file:///data/slice.ndjson \
+      -o ./payment_recovery_moment.boundary-state.json
+
+options:
+  -h, --help  show this help message and exit
+
+commands:
+  commit      write what leaves the owner's side of the fidelity check
+
+docs: https://agenticstiger.github.io/flux/engine/reference/cli/boundary.html

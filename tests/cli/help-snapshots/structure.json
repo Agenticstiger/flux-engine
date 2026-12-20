@@ -88,6 +88,7 @@
           "run",
           "verify",
           "ship",
+          "boundary",
           "replay",
           "sample",
           "clone",
@@ -132,6 +133,10 @@
           {
             "name": "ship",
             "help": "the fidelity gate, then the evidence pack"
+          },
+          {
+            "name": "boundary",
+            "help": "the owner's side of the fidelity check: commit"
           },
           {
             "name": "replay",
@@ -2233,6 +2238,219 @@
         "required": false,
         "help": "raise the memory DuckDB may use for the consumer queries above the engine's 1GiB, up to 16GiB, such as 4GiB, for a bundle that declares no limits.memory; a bundle's own value is kept and may only lower the ceiling",
         "metavar": "SIZE",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--state-dir"
+        ],
+        "dest": "state_dir",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "run-state directory (default: ./.flux)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "-j",
+          "--json"
+        ],
+        "dest": "json",
+        "nargs": 0,
+        "const": "True",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
+  "fluxsim boundary": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim boundary",
+    "usage": null,
+    "description": "Run where the real records are. What leaves is a document of aggregates, never a record: `commit` writes it for one table.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {},
+    "examples": [
+      {
+        "command": "fluxsim boundary commit ./bundle \\\n    --committed-slice payment_recovery_moment=file:///data/slice.ndjson \\\n    -o ./payment_recovery_moment.boundary-state.json",
+        "note": "fix the owner's records for one table and write the document that may leave"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/boundary.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_SubParsersAction",
+        "option_strings": [],
+        "dest": "boundary_command",
+        "nargs": "A...",
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": null,
+        "metavar": "<command>",
+        "choices": [
+          "commit"
+        ],
+        "commands": [
+          {
+            "name": "commit",
+            "help": "write what leaves the owner's side of the fidelity check"
+          }
+        ]
+      }
+    ]
+  },
+  "fluxsim boundary commit": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim boundary commit",
+    "usage": null,
+    "description": "Run on the owner's side, where the real records are. Fix one table's records as a committed state and write what may leave the boundary as one JSON document that names its format (SEAM-FIDELITY-SPEC section 4): the derived statistic, the commitment to the statistic, the state ordinal, the record count and the commitment time. It holds no record and no blinding value, and the blinding value stays in the state directory. The state is the one verify and ship form over the same slice and state directory, so one record set has one ordinal and one commitment; writing the document asks no question of the check budget. It reads the bundle for the table's declarations and never a run. The document is written to a new name: a name that exists, a link and a directory are refused. The slice is opened as a regular file only (a link, a pipe, a device and a directory are refused) and read up to --max-slice-bytes.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'boundary-commit'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim boundary commit ./bundle \\\n    --committed-slice payment_recovery_moment=file:///data/slice.ndjson \\\n    -o ./payment_recovery_moment.boundary-state.json",
+        "note": "fix the owner's records for one table and write the document that may leave"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/boundary.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [],
+        "dest": "bundle",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "path to the FLUX bundle directory",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_AppendAction",
+        "option_strings": [
+          "--committed-slice"
+        ],
+        "dest": "committed_slice",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_kv_pair_type",
+        "required": true,
+        "help": "the owner's records for one table, as EXPOSE_ID=file://PATH, once; the table's bundle declares a fidelity block; the file holds one JSON object per line, keyed by the expose's contract column names (e.g. {\"subscriber_id\": \"s-1\", \"amount\": \"12.50\"})",
+        "metavar": "EXPOSE_ID=file://PATH",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "-o",
+          "--out"
+        ],
+        "dest": "out",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "where to write the document; a name that exists is refused, and its directory is not made",
+        "metavar": "FILE",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--simulation-id"
+        ],
+        "dest": "simulation_id",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "which Simulation document to resolve (default: the bundle's only one)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--committed-at"
+        ],
+        "dest": "committed_at",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "when the owner fixed these records, as an RFC 3339 instant; it dates the state the first time this record set is committed in the state directory. A record set the directory already holds keeps the time it was given, and a different time declared for it is refused; without the option the time the directory holds is used, or the instant of the first commit",
+        "metavar": "RFC3339",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--max-slice-bytes"
+        ],
+        "dest": "max_slice_bytes",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "int",
+        "required": false,
+        "help": "read at most N bytes of the slice and refuse a larger file (default: 67108864). The file is held whole and parsed, which takes about ten times its size in memory for typical records and up to about fifty for lines of many small containers",
+        "metavar": "N",
         "choices": null
       },
       {

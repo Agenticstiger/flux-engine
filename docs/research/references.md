@@ -623,7 +623,7 @@ Cited in: [ADR 0010](../adr/0010-faster-generation-through-a-second-kernel.md) (
 
 in-toto. in-toto Attestation Framework: the Statement layer, version 1. [github.com/in-toto/attestation/blob/main/spec/v1/statemen...](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md); read 2026-12-18
 
-Cited in: [ADR 0006](../adr/0006-input-digest-is-a-closed-set.md) (compares), [The evidence pack, and what it does not claim](../explanation/the-evidence-pack.md), [MODEL-LOCK-SPEC](../spec/MODEL-LOCK-SPEC.md), [PRIVACY-STATEMENT-SPEC](../spec/PRIVACY-STATEMENT-SPEC.md).
+Cited in: [ADR 0006](../adr/0006-input-digest-is-a-closed-set.md) (compares), [ADR 0048](../adr/0048-a-boundary-state-is-written-as-one-document-that-names-its-format.md) (compares), [The evidence pack, and what it does not claim](../explanation/the-evidence-pack.md), [MODEL-LOCK-SPEC](../spec/MODEL-LOCK-SPEC.md), [PRIVACY-STATEMENT-SPEC](../spec/PRIVACY-STATEMENT-SPEC.md).
 
 ### iso8601
 
@@ -695,7 +695,7 @@ Cited in: [ADR 0003](../adr/0003-sdv-bsl-and-aggregate-only-rule.md) (context).
 
 OpenLineage. OpenLineage: facets and extensibility. [openlineage.io/docs/spec/facets](https://openlineage.io/docs/spec/facets/); read 2026-12-18
 
-Cited in: [ADR 0006](../adr/0006-input-digest-is-a-closed-set.md) (adopts), [PARAMETER-REGISTER-SPEC](../spec/PARAMETER-REGISTER-SPEC.md), [PROFILE-SPEC](../spec/PROFILE-SPEC.md), [SCORECARD-SPEC](../spec/SCORECARD-SPEC.md).
+Cited in: [ADR 0006](../adr/0006-input-digest-is-a-closed-set.md) (adopts), [ADR 0048](../adr/0048-a-boundary-state-is-written-as-one-document-that-names-its-format.md) (adopts), [PARAMETER-REGISTER-SPEC](../spec/PARAMETER-REGISTER-SPEC.md), [PROFILE-SPEC](../spec/PROFILE-SPEC.md), [SCORECARD-SPEC](../spec/SCORECARD-SPEC.md).
 
 ### pyentrypoints
 

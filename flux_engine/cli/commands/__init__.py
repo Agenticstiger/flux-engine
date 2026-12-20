@@ -17,6 +17,7 @@ from __future__ import annotations
 from flux_engine.cli.commands import (
     accuracy,
     apply,
+    boundary,
     calibrate,
     clone,
     describe,
@@ -47,6 +48,7 @@ COMMANDS = (
     run,
     verify,
     ship,
+    boundary,
     replay,
     sample,
     clone,
