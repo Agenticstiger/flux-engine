@@ -553,7 +553,7 @@ def test_a_resume_reads_the_bundle_and_state_directory_it_is_given(tmp_path: Pat
     shutil.move(str(own.bundle), moved_bundle)
     shutil.move(str(own.state), moved_state)
     stale = target_of(broker)
-    with pytest.raises(FluxError):
+    with pytest.raises(TargetRefused, match="is not in the state directory"):
         stale.attach(clone)
     stale.close()
     given = target_of(broker)
@@ -684,3 +684,38 @@ def test_the_gate_of_an_external_audience_names_the_clones_profile_option(
     assert "--to-opt profile=FILE" in str(caught.value) and "--profile must" not in str(
         caught.value
     )
+
+
+def test_a_run_that_is_not_the_clones_is_refused_before_the_gate_reads_it(tmp_path: Path) -> None:
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    one = build(tmp_path / "a")
+    other = build(tmp_path / "b", last_day="2024-06-01")
+    assert one.run_id != other.run_id or one.state != other.state
+    broker = FakeBroker()
+    clone = run(one, tmp_path, broker, ticks=1)
+    again = target_of(broker)
+    with pytest.raises(TargetRefused, match="state directory"):
+        again.attach(clone, bundle=other.bundle, state_dir=other.state)
+    again.close()
+    assert [r["tick"] for r in progress_records(broker, only_progress_topic(broker))] == [1]
+
+
+def test_a_state_directory_whose_run_digest_is_another_is_refused_before_the_gate(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    import shutil
+
+    broker = FakeBroker()
+    clone = run(recorded, tmp_path, broker, ticks=1)
+    copy = tmp_path / "copy"
+    shutil.copytree(recorded.state, copy)
+    path = copy / "runs" / recorded.run_id / "run-digest.json"
+    document = json.loads(path.read_text())
+    document["kernelVersion"] = "9.9.9"
+    path.write_text(json.dumps(document))
+    again = target_of(broker)
+    with pytest.raises(TargetRefused, match="not the run this clone was made from"):
+        again.attach(clone, state_dir=copy)
+    again.close()
+    assert not any(call[0] in ("describe", "producer") for call in broker.calls[-4:])

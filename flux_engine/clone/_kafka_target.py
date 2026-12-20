@@ -266,6 +266,7 @@ class KafkaRowTarget:
             source["stateDir"] if source["stateDir"] is not None else ".flux"
         )
         run_id = str(source["runId"])
+        self._require_the_clones_run(state, run_id, manifest)
         simulation_id = self._simulation_id(bundle, source["simulationId"])
         output_digests = self._gate(state, run_id, bundle)
         self._shapes = self._shape_streams(bundle, simulation_id, state, run_id)
@@ -322,6 +323,34 @@ class KafkaRowTarget:
             for name in self._streams:
                 held[name] = self._verified(directory, name, tick)
             self.tick(tick, held, leaves[tick])
+
+    @staticmethod
+    def _require_the_clones_run(state: Path, run_id: str, manifest: Mapping[str, Any]) -> None:
+        """Refuse a run that is not the one the clone was made from, before the gate reads it.
+
+        A resume may name another state directory, and the gate and the shapes are the run's: the
+        digest of the run's ``run-digest.json`` is the clone's ``genesis``, so a send that is checked
+        against another run never starts. The clone's own check, later, says the same of the bundle.
+        """
+        from flux_engine.core.digest import digest_of_document
+        from flux_engine.stages.errors import FLX_2109
+        from flux_engine.stages.layout import RUN_FILE_REMEDY, RunLayout, read_json_object
+
+        layout = RunLayout.for_state_dir(state, run_id)
+        try:
+            recorded = read_json_object(
+                layout.run_digest_path, code=FLX_2109, remedy=RUN_FILE_REMEDY
+            )
+        except (FluxError, OSError):
+            raise TargetRefused(
+                f"the run {run_id} of this clone is not in the state directory {state}, or its "
+                "run-digest.json cannot be read: give --state-dir of the clone's run"
+            ) from None
+        if digest_of_document(dict(recorded), subject="runDigest").value != manifest["genesis"]:
+            raise TargetRefused(
+                "the run in the state directory is not the run this clone was made from, so the "
+                "gate would be read from another run: give the state directory of the clone's run"
+            )
 
     @staticmethod
     def _verified(directory: Any, name: str, tick: int) -> bytes:
