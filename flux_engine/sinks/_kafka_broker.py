@@ -87,6 +87,13 @@ PACED_PRODUCER: Mapping[str, Any] = {"linger.ms": 5}
 
 #: A producer drains its delivery reports once for this many records, and when its queue is full.
 POLL_EVERY = 1000
+#: The partition argument that leaves the choice to the producer's partitioner.
+_ANY_PARTITION = -1
+# A record is queued with positional arguments, which the client parses faster than keywords: its
+# ``produce`` takes (topic, value, key, partition, callback, on_delivery, timestamp, headers). The
+# delivery callback goes in the fifth place: the sixth is its alias, which the client reads only
+# when the fifth is missing, and a ``None`` there counts as given. A test queues a record in every
+# place on librdkafka's mock cluster, so a client that moves one fails there.
 FULL_QUEUE_WAIT = 0.05
 #: How many times in all a transaction call is made while the client calls its error retriable.
 TXN_ATTEMPTS = 3
@@ -226,6 +233,20 @@ class TxnProducer(Protocol):
         headers: Sequence[Tuple[str, bytes]],
     ) -> None:
         """Queue one record; raises when a delivery already failed."""
+
+    def produce_many(
+        self,
+        topic: str,
+        keys: Sequence[bytes],
+        values: Sequence[Optional[bytes]],
+        timestamps: Sequence[int],
+        headers: Sequence[Sequence[Tuple[str, bytes]]],
+    ) -> None:
+        """Queue a chunk of records, in order, as :meth:`produce` queues each of them.
+
+        The same stops hold: a failed delivery, a record the client refuses, or a queue that stays
+        full ends the chunk at that record, and the records before it stay queued.
+        """
 
     def commit(self, *, topic: str, records: int, metadata: str) -> None:
         """Flush, add the stream's progress to the transaction and commit it.
@@ -844,6 +865,47 @@ class ConfluentBroker:
         _SCRUBBER.owners.discard(self)
 
 
+def _queue_chunk(
+    txn: "_ConfluentTxn",
+    topic: str,
+    keys: Sequence[bytes],
+    values: Sequence[Optional[bytes]],
+    timestamps: Sequence[int],
+    headers: Sequence[Sequence[Tuple[str, bytes]]],
+) -> None:
+    """Queue the records of a chunk, in order, with the client's positional call.
+
+    A failed delivery is looked for before every record. Deliveries are reported, and so failures
+    can appear, only when the client is polled, which happens after every :data:`POLL_EVERY`-th
+    record counted by the producer: the chunk is cut at those records, so a failure is seen before
+    the next record, as it is when a record is queued on its own.
+    """
+    send, on_delivery, failures = txn._send, txn._on_delivery, txn._failures
+    total = len(keys)
+    at = 0
+    while at < total:
+        stop = min(total, at + POLL_EVERY - txn._queued % POLL_EVERY)
+        queued = 0
+        try:
+            for key, value, stamp, header in zip(
+                keys[at:stop], values[at:stop], timestamps[at:stop], headers[at:stop], strict=True
+            ):
+                if failures:
+                    txn._raise_failures()
+                try:
+                    send(topic, value, key, _ANY_PARTITION, on_delivery, None, stamp, list(header))
+                except BufferError:
+                    txn._send_when_room(topic, key, value, stamp, header)
+                except Exception as exc:  # noqa: BLE001
+                    raise txn._classed(exc, "could not queue a record", error_class(exc)) from None
+                queued += 1
+        finally:
+            txn._queued += queued
+        if txn._queued % POLL_EVERY == 0:
+            txn._producer.poll(0)
+        at = stop
+
+
 class _ConfluentTxn:
     """:class:`TxnProducer` over one ``Producer`` and the group consumer that names its offsets.
 
@@ -992,25 +1054,21 @@ class _ConfluentTxn:
         timestamp_ms: int,
         headers: Sequence[Tuple[str, bytes]],
     ) -> None:
+        self.produce_many(topic, (key,), (value,), (timestamp_ms,), (headers,))
+
+    def produce_many(
+        self,
+        topic: str,
+        keys: Sequence[bytes],
+        values: Sequence[Optional[bytes]],
+        timestamps: Sequence[int],
+        headers: Sequence[Sequence[Tuple[str, bytes]]],
+    ) -> None:
+        total = len(keys)
+        if not total == len(values) == len(timestamps) == len(headers):
+            raise ValueError("a chunk of records needs a value, a time and headers for each key")
         self._require_usable()
-        if self._failures:
-            self._raise_failures()
-        try:
-            self._send(
-                topic,
-                key=key,
-                value=value,
-                timestamp=timestamp_ms,
-                headers=list(headers),
-                on_delivery=self._on_delivery,
-            )
-        except BufferError:
-            self._send_when_room(topic, key, value, timestamp_ms, headers)
-        except Exception as exc:  # noqa: BLE001
-            raise self._classed(exc, "could not queue a record", error_class(exc)) from None
-        self._queued += 1
-        if self._queued % POLL_EVERY == 0:
-            self._producer.poll(0)
+        _queue_chunk(self, topic, keys, values, timestamps, headers)
 
     def _send_when_room(
         self,
@@ -1037,11 +1095,13 @@ class _ConfluentTxn:
             try:
                 self._send(
                     topic,
-                    key=key,
-                    value=value,
-                    timestamp=timestamp_ms,
-                    headers=list(headers),
-                    on_delivery=self._on_delivery,
+                    value,
+                    key,
+                    _ANY_PARTITION,
+                    self._on_delivery,
+                    None,
+                    timestamp_ms,
+                    list(headers),
                 )
                 return
             except BufferError:
