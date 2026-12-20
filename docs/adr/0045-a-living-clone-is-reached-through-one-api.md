@@ -441,4 +441,3 @@ its description and is reviewed against this table before it merges.
   gate refuses a run with no grade before a topic is made and, in `clone up`, before the clone directory is made (the
   genesis run stays, as a record of its own). Denial of service (a topic that would delete the stream, or a
   progress topic that can be compacted away): each is refused before a record is sent.
-
