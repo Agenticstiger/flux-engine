@@ -326,12 +326,19 @@ def _rows_of(
             ) from None
         except FluxError:
             raise
-        except (ValueError, RecursionError):
+        except RecursionError:
             if not strict:
                 raise
             raise FluxError(
                 FLX_5035,
-                f"{where} at {path} line {number} holds an integer too long or nesting too deep to read",
+                f"{where} at {path} line {number} nests deeper than {_MAX_RECORD_DEPTH} levels",
+            ) from None
+        except ValueError:
+            if not strict:
+                raise
+            raise FluxError(
+                FLX_5035,
+                f"{where} at {path} line {number} holds an integer too long to read",
             ) from None
         if not isinstance(record, dict):
             raise FluxError(

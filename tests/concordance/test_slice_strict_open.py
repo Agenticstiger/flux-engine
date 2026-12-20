@@ -273,3 +273,28 @@ def test_keys_that_are_one_key_after_normalisation_are_refused_in_a_line(tmp_pat
         read_slice(f"file://{path}", max_bytes=10_000_000)
     assert caught.value.code.code == "FLX-5035"
     assert "line 1" in str(caught.value) and "repeats a key" in str(caught.value)
+
+
+def test_a_line_the_parser_cannot_nest_is_refused_as_nested_on_every_interpreter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The depth an interpreter can parse differs; the refusal and its wording do not."""
+    import json
+
+    def too_deep(*args: object, **kwargs: object) -> None:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    path = _slice(tmp_path, GOOD + '{"a": 1}\n')
+    monkeypatch.setattr(json, "loads", too_deep)
+    with pytest.raises(FluxError) as caught:
+        read_slice(f"file://{path}", max_bytes=10_000_000)
+    assert caught.value.code.code == "FLX-5035"
+    assert "line 1" in str(caught.value) and "nests deeper" in str(caught.value)
+
+
+def test_an_integer_too_long_to_read_is_refused_as_an_integer(tmp_path: Path) -> None:
+    path = _slice(tmp_path, GOOD + '{"a": ' + "9" * 5000 + "}\n")
+    with pytest.raises(FluxError) as caught:
+        read_slice(f"file://{path}", max_bytes=10_000_000)
+    assert caught.value.code.code == "FLX-5035"
+    assert "line 3" in str(caught.value) and "integer too long" in str(caught.value)
