@@ -4503,6 +4503,19 @@ def _generate_emits(
         planned_emits[index].expose.expose_id: (plan, planned_emits[index].expose)
         for index, plan in parallel.items()
     }
+    # The columns each parent's children read through a date set a slice at a time: an emit made
+    # whole in this process keeps them for its children (``lifetimes.offer``). A run whose plans
+    # set no column by a rule asks nothing, and loads nothing for it.
+    needs: Mapping[str, Sequence[Tuple[str, Optional[str], str]]] = {}
+    if any(
+        planned.plan is not None and planned.plan.rules is not None and planned.plan.rules.order
+        for planned in planned_emits
+    ):
+        from flux_engine.generator import lifetimes
+
+        needs = lifetimes.wanted(
+            planned.plan for planned in planned_emits if planned.plan is not None
+        )
     with run_pool(
         pooled, root=root, workers=workers_for(total, jobs) if parallel else 1, early=early
     ) as (pool, processes):
@@ -4525,6 +4538,9 @@ def _generate_emits(
                 shard=shard,
                 generator=(generators or {}).get(resolved.expose_id),
                 defer_plugin=defer_plugins,
+                needs=(
+                    needs.get(planned.plan.expose.expose_id, ()) if planned.plan is not None else ()
+                ),
             )
             for index, (resolved, digests, planned, compiled) in enumerate(
                 zip(
@@ -4551,11 +4567,15 @@ def _generate_emit(
     shard: Optional[Tuple[int, int]] = None,
     generator: Optional[LoadedGenerator] = None,
     defer_plugin: bool = False,
+    needs: Sequence[Tuple[str, Optional[str], str]] = (),
 ) -> EmitOutcome:
     """Produce one planned emit's rows, from declared statistics or from the run.
 
     *framed* is the emit's slices in the run's pool, when the pool has them; the
     rows and framed lines are then joined from it. Without it the rows are made here.
+    *needs* are the columns of this emit that its children read through a date set a slice at a
+    time: an emit made whole here keeps them for those children
+    (:func:`~flux_engine.generator.lifetimes.offer`).
     """
     expose, plan, mapping = planned.expose, planned.plan, planned.mapping
     rows: Tuple[Tuple[Any, ...], ...] = ()
@@ -4598,7 +4618,12 @@ def _generate_emit(
         else:
             dates = new_tally(plan)
             with span(f"emit {name}"):
-                rows = written_rows(plan, generate_rows(plan, root=root, tally=dates))
+                made = generate_rows(plan, root=root, tally=dates)
+                if needs:
+                    from flux_engine.generator import lifetimes
+
+                    lifetimes.offer(plan, made, root, needs)
+                rows = written_rows(plan, made)
     else:
         assert mapping is not None  # `_plan_emit` yields a plan or a mapping, never neither
         with span(f"emit {name}"):

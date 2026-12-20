@@ -303,8 +303,10 @@ below the bar with the share it holds on.
   origin/main, and the same bundle with the keys, whose rows move.
 - A date set here is drawn after the row's cells, as every rule over a link is. The column path of
   kernel `0.2.0` draws the cells. A date within the lifetime of one link, with no offset, rates or
-  target, is then set for the whole slice at once; any other is set row by row. Its rows are the per-row
-  path's either way, which a test compares for each construct.
+  target, is then set for the whole slice at once; any other is set row by row. A slice set at once
+  reads its parents' lifetimes from the parent emit when the run made that emit whole in the same
+  process, and makes the parent rows it reaches otherwise. Its rows are the per-row path's either way,
+  which a test compares for each construct.
 - A child of a parent whose lifetime lies before the window is dated inside that lifetime, so outside
   the window. Picking such a parent at all is a matter of how many children a parent has, which the
   record on temporal rates takes up.
