@@ -662,6 +662,7 @@ def test_a_to_opt_that_is_no_pair_names_the_right_flag(
 def test_a_clone_up_refused_by_the_gate_leaves_the_run_and_no_clone_directory(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    pytest.importorskip("confluent_kafka", reason="the command builds the real Kafka client")
     monkeypatch.undo()
     monkeypatch.chdir(tmp_path)
     argv = ["clone", "up", "--ticks", "1", "--clone-dir", "c", "--state-dir", "s"]
