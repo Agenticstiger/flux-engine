@@ -5821,12 +5821,32 @@ def apply_rules(
         return apply_rules_whole(plan, rows, root)
     if plan.counter_based and rows:
         try:
-            done = _apply_on_arrays(plan, rows, start, root)
+            done = _apply_on_arrays(plan, rows, start, root, tally)
         except Exception:
             done = None
         if done is not None:
             return done
     return _apply_by_rows(plan, rows, start, root, tally)
+
+
+def apply_rules_at(
+    plan: "GeneratorPlan",
+    rows: Sequence[Tuple[Any, ...]],
+    numbers: Sequence[int],
+    root: Optional["SeedTreeRoot"] = None,
+) -> Optional[Tuple[Tuple[Any, ...], ...]]:
+    """*rows*, the rows of *plan* numbered *numbers*, with every determined column set; or ``None``.
+
+    What :func:`apply_rules` makes for rows that need not lie side by side, set a rule at a time on
+    arrays (:func:`_apply_on_arrays`). ``None`` where the array path does not take the rows, or
+    meets an error in them: the caller sets each run of rows that count up by one, as a slice.
+    """
+    if not plan.counter_based or not rows or (plan.rules is not None and plan.rules.windowed):
+        return None
+    try:
+        return _apply_on_arrays(plan, rows, numbers[0], root, None, numbers)
+    except Exception:
+        return None
 
 
 def apply_rules_whole(
@@ -5904,22 +5924,29 @@ def _apply_on_arrays(
     rows: Sequence[Tuple[Any, ...]],
     start: int,
     root: Optional["SeedTreeRoot"],
+    tally: Optional[DatesTally] = None,
+    numbers: Optional[Sequence[int]] = None,
 ) -> Optional[Tuple[Tuple[Any, ...], ...]]:
     """The rules a step at a time over the whole slice, or ``None`` when it is the rows'.
 
-    No rule reads another row (a plan with a rule that reads through a link is the rows'), so a
+    The rows are numbered *start* onward, or *numbers* where they do not lie side by side. No
+    rule reads another row of the expose (a plan with a rule that reads through a link is the
+    rows', but for a ``within`` entry, whose parent rows no step of this pass sets), so a
     step set for every row at once leaves each row what setting it row by row would. A ``derive`` whose texts :mod:`~flux_engine.generator.rulearrays`
     evaluates, and whose results fit, is computed on scaled integers; any other ``derive`` is
     set per row, for its step alone. A dependency draws once per distinct key. A dependency that
-    draws NULLs per row, or sets a foreign key, takes the whole slice to the per-row path.
+    draws NULLs per row, or sets a foreign key, takes the whole slice to the per-row path, and so
+    does a date within lifetimes that :mod:`~flux_engine.generator.datearrays` does not take.
+    What a *tally* counts is added only when every step has been set.
     """
+    from flux_engine.generator.datearrays import takes, within_column
     from flux_engine.generator.rulearrays import Evaluator, Unfit
 
     rules = plan.rules
     assert rules is not None
     if (
         any(
-            rule.paths
+            (rule.paths and rule.within is None)
             or rule.summary
             or rule.duration is not None
             or rule.previous
@@ -5941,7 +5968,11 @@ def _apply_on_arrays(
             dependency.null_rows is not None or dependency.driver is not None
         ):
             return None
+        if step.within is not None and not takes(step, plan):
+            return None
     count = len(rows)
+    if numbers is None:
+        numbers = range(start, start + count)
     cols: List[Sequence[Any]] = list(zip(*rows, strict=True))
     columns = rules.model.exposes[rules.expose_id].columns
     names = {index: name for name, index in compiled.index.items()}
@@ -5950,18 +5981,31 @@ def _apply_on_arrays(
     )
     context = _Pass(plan, root)
     keys: Dict[str, List[Optional[str]]] = {}
+    counted: List[Dict[Tuple[str, str], int]] = []
     for step in steps:
         if step.dependency is not None:
             cols[step.position] = _dependency_column(step, cols, context, keys)
+        elif step.within is not None:
+            try:
+                cols[step.position], found = within_column(
+                    step, cols, compiled.index, numbers, context
+                )
+            except Unfit:
+                return None
+            counted.append(found)
         else:
             try:
                 column = _derive_column(step, cols, evaluator, start)
             except Unfit:
                 column = None
             if column is None:
-                column = _derive_by_rows(step, compiled.index, cols, start)
+                column = _derive_by_rows(step, compiled.index, cols, numbers)
             cols[step.position] = column
         evaluator.forget(names[step.position])
+    if tally is not None:
+        for found in counted:
+            for (fact, outcome), rows_counted in found.items():
+                tally.add_many(fact, outcome, rows_counted)
     return tuple(zip(*cols, strict=True))
 
 
@@ -6038,13 +6082,13 @@ def _derive_column(
 
 
 def _derive_by_rows(
-    step: _Step, index: Mapping[str, int], cols: Sequence[Sequence[Any]], start: int
+    step: _Step, index: Mapping[str, int], cols: Sequence[Sequence[Any]], numbers: Sequence[int]
 ) -> List[Any]:
     """*step*'s column set row by row, exactly: the per-row path's own function, for one step."""
     column = list(cols[step.position])
     for offset, row in enumerate(zip(*cols, strict=True)):
         values = list(row)
-        _apply_step(step, _Values(index, values, start + offset), values, start + offset)
+        _apply_step(step, _Values(index, values, numbers[offset]), values, numbers[offset])
         column[offset] = values[step.position]
     return column
 

@@ -804,6 +804,11 @@ class DatesTally:
         """Count one row of *fact* as *outcome*."""
         self.counts.setdefault(fact, dict.fromkeys(self.outcomes, 0))[outcome] += 1
 
+    def add_many(self, fact: str, outcome: str, count: int) -> None:
+        """Count *count* rows of *fact* as *outcome*; a *count* of 0 counts nothing and adds no fact."""
+        if count:
+            self.counts.setdefault(fact, dict.fromkeys(self.outcomes, 0))[outcome] += count
+
     def add_rule(self, rule: str, outcome: str) -> None:
         """Count one row of the rule *rule* as *outcome* (one of :data:`RULE_OUTCOMES`)."""
         self.rule_counts.setdefault(rule, dict.fromkeys(RULE_OUTCOMES, 0))[outcome] += 1
