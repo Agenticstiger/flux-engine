@@ -44,6 +44,7 @@ __all__ = [
     "afford",
     "builds",
     "clear",
+    "handed",
     "recording",
     "seed",
     "table",
@@ -186,6 +187,15 @@ def seed(tables: Mapping[str, Mapping[Key, Any]]) -> None:
     """Hold *tables* in this process, as a worker does with the ones its run's pool started with."""
     for memo, found in tables.items():
         _HANDED.setdefault(memo, {}).update(found)
+
+
+def handed(memo: str, key: Key) -> Any:
+    """The table under *key* that this process was handed, or ``None``; it never builds one.
+
+    For a reader that may use a table when it has one and has no use for the work of making it:
+    a process that was handed none, such as a run with one job, reads as it always did.
+    """
+    return _HANDED.get(memo, {}).get(key)
 
 
 def afford(value: Any) -> bool:
