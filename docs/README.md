@@ -25,7 +25,8 @@ gives a short definition of each main term.
 
 - **Understand what FLUX is, with no code.** Read [FLUX in plain words](./explanation/in-plain-words.md): what it makes, what you get from a run, and what it does not claim.
 - **Try it in five minutes.** Follow [First evidence pack in five minutes](./tutorial/first-evidence-pack.md): make a small project, run it, and pack the evidence. It needs [uv](https://docs.astral.sh/uv/) and nothing else.
-- **Check what a run can and cannot claim.** Read [The evidence pack, and what it does not claim](./explanation/the-evidence-pack.md): what a reviewer can check offline, and what the pack leaves unsaid.
+- **See a world carry on, day by day.** Follow [A living clone, tick by tick](./tutorial/a-living-clone.md): start a clone of a small lending library, step it forward and check its record. It needs the `fluxsim` command and an empty directory.
+- **Check what a run can and cannot claim.** Read [The evidence pack, and what it does not claim](./explanation/the-evidence-pack.md): what a reviewer can check offline, and what the pack leaves unsaid. [What a profile publishes, and what a run can claim](./explanation/what-a-profile-publishes.md) says what a privacy grade means.
 - **Build or change a bundle.** Open the [how-to guides](./how-to/README.md): one guide for each job, from modelling customers to shipping a run. To see how the parts fit first, read [Architecture and patterns](./explanation/architecture.md).
 - **Look something up.** Use the [reference](./reference/README.md): the command line, every error code, the Python API, the schemas and the [glossary](./reference/glossary.md).
 - **See the sources and the measurements.** Open the [research section](./research/README.md): the published work the engine builds on, benchmark results with the commands to repeat them, and how to cite the engine.
@@ -34,10 +35,10 @@ gives a short definition of each main term.
 
 | You want to | Go to | It is |
 |---|---|---|
-| Learn by doing | [Tutorial](./tutorial/README.md) | A lesson that works the first time. |
+| Learn by doing | [Tutorial](./tutorial/README.md) | Lessons that work the first time. |
 | Get a job done | [How-to guides](./how-to/README.md) | Steps for one goal, for a reader who knows the basics. |
 | Look something up | [Reference](./reference/README.md) | The command line, every error code, the Python API, the schemas. |
-| Understand why | [Explanation](./explanation/README.md) | Background: the architecture, the loop, determinism, the seam, the evidence pack, running offline, and where FLUX fits among other tools. |
+| Understand why | [Explanation](./explanation/README.md) | Background: the architecture, the loop, determinism, how columns go together, time and clones, the seam, the evidence pack, privacy grades, running offline, and where FLUX fits among other tools. |
 | Read the rules | [Specifications](./spec/README.md) | What the engine must do, rule by rule: the kernel, the seam, the expression languages, the profile and the scores. |
 | See why it was decided | [Decision records](./adr/README.md) | One record per design decision, with what else was considered. |
 | Read the sources | [Research](./research/README.md) | The published work the engine builds on, how it compares, measured results with the commands to repeat them, and how to cite it. |
