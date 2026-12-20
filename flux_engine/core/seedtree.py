@@ -915,20 +915,29 @@ class SeedPathLedger:
     def __len__(self) -> int:
         return len(self._paths)
 
+    def _render(self) -> Tuple[Tuple[SeedPath, ...], bytes]:
+        """The sorted paths and the file's bytes: two readings of one sort over one line per path.
+
+        Every label here is one path's, so :func:`seed_paths_bytes` has no two paths of one
+        label to choose between, and the lines are worked out once and dropped.
+        """
+        if self._sorted is None or self._bytes is None:
+            lines = sorted(
+                ((canonical_bytes(list(path)), path) for path in self._paths.values()),
+                key=lambda pair: pair[0],
+            )
+            self._sorted = tuple(path for _, path in lines)
+            self._bytes = b"".join(line + b"\n" for line, _ in lines)
+        return self._sorted, self._bytes
+
     @property
     def paths(self) -> Tuple[SeedPath, ...]:
         """Every recorded path, in ``seed-paths.ndjson`` order."""
-        if self._sorted is None:
-            self._sorted = tuple(
-                sorted(self._paths.values(), key=lambda path: canonical_bytes(list(path)))
-            )
-        return self._sorted
+        return self._render()[0]
 
     def ndjson_bytes(self) -> bytes:
         """The exact bytes of this ledger's ``seed-paths.ndjson``."""
-        if self._bytes is None:
-            self._bytes = seed_paths_bytes(self._paths.values())
-        return self._bytes
+        return self._render()[1]
 
     def digest(self) -> str:
         """``seedTreeDigest``: the raw-bytes digest of :meth:`ndjson_bytes`."""

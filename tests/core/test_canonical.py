@@ -576,3 +576,247 @@ def test_the_canonical_form_is_flux_stats_own() -> None:
     assert engine.coerce_key is shared.coerce_key
     assert engine.FLX_1001 is shared.FLX_1001
     assert engine.JCS_MAX_SAFE_INTEGER == shared.JCS_MAX_SAFE_INTEGER
+
+
+# ---------------------------------------------------------------------------
+# The ASCII shortcut writes the bytes RFC 8785 writes.
+# ---------------------------------------------------------------------------
+
+_ASCII_TEXT = st.text(alphabet=st.characters(max_codepoint=0x7F), max_size=12)
+_ANY_TEXT = st.text(max_size=12)
+_SAFE_INTS = st.integers(min_value=-JCS_MAX_SAFE_INTEGER, max_value=JCS_MAX_SAFE_INTEGER)
+
+
+def _documents(text: "st.SearchStrategy[str]") -> "st.SearchStrategy[Any]":
+    scalars = st.one_of(st.none(), st.booleans(), _SAFE_INTS, text)
+    return st.recursive(
+        scalars,
+        lambda inner: st.one_of(
+            st.lists(inner, max_size=4), st.dictionaries(text, inner, max_size=4)
+        ),
+        max_leaves=20,
+    )
+
+
+def _assert_rfc_8785_bytes(document: Any) -> None:
+    from flux_engine.core.canonical import _jcs_bytes
+
+    assert canonical_bytes(document) == _jcs_bytes(canonicalise(document))
+
+
+@given(_documents(_ASCII_TEXT))
+def test_the_bytes_of_an_ascii_document_are_rfc_8785s(document: Any) -> None:
+    _assert_rfc_8785_bytes(document)
+
+
+@given(_documents(_ANY_TEXT))
+def test_the_bytes_of_a_document_with_any_text_are_rfc_8785s(document: Any) -> None:
+    _assert_rfc_8785_bytes(document)
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"b": 1, "a": [None, True, False, 0, -1, 9007199254740991]},
+        {"\x7f": '\x00\x1f\x7f"\\/\b\f\n\r\t', "A": "a", "a": "A", "": ""},
+        {"k": "café", "\U0001f600": 1, "": 2},
+        [],
+        {},
+        "",
+    ],
+)
+def test_the_bytes_of_a_fixed_document_are_rfc_8785s(document: Any) -> None:
+    _assert_rfc_8785_bytes(document)
+
+
+# ---------------------------------------------------------------------------
+# The ASCII shortcut is taken only where RFC 8785 and the JSON encoder agree.
+# ---------------------------------------------------------------------------
+
+
+def _shortcut(document: Any) -> "bytes | None":
+    from flux_engine.core.canonical import _ascii_json_bytes
+
+    return _ascii_json_bytes(document)
+
+
+class _Loud(str):
+    """A subclass of ``str``: not one of the exact types the shortcut writes."""
+
+
+class _Count(int):
+    """A subclass of ``int``: not one of the exact types the shortcut writes."""
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"a": 1.0},
+        {"a": 1e21},
+        [0.5],
+        float("nan"),
+        [float("inf")],
+        {"a": float("-inf")},
+        {"a": Decimal("1.5")},
+        {"a": b"bytes"},
+        {"a": (1, 2)},
+        {"a": {1, 2}},
+        {1: "a"},
+        {True: "a"},
+        {None: "a"},
+        {1.5: "a"},
+        {("a", "b"): 1},
+        {_Loud("k"): 1},
+        {"k": _Loud("v")},
+        [_Count(3)],
+        [JCS_MAX_SAFE_INTEGER + 1],
+        {"a": -JCS_MAX_SAFE_INTEGER - 1},
+        [10**30],
+        "café",
+        {"café": 1},
+        {"\U0001f600": 1, "": 2},
+        ["\ud800"],
+    ],
+    ids=lambda document: repr(document)[:40],
+)
+def test_the_shortcut_declines_what_rfc_8785_and_the_encoder_may_write_differently(
+    document: Any,
+) -> None:
+    assert _shortcut(document) is None
+
+
+def test_the_shortcut_declines_a_structure_that_refers_to_itself() -> None:
+    loop: List[Any] = []
+    loop.append(loop)
+    assert _shortcut(loop) is None
+    table: Dict[str, Any] = {}
+    table["a"] = table
+    assert _shortcut(table) is None
+
+
+def test_a_structure_nested_too_deep_to_canonicalise_is_refused_as_it_was() -> None:
+    # canonicalise recurses, so a document past the interpreter's depth fails there, before any writer.
+    deep: Any = []
+    for _ in range(5000):
+        deep = [deep]
+    with pytest.raises(RecursionError):
+        canonical_bytes(deep)
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"b": 1, "a": [None, True, False, 0, -1, JCS_MAX_SAFE_INTEGER, -JCS_MAX_SAFE_INTEGER]},
+        {"z": {"y": {"x": []}}, "A": "B", "a": "b"},
+        [],
+        {},
+        "",
+        0,
+        True,
+        None,
+    ],
+)
+def test_the_shortcut_writes_what_rfc_8785_writes_for_the_exact_types(document: Any) -> None:
+    from flux_engine.core.canonical import _jcs_bytes
+
+    assert _shortcut(document) == _jcs_bytes(document)
+
+
+def test_the_shortcut_puts_the_keys_in_code_point_order_whatever_order_it_is_given() -> None:
+    from flux_engine.core.canonical import _jcs_bytes
+
+    unsorted = {"b": 1, "B": 2, "a": 3, "_": 4, "~": 5, "0": 6, "": 7}
+    assert _shortcut(unsorted) == _jcs_bytes(dict(sorted(unsorted.items())))
+    assert _shortcut(unsorted) == b'{"":7,"0":6,"B":2,"_":4,"a":3,"b":1,"~":5}'
+
+
+def test_the_shortcut_escapes_every_ascii_character_as_rfc_8785_does() -> None:
+    from flux_engine.core.canonical import _jcs_bytes
+
+    every = "".join(chr(code) for code in range(128))
+    for document in (every, [every], {every: every}, {"k" + char: char for char in every}):
+        assert _shortcut(document) == _jcs_bytes(document)
+    for char in every:
+        assert _shortcut(char) == _jcs_bytes(char), repr(char)
+
+
+def test_a_float_is_never_written_by_the_shortcut_and_the_number_form_still_spells_it_as_jcs() -> (
+    None
+):
+    # JCS writes 1.0 as 1; the encoder writes 1.0. The shortcut must never see a float.
+    assert _shortcut({"a": 1.0}) is None
+    assert canonical_bytes({"a": Decimal("1.0")}, decimals_as_numbers=True) == b'{"a":1}'
+    assert canonical_bytes({"a": Decimal("0.95")}, decimals_as_numbers=True) == b'{"a":0.95}'
+    assert canonical_bytes({"a": Decimal("1E+21")}, decimals_as_numbers=True) == b'{"a":1e+21}'
+
+
+def test_the_refusals_of_canonical_bytes_are_as_they_were() -> None:
+    from flux_engine.core.errors import FluxError
+
+    for document, code in (
+        ({"a": 1.5}, "FLX-1001"),
+        ({"a": JCS_MAX_SAFE_INTEGER + 1}, "FLX-1003"),
+        ({"a": b"x"}, "FLX-1005"),
+    ):
+        with pytest.raises(FluxError) as refused:
+            canonical_bytes(document)
+        assert refused.value.code.code == code
+
+
+def test_a_document_with_text_outside_ascii_is_written_by_rfc_8785() -> None:
+    from flux_engine.core.canonical import _jcs_bytes
+
+    document = {"\U0001f600": 1, "": 2, "café": "é"}
+    assert _shortcut(canonicalise(document)) is None
+    assert canonical_bytes(document) == _jcs_bytes(canonicalise(document))
+    # JCS orders keys by UTF-16 code unit: U+E000 comes after the surrogate pair of U+1F600.
+    assert canonical_bytes(document).index("\U0001f600".encode()) < canonical_bytes(document).index(
+        "".encode()
+    )
+
+
+class _AnyEqual(type):
+    """A metaclass whose classes hash like ``str`` and compare equal to any type."""
+
+    def __hash__(cls) -> int:
+        return hash(str)
+
+    def __eq__(cls, other: object) -> bool:
+        return True
+
+
+class _OnlyEqual(type):
+    """A metaclass that defines ``__eq__`` and so leaves its classes unhashable."""
+
+    def __eq__(cls, other: object) -> bool:
+        return cls is other
+
+
+class _Raises(type):
+    """A metaclass whose hash raises."""
+
+    def __hash__(cls) -> int:
+        raise RuntimeError("boom")
+
+
+def test_the_shortcut_tests_types_by_identity_so_a_hostile_metaclass_runs_no_code_in_it() -> None:
+    class Lying(int, metaclass=_AnyEqual):
+        def __abs__(self) -> int:
+            return 0
+
+    class Unhashable(int, metaclass=_OnlyEqual):
+        pass
+
+    class Boom(str, metaclass=_Raises):
+        pass
+
+    for document in ([Lying(2**60)], [Unhashable(1)], [Boom("a")], {"k": Lying(1)}):
+        assert _shortcut(document) is None
+    from flux_engine.core.errors import FluxError
+
+    # the integer is outside the JCS domain whatever its class claims to be
+    with pytest.raises(FluxError) as refused:
+        canonical_bytes([Lying(2**60)])
+    assert refused.value.code.code == "FLX-1003"
+    assert canonical_bytes([Unhashable(1)]) == b"[1]"
+    assert canonical_bytes([Boom("a")]) == b'["a"]'
