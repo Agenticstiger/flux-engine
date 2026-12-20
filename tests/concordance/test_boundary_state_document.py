@@ -157,10 +157,48 @@ def test_the_state_formed_here_holds_the_same_statistic_the_vectors_commit(
 
     committed = build_committed(block, build_compiled(block))
     assert state.statistic.to_document() == committed.statistic.to_document()
-    assert [entry.to_document() for entry in state.c1] == [
-        entry.to_document() for entry in committed.c1
-    ]
     assert state.record_count == committed.record_count
+
+
+def test_the_column_commitments_formed_here_are_those_of_the_vaulted_blinding_value(
+    block: Dict[str, Any],
+    rows: List[Dict[str, Any]],
+    slice_uri: str,
+    state_dir: Path,
+    state: CommittedState,
+) -> None:
+    """``C1`` is a function of the records and the state's blinding value, as ``C2`` is.
+
+    The state formed here is under the blinding value its state directory keeps, so the vectors
+    file's own value gives other roots over the same records, and the vaulted value gives these.
+    """
+    from flux_engine.concordance.boundary.slice import commit_state
+    from tests.concordance.conftest import build_compiled
+
+    compiled = build_compiled(block)
+    reference = SliceReference(uri=slice_uri, first_line=1, last_line=len(rows))
+
+    def under(blinding: bytes) -> List[Dict[str, Any]]:
+        return [
+            entry.to_document()
+            for entry in commit_state(
+                rows=rows,
+                compiled=compiled,
+                ordinal=state.ordinal,
+                committed_at=state.committed_at,
+                blinding=blinding,
+                slice_reference=reference,
+            ).c1
+        ]
+
+    vaulted = BlindingVault.for_state_dir(state_dir).resolve(
+        expose_id=state.expose_id, slice_digest=slice_content_digest(rows), committed_at=STAMPED
+    )
+    assert [entry.to_document() for entry in state.c1] == under(vaulted.blinding)
+    committed = build_committed(block, compiled)
+    assert [entry.to_document() for entry in committed.c1] != [
+        entry.to_document() for entry in state.c1
+    ]
 
 
 def test_a_second_formation_is_the_same_state_to_the_byte(

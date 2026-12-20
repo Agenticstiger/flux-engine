@@ -1,0 +1,3 @@
+### Changed
+
+- The per-column commitment `C1` now hides the column's values and binds them: every leaf that holds a record is hashed with a mask of the state, the column and its own position, derived from the state's blinding value and never leaving it, under the new function `sha256-keyed/2`. A committed state takes the new commitment the next time it is checked, so the `C1` roots and the `leafFunction` of the fidelity record `ship` writes change; `C2`, the statistic, every plan and every run digest do not, and the vault keeps its format. A vector of the commitment is published in `tests/vectors/column-commitment-vectors.json`.

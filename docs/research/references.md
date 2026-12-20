@@ -7,7 +7,7 @@ editLink: false
 
 # References
 
-170 sources, one entry each. The entries are written in [references.bib](https://github.com/Agenticstiger/flux-engine/blob/main/docs/research/references.bib), a plain BibTeX file that any BibTeX tool reads, and this page is made from it. Each DOI, arXiv identifier and RFC number was read from the source's own record, and [the checks](./README.md#how-the-sources-are-kept-true) compare it with that record again. The pages say which decision record cites each source and what it does with it: see [sources by decision](./by-decision.md) for the same facts read from the other side.
+178 sources, one entry each. The entries are written in [references.bib](https://github.com/Agenticstiger/flux-engine/blob/main/docs/research/references.bib), a plain BibTeX file that any BibTeX tool reads, and this page is made from it. Each DOI, arXiv identifier and RFC number was read from the source's own record, and [the checks](./README.md#how-the-sources-are-kept-true) compare it with that record again. The pages say which decision record cites each source and what it does with it: see [sources by decision](./by-decision.md) for the same facts read from the other side.
 
 A relation says what a decision record does with a source. **adopts**: uses the method as published. **adapts**: takes the pattern and changes it. **diverges**: looked at it and chose differently, or does not depend on it. **compares**: set beside the engine for comparison. **context**: cited for a definition or a fact.
 
@@ -81,6 +81,12 @@ Canonne, C. L., Kamath, G. and Steinke, T. (2020). The Discrete Gaussian for Dif
 
 Cited in: [ADR 0019](../adr/0019-one-privacy-budget-per-profile-release.md) (adopts), [ADR 0041](../adr/0041-one-privacy-ledger-per-set-of-records.md) (adopts), [PROFILE-SPEC](../spec/PROFILE-SPEC.md), [SCORECARD-SPEC](../spec/SCORECARD-SPEC.md), [clique-selection-for-profilers](../spec/clique-selection-for-profilers.md).
 
+### catalano2013
+
+Catalano, D. and Fiore, D. (2013). Vector Commitments and Their Applications. *Lecture Notes in Computer Science*, pages 55-72. [doi:10.1007/978-3-642-36362-7_5](https://doi.org/10.1007/978-3-642-36362-7_5)
+
+Cited in: [ADR 0049](../adr/0049-a-column-commitment-hides-its-values-and-binds-them.md) (context).
+
 ### chernoff1952
 
 Chernoff, H. (1952). A Measure of Asymptotic Efficiency for Tests of a Hypothesis Based on the sum of Observations. *The Annals of Mathematical Statistics* 23(4), pages 493-507. [doi:10.1214/aoms/1177729330](https://doi.org/10.1214/aoms/1177729330)
@@ -128,6 +134,12 @@ Cited in: [ADR 0044](../adr/0044-a-model-proposes-to-a-clone-the-engine-decides.
 Gale, D. (1957). A theorem on flows in networks. *Pacific Journal of Mathematics* 7(2), pages 1073-1082. [doi:10.2140/pjm.1957.7.1073](https://doi.org/10.2140/pjm.1957.7.1073)
 
 Cited in: [ADR 0039](../adr/0039-an-association-table-pairs-two-counted-sides.md) (adopts).
+
+### garimidi2025
+
+Garimidi, P., Neu, J. and Resnick, M. (2025). Multiple Concurrent Proposers: Why and How. *arXiv preprint*. [arXiv:2509.23984](https://arxiv.org/abs/2509.23984)
+
+Cited in: [ADR 0049](../adr/0049-a-column-commitment-hides-its-values-and-binds-them.md) (adapts).
 
 ### ge2024
 
@@ -218,6 +230,12 @@ Cited in: [ADR 0039](../adr/0039-an-association-table-pairs-two-counted-sides.md
 Iman, R. L. and Conover, W. J. (1982). A distribution-free approach to inducing rank correlation among input variables. *Communications in Statistics - Simulation and Computation* 11(3), pages 311-334. [doi:10.1080/03610918208812265](https://doi.org/10.1080/03610918208812265)
 
 Cited in: [ADR 0017](../adr/0017-an-entity-is-a-chain-of-versions.md) (diverges).
+
+### ji2021
+
+Ji, Y. and Chalkias, K. (2021). Generalized Proof of Liabilities. *Proceedings of the 2021 ACM SIGSAC Conference on Computer and Communications Security*. [eprint.iacr.org/2021/1350](https://eprint.iacr.org/2021/1350)
+
+Cited in: [ADR 0049](../adr/0049-a-column-commitment-hides-its-values-and-binds-them.md) (adapts).
 
 ### karney2016
 
@@ -344,6 +362,12 @@ Cited in: [ADR 0011](../adr/0011-rows-follow-their-key-entity-and-parent.md) (co
 McKenna, R., Mullins, B., Sheldon, D. and Miklau, G. (2022). AIM: An Adaptive and Iterative Mechanism for Differentially Private Synthetic Data. *arXiv preprint*. [arXiv:2201.12677](https://arxiv.org/abs/2201.12677)
 
 Cited in: [ADR 0011](../adr/0011-rows-follow-their-key-entity-and-parent.md) (compares), [ADR 0028](../adr/0028-consumer-queries-run-locked-compile-requirements-and-calibrate.md) (context), [ADR 0035](../adr/0035-number-columns-are-drawn-through-a-gaussian-copula-of-published-rank-correlations.md) (context), [ADR 0036](../adr/0036-binned-number-columns-join-clique-marginals.md) (context), [FIDELITY-BENCH](../accuracy/FIDELITY-BENCH.md), [clique-selection-for-profilers](../spec/clique-selection-for-profilers.md).
+
+### melara2015
+
+Melara, M. S., Blankstein, A., Bonneau, J., Felten, E. W. and Freedman, M. J. (2015). CONIKS: Bringing Key Transparency to End Users. *24th USENIX Security Symposium (USENIX Security 15)*. [www.usenix.org/conference/usenixsecurity15/technical-sess...](https://www.usenix.org/conference/usenixsecurity15/technical-sessions/presentation/melara)
+
+Cited in: [ADR 0049](../adr/0049-a-column-commitment-hides-its-values-and-binds-them.md) (adapts).
 
 ### mironov2012
 
@@ -589,6 +613,12 @@ CEL. Common Expression Language: specification and binary representation. Licenc
 
 Cited in: [ADR 0002](../adr/0002-flux-expr-diverges-from-cel.md) (diverges), [ADR 0008](../adr/0008-flux-expr-2-derived-columns-and-rules.md) (compares), [Architecture and patterns](../explanation/architecture.md).
 
+### chen2024
+
+Chen, L. (2024). Recommendation for key derivation using pseudorandom functions. National Institute of Standards and Technology (U.S.). [doi:10.6028/NIST.SP.800-108r1-upd1](https://doi.org/10.6028/NIST.SP.800-108r1-upd1)
+
+Cited in: [ADR 0049](../adr/0049-a-column-commitment-hides-its-values-and-binds-them.md) (adopts).
+
 ### cloudevents
 
 CloudEvents. CloudEvents specification. Licence: Apache-2.0. [github.com/cloudevents/spec](https://github.com/cloudevents/spec); read 2026-12-18
@@ -648,6 +678,24 @@ Cited in: [ADR 0038](../adr/0038-a-kafka-sink-keys-records-by-entity-delivers-ea
 Apache Kafka. KIP-98: Exactly Once Delivery and Transactional Messaging. [cwiki.apache.org/confluence/spaces/KAFKA/pages/66854913/K...](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/66854913/KIP-98+-+Exactly+Once+Delivery+and+Transactional+Messaging); read 2026-12-18
 
 Cited in: [ADR 0043](../adr/0043-a-living-clone-runs-a-world-forward-on-a-clock.md) (adopts).
+
+### krawczyk1997
+
+Krawczyk, H., Bellare, M. and Canetti, R. (1997). HMAC: Keyed-Hashing for Message Authentication. RFC Editor. [doi:10.17487/RFC2104](https://doi.org/10.17487/RFC2104)
+
+Cited in: [ADR 0049](../adr/0049-a-column-commitment-hides-its-values-and-binds-them.md) (adopts).
+
+### laurie2013
+
+Laurie, B., Langley, A. and Kasper, E. (2013). Certificate Transparency. RFC Editor. [doi:10.17487/RFC6962](https://doi.org/10.17487/RFC6962)
+
+Cited in: [ADR 0049](../adr/0049-a-column-commitment-hides-its-values-and-binds-them.md) (adapts).
+
+### laurie2021
+
+Laurie, B., Messeri, E. and Stradling, R. (2021). Certificate Transparency Version 2.0. RFC Editor. [doi:10.17487/RFC9162](https://doi.org/10.17487/RFC9162)
+
+Cited in: [ADR 0049](../adr/0049-a-column-commitment-hides-its-values-and-binds-them.md) (adapts).
 
 ### mcpspec
 

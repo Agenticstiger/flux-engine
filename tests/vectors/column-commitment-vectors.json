@@ -1,0 +1,183 @@
+{
+  "vectorsVersion": 1,
+  "note": "SEAM-FIDELITY-SPEC section 4: the per-column commitment. Each case is one column of a committed state. The leaf secret is HMAC-SHA256 keyed by the state's blinding value over the bytes of the label flux-fidelity-leaf-secret/2 followed by a zero byte, the number of UTF-8 bytes of the column's NFC name as four big-endian bytes, and those bytes. The mask of a position that holds a record (a present value or a null) is HMAC-SHA256 keyed by the leaf secret over the label flux-fidelity-leaf-mask/2 followed by a zero byte and the position as eight big-endian bytes; the mask of a padding position is HMAC-SHA256 keyed by the leaf secret over the label flux-fidelity-leaf-pad/2 followed by a zero byte and the position as eight big-endian bytes. Each of the paddedTo positions is the sha256 of the label flux-fidelity-leaf/2 followed by a zero byte, the mask, a status byte (0 present, 1 null, 2 padding), a validity byte (1 for a present value, else 0) and the body (the value, or zero bytes of the column's width). The tree has the smallest depth d with 2^d at least paddedTo. A node covering the 2^k aligned positions that start at position index times 2^k is the sha256 of the label flux-fidelity-node/1 followed by a zero byte and its two children, except that a node whose positions all lie at or past the record count and below paddedTo is not hashed up from its children: it is the padding node of its level k and its index. At level 0 that is the padding leaf of the position. At a level k above 0 it is the sha256 of the label flux-fidelity-node-pad/2 followed by a zero byte and the 32 bytes HMAC-SHA256 keyed by the leaf secret over the label flux-fidelity-node-pad-key/2 followed by a zero byte, k as four big-endian bytes and the index as eight. The padding nodes above level 0 that the root is made of are listed in paddingNodes. A node whose positions all lie at or past paddedTo is the empty node of its level: the sha256 of the label flux-fidelity-empty/1 (no zero byte) at level 0, and the node hash of two of the level below above that. A column's name is given as it is written; the second case writes it decomposed, so the secret shows that the NFC form is the one that counts. The leaves list holds the leaf of every position below paddedTo, including padding positions that sit inside a run replaced by a padding node and so are not in the tree. A column with paddedTo 0 has the empty node of level 0 as its root.",
+  "cases": [
+    {
+      "blindingHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "column": "amount",
+      "width": 2,
+      "paddedTo": 4,
+      "bodies": [
+        "0001",
+        null,
+        "0003"
+      ],
+      "leafFunction": "sha256-keyed/2",
+      "leafSecretHex": "b17e91d4cc23d94c14f09c59d0f31aed4c7089b68f6569506141b2c126338ff0",
+      "leafMasksHex": [
+        "a55772dbfd44bd0ac5aaab063fd3d6930f7ba6099b8e92d33a2509e45a5f2646",
+        "c334a4248ff6c1e8735ba72b177bcf6bf0bf973b159afbc101ca20a5dbca7d49",
+        "d227477b0ad75697ba827c044453613ff2121f2434b4b2231239aa5d5e4fb482",
+        "b90c6a9ec0785f8a4c806ef935a864ab3dd8d509ded6f2dc4e3a0e290c863dbb"
+      ],
+      "paddingNodes": [],
+      "leaves": [
+        "20df34b3771a8587a3526773ecdb49b5bfa246039d737ce19f42d7907152ee47",
+        "dbe09634f81843466a29d7f14c9a47b70803859522db0228dbeff1b1d5a1d504",
+        "afe1f2f0f5e5123fe50944ea61c7dbc1fc0e826cb8c39451e3cc922e42d94f9c",
+        "a3b2a9e9bbab136333e33c6e7775c42547a751df98965a3a57d15186aba375fb"
+      ],
+      "root": "sha256:44a71630c9580131b7c5a7009e516fc3109a5ccec3ac065a9e73c6e9301fe4e2"
+    },
+    {
+      "blindingHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "column": "café",
+      "width": 2,
+      "paddedTo": 6,
+      "bodies": [
+        "0001",
+        "0002",
+        null
+      ],
+      "leafFunction": "sha256-keyed/2",
+      "leafSecretHex": "09e9d0a77234d1f9c82e65eec2bd2d2aca78db76c3324acdedffa3ad6d7d372e",
+      "leafMasksHex": [
+        "9f1c979fe744e989b554955854d0f1f44eb4e4b43fb5bde57f852cc7234b08f8",
+        "3e59c9ca4a230c37ba65c2d4718ca06d20f212cd1ff946a40b852015a64e9608",
+        "dd7cdbc2f1fd011fcfc691e0d71717338a3ccab7788948a600f424b2cbb3a113",
+        "f5c64526b0008fc73e8f752ce70625a03e6ed04a0f0e7f96e324ec8a0bec8a83",
+        "f3c4c857fb0e3358bcaf5630c4b78a1d2cc4256d4b563abc21c222879aab934b",
+        "38f75befd3e8105744a6204d9e0666de13c39718fc714097455bdb0a7ecd122e"
+      ],
+      "paddingNodes": [
+        {
+          "level": 1,
+          "index": 2,
+          "hex": "877dda3aef122a08808eae2644b8b406e17b3fa291264501c01e6256b8a1033d"
+        }
+      ],
+      "leaves": [
+        "a41fd1f72d4de99e7f1e0edc09a7ade16677fb1af331cc72caaac3194ce9938e",
+        "8ecec53206c237c96d4c138f563b1f30146ca274492592dc9af726273a636427",
+        "eec476b2c6b7d3cfe86ab3c2f844a9fa4084ec94dd77449eab7452e5fc0952d2",
+        "76219beaf4517f9fc49f7c8ab9698f61f1a76f9fa8de974036288134ddaac760",
+        "183673867152fd9f91d5e002384e40753fa9ef0b2b21a2f22b95837176f34ae7",
+        "2593b644cfb1ee097000caa94aafa3a93192ec2b5f1c1b6faeb9e1ef596369f0"
+      ],
+      "root": "sha256:8a5ce2cca0bb6f94eb6a63a1c972339edf2d963a1baf47aa18861fe26a7f59ba"
+    },
+    {
+      "blindingHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "column": "qty",
+      "width": 1,
+      "paddedTo": 11,
+      "bodies": [
+        "01",
+        "02",
+        null,
+        "04",
+        "05"
+      ],
+      "leafFunction": "sha256-keyed/2",
+      "leafSecretHex": "35d6bdf914db0a294515e166a83a7cbc2b3e0e00d648decfbb765f971093e164",
+      "leafMasksHex": [
+        "7eebdaee5a935338d42aff71afc1d34c305afc22ffa593156097ae514ab1edb8",
+        "a9d285386a4effbc52bf43175ff160b802a1e3d2efca5b0cbac166e53e5740ad",
+        "55fca70678bee3dba809d7526fa4a895366607b7438a19ec981a8c1150b207e3",
+        "2274aaaa4b0e8878739342c475017a46d190f4a1bd37e1f4f3c67bcc23c6f262",
+        "9cf586c09df96d5b98af91e002db0fb7da2b2d6b5971e2f1b6d8672f909edbc7",
+        "b4f98634ea1dacb9225b6c26eacdad52669fb531a4f0f6f111dcee4e006897b0",
+        "bc71323d50a8e2bce083e02f5bf66b7be04e686c383fc01997daefca23bf983e",
+        "c307dd13594a2c63b90e4db1e94d1aa1e1259d016ddf0d06604c8d7b163ab296",
+        "86bb22dd30295feaf489bdd7cd73738f41bcd6942cf865e5dfeb820248f4fc78",
+        "45e1234c34a6f98a60f0de3d60137a558821d7dd344c03235a31ddff28a278e7",
+        "59b71a1e144c507b66242f880806407e19883c942b629bb25ed76c62e07e6009"
+      ],
+      "paddingNodes": [
+        {
+          "level": 1,
+          "index": 3,
+          "hex": "07c704053e4742bb75acffa0a6c57682e2053884d4b4b46efa636a9e9673c30f"
+        },
+        {
+          "level": 1,
+          "index": 4,
+          "hex": "3a72a81f41137c6da1766305d53c63a1eb560323ad63e966aed9436f8bfb3424"
+        }
+      ],
+      "leaves": [
+        "d2d092ab9117903b79e65518273c4789037b89203c48a49c69c6590d401e544a",
+        "dc6b25917124baa9585d7924bfe96da422f8aac8a41c21d73298ab584d1ad516",
+        "05d35dc1f48624c0b5abe12609792c67453ea8838931e77fe3e1c9f0307e9715",
+        "1dac9f6d2241d42a485feb2ca5cb0119057159745a120cb68122e040e33ecce7",
+        "2e507bb6ff105def5be7d3e064843fb454bc178efe8d1d0607392e67a2c22061",
+        "fcadd94ba0fc9992f8a383343fa82bdd0ea2a82c9de4760638733a2b51d183af",
+        "13ac6229d28b179a5ec6f92036c2a7c0e3f05d41e49d0fa3ea543b8848b7a39e",
+        "ec85f789e1a8867680ad73efed791803657e30055059dd526c592f4a97cd2f19",
+        "72110b6379f8470296cbdbd80f9104e34bc20aa6b3fe73d51f5534fa6ef54f01",
+        "3fb56bb5c2aff159af221ba678b270d18c8dda4e1ab6a95aba62b767d442544d",
+        "76092a63a060c359a402c90bf5f51f8bb9ee1b38389bcfa0ab96f78721b0c216"
+      ],
+      "root": "sha256:d1e7e3c3ffa2cbb0244a320caab7db77fa3a7771ebf4cc01417dd9c4fbb980ca"
+    },
+    {
+      "blindingHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "column": "total",
+      "width": 3,
+      "paddedTo": 13,
+      "bodies": [
+        "000001"
+      ],
+      "leafFunction": "sha256-keyed/2",
+      "leafSecretHex": "95236ac7c6e4a5c3443f994311d795193c18f31f0945c703d72faa0500537861",
+      "leafMasksHex": [
+        "7f6a365bc2b8011cbf0ab49b0fb81c0c93152b24d8754803139502c99d046f15",
+        "b9a88a316a4f58fd104510be0325c4c80789bbef4d52d4960013ce761ee2710e",
+        "8e9882a7c31f6a456420eeb6accb13b16a4e001a22b8b3699ae68d7e08266db5",
+        "d6e26fb05fd7cf2cc44b52e461e10772b489d6a90b7272d9b437ac28cec86dec",
+        "6c255e6eaf7da17fd8517e8b192a48e9fbdc51aa6803ac0571bc6b8035393395",
+        "b48543bb3e20d4f126d8800bd119cc7ecc6200fd096b34c2afcb7c4503315de2",
+        "bec719cd589023676d3838fc8970cddf6098598548b9421b2e22fd1ef01121b2",
+        "524cfdfbf36fb4ee652825bbe048f2ad6a9f564f78169ada4cf1d7a25db1af6e",
+        "6459b9aef75f23f09f7788ca3f7b93929863f3a608382b25ba66ef3f2924a266",
+        "3035f9de0e09635fb965315345d39730e13b91740ca015d418e43cec3da7410f",
+        "1a6475002f12d658d4390c93f12afb97f4dc934c6d261a65651d6b711b896fbf",
+        "268790bbc0af8ccd0f6cf415ade6b6352a5a519616a8306990edbef38ffe58c0",
+        "e22f141a453bc450fc80c5981b7564e9f7a4a22c0542b6a580567677a87ba2e6"
+      ],
+      "paddingNodes": [
+        {
+          "level": 1,
+          "index": 1,
+          "hex": "2560cd7b36791d5fe1104dcc3aa800edfd0f13c10f20c3390bb7f84060801f7c"
+        },
+        {
+          "level": 2,
+          "index": 1,
+          "hex": "fd2614106612f514fd81230d1460ee86cce9cedc2142481c913e852b64046f92"
+        },
+        {
+          "level": 2,
+          "index": 2,
+          "hex": "51c884d62dbd9f4f3dc94237660b2cf16bb17fcc6eeec1987a6dff7e4e0682fb"
+        }
+      ],
+      "leaves": [
+        "c087e10e87500e80f3bc62647df3bd069b419d35d8a881f73c2f6368eb5cca91",
+        "245dec9db697f54602ab45f134cc2f49b63b8128106862b2d6d301a82835f190",
+        "514f6da3360de209630ad745430fbb192ce46c015b4a76e2b415ffd3119244a2",
+        "e52c766ed420f7bd7e835406d1847923a755f60e903c3fd48d72c43be943f3d6",
+        "80ca973e8a395a5cf34e3d65258da825f8a727dbfe61e0ba54aa5a67a5fa6e4c",
+        "835e8b141c059fca4f2f53c6deb86b514222f03c5e77ede3585aee07dd5904db",
+        "38d3f7677e8f39f35a18829c990303619420dd2bf7ec0b9fa03d70f6cad2e4d2",
+        "447441706315a81a9348405c53d25371bc22b8d943e4870ef0a330cec4368f74",
+        "b581716ddebf79a33a3246e8c1fade7c24de9924aa7e19ef10ba98694320564a",
+        "41605be2014461718405c461a14752e2c790d1a5eae2b15eccee022651b0ed83",
+        "a8b16424e6cddd28e584c568d47891da19e61075bd5433812366fd986c568e22",
+        "00cd4c5b62242515faf1bbced2c429574d657a5815c28eb6cd9c40880aea1c46",
+        "eb85a85a8a7eb4a68fd8d80de34927be91a369757ea0f42968078900f53b0667"
+      ],
+      "root": "sha256:7e7c3a6bb852120295d8d8037139c16e1be1d7b0ef0e2995c8e2f0ee4e23ce8c"
+    }
+  ]
+}

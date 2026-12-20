@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any, Dict
 
@@ -41,7 +42,10 @@ GOLDEN_DIR = Path(__file__).resolve().parent / "telco"
 CHANGELOG_PATH = REPO_ROOT / "GOLDEN-CHANGELOG.md"
 EXPOSE_ID = "payment_recovery_moment"
 
-_EXTRA_VOLATILE_FIELDS = frozenset({"committedAt", "signature", "signer", "C2"})
+# ``root`` is a ``C1`` root, taken with a secret derived from a blinding value drawn fresh for each
+# state. The mask matches the key by name in every document compared here, so a future field called
+# ``root`` in one of them would be masked too.
+_EXTRA_VOLATILE_FIELDS = frozenset({"committedAt", "signature", "signer", "C2", "root"})
 _NDJSON_VOLATILE_FIELDS = SELF_REFERENTIAL_FIELDS | frozenset({"eventTime"})
 
 
@@ -149,6 +153,8 @@ def test_seam_attestation_matches_the_pinned_baseline(layout: RunLayout) -> None
 
 
 def test_fidelity_record_matches_the_pinned_baseline(fidelity_record: Dict[str, Any]) -> None:
+    for entry in fidelity_record["committedState"]["C1"]:
+        assert re.fullmatch(r"sha256:[0-9a-f]{64}", entry["root"]), entry["column"]
     actual = _masked(fidelity_record)
     expected = _read_golden("fidelity-record.json")
     assert actual == expected
