@@ -79,10 +79,6 @@ NO_EXAMPLE_YET: Dict[str, str] = {
     "clone start": _NO_PAGE,
     "clone stop": _NO_PAGE,
     "clone tui": "a terminal view for a person to watch; the harness runs commands without a terminal",
-    "describe": _NO_PAGE,
-    "expr model": _NO_PAGE,
-    "gate conform": _NO_PAGE,
-    "gate decide": _NO_PAGE,
     "mcp": "it serves tools on standard input and output for a client to call, which a console block does not show",
     "models bom": _PLANNED,
     "models check": _PLANNED,
@@ -90,7 +86,6 @@ NO_EXAMPLE_YET: Dict[str, str] = {
     "models lock": _PLANNED,
     "offline-kit build": _PLANNED,
     "offline-kit verify": _PLANNED,
-    "story": _NO_PAGE,
 }
 
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
