@@ -20,7 +20,9 @@ A file that holds rows must end in a progress line the clone's own leaves agree 
 resume writes to it (:func:`open_target` with a clone directory): a line for a tick the clone has
 not committed, or a head the leaves do not give, is refused. A clone that is ahead of its file (a
 tick committed, the process gone before the file got it) is caught up from the committed ticks.
-Anything else, such as ``kafka:HOST:PORT``, is refused: that target is not built yet.
+``kafka:HOST:PORT`` is the Kafka target (:mod:`flux_engine.clone._kafka_target`), one transaction a
+tick with the clone's progress in it, and ``--to-opt KEY=VALUE`` gives its options. Anything else
+with a scheme is refused: that target is not built yet.
 """
 
 from __future__ import annotations
@@ -236,7 +238,8 @@ def open_target(
     *,
     clone_dir: Union[str, Path, None] = None,
     columns_of: Optional[Callable[[str], Sequence[str]]] = None,
-) -> RowTarget:
+    options: Optional[Mapping[str, str]] = None,
+) -> Any:
     """The target named by *spec*, ready to relay.
 
     *columns_of* gives a stream's columns in order; a caller whose run is not recorded yet (``up``)
@@ -245,16 +248,23 @@ def open_target(
     *clone_dir* is given for a clone that already has ticks (a resume): a file that holds rows is
     then checked against the clone's leaves, and caught up to the clone's committed tick. Without
     it a file target must be new or empty.
+
+    *options* are the ``--to-opt`` pairs of a Kafka target, and no other target takes any.
     """
     if spec == "":
         raise TargetRefused("--to is empty: give - for standard output or a file path")
+    named = _SCHEME.match(spec)
+    if named is not None and named.group(1) == "kafka":
+        return _open_kafka(spec[len("kafka:") :], options or {}, clone_dir)
+    if options:
+        raise TargetRefused("--to-opt is for a Kafka target: --to kafka:HOST:PORT")
     if spec == STDOUT:
         return _stdout_target(columns_of)
-    named = _SCHEME.match(spec)
     if named is not None:
         scheme = named.group(1) or named.group(2)
         raise TargetRefused(
-            f"--to {scheme}: is not built yet: give - for standard output or a file path"
+            f"--to {scheme}: is not built yet: give - for standard output, a file path or "
+            "kafka:HOST:PORT"
         )
     descriptor, size = _open_file(Path(spec))
     try:
@@ -286,6 +296,20 @@ def open_target(
             stream.close()
             raise
     return target
+
+
+def _open_kafka(target: str, options: Mapping[str, str], clone_dir: Union[str, Path, None]) -> Any:
+    """The Kafka target, attached to the clone when it already has ticks (a resume)."""
+    from flux_engine.clone._kafka_target import open_kafka_target
+
+    opened = open_kafka_target(target, options)
+    if clone_dir is not None:
+        try:
+            opened.attach(Path(clone_dir))
+        except BaseException:
+            opened.close()
+            raise
+    return opened
 
 
 def _attach(target: RowTarget, clone_dir: Path, last: Optional[Tuple[int, str]]) -> None:

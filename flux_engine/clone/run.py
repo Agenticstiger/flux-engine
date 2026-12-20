@@ -1545,6 +1545,12 @@ def _drive(
         with _signals(options.stop):
             steer.started()
             if options.relay is not None:
+                # A target that reaches another system checks the clone against it first, with the
+                # clone directory open and its writer lock held (a file or standard output has no
+                # such step).
+                bind = getattr(options.relay, "bind", None)
+                if callable(bind):
+                    bind(directory)
                 options.relay.begin(directory.leaves())
             stopped, made = _drive_ticks(world, directory, checkpoints, steer, options)
             checkpoints.at_stop()

@@ -18,8 +18,10 @@ from flux_engine.cli._args import (
     _add_json_flag,
     _add_state_dir,
     _digest_type,
+    _kv_pairs,
     _scale_type,
     _signing_key_type,
+    _sink_opt_type,
     _trust_key_type,
 )
 from flux_engine.cli._output import _print_result
@@ -182,9 +184,19 @@ _PACE_HELP = (
     "(N world seconds per wall second) or live (catch up, then follow the wall clock)"
 )
 _TO_HELP = (
-    "where rows go besides the clone directory: - for standard output or a file path; each "
-    "tick is relayed once it is committed, one JSON line per row naming its stream, tick and "
-    "columns (a Kafka target is not built yet)"
+    "where rows go besides the clone directory: - for standard output, a file path, or "
+    "kafka:HOST:PORT; each tick is relayed once it is committed. A file or standard output "
+    "gets one JSON line per row naming its stream, tick and columns. Kafka gets one "
+    "transaction a tick, holding the rows of every stream and the clone's progress on its own "
+    "compacted topic, and needs --to-opt audience=internal or audience=external and a bundle "
+    "that pins a profile"
+)
+_TO_OPT_HELP = (
+    "a setting of a Kafka --to target, repeatable, as --sink-opt of fluxsim run takes them "
+    "(audience=, topic-prefix=, key.EXPOSE=, timestamp.EXPOSE=, retention=, replication-factor=, "
+    "sasl-username-env=VAR); also progress-topic=NAME (default: one made from the clone's id) "
+    "and profile=FILE (the profile an external audience is held to). Never a password: pass "
+    "the name of an environment variable"
 )
 _PROFILE_HELP = (
     "the profile document the bundle's Simulation pins, as fluxsim run --profile takes it: a "
@@ -361,6 +373,9 @@ def _add_resume_parser(
     _add_pace(resume_p, default=None)
     _add_stop(resume_p)
     resume_p.add_argument("--to", default=None, metavar="TARGET", help=_TO_HELP)
+    resume_p.add_argument(
+        "--to-opt", action="append", type=_sink_opt_type, metavar="KEY=VALUE", help=_TO_OPT_HELP
+    )
     _add_wait(resume_p)
     _add_state_dir(resume_p)
     _add_json_flag(resume_p)
@@ -520,6 +535,9 @@ def _add_up_parser(
     )
     _add_genesis_scale(up_p)
     up_p.add_argument("--to", default=None, metavar="TARGET", help=_TO_HELP)
+    up_p.add_argument(
+        "--to-opt", action="append", type=_sink_opt_type, metavar="KEY=VALUE", help=_TO_OPT_HELP
+    )
     up_p.add_argument(
         "--clone-dir",
         default=None,
@@ -1002,6 +1020,7 @@ def _cmd_clone_resume(args: argparse.Namespace) -> int:
             state_dir=args.state_dir,
             to=args.to,
             foreground=True,
+            to_options=_kv_pairs(args.to_opt),
         ),
     )
     hints: List[str] = []
@@ -1161,6 +1180,7 @@ def _up(args: argparse.Namespace) -> Any:
         profile=args.profile,
         foreground=True,
         scale=args.scale,
+        to_options=_kv_pairs(args.to_opt),
     )
     if not result.success:
         return result
