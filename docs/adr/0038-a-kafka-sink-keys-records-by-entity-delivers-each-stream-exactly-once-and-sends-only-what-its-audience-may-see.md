@@ -202,8 +202,11 @@ any value that fits (`decimal(38, s)` included), so only a value that does not f
 the value.
 
 How the bytes are written does not change what they are. A derived Avro schema is registered once, when the
-stream opens, and each value is then written with fastavro behind the registry's framing (a zero byte and the
-schema's id), the bytes confluent-kafka's `AvroSerializer` writes for the same schema and value. A subject the
+stream opens, and each value is then written behind the registry's framing (a zero byte and the schema's id), the
+bytes confluent-kafka's `AvroSerializer` writes for the same schema and value. The sink's own writer makes them for
+the types a stream's columns and a typical contract use (text, integers, booleans, bytes, dates, timestamps,
+decimals, nested records and a union with null), with the converter's checks, and fastavro makes them for any other
+schema. A subject the
 contract names is written the same way when its schema carries no `ruleSet` and references no other schema; a
 schema with data-contract rules keeps confluent-kafka's serializer, since the rules run inside it. A derived JSON
 Schema is registered once and each value is written as compact JSON behind the same framing, the bytes
@@ -375,7 +378,8 @@ with no progress. A progress read that a partition error answers is `FLX-3505`, 
   `consistent_random` by default, `murmur2_random` for Java's partitioning, explicit timestamps, transactions and
   `send_offsets_to_transaction`, and the registry serializers this sink uses.
 - fastavro 1.13 (MIT): the Avro writer confluent-kafka's `AvroSerializer` calls for each record. The sink calls it
-  directly behind the registry's framing once the schema's id is known, and the tests compare the bytes.
+  directly behind the registry's framing once the schema's id is known, and writes the common types itself, with the
+  same bytes; the tests compare both with fastavro's.
 - KIP-618 (Kafka Connect exactly-once source support): records and their source progress in one transaction, and
   fencing by a stable `transactional.id`.
 - KIP-937 and KIP-1030: the `message.timestamp.before.max.ms` and `after.max.ms` limits, and their defaults.
