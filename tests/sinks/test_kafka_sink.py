@@ -1227,6 +1227,17 @@ def test_a_clean_delivery_is_one_transaction_per_stream_and_records_its_progress
     assert group == broker.producers[0].transactional_id == broker.producers[0].group
 
 
+def test_every_client_of_a_stream_is_named_for_the_run_and_slice(kept: Kept) -> None:
+    broker = FakeBroker()
+    deliver(kept, broker)
+    # A slice is one stream of the run, and its producer's identity begins with the same name.
+    assert len(set(broker.identified)) == len(broker.producers) == 6
+    for producer in broker.producers:
+        name = broker.identified[broker.producers.index(producer)]
+        assert name.startswith(f"flux-sink.{kept.layout.run_id}.")
+        assert producer.transactional_id.startswith(name + ".")
+
+
 def test_a_delivery_aborted_on_an_error_leaves_nothing_and_the_retry_sends_each_record_once(
     kept: Kept, reference: Mapping[str, List[Stored]]
 ) -> None:

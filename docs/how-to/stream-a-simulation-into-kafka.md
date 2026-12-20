@@ -208,6 +208,14 @@ To deliver a run again, to the same topics, send it with the same key and value 
 
 Read with `isolation.level=read_committed` to see each record once. Java's consumer reads `read_uncommitted` unless told otherwise, and it would see the records of an aborted attempt.
 
+## Tell one delivery from another on the brokers
+
+Every client of a stream names itself `flux-sink.<run id>.<slice>` (`client.id`), where the slice is the first 16 characters of the stream's output digest, the same text the `transactional.id` begins with. The brokers show that name in their request logs and metrics, and a quota on `client-id` can limit one stream. A name holds letters, digits, `.`, `_` and `-`, and at most 200 characters; one that had to be cleaned or cut ends in `-` and eight hex characters of a hash of the whole name, so two streams never share one.
+
+The producer of an unpaced stream also reports its statistics every 10 seconds (a paced stream can sleep between two records without polling, so its producer is not asked). The sink keeps counts and times only (records, requests, bytes, retries, transmission errors, timeouts, and the 99th percentile of the round trip and of the brokers' throttle), never a broker's address or a topic. When a delivery fails after the client counted retries, errors or timeouts, the `FLX-3505` message ends with them. To see each report, set the `flux_engine.sinks.kafka` logger to `DEBUG`.
+
+A first delivery to a newly started cluster does not fail on a group coordinator that is not there yet: the brokers build their offsets topic when the first group asks for one, and the sink waits for it, up to `timeout`, before it reads the stream's progress.
+
 ## Pace a stream
 
 `pace=max`, the default, sends as fast as the brokers take, in the stream's order. `pace=realtime` and `pace=xN` (N a number of at least 0.001; `x2` is twice as fast as real time) hold the stream until its last row, put its records in event-time order while keeping each entity's order, and send each one when the wall clock, counted from the first record, reaches its offset from the first event time divided by N.
