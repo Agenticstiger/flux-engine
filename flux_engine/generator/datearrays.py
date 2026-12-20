@@ -48,6 +48,9 @@ __all__ = ["takes", "within_column"]
 
 #: The position of a within draw on its column's dates stream (ADR 0024 section 6).
 _VALUE_POSITION = 1
+#: How many distinct parent rows are made at once. The row by row path read its parents ahead 4096
+#: at a time; one block here holds that many tuples, and a block's two date columns are all it keeps.
+PARENT_BLOCK = 16384
 _LOW = np.iinfo(np.int64).min
 _HIGH = np.iinfo(np.int64).max
 
@@ -200,18 +203,38 @@ def _covering_of(
     parent_plan = _reached_plan(plan, relationship)
     root = context.root
     assert root is not None  # within_column refuses a pass with none
-    made = _rows.generate_rows_at(parent_plan, parent_rows.tolist(), root=root)
-    if made is None:
-        raise Unfit("parent rows the rows' path makes")
     names = [column_plan.column.name for column_plan in parent_plan.columns]
-    starts, has_start = _epochs(made, names.index(level.start), level.parent_kind)
-    ends, has_end = (
-        _epochs(made, names.index(level.end), level.parent_kind)
-        if level.end is not None
-        else (np.zeros(len(made), dtype=np.int64), np.zeros(len(made), dtype=bool))
-    )
+    start_at = names.index(level.start)
+    end_at = names.index(level.end) if level.end is not None else None
+    starts_all: List["np.ndarray"] = []
+    has_start_all: List["np.ndarray"] = []
+    ends_all: List["np.ndarray"] = []
+    has_end_all: List["np.ndarray"] = []
+    # The parents are made a block at a time and only their two columns are kept, so a large slice
+    # holds the rows of one block, not those of every parent it reaches.
+    for block in range(0, len(parent_rows), PARENT_BLOCK):
+        made = _rows.generate_rows_at(
+            parent_plan, parent_rows[block : block + PARENT_BLOCK].tolist(), root=root
+        )
+        if made is None:
+            raise Unfit("parent rows the rows' path makes")
+        starts, has_start = _epochs(made, start_at, level.parent_kind)
+        ends, has_end = (
+            _epochs(made, end_at, level.parent_kind)
+            if end_at is not None
+            else (np.zeros(len(made), dtype=np.int64), np.zeros(len(made), dtype=bool))
+        )
+        starts_all.append(starts)
+        has_start_all.append(has_start)
+        ends_all.append(ends)
+        has_end_all.append(has_end)
     found_start, found_has_start, found_end, found_has_end = lifetimes_in_units(
-        starts, ends, has_start, has_end, level.parent_kind, level.kind
+        np.concatenate(starts_all),
+        np.concatenate(ends_all),
+        np.concatenate(has_start_all),
+        np.concatenate(has_end_all),
+        level.parent_kind,
+        level.kind,
     )
     where = np.flatnonzero(reached)
     covers[where] = found_has_start[back]

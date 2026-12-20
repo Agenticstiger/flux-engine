@@ -6002,11 +6002,12 @@ def _apply_on_arrays(
                 column = _derive_by_rows(step, compiled.index, cols, numbers)
             cols[step.position] = column
         evaluator.forget(names[step.position])
+    made = tuple(zip(*cols, strict=True))
     if tally is not None:
         for found in counted:
             for (fact, outcome), rows_counted in found.items():
                 tally.add_many(fact, outcome, rows_counted)
-    return tuple(zip(*cols, strict=True))
+    return made
 
 
 def _derive_column(
