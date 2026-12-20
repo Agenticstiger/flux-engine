@@ -19,20 +19,29 @@ A table that the pool's process did not note, or that cannot be pickled, is work
 worker as it always was: the bytes are the same either way, and only the work repeats. The
 counters (:func:`builds`) say how many tables a process worked out itself.
 
+Each memo keeps only a few tables at once, but a recording notes every one it is returned, and a
+worker holds what it was handed until its run ends. So a recording notes tables only up to
+:data:`MOST_HANDED_BYTES` of pickled size in all: a table that would pass it is not noted, the
+process that returned it still keeps it under its memo's own limit, and each worker works it out
+itself. The size is the pickled one because that is what every worker is sent and takes in.
+
 The pattern is the one a history's version layout and an association's pairing already take
 (ADR 0017 and ADR 0039), taken to the other per-run tables.
 """
 
 from __future__ import annotations
 
+import pickle
 import threading
 from contextlib import contextmanager
-from typing import Any, Callable, Dict, Iterator, Mapping, Tuple
+from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Set, Tuple
 
 from flux_engine.generator import memo_check
 
 __all__ = [
+    "MOST_HANDED_BYTES",
     "Tables",
+    "afford",
     "builds",
     "clear",
     "recording",
@@ -45,9 +54,74 @@ Key = Tuple[Any, ...]
 #: Tables by memo name, then by key.
 Tables = Dict[str, Dict[Key, Any]]
 
-#: The tables noted while :func:`recording` is open, kept per thread: two runs that share a process
-#: (an engine run on a worker thread beside another) each note only the tables their own thread
-#: returned.
+#: The most pickled bytes of tables one :func:`recording` notes. Every worker is sent them and keeps
+#: them until its run ends, so this bounds what each worker holds on top of its own tables.
+MOST_HANDED_BYTES = 16 * 1024 * 1024
+
+
+class _Counter:
+    """A file that keeps no bytes, only how many were written to it."""
+
+    def __init__(self) -> None:
+        self.size = 0
+
+    def write(self, data: Any) -> int:
+        # A large array reaches a pickler's file as a buffer, which has no length of its own.
+        size = memoryview(data).nbytes
+        self.size += size
+        return size
+
+
+def _pickled_size(value: Any) -> Optional[int]:
+    """How many bytes *value* pickles to, counted as they are written and never held.
+
+    ``None`` when it cannot be pickled, whatever the way it fails (a hook, a value that raises,
+    one nested past the pickler's depth, one too large to hold): a pool could not send it either,
+    so it is not handed and each worker works it out itself. Objects the plans or other tables
+    share are counted in each item, as if every item were pickled alone, so the sum errs high.
+    """
+    sink = _Counter()
+    try:
+        pickle.Pickler(sink, pickle.HIGHEST_PROTOCOL).dump(value)
+    except Exception:  # noqa: BLE001 - whatever the value raises, it is not handed
+        return None
+    return sink.size
+
+
+class _Notes:
+    """The tables one recording noted, and the pickled bytes they came to."""
+
+    def __init__(self) -> None:
+        self.tables: Tables = {}
+        self.spent = 0
+        self.measured: Set[Tuple[str, Key]] = set()
+
+    def afford(self, value: Any) -> bool:
+        """Spend *value*'s pickled size out of the budget if it fits; whether it did."""
+        size = _pickled_size(value)
+        if size is None or self.spent + size > MOST_HANDED_BYTES:
+            return False
+        self.spent += size
+        return True
+
+    def note(self, memo: str, key: Key, found: Any) -> None:
+        """Note *found* under *key* if it fits in what is left of the budget.
+
+        A table is measured once, the first time it is returned, however many times it is found.
+        """
+        slot = (memo, key)
+        if slot in self.measured:
+            if key in self.tables.get(memo, ()):
+                self.tables[memo][key] = found
+            return
+        self.measured.add(slot)
+        if self.afford(found):
+            self.tables.setdefault(memo, {})[key] = found
+
+
+#: The notes of the :func:`recording` open on this thread, kept per thread: two runs that share a
+#: process (an engine run on a worker thread beside another) each note only the tables their own
+#: thread returned.
 _RECORDING = threading.local()
 
 #: The tables this process was handed (:func:`seed`). A process that starts no pool holds none.
@@ -86,28 +160,44 @@ def table(
         if len(held) >= kept:
             held.clear()
         held[key] = found
-    noted = getattr(_RECORDING, "tables", None)
-    if noted is not None:
-        noted.setdefault(memo, {})[key] = found
+    notes = getattr(_RECORDING, "notes", None)
+    if notes is not None:
+        notes.note(memo, key, found)
     return found
 
 
 @contextmanager
 def recording() -> Iterator[Tables]:
-    """Note, in the tables it yields, every table :func:`table` returns until the block ends."""
-    before = getattr(_RECORDING, "tables", None)
-    tables: Tables = {}
-    _RECORDING.tables = tables
+    """Note, in the tables it yields, every table :func:`table` returns until the block ends.
+
+    Tables are noted in the order they are returned, until :data:`MOST_HANDED_BYTES` is spent. A
+    table that does not fit is left out, and a smaller one after it may still go in.
+    """
+    before = getattr(_RECORDING, "notes", None)
+    notes = _Notes()
+    _RECORDING.notes = notes
     try:
-        yield tables
+        yield notes.tables
     finally:
-        _RECORDING.tables = before
+        _RECORDING.notes = before
 
 
 def seed(tables: Mapping[str, Mapping[Key, Any]]) -> None:
     """Hold *tables* in this process, as a worker does with the ones its run's pool started with."""
     for memo, found in tables.items():
         _HANDED.setdefault(memo, {}).update(found)
+
+
+def afford(value: Any) -> bool:
+    """Whether *value* fits in what is left of the open recording's budget, spending it if so.
+
+    The pool hands its workers more than the tables of :func:`table`: the pairings of its
+    associations and the layouts of its histories. They draw on the same budget, so everything a
+    worker is sent stays under :data:`MOST_HANDED_BYTES` in all. With no recording open there is
+    no budget and everything fits.
+    """
+    notes = getattr(_RECORDING, "notes", None)
+    return True if notes is None else notes.afford(value)
 
 
 def builds() -> Dict[str, int]:

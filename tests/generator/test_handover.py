@@ -8,14 +8,19 @@ What is pinned: a table is built once and found after; a store that is full is e
 takes another; while a recording is open every table returned is noted, found or built; a table a
 process was handed is found before one is built, and only a build counts as one; the memo check
 builds a handed table again and compares; a table handed to a process is kept in its own store after the first lookup; a recording notes only
-what its own thread returned; and the run's end forgets what was handed.
+what its own thread returned; the run's end forgets what was handed; and a recording notes tables
+only up to a total budget of pickled bytes, so the tables a pool hands to every worker stay bounded
+however many a run reads. A table over the budget is still returned and kept by its own store, and
+a worker works it out as it always did.
 """
 
 from __future__ import annotations
 
+import pickle
 import threading
-from typing import Any, Dict, Iterator, List, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
+import numpy as np
 import pytest
 
 from flux_engine.generator import handover, memo_check
@@ -141,3 +146,154 @@ def test_a_recording_notes_only_the_tables_its_own_thread_returned() -> None:
         handover.table(MEMO, held, 4, ("after",), lambda: "after")
 
     assert tables == {MEMO: {("mine",): "mine", ("after",): "after"}}
+
+
+def _text(size: int) -> Any:
+    """A table that pickles to a little over *size* bytes."""
+    return lambda: "x" * size
+
+
+def test_a_recording_notes_tables_only_up_to_a_total_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(handover, "MOST_HANDED_BYTES", 1_000)
+    held: Dict[Tuple[Any, ...], Any] = {}
+
+    with handover.recording() as tables:
+        for name, size in (("a", 400), ("b", 400), ("c", 400), ("d", 100)):
+            handover.table(MEMO, held, 8, (name,), _text(size))
+
+    assert set(tables[MEMO]) == {("a",), ("b",), ("d",)}, "c does not fit; the smaller d still does"
+
+
+def test_a_table_over_the_budget_is_still_returned_and_kept_by_its_own_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(handover, "MOST_HANDED_BYTES", 100)
+    held: Dict[Tuple[Any, ...], Any] = {}
+
+    with handover.recording() as tables:
+        found = handover.table(MEMO, held, 4, ("big",), _text(500))
+
+    assert found == "x" * 500 and held == {("big",): found}
+    assert tables == {}
+
+
+def test_a_table_returned_again_is_not_measured_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(handover, "MOST_HANDED_BYTES", 300)
+    measured: List[Any] = []
+    real = handover._pickled_size
+
+    def counting(value: Any) -> Optional[int]:
+        measured.append(value)
+        return real(value)
+
+    monkeypatch.setattr(handover, "_pickled_size", counting)
+    held: Dict[Tuple[Any, ...], Any] = {}
+
+    with handover.recording():
+        for _ in range(3):
+            handover.table(MEMO, held, 4, ("fits",), _text(100))
+            handover.table(MEMO, held, 4, ("big",), _text(500))
+
+    assert len(measured) == 2, "each table is measured once, noted or not"
+
+
+def test_each_recording_has_a_budget_of_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(handover, "MOST_HANDED_BYTES", 500)
+
+    with handover.recording() as first:
+        handover.table(MEMO, {}, 4, ("a",), _text(400))
+    with handover.recording() as second:
+        handover.table(MEMO, {}, 4, ("a",), _text(400))
+
+    assert first == second == {MEMO: {("a",): "x" * 400}}
+
+
+def test_a_table_that_cannot_be_pickled_is_not_handed() -> None:
+    held: Dict[Tuple[Any, ...], Any] = {}
+
+    with handover.recording() as tables:
+        found = handover.table(MEMO, held, 4, ("hook",), lambda: (lambda: None))
+
+    assert callable(found) and held == {("hook",): found}
+    assert tables == {}, "a pool cannot pickle it, so it is left out here and each worker builds it"
+
+
+def test_a_value_is_afforded_out_of_the_budget_the_tables_share(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(handover, "MOST_HANDED_BYTES", 1_000)
+
+    with handover.recording() as tables:
+        handover.table(MEMO, {}, 4, ("a",), _text(400))
+        fits = handover.afford("x" * 400)
+        too_much = handover.afford("x" * 400)
+        handover.table(MEMO, {}, 4, ("b",), _text(100))
+
+    assert (fits, too_much) == (True, False)
+    assert set(tables[MEMO]) == {("a",), ("b",)}
+
+
+def test_a_value_is_afforded_when_no_recording_is_open() -> None:
+    assert handover.afford("x" * 100_000_000)
+
+
+@pytest.mark.parametrize("shape", [(1_000,), (200_000,), (500, 500)])
+def test_an_array_is_counted_at_the_size_it_pickles_to(shape: Tuple[int, ...]) -> None:
+    """A large array reaches the pickler's file as a buffer, not as bytes, and counts all the same."""
+    array = np.zeros(shape)
+
+    assert handover._pickled_size(array) == len(pickle.dumps(array, pickle.HIGHEST_PROTOCOL))
+
+
+def test_a_large_array_does_not_fit_a_small_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(handover, "MOST_HANDED_BYTES", 1_000_000)
+    held: Dict[Tuple[Any, ...], Any] = {}
+
+    with handover.recording() as tables:
+        handover.table(MEMO, held, 4, ("big",), lambda: np.zeros(500_000))
+        handover.table(MEMO, held, 4, ("small",), lambda: np.zeros(1_000))
+
+    assert set(tables[MEMO]) == {("small",)}
+
+
+class _Refuses:
+    """A value whose pickling raises what a pickler can raise besides a pickling error."""
+
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+    def __reduce__(self) -> Any:
+        raise self.error
+
+
+@pytest.mark.parametrize(
+    "error", [ValueError("no"), NotImplementedError("no"), OverflowError("no")]
+)
+def test_a_table_that_cannot_be_measured_is_returned_and_not_handed(
+    error: Exception,
+) -> None:
+    with handover.recording() as tables:
+        found = handover.table(MEMO, {}, 4, ("odd",), lambda: _Refuses(error))
+
+    assert isinstance(found, _Refuses) and tables == {}
+
+
+def test_a_table_nested_past_the_picklers_depth_is_returned_and_not_handed() -> None:
+    def build() -> Any:
+        deep: Any = ()
+        for _ in range(200_000):
+            deep = (deep,)
+        return deep
+
+    with handover.recording() as tables:
+        found = handover.table(MEMO, {}, 4, ("deep",), build)
+
+    assert found is not None and tables == {}
+
+
+def test_a_value_that_cannot_be_measured_is_not_afforded_and_costs_nothing() -> None:
+    with handover.recording():
+        assert not handover.afford(lambda: None)
+        assert handover.afford("x" * 100)

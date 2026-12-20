@@ -76,6 +76,7 @@ __all__ = [
     "period_grid",
     "periods_rows",
     "sources",
+    "warm_history_rows",
 ]
 
 #: Months in a grain, for the grains counted in months.
@@ -84,6 +85,11 @@ _EPOCH_ORDINAL = date(1970, 1, 1).toordinal()
 #: How many layouts a process keeps (each holds arrays over the versions and the periods).
 _LAYOUTS_KEPT = 4
 _LAYOUTS: Dict[Tuple[Any, ...], "PeriodLayout"] = {}
+#: How many history row tables a process keeps, and the most cells (rows times columns) one may hold.
+#: A history over that many cells is read a slice at a time, as it always was.
+_HISTORY_ROWS_KEPT = 2
+MOST_HELD_CELLS = 2_000_000
+_HISTORY_ROWS: Dict[Tuple[Any, ...], Tuple[int, Tuple[Tuple[Any, ...], ...]]] = {}
 #: The most periods an entry may have; more is refused before any period is worked out.
 MOST_PERIODS = 1_000_000
 #: The rows a periodic emit may be estimated to derive before its periods are laid out, unless the
@@ -107,8 +113,9 @@ def refuse_rows(label: str, rows: int) -> None:
 
 
 def clear_layouts() -> None:
-    """Drop the period layouts this process keeps."""
+    """Drop the period layouts and the history rows this process keeps."""
     _LAYOUTS.clear()
+    _HISTORY_ROWS.clear()
 
 
 # -- the periods --------------------------------------------------------------------------------
@@ -715,7 +722,7 @@ def periods_rows(
         return ()
     periods, versions, kinds = _row_plan(layout, start, stop)
     names = [column.column.name for column in plan.columns]
-    low, history_rows, named = _history_cells(projection, names, entry, versions, root)
+    low, history_rows, named = _history_cells(projection, layout, names, entry, versions, root)
     overrides = [
         {
             names.index(name): override_value(text, plan.column_plan(name).column)
@@ -805,8 +812,66 @@ def _held_cells(
     return found
 
 
+def history_rows(
+    projection: "ProjectionPlan", layout: PeriodLayout, root: SeedTreeRoot
+) -> Tuple[int, Tuple[Tuple[Any, ...], ...]]:
+    """The history's rows over every version the layout holds, worked out once per process.
+
+    A slice of periods holds pairs of versions all over the history, so every slice used to make
+    nearly all of those rows again. The table is the rows of the history from its first held
+    version to its last, as ``generate_row_slice`` makes them for any slice, and a pool's process
+    hands it to its workers (:mod:`flux_engine.generator.handover`). The rows are the history's
+    alone, so periodic emits over one history that hold the same span and run settings share one
+    table. It is ``(0, ())`` where there is no pair or the rows pass :data:`MOST_HELD_CELLS`, and a
+    slice then reads its own rows.
+    """
+    live = np.flatnonzero(layout.first <= layout.last)
+    if not live.size:
+        return 0, ()
+    low, high = int(live[0]), int(live[-1]) + 1
+    held = (
+        root.digest,
+        root.seed_tree_version,
+        projection.history.digest().value,
+        run_set_key(projection.history, projection),
+        low,
+        high,
+    )
+
+    def build() -> Tuple[int, Tuple[Tuple[Any, ...], ...]]:
+        if (high - low) * len(projection.history.columns) > MOST_HELD_CELLS:
+            return 0, ()
+        return low, generate_row_slice(projection.history, low, high, root=root)
+
+    from flux_engine.generator import handover  # loaded on the first table, not at start-up
+
+    return handover.table("history rows", _HISTORY_ROWS, _HISTORY_ROWS_KEPT, held, build)
+
+
+def _named(
+    projection: "ProjectionPlan", names: List[str], entry: PeriodsEntry
+) -> List[Tuple[int, int]]:
+    """Each column of the emit that names a column of the history, with that column's place there."""
+    place = {column.column.name: index for index, column in enumerate(projection.history.columns)}
+    return [
+        (index, place[name])
+        for index, name in enumerate(names)
+        if name in place and name != entry.column
+    ]
+
+
+def warm_history_rows(plan: GeneratorPlan, layout: PeriodLayout, root: SeedTreeRoot) -> None:
+    """Work out the history rows the slices of *plan* read, as its first slice would."""
+    projection = plan.projection
+    assert projection is not None
+    names = [column.column.name for column in plan.columns]
+    if _named(projection, names, layout.entry):
+        history_rows(projection, layout, root)
+
+
 def _history_cells(
     projection: "ProjectionPlan",
+    layout: PeriodLayout,
     names: List[str],
     entry: PeriodsEntry,
     versions: List[int],
@@ -815,15 +880,14 @@ def _history_cells(
     """The history rows the pairs' versions span, and which columns of the emit read which of theirs.
 
     A column that names a column of the history's emit holds the pair's version's final value, so
-    a periodic row carries the version valid in its period (the period column apart).
+    a periodic row carries the version valid in its period (the period column apart). The rows
+    come from :func:`history_rows` where it holds the span, else from a slice of their own.
     """
-    place = {column.column.name: index for index, column in enumerate(projection.history.columns)}
-    named = [
-        (index, place[name])
-        for index, name in enumerate(names)
-        if name in place and name != entry.column
-    ]
+    named = _named(projection, names, entry)
     if not named:
         return 0, (), []
-    low = min(versions)
-    return low, generate_row_slice(projection.history, low, max(versions) + 1, root=root), named
+    low, high = min(versions), max(versions) + 1
+    first, held = history_rows(projection, layout, root)
+    if first <= low and high <= first + len(held):
+        return first, held, named
+    return low, generate_row_slice(projection.history, low, high, root=root), named
