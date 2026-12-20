@@ -1,7 +1,7 @@
 usage: fluxsim clone up [-h] [--profile FILE] [--scale F] [--to TARGET]
-                        [--clone-dir CLONE_DIR] [--tick DURATION]
-                        [--pace PACE] [--behind {wait,fail}] [--ticks N |
-                        --until T] [--state-dir STATE_DIR] [-j]
+                        [--to-opt KEY=VALUE] [--clone-dir CLONE_DIR]
+                        [--tick DURATION] [--pace PACE] [--behind {wait,fail}]
+                        [--ticks N | --until T] [--state-dir STATE_DIR] [-j]
                         [bundle]
 
 Run the bundle's genesis itself (the built-in demo world when there is no
@@ -37,10 +37,24 @@ options:
                         integer or decimal key column that declares a range,
                         together (above 0, at most 1000000; 1 changes nothing)
   --to TARGET           where rows go besides the clone directory: - for
-                        standard output or a file path; each tick is relayed
-                        once it is committed, one JSON line per row naming its
-                        stream, tick and columns (a Kafka target is not built
-                        yet)
+                        standard output, a file path, or kafka:HOST:PORT; each
+                        tick is relayed once it is committed. A file or
+                        standard output gets one JSON line per row naming its
+                        stream, tick and columns. Kafka gets one transaction a
+                        tick, holding the rows of every stream and the clone's
+                        progress on its own compacted topic. It needs --to-opt
+                        audience=internal or audience=external, and a bundle
+                        whose Simulation pins a profile: a run that pins none,
+                        such as the built-in demo world, has no privacy grade
+                        and is refused with FLX-3512
+  --to-opt KEY=VALUE    a setting of a Kafka --to target, repeatable, as
+                        --sink-opt of fluxsim run takes them (audience=,
+                        topic-prefix=, key.EXPOSE=, timestamp.EXPOSE=,
+                        retention=, replication-factor=, sasl-username-
+                        env=VAR); also progress-topic=NAME (default: one made
+                        from the clone's id) and profile=FILE (the profile an
+                        external audience is held to). Never a password: pass
+                        the name of an environment variable
   --clone-dir CLONE_DIR
                         the new directory the clone lives in (default:
                         clones/<simulation name> in the state directory)

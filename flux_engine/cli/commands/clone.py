@@ -188,8 +188,9 @@ _TO_HELP = (
     "kafka:HOST:PORT; each tick is relayed once it is committed. A file or standard output "
     "gets one JSON line per row naming its stream, tick and columns. Kafka gets one "
     "transaction a tick, holding the rows of every stream and the clone's progress on its own "
-    "compacted topic, and needs --to-opt audience=internal or audience=external and a bundle "
-    "that pins a profile"
+    "compacted topic. It needs --to-opt audience=internal or audience=external, and a bundle "
+    "whose Simulation pins a profile: a run that pins none, such as the built-in demo world, has "
+    "no privacy grade and is refused with FLX-3512"
 )
 _TO_OPT_HELP = (
     "a setting of a Kafka --to target, repeatable, as --sink-opt of fluxsim run takes them "
