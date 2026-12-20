@@ -1,0 +1,19 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# A page that a newcomer reads, or that a reader who does not write code may need, stays at a
+# Flesch-Kincaid grade of 10 or below. The grade rises with the length of the sentences and of
+# the words, so the way down is shorter sentences and plainer words. It is a warning, not an
+# error: the grade is a rough measure, and a page that must name many technical terms can run
+# over it. .vale.ini says which pages are held to it.
+#
+# This is Vale's own readability check. The Red Hat documentation style (MIT) uses it the same
+# way at grade 9, as a suggestion. The pages measured when this rule was added run from 4.6 to
+# 9.3, so 10 holds them where they are.
+extends: readability
+message: "The reading grade of this page is %s. Keep it at 10 or below, with shorter sentences and plainer words."
+level: warning
+grade: 10
+metrics:
+  - Flesch-Kincaid

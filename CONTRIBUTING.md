@@ -95,13 +95,17 @@ needs [uv](https://docs.astral.sh/uv/) for the citation check). `make docs-lint`
 workflow's checks on your files, with the same configuration:
 
 - `make docs-prose` is Vale, with the rules of `.vale/styles/Flux`: no em or en dashes, FLUX and FLUID
-  in capitals, no Latin abbreviations (write "for example"), and a warning for hedging words;
+  in capitals, no Latin abbreviations (write "for example"), and a warning for hedging words. It also
+  warns when a page reads above Flesch-Kincaid grade 10. That holds the pages a newcomer reads first, the
+  tutorials, the how-to pages and the explanations; `.vale.ini` names them. Shorter sentences and plainer
+  words bring a page down;
 - `make docs-markdown` is markdownlint-cli2, as `.markdownlint-cli2.yaml` sets it;
 - `make docs-links` is lychee, offline: every link that stays in the repository, and its anchor;
 - `make citation-check` holds `CITATION.cff` to the version and date of the release it names and to
   the Citation File Format schema;
 - `make docs-guards` runs each of those on pages in `tools/docs/selftest` that it must refuse and one
-  it must accept.
+  it must accept. For the reading grade it shows that the warning appears on a hard page at a path of each kind
+  `.vale.ini` names, and not at a path of each kind it leaves out.
 
 `make docs-check` also holds every `fluxsim` command to the pages. Each command is run by a `console` or
 `bash` block of a tested page, or it is listed in `NO_EXAMPLE_YET` in `tests/docs/cli_coverage.py` with

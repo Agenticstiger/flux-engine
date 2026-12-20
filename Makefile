@@ -714,9 +714,9 @@ MARKDOWNLINT := tools/docs/node_modules/.bin/markdownlint-cli2
 docs-tools:
 	scripts/docs_tools.sh
 
-# Prose: dashes, the names FLUX and FLUID, Latin abbreviations, hedging words, and
-# Vale's own rules for repeated words. A finding at level error fails; a warning
-# is shown.
+# Prose: dashes, the names FLUX and FLUID, Latin abbreviations, hedging words, the
+# reading grade of the pages a newcomer reads (.vale.ini names them), and Vale's
+# own rules for repeated words. A finding at level error fails; a warning is shown.
 docs-prose:
 	$(VALE) $(DOCS_FILES)
 
