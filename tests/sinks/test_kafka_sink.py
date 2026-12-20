@@ -936,20 +936,20 @@ def test_check_time_refuses_a_record_with_less_than_an_hour_of_the_topics_retent
 ) -> None:
     options = {"pace": "x86400"} if paced else {}
     sink = _sink(kept, target_of(FakeBroker(), options, clock=FakeClock(WALL_2026)), "reading")
-    sink._retention = int(WEEK_MS)
+    sink._times.retention = int(WEEK_MS)
     last_kept = WALL_2026 - (int(WEEK_MS) - kafka.RETENTION_MARGIN_MS)
-    sink._check_time(last_kept, 4, WALL_2026)
-    sink._check_times([last_kept, last_kept + 5], [4, 5])
+    sink._times.check_one(last_kept, 4, WALL_2026)
+    sink._times.check([last_kept, last_kept + 5], [4, 5])
     with pytest.raises(FluxError) as caught:
-        sink._check_time(last_kept - 1, 5, WALL_2026)
+        sink._times.check_one(last_kept - 1, 5, WALL_2026)
     assert caught.value.code.code == "FLX-3514"
     assert "row 5" in str(caught.value) and f"retention.ms={WEEK_MS}" in str(caught.value)
     with pytest.raises(FluxError) as batch:
-        sink._check_times([last_kept + 9, last_kept - 1, last_kept - 2], [3, 5, 6])
+        sink._times.check([last_kept + 9, last_kept - 1, last_kept - 2], [3, 5, 6])
     assert str(batch.value) == str(caught.value)
-    sink._retention = None
-    sink._check_time(1, 6, WALL_2026)
-    sink._check_times([1, 2], [6, 7])
+    sink._times.retention = None
+    sink._times.check_one(1, 6, WALL_2026)
+    sink._times.check([1, 2], [6, 7])
 
 
 @pytest.mark.parametrize("batch", [1, 7, 4096])
@@ -1109,7 +1109,7 @@ def test_a_timestamp_at_or_before_the_epoch_is_refused_without_moving_it(
     target = target_of(FakeBroker())
     sink = _sink(kept, target, "reading")
     with pytest.raises(FluxError) as caught:
-        sink._check_times([WALL_2026, stamp], [6, 7])
+        sink._times.check([WALL_2026, stamp], [6, 7])
     assert caught.value.code.code == "FLX-3514"
     assert "row 7" in str(caught.value) and "1970-01-01T00:00:00Z" in str(caught.value)
 

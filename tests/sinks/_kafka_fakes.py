@@ -184,6 +184,19 @@ class FakeTxn:
         self.open = False
         self.commits += 1
 
+    def commit_records(self) -> None:
+        self._alive()
+        if self.failure is not None and self.failure.kind == "commit":
+            raise FluxError(FLX_3505, "kafka: could not commit the transaction")
+        self.broker.calls.append(("commit_records", self.transactional_id))
+        for name, key, value, stamp, headers in self.pending:
+            info = self.broker.topics[name]
+            partition = java_partition(key, info.partitions)
+            self.broker.logs[name].append(Stored(partition, key, value, stamp, headers))
+        self.pending = []
+        self.open = False
+        self.commits += 1
+
     def abort(self) -> None:
         if self.dead or self.fenced:
             return
@@ -263,6 +276,14 @@ class FakeBroker:
     def progress(self, group: str, topic: str) -> Optional[str]:
         self.calls.append(("progress", group, topic))
         return self.committed.get((group, topic))
+
+    def read_last(self, topic: str, key: bytes) -> Optional[bytes]:
+        self.calls.append(("read_last", topic))
+        found: Optional[bytes] = None
+        for record in self.logs.get(topic, []):
+            if record.key == key:
+                found = record.value
+        return found
 
     def transactional_producer(
         self, transactional_id: str, group: str, *, compression: str = "none", paced: bool = False

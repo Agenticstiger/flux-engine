@@ -254,6 +254,14 @@ class TxnProducer(Protocol):
         Raises when any record was not acknowledged.
         """
 
+    def commit_records(self) -> None:
+        """Flush and commit the transaction as it is, with no offsets added.
+
+        A clone's tick is one transaction over its topics and a progress record on the clone's
+        own topic, so there is no consumer group's offset to commit with it. Raises when any
+        record was not acknowledged.
+        """
+
     def abort(self) -> None:
         """Abort the open transaction."""
 
@@ -279,6 +287,15 @@ class Broker(Protocol):
 
     def progress(self, group: str, topic: str) -> Optional[str]:
         """The metadata *group* committed on partition 0 of *topic*, or ``None``."""
+
+    def read_last(self, topic: str, key: bytes) -> Optional[bytes]:
+        """The value of the last committed record of *topic* with *key*, or ``None``.
+
+        Read as a ``read_committed`` consumer reads, from the start of partition 0 to its end; a
+        topic that is not there holds nothing. It is for a small compacted topic of one writer (a
+        clone's progress), and a caller opens the producer that writes it first, which fences an
+        earlier one, so nothing it left open can commit after this read.
+        """
 
     def transactional_producer(
         self, transactional_id: str, group: str, *, compression: str = "none", paced: bool = False
@@ -783,6 +800,55 @@ class ConfluentBroker:
                 except Exception:  # noqa: BLE001
                     LOGGER.debug("closing the progress consumer failed", exc_info=False)
 
+    def read_last(self, topic: str, key: bytes) -> Optional[bytes]:
+        """The value of the last committed record of *topic* with *key*, read to the end of partition 0."""
+        from confluent_kafka import Consumer, KafkaError, TopicPartition
+
+        consumer = None
+        try:
+            consumer = Consumer(
+                {
+                    **self._conf(),
+                    "group.id": f"flux-read.{sha256_hex(topic.encode('utf-8'))[:16]}",
+                    "enable.auto.commit": False,
+                    "enable.partition.eof": True,
+                    "auto.offset.reset": "earliest",
+                    "isolation.level": "read_committed",
+                }
+            )
+            if self._client.loopback_only:
+                self._check_brokers(consumer.list_topics(topic=topic, timeout=self._client.timeout))
+            consumer.assign([TopicPartition(topic, 0, 0)])
+            deadline = time.monotonic() + self._client.timeout
+            found: Optional[bytes] = None
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError("the end of the topic was not reached in time")
+                message = consumer.poll(min(left, 1.0))
+                if message is None:
+                    continue
+                error = message.error()
+                if error is not None:
+                    code = error.code()
+                    if code == KafkaError._PARTITION_EOF:
+                        return found
+                    if code == KafkaError.UNKNOWN_TOPIC_OR_PART:
+                        return None
+                    raise RuntimeError(str(error))
+                if message.key() == key:
+                    found = message.value()
+        except FluxError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise self._fail(exc, "could not read the clone's progress") from None
+        finally:
+            if consumer is not None:
+                try:
+                    consumer.close()
+                except Exception:  # noqa: BLE001
+                    LOGGER.debug("closing the progress reader failed", exc_info=False)
+
     def transactional_producer(
         self, transactional_id: str, group: str, *, compression: str = "none", paced: bool = False
     ) -> TxnProducer:
@@ -1137,6 +1203,18 @@ class _ConfluentTxn:
             group,
             self._timeout,
         )
+        self._call(
+            "could not commit the transaction", self._producer.commit_transaction, self._timeout
+        )
+        self._state = "idle"
+
+    def commit_records(self) -> None:
+        self._require_usable()
+        try:
+            self._flush()
+        except Exception as exc:  # noqa: BLE001
+            raise self._classed(exc, "could not commit the transaction", error_class(exc)) from None
+        self._raise_failures()
         self._call(
             "could not commit the transaction", self._producer.commit_transaction, self._timeout
         )
