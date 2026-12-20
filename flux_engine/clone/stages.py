@@ -1156,18 +1156,23 @@ def _up(request: _UpRequest) -> StageResult:
                 preflight(source, plan.state, run_id)
         if sink is not None:
             sink.columns_of = lambda stream: stream_columns(plan.state, run_id, stream)
-        report = start_clone(
-            source,
-            run_id=run_id,
-            state_dir=plan.state,
-            clone_dir=plan.target,
-            tick_ms=plan.tick_ms,
-            pace=request.pace or "max",
-            ticks=request.ticks,
-            to=plan.stop_at,
-            behind=request.behind or "wait",
-            relay=sink,
-        )
+        try:
+            report = start_clone(
+                source,
+                run_id=run_id,
+                state_dir=plan.state,
+                clone_dir=plan.target,
+                tick_ms=plan.tick_ms,
+                pace=request.pace or "max",
+                ticks=request.ticks,
+                to=plan.stop_at,
+                behind=request.behind or "wait",
+                relay=sink,
+            )
+        except (FluxError, CloneError) as error:
+            if sink is None or not plan.target.exists():
+                raise
+            raise _where_the_clone_is(error, plan.target, request) from None
     finally:
         if sink is not None:
             sink.close()
@@ -1177,6 +1182,19 @@ def _up(request: _UpRequest) -> StageResult:
         # Present only for a sized start, so the document of an unsized one is what it was.
         document["scale"] = plan.scale
     return StageResult(stage="clone-up", exit_code=0, _artifacts=document)
+
+
+def _where_the_clone_is(error: Exception, target: Path, request: "_UpRequest") -> Exception:
+    """*error* with where the clone is and how to go on, when a target refused it after the clone was made.
+
+    The clone is valid and resumable (a refusal at the target leaves it at the tick it had), and
+    running ``up`` into the same directory again would be refused as not empty.
+    """
+    again = f"fluxsim clone resume {target} --ticks N --to {request.to} (and the same --to-opt)"
+    said = f"the clone was made at {target} and holds what it had; after the cause is dealt with: {again}"
+    if isinstance(error, FluxError):
+        return FluxError(error.code, f"{error.detail}; {said}" if error.detail else said)
+    return type(error)(f"{error}; {said}")
 
 
 def _bundle_facts(bundle: Union[str, Path, None], profile: Union[str, Path, None]) -> Any:

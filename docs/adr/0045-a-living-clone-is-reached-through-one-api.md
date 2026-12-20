@@ -410,10 +410,11 @@ its description and is reviewed against this table before it merges.
   own; `commit-every` is read and ignored, since a tick is one transaction. `--local` is the next change. The MCP server gets no `to`: a client must not name a broker, and a Kafka target
   is reached only through a clone the person started, with the person's options and environment. Credentials are the
   environment variables the `-env` options name; a password given as an option is refused and never echoed.
-- **Limits.** The gate is checked before the clone directory is made, as above. A refusal that needs the cluster (a
-  topic that would delete the stream, a progress record that is not this clone's, a broker that cannot be reached)
-  arrives when the clone binds to the target, after the genesis run and the clone directory exist: the clone is valid at
-  tick 0 and `fluxsim clone resume DIR --to kafka:...` takes it again once the cause is dealt with. A broker that cannot
+- **Limits.** The gate is checked before the clone directory is made, as above. Every other refusal (a topic that would
+  delete the stream, a progress record that is not this clone's, a setting that names a column the stream does not have,
+  a broker that cannot be reached) arrives when the clone binds to the target, after the genesis run and the clone
+  directory exist: the clone is valid at tick 0, the message names it and the `fluxsim clone resume DIR --to kafka:...`
+  that takes it again once the cause is dealt with, and `up` into the same directory would be refused as not empty. A broker that cannot
   be reached is reported after the client's timeout (30 s by default), and an interrupt while the target connects ends the
   command without the clone's own stop. A send that failed before its first commit is sent again by the next resume, and
   a progress topic deleted beside data topics that remain is refused, since sending on could repeat records. A detached

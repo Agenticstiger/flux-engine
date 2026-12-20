@@ -719,3 +719,59 @@ def test_a_state_directory_whose_run_digest_is_another_is_refused_before_the_gat
         again.attach(clone, state_dir=copy)
     again.close()
     assert not any(call[0] in ("describe", "producer") for call in broker.calls[-4:])
+
+
+def test_a_receipt_that_is_missing_is_a_refusal_and_not_a_raw_error(tmp_path: Path) -> None:
+    (tmp_path / "own").mkdir()
+    own = build(tmp_path / "own")
+    broker = FakeBroker()
+    clone = run(own, tmp_path, broker, ticks=1)
+    (own.state / "runs" / own.run_id / "receipt.json").rename(tmp_path / "receipt.json")
+    again = target_of(broker)
+    with pytest.raises(FluxError, match="receipt.json cannot be read"):
+        again.attach(clone)
+    again.close()
+
+
+@pytest.mark.parametrize("name", [".", ".."])
+def test_a_progress_topic_that_is_a_dot_name_is_refused(name: str) -> None:
+    with pytest.raises(FluxError, match="progress-topic"):
+        open_kafka_target("localhost:9092", {"audience": "internal", "progress-topic": name})
+
+
+def test_the_durability_refusal_of_the_progress_topic_names_the_option_that_fixes_it(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    broker = FakeBroker()
+    broker.broker_count = 3
+    broker.add_topic("kept.progress", partitions=1, replicas=1, cleanup_policy="compact")
+    with pytest.raises(FluxError) as caught:
+        _run_named(recorded, tmp_path, broker)
+    assert "--to-opt progress-topic=NAME" in str(caught.value)
+    assert "--sink-opt" not in str(caught.value)
+
+
+def test_a_refusal_after_the_clone_was_made_says_where_the_clone_is_and_how_to_go_on(
+    recorded: Recorded, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flux_engine.clone import stages
+
+    broker = FakeBroker()
+    broker.add_topic(DATA_TOPIC, retention_ms="86400000")
+    monkeypatch.setattr(
+        "flux_engine.clone._kafka_target.open_kafka_target",
+        lambda target, options: target_of(broker, options),
+    )
+    clone = tmp_path / "clone"
+    result = stages.up_stage(
+        recorded.bundle,
+        ticks=1,
+        clone_dir=clone,
+        state_dir=tmp_path / "state",
+        to="kafka:localhost:9092",
+        to_options={"audience": "internal"},
+    )
+    assert not result.success and result.error_code == "FLX-3514"
+    assert f"the clone was made at {clone}" in result.stderr
+    assert "fluxsim clone resume" in result.stderr and "--to kafka:localhost:9092" in result.stderr
+    assert clone.exists()

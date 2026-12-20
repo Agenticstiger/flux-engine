@@ -111,7 +111,7 @@ def open_kafka_target(target: str, options: Mapping[str, str]) -> "KafkaRowTarge
     from flux_engine.sinks.kafka import known_strings_of, read_credentials
 
     rest, progress, profile = split_options(options)
-    if progress is not None and _TOPIC.fullmatch(progress) is None:
+    if progress is not None and (_TOPIC.fullmatch(progress) is None or progress in (".", "..")):
         raise FluxError(
             FLX_3504,
             "the option progress-topic takes a topic name: letters, digits, '.', '_' and '-', "
@@ -244,8 +244,14 @@ class KafkaRowTarget:
                 producer.abort()
             except Exception:  # noqa: BLE001 - the error that got here is the one to show
                 pass
-            producer.close()
-        self._broker.close()
+            try:
+                producer.close()
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            self._broker.close()
+        except Exception:  # noqa: BLE001
+            pass
 
     def __enter__(self) -> "KafkaRowTarget":
         return self
@@ -394,7 +400,14 @@ class KafkaRowTarget:
                 require_grade(self._settings.audience, recorded, expose_id=name)
         if streams is not None:
             return {}
-        receipt = read_json_object(layout.receipt_path, code=FLX_2109, remedy=RUN_FILE_REMEDY)
+        try:
+            receipt = read_json_object(layout.receipt_path, code=FLX_2109, remedy=RUN_FILE_REMEDY)
+        except OSError:
+            raise FluxError(
+                FLX_3504,
+                "the run's receipt.json cannot be read, so the records could not say which "
+                "output they continue",
+            ) from None
         emits = receipt.get("emits", {})
         digests: Dict[str, str] = {}
         for name in self._streams:
@@ -483,7 +496,15 @@ class KafkaRowTarget:
                     ),
                 },
             )
-        _refuse_weak_durability(topic, info, brokers)
+        try:
+            _refuse_weak_durability(topic, info, brokers)
+        except FluxError as error:
+            raise FluxError(
+                error.code,
+                error.detail.replace(
+                    "--sink-opt topic.EXPOSE=NAME", "--to-opt progress-topic=NAME"
+                ),
+            ) from None
         policy = info.configs.get("cleanup.policy", "delete")
         if policy != "compact":
             raise FluxError(
