@@ -31,8 +31,9 @@ that of exactly-once source connectors (KIP-618 of Apache Kafka); no code is tak
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine import safeio
 from flux_engine.clone import leaf as leaf_mod
@@ -70,6 +71,17 @@ _TRANSACTION_SHARE = 0.9
 _PROGRESS_KEYS = frozenset({"clone", "head", "record", "settings", "tick"})
 
 
+@contextmanager
+def _clone_words() -> Iterator[None]:
+    """Say a sink's refusal in a clone's words: its settings are ``--to-opt``, not ``--sink-opt``."""
+    try:
+        yield
+    except FluxError as error:
+        if "--sink-opt" not in error.detail:
+            raise
+        raise FluxError(error.code, error.detail.replace("--sink-opt", "--to-opt")) from None
+
+
 def split_options(
     options: Mapping[str, str],
 ) -> Tuple[Dict[str, str], Optional[str], Optional[str]]:
@@ -93,7 +105,8 @@ def open_kafka_target(target: str, options: Mapping[str, str]) -> "KafkaRowTarge
     from flux_engine.sinks.kafka import known_strings_of, read_credentials
 
     rest, progress, profile = split_options(options)
-    settings = KafkaSettings.parse(target, rest)
+    with _clone_words():
+        settings = KafkaSettings.parse(target, rest)
     require("confluent_kafka", extra="kafka", feature="the Kafka target of a clone")
     broker = ConfluentBroker(
         settings.client(), lambda: read_credentials(settings), lambda: known_strings_of(settings)
@@ -301,9 +314,10 @@ class KafkaRowTarget:
     ) -> Dict[str, StreamShape]:
         from flux_engine.clone.targets import stream_columns
 
-        shapes = dict(
-            stream_shapes(bundle, simulation_id, self._settings.shape, only=set(self._streams))
-        )
+        with _clone_words():
+            shapes = dict(
+                stream_shapes(bundle, simulation_id, self._settings.shape, only=set(self._streams))
+            )
         for name in self._streams:
             columns = tuple(stream_columns(state, run_id, name))
             if shapes[name].columns != columns:
@@ -338,7 +352,8 @@ class KafkaRowTarget:
         """Check every data topic, with the sink's checks; true when this call made them all."""
         everything_new = True
         for name, shape in self._shapes.items():
-            info, created = checked_topic(self._broker, self._settings, shape)
+            with _clone_words():
+                info, created = checked_topic(self._broker, self._settings, shape)
             everything_new = everything_new and created
             self._guards[name] = TimeGuard(shape.topic, info, self._clock)
         return everything_new

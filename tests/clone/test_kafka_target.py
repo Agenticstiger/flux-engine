@@ -503,3 +503,9 @@ def test_a_password_given_as_an_option_is_refused_and_never_echoed(
     )
     assert code == 1 and "hunter2" not in out + err
     assert not any(tmp_path.iterdir())
+
+
+def test_a_sinks_refusal_names_the_options_of_a_clone() -> None:
+    with pytest.raises(FluxError) as caught:
+        open_kafka_target("localhost:9092", {})
+    assert "--to-opt audience=" in str(caught.value) and "--sink-opt" not in str(caught.value)
