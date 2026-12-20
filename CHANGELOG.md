@@ -26,6 +26,21 @@ new release's section.
 
 ## Unreleased
 
+## 0.18.0 - 2026-12-19
+
+A minor release. `fluxsim mcp` returns every tool's document under `result` with the `mcp` 2.4 SDK, as it does with
+2.3: 0.17.1 on a fresh install, which resolves `mcp` 2.4.0, returns the document's own keys at the top level. A fidelity
+property can state the days between two DATE columns (`daysBetween`), and a scorecard that holds one names format
+`1-7-0`; every other scorecard keeps its format and bytes. A rule may determine a foreign key. A living clone takes
+entries, gives proofs about its tree head and prints the head signed, verifies from its latest checkpoint, and is
+forked, exported and collected through the MCP server and the terminal view. A generator plugin can be handed its model from the artefact
+store. Upgrading a Kafka delivery: on a cluster of three brokers or more a topic the sink creates keeps three replicas,
+and an existing topic with fewer is refused; an unpaced stream now commits every `commit-every` seconds (20 at the
+default `transaction-timeout`, now 60 seconds) where it was one transaction, so a read-committed consumer sees a long
+stream in parts, and `--sink-opt commit-every=never` restores one transaction. Two paths are faster: a child reads the
+parent rows its rules reach in batches, and the Kafka sink builds its records a column at a time and asks the client
+for failed delivery reports only. No recorded plan, golden or digest moves.
+
 ### Added
 
 - `fluxsim mcp --allow-writes` serves fork, export and collect for living clones, each as a prepare tool and a complete
@@ -38,7 +53,7 @@ new release's section.
 - The `:` palette of `fluxsim clone tui` takes `fork NAME [AT] [TTL]`, `export DIR [THROUGH]` and `collect [dry-run]`
   for the selected clone. A fork named by a bare name goes under `.flux/clones` and joins the list; a place that is a
   clone or lies inside one is refused, and `--read-only` and Windows refuse all three, as they refuse every action.
-- A living clone takes entries: `fluxsim clone entry add CLONE FILE` (and `clone_entry_add`) changes what the
+- A living clone takes entries: `fluxsim clone entry add CLONE FILE` (and the Python API's `clone_entry_add`) changes what the
   Simulation's `spec.clone.open` lets change, from the clone's next tick. An entry is a multiplier on a continued
   history's hazard of ending (`<emit>.end.hazardPerYear`) or on the rate of its exponential dwell (`<emit>.dwell.rate`),
   or a row of a tracked column's transitions (`<emit>.transitions.<column>`), for a group of levels. The kernel checks
@@ -81,15 +96,15 @@ new release's section.
   the plugin. A declaration with the digest alone is handed nothing and keeps every byte, and so does every bundle
   without a model. The artefact store's closed table of media types gains the model type, at 1 GiB, which no reader
   in the engine parses (ADR 0040, ADR 0042 section 4 step 3).
-- The generator registry no longer has a function that imports a plugin in the engine's own process: only the
-  plugin's sandboxed worker imports one (ADR 0042).
 - `fluxsim clone verify CLONE --from-checkpoint` (and `verify_clone(..., from_checkpoint=True)`) restores the latest
   kept checkpoint before `--through` and digests, regenerates and compares only the ticks after it, so the time follows
   the tail and not the clone's age. The ticks up to the checkpoint stand on its receipt and tree edge, which must give
   the recorded head, as a resume trusts them, and the ticks after it are regenerated from the checkpoint's own state.
   The window lines are not run, and the report says what was not checked (`scope`, `skipped` and `fromCheckpoint` in
   `--json`); the command does not say the clone holds. Without the flag verify checks the whole clone as before, and a
-  clone with no checkpoint after genesis is checked in full.
+  clone with no checkpoint after genesis is checked in full. With or without the flag, `clone verify --json` also
+  gains `windowLines` (`checked` or `not-checked`), `order.checkedAfter`, `record.verifiedFrom` and `entries.count`,
+  and keeps every key it had.
 - A fidelity property can state the days between two DATE columns: `daysBetween` declares `columns: [start, end]`,
   `bins` of whole days, an optional `groupBy` (a support column) and a total-variation tolerance, and counts the days
   `end - start` per bin, group by group (SEAM-FIDELITY-SPEC section 2, ADR 0046). It reads DATE columns only: a
@@ -124,6 +139,20 @@ new release's section.
   the links to other sites and the sources in `docs/research/references.bib` against their records. The checks found
   markup that the site drew wrongly, now fixed: a pipe inside a code span ended a table cell, so the generated options
   table of `fluxsim story` escapes it.
+- The documentation is easier to find your way through, for readers who write code and readers who do not. The landing
+  page opens with what you want to do, one linked page for each goal. A new page, [FLUX in plain
+  words](docs/explanation/in-plain-words.md), says what FLUX makes and does not claim with no code, and a
+  [glossary](docs/reference/glossary.md) gives 40 terms a short definition and a link to the page that explains each.
+  Every tutorial, how-to and explanation page ends with a `## Read next` section, the eight long hand-written pages
+  open with a short summary, the how-to index is grouped by job, and the decision-record index gains a guide by topic.
+  `tests/docs/test_navigation.py` holds these rules.
+- Every `fluxsim` command is now held to the documentation. A command has to be run by a `console` or `bash`
+  block of a page that the documentation tests run, or be listed in `tests/docs/cli_coverage.py` with the
+  reason no page runs it yet, and the list may only get shorter: 31 of the 48 commands are on it today, among
+  them the `clone`, `models` and `offline-kit` commands. A pull request that adds a command adds a block that
+  runs it, or a list entry with the reason. `make docs-check` runs the check, `python -m
+  tests.docs.cli_coverage --list` shows where each command runs, and `tests/docs/test_cli_coverage.py` holds it
+  on every pull request.
 
 ### Changed
 
@@ -140,6 +169,57 @@ new release's section.
   together, through a new `column_rows_at` and `generate_rows_at`, and kept for the pass. One job of that bundle at
   scale 30 takes about a fifth of the time it took. The text a dates rule is written from is kept per column name.
   No run, plan or digest changes: the bytes are those of the one-row path at `--jobs 1`, `--jobs 4` and `--shard`.
+  The rows kept for the pass cost memory: one job of the chain bundle at scale 30 peaks about 5% higher.
+- The Kafka sink builds a stream's records up to 4,096 rows at a time (fewer when the rows are wide), a column at a
+  time, the way the file sinks render their lines: each column's keys, event times and JSON text are worked out once
+  for the batch, through a lookup table where a column repeats its values, and each value's JSON is its column texts
+  put into a template made once for the stream. Keys, values, headers and timestamps are the same bytes as before.
+  Without a registry, building and queueing a change event takes about a third of the processor time it did. A
+  refused row now stops the stream when the batch that holds it is built, at the latest when the stream ends, rather
+  than when the row arrives; the refusal, its code and its message, and the records sent before it, are as before. With
+  `commit-every`, the last part committed before a refusal can end up to one interval earlier, and a resume sends the
+  difference again.
+- A pull request records its change as a file under `changes/`, not as lines in `CHANGELOG.md`.
+  The release pull request folds every file into the release's section with
+  `python scripts/changelog_fragments.py fold <version>`, so pull requests waiting to merge no
+  longer conflict over `CHANGELOG.md`. A new `Changelog` check fails a pull request that changes
+  `flux_engine/` or the source of `flux-stats` or `flux-engine-agentic` without a fragment, unless
+  it carries the `skip-changelog` label, and refuses new lines under `## Unreleased`.
+  `CHANGELOG.md` stays the release record, in the same form as before, and what it holds under
+  `## Unreleased` is folded first at the next release.
+- The Kafka sink's transactions are shorter and its errors are acted on by class. `transaction-timeout` is now 60
+  seconds, not 900, so a producer that is killed holds back a read-committed consumer for at most that, plus the
+  brokers' sweep, where it held it back for up to 15 minutes. An unpaced stream now commits every `commit-every`
+  seconds as it goes, by default a third of `transaction-timeout` and at most 30 (20 at the default timeout), each
+  commit recording the stream's progress, so resume and exactly once hold; a stream that finishes sooner is one
+  transaction, as before. `commit-every=never` keeps an unpaced stream in one transaction, which is refused at 90% of
+  `transaction-timeout`, as before, when it does not fit. A stream that runs past the interval is now visible in parts
+  while it is sent, and a refusal part-way leaves the parts committed, which a resume skips. The errors of a
+  transaction are sorted as the client sorts them: a retriable error is answered by calling again (three calls in
+  all), an error that requires abort aborts the transaction at once, and a fatal error ends the producer, which is not
+  asked to abort. The `FLX-3505` message says which class it was and what a new delivery does. No record's bytes, keys
+  or timestamps change, and no digest moves.
+
+  Upgrading: a consumer that reads with `isolation.level=read_committed` used to see an unpaced stream whole or not at
+  all, and now sees it in parts, each part visible once it is committed, when the stream takes longer than the
+  interval. An explicit `commit-every` above a third of `transaction-timeout` (20 seconds at the new default) is now
+  refused with `FLX-3504`, as one above a third of 900 seconds was before: raise `transaction-timeout` with it. To get
+  the old behaviour back, pass `--sink-opt commit-every=never` (and raise `transaction-timeout`,
+  with the brokers' `transaction.max.timeout.ms`, for a stream that needs longer than 54 seconds). A delivery that
+  stops part-way and is run again resumes from the last committed part, not from the start: the records of that part
+  are not sent again, and the rest are. A topic written before this holds one whole stream, which a resume skips. A delivery that stopped after its first part can be run again only unpaced, as it began: with a `pace` it is refused with `FLX-3504`. The producer also gives up on a record the brokers have not acknowledged within about the transaction timeout, so a stall of the brokers longer than 60 seconds now ends the stream, which a new delivery resumes.
+- The Kafka sink spends less CPU on each record it sends. The producer now asks the client for a delivery report only
+  when a record fails, so an acknowledged record no longer runs a callback in Python, and the call that queues a record
+  is bound once for a delivery instead of once per record. A mixed batch of operations also gathers its tokens for
+  each operation in one call. A record that fails still stops the commit, and a delivery's receipt still counts only
+  what a `read_committed` reader finds on the topic. No record's bytes, keys or timestamps change, and no digest
+  moves. Against a single-node broker, a delivery of plain JSON change events ran about 10% faster in records per
+  second and used 8 to 14% less CPU; the Kafka how-to guide has the current figures.
+
+### Removed
+
+- `flux_engine.generators.registry.load`, which imported a generator plugin in the engine's own process, is removed:
+  only the plugin's sandboxed worker imports one (ADR 0042).
 
 ### Fixed
 
@@ -156,7 +236,12 @@ new release's section.
 - `fluxsim mcp` returns each tool's document under `result` with `mcp` 2.4 too, as it does with 2.3. The SDK's 2.4
   release stopped wrapping a dictionary result, so a client got the document's own keys at the top level and a tool's
   output schema changed with the installed SDK. The server now declares the wrapper itself; with 2.3 the tool list and
-  every result are unchanged.
+  every result are unchanged. The `title` members of a tool's schemas follow the installed SDK: 2.4 leaves them out.
+- The `fork` and `export` commands of the `fluxsim clone tui` palette refuse a place whose path
+  crosses a link or a file, as the MCP tools refuse such a path, so a link under the root cannot
+  lead a fork or an export out of it. A bare fork name goes under `.flux/clones`, so a link there
+  refuses it too, and the message names that place. A place through folders alone is taken as
+  before.
 
 ## 0.17.1 - 2026-12-18
 
@@ -187,15 +272,6 @@ it was.
   time and about 120 MB more resident memory (270 MB against 150 MB at 4 jobs), while the resident memory of all the
   processes together peaks at 1.2 GB where it peaked at 1.9 GB at 8 jobs. No world measured, at 1, 4 and 8 jobs, is
   slower by more than its own spread.
-- The Kafka sink builds a stream's records up to 4,096 rows at a time (fewer when the rows are wide), a column at a
-  time, the way the file sinks render their lines: each column's keys, event times and JSON text are worked out once
-  for the batch, through a lookup table where a column repeats its values, and each value's JSON is its column texts
-  put into a template made once for the stream. Keys, values, headers and timestamps are the same bytes as before.
-  Without a registry, building and queueing a change event takes about a third of the processor time it did. A
-  refused row now stops the stream when the batch that holds it is built, at the latest when the stream ends, rather
-  than when the row arrives; the refusal, its code and its message, and the records sent before it, are as before. With
-  `commit-every`, the last part committed before a refusal can end up to one interval earlier, and a resume sends the
-  difference again.
 
 ### Fixed
 
