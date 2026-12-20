@@ -57,10 +57,12 @@ options:
                         --sink-opt of fluxsim run takes them (audience=,
                         topic-prefix=, key.EXPOSE=, timestamp.EXPOSE=,
                         retention=, replication-factor=, sasl-username-
-                        env=VAR); also progress-topic=NAME (default: one made
-                        from the clone's id) and profile=FILE (the profile an
-                        external audience is held to). Never a password: pass
-                        the name of an environment variable
+                        env=VAR); commit-every is read and ignored, since a
+                        tick is one transaction; also progress-topic=NAME
+                        (default: one made from the clone's id) and
+                        profile=FILE (the profile an external audience is held
+                        to). Never a password: pass the name of an environment
+                        variable
   --wait SECONDS        how long to wait for the running clone to acknowledge
                         the request: above 0 and at most 600 (default 5)
   --state-dir STATE_DIR

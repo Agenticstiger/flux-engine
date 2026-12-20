@@ -57,7 +57,7 @@ ATTESTATION_LIMIT = 16 * 1024 * 1024
 #: The target that is standard output.
 STDOUT = "-"
 
-#: A target that is not a file: ``kafka:`` (a target not built yet) or ``scheme://``. Any other name,
+#: A target that is not a file: ``kafka:`` (the Kafka target) or ``scheme://``. Any other name,
 #: a colon in it or not, is a file.
 _SCHEME = re.compile(r"(?:(kafka):|([A-Za-z][A-Za-z0-9+.-]*)://)", re.ASCII)
 
@@ -239,6 +239,8 @@ def open_target(
     clone_dir: Union[str, Path, None] = None,
     columns_of: Optional[Callable[[str], Sequence[str]]] = None,
     options: Optional[Mapping[str, str]] = None,
+    bundle: Union[str, Path, None] = None,
+    state_dir: Union[str, Path, None] = None,
 ) -> Any:
     """The target named by *spec*, ready to relay.
 
@@ -249,13 +251,15 @@ def open_target(
     then checked against the clone's leaves, and caught up to the clone's committed tick. Without
     it a file target must be new or empty.
 
-    *options* are the ``--to-opt`` pairs of a Kafka target, and no other target takes any.
+    *options* are the ``--to-opt`` pairs of a Kafka target, and no other target takes any. *bundle*
+    and *state_dir* are a resume's own (``--bundle``, ``--state-dir``), which a Kafka target reads
+    where the clone's source names them.
     """
     if spec == "":
         raise TargetRefused("--to is empty: give - for standard output or a file path")
     named = _SCHEME.match(spec)
     if named is not None and named.group(1) == "kafka":
-        return _open_kafka(spec[len("kafka:") :], options or {}, clone_dir)
+        return _open_kafka(spec[len("kafka:") :], options or {}, clone_dir, bundle, state_dir)
     if options:
         raise TargetRefused("--to-opt is for a Kafka target: --to kafka:HOST:PORT")
     if spec == STDOUT:
@@ -298,14 +302,24 @@ def open_target(
     return target
 
 
-def _open_kafka(target: str, options: Mapping[str, str], clone_dir: Union[str, Path, None]) -> Any:
+def _open_kafka(
+    target: str,
+    options: Mapping[str, str],
+    clone_dir: Union[str, Path, None],
+    bundle: Union[str, Path, None] = None,
+    state_dir: Union[str, Path, None] = None,
+) -> Any:
     """The Kafka target, attached to the clone when it already has ticks (a resume)."""
     from flux_engine.clone._kafka_target import open_kafka_target
 
     opened = open_kafka_target(target, options)
     if clone_dir is not None:
         try:
-            opened.attach(Path(clone_dir))
+            opened.attach(
+                Path(clone_dir),
+                bundle=None if bundle is None else Path(bundle),
+                state_dir=None if state_dir is None else Path(state_dir),
+            )
         except BaseException:
             opened.close()
             raise

@@ -604,6 +604,7 @@ def resume_stage(
                 name
                 for name, given in (
                     ("to", to is not None),
+                    ("to_options", bool(to_options)),
                     ("bundle", bundle is not None),
                     ("behind", behind is not None),
                     ("state_dir", state_dir is not None),
@@ -625,7 +626,13 @@ def resume_stage(
                 "clone_up(detach=True), because a clone that runs on is never run inside a call"
             )
         stop_at = None if until is None else parse_instant(until)
-        sink = None if to is None else _open_resume_target(to, clone_dir, state_dir, to_options)
+        if to_options and to is None:
+            raise CloneUsageError("--to-opt is for a target: give --to kafka:HOST:PORT")
+        sink = (
+            None
+            if to is None
+            else _open_resume_target(to, clone_dir, state_dir, to_options, bundle)
+        )
         try:
             report = resume_clone(
                 clone_dir,
@@ -651,6 +658,7 @@ def _open_resume_target(
     clone_dir: Union[str, Path],
     state_dir: Union[str, Path, None],
     to_options: Optional[Mapping[str, str]] = None,
+    bundle: Union[str, Path, None] = None,
 ) -> Any:
     """The target *to* for a resumed clone, naming columns from the clone's recorded run."""
     from flux_engine.clone.directory import CloneDirectory
@@ -667,6 +675,8 @@ def _open_resume_target(
         clone_dir=clone_dir,
         columns_of=lambda stream: stream_columns(state, str(run_id), stream),
         options=to_options,
+        bundle=bundle,
+        state_dir=state_dir,
     )
 
 
@@ -1138,6 +1148,12 @@ def _up(request: _UpRequest) -> StageResult:
     try:
         source = _demo_bundle(plan.state) if request.bundle is None else Path(request.bundle)
         run_id = _genesis_run(source, plan.state, request.profile, plan.scale)
+        if sink is not None:
+            # A target that reaches another system refuses a run it may not carry before the
+            # clone is made, so the refusal leaves the run and no clone directory.
+            preflight = getattr(sink, "preflight", None)
+            if callable(preflight):
+                preflight(source, plan.state, run_id)
         if sink is not None:
             sink.columns_of = lambda stream: stream_columns(plan.state, run_id, stream)
         report = start_clone(

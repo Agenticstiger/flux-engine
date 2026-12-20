@@ -31,6 +31,7 @@ that of exactly-once source connectors (KIP-618 of Apache Kafka); no code is tak
 from __future__ import annotations
 
 import json
+import re
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
@@ -47,12 +48,14 @@ from flux_engine.sinks._kafka_records import RecordBuilder
 from flux_engine.sinks._kafka_shape import StreamShape, stream_shapes
 from flux_engine.sinks.errors import FLX_3504, FLX_3514
 from flux_engine.sinks.kafka import (
+    _TRANSACTION_SHARE,
     DURABLE_MIN_INSYNC,
     UNLIMITED,
     Clock,
     KafkaSettings,
     TimeGuard,
     _durable,
+    _refuse_weak_durability,
     _replication_factor,
     checked_topic,
     settings_fingerprint,
@@ -66,8 +69,8 @@ PROGRESS_OPTION = "progress-topic"
 PROFILE_OPTION = "profile"
 #: The most bytes of a stream's tick a catch-up reads.
 _MOST_TICK_BYTES = 1 << 30
-#: How much of ``transaction-timeout`` one tick may use before it is refused, as the sink's is.
-_TRANSACTION_SHARE = 0.9
+#: The topic names the sink takes (``flux_engine.sinks._kafka_shape``): letters, digits, ``.``, ``_``, ``-``.
+_TOPIC = re.compile(r"[A-Za-z0-9._-]{1,249}", re.ASCII)
 _PROGRESS_KEYS = frozenset({"clone", "head", "record", "settings", "tick"})
 
 
@@ -77,9 +80,12 @@ def _clone_words() -> Iterator[None]:
     try:
         yield
     except FluxError as error:
-        if "--sink-opt" not in error.detail:
+        said = error.detail.replace("--sink-opt", "--to-opt").replace(
+            "which --profile must name", "which --to-opt profile=FILE must name"
+        )
+        if said == error.detail:
             raise
-        raise FluxError(error.code, error.detail.replace("--sink-opt", "--to-opt")) from None
+        raise FluxError(error.code, said) from None
 
 
 def split_options(
@@ -105,6 +111,12 @@ def open_kafka_target(target: str, options: Mapping[str, str]) -> "KafkaRowTarge
     from flux_engine.sinks.kafka import known_strings_of, read_credentials
 
     rest, progress, profile = split_options(options)
+    if progress is not None and _TOPIC.fullmatch(progress) is None:
+        raise FluxError(
+            FLX_3504,
+            "the option progress-topic takes a topic name: letters, digits, '.', '_' and '-', "
+            "at most 249 of them",
+        )
     with _clone_words():
         settings = KafkaSettings.parse(target, rest)
     require("confluent_kafka", extra="kafka", feature="the Kafka target of a clone")
@@ -142,6 +154,9 @@ class KafkaRowTarget:
         self._clock = clock or Clock()
         self._progress_topic = progress_topic
         self._profile = profile
+        #: A resume may name the bundle and the state directory (``--bundle``, ``--state-dir``).
+        self._bundle_given: Optional[Path] = None
+        self._state_given: Optional[Path] = None
         #: Set by the caller that records the run (``up``); a clone names its columns itself.
         self.columns_of: Any = None
         self._bound = False
@@ -164,15 +179,33 @@ class KafkaRowTarget:
 
     # -- the Relay protocol: the driver binds the target, begins it and hands it each tick ------
 
-    def attach(self, clone_dir: Path) -> None:
+    def attach(
+        self,
+        clone_dir: Path,
+        *,
+        bundle: Optional[Path] = None,
+        state_dir: Optional[Path] = None,
+    ) -> None:
         """Bind to the clone at *clone_dir* and send what Kafka lacks of its committed ticks.
 
-        A resume does this before it starts, as it does for a file.
+        A resume does this before it starts, as it does for a file. *bundle* and *state_dir* are the
+        resume's own (``--bundle``, ``--state-dir``) and stand where the clone's source names the
+        bundle and the run's state directory.
         """
         from flux_engine.clone.directory import CloneDirectory
 
+        self._bundle_given = None if bundle is None else Path(bundle)
+        self._state_given = None if state_dir is None else Path(state_dir)
         with CloneDirectory.open(clone_dir) as directory:
             self.bind(directory)
+
+    def preflight(self, bundle: Path, state: Path, run_id: str) -> None:
+        """The audience gate for the run of a clone that is not made yet, so a refusal leaves no clone.
+
+        Nothing is contacted and nothing is written. The gate is a fact of the run, the same for
+        every stream, so one refusal here is the refusal :meth:`bind` would make.
+        """
+        self._gate(state, run_id, bundle, ("the clone's streams",))
 
     def bind(self, directory: Any) -> None:
         """Check the clone against the gate, the topics and the progress; send what is missing.
@@ -228,8 +261,10 @@ class KafkaRowTarget:
         self._clone_id = str(manifest["cloneId"])
         self._key = self._clone_id.encode("ascii")
         self._streams = tuple(manifest["streams"])
-        bundle = Path(source["bundle"])
-        state = Path(source["stateDir"] if source["stateDir"] is not None else ".flux")
+        bundle = self._bundle_given or Path(source["bundle"])
+        state = self._state_given or Path(
+            source["stateDir"] if source["stateDir"] is not None else ".flux"
+        )
         run_id = str(source["runId"])
         simulation_id = self._simulation_id(bundle, source["simulationId"])
         output_digests = self._gate(state, run_id, bundle)
@@ -240,13 +275,13 @@ class KafkaRowTarget:
             self._builders[name] = RecordBuilder(
                 shape,
                 run_id=run_id,
-                output_digest=output_digests.get(name, ""),
+                output_digest=output_digests[name],
                 engine_version=engine_version,
             )
         identify = getattr(self._broker, "identify", None)
         if callable(identify):
             identify(f"flux-clone.{self._clone_hex()}")
-        created = self._topics()
+        created, any_created = self._topics()
         progress_created = self._progress_topic_checked()
         # The producer first: opening it fences an earlier producer of this id, so nothing it
         # left open can commit after the progress is read.
@@ -258,11 +293,21 @@ class KafkaRowTarget:
         leaves = directory.leaves()
         committed = directory.committed_tick()
         found = self._read_progress(leaves, committed)
-        if found is None and committed > 0 and not (created and progress_created):
+        if found is not None and any_created:
             raise TargetRefused(
-                "the cluster holds no progress for this clone, which has ticks, and its topics are "
-                "there already: sending them again could repeat records; give a new "
-                "topic-prefix, or delete the topics"
+                "the progress record says Kafka holds ticks of this clone, and a topic of a "
+                "stream is not there: its records are gone, and sending on would leave a gap; "
+                "give a new topic-prefix and progress-topic to send the whole clone again"
+            )
+        # Every commit holds a progress record, so a clone with no record has had nothing committed,
+        # and a send that failed before its first commit is sent again. The one case that could
+        # repeat records is a progress topic made just now (the earlier one was deleted) beside
+        # data topics that were there already.
+        if found is None and committed > 0 and progress_created and not created:
+            raise TargetRefused(
+                "the cluster holds no progress topic for this clone, which has ticks, and its "
+                "topics are there already: sending them again could repeat records; give a new "
+                "topic-prefix and progress-topic, or delete the topics"
             )
         have = 0 if found is None else found
         for stream in self._streams:
@@ -275,11 +320,26 @@ class KafkaRowTarget:
         for tick in range(have + 1, committed + 1):
             held: Dict[str, bytes] = {}
             for name in self._streams:
-                data = directory.read_stream_tick(name, tick, limit=_MOST_TICK_BYTES)
-                if data is None:
-                    raise TargetRefused(f"tick {tick} is too large to send again")
-                held[name] = data
+                held[name] = self._verified(directory, name, tick)
             self.tick(tick, held, leaves[tick])
+
+    @staticmethod
+    def _verified(directory: Any, name: str, tick: int) -> bytes:
+        """The bytes of *name* at *tick* once they are the bytes the tick's manifest names.
+
+        A catch-up sends what the directory holds, and a commit to Kafka cannot be undone, so the
+        bytes are checked here, as the clone's own check would check them later.
+        """
+        data = directory.read_stream_tick(name, tick, limit=_MOST_TICK_BYTES)
+        if data is None:
+            raise TargetRefused(f"tick {tick} is too large to send again")
+        expected = directory.segment_manifest(tick)["streams"][name]
+        if "sha256:" + sha256_hex(data) != expected.digest:
+            raise TargetRefused(
+                f"tick {tick} of {name!r} is not the bytes its manifest names: it was changed "
+                "after it was committed, and is not sent"
+            )
+        return data
 
     def _simulation_id(self, bundle: Path, named: Optional[str]) -> str:
         if named is not None:
@@ -290,7 +350,9 @@ class KafkaRowTarget:
         loaded = load_bundle(bundle)
         return str(resolve_cast(loaded.flux_documents, simulation_id=None).simulation_id)
 
-    def _gate(self, state: Path, run_id: str, bundle: Path) -> Dict[str, str]:
+    def _gate(
+        self, state: Path, run_id: str, bundle: Path, streams: Optional[Sequence[str]] = None
+    ) -> Dict[str, str]:
         """The audience gate for every stream, and each stream's output digest as the run recorded it."""
         from flux_engine.stages.deliver import privacy_grade_of
         from flux_engine.stages.errors import FLX_2109
@@ -298,15 +360,24 @@ class KafkaRowTarget:
 
         layout = RunLayout.for_state_dir(state, run_id)
         recorded = privacy_grade_of(layout, bundle, profile=self._profile)
-        for name in self._streams:
-            require_grade(self._settings.audience, recorded, expose_id=name)
+        with _clone_words():
+            for name in streams if streams is not None else self._streams:
+                require_grade(self._settings.audience, recorded, expose_id=name)
+        if streams is not None:
+            return {}
+        receipt = read_json_object(layout.receipt_path, code=FLX_2109, remedy=RUN_FILE_REMEDY)
+        emits = receipt.get("emits", {})
         digests: Dict[str, str] = {}
-        try:
-            receipt = read_json_object(layout.receipt_path, code=FLX_2109, remedy=RUN_FILE_REMEDY)
-            for name, entry in receipt.get("emits", {}).items():
-                digests[str(name)] = str(entry.get("outputDigest", ""))
-        except (FluxError, OSError, ValueError, AttributeError):
-            digests = {}
+        for name in self._streams:
+            entry = emits.get(name) if isinstance(emits, dict) else None
+            digest = entry.get("outputDigest") if isinstance(entry, dict) else None
+            if not isinstance(digest, str):
+                raise FluxError(
+                    FLX_3504,
+                    f"the run's receipt names no output digest for the stream {name!r}, so its "
+                    "records cannot say which output they continue",
+                )
+            digests[name] = digest
         return digests
 
     def _shape_streams(
@@ -348,15 +419,15 @@ class KafkaRowTarget:
         """The clone's compacted progress topic: its option, or one made from the clone's id."""
         return self._progress_topic or f"flux-clone-{self._clone_hex()}.progress"
 
-    def _topics(self) -> bool:
-        """Check every data topic, with the sink's checks; true when this call made them all."""
-        everything_new = True
+    def _topics(self) -> Tuple[bool, bool]:
+        """Check every data topic, with the sink's checks; whether this call made all, and any."""
+        made = []
         for name, shape in self._shapes.items():
             with _clone_words():
                 info, created = checked_topic(self._broker, self._settings, shape)
-            everything_new = everything_new and created
+            made.append(created)
             self._guards[name] = TimeGuard(shape.topic, info, self._clock)
-        return everything_new
+        return all(made), any(made)
 
     def _progress_topic_checked(self) -> bool:
         """The progress topic, made compacted when it is missing; refused unless it is compacted alone."""
@@ -383,6 +454,7 @@ class KafkaRowTarget:
                     ),
                 },
             )
+        _refuse_weak_durability(topic, info, brokers)
         policy = info.configs.get("cleanup.policy", "delete")
         if policy != "compact":
             raise FluxError(
@@ -454,7 +526,8 @@ class KafkaRowTarget:
                 continue
             rows = [json.loads(line) for line in safeio.json_lines(content.decode("utf-8"))]
             batch = self._builders[name].batch(rows, self._index[name], last=-1, text=True)
-            self._guards[name].check(batch.timestamps, batch.rows)
+            with _clone_words():
+                self._guards[name].check(batch.timestamps, batch.rows)
             batches.append((name, batch, len(rows)))
             records += len(batch.values)
         started = self._clock.monotonic()
@@ -466,6 +539,7 @@ class KafkaRowTarget:
                     batch.keys, batch.values, batch.timestamps, batch.headers, strict=True
                 ):
                     producer.produce(topic, key, value, stamp, headers)
+                self._require_time_left(started)
             producer.produce(
                 self.progress_topic,
                 self._key,
@@ -476,7 +550,10 @@ class KafkaRowTarget:
             self._require_time_left(started)
             producer.commit_records()
         except BaseException:
-            producer.abort()
+            try:
+                producer.abort()
+            except Exception:  # noqa: BLE001 - the error that got here is the one to show
+                pass
             raise
         for name, _, count in batches:
             self._index[name] += count

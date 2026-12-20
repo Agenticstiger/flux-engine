@@ -12,7 +12,7 @@ whose clock, leaves, checkpoints, sinks and threat model it leaves as they are, 
 amendment there records it). [ADR 0044](./0044-a-model-proposes-to-a-clone-the-engine-decides.md)'s model-assisted mode
 would reach a clone through the same surfaces and add none of its own.
 
-**Built:** the verbs `clone try`, `clone up` (targets `-` and a file, with `--ticks` or `--until`, `--profile`, and the demo world when there is no bundle), `clone status`
+**Built:** the verbs `clone try`, `clone up` (targets `-`, a file and `kafka:HOST:PORT`, with `--ticks` or `--until`, `--profile`, and the demo world when there is no bundle), `clone status`
 (with `--watch`), `clone pause`, `clone resume`, `clone speed` and `clone stop`; the control file with its
 liveness probe; the clone records of `flux_engine.api` and the facade callables `clone_try`, `clone_up` (with
 `detach`), `clone_status`, `clone_pause`, `clone_resume`, `clone_speed` and `clone_stop`; the built-in demo world; `clone export`,
@@ -82,7 +82,7 @@ performed). The receipts, with versions and licences, are in the change that add
 | Verb | What it does |
 |---|---|
 | `clone try [BUNDLE]` | genesis and ten ticks in a temporary directory at pace `max`, printed tick by tick, then the directory is removed; with no bundle, the built-in demo world (section 3); `--ticks N`, `--rows N` (rows shown per stream and tick), `--watch` (run again whenever a file of the bundle changes), `--save DIR` (write the demo bundle out, to edit and watch) |
-| `clone up [BUNDLE]` | runs the genesis itself (the built-in demo world with no bundle; `--profile` for a bundle that pins one), records the run id in the clone, starts the clone and keeps it running until a stop; `--to` names where rows go besides the clone directory (`-` for standard output, a file, later `kafka:HOST:PORT`), `--clone-dir` (default under the state directory, named from the Simulation), `--tick`, `--pace`, `--behind`, `--ticks N` or `--until T` |
+| `clone up [BUNDLE]` | runs the genesis itself (the built-in demo world with no bundle; `--profile` for a bundle that pins one), records the run id in the clone, starts the clone and keeps it running until a stop; `--to` names where rows go besides the clone directory (`-` for standard output, a file or `kafka:HOST:PORT` (with `--to-opt` for the last)), `--clone-dir` (default under the state directory, named from the Simulation), `--tick`, `--pace`, `--behind`, `--ticks N` or `--until T` |
 | `clone status CLONE` | one reading, lock-free apart from the liveness probe of section 4; `--watch` re-reads every second until interrupted and shows ticks per second and lag |
 | `clone pause CLONE` | asks the running clone to stop after the tick in hand, commit it, write a checkpoint and wait |
 | `clone resume CLONE` | two cases, told apart by the directory's writer lock: a clone whose process holds the lock is asked to run on, which un-pauses a paused clone and leaves a running one as it is, saying it is running; a clone no process runs is resumed from its latest checkpoint, or from genesis with `--from genesis`, as today |
@@ -390,7 +390,10 @@ its description and is reviewed against this table before it merges.
   whose head the clone's leaves do not give at its tick or whose tick the clone has not committed; none is written over.
   A clone that has ticks, no progress record and a cluster that already holds its topics is refused too, since sending
   them again could repeat records. Otherwise the ticks Kafka lacks are sent from the clone directory, and the clone goes
-  on. A tick committed in the directory and not in Kafka is therefore sent once, on the next resume.
+  on. A tick committed in the directory and not in Kafka is therefore sent once, on the next resume. The bytes of a tick
+  that is sent from the directory are checked against its manifest first, since a commit to Kafka cannot be undone. A
+  progress record with a data topic that is gone is refused too, since sending on would leave a gap. A resume takes
+  `--bundle` and `--state-dir` as it does for any target, and `--to-opt` without `--to` is a usage error.
 - **The gate is the sink's, unchanged.** A stream goes only to an audience whose minimum grade the run meets. A run that
   pins no profile and declares no generator plugin has no grade, so it goes to no Kafka target: the built-in demo world
   never streams to Kafka, and `clone up --to kafka:` of it is refused with `FLX-3512` before a topic is made. To stream a
@@ -404,13 +407,23 @@ its description and is reviewed against this table before it merges.
   when its durability is too weak (`FLX-3514`); the progress topic is refused unless its `cleanup.policy` is `compact`
   alone and it has one partition. These are the sink's own checks, called from both, not copied.
 - **Not built.** Values are plain JSON: `registry` is refused for a clone, and so is `pace`, since the clone sets its
-  own. `--local` is the next change. The MCP server gets no `to`: a client must not name a broker, and a Kafka target
+  own; `commit-every` is read and ignored, since a tick is one transaction. `--local` is the next change. The MCP server gets no `to`: a client must not name a broker, and a Kafka target
   is reached only through a clone the person started, with the person's options and environment. Credentials are the
   environment variables the `-env` options name; a password given as an option is refused and never echoed.
+- **Limits.** The gate is checked before the clone directory is made, as above. A refusal that needs the cluster (a
+  topic that would delete the stream, a progress record that is not this clone's, a broker that cannot be reached)
+  arrives when the clone binds to the target, after the genesis run and the clone directory exist: the clone is valid at
+  tick 0 and `fluxsim clone resume DIR --to kafka:...` takes it again once the cause is dealt with. A broker that cannot
+  be reached is reported after the client's timeout (30 s by default), and an interrupt while the target connects ends the
+  command without the clone's own stop. A send that failed before its first commit is sent again by the next resume, and
+  a progress topic deleted beside data topics that remain is refused, since sending on could repeat records. A detached
+  start with a Kafka target (`up_stage(detach=True, to=...)`, which no surface offers) reports a refusal that comes after
+  the child's first acknowledgement only in the child's own standard error, which is not kept.
 - **Threat model.** Four rows of the table above gain these tests. Spoofing and tampering (a forged, replayed or stale
   progress record, one of another clone or made with other settings, a directory restored from an older copy): each is
   refused on resume and left as it is; a second target for the same clone fences the first, whose next tick fails
   and leaves nothing visible. Information disclosure (a stream reaches an audience the run's grade does not allow): the
-  gate refuses a run with no grade before a topic is made. Denial of service (a topic that would delete the stream, or a
+  gate refuses a run with no grade before a topic is made and, in `clone up`, before the clone directory is made (the
+  genesis run stays, as a record of its own). Denial of service (a topic that would delete the stream, or a
   progress topic that can be compacted away): each is refused before a record is sent.
 

@@ -312,19 +312,49 @@ def test_a_record_under_the_clones_key_that_is_no_progress_record_is_refused(
     assert broker.logs[only_progress_topic(broker)][-1].value == value
 
 
-def test_a_clone_with_ticks_and_no_progress_on_a_cluster_that_has_its_topics_is_refused(
+def test_a_clone_whose_progress_topic_is_gone_beside_its_data_topics_is_refused(
     recorded: Recorded, tmp_path: Path
 ) -> None:
     broker = FakeBroker()
     clone = run(recorded, tmp_path, broker, ticks=2)
-    broker.logs[only_progress_topic(broker)].clear()
+    topic = only_progress_topic(broker)
+    del broker.topics[topic], broker.logs[topic]
     resumed = target_of(broker)
-    with pytest.raises(TargetRefused, match="holds no progress for this clone"):
+    with pytest.raises(TargetRefused, match="holds no progress topic for this clone"):
         resumed.attach(clone)
     resumed.close()
-    assert len(data(broker)) > 0 and not any(
-        call[0] == "commit_records" for call in broker.calls[-3:]
-    )
+    assert not any(call[0] == "commit_records" for call in broker.calls[-3:])
+
+
+def test_a_send_that_failed_before_its_first_commit_is_sent_again_and_not_refused(
+    recorded: Recorded, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reference = FakeBroker()
+    (tmp_path / "ref").mkdir()
+    run(recorded, tmp_path / "ref", reference, ticks=1)
+
+    broker = FakeBroker()
+    original = FakeTxn.commit_records
+    state = {"commits": 0}
+
+    def commit_records(self: FakeTxn) -> None:
+        state["commits"] += 1
+        if state["commits"] == 1:
+            raise FluxError(FLX_3505, "kafka: could not commit the transaction")
+        original(self)
+
+    monkeypatch.setattr(FakeTxn, "commit_records", commit_records)
+    (tmp_path / "cut").mkdir()
+    with pytest.raises(FluxError):
+        run(recorded, tmp_path / "cut", broker, ticks=2)
+    monkeypatch.setattr(FakeTxn, "commit_records", original)
+    assert broker.read(DATA_TOPIC) == [], "nothing of the failed transaction is visible"
+    clone = tmp_path / "cut" / "clone"
+    resumed = target_of(broker)
+    resumed.attach(clone)
+    resumed.close()
+    assert [record.value for record in data(broker)] == [record.value for record in data(reference)]
+    assert [r["tick"] for r in progress_records(broker, only_progress_topic(broker))] == [1]
 
 
 def test_a_fresh_clone_on_a_cluster_with_no_topics_catches_up_from_nothing(
@@ -365,6 +395,7 @@ def test_a_topic_whose_retention_would_delete_the_stream_is_refused_before_anyth
     with pytest.raises(FluxError) as caught:
         run(recorded, tmp_path, broker, ticks=2)
     assert caught.value.code.code == "FLX-3514" and "retention.ms" in str(caught.value)
+    assert "--sink-opt" not in str(caught.value), "the message names a clone's options"
     assert broker.read(DATA_TOPIC) == []
     assert not any(call[0] in ("commit_records", "commit") for call in broker.calls)
 
@@ -509,3 +540,147 @@ def test_a_sinks_refusal_names_the_options_of_a_clone() -> None:
     with pytest.raises(FluxError) as caught:
         open_kafka_target("localhost:9092", {})
     assert "--to-opt audience=" in str(caught.value) and "--sink-opt" not in str(caught.value)
+
+
+def test_a_resume_reads_the_bundle_and_state_directory_it_is_given(tmp_path: Path) -> None:
+    import shutil
+
+    own = build(tmp_path / "own") if (tmp_path / "own").mkdir() is None else None
+    assert own is not None
+    broker = FakeBroker()
+    clone = run(own, tmp_path, broker, ticks=2)
+    moved_bundle, moved_state = tmp_path / "moved-bundle", tmp_path / "moved-state"
+    shutil.move(str(own.bundle), moved_bundle)
+    shutil.move(str(own.state), moved_state)
+    stale = target_of(broker)
+    with pytest.raises(FluxError):
+        stale.attach(clone)
+    stale.close()
+    given = target_of(broker)
+    given.attach(clone, bundle=moved_bundle, state_dir=moved_state)
+    given.close()
+    assert [r["tick"] for r in progress_records(broker, only_progress_topic(broker))] == [1, 2]
+
+
+def test_a_data_topic_that_is_gone_while_the_progress_survives_is_refused(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    broker = FakeBroker()
+    clone = run(recorded, tmp_path, broker, ticks=3)
+    del broker.topics[DATA_TOPIC], broker.logs[DATA_TOPIC]
+    resumed = target_of(broker)
+    with pytest.raises(TargetRefused, match="a topic of a stream is not there"):
+        resumed.attach(clone)
+    resumed.close()
+    assert DATA_TOPIC not in broker.logs or broker.logs[DATA_TOPIC] == []
+
+
+def test_a_tick_changed_after_it_was_committed_is_not_sent(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    plain = tmp_path / "plain"
+    start_clone(
+        recorded.bundle,
+        run_id=recorded.run_id,
+        state_dir=recorded.state,
+        clone_dir=plain,
+        tick_ms=DAY,
+        ticks=2,
+    )
+    stream = next((plain / "segments" / "streams" / EVENTS).glob("*0002.ndjson"))
+    stream.write_bytes(stream.read_bytes().replace(b"1", b"7", 1))
+    broker = FakeBroker()
+    attached = target_of(broker)
+    with pytest.raises(TargetRefused, match="not the bytes its manifest names"):
+        attached.attach(plain)
+    attached.close()
+    assert [r["tick"] for r in progress_records(broker, only_progress_topic(broker))] == [1]
+
+
+def test_a_receipt_that_cannot_be_read_is_refused_and_not_left_as_an_empty_header(
+    tmp_path: Path,
+) -> None:
+    own = build(tmp_path / "own") if (tmp_path / "own").mkdir() is None else None
+    assert own is not None
+    (own.state / "runs" / own.run_id / "receipt.json").rename(tmp_path / "receipt.json")
+    broker = FakeBroker()
+    with pytest.raises((FluxError, OSError)):
+        run(own, tmp_path, broker, ticks=1)
+    assert broker.logs.get(DATA_TOPIC, []) == []
+
+
+def test_a_progress_topic_with_weak_durability_is_refused(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    broker = FakeBroker()
+    broker.broker_count = 3
+    broker.add_topic("kept.progress", partitions=1, replicas=1, cleanup_policy="compact")
+    with pytest.raises(FluxError) as caught:
+        _run_named(recorded, tmp_path, broker)
+    assert caught.value.code.code == "FLX-3514"
+
+
+@pytest.mark.parametrize("name", ["bad name", "", "a/b"])
+def test_a_progress_topic_name_that_is_no_topic_name_is_refused_before_the_clone_starts(
+    name: str,
+) -> None:
+    with pytest.raises(FluxError) as caught:
+        open_kafka_target("localhost:9092", {"audience": "internal", "progress-topic": name})
+    assert caught.value.code.code == "FLX-3504" and "progress-topic" in str(caught.value)
+
+
+def test_resume_to_opt_without_a_target_is_a_usage_error(
+    recorded: Recorded, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clone = tmp_path / "clone"
+    start_clone(
+        recorded.bundle,
+        run_id=recorded.run_id,
+        state_dir=recorded.state,
+        clone_dir=clone,
+        tick_ms=DAY,
+        ticks=1,
+    )
+    code, _, err = _cli(
+        ["clone", "resume", str(clone), "--ticks", "1", "--to-opt", "audience=internal"], capsys
+    )
+    assert code == 2 and "--to-opt is for a target" in err
+
+
+def test_a_to_opt_that_is_no_pair_names_the_right_flag(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit):
+        _cli(["clone", "up", "--ticks", "1", "--to-opt", "badoption"], capsys)
+    err = capsys.readouterr().err
+    assert "--to-opt" in err and "expected KEY=VALUE" in err and "sink-opt" not in err
+
+
+def test_a_clone_up_refused_by_the_gate_leaves_the_run_and_no_clone_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.undo()
+    monkeypatch.chdir(tmp_path)
+    argv = ["clone", "up", "--ticks", "1", "--clone-dir", "c", "--state-dir", "s"]
+    code, _, err = _cli(
+        [*argv, "--to", "kafka:localhost:9092", "--to-opt", "audience=internal"], capsys
+    )
+    assert code == 1 and "FLX-3512" in err
+    assert not (tmp_path / "c").exists()
+    assert any((tmp_path / "s" / "runs").iterdir()), "the genesis run is a record of its own"
+
+
+def test_the_gate_of_an_external_audience_names_the_clones_profile_option(
+    recorded: Recorded, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "flux_engine.stages.deliver.privacy_grade_of",
+        lambda *args, **kwargs: RecordedGrade(grade="P1"),
+    )
+    broker = FakeBroker()
+    with pytest.raises(FluxError) as caught:
+        run(recorded, tmp_path, broker, ticks=1, options={"audience": "external"})
+    assert caught.value.code.code == "FLX-3512"
+    assert "--to-opt profile=FILE" in str(caught.value) and "--profile must" not in str(
+        caught.value
+    )

@@ -8,10 +8,12 @@ Run the bundle's genesis itself (the built-in demo world when there is no
 bundle), record its run in the clone, start the clone and keep it running
 until `fluxsim clone stop`, a signal, --ticks or --until; with neither of the
 last two it needs a --pace other than max. A target (--to) receives each tick
-only after the tick is committed in the clone directory, one JSON line per
-row, naming its stream, tick and columns; a file ends with a progress line
-naming its last tick and the head through it, and `clone resume --to FILE`
-refuses a file the clone's leaves do not match.
+only after the tick is committed in the clone directory: standard output and a
+file get one JSON line per row, naming its stream, tick and columns, and a
+file ends with a progress line naming its last tick and the head through it;
+`kafka:HOST:PORT` (with --to-opt) gets one transaction a tick that holds the
+rows and the clone's progress. `clone resume --to` refuses a file or a
+progress record that the clone's leaves do not match.
 
 examples:
   # run the genesis, then keep a clone going: one world hour per wall second
@@ -51,10 +53,12 @@ options:
                         --sink-opt of fluxsim run takes them (audience=,
                         topic-prefix=, key.EXPOSE=, timestamp.EXPOSE=,
                         retention=, replication-factor=, sasl-username-
-                        env=VAR); also progress-topic=NAME (default: one made
-                        from the clone's id) and profile=FILE (the profile an
-                        external audience is held to). Never a password: pass
-                        the name of an environment variable
+                        env=VAR); commit-every is read and ignored, since a
+                        tick is one transaction; also progress-topic=NAME
+                        (default: one made from the clone's id) and
+                        profile=FILE (the profile an external audience is held
+                        to). Never a password: pass the name of an environment
+                        variable
   --clone-dir CLONE_DIR
                         the new directory the clone lives in (default:
                         clones/<simulation name> in the state directory)
