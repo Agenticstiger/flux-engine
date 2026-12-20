@@ -64,6 +64,13 @@ root           = int.from_bytes(sha256(root_label).digest(), "big")
 the declared column set, §8). When a Simulation has several `emits[]`, `H_bytes` is the sha256 of the concatenation
 of the per-emit digests in `emits[]` order. **Changing the contract changes every stream.**
 
+The per-emit digest that feeds `H_bytes` is the `H` the fidelity record binds (SEAM-FIDELITY-SPEC §3): for a
+Simulation with one emit, `H_bytes` is the record's `H` itself, and with several it folds every emit's `H`, each the
+one its record binds. A run drawn on the draws of a named bundle (`calibrate --fit` does this, so that its candidates
+are compared on the same rows) is the exception: its root is derived from that bundle's per-emit `H`, found by the
+emit's expose id, and an emit the other bundle lacks keeps its own. Two candidates that differ in a few declared
+values then draw the same rows wherever those values do not decide them, and each record still binds its own `H`.
+
 Stream derivation is by **path**, never by spawn order:
 
 ```text
