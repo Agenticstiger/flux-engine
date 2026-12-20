@@ -960,6 +960,50 @@ def column_bounded(key: Key, rows: "np.ndarray", draw: int, n: int) -> "np.ndarr
     return result
 
 
+def _mulhilo_each(a: "np.ndarray", m: "np.ndarray") -> Tuple["np.ndarray", "np.ndarray"]:
+    """:func:`_mulhilo` for a uint64 *m* of its own on each element."""
+    m_lo = m & _LOW32
+    m_hi = m >> _SHIFT32
+    a_lo = a & _LOW32
+    a_hi = a >> _SHIFT32
+    low_low = a_lo * m_lo
+    high_low = a_hi * m_lo
+    low_high = a_lo * m_hi
+    cross = (low_low >> _SHIFT32) + (high_low & _LOW32) + (low_high & _LOW32)
+    high = a_hi * m_hi + (high_low >> _SHIFT32) + (low_high >> _SHIFT32) + (cross >> _SHIFT32)
+    return high, a * m
+
+
+def column_bounded_each(key: Key, rows: "np.ndarray", draw: int, n: "np.ndarray") -> "np.ndarray":
+    """:func:`column_bounded` where each row has a bound of its own: ``n[i]`` for ``rows[i]``.
+
+    *n* is a uint64 array with ``1 <= n < 2**64``. Row ``i`` is what
+    :meth:`CounterStream.bounded` gives it for ``n[i]``: the first of the 64 attempts whose low
+    product clears ``2**64 mod n[i]`` decides, and a row that is rejected 64 times takes its
+    last word modulo ``n[i]``. Only the rows still pending are drawn again.
+    """
+    if n.shape != rows.shape:
+        raise ValueError("a bound for each row")
+    if n.shape[0] and (int(n.min()) < 1):
+        raise FluxError(FLX_5021, "a bounded draw needs 1 <= n <= 2**64, got a bound below 1")
+    # 2**64 mod n is (2**64 - n) mod n, and 2**64 - n is the two's complement of n.
+    threshold = (~n + np.uint64(1)) % n
+    result = np.zeros(rows.shape[0], dtype=np.uint64)
+    pending = np.arange(rows.shape[0])
+    words = np.zeros(0, dtype=np.uint64)
+    for attempt in range(BOUNDED_ATTEMPTS):
+        words = column_words(key, rows[pending], draw, attempt)
+        high, low = _mulhilo_each(words, n[pending])
+        accepted = low >= threshold[pending]
+        result[pending[accepted]] = high[accepted]
+        rejected = ~accepted
+        pending, words = pending[rejected], words[rejected]
+        if pending.shape[0] == 0:
+            return result
+    result[pending] = words % n[pending]
+    return result
+
+
 def column_bernoulli(u53: "np.ndarray", p: Decimal) -> "np.ndarray":
     """Section 4's ``bernoulli`` on each uniform53: kernel 0.1.0's exact integer comparison."""
     _v1._require_probability(p, "bernoulli p")

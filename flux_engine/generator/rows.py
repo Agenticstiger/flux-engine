@@ -2562,8 +2562,11 @@ def generate_rows_at(
         if plan.rules is None or not (plan.rules.order or plan.rules.links):
             return rows
         from flux_engine.generator.relations import RelationReader, make_parents_ahead
-        from flux_engine.generator.rules import apply_rules
+        from flux_engine.generator.rules import apply_rules, apply_rules_at
 
+        set_together = apply_rules_at(plan, rows, indices, root)
+        if set_together is not None:
+            return set_together
         reader = RelationReader(root)
         reader.know(plan)
         make_parents_ahead(plan, indices, reader)

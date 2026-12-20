@@ -1981,9 +1981,37 @@ class RelationReader:
         foreign key of one pick per row, a pick a drawn level of another column decides, or a
         pick that reads other rows.
         """
+        picks = self._picks_ahead(plan, relationship, rows)
+        if picks is None:
+            return None
+        owner = owner_of(plan)
+        key = (owner.sim_id, owner.expose_id, relationship)
+        picked: Dict[int, Tuple[bool, int]] = dict(
+            zip(np.asarray(rows).tolist(), picks, strict=True)
+        )
+        _picked_ahead(self.root)[key] = (plan, picked)
+        return [pick[1] for pick in picks if not pick[0]]
+
+    def parent_rows_at(
+        self, plan: "_rows.GeneratorPlan", relationship: str, rows: Sequence[int]
+    ) -> Optional["np.ndarray"]:
+        """The parent row *relationship*'s key picks at each of *rows*, ``-1`` for a NULL key.
+
+        The picks of :meth:`parents_ahead`, in the order of *rows* and as an array, and kept for
+        no later read. ``None`` where :meth:`parents_ahead` is ``None``.
+        """
+        picks = self._picks_ahead(plan, relationship, rows)
+        if picks is None:
+            return None
+        return np.array([-1 if null else parent for null, parent in picks], dtype=np.int64)
+
+    def _picks_ahead(
+        self, plan: "_rows.GeneratorPlan", relationship: str, rows: Sequence[int]
+    ) -> Optional[List[Tuple[bool, int]]]:
+        """For each of *rows*, whether its key is NULL and the parent row it picks, or ``None``."""
         from flux_engine.generator import columns as _columns
 
-        if not rows or not plan.counter_based or plan.relations is None:
+        if not len(rows) or not plan.counter_based or plan.relations is None:
             return None
         driver = _foreign_driver(plan, relationship)
         # The picks a slice's column pass works out ahead, on the plans it takes: those without a pick
@@ -1999,16 +2027,12 @@ class RelationReader:
         with localcontext(_rows._KERNEL_CONTEXT):
             self._prefetch_foreign(owner, column_plan, driver, array)
         ready = self._ready.get(key, _NOTHING)
-        picked: Dict[int, Tuple[bool, int]] = {}
-        found: List[int] = []
+        found: List[Tuple[bool, int]] = []
         for row in array.tolist():
             pick = ready.get(row)
             if pick is None:
                 return None
-            picked[row] = pick
-            if not pick[0]:
-                found.append(pick[1])
-        _picked_ahead(self.root)[key] = (plan, picked)
+            found.append(pick)
         return found
 
     def _keep_whole(self, plan: "_rows.GeneratorPlan", memo: _Finals) -> bool:

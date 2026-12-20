@@ -103,6 +103,63 @@ def test_the_bounded_fallback_is_the_cells(monkeypatch: pytest.MonkeyPatch) -> N
     assert last % 6 != 0
 
 
+def _bounded_of_each(draw: int, bounds: List[int]) -> List[int]:
+    expected = []
+    for stream, n in zip(_streams(), bounds, strict=True):
+        stream._position = draw
+        expected.append(stream.bounded(n))
+    return expected
+
+
+def test_a_columns_bounded_draws_with_a_bound_each_are_its_cells() -> None:
+    chooser = random.Random("bounds each")
+    edges = [1, 2, 3, 7, (1 << 32) + 1, (1 << 62) + 1, (1 << 63) + 1, (1 << 64) - 1]
+    bounds = [
+        chooser.choice(edges) if chooser.random() < 0.5 else chooser.randrange(1, 1 << 40)
+        for _ in range(ROWS.shape[0])
+    ]
+    for draw in (0, 1, 2):
+        drawn = kernel2.column_bounded_each(
+            KEY, ROWS, draw, np.array(bounds, dtype=np.uint64)
+        ).tolist()
+        assert drawn == _bounded_of_each(draw, bounds)
+
+
+def test_bounds_above_half_of_two_to_the_64_reject_rows_and_still_are_its_cells() -> None:
+    # For n just above 2**63 the threshold 2**64 - n is large, so about half the rows go again.
+    bounds = [(1 << 63) + 1 + (i * 7919) % (1 << 60) for i in range(ROWS.shape[0])]
+    drawn = kernel2.column_bounded_each(KEY, ROWS, 1, np.array(bounds, dtype=np.uint64))
+    assert drawn.tolist() == _bounded_of_each(1, bounds)
+    rejected = 0
+    for row, n in zip(ROWS.tolist(), bounds, strict=True):
+        word = kernel2.philox_block((row, 0, 1, 0), KEY)[0]
+        rejected += (word * n) % (1 << 64) < (1 << 64) % n
+    assert rejected > 0
+
+
+def test_a_bound_each_equal_to_one_value_is_the_one_bound_draw() -> None:
+    for n in (1, 5, (1 << 63) + 9):
+        each = kernel2.column_bounded_each(KEY, ROWS, 3, np.full(ROWS.shape[0], n, np.uint64))
+        assert each.tolist() == kernel2.column_bounded(KEY, ROWS, 3, n).tolist()
+
+
+def test_a_bound_each_refuses_a_zero_bound_and_a_row_count_that_differs() -> None:
+    with pytest.raises(FluxError):
+        kernel2.column_bounded_each(KEY, ROWS[:2], 0, np.array([3, 0], dtype=np.uint64))
+    with pytest.raises(ValueError):
+        kernel2.column_bounded_each(KEY, ROWS[:2], 0, np.array([3], dtype=np.uint64))
+
+
+def test_the_bounded_fallback_with_a_bound_each_is_the_cells(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    last = pow(3, -1, 1 << 63)
+    _scripted_words(monkeypatch, lambda attempt: last if attempt == 63 else 0)
+    bounds = [6, 6, 6, 6, 6]
+    drawn = kernel2.column_bounded_each(KEY, ROWS[:5], 0, np.array(bounds, dtype=np.uint64))
+    assert drawn.tolist() == _bounded_cells(6) == [last % 6] * 5
+
+
 class _Fixed:
     """A kernel 0.2.0 stream whose every uniform53 is one given value."""
 

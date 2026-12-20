@@ -32,7 +32,7 @@ from typing import Any, Dict, Iterator, List, Tuple
 
 import pytest
 
-from flux_engine.generator import relations, rows
+from flux_engine.generator import datearrays, relations, rows
 from flux_engine.stages import _parallel as parallel
 from flux_engine.stages import pipeline
 
@@ -73,11 +73,18 @@ def single_row_slices(monkeypatch: pytest.MonkeyPatch) -> List[Tuple[str, int]]:
     return seen
 
 
+@pytest.fixture()
+def rules_by_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leave a date within a lifetime to the row by row path: it is the one that makes parents ahead."""
+    monkeypatch.setattr(datearrays, "takes", lambda step, plan: False)
+
+
 def test_a_child_has_the_parent_rows_it_reads_made_ahead_not_one_by_one(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     single_row_slices: List[Tuple[str, int]],
     harness: ModuleType,
+    rules_by_rows: None,
 ) -> None:
     # Parents larger than what a run keeps of them, at a test's scale: none is made whole.
     monkeypatch.setattr(relations, "_FINALS_KEPT", 64)
@@ -98,8 +105,29 @@ def test_a_child_has_the_parent_rows_it_reads_made_ahead_not_one_by_one(
     assert single_row_slices == []
 
 
+def test_a_slice_set_together_makes_no_parent_row_by_itself_and_gives_the_same_bytes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    single_row_slices: List[Tuple[str, int]],
+    harness: ModuleType,
+) -> None:
+    monkeypatch.setattr(relations, "_FINALS_KEPT", 64)
+    bundle = harness._chain_bundle(tmp_path / "chain")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(datearrays, "takes", lambda step, plan: False)
+        relations._finals_store().clear()
+        expected = _digests(pipeline.execute(bundle, scale=Decimal(2), jobs=1))
+    single_row_slices.clear()
+    relations._finals_store().clear()
+    got = _digests(pipeline.execute(bundle, scale=Decimal(2), jobs=1))
+
+    assert got == expected
+    assert single_row_slices == []
+
+
 def test_a_pass_holds_the_picks_of_the_rows_it_reads_ahead_and_not_those_of_the_rows_before(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harness: ModuleType
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harness: ModuleType, rules_by_rows: None
 ) -> None:
     monkeypatch.setattr(relations, "_FINALS_KEPT", 64)
     held: List[int] = []
