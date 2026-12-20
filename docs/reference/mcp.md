@@ -141,7 +141,7 @@ Each write is two tools, and every control is a prepare and a complete, with no 
 
 | Prepare tool | Complete tool | What it does |
 |---|---|---|
-| `clone_up_prepare` | `clone_up_complete` | starts a clone of a bundle under the root, or of the demo world, as a process of its own; needs `ticks`, `until` or a pace other than `max`, and the `profile` argument (a file under the root) when the bundle pins a profile; the `scale` argument (text, as for `clone_try`) sizes the genesis run, is part of the plan the token is bound to, and a start with another scale is refused (a scale of 1 is the same as none) |
+| `clone_up_prepare` | `clone_up_complete` | starts a clone of a bundle under the root, or of the demo world, as a process of its own; needs `ticks`, `until` or a pace other than `max`, and the `profile` argument (a file under the root) when the bundle pins a profile; the `scale` argument (text, as for `clone_try`) sizes the genesis run, is part of the plan the token is bound to, and a start with another scale is refused (a scale of 1 is the same as none); the plan shows `declaredRows`, the rows the emits declare at that size (the genesis holds about twice as many for the demo world), and a start with a `scale` above 1,000,000 declared rows, about scale 130 for the demo world, is refused with no token: a larger world is started by a person with `fluxsim clone up` |
 | `clone_pause_prepare` | `clone_pause_complete` | pauses a running clone after the tick in hand |
 | `clone_resume_prepare` | `clone_resume_complete` | runs a paused clone on at once |
 | `clone_speed_prepare` | `clone_speed_complete` | gives a running or paused clone a new pace within 200 ms |
@@ -168,6 +168,7 @@ A prepare tool returns:
     "profileDigest": null,
     "badge": "declared numbers only",
     "scale": "1",
+    "declaredRows": 7650,
     "cloneDir": ".flux/clones/Lending-library",
     "stateDir": ".flux",
     "tick": "P1D",

@@ -1108,3 +1108,43 @@ def test_a_client_that_echoes_the_plans_scale_of_one_is_bound_to_the_plan(
     _run(writer.clone_up_complete(prepared["token"], **arguments, scale="1.0"))
     (call,) = [call for call in fake.calls if call[0] == "up"]
     assert call[1]["scale"] is None
+
+
+@POSIX
+def test_a_prepared_start_shows_the_rows_its_emits_declare(scratch: Path) -> None:
+    writer = _writer(scratch)
+    plain = _run(writer.clone_up_prepare(pace="x60"))["plan"]
+    sized = _run(writer.clone_up_prepare(pace="x60", scale="2"))["plan"]
+    assert plain["declaredRows"] == 7650
+    assert sized["declaredRows"] == 15300
+
+
+@POSIX
+def test_a_sized_start_that_declares_too_many_rows_is_refused_with_no_token(scratch: Path) -> None:
+    writer = _writer(scratch)
+    _run(writer.clone_up_prepare(pace="x60", scale="130"))
+    for scale in ("131", "1000", "5000"):
+        with pytest.raises(ToolFailure, match="above the 1,000,000 the server starts"):
+            _run(writer.clone_up_prepare(pace="x60", scale=scale))
+    with pytest.raises(ToolFailure, match="FLX-3405"):
+        _run(writer.clone_up_prepare(pace="x60", scale="1000000"))
+    assert len(writer.tokens._entries) == 1, "only the start inside the bound was planned"
+
+
+@POSIX
+def test_the_complete_step_refuses_a_size_above_the_bound_too(
+    scratch: Path, fake: FakeEngine
+) -> None:
+    writer = _writer(scratch)
+    token = _run(writer.clone_up_prepare(pace="x60", scale="130"))["token"]
+    with pytest.raises(ToolFailure):
+        _run(writer.clone_up_complete(token, pace="x60", scale="131"))
+    assert [call for call in fake.calls if call[0] == "up"] == []
+
+
+@POSIX
+def test_a_size_the_world_cannot_hold_is_refused_at_the_prepare_step(scratch: Path) -> None:
+    writer = _writer(scratch)
+    with pytest.raises(ToolFailure, match="FLX-3405"):
+        _run(writer.clone_up_prepare(pace="x60", scale="0.0001"))
+    assert writer.tokens._entries == {}

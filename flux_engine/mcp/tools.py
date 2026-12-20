@@ -33,6 +33,10 @@ TRY_MAX_ROWS = 10
 #: try runs it to about 68, but the tool is read-only and a call that times out leaves its worker
 #: running, so the bound keeps a call near five seconds (about 33 at 68).
 TRY_MAX_SCALE = 10
+#: The most rows the emits of a sized start may declare (the genesis holds about twice as many, and
+#: about 63 bytes a row on disk and 800 bytes a row in memory at the size of the demo world). A larger
+#: world is started by a person with `fluxsim clone up`, where the size is typed, not held by a token.
+UP_MAX_DECLARED_ROWS = 1_000_000
 COLLECT_MAX_PATHS = 20  # places one collect names
 _TTL_MAX = 32  # characters of a fork's ttl: P7D or PT6H is a few
 _TIMEOUT = 150.0  # seconds a start, a try, a fork, an export or a sweep is waited for
@@ -152,7 +156,8 @@ _WRITE: Tuple[ToolSpec, ...] = (
             "demo world. A bundle that pins a profile needs the profile argument, a file under the "
             "root. The scale argument (text, a plain number above 0, as fluxsim run --scale) sizes "
             "the genesis run, rows and key ranges together, and is part of the plan the token is "
-            "bound to. Needs ticks, until or a pace other than max. Changes nothing; refuses what "
+            "bound to, with the rows the emits declare at that size; a size that declares more than "
+            "a million rows is refused. Needs ticks, until or a pace other than max. Changes nothing; refuses what "
             "the start would refuse, and returns the plan (with the bundle's and the profile's "
             "digests and the privacy badge) and a single-use token for clone_up_complete."
             + _PREPARED,
@@ -492,7 +497,14 @@ class ToolSet:
         options.update(clone_dir=clone_path, state_dir=state, profile=profile_path, scale=sized)
         stages = _stages()
         facts = await self._thread(stages.up_plan_stage, bundle_path, stages.UpOptions(**options))
-        return arguments, bundle_path, options, dict(facts.artifacts)
+        found = facts.artifacts
+        if sized is not None and found["declaredRows"] > UP_MAX_DECLARED_ROWS:
+            raise ToolFailure(
+                f"a start at scale {sized} declares {found['declaredRows']:,} rows, above the "
+                f"{UP_MAX_DECLARED_ROWS:,} the server starts: give a smaller scale, or start it "
+                "with fluxsim clone up"
+            )
+        return arguments, bundle_path, options, dict(found)
 
     @staticmethod
     def _up_content(facts: Dict[str, Any]) -> Dict[str, Any]:
@@ -500,6 +512,7 @@ class ToolSet:
             "bundle digest": facts["bundleDigest"],
             "profile digest": facts["profileDigest"],
             "badge": facts["badge"].text,
+            "declared rows": facts["declaredRows"],
         }
 
     async def clone_up_prepare(
@@ -529,6 +542,7 @@ class ToolSet:
             "profileDigest": facts["profileDigest"],
             "badge": facts["badge"].text,
             "scale": facts["scale"] or "1",
+            "declaredRows": facts["declaredRows"],
             "cloneDir": self.root.relative(facts["cloneDir"]),
             "stateDir": STATE_DIRECTORY,
             "tick": tick or "P1D",

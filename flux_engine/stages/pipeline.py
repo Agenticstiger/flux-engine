@@ -2848,16 +2848,54 @@ def _require_declared_rows_within(resolved_emits: Sequence[Any], most_rows: Opti
     """
     if most_rows is None:
         return
-    rows = sum(
+    rows = declared_rows_floor(resolved_emits)
+    if rows > most_rows:
+        raise PlannedRowsAboveCeiling(rows, most_rows, at_least=True)
+
+
+def declared_rows_floor(resolved_emits: Sequence[Any], *, histories: bool = False) -> int:
+    """The rows *resolved_emits* declare and are planned at exactly: a floor of the rows of the plans.
+
+    A history is left out (it is laid out from its chain and can hold fewer rows than it declares),
+    and so is every emit that is derived, a reference, or has neither a fidelity block nor a plugin.
+    With *histories* the rows a history declares are counted too: that is no floor but a size to
+    show and to bound, since a history can hold fewer than it declares.
+    """
+    return sum(
         emit.declared_row_count
         for emit in resolved_emits
         if emit.declared_row_count is not None
         and not emit.is_reference
-        and emit.expose_id not in emit.history_emits
+        and (histories or emit.expose_id not in emit.history_emits)
         and (emit.fidelity is not None or emit.generated_by_plugin)
     )
-    if rows > most_rows:
-        raise PlannedRowsAboveCeiling(rows, most_rows, at_least=True)
+
+
+def declared_rows_at(
+    bundle_directory: Union[str, Path],
+    scale: Any = None,
+    *,
+    simulation_id: Optional[str] = None,
+) -> int:
+    """The rows the emits of the bundle declare at *scale*, histories included, with nothing planned.
+
+    Derived tables (the events and snapshots of a history) are not declared, so the genesis holds
+    more: about twice as many for the demo world. It is the size a caller shows and bounds, and
+    nothing is planned, drawn or written to take it.
+
+    The bundle is resolved and scaled as :func:`execute` does for a fresh plan, so a size the world
+    cannot hold is refused here with the code the run would refuse it with (``FLX-3405``,
+    ``FLX-3403``). A caller that shows what a start would make, or bounds it, asks this first.
+    """
+    from flux_engine.core.sizing import optional_scale
+
+    loaded = load_bundle(Path(bundle_directory))
+    cast = resolve_cast(loaded.flux_documents, simulation_id=simulation_id)
+    emits = resolve_all_emits(loaded, simulation_id=cast.simulation_id)
+    size = optional_scale(scale)
+    if size != 1:
+        emits = scale_emits(emits, size, {})
+    return declared_rows_floor(emits, histories=True)
 
 
 def _require_coverage(planned_emits: Sequence[Any], asked_by: Sequence[str]) -> None:

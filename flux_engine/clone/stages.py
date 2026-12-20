@@ -1217,10 +1217,11 @@ def up_plan_stage(
     directory and state directory, the tick length, the world (``demo`` or ``bundle``), the digest
     of what the clone would be made of (``bundleDigest``), its ``badge`` and the digest of the
     profile it is made with (``profileDigest``, ``None`` when the bundle pins none) and the size of
-    its genesis (``scale``, plain text, ``None`` when it is given none). The size is checked as a
-    number only: one the world cannot hold (a key column left fewer than two values, a layout left
-    too small) is refused when the genesis plans, which a detached start reports as its child's
-    refusal. A surface
+    its genesis (``scale``, plain text, ``None`` when it is given none) and the rows its emits
+    declare at that size (``declaredRows``; the genesis holds more, since the tables derived from a
+    history are not declared). The bundle is resolved and scaled to take that, so a size the world
+    cannot hold (a key column left fewer than two values, a layout left too small) is refused here
+    with the code the genesis would refuse it with, and nothing is planned or written. A surface
     that shows a plan before it starts one calls this.
     """
     chosen = options or UpOptions()
@@ -1245,6 +1246,7 @@ def up_plan_stage(
         _require_detach_possible()
         _fluxsim()
         digest, badge, profile_digest = _bundle_facts(bundle, chosen.profile)
+        declared = _declared_rows(bundle, plan.scale)
         return StageResult(
             stage="clone-up-plan",
             exit_code=0,
@@ -1257,10 +1259,32 @@ def up_plan_stage(
                 "badge": badge,
                 "profileDigest": profile_digest,
                 "scale": plan.scale,
+                "declaredRows": declared,
             },
         )
 
     return _guarded("clone-up-plan", work)
+
+
+def _declared_rows(bundle: Union[str, Path, None], scale: Optional[str]) -> int:
+    """The rows the emits of *bundle* (the demo world when ``None``) declare at *scale*.
+
+    Nothing is planned, drawn or kept: the bundle is resolved and scaled, so a size the world cannot
+    hold is refused here with the code the genesis would refuse it with. The genesis holds more than
+    this, since the tables derived from a history are not declared (about twice as many for the
+    demo world), and a history can hold fewer than it declares.
+    """
+    import tempfile
+
+    from flux_engine.stages.pipeline import declared_rows_at
+
+    if bundle is not None:
+        return declared_rows_at(bundle, scale)
+    from flux_engine.clone.demo import save_demo
+
+    with tempfile.TemporaryDirectory(prefix="fluxsim-size-") as held:
+        save_demo(Path(held) / "bundle")
+        return declared_rows_at(Path(held) / "bundle", scale)
 
 
 def _require_new_directory(target: Path) -> None:

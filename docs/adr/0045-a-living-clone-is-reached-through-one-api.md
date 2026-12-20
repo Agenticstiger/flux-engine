@@ -348,12 +348,20 @@ its description and is reviewed against this table before it merges.
   small; the genesis refuses that with the run's own code, and a detached start reports it as the refusal of its child.
   A try is looked at sooner: a scaled genesis whose declared rows alone are above the ceiling is refused before any
   emit is planned, with "at least" the rows they declare, so a size far above the ceiling costs a moment and not minutes.
+- **The size of a start on the server.** The prepare step takes `declaredRows`, the rows the emits declare at the size
+  (resolved and scaled with nothing planned, drawn or written, so a size the world cannot hold is refused there with the
+  run's own code), shows it in the plan the token is bound to, and refuses a sized start above 1,000,000 of them with
+  no token; the complete step takes it again and refuses a start whose number moved. The genesis holds more than the
+  emits declare (about twice as many for the demo world, whose histories derive their events), so a start at the bound
+  made 1.9 million rows, about 120 MB on disk and 1.6 GB in memory. A start with no scale is not bounded by this, as
+  before: its size is the bundle the person wrote. A larger sized world is started with `fluxsim clone up`, where a
+  person types the size.
 - **On the server.** `scale` is text, parsed as the command line parses it and recorded as the plan does (`2.50` and `2.5`
   are one size), and the prepare step puts it in the plan and in the arguments its token is bound to: a start given
   another scale than the plan is refused and its token spent. A detached start hands it to the child as `--scale=F`.
 - **Threat model.** Two rows of the table above gain these tests. Tampering (a start runs at another size than the person
   was shown): the token is bound to the scale as the plan states it, and a test changes it between the two steps.
-  Denial of service (a client makes the read-only `clone_try` plan a very large world): a size is bounded as a run's is
+  Denial of service (a client starts a detached clone of any size, or makes the read-only `clone_try` plan a very large world; a test refuses a sized start above the bound and one the world cannot hold): a size is bounded as a run's is
   (at most 1000000, and 10^10 rows an emit), the try's ceiling of a million rows is checked on the declared rows before
   any emit is planned (a history is left out of that count, since one that keeps to its parent's lifetime holds fewer rows
   than it declares), and a test refuses `--scale 10000` without planning (measured 0.5 s, where planning first took
