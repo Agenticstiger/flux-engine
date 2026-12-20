@@ -11,24 +11,29 @@ other.
 
 * **macOS (APFS):** ``clonefile(2)``, through :mod:`ctypes`, since CPython's own copy does not clone
   there (python/cpython#140489).
-* **Linux (btrfs, XFS with reflinks, bcachefs, and the like):** ``ioctl(FICLONE)``.
-* **Anywhere else, or when the clone is refused:** a plain copy. The same errors that a plain
-  ``cp --reflink=auto`` treats as "cannot clone, copy instead" fall back; an error that says the
-  disk or the memory is short, or that the name is taken, is the caller's. The fallback is the
-  behaviour of the Rust ``reflink-copy`` crate's ``reflink_or_copy`` and of coreutils' ``cp
-  --reflink=auto``.
+* **Linux (btrfs, XFS with reflinks, bcachefs, and the like):** ``ioctl(FICLONE)``, with the request number of
+  the machine's architecture. A machine whose number is not known gets a plain copy.
+* **Anywhere else, or when the clone is refused:** a plain copy. Only the errors that say a filesystem or a
+  pair of files cannot be cloned fall back (:data:`_CANNOT_CLONE`); any other error, such as a short disk or a
+  name that is taken, is the caller's. That list is shorter than the ones the tools this follows fall back on:
+  coreutils 9.3 to 9.11 copy on every errno but ``EIO``, ``ENOMEM``, ``ENOSPC`` and ``EDQUOT`` for
+  ``cp --reflink=auto``, and the Rust ``reflink-copy`` crate's ``reflink_or_copy`` copies on every error but
+  ``NotFound``, ``PermissionDenied`` and ``AlreadyExists``. An error nobody listed stops the fork here, where
+  those would copy.
 
 The source is opened with no link followed and must be a regular file; the target is made new (it
 must not exist) and is a regular file when the call returns. A target this call made and could not
-finish is removed. The result is byte for byte what a plain copy makes, with the mode a plain open asks for under the
-process's umask (a macOS clone keeps the source's mode, which was made the same way, and its extended attributes and
-access list, which a plain copy leaves behind: the engine writes none).
+finish is removed. The result is byte for byte what a plain copy makes, with the read, write and execute bits of
+the source, less what the process's umask removes, and no setuid, setgid or sticky bit (a macOS clone keeps the
+source's mode, and its extended attributes and access list, which a plain copy leaves behind: the engine writes
+none).
 """
 
 from __future__ import annotations
 
 import errno
 import os
+import platform
 import shutil
 import stat
 import sys
@@ -42,8 +47,35 @@ __all__ = ["CopyResult", "copy_file", "identity", "supported"]
 #: ``<sys/clonefile.h>``: do not follow a link at the source; do not copy the owner to the clone.
 _CLONE_NOFOLLOW = 0x0001
 _CLONE_NOOWNERCOPY = 0x0002
-#: ``<linux/fs.h>``: ``_IOW(0x94, 9, int)``.
-_FICLONE = 0x40049409
+#: ``<linux/fs.h>``: ``FICLONE`` is ``_IOW(0x94, 9, int)``, and the request number depends on the machine. Most
+#: architectures use the generic layout of ``<asm-generic/ioctl.h>`` (two direction bits at shift 30, "write" is 1);
+#: alpha, mips, powerpc and sparc put three direction bits at shift 29 and "write" is 4.
+_GENERIC_IOCTL_MACHINES = (
+    "x86_64",
+    "amd64",
+    "i386",
+    "i486",
+    "i586",
+    "i686",
+    "aarch64",
+    "arm",
+    "s390",
+    "riscv",
+    "loongarch",
+)
+_OTHER_IOCTL_MACHINES = ("ppc", "powerpc", "mips", "alpha", "sparc")
+_FICLONE_ARGUMENT = (4 << 16) | (0x94 << 8) | 9  # size of an int, type, number
+
+
+def _ficlone_request(machine: str) -> Optional[int]:
+    """The ``FICLONE`` request number of an architecture, or ``None`` for one not known: it gets a plain copy."""
+    name = machine.lower()
+    if name.startswith(_GENERIC_IOCTL_MACHINES):
+        return (1 << 30) | _FICLONE_ARGUMENT
+    if name.startswith(_OTHER_IOCTL_MACHINES):
+        return (4 << 29) | _FICLONE_ARGUMENT
+    return None
+
 
 #: Errors that mean "this filesystem or this pair of files cannot be cloned"; the file is copied instead.
 _CANNOT_CLONE = frozenset(
@@ -149,10 +181,15 @@ def _clone_linux(source_fd: int, target: Path) -> None:
     """Make *target* (new) share the blocks of the file open on *source_fd*; ``OSError`` on failure."""
     import fcntl
 
+    request = _ficlone_request(platform.machine())
+    if request is None:  # nothing is made yet: the caller copies the file
+        raise OSError(
+            errno.ENOTSUP, "the clone request number of this machine is not known", str(target)
+        )
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     descriptor = os.open(target, flags, _mode_of(source_fd))
     try:
-        fcntl.ioctl(descriptor, _FICLONE, source_fd)
+        fcntl.ioctl(descriptor, request, source_fd)
         os.fsync(descriptor)
     except BaseException:
         os.close(descriptor)
