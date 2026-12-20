@@ -38,7 +38,7 @@ pytestmark = pytest.mark.unit
 #: How many commands no tested page runs yet. Lower it when an entry leaves ``NO_EXAMPLE_YET``
 #: because a page now runs the command. Raising it means a command was added with no page,
 #: and the pull request that does that has to say why.
-COMMANDS_WITHOUT_AN_EXAMPLE = 20
+COMMANDS_WITHOUT_AN_EXAMPLE = 15
 
 
 def test_every_command_is_run_by_a_tested_page_or_listed_with_a_reason() -> None:

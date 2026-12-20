@@ -16,6 +16,7 @@ word is new, the [glossary](../reference/glossary.md) defines it.
 - [Add a journey](./add-a-journey.md): add a signal and a journey, and wire them in through a module.
 - [Use the FLUID seam](./use-the-fluid-seam.md): change the contract the rows follow, and keep its pinned digest honest.
 - [Sample a contract](./sample-a-contract.md): make rows in the exact shape of a contract, from the contract alone.
+- [Ask an installation what it can do](./ask-an-installation-what-it-can-do.md): read the engine and specification versions, which features are on, and the commands, from a terminal or a script.
 
 ## Shape the data
 
@@ -23,11 +24,12 @@ word is new, the [glossary](../reference/glossary.md) defines it.
 - [Draw a column given the bin of another](./draw-a-column-given-the-bin-of-another.md): draw a column that depends on the range of a number column that the row falls in.
 - [Draw number columns together](./draw-number-columns-together.md): draw two number or date columns with a stated rank correlation.
 - [Fix values and seed rows](./fix-values-and-seed-rows.md): hold some rows to fixed values, and draw the rest of each row around them.
-- [Give every parent its children](./give-every-parent-its-children.md): state how many children each parent has, so that no invoice is without a line.
+- [Give every parent its children](./give-every-parent-its-children.md): state how many children each parent has, so that no invoice is without a line, and read one invoice with its lines.
 - [Publish a catalogue whole](./publish-a-catalogue.md): publish a small table, such as a product list, row for row.
 - [Give an entity a history](./give-an-entity-a-history.md): give each entity a chain of dated versions.
 - [Project a history](./project-a-history.md): turn a history into a snapshot, a stream of changes or periodic rows.
 - [Keep dates inside their parent's lifetime](./keep-dates-inside-their-parents-lifetime.md): keep a child's dates inside its parent's life, and adjust a fact that fails.
+- [See which names a rule can use](./see-which-names-a-rule-can-use.md): print the names an expression may read, and fix a condition that the plan refuses.
 
 ## Start from real statistics
 
@@ -42,6 +44,7 @@ word is new, the [glossary](../reference/glossary.md) defines it.
 - [Check transition counts and day gaps](./check-transition-counts-and-day-gaps.md): check a table of moves from one state to another, and the days between two date columns.
 - [Seal and score a prediction](./seal-and-score-a-prediction.md): record a prediction before its outcome is known, then score it against what was seen.
 - [Forecast the next state and score it](./forecast-the-next-state.md): make forecasts before the next profile exists, then score them against it.
+- [Decide an AI call against a policy](./decide-an-ai-call-against-a-policy.md): ask the enforcement gate whether one AI call is allowed, and run the specification's test cases for the gate.
 
 ## Ship the run and move the rows
 
