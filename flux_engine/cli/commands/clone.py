@@ -18,6 +18,7 @@ from flux_engine.cli._args import (
     _add_json_flag,
     _add_state_dir,
     _digest_type,
+    _scale_type,
     _signing_key_type,
     _trust_key_type,
 )
@@ -195,6 +196,28 @@ _BEHIND_HELP = (
 )
 
 
+_SCALE_COMMON = (
+    "the size of the genesis run, as fluxsim run --scale F: F multiplies every emit's rows and the "
+    "span of every integer or decimal key column that declares a range, together (above 0, at "
+    "most 1000000; 1 changes nothing)"
+)
+_SCALE_TRY_NOTE = (
+    "; a try refuses a genesis of more than 1000000 rows, and the larger worlds are run with "
+    "clone up"
+)
+#: Why ``clone start`` refuses ``--scale``: the run it takes was made at a size.
+_SCALE_START_REFUSAL = (
+    "--scale sizes a genesis run, and clone start takes a run that was made: the run records its "
+    "size, so give --scale to fluxsim run (or use clone up, which runs the genesis itself)"
+)
+
+
+def _add_genesis_scale(parser: argparse.ArgumentParser, note: str = "") -> None:
+    parser.add_argument(
+        "--scale", default=None, type=_scale_type, metavar="F", help=_SCALE_COMMON + note
+    )
+
+
 def _add_stop(parser: argparse.ArgumentParser) -> None:
     group = parser.add_mutually_exclusive_group()
     group.add_argument(
@@ -270,6 +293,13 @@ def _add_start_parser(
     _add_pace(start_p)
     _add_stop(start_p)
     start_p.add_argument("--simulation-id", default=None, help="the Simulation to clone")
+    start_p.add_argument(
+        "--scale",
+        default=None,
+        type=_scale_type,
+        metavar="F",
+        help="refused: the run records the size it was made at; give --scale to fluxsim run",
+    )
     _add_state_dir(start_p)
     _add_json_flag(start_p)
     start_p.set_defaults(stage_name="clone-start")
@@ -379,6 +409,7 @@ def _add_try_parser(
         metavar="FILE",
         help=_PROFILE_HELP,
     )
+    _add_genesis_scale(try_p, _SCALE_TRY_NOTE)
     try_p.add_argument(
         "--watch",
         action="store_true",
@@ -487,6 +518,7 @@ def _add_up_parser(
         metavar="FILE",
         help=_PROFILE_HELP,
     )
+    _add_genesis_scale(up_p)
     up_p.add_argument("--to", default=None, metavar="TARGET", help=_TO_HELP)
     up_p.add_argument(
         "--clone-dir",
@@ -895,6 +927,9 @@ def _guarded(
 
 
 def _cmd_clone_start(args: argparse.Namespace) -> int:
+    if args.scale is not None:
+        return _usage("clone-start", _SCALE_START_REFUSAL, as_json=args.json)
+
     def work() -> Tuple[Dict[str, Any], str]:
         from flux_engine.clone.run import parse_instant, start_clone
         from flux_engine.clone.ticks import parse_tick
@@ -1125,6 +1160,7 @@ def _up(args: argparse.Namespace) -> Any:
         to=args.to,
         profile=args.profile,
         foreground=True,
+        scale=args.scale,
     )
     if not result.success:
         return result
@@ -1542,7 +1578,8 @@ def _try_text(report: Any) -> str:
         if report.bundle is None
         else f"bundle {printable(report.bundle)}"
     )
-    lines = [f"{world}; genesis {report.genesis}, G {report.g}"]
+    sized = "" if report.scale is None else f", --scale {report.scale}"
+    lines = [f"{world}; genesis {report.genesis}, G {report.g}{sized}"]
     for tick in report.ticks:
         counts = "  ".join(f"{printable(name)} +{count}" for name, count in tick.counts.items())
         midnight = "T00:00:00Z"
@@ -1578,11 +1615,14 @@ def _try_usage(args: argparse.Namespace) -> Optional[str]:
     if args.save is not None and args.watch:
         return "--save writes the demo world and runs nothing; watch the saved bundle afterwards"
     if args.save is not None and (
-        args.ticks is not None or args.rows is not None or args.tick is not None
+        args.ticks is not None
+        or args.rows is not None
+        or args.tick is not None
+        or args.scale is not None
     ):
         return (
-            "--save writes the demo world and runs nothing, so --ticks, --rows and --tick do "
-            "not apply to it"
+            "--save writes the demo world and runs nothing, so --ticks, --rows, --tick and "
+            "--scale do not apply to it"
         )
     if args.watch and args.bundle is None:
         return "--watch needs a bundle to watch; write the demo out first with --save DIR"
@@ -1618,6 +1658,7 @@ def _cmd_clone_try(args: argparse.Namespace) -> int:
             rows=_TRY_ROWS if args.rows is None else args.rows,
             tick_ms=parse_tick(_TRY_TICK if args.tick is None else args.tick),
             profile=args.profile,
+            scale=args.scale,
         )
         return report.as_document(), _try_text(report)
 
@@ -1681,6 +1722,7 @@ def _watch(args: argparse.Namespace) -> int:
             rows=_TRY_ROWS if args.rows is None else args.rows,
             tick_ms=tick_ms,
             profile=args.profile,
+            scale=args.scale,
             show=show,
             refused=refused,
         )

@@ -8,6 +8,7 @@ import asyncio
 import os
 import sys
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
@@ -28,6 +29,14 @@ __all__ = [
 STATE_DIRECTORY = ".flux"
 TRY_MAX_TICKS = 30
 TRY_MAX_ROWS = 10
+#: The largest scale the server gives a try of the demo world. The world holds 14,650 rows at 1 and a
+#: try runs it to about 68, but the tool is read-only and a call that times out leaves its worker
+#: running, so the bound keeps a call near five seconds (about 33 at 68).
+TRY_MAX_SCALE = 10
+#: The most rows the emits of a sized start may declare (the genesis holds about twice as many, and
+#: about 63 bytes a row on disk and 800 bytes a row in memory at the size of the demo world). A larger
+#: world is started by a person with `fluxsim clone up`, where the size is typed, not held by a token.
+UP_MAX_DECLARED_ROWS = 1_000_000
 COLLECT_MAX_PATHS = 20  # places one collect names
 _TTL_MAX = 32  # characters of a fork's ttl: P7D or PT6H is a few
 _TIMEOUT = 150.0  # seconds a start, a try, a fork, an export or a sweep is waited for
@@ -88,7 +97,9 @@ _READ: Tuple[ToolSpec, ...] = (
         "clone_try",
         "Run the first ticks of the built-in demo world in a scratch directory and return them "
         "as fluxsim clone try --json prints them. Needs no data and sends nothing anywhere; at "
-        f"most 30 ticks and 10 rows per stream. {_DATA}",
+        "most 30 ticks and 10 rows per stream. The scale argument (text, a plain number above 0 and at "
+        "most 10, as fluxsim run --scale) sizes the world's rows and key ranges together; a try "
+        f"refuses a world of more than a million rows. {_DATA}",
     ),
 )
 
@@ -143,9 +154,13 @@ _WRITE: Tuple[ToolSpec, ...] = (
             "clone_up_prepare",
             "Plan starting a clone as a detached process: a bundle under the root, or the built-in "
             "demo world. A bundle that pins a profile needs the profile argument, a file under the "
-            "root. Needs ticks, until or a pace other than max. Changes nothing; refuses what the "
-            "start would refuse, and returns the plan (with the bundle's and the profile's digests "
-            "and the privacy badge) and a single-use token for clone_up_complete." + _PREPARED,
+            "root. The scale argument (text, a plain number above 0, as fluxsim run --scale) sizes "
+            "the genesis run, rows and key ranges together, and is part of the plan the token is "
+            "bound to, with the rows the emits declare at that size; a size that declares more than "
+            "a million rows is refused. Needs ticks, until or a pace other than max. Changes nothing; refuses what "
+            "the start would refuse, and returns the plan (with the bundle's and the profile's "
+            "digests and the privacy badge) and a single-use token for clone_up_complete."
+            + _PREPARED,
         ),
         ToolSpec(
             "clone_up_complete",
@@ -268,6 +283,24 @@ def _text(value: object, name: str) -> Optional[str]:
     if value is None or isinstance(value, str):
         return value
     raise ToolFailure(f"{name} is text")
+
+
+def _scale(value: object) -> Optional[str]:
+    """The size of a genesis as the plan records it, or a refusal; ``None`` when none is given."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ToolFailure("scale is text: a plain number above 0, as fluxsim run --scale")
+    from flux_engine.core.errors import FluxError
+    from flux_engine.core.sizing import parse_scale, scale_text
+
+    try:
+        text = scale_text(parse_scale(value))
+    except FluxError as error:
+        raise ToolFailure(str(error)) from None
+    # A size of 1 is the world as it is, and the plan says "1" for no size, so a client that echoes
+    # the plan back is bound to the plan it was shown.
+    return None if text == "1" else text
 
 
 def _whole(value: object, name: str) -> Optional[int]:
@@ -403,13 +436,20 @@ class ToolSet:
         return {**result.artifacts, "path": self.root.relative(path)}
 
     async def clone_try(
-        self, ticks: int = 5, rows: int = 3, tick: Optional[str] = None
+        self,
+        ticks: int = 5,
+        rows: int = 3,
+        tick: Optional[str] = None,
+        scale: Optional[str] = None,
     ) -> Dict[str, Any]:
         for name, value, most in (("ticks", ticks, TRY_MAX_TICKS), ("rows", rows, TRY_MAX_ROWS)):
             if not (_is_int(value) and 1 <= value <= most):
                 raise ToolFailure(f"{name} is a whole number from 1 to {most}")
+        sized = _scale(scale)
+        if sized is not None and Decimal(sized) > TRY_MAX_SCALE:
+            raise ToolFailure(f"scale is at most {TRY_MAX_SCALE} for a try")
         result = await _engine().clone_try(
-            None, ticks=ticks, rows=rows, tick=tick, timeout=_TIMEOUT
+            None, ticks=ticks, rows=rows, tick=tick, scale=sized, timeout=_TIMEOUT
         )
         return _envelope(self._require(result))
 
@@ -422,6 +462,7 @@ class ToolSet:
         ticks: Any,
         until: Any,
         profile: Any,
+        scale: Any = None,
     ) -> Tuple[Dict[str, Any], Optional[Path], Dict[str, Any], Dict[str, Any]]:
         """The bound arguments, the bundle path, the other options of the start and its planned facts."""
         pace, tick, until = _text(pace, "pace"), _text(tick, "tick"), _text(until, "until")
@@ -444,17 +485,26 @@ class ToolSet:
             raise ToolFailure(
                 "give ticks or until, or a pace other than max: a clone would never stop"
             )
+        sized = _scale(scale)
         options = {"ticks": ticks, "until": until, "tick": tick, "pace": pace}
         arguments = {
             "bundle": self._relative(bundle_path),
             "clone_dir": self._relative(clone_path),
             **options,
             "profile": self._relative(profile_path),
+            "scale": sized,
         }
-        options.update(clone_dir=clone_path, state_dir=state, profile=profile_path)
+        options.update(clone_dir=clone_path, state_dir=state, profile=profile_path, scale=sized)
         stages = _stages()
         facts = await self._thread(stages.up_plan_stage, bundle_path, stages.UpOptions(**options))
-        return arguments, bundle_path, options, dict(facts.artifacts)
+        found = facts.artifacts
+        if sized is not None and found["declaredRows"] > UP_MAX_DECLARED_ROWS:
+            raise ToolFailure(
+                f"a start at scale {sized} declares {found['declaredRows']:,} rows, above the "
+                f"{UP_MAX_DECLARED_ROWS:,} the server starts: give a smaller scale, or start it "
+                "with fluxsim clone up"
+            )
+        return arguments, bundle_path, options, dict(found)
 
     @staticmethod
     def _up_content(facts: Dict[str, Any]) -> Dict[str, Any]:
@@ -462,6 +512,7 @@ class ToolSet:
             "bundle digest": facts["bundleDigest"],
             "profile digest": facts["profileDigest"],
             "badge": facts["badge"].text,
+            "declared rows": facts["declaredRows"],
         }
 
     async def clone_up_prepare(
@@ -473,10 +524,11 @@ class ToolSet:
         ticks: Optional[int] = None,
         until: Optional[str] = None,
         profile: Optional[str] = None,
+        scale: Optional[str] = None,
     ) -> Dict[str, Any]:
         self._writes()
         arguments, _, _, facts = await self._up(
-            bundle, clone_dir, tick, pace, ticks, until, profile
+            bundle, clone_dir, tick, pace, ticks, until, profile, scale
         )
         if ticks is not None:
             stops = f"after {ticks} ticks"
@@ -489,6 +541,8 @@ class ToolSet:
             "profile": arguments["profile"],
             "profileDigest": facts["profileDigest"],
             "badge": facts["badge"].text,
+            "scale": facts["scale"] or "1",
+            "declaredRows": facts["declaredRows"],
             "cloneDir": self.root.relative(facts["cloneDir"]),
             "stateDir": STATE_DIRECTORY,
             "tick": tick or "P1D",
@@ -507,11 +561,12 @@ class ToolSet:
         ticks: Any = None,
         until: Any = None,
         profile: Any = None,
+        scale: Any = None,
     ) -> Dict[str, Any]:
         self._writes()
         spent = self.tokens.spend(token)
         arguments, bundle_path, options, facts = await self._up(
-            bundle, clone_dir, tick, pace, ticks, until, profile
+            bundle, clone_dir, tick, pace, ticks, until, profile, scale
         )
         spent.verify("clone_up_prepare", arguments, self._up_content(facts))
         result = await _engine().clone_up(bundle_path, **options, detach=True, timeout=_TIMEOUT)

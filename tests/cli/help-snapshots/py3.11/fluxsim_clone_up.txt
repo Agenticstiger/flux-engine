@@ -1,4 +1,4 @@
-usage: fluxsim clone up [-h] [--profile FILE] [--to TARGET]
+usage: fluxsim clone up [-h] [--profile FILE] [--scale F] [--to TARGET]
                         [--clone-dir CLONE_DIR] [--tick DURATION]
                         [--pace PACE] [--behind {wait,fail}]
                         [--ticks N | --until T] [--state-dir STATE_DIR] [-j]
@@ -32,6 +32,10 @@ options:
   --profile FILE        the profile document the bundle's Simulation pins, as
                         fluxsim run --profile takes it: a bundle that fluxsim
                         init wrote from a profile needs it
+  --scale F             the size of the genesis run, as fluxsim run --scale F:
+                        F multiplies every emit's rows and the span of every
+                        integer or decimal key column that declares a range,
+                        together (above 0, at most 1000000; 1 changes nothing)
   --to TARGET           where rows go besides the clone directory: - for
                         standard output or a file path; each tick is relayed
                         once it is committed, one JSON line per row naming its

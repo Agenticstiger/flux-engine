@@ -1039,3 +1039,112 @@ def test_a_detached_clone_is_started_steered_and_stopped_through_prepare_and_com
                 pass
         if target.exists():
             _wait_until(lambda: liveness(target) == "stopped", 10.0)
+
+
+@POSIX
+def test_a_prepared_start_names_its_scale_and_the_start_runs_at_it(
+    scratch: Path, fake: FakeEngine
+) -> None:
+    writer = _writer(scratch)
+    plain = _run(writer.clone_up_prepare(pace="x60"))["plan"]
+    assert plain["scale"] == "1"
+    arguments = {"pace": "x60", "clone_dir": "fresh", "scale": "2.50"}
+    prepared = _run(writer.clone_up_prepare(**arguments))
+    assert prepared["plan"]["scale"] == "2.5", "the plan says the size as the run records it"
+    _run(writer.clone_up_complete(prepared["token"], **arguments))
+    (call,) = [call for call in fake.calls if call[0] == "up"]
+    assert call[1]["scale"] == "2.5"
+
+
+@POSIX
+def test_a_start_is_refused_when_its_scale_is_not_the_planned_one(
+    scratch: Path, fake: FakeEngine
+) -> None:
+    writer = _writer(scratch)
+    arguments = {"pace": "x60", "clone_dir": "fresh", "scale": "2"}
+    token = _run(writer.clone_up_prepare(**arguments))["token"]
+    with pytest.raises(ToolFailure):
+        _run(writer.clone_up_complete(token, **{**arguments, "scale": "200"}))
+    assert [call for call in fake.calls if call[0] == "up"] == []
+
+
+@POSIX
+@pytest.mark.parametrize("scale", [0, 2, True, "0", "-1", "nan", "1e3", "2x", "1000001", "", " "])
+def test_up_prepare_refuses_a_scale_that_is_no_size_and_issues_no_token(
+    scratch: Path, scale: Any
+) -> None:
+    writer = _writer(scratch)
+    with pytest.raises(ToolFailure):
+        _run(writer.clone_up_prepare(pace="x60", scale=scale))
+    assert writer.tokens._entries == {}
+
+
+@pytest.mark.parametrize("scale", ["0", "nan", "1e3", 3, True])
+def test_try_refuses_a_scale_that_is_no_size(project: Path, scale: Any) -> None:
+    assert _call(project, "clone_try", {"ticks": 1, "rows": 1, "scale": scale}).is_error
+
+
+@pytest.mark.parametrize("scale", ["10.5", "11", "100", "10000"])
+def test_try_is_bounded_in_scale_before_any_work(project: Path, scale: str) -> None:
+    result = _call(project, "clone_try", {"ticks": 1, "rows": 1, "scale": scale})
+    assert result.is_error and "scale is at most 10 for a try" in _text(result)
+
+
+def test_try_sizes_the_world_it_runs(project: Path) -> None:
+    sized = _payload(_call(project, "clone_try", {"ticks": 1, "rows": 1, "scale": "2"}))
+    plain = _payload(_call(project, "clone_try", {"ticks": 1, "rows": 1}))
+    assert sized["scale"] == "2" and "scale" not in plain
+    assert sized["genesis"] != plain["genesis"]
+
+
+@POSIX
+def test_a_client_that_echoes_the_plans_scale_of_one_is_bound_to_the_plan(
+    scratch: Path, fake: FakeEngine
+) -> None:
+    writer = _writer(scratch)
+    arguments = {"pace": "x60", "clone_dir": "fresh"}
+    prepared = _run(writer.clone_up_prepare(**arguments))
+    assert prepared["plan"]["scale"] == "1"
+    _run(writer.clone_up_complete(prepared["token"], **arguments, scale="1.0"))
+    (call,) = [call for call in fake.calls if call[0] == "up"]
+    assert call[1]["scale"] is None
+
+
+@POSIX
+def test_a_prepared_start_shows_the_rows_its_emits_declare(scratch: Path) -> None:
+    writer = _writer(scratch)
+    plain = _run(writer.clone_up_prepare(pace="x60"))["plan"]
+    sized = _run(writer.clone_up_prepare(pace="x60", scale="2"))["plan"]
+    assert plain["declaredRows"] == 7650
+    assert sized["declaredRows"] == 15300
+
+
+@POSIX
+def test_a_sized_start_that_declares_too_many_rows_is_refused_with_no_token(scratch: Path) -> None:
+    writer = _writer(scratch)
+    _run(writer.clone_up_prepare(pace="x60", scale="130"))
+    for scale in ("131", "1000", "5000"):
+        with pytest.raises(ToolFailure, match="above the 1,000,000 the server starts"):
+            _run(writer.clone_up_prepare(pace="x60", scale=scale))
+    with pytest.raises(ToolFailure, match="FLX-3405"):
+        _run(writer.clone_up_prepare(pace="x60", scale="1000000"))
+    assert len(writer.tokens._entries) == 1, "only the start inside the bound was planned"
+
+
+@POSIX
+def test_the_complete_step_refuses_a_size_above_the_bound_too(
+    scratch: Path, fake: FakeEngine
+) -> None:
+    writer = _writer(scratch)
+    token = _run(writer.clone_up_prepare(pace="x60", scale="130"))["token"]
+    with pytest.raises(ToolFailure):
+        _run(writer.clone_up_complete(token, pace="x60", scale="131"))
+    assert [call for call in fake.calls if call[0] == "up"] == []
+
+
+@POSIX
+def test_a_size_the_world_cannot_hold_is_refused_at_the_prepare_step(scratch: Path) -> None:
+    writer = _writer(scratch)
+    with pytest.raises(ToolFailure, match="FLX-3405"):
+        _run(writer.clone_up_prepare(pace="x60", scale="0.0001"))
+    assert writer.tokens._entries == {}

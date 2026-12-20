@@ -45,6 +45,12 @@ fluxsim clone up --ticks 30 --clone-dir ./clone
 fluxsim clone up ./library --clone-dir ./clone --tick PT1H --pace x3600
 ```
 
+To clone a larger world, give `--scale F` to `try` or `up`: it sizes the genesis run as the `--scale` of `run` does, every emit's rows and every key column's span together, so `--scale 100` makes the demo's 1,000 members 100,000. A try refuses a genesis of more than a million rows; `up` does not. `clone start` takes a run that was made, which records its size, so it refuses `--scale`.
+
+```bash
+fluxsim clone up --scale 100 --ticks 30 --clone-dir ./clone
+```
+
 A clone with no stop keeps the terminal until it is stopped, so tell the user to run it in a terminal of its own, or to start it through the MCP tools below, which start it as a process of its own.
 
 ## 3. Read it
@@ -85,8 +91,8 @@ A clone nobody runs cannot be paused or sped up. `fluxsim clone resume` on a sto
 fluxsim mcp --root .
 ```
 
-- Read-only by default: list the clones, read one's status, peek at its last committed rows (each row a mapping of column to value, bounded in ticks, rows, streams and bytes) and try the demo world. Every path is relative to the root and may not leave it or cross a link.
-- With `--allow-writes`, which only the person sets on the command line, a start (detached, and with the profile a bundle pins, when it pins one), pause, resume, speed, stop, fork, export and collect (removing the forks whose expiry has passed) are added. Writing needs that flag and a plan shown to the person. Each is two tools. The prepare tool changes nothing: it refuses what the complete tool would refuse and returns the plan and a single-use token that lasts two minutes. Show the plan to the user and wait for a yes. Then call the complete tool with the token and the same arguments. A token is spent when it is presented: one used twice, used late, used with other arguments, or used after the bundle or the clone changed is refused, and then you prepare again. A collect removes forks for good: before you complete one, name each fork its plan lists under `removed`.
+- Read-only by default: list the clones, read one's status, peek at its last committed rows (each row a mapping of column to value, bounded in ticks, rows, streams and bytes) and try the demo world (the `scale` argument sizes it, up to 10). Every path is relative to the root and may not leave it or cross a link.
+- With `--allow-writes`, which only the person sets on the command line, a start (detached, with the profile a bundle pins, when it pins one, and a `scale` that sizes its genesis), pause, resume, speed, stop, fork, export and collect (removing the forks whose expiry has passed) are added. Writing needs that flag and a plan shown to the person. Each is two tools. The prepare tool changes nothing: it refuses what the complete tool would refuse and returns the plan and a single-use token that lasts two minutes. Show the plan to the user and wait for a yes. Then call the complete tool with the token and the same arguments. A token is spent when it is presented: one used twice, used late, used with other arguments, or used after the bundle or the clone changed is refused, and then you prepare again. A collect removes forks for good: before you complete one, name each fork its plan lists under `removed`.
 - If the tools are not there, the server was started without the extra or without `--allow-writes`. Say so; do not look for another way.
 
 ## More

@@ -212,3 +212,17 @@ def test_four_jobs_make_the_run_one_job_makes(tmp_path: Path) -> None:
         end=FINAL,
     )
     assert_same_run_at_one_and_four_jobs(bundle, result=True, kernel=KERNEL_V2)
+
+
+def test_a_scaled_run_under_its_ceiling_is_not_refused_by_the_early_look(tmp_path: Path) -> None:
+    """A history that keeps to its parent's lifetime holds fewer rows than it declares.
+
+    The rows it declares are no floor of the rows its plan holds, so the early look of a scaled run
+    leaves it out, and a run that fits under its ceiling is not refused for rows it never makes.
+    """
+    from flux_engine.stages.run import run
+    from tests.stages.test_history_parent_shortfall import SHORT_ALL
+
+    bundle = _bundle(tmp_path, closed=SHORT_ALL, versions=10000)
+    result = run(bundle, state_dir=tmp_path / "state", scale="2", most_rows=3000)
+    assert result.success, result.stderr
