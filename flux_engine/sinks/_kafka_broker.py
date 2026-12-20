@@ -48,6 +48,7 @@ __all__ = [
     "TxnProducer",
     "UNLIMITED",
     "is_loopback",
+    "pin_loopback",
 ]
 
 LOGGER = logging.getLogger("flux_engine.sinks.kafka")
@@ -129,6 +130,47 @@ def is_loopback(host: str) -> bool:
         return bool(addresses) and all(_is_loopback_address(address) for address in addresses)
     except (OSError, UnicodeError, ValueError):
         return False
+
+
+def pin_loopback(target: str) -> str:
+    """*target* (``HOST:PORT[,HOST:PORT...]``) with each host written as the loopback addresses it
+    resolves to now; ``FLX-3504`` when a host does not resolve, or resolves to any other address.
+
+    A target that carries a password is judged by what its names resolve to, and the client resolves
+    them again when it connects. A name that answers "this machine" to the first question and another
+    address to the second (a resolver that changes its answer, a changed hosts file) would take the
+    login to that address. The client is given the addresses that were judged, so there is no second
+    answer. This settles where each client begins; the brokers the cluster then names are judged from
+    its metadata when the client opens (:meth:`ConfluentBroker._check_brokers`), which is after the
+    client has begun to reach them, and not again if the metadata changes later.
+    """
+    pinned: List[str] = []
+    for item in target.split(","):
+        name, _, port = item.rpartition(":")
+        name = name.strip("[]")
+        try:
+            addresses = [name] if _is_literal(name) else _resolve(name)
+            local = bool(addresses) and all(_is_loopback_address(a) for a in addresses)
+        except (OSError, UnicodeError, ValueError):
+            local = False
+        if not local:
+            raise FluxError(
+                FLX_3504,
+                "a host of the target did not resolve, or resolved to an address that is not this "
+                "machine, when the client was built, and a password over SASL_PLAINTEXT goes only "
+                "to this machine; use security-protocol=SASL_SSL",
+            )
+        for address in dict.fromkeys(a.partition("%")[0] for a in addresses):
+            pinned.append(f"[{address}]:{port}" if ":" in address else f"{address}:{port}")
+    return ",".join(pinned)
+
+
+def _is_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host.partition("%")[0])
+    except ValueError:
+        return False
+    return True
 
 
 class _ScrubLog(logging.Filter):
@@ -317,7 +359,10 @@ class ConfluentBroker:
     ) -> None:
         self._client = client
         self._credentials = credentials
-        self._known = known
+        #: What an error and a log line are scrubbed of: *known*, and the addresses a login that
+        #: must stay on this machine was pinned to (:meth:`_conf`).
+        self._pinned: Tuple[str, ...] = ()
+        self._known: Callable[[], Sequence[Known]] = lambda: [*known(), *self._pinned]
         self._admin: Any = None
         self._errors: List[str] = []
         #: Set once the client reported a fatal error: whatever its next call raises is fatal too.
@@ -454,8 +499,13 @@ class ConfluentBroker:
         if _SCRUBBER not in LOGGER.filters:
             LOGGER.addFilter(_SCRUBBER)
         _SCRUBBER.owners.add(self)
+        bootstrap = client.bootstrap
+        if client.loopback_only:
+            # A login that must stay on this machine is given the addresses judged to be it.
+            bootstrap = pin_loopback(bootstrap)
+            self._pinned = tuple(bootstrap.split(","))
         conf: Dict[str, Any] = {
-            "bootstrap.servers": client.bootstrap,
+            "bootstrap.servers": bootstrap,
             "logger": LOGGER,
             "error_cb": self._on_error,
             # The client sends the brokers no metrics of its own (KIP-714).
@@ -501,8 +551,9 @@ class ConfluentBroker:
                 raise FluxError(
                     FLX_3504,
                     f"the brokers the target names include {broker.host}, which is not this "
-                    "machine, and SASL_PLAINTEXT would send the credential to it in the clear; "
-                    "use security-protocol=SASL_SSL",
+                    "machine, and SASL_PLAINTEXT does not encrypt the login (the client library "
+                    "starts one with each broker the cluster names, so it may have begun with "
+                    "this one); use security-protocol=SASL_SSL",
                 )
 
     @staticmethod

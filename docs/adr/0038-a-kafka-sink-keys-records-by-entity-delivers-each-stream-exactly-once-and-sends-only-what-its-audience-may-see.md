@@ -18,6 +18,9 @@ that date).
 refuses a topic whose retention would delete the stream; and on three brokers or more a topic keeps three replicas and
 needs two in sync (see the two amendments of that date).
 
+**Amended 2026-12-20:** a login that must stay on this machine is given the addresses its target's names were judged
+to be, and the text of the check of the advertised brokers says when that check runs (see the amendment of that date).
+
 ## Context
 
 A simulation lands in files, databases, Iceberg and Delta through the sinks of `flux_engine.sinks`. Kafka is where
@@ -324,10 +327,10 @@ on this machine, needs `sasl-mechanism=SCRAM-SHA-256` or `SCRAM-SHA-512`: `PLAIN
 int32 of milliseconds). When a
 credential goes over `SASL_PLAINTEXT` on this machine, the first request of every client reads the brokers the cluster
 advertises (the admin client's metadata, the producer's before `init_transactions` and the progress consumer's before
-its read), and one that is not a loopback address is `FLX-3504` before anything else is asked. A name is this machine
+its read), and one that is not a loopback address is `FLX-3504` once that metadata is read (the amendment of 2026-12-20 says what that does and does not stop). A name is this machine
 only when it resolves and every address it resolves to is loopback (an IPv4-mapped IPv6 address counts by its IPv4
 address; `0.0.0.0` and a name that does not resolve are not loopback; `localhost` is not trusted by its spelling): the
-bootstrap servers may be local while the brokers they name are not, and the credential would go to them in the clear.
+bootstrap servers may be local while the brokers they name are not, and `SASL_PLAINTEXT` does not encrypt the login.
 `registry` may name several URLs, separated by commas, as the registry client fails over between them; each is checked
 by the same rules, and with `registry-auth-env` every one must be `https`. The registry client carries the `timeout`
 option, is opened when a stream needs it and closed when that stream's delivery ends, and every client is told not to
@@ -468,3 +471,22 @@ transaction, up to 15 minutes. And a stream that outgrows the transaction is ref
 
 A delivery that commits in parts shows a reader a stream in parts, and a refusal part-way leaves what was committed (the
 resume skips it). No record's bytes, keys or timestamps change, and no digest moves.
+
+## Amendment of 2026-12-20: the addresses a local login is given
+
+Section 12 judges a target's names by what they resolve to when the options are read, and the client library resolves
+them again when it connects. A name that answers differently the second time would take the login to another address.
+
+- Each client is now given, as its bootstrap servers, the loopback addresses the names resolve to when it is built, and a
+  name that then resolves to anything else, or to nothing, is `FLX-3504`. Addresses written as literals are kept, and
+  the addresses are masked in an error or a log line like the target.
+- The check of the brokers a cluster advertises is unchanged, and its message now says when it runs. It reads the
+  cluster's metadata when a client opens, which comes after the client library has begun to log in to the brokers that
+  metadata names, so it stops the run and cannot stop the first exchange with a broker it refuses. It does not look
+  again at brokers the cluster names later, or at a name that answers differently later. Over `SASL_PLAINTEXT` that exchange is
+  SCRAM, since `PLAIN` is refused there, and it does not carry the password. A cluster the operator does not run is
+  reached with `SASL_SSL`.
+- This was measured against a broker that advertised a host that was not this machine, with a proxy at that host
+  counting what reached it: the connection arrived a few milliseconds before the check raised.
+
+Nothing about the records, the receipts or any digest changes.
