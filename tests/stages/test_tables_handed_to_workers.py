@@ -93,7 +93,11 @@ def test_a_run_with_workers_works_each_table_out_once_and_makes_the_bytes_one_jo
 
     assert any(emit.processes > 1 for emit in four.emits), "no emit went to the workers"
     assert asked and all(not found for found in asked), asked
+    # The columns of a parent a random pick names all over are worked out here, for the workers, and
+    # by no process of a run with one job, which reads only the parent rows it is asked for.
+    for_the_workers = built_here.pop("view values", 0)
     assert built_here == built_by_one_job
+    assert (for_the_workers > 0) == (source is HISTORY)
     assert_same_emits(four, one, plan=False)
 
 

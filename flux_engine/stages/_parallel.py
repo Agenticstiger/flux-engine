@@ -432,6 +432,7 @@ def _prime(plan: GeneratorPlan, root: SeedTreeRoot) -> None:
             if isinstance(found, PeriodLayout):
                 warm_history_rows(plan, found, root)
         reader.prime(plan.projection.history)
+        reader.prime_views(plan)
     else:
         reader.prime(plan)
 

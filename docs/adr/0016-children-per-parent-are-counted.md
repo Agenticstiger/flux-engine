@@ -431,3 +431,19 @@ plan's declarations, so the process that starts the pool now works it out once a
   The same reading holds for the statements of ADR 0017 (the chains and lifetimes a history's slices read) and ADR 0023
   (a weighted pick's thresholds) that a cost is paid once per process.
   `FLUX_CHECK_MEMOS` builds a table that was handed again and compares it, as it does for one a process kept itself.
+
+## Amendment of 2026-12-20: the parent columns a random pick names, and the child rows a summary reads
+
+Two more costs grew with the number of workers, and neither changes a byte.
+
+- A foreign key that picks its parent rows at random (`uniform`, `distinct`, `weighted` or a history's pick) names parent
+  rows all over the parent, so every worker that read its own slice of children worked most of the parent's column out for
+  itself. The process that starts the pool now works the column out once, for every row of the parent, and hands it over with
+  the tables above. It does so when the parent has at most 262,144 rows and no more rows than the children that name it, and
+  the column's values take their share of the bound on what the workers are sent. A column that does not qualify, or whose
+  values cannot be worked out for every row, is read by the rows it is asked for, as before; so is every column in a run
+  with one job.
+- A summary reads its children a chunk of rows at a time, and a chunk ran to a multiple of the chunk size however few of its
+  rows the call's parents named. A chunk now stops where the children of the call's own parents stop, and a pass keeps the
+  last two chunks of each child expose, so a parent whose children run across the end of a chunk reads both again for each
+  of its summaries without making either again. The rows are the rows the child's own pass writes, so the sums are the same.

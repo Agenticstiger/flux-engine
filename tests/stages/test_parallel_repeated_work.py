@@ -252,6 +252,15 @@ BOUNDS: Tuple[Bound, ...] = (
     ),
     Bound("history", 5, 4, "philox_blocks", 1.06, "the history rows are drawn once"),
     Bound("history", 5, 4, "lookups", 3.0, "the history rows are read once"),
+    # A summary reads the child rows of the parents a call sets and no others, and the parent
+    # columns that a random pick names all over are one table the pool's process hands over.
+    Bound("counts", 10, 4, "philox_blocks", 1.02, "each child row is drawn once"),
+    Bound("counts", 10, 4, "lookups", 1.02, "each child row's parent is read once"),
+    Bound("history", 5, 4, "lookups", 0.45, "a parent column is worked out once for every worker"),
+    Bound("links", 20, 4, "lookups", 1.25, "a parent column is worked out once for every worker"),
+    Bound(
+        "temporal", 12, 4, "lookups", 1.35, "a parent column is worked out once for every worker"
+    ),
 )
 
 

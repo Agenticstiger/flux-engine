@@ -5523,6 +5523,9 @@ _KEY_CACHE_LIMIT = 16384
 #: The child rows a summary reads in one call to the child's pass.
 _CHILD_CHUNK = 4096
 
+#: How many chunks of one child expose a pass keeps.
+_CHUNKS_KEPT = 2
+
 
 class _ChildRows(Sequence[Any]):
     """The children of one parent row: a run of the child's rows, each read as its own pass writes it."""
@@ -5570,8 +5573,16 @@ class _Pass:
         self._indexes: Dict[Tuple[str, str], Dict[str, int]] = {}
         #: The whole expose, for a pass that applies windows over siblings (:func:`apply_rules_whole`).
         self.table: Optional[_Table] = None
-        #: The last chunk of rows read of each summed child expose: its number and its rows.
-        self._chunks: Dict[str, Tuple[int, Tuple[Tuple[Any, ...], ...]]] = {}
+        #: The last chunks of rows read of each summed child expose, the latest first: the first and
+        #: end row of each and its rows. Two are kept, so that the rules of a parent whose children
+        #: run across the end of one chunk read both again without making either again.
+        self._chunks: Dict[str, List[Tuple[int, int, Tuple[Tuple[Any, ...], ...]]]] = {}
+        #: The rows ``[start, stop)`` of this pass's own expose the call sets, when the caller says so
+        #: (:func:`_apply_by_rows`), and the run of child rows of each summed child expose that
+        #: those rows name, so that no chunk of child rows reaches past what the call reads.
+        self.span: Optional[Tuple[int, int]] = None
+        self._child_spans: Dict[str, Tuple[int, int]] = {}
+        self._spanned: Set[Tuple[str, str]] = set()
         #: The rows this pass has finished, by row, for the previous version of the next row.
         self.finished: Dict[int, Tuple[Any, ...]] = {}
         #: The child rows each summary of the row last asked for reads, so that the rules of one
@@ -5685,20 +5696,50 @@ class _Pass:
             raise KeyError((expose, relationship))
         held = _ChildRows(self, child, self.reader().children_of(child, relationship, row))
         self._children_held[(expose, relationship)] = held
+        if self.span is not None and (expose, relationship) not in self._spanned:
+            self._spanned.add((expose, relationship))
+            self._note_span(child, relationship)
         return held
+
+    def _note_span(self, child: "GeneratorPlan", relationship: str) -> None:
+        """Take the child rows of the rows this call sets into the span of *child*'s chunks.
+
+        The child rows of a run of parent rows are one run of rows (ADR 0016), so the chunks of
+        child rows a call reads stop where its own parents' children stop. A row outside the span
+        is still read, in a chunk that reaches it, so the span only decides how much is made.
+        """
+        assert self.span is not None
+        first, last = self.span[0], self.span[1] - 1
+        if last < first:
+            return
+        reader = self.reader()
+        low = reader.children_of(child, relationship, first).start
+        high = reader.children_of(child, relationship, last).stop
+        known = self._child_spans.get(child.expose.expose_id)
+        if known is not None:
+            low, high = min(low, known[0]), max(high, known[1])
+        self._child_spans[child.expose.expose_id] = (low, high)
 
     def child(self, plan: "GeneratorPlan", row: int) -> _Followed:
         """Row *row* of the child *plan*, as its own pass writes it, read a chunk of rows at a time."""
-        number, offset = divmod(row, _CHILD_CHUNK)
-        held = self._chunks.get(plan.expose.expose_id)
-        if held is None or held[0] != number:
+        kept = self._chunks.setdefault(plan.expose.expose_id, [])
+        for held in kept:
+            if held[0] <= row < held[1]:
+                break
+        else:
             from flux_engine.generator import rows as _rows
 
-            start = number * _CHILD_CHUNK
+            start = row - row % _CHILD_CHUNK
             stop = min(start + _CHILD_CHUNK, plan.rows)
-            held = (number, _rows.generate_row_slice(plan, start, stop, root=_run_root(self)))
-            self._chunks[plan.expose.expose_id] = held
-        return _Followed(self, plan, row, held[1][offset], self._index_of(plan))
+            span = self._child_spans.get(plan.expose.expose_id)
+            if span is not None:
+                # What this call's parents name, and the row asked for, whatever the span says.
+                start = min(max(start, span[0]), row)
+                stop = max(min(stop, span[1]), row + 1)
+            held = (start, stop, _rows.generate_row_slice(plan, start, stop, root=_run_root(self)))
+            kept.insert(0, held)
+            del kept[_CHUNKS_KEPT:]
+        return _Followed(self, plan, row, held[2][row - held[0]], self._index_of(plan))
 
     def _target(self, plan: "GeneratorPlan", relationship: str) -> "GeneratorPlan":
         """The plan of the expose *relationship* of *plan*'s expose reaches."""
@@ -5897,6 +5938,7 @@ def _apply_by_rows(
     assert rules is not None
     compiled = rules._compiled(plan)
     context = _Pass(plan, root, tally)
+    context.span = (start, start + len(rows))
     out: List[Tuple[Any, ...]] = []
     # Imported here: relations imports this module. The parent rows the links reach are made ahead.
     from flux_engine.generator.relations import read_ahead

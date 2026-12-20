@@ -72,6 +72,7 @@ Everything that cannot hold is refused before a row is drawn (``FLX-3403``).
 
 from __future__ import annotations
 
+import sys
 from bisect import bisect_right
 from collections import OrderedDict
 from dataclasses import dataclass, field, replace
@@ -1191,6 +1192,29 @@ class RelationReader:
                     self._thresholds(driver)
                 elif driver.pick == "history":
                     self._history_of(owner, driver)
+        self.prime_views(plan)
+
+    def prime_views(self, plan: "_rows.GeneratorPlan") -> None:
+        """Work out the parent columns that *plan*, and each plan it reads, names at random.
+
+        A foreign key that picks its parent rows over the whole parent has every slice of children
+        name most of them, so each worker would work most of them out. The column of each such
+        parent is worked out once for every row of it (:meth:`warm_view`), when the parent is no
+        larger than the children that name it. A projected emit has its own foreign keys, which
+        :meth:`prime` leaves to the history it projects, so a pool's process calls this for it too.
+        """
+        self.know(plan)
+        for known in list(self._plans.values()):
+            if known.relations is None:
+                continue
+            for _, driver in known.relations.drivers:
+                if (
+                    isinstance(driver, ForeignKey)
+                    and driver.pick in _SPREAD_PICKS
+                    and driver.parent.rows <= known.rows
+                ):
+                    for column in driver.from_columns:
+                        self.warm_view(driver.parent, driver.target_of(column))
 
     def streams(self, sim_id: str, expose_id: str) -> CellStreams:
         found = self._streams.get((sim_id, expose_id))
@@ -2097,6 +2121,9 @@ class RelationReader:
         """
         if not rows:
             return []
+        table = self._view_table(view, column)
+        if table is not None and 0 <= min(rows) and max(rows) < len(table):
+            return list(map(table.__getitem__, rows))
         memo = self._views.setdefault((view.sim_id, view.expose_id, column), {})
         got: Dict[int, Any] = {}
         todo: List[int] = []
@@ -2117,6 +2144,71 @@ class RelationReader:
             if len(todo) < _CACHE_LIMIT:
                 memo.update(zip(todo, values, strict=True))
         return list(map(got.__getitem__, rows))
+
+    def _view_table(self, view: ParentView, column: str) -> Optional[Tuple[Any, ...]]:
+        """The values of *column* at every row of *view*'s expose, when this process holds them.
+
+        The table is the process's own (:meth:`warm_view`) or the one it was handed, and it is never
+        worked out here, so a process that holds none reads the rows it is asked for, as it always
+        did.
+        """
+        # A process that never loaded the hand-over was handed nothing, and loading it here would
+        # put a module on the path of every plain run.
+        handover = sys.modules.get("flux_engine.generator.handover")
+        if handover is None and not _VIEW_TABLES:
+            return None
+        key = self._view_key(view, column)
+        found = _VIEW_TABLES.get(key)
+        if found is None and handover is not None:
+            found = handover.handed("view values", key)
+        return found
+
+    def _view_key(self, view: ParentView, column: str) -> Tuple[Any, ...]:
+        root = self.root
+        return (
+            root.digest,
+            root.seed_tree_version,
+            view.sim_id,
+            view.expose_id,
+            view.seam_digest,
+            view.rows,
+            column,
+        )
+
+    def warm_view(self, view: ParentView, column: str) -> None:
+        """Work out the values of *column* at every row of *view*'s expose, once for this process.
+
+        A pool's process calls it, so that its workers are handed the table instead of each working
+        out the parent rows its own slice names (:mod:`flux_engine.generator.handover`). A parent
+        over :data:`MOST_VIEW_TABLE_ROWS` rows, or one whose values cannot be worked out for every
+        row, has no table and is read by the rows asked for.
+        """
+        if not 0 < view.rows <= MOST_VIEW_TABLE_ROWS:
+            return
+        from flux_engine.generator import handover  # loaded on the first table, not at start-up
+
+        def build() -> Tuple[Any, ...]:
+            try:
+                with localcontext(_rows._KERNEL_CONTEXT):
+                    rows = np.arange(view.rows, dtype=np.int64)
+                    # As a slice's pass reads the parent rows it names: the draws of a column
+                    # that has a way to make them a slice at a time are made so.
+                    self._prefetch_view(view, column, rows)
+                    return tuple(self._view_batch(view, column, rows.tolist()))
+            except Exception as error:  # a row nobody reads may refuse: that is no reason to stop
+                raise _NoViewTable from error
+
+        try:
+            handover.table(
+                "view values",
+                _VIEW_TABLES,
+                _VIEW_TABLES_KEPT,
+                self._view_key(view, column),
+                build,
+                once_for=(self, view),
+            )
+        except _NoViewTable:
+            return
 
     def _view_batch(self, view: ParentView, column: str, rows: List[int]) -> List[Any]:
         """:meth:`_view_value` of each of *rows*, a column at a time where the driver has a way."""
@@ -2422,6 +2514,25 @@ _WEIGHT_CHUNK = 4096
 #: The thresholds of each weighted pick this process has worked out, and how many it keeps.
 _THRESHOLDS: Dict[Tuple[Any, ...], Tuple[int, ...]] = {}
 _THRESHOLDS_KEPT = 16
+
+#: The values of one column at every row of a parent, by the run and the view
+#: (:meth:`RelationReader.warm_view`).
+_VIEW_TABLES: Dict[Tuple[Any, ...], Tuple[Any, ...]] = {}
+_VIEW_TABLES_KEPT = 4
+
+#: The most rows of a parent a table of one of its columns is worked out over. A parent above it is
+#: read by the rows its children name, as it always was.
+MOST_VIEW_TABLE_ROWS = 1 << 18
+
+
+class _NoViewTable(Exception):
+    """A parent column that cannot be worked out for every row has no table."""
+
+
+#: The picks whose parent rows are spread over the whole parent: a slice of children names parent
+#: rows all over it, so every worker that reads its own slice works out most of the parent's rows.
+_SPREAD_PICKS = ("uniform", "distinct", "weighted", "history")
+
 #: The counted layouts this process has worked out, and how many it keeps (each holds two arrays
 #: over the parent's rows).
 _LAYOUTS: Dict[Tuple[Any, ...], CountedLayout] = {}
@@ -2429,12 +2540,13 @@ _LAYOUTS_KEPT = 4
 
 
 def clear_layouts() -> None:
-    """Forget the counted layouts and weighted-pick thresholds this process worked out.
+    """Forget the counted layouts, weighted-pick thresholds and parent column tables this process worked out.
 
     A run calls it when it ends.
     """
     _LAYOUTS.clear()
     _THRESHOLDS.clear()
+    _VIEW_TABLES.clear()
 
 
 def _expected_of(value: Any, row: int) -> Fraction:
