@@ -418,6 +418,17 @@ class _Faulty:
         self.sent += 1
         self.inner.produce(topic, key, value, timestamp_ms, headers)
 
+    def produce_many(
+        self,
+        topic: str,
+        keys: Sequence[bytes],
+        values: Sequence[Optional[bytes]],
+        timestamps: Sequence[int],
+        headers: Sequence[Sequence[Tuple[str, bytes]]],
+    ) -> None:
+        for record in zip(keys, values, timestamps, headers, strict=True):
+            self.produce(topic, *record)
+
     def commit(self, *, topic: str, records: int, metadata: str) -> None:
         self.inner.commit(topic=topic, records=records, metadata=metadata)
 

@@ -195,6 +195,24 @@ class _CountingTxn:
             owner.keep.append((key, value, timestamp_ms, list(headers)))
         self._inner.produce(topic, key, value, timestamp_ms, headers)
 
+    def produce_many(
+        self,
+        topic: str,
+        keys: Sequence[bytes],
+        values: Sequence[Optional[bytes]],
+        timestamps: Sequence[int],
+        headers: Sequence[Sequence[Tuple[str, bytes]]],
+    ) -> None:
+        owner = self._owner
+        owner.key_bytes += sum(map(len, keys))
+        owner.value_bytes += sum(len(value) for value in values if value is not None)
+        if owner.keep is not None:
+            owner.keep.extend(
+                (key, value, stamp, list(header))
+                for key, value, stamp, header in zip(keys, values, timestamps, headers, strict=True)
+            )
+        self._inner.produce_many(topic, keys, values, timestamps, headers)
+
     def commit(self, *, topic: str, records: int, metadata: str) -> None:
         self._inner.commit(topic=topic, records=records, metadata=metadata)
 
@@ -356,7 +374,7 @@ def raw_client(
     started, cpu_started = time.perf_counter(), time.process_time()
     if transactional:
         producer.begin_transaction()
-    _queue(producer, topic, records, {"on_delivery": delivered} if callback else {})
+    _queue(producer, topic, records, delivered if callback else None)
     if transactional:
         producer.commit_transaction(120)
     else:
@@ -393,14 +411,18 @@ def _raw_producer(cluster: Cluster, *, transactional: bool, only_errors: bool) -
     return producer
 
 
-def _queue(producer: Any, topic: str, records: Sequence[Sent], extra: Mapping[str, Any]) -> None:
-    """Queue every record, waiting for room when the local queue is full."""
+def _queue(
+    producer: Any, topic: str, records: Sequence[Sent], callback: Optional[Callable[..., Any]]
+) -> None:
+    """Queue every record, waiting for room when the local queue is full.
+
+    The call is the sink's own: positional (topic, value, key, partition, callback, on_delivery,
+    timestamp, headers), which the client parses faster than keywords.
+    """
     for count, (key, value, timestamp, headers) in enumerate(records, 1):
         while True:
             try:
-                producer.produce(
-                    topic, key=key, value=value, timestamp=timestamp, headers=headers, **extra
-                )
+                producer.produce(topic, value, key, -1, callback, None, timestamp, headers)
                 break
             except BufferError:
                 producer.poll(0.05)

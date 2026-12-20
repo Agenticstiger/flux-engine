@@ -1731,7 +1731,17 @@ class _Recorder:
         self.polls.append(timeout)
         return 0
 
-    def produce(self, topic: str, **kwargs: Any) -> None:
+    def produce(
+        self,
+        topic: str,
+        value: Optional[bytes] = None,
+        key: Optional[bytes] = None,
+        partition: int = -1,
+        callback: Any = None,
+        on_delivery: Any = None,
+        timestamp: int = 0,
+        headers: Any = None,
+    ) -> None:
         if self.full:
             self.full -= 1
             raise BufferError("full")
@@ -2412,7 +2422,17 @@ class _Draining:
         self.counts = list(counts)
         self.committed = False
 
-    def produce(self, topic: str, **kwargs: Any) -> None:
+    def produce(
+        self,
+        topic: str,
+        value: Optional[bytes] = None,
+        key: Optional[bytes] = None,
+        partition: int = -1,
+        callback: Any = None,
+        on_delivery: Any = None,
+        timestamp: int = 0,
+        headers: Any = None,
+    ) -> None:
         raise AssertionError("only the commit is under test here")
 
     def flush(self, timeout: float) -> int:

@@ -1227,7 +1227,7 @@ class KafkaSink:
 
         As record by record, the open transaction's age is checked (and it is committed when
         ``commit-every`` is due) before every ``_AGE_EVERY``-th record; the records between
-        two checks are queued in one plain loop.
+        two checks are queued with one call.
         """
         count = len(values)
         at = done
@@ -1238,17 +1238,16 @@ class KafkaSink:
         keys, stamps, headers = batch.keys, batch.timestamps, batch.headers
         producer = self._producer
         assert producer is not None
-        produce, topic = producer.produce, self.shape.topic
+        produce_many, topic = producer.produce_many, self.shape.topic
         while at < count:
             due = at + _AGE_EVERY - 1 - self._since_age
             stop = min(due, count)
             if stop > at:
                 if not self._txn_open:
                     self._begin()
-                for key, value, stamp, header in zip(
-                    keys[at:stop], values[at:stop], stamps[at:stop], headers[at:stop], strict=True
-                ):
-                    produce(topic, key, value, stamp, header)
+                produce_many(
+                    topic, keys[at:stop], values[at:stop], stamps[at:stop], headers[at:stop]
+                )
                 sent = stop - at
                 self._seq += sent
                 self._sent += sent

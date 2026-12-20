@@ -159,6 +159,17 @@ class FakeTxn:
         self.produced += 1
         self.pending.append((topic, key, value, timestamp_ms, tuple(headers)))
 
+    def produce_many(
+        self,
+        topic: str,
+        keys: Sequence[bytes],
+        values: Sequence[Optional[bytes]],
+        timestamps: Sequence[int],
+        headers: Sequence[Sequence[Tuple[str, bytes]]],
+    ) -> None:
+        for record in zip(keys, values, timestamps, headers, strict=True):
+            self.produce(topic, *record)
+
     def commit(self, *, topic: str, records: int, metadata: str) -> None:
         self._alive()
         if self.failure is not None and self.failure.kind == "commit":

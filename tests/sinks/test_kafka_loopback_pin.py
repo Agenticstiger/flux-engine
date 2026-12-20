@@ -138,7 +138,17 @@ class _Producer:
     def begin_transaction(self) -> None:
         return None
 
-    def produce(self, topic: str, **kwargs: object) -> None:
+    def produce(
+        self,
+        topic: str,
+        value: object = None,
+        key: object = None,
+        partition: int = -1,
+        callback: object = None,
+        on_delivery: object = None,
+        timestamp: int = 0,
+        headers: object = None,
+    ) -> None:
         return None
 
     def poll(self, timeout: float = 0) -> int:
