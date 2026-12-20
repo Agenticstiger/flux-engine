@@ -659,19 +659,31 @@ def test_a_to_opt_that_is_no_pair_names_the_right_flag(
     assert "--to-opt" in err and "expected KEY=VALUE" in err and "sink-opt" not in err
 
 
-def test_a_clone_up_refused_by_the_gate_leaves_the_run_and_no_clone_directory(
+def test_a_clone_up_that_a_kafka_target_refuses_leaves_no_clone_directory(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pytest.importorskip("confluent_kafka", reason="the command builds the real Kafka client")
+    """With the Kafka client the gate refuses the demo world (FLX-3512) after its genesis run is made;
+    without the extra the command stops at FLX-3501 before any work. Either way no clone is made."""
+    try:
+        import confluent_kafka  # noqa: F401
+
+        installed = True
+    except ImportError:
+        installed = False
     monkeypatch.undo()
     monkeypatch.chdir(tmp_path)
     argv = ["clone", "up", "--ticks", "1", "--clone-dir", "c", "--state-dir", "s"]
     code, _, err = _cli(
         [*argv, "--to", "kafka:localhost:9092", "--to-opt", "audience=internal"], capsys
     )
-    assert code == 1 and "FLX-3512" in err
-    assert not (tmp_path / "c").exists()
-    assert any((tmp_path / "s" / "runs").iterdir()), "the genesis run is a record of its own"
+    assert code == 1
+    assert not (tmp_path / "c").exists(), "no clone directory is left"
+    if installed:
+        assert "FLX-3512" in err
+        assert any((tmp_path / "s" / "runs").iterdir()), "the genesis run is a record of its own"
+    else:
+        assert "FLX-3501" in err
+        assert not (tmp_path / "s").exists(), "refused before the genesis run: nothing is written"
 
 
 def test_the_gate_of_an_external_audience_names_the_clones_profile_option(
