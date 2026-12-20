@@ -7,7 +7,7 @@ editLink: false
 
 # Sources by decision record
 
-40 of the 43 decision records cite a source outside this project. For each, the sources are grouped by what the record does with them. The entries are on the [references](./references.md) page.
+41 of the 44 decision records cite a source outside this project. For each, the sources are grouped by what the record does with them. The entries are on the [references](./references.md) page.
 
 ## [ADR 0001: diverge from Mesa for the simulation substrate](../adr/0001-diverge-from-mesa.md)
 
@@ -223,3 +223,8 @@ editLink: false
 
 - **adopts**: [Apache Kafka](./references.md#kafka), [Model Context Protocol specification](./references.md#mcpspec), [Threat Modeling Cheat Sheet](./references.md#owasptm)
 - **context**: [Temporal documentation](./references.md#temporal)
+
+## [ADR 0047: an event log is read inside the boundary](../adr/0047-an-event-log-is-read-inside-the-boundary-and-only-directly-follows-counts-leave.md)
+
+- **adopts**: [Berti and others 2024](./references.md#berti2024)
+- **adapts**: [pm4py](./references.md#pm4py)

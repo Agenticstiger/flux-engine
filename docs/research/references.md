@@ -7,7 +7,7 @@ editLink: false
 
 # References
 
-168 sources, one entry each. The entries are written in [references.bib](https://github.com/Agenticstiger/flux-engine/blob/main/docs/research/references.bib), a plain BibTeX file that any BibTeX tool reads, and this page is made from it. Each DOI, arXiv identifier and RFC number was read from the source's own record, and [the checks](./README.md#how-the-sources-are-kept-true) compare it with that record again. The pages say which decision record cites each source and what it does with it: see [sources by decision](./by-decision.md) for the same facts read from the other side.
+170 sources, one entry each. The entries are written in [references.bib](https://github.com/Agenticstiger/flux-engine/blob/main/docs/research/references.bib), a plain BibTeX file that any BibTeX tool reads, and this page is made from it. Each DOI, arXiv identifier and RFC number was read from the source's own record, and [the checks](./README.md#how-the-sources-are-kept-true) compare it with that record again. The pages say which decision record cites each source and what it does with it: see [sources by decision](./by-decision.md) for the same facts read from the other side.
 
 A relation says what a decision record does with a source. **adopts**: uses the method as published. **adapts**: takes the pattern and changes it. **diverges**: looked at it and chose differently, or does not depend on it. **compares**: set beside the engine for comparison. **context**: cited for a definition or a fact.
 
@@ -38,6 +38,12 @@ Cited in: [ADR 0035](../adr/0035-number-columns-are-drawn-through-a-gaussian-cop
 Berghel, S., Bohannon, P., Desfontaines, D. and others (2022). Tumult Analytics: a robust, easy-to-use, scalable, and expressive framework for differential privacy. *arXiv preprint*. [arXiv:2212.04133](https://arxiv.org/abs/2212.04133)
 
 Cited in: [ADR 0019](../adr/0019-one-privacy-budget-per-profile-release.md) (compares), [ADR 0037](../adr/0037-child-columns-and-child-counts-follow-their-parent-and-a-unit-can-follow-its-children.md) (compares), [ADR 0041](../adr/0041-one-privacy-ledger-per-set-of-records.md) (compares), [PROFILE-SPEC](../spec/PROFILE-SPEC.md).
+
+### berti2024
+
+Berti, A., Koren, I., Adams, J. N. and others (2024). OCEL (Object-Centric Event Log) 2.0 Specification. *arXiv preprint*. [arXiv:2403.01975](https://arxiv.org/abs/2403.01975)
+
+Cited in: [ADR 0047](../adr/0047-an-event-log-is-read-inside-the-boundary-and-only-directly-follows-counts-leave.md) (adopts).
 
 ### blackrogaway2002
 
@@ -958,6 +964,12 @@ Cited in: [ADR 0003](../adr/0003-sdv-bsl-and-aggregate-only-rule.md) (context), 
 OWASP Cheat Sheet Series. Threat Modeling Cheat Sheet. Licence: CC-BY-SA-4.0. [cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Ch...](https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html); read 2026-12-18
 
 Cited in: [ADR 0040](../adr/0040-an-artefact-store-read-by-size-then-digest.md) (adopts), [ADR 0041](../adr/0041-one-privacy-ledger-per-set-of-records.md) (adopts), [ADR 0042](../adr/0042-generator-plugins-run-in-a-sandboxed-worker.md) (adopts), [ADR 0043](../adr/0043-a-living-clone-runs-a-world-forward-on-a-clock.md) (adopts), [ADR 0044](../adr/0044-a-model-proposes-to-a-clone-the-engine-decides.md) (adopts), [ADR 0045](../adr/0045-a-living-clone-is-reached-through-one-api.md) (adopts).
+
+### pm4py
+
+Process Intelligence Solutions. pm4py: process mining for Python, with an object-centric directly-follows graph. Licence: AGPL-3.0. [github.com/process-intelligence-solutions/pm4py](https://github.com/process-intelligence-solutions/pm4py); read 2026-12-20
+
+Cited in: [ADR 0047](../adr/0047-an-event-log-is-read-inside-the-boundary-and-only-directly-follows-counts-leave.md) (adapts).
 
 ### postgresql
 

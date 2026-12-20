@@ -46,6 +46,7 @@ __all__ = [
     "FLX_5035",
     "FLX_5037",
     "FLX_5039",
+    "FLX_5043",
     "FLX_8001",
     "FLX_8002",
     "FLX_8003",
@@ -132,6 +133,20 @@ FLX_5039: ErrorCode = register(
     "of the block to check the rest of it.",
 )
 
+FLX_5043: ErrorCode = register(
+    "FLX-5043",
+    "an event log cannot be read as an object-centric log",
+    "The boundary reads an OCEL 2.0 JSON log from a file:// URL and lets only counts leave "
+    "(SEAM-FIDELITY-SPEC section 4). The log was refused: it is not a local file the reader may "
+    "open (a link, a directory, a pipe, a path that is not a file:// URL), it is larger than a "
+    "declared bound (bytes, containers, events, objects, relationships, nesting, string length), it is not "
+    "UTF-8 JSON, it holds a non-finite number or a key twice, a section is missing or of the "
+    "wrong shape, an id is repeated or refers to nothing, an object or event has a type the log does not declare, a time is not an RFC 3339 instant "
+    "with an offset and at most millisecond precision, or a declaration is malformed or has names that collide in Unicode normal form C. The message "
+    "names the file and the place inside it, never a value from it. Fix the log or the "
+    "declaration it was read against, or raise a bound if the log is meant to be that large.",
+)
+
 FLX_8001: ErrorCode = register(
     "FLX-8001",
     "the ship gate withheld the bundle",
@@ -189,6 +204,7 @@ OWNED_CODES: tuple[ErrorCode, ...] = (
     FLX_5035,
     FLX_5037,
     FLX_5039,
+    FLX_5043,
     FLX_8001,
     FLX_8002,
     FLX_8003,
