@@ -109,6 +109,7 @@ RUN_SET_FIELDS: Dict[str, Optional[str]] = {
 #: The memos that must be keyed by it, as ``(path, function)``: the scan below finds each of them.
 MEMO_SITES = {
     ("generator/events.py", "layout_of"),
+    ("generator/lifetimes.py", "_key"),
     ("generator/parent_bounds.py", "deferred_bound"),
     ("generator/periods.py", "history_rows"),
     ("generator/periods.py", "layout_of"),

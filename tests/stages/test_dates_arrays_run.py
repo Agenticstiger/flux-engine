@@ -270,8 +270,12 @@ def test_a_step_is_the_array_paths_only_when_every_entry_is_a_plain_lifetime_thr
 def test_parents_made_a_block_at_a_time_give_the_rows_of_parents_made_at_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from flux_engine.generator import lifetimes
     from flux_engine.generator import rows as rows_module
 
+    # The parents a run made whole keep their lifetimes for the children: none is kept here, so
+    # every child makes the parent rows its picks reach.
+    monkeypatch.setattr(lifetimes, "offer", lambda *args, **kwargs: None)
     at_once = _seen(_chain_run(tmp_path))
     made: List[int] = []
     real = rows_module.generate_rows_at

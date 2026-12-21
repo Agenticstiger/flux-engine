@@ -225,6 +225,10 @@ def clear_memos() -> None:
 
     clear_sources()
     clear_chains()
+    # A run that kept no parent's lifetimes never loaded the module, and has none to forget.
+    kept = sys.modules.get("flux_engine.generator.lifetimes")
+    if kept is not None:
+        kept.clear()
     # A run that looked up no per-run table never loaded the module, and has nothing handed to forget.
     handed = sys.modules.get("flux_engine.generator.handover")
     if handed is not None:

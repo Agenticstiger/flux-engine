@@ -179,7 +179,7 @@ def _covering_of(
     context: "_Pass",
 ) -> _Covering:
     """The lifetime of the row *level*'s link reaches from each row, and the rows it covers."""
-    from flux_engine.generator import rows as _rows
+    from flux_engine.generator import lifetimes as _lifetimes
     from flux_engine.generator.relations import _foreign_driver, _reached_plan
 
     relationship = level.relationship[0]
@@ -203,38 +203,24 @@ def _covering_of(
     parent_plan = _reached_plan(plan, relationship)
     root = context.root
     assert root is not None  # within_column refuses a pass with none
-    names = [column_plan.column.name for column_plan in parent_plan.columns]
-    start_at = names.index(level.start)
-    end_at = names.index(level.end) if level.end is not None else None
-    starts_all: List["np.ndarray"] = []
-    has_start_all: List["np.ndarray"] = []
-    ends_all: List["np.ndarray"] = []
-    has_end_all: List["np.ndarray"] = []
-    # The parents are made a block at a time and only their two columns are kept, so a large slice
-    # holds the rows of one block, not those of every parent it reaches.
-    for block in range(0, len(parent_rows), PARENT_BLOCK):
-        made = _rows.generate_rows_at(
-            parent_plan, parent_rows[block : block + PARENT_BLOCK].tolist(), root=root
+    table = _lifetimes.found(parent_plan, root, level.start, level.end, level.parent_kind)
+    if table is not None:
+        starts, has_start, ends, has_end = table.at(parent_rows)
+    else:
+        names = [column_plan.column.name for column_plan in parent_plan.columns]
+        made = parent_epochs(
+            parent_plan,
+            parent_rows,
+            root,
+            names.index(level.start),
+            names.index(level.end) if level.end is not None else None,
+            level.parent_kind,
         )
         if made is None:
             raise Unfit("parent rows the rows' path makes")
-        starts, has_start = _epochs(made, start_at, level.parent_kind)
-        ends, has_end = (
-            _epochs(made, end_at, level.parent_kind)
-            if end_at is not None
-            else (np.zeros(len(made), dtype=np.int64), np.zeros(len(made), dtype=bool))
-        )
-        starts_all.append(starts)
-        has_start_all.append(has_start)
-        ends_all.append(ends)
-        has_end_all.append(has_end)
+        starts, has_start, ends, has_end = made
     found_start, found_has_start, found_end, found_has_end = lifetimes_in_units(
-        np.concatenate(starts_all),
-        np.concatenate(ends_all),
-        np.concatenate(has_start_all),
-        np.concatenate(has_end_all),
-        level.parent_kind,
-        level.kind,
+        starts, ends, has_start, has_end, level.parent_kind, level.kind
     )
     where = np.flatnonzero(reached)
     covers[where] = found_has_start[back]
@@ -242,6 +228,50 @@ def _covering_of(
     high[where] = found_end[back]
     closed[where] = found_has_end[back]
     return _Covering(level, covers, low, high, closed)
+
+
+def parent_epochs(
+    plan: Any,
+    parent_rows: "np.ndarray",
+    root: Any,
+    start_at: int,
+    end_at: Optional[int],
+    kind: str,
+) -> Optional[Tuple["np.ndarray", "np.ndarray", "np.ndarray", "np.ndarray"]]:
+    """The start and end of each of *plan*'s *parent_rows*, made together, or ``None``.
+
+    The parents are made a block at a time and only their two columns are kept, so a large slice
+    holds the rows of one block, not those of every parent it reaches. ``None`` when the rows are
+    the rows' path's to make (:func:`flux_engine.generator.rows.generate_rows_at`).
+    """
+    from flux_engine.generator import rows as _rows
+
+    starts_all: List["np.ndarray"] = []
+    has_start_all: List["np.ndarray"] = []
+    ends_all: List["np.ndarray"] = []
+    has_end_all: List["np.ndarray"] = []
+    for block in range(0, len(parent_rows), PARENT_BLOCK):
+        made = _rows.generate_rows_at(
+            plan, parent_rows[block : block + PARENT_BLOCK].tolist(), root=root
+        )
+        if made is None:
+            return None
+        starts, has_start = _epochs(made, start_at, kind)
+        ends, has_end = (
+            _epochs(made, end_at, kind)
+            if end_at is not None
+            else (np.zeros(len(made), dtype=np.int64), np.zeros(len(made), dtype=bool))
+        )
+        starts_all.append(starts)
+        has_start_all.append(has_start)
+        ends_all.append(ends)
+        has_end_all.append(has_end)
+    return (
+        np.concatenate(starts_all),
+        np.concatenate(has_start_all),
+        np.concatenate(ends_all),
+        np.concatenate(has_end_all),
+    )
 
 
 def _epochs(
