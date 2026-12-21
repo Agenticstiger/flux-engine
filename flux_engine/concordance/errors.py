@@ -49,6 +49,7 @@ __all__ = [
     "FLX_5043",
     "FLX_5044",
     "FLX_5045",
+    "FLX_5046",
     "FLX_8001",
     "FLX_8002",
     "FLX_8003",
@@ -181,6 +182,21 @@ FLX_5045: ErrorCode = register(
     "Fix the declaration.",
 )
 
+FLX_5046: ErrorCode = register(
+    "FLX-5046",
+    "a consumer refused a boundary state document",
+    "verify and ship take the owner's state document in place of the owner's records "
+    "(--boundary-state) and check it before they compare anything with it. It was refused "
+    "because it is of format 1-0-0, which carries no column commitments (write it again with "
+    "fluxsim boundary commit); because it answers for another table, or its statistic, its "
+    "record count or its column commitments are not those the consumer's own declarations give; "
+    "because --trust-owner-key was given and the document is not signed, or its signature does not "
+    "verify against that key; or because this state directory has already seen a later state "
+    "of the same table signed by the same key, or another document for the same state. The "
+    "message names the document and the place, never a value from it. Ask the owner for the "
+    "current document, signed with the key you trust.",
+)
+
 FLX_8001: ErrorCode = register(
     "FLX-8001",
     "the ship gate withheld the bundle",
@@ -241,6 +257,7 @@ OWNED_CODES: tuple[ErrorCode, ...] = (
     FLX_5043,
     FLX_5044,
     FLX_5045,
+    FLX_5046,
     FLX_8001,
     FLX_8002,
     FLX_8003,

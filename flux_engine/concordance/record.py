@@ -56,7 +56,8 @@ wall-clock field belongs, and it is masked out of every digest.
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import (
     Any,
@@ -71,6 +72,7 @@ from typing import (
     runtime_checkable,
 )
 
+from flux_engine.concordance.boundary.consumer import DocumentState
 from flux_engine.concordance.boundary.slice import CommittedState
 from flux_engine.concordance.compiler import CompiledFidelity
 from flux_engine.concordance.errors import FLX_8002
@@ -82,6 +84,7 @@ __all__ = [
     "Ed25519Signer",
     "FidelityRecord",
     "RECORD_VERSION",
+    "RECORD_VERSION_FROM_DOCUMENT",
     "SCOPE",
     "SCOPE_CERTIFIES",
     "SCOPE_DOES_NOT_CERTIFY",
@@ -104,8 +107,18 @@ __all__ = [
 #: to the key the record names about itself.
 TrustedKeys = Union[bytes, Sequence[bytes], None]
 
-#: §6's ``recordVersion``.
+#: §6's ``recordVersion``, for a record formed from the owner's records.
 RECORD_VERSION = 1
+
+#: The ``recordVersion`` of a record a consumer formed from the owner's state document: its
+#: ``committedState`` also binds the document it was checked against (its digest), the keyed
+#: digest of the slice and who the consumer found signed the document.
+RECORD_VERSION_FROM_DOCUMENT = 2
+
+_RECORD_VERSIONS = (RECORD_VERSION, RECORD_VERSION_FROM_DOCUMENT)
+
+#: What a version 2 record's ``committedState`` carries beyond version 1's.
+_FROM_DOCUMENT_KEYS = ("documentDigest", "sliceDigest", "ownerAttestation")
 
 #: Domain tag on the signed bytes, so the preimage of a record signature
 #: cannot be the preimage of anything else this engine signs.
@@ -169,7 +182,8 @@ class Ed25519Signer:
     touches a file, an environment variable or a key store.
     """
 
-    private_key: bytes
+    #: Left out of the repr, so a traceback or a log that shows the signer never shows the key.
+    private_key: bytes = field(repr=False)
     key_id: str
     alg: str = "ed25519"
 
@@ -254,16 +268,16 @@ def record_signer_public_key(document: Mapping[str, Any]) -> Optional[bytes]:
         return None
 
 
-def signing_payload(document: Mapping[str, Any]) -> bytes:
+def signing_payload(document: Mapping[str, Any], *, prefix: bytes = SIGNATURE_PREFIX) -> bytes:
     """The bytes a record's signature is taken over.
 
-    The record's canonical JSON with ``signature`` removed, under
-    :data:`SIGNATURE_PREFIX`. Removing the field rather than blanking it
-    keeps the payload identical whether the record has been signed yet or
-    not, so signing and verifying hash the same bytes.
+    The record's canonical JSON with ``signature`` removed, under *prefix*,
+    :data:`SIGNATURE_PREFIX` for a record (an owner's state document names its own).
+    Removing the field rather than blanking it keeps the payload identical whether
+    the document has been signed yet or not, so signing and verifying hash the same bytes.
     """
     body = {key: value for key, value in document.items() if key != "signature"}
-    return SIGNATURE_PREFIX + canonical_bytes(body)
+    return prefix + canonical_bytes(body)
 
 
 # ---------------------------------------------------------------------------
@@ -333,7 +347,7 @@ class FidelityRecord:
 def build_record(
     *,
     compiled: CompiledFidelity,
-    committed: CommittedState,
+    committed: Union[CommittedState, DocumentState],
     evaluation: FidelityEvaluation,
     synthetic: SyntheticReference,
     product_ref: str,
@@ -357,6 +371,12 @@ def build_record(
     is written by default; pass *record_range* (a two-element ``[min,
     max]``) when the owner would rather publish the declared range than
     the exact number, which §4 allows.
+
+    *committed* is a :class:`~flux_engine.concordance.boundary.consumer.DocumentState` when the
+    consumer checked the owner's state document instead of the owner's records: the record is then
+    version 2 (:data:`RECORD_VERSION_FROM_DOCUMENT`), its ``C1`` is the document's, copied as it
+    was written, and its ``committedState`` names the document's digest, the slice's keyed digest
+    and the owner attestation (``"none"`` when no owner key was given to check it).
     """
     if evaluation.refused:
         raise FluxError(
@@ -369,13 +389,22 @@ def build_record(
     if check_ordinal < 1:
         raise FluxError(FLX_8002, "a checkOrdinal counts from one")
 
+    from_document = isinstance(committed, DocumentState)
     committed_block: Dict[str, Any] = {
         "ordinal": committed.ordinal,
-        "C1": [entry.to_document() for entry in committed.c1],
+        "C1": (
+            committed.c1_documents()
+            if isinstance(committed, DocumentState)
+            else [entry.to_document() for entry in committed.c1]
+        ),
         "C2": committed.c2,
         "committedAt": committed.committed_at,
         "checkOrdinal": check_ordinal,
     }
+    if isinstance(committed, DocumentState):
+        committed_block["documentDigest"] = committed.document_digest
+        committed_block["sliceDigest"] = committed.slice_digest
+        committed_block["ownerAttestation"] = committed.attestation.to_document()
     if record_range is None:
         committed_block["recordCount"] = committed.record_count
     else:
@@ -385,7 +414,7 @@ def build_record(
         committed_block["recordRange"] = bounds
 
     document: Dict[str, Any] = {
-        "recordVersion": RECORD_VERSION,
+        "recordVersion": RECORD_VERSION_FROM_DOCUMENT if from_document else RECORD_VERSION,
         "reference": {
             "productRef": product_ref,
             "exposeId": compiled.block.expose_id,
@@ -434,6 +463,56 @@ _REQUIRED_KEYS = (
 )
 
 
+_DIGEST_TEXT = re.compile(r"sha256:[0-9a-f]{64}\Z")
+_SEAL_TEXT = re.compile(r"hmac-sha256:[0-9a-f]{64}\Z")
+_KEY_TEXT = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def _record_version(document: Mapping[str, Any]) -> int:
+    """The record's version, 1 or 2, with a version 2 record's own members checked (``FLX-8002``)."""
+    version = document["recordVersion"]
+    if isinstance(version, bool) or version not in _RECORD_VERSIONS:
+        raise FluxError(
+            FLX_8002,
+            f"recordVersion {version!r} is not one of {', '.join(map(str, _RECORD_VERSIONS))}",
+        )
+    if version == RECORD_VERSION_FROM_DOCUMENT:
+        state = document["committedState"]
+        absent = [
+            key for key in _FROM_DOCUMENT_KEYS if not isinstance(state, Mapping) or key not in state
+        ]
+        if absent:
+            raise FluxError(
+                FLX_8002, f"the version 2 record's committedState is missing {', '.join(absent)}"
+            )
+        if not _names_its_document(state):
+            raise FluxError(
+                FLX_8002,
+                "the version 2 record's committedState names its document, slice or owner in "
+                "another form than a record holds them",
+            )
+    return int(version)
+
+
+def _names_its_document(state: Mapping[str, Any]) -> bool:
+    """Whether a version 2 record's ``documentDigest``, ``sliceDigest`` and ``ownerAttestation`` are of their form."""
+    digest, seal, owner = state["documentDigest"], state["sliceDigest"], state["ownerAttestation"]
+    if not isinstance(digest, str) or _DIGEST_TEXT.match(digest) is None:
+        return False
+    if not isinstance(seal, str) or _SEAL_TEXT.match(seal) is None:
+        return False
+    if owner == "none":
+        return True
+    return (
+        isinstance(owner, Mapping)
+        and set(owner) == {"keyId", "publicKey"}
+        and isinstance(owner["keyId"], str)
+        and _DIGEST_TEXT.match(owner["keyId"]) is not None
+        and isinstance(owner["publicKey"], str)
+        and _KEY_TEXT.match(owner["publicKey"]) is not None
+    )
+
+
 def load_record(document: Mapping[str, Any]) -> FidelityRecord:
     """Read a record back, refusing (``FLX-8002``) one that is not §6's shape.
 
@@ -448,11 +527,7 @@ def load_record(document: Mapping[str, Any]) -> FidelityRecord:
     missing = [key for key in _REQUIRED_KEYS if key not in document]
     if missing:
         raise FluxError(FLX_8002, f"the record is missing {', '.join(missing)}")
-    if document["recordVersion"] != RECORD_VERSION:
-        raise FluxError(
-            FLX_8002,
-            f"recordVersion {document['recordVersion']!r} is not {RECORD_VERSION}",
-        )
+    _record_version(document)
     scope = document["scope"]
     if not isinstance(scope, Mapping):
         raise FluxError(FLX_8002, "the record's scope statement is not a mapping")

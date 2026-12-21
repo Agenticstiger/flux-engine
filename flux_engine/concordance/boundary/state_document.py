@@ -12,11 +12,11 @@ closed list. This module forms the committed state from a bundle's declarations 
 ``file://`` slice, writes what a verifier of the statistic needs in an envelope that names
 its own format and version, to a name nobody holds, and reads it back strictly.
 
-**What the document holds.** ``S``, ``C2``, ``stateOrdinal``, ``G``, the record count, the
-commitment time and the slice reference, each exactly as ``to_document`` gives it, so a
-digest over them, an evidence record and a recorded golden move for nothing here. The
-per-column commitments are left out: no reader of this document checks columns yet, and
-they join it with the first consumer that does, in a format version of its own.
+**What the document holds.** Format 1-1-0: ``S``, ``C1``, ``C2``, ``stateOrdinal``, ``G``,
+the record count, the commitment time and the slice, each exactly as ``to_document`` gives
+it, so a digest over them, an evidence record and a recorded golden move for nothing here.
+The slice is named by its keyed digest and line range, and the owner may sign the whole
+document. Format 1-0-0, which named the slice by its path and held no ``C1``, stays readable.
 
 **The envelope is OpenLineage's** (``_producer``, ``_schemaURL``), as the profile's, the
 scorecard's and the parameter register's are. A reader compares ``_schemaURL`` and refuses
@@ -31,9 +31,9 @@ Forming a state asks the store no question: the check counter
 (``budget.maxChecksPerState``) is not touched, so writing a document can never use up
 the checks a verifier is allowed.
 
-**What it holds that is not a number.** The slice reference names the file the records
-were read from, as every committed state does; a path is not a record, but it is the
-owner's, so a document that is to travel names it knowingly.
+**What it holds that is not a number.** Names: the table's, its columns' and the levels in
+``S``. The slice is named by a digest keyed by the owner's blinding value, so the document
+carries no path of the owner's, and a reader cannot test a guess at the records against it.
 
 Every refusal is ``FLX-5044`` and names the file and the place inside it, never a
 value. No blinding value, vault entry or record is reachable from anything here that is
@@ -42,12 +42,13 @@ written or printed.
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, NoReturn, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Mapping, NoReturn, Optional, Sequence, Set, Tuple, Union
 
 from flux_engine.concordance.boundary.slice import (
     DEFAULT_MAX_SLICE_BYTES,
@@ -62,6 +63,7 @@ from flux_engine.concordance.compiler import compile_fidelity
 from flux_engine.concordance.errors import FLX_5013, FLX_5035, FLX_5039, FLX_5044
 from flux_engine.concordance.predicate import ColumnKind, FidelityBlock, expose_from_contract
 from flux_engine.concordance.verifier import slice_refusal
+from flux_engine.core.canonical import canonical_bytes, sha256_hex
 from flux_engine.core.clock import parse_rfc3339_ms
 from flux_engine.core.errors import FluxError
 from flux_engine.lineage.emitter import OPENLINEAGE_PRODUCER
@@ -72,37 +74,65 @@ from flux_stats.reading import category, cell
 __all__ = [
     "DEFAULT_MAX_SLICE_BYTES",
     "STATE_DOCUMENT_SCHEMA_URL",
+    "STATE_DOCUMENT_SCHEMA_URL_1_0_0",
+    "SLICE_DIGEST_FUNCTION",
+    "STATE_SIGNATURE_PREFIX",
     "StateDocument",
     "StateDocumentLimits",
     "form_state",
     "load_state_document",
     "read_state_document",
+    "owner_key_id",
     "render_state_document",
     "state_document",
+    "state_signing_payload",
     "write_state_document",
 ]
 
-#: The envelope's ``_schemaURL`` for format 1-0-0. The version is part of it.
-STATE_DOCUMENT_SCHEMA_URL = (
+#: The envelope's ``_schemaURL`` for format 1-0-0, which this reader still reads and no writer
+#: writes any more. The version is part of it.
+STATE_DOCUMENT_SCHEMA_URL_1_0_0 = (
     "https://agenticstiger.github.io/flux/engine/spec/boundary-state/1-0-0/FluxBoundaryState.json"
 )
 
-_KNOWN_FORMATS = frozenset({STATE_DOCUMENT_SCHEMA_URL})
+#: The envelope's ``_schemaURL`` for format 1-1-0, the one ``fluxsim boundary commit`` writes:
+#: ``C1`` joins the list, the slice is named by a keyed digest in place of its path, and the
+#: owner may sign the document.
+STATE_DOCUMENT_SCHEMA_URL = (
+    "https://agenticstiger.github.io/flux/engine/spec/boundary-state/1-1-0/FluxBoundaryState.json"
+)
+
+_KNOWN_FORMATS = frozenset({STATE_DOCUMENT_SCHEMA_URL_1_0_0, STATE_DOCUMENT_SCHEMA_URL})
 
 #: The members of the envelope, and of the list under ``state`` -- SEAM-FIDELITY-SPEC §4 and
 #: ``CommittedState.to_document``. A document with any other member is refused.
 _ENVELOPE = frozenset({"_producer", "_schemaURL", "state"})
-_STATE = frozenset(
+#: Format 1-1-0 may also carry the owner's signature.
+_ENVELOPE_SIGNED = _ENVELOPE | {"signature"}
+_STATE_1_0_0 = frozenset(
     {"exposeId", "stateOrdinal", "G", "C2", "S", "recordCount", "committedAt", "slice"}
 )
-_SLICE = frozenset({"uri", "firstLine", "lastLine"})
-_STATISTIC = frozenset({"exposeId", "properties", "recordCount"})
+_STATE = _STATE_1_0_0 | {"C1"}
+_SLICE_1_0_0 = frozenset({"uri", "firstLine", "lastLine"})
+_SLICE = frozenset({"digest", "digestFunction", "firstLine", "lastLine"})
 
-#: Members of the closed list this format does not carry: they join it with a consumer that
-#: reads them, in a format version of its own.
-_LEFT_OUT = frozenset({"C1"})
+#: The name of the function ``state.slice.digest`` was taken with: HMAC-SHA256 keyed by the
+#: state's blinding value, over the canonical records under the domain tag
+#: ``flux-fidelity-slice-seal/1`` (:func:`~flux_engine.concordance.boundary.slice.slice_seal`).
+#: Only the owner, who holds the blinding value, can recompute it; a consumer binds it and
+#: cannot check it.
+SLICE_DIGEST_FUNCTION = "hmac-sha256/flux-fidelity-slice-seal/1"
+_STATISTIC = frozenset({"exposeId", "properties", "recordCount"})
+_COLUMN = frozenset({"column", "root", "leafCount", "leafFunction"})
+_SIGNATURE = frozenset({"alg", "keyId", "sig"})
+
+#: Domain tag on the bytes an owner's signature is taken over, so they cannot be the preimage of
+#: anything else this engine signs (a fidelity record's tag is ``flux-fidelity-record/1``).
+STATE_SIGNATURE_PREFIX = b"flux-boundary-state/1\x00"
 
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
+_SEAL = re.compile(r"hmac-sha256:[0-9a-f]{64}\Z")
+_SIG = re.compile(r"[A-Za-z0-9+/]{86}==\Z")
 _SHOWN_CHARACTERS = 200
 _UNPRINTED = frozenset({"Cc", "Cf", "Zl", "Zp"})
 
@@ -129,7 +159,7 @@ class StateDocumentLimits:
 
 @dataclass(frozen=True)
 class StateDocument:
-    """A state document that was read and found to be the closed list of §4, in format 1-0-0.
+    """A state document that was read and found to be the closed list of §4, in format 1-0-0 or 1-1-0.
 
     Only the shape is checked: the members, their types and the spelling of the two digests.
     Whether ``C2`` is the commitment to ``S`` is the verifier's to find out, since it needs
@@ -143,11 +173,40 @@ class StateDocument:
     record_count: int
     committed_at: str
     _state: str
+    #: The format the document names (its ``_schemaURL``).
+    schema_url: str = STATE_DOCUMENT_SCHEMA_URL_1_0_0
+    #: ``sha256:`` over the RFC 8785 bytes of the whole document as it was read, signature
+    #: included: the name a consumer's record binds the document by.
+    document_digest: str = ""
+    #: The keyed digest of the slice (format 1-1-0), else ``None``.
+    slice_digest: Optional[str] = None
+    #: The owner's signature member (format 1-1-0), as JSON text, else ``None``.
+    _signature: Optional[str] = None
+    #: The bytes the owner's signature is taken over (:func:`state_signing_payload`).
+    _signed_payload: bytes = b""
 
     def to_document(self) -> Dict[str, Any]:
         """The list under ``state``, as ``CommittedState.to_document`` wrote it (a fresh copy)."""
         document: Dict[str, Any] = json.loads(self._state)
         return document
+
+    @property
+    def signature(self) -> Optional[Dict[str, str]]:
+        """The owner's signature member, or ``None`` for a document that carries none."""
+        if self._signature is None:
+            return None
+        member: Dict[str, str] = json.loads(self._signature)
+        return member
+
+    @property
+    def signed_payload(self) -> bytes:
+        """The bytes the owner's signature was taken over."""
+        return self._signed_payload
+
+    @property
+    def carries_c1(self) -> bool:
+        """Whether the document is of a format that carries ``C1`` (1-1-0)."""
+        return self.schema_url == STATE_DOCUMENT_SCHEMA_URL
 
     def __repr__(self) -> str:
         """The expose and the ordinal; no statistic is printed."""
@@ -234,13 +293,14 @@ def form_state(
             slice_reference=reference,
             committed_at=None,
             stamped_at=committed_at or stamped_at,
+            seal=True,
         )
     except FluxError:
         raise
     except (OSError, ValueError, TypeError) as exc:
         failure = f"cannot be used: {type(exc).__name__}"
     if state is None:
-        raise FluxError(FLX_5013, f"the state directory {_shown(str(state_dir))} {failure}")
+        raise FluxError(FLX_5013, f"the state directory {shown_text(str(state_dir))} {failure}")
     if committed_at is not None and parse_rfc3339_ms(state.committed_at) != parse_rfc3339_ms(
         committed_at
     ):
@@ -274,32 +334,84 @@ def _refuse_undeclared_levels(rows: Sequence[Row], block: FidelityBlock) -> None
                 )
 
 
-def state_document(state: CommittedState) -> Dict[str, Any]:
-    """The envelope around *state*'s list of §4, without the members this format leaves out."""
-    return {
+def owner_key_id(public_key: bytes) -> str:
+    """The name of an owner's key: ``sha256:`` over its 32 raw bytes.
+
+    It names the key in the document and in a consumer's records. It is never a trust anchor: a
+    consumer checks a signature against the key it was given, not against a name in the document.
+    """
+    if len(public_key) != 32:
+        _refuse("the owner's key", "is not 32 raw bytes")
+    return f"sha256:{sha256_hex(public_key)}"
+
+
+def state_signing_payload(document: Mapping[str, Any]) -> bytes:
+    """The bytes an owner's signature is taken over: the document without ``signature``.
+
+    :data:`STATE_SIGNATURE_PREFIX`, then the RFC 8785 bytes of every other member, so the
+    signature covers the format, the producer and the whole list under ``state``.
+    """
+    from flux_engine.concordance.record import signing_payload
+
+    return signing_payload(document, prefix=STATE_SIGNATURE_PREFIX)
+
+
+def state_document(state: CommittedState, *, signer: Optional[Any] = None) -> Dict[str, Any]:
+    """The envelope around *state*'s list of §4, in format 1-1-0, signed when *signer* is given.
+
+    The slice is named by its keyed digest (:func:`~flux_engine.concordance.boundary.slice.slice_seal`)
+    and the line range it was read from, never by its path. *signer* is an
+    :class:`~flux_engine.concordance.record.Ed25519Signer`; its signature covers every other member.
+    """
+    if state.slice_sealed is None:
+        _refuse(
+            "the committed state",
+            "was not formed from its records here, so its slice has no digest",
+        )
+    listed = state.to_document()
+    reference = listed["slice"]
+    listed["slice"] = {
+        "digest": state.slice_sealed,
+        "digestFunction": SLICE_DIGEST_FUNCTION,
+        "firstLine": reference["firstLine"],
+        "lastLine": reference["lastLine"],
+    }
+    document: Dict[str, Any] = {
         "_producer": OPENLINEAGE_PRODUCER,
         "_schemaURL": STATE_DOCUMENT_SCHEMA_URL,
-        "state": {key: value for key, value in state.to_document().items() if key not in _LEFT_OUT},
+        "state": listed,
     }
+    if signer is not None:
+        public_key = bytes(signer.public_key)
+        document["signature"] = {
+            "alg": "ed25519",
+            "keyId": owner_key_id(public_key),
+            "sig": signer.sign(state_signing_payload(document)),
+        }
+    return document
 
 
-def render_state_document(state: CommittedState) -> str:
+def render_state_document(state: CommittedState, *, signer: Optional[Any] = None) -> str:
     """The text of the document: sorted keys, two spaces, ASCII only, one final newline.
 
     ASCII only, so a name that holds a control or a bidirectional character is written out
     and a reader of the text sees what a parser sees.
     """
-    return json.dumps(state_document(state), indent=2, sort_keys=True, ensure_ascii=True) + "\n"
+    document = state_document(state, signer=signer)
+    return json.dumps(document, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
 
 
-def write_state_document(path: Union[str, Path], state: CommittedState) -> Path:
+def write_state_document(
+    path: Union[str, Path], state: CommittedState, *, signer: Optional[Any] = None
+) -> Path:
     """Write the document of *state* to *path*, a name that must not exist (``FLX-5044``).
 
     A taken name -- a file, a directory or a link, even a dangling one -- is refused, a
-    missing directory is not created, and the text lands whole or not at all.
+    missing directory is not created, and the text lands whole or not at all. With *signer*
+    the document carries the owner's signature.
     """
     target = Path(path)
-    text = render_state_document(state)
+    text = render_state_document(state, signer=signer)
     # A document this reader would refuse is not written: a category of the data longer than the
     # reader's bound, say, would otherwise leave the owner with a file nobody can read.
     unreadable: Optional[str] = None
@@ -323,7 +435,7 @@ def write_state_document(path: Union[str, Path], state: CommittedState) -> Path:
     except OSError as exc:
         failure = f"could not be written: {exc.strerror or 'an error'}"
     if failure is not None:
-        raise FluxError(FLX_5044, f"the output {_shown(str(target))} {failure}")
+        raise FluxError(FLX_5044, f"the output {shown_text(str(target))} {failure}")
     return target
 
 
@@ -341,7 +453,7 @@ def _written(character: str) -> str:
     return f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}"
 
 
-def _shown(text: str) -> str:
+def shown_text(text: str) -> str:
     """The part of a name or path a refusal prints, with control characters written out."""
     cut = text if len(text) <= _SHOWN_CHARACTERS else text[:_SHOWN_CHARACTERS]
     plain = "".join(_written(c) if unicodedata.category(c) in _UNPRINTED else c for c in cut)
@@ -387,6 +499,25 @@ def _encodable(text: str, where: str) -> None:
         _refuse(where, failure)
 
 
+def _unique_keys(pairs: List[Tuple[str, Any]], where: str) -> Dict[str, Any]:
+    """The object of *pairs*, refusing a key given twice, or two keys that are one in normal form C.
+
+    Keys are compared in normal form C as well: the signature and the digest are taken over that
+    form (:func:`~flux_engine.core.canonical.canonical_bytes`), where two such keys would be one.
+    """
+    seen: Dict[str, Any] = {}
+    normal: Set[str] = set()
+    for key, value in pairs:
+        if key in seen:
+            _refuse(where, "holds an object with a duplicate key")
+        spelled = key if key.isascii() else unicodedata.normalize("NFC", key)
+        if spelled in normal:
+            _refuse(where, "holds an object with two keys that are one in Unicode normal form C")
+        seen[key] = value
+        normal.add(spelled)
+    return seen
+
+
 def _parse(data: bytes, limits: StateDocumentLimits, where: str) -> Dict[str, Any]:
     """The JSON object in *data*, or a refusal raised outside any ``except`` block.
 
@@ -421,14 +552,6 @@ def _parse(data: bytes, limits: StateDocumentLimits, where: str) -> Dict[str, An
             _refuse(where, f"holds an integer past {_MAX_WHOLE}, which the document does not use")
         return number
 
-    def no_repeat(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
-        seen: Dict[str, Any] = {}
-        for key, value in pairs:
-            if key in seen:
-                _refuse(where, "holds an object with a duplicate key")
-            seen[key] = value
-        return seen
-
     document: Any = None
     try:
         document = json.loads(
@@ -436,7 +559,7 @@ def _parse(data: bytes, limits: StateDocumentLimits, where: str) -> Dict[str, An
             parse_constant=no_constant,
             parse_float=no_float,
             parse_int=whole_number,
-            object_pairs_hook=no_repeat,
+            object_pairs_hook=lambda pairs: _unique_keys(pairs, where),
         )
     except json.JSONDecodeError as exc:
         failure = f"is not JSON: {exc.msg} (line {exc.lineno})"
@@ -454,11 +577,19 @@ def _parse(data: bytes, limits: StateDocumentLimits, where: str) -> Dict[str, An
     return document
 
 
-def _members(value: Any, expected: "frozenset[str]", where: str, place: str) -> None:
+def _members(
+    value: Any,
+    expected: "frozenset[str]",
+    where: str,
+    place: str,
+    *,
+    optional: "frozenset[str]" = frozenset(),
+) -> None:
+    """Refuse *value* unless it is an object of exactly the *expected* members, and any *optional*."""
     if not isinstance(value, dict):
         _refuse(where, f"has no object at {place}")
     for key in sorted(value):
-        if key not in expected:
+        if key not in expected and key not in optional:
             _refuse(where, f"has a member that is not in the document's format at {place}")
     for key in sorted(expected):
         if key not in value:
@@ -511,15 +642,23 @@ def load_state_document(
 
 
 def _checked(document: Dict[str, Any], where: str) -> StateDocument:
-    _members(document, _ENVELOPE, where, "the document")
+    schema_url = document.get("_schemaURL")
+    # Only format 1-1-0 may carry the owner's signature; the format is read first to know.
+    current = schema_url == STATE_DOCUMENT_SCHEMA_URL
+    _members(
+        document,
+        _ENVELOPE,
+        where,
+        "the document",
+        optional=_ENVELOPE_SIGNED - _ENVELOPE if current else frozenset(),
+    )
     producer = _text(document["_producer"], where, "_producer")
     if _URI_SCHEME.match(producer) is None:
         _refuse(where, "has no URI at _producer")
-    schema_url = document["_schemaURL"]
     if not isinstance(schema_url, str) or schema_url not in _KNOWN_FORMATS:
         _refuse(where, "names a format or version this reader does not know at _schemaURL")
     state = document["state"]
-    _members(state, _STATE, where, "state")
+    _members(state, _STATE if current else _STATE_1_0_0, where, "state")
     expose_id = _text(state["exposeId"], where, "state.exposeId")
     ordinal = _whole(state["stateOrdinal"], where, "state.stateOrdinal")
     g = _digest(state["G"], where, "state.G")
@@ -528,16 +667,12 @@ def _checked(document: Dict[str, Any], where: str) -> StateDocument:
     committed_at = _text(state["committedAt"], where, "state.committedAt")
     _time(committed_at, where, "state.committedAt")
     _statistic(state["S"], expose_id, count, where)
-    _members(state["slice"], _SLICE, where, "state.slice")
-    uri = _text(state["slice"]["uri"], where, "state.slice.uri")
-    if not uri.startswith("file://"):
-        _refuse(where, "has no file:// URL at state.slice.uri")
-    first = _whole(state["slice"]["firstLine"], where, "state.slice.firstLine")
-    last = _whole(state["slice"]["lastLine"], where, "state.slice.lastLine")
-    if last < first:
-        _refuse(where, "ends before it starts at state.slice")
-    if count > last - first + 1:
-        _refuse(where, "holds more records than the lines it was read from at state.recordCount")
+    slice_digest = _slice_member(state["slice"], current, count, where)
+    if current:
+        _column_commitments(state["C1"], where)
+    signature: Optional[str] = None
+    if "signature" in document:
+        signature = json.dumps(_owner_signature(document["signature"], where), sort_keys=True)
     return StateDocument(
         expose_id=expose_id,
         ordinal=ordinal,
@@ -546,7 +681,71 @@ def _checked(document: Dict[str, Any], where: str) -> StateDocument:
         record_count=count,
         committed_at=committed_at,
         _state=json.dumps(state, sort_keys=True),
+        schema_url=schema_url,
+        document_digest=f"sha256:{sha256_hex(canonical_bytes(document))}",
+        slice_digest=slice_digest,
+        _signature=signature,
+        _signed_payload=state_signing_payload(document) if current else b"",
     )
+
+
+def _column_commitments(value: Any, where: str) -> None:
+    """``state.C1``: one entry per column, in column order, each a root over a padded tree."""
+    if not isinstance(value, list) or not value:
+        _refuse(where, "has no list of column commitments at state.C1")
+    columns: List[str] = []
+    for index, entry in enumerate(value):
+        place = f"state.C1[{index}]"
+        _members(entry, _COLUMN, where, place)
+        columns.append(_text(entry["column"], where, f"{place}.column"))
+        _digest(entry["root"], where, f"{place}.root")
+        _whole(entry["leafCount"], where, f"{place}.leafCount")
+        _text(entry["leafFunction"], where, f"{place}.leafFunction")
+    if columns != sorted(columns) or len(set(columns)) != len(columns):
+        _refuse(where, "has column commitments out of column order, or a column twice, at state.C1")
+
+
+def _slice_member(value: Any, current: bool, count: int, where: str) -> Optional[str]:
+    """The slice's keyed digest (format 1-1-0) or ``None`` (1-0-0), once its line range holds *count*."""
+    _members(value, _SLICE if current else _SLICE_1_0_0, where, "state.slice")
+    digest: Optional[str] = None
+    if current:
+        digest = value["digest"]
+        if not isinstance(digest, str) or _SEAL.match(digest) is None:
+            _refuse(where, "has no hmac-sha256 digest at state.slice.digest")
+        if value["digestFunction"] != SLICE_DIGEST_FUNCTION:
+            _refuse(
+                where,
+                "names a digest function this reader does not know at state.slice.digestFunction",
+            )
+    else:
+        uri = _text(value["uri"], where, "state.slice.uri")
+        if not uri.startswith("file://"):
+            _refuse(where, "has no file:// URL at state.slice.uri")
+    first = _whole(value["firstLine"], where, "state.slice.firstLine")
+    last = _whole(value["lastLine"], where, "state.slice.lastLine")
+    if last < first:
+        _refuse(where, "ends before it starts at state.slice")
+    if count > last - first + 1:
+        _refuse(where, "holds more records than the lines it was read from at state.recordCount")
+    return digest
+
+
+def _owner_signature(value: Any, where: str) -> Dict[str, str]:
+    """The owner's signature member: an ed25519 signature, the key it names, nothing else."""
+    _members(value, _SIGNATURE, where, "signature")
+    if value["alg"] != "ed25519":
+        _refuse(where, "names a signature algorithm this reader does not read at signature.alg")
+    key_id = _digest(value["keyId"], where, "signature.keyId")
+    sig = value["sig"]
+    if not isinstance(sig, str) or _SIG.match(sig) is None:
+        _refuse(where, "has no base64 ed25519 signature at signature.sig")
+    # The signature member is not part of what it signs, and the last character of 64 bytes in
+    # base64 has four bits no decoder reads: only the one spelling the encoder writes is taken, so
+    # a signed document has one form and one digest.
+    if base64.b64encode(base64.b64decode(sig)).decode("ascii") != sig:
+        _refuse(where, "has a signature that is not in canonical base64 at signature.sig")
+    return {"alg": "ed25519", "keyId": key_id, "sig": sig}
 
 
 def _time(value: str, where: str, place: str) -> None:
@@ -599,7 +798,7 @@ def read_state_document(
 def _read(path: Union[str, Path], limits: StateDocumentLimits) -> StateDocument:
     if not isinstance(limits, StateDocumentLimits):
         _refuse("the state document", "was given bounds that are not a StateDocumentLimits")
-    where = f"the state document {_shown(str(path))}"
+    where = f"the state document {shown_text(str(path))}"
     failure: Optional[str] = None
     data = b""
     try:

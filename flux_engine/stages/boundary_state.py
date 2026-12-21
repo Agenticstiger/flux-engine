@@ -24,13 +24,14 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional, Union
+from typing import Dict, Optional, Union
 
 from flux_engine.api.stages import StageResult
 from flux_engine.concordance.boundary.state_document import (
     DEFAULT_MAX_SLICE_BYTES,
     STATE_DOCUMENT_SCHEMA_URL,
     form_state,
+    owner_key_id,
     write_state_document,
 )
 from flux_engine.concordance.compiler import EXTENSION_TRANSPORT_KEY
@@ -55,13 +56,16 @@ def boundary_state(
     simulation_id: Optional[str] = None,
     committed_at: Optional[str] = None,
     max_slice_bytes: int = DEFAULT_MAX_SLICE_BYTES,
+    signing_key: Optional[bytes] = None,
 ) -> StageResult:
     """Write the state document of the slice at *slice_uri*, as the emit *expose_id* declares it.
 
     *out* is a name nobody holds. *state_dir* is where the boundary keeps its entry (default
     ``./.flux``, the directory ``ship`` and ``verify`` use). *committed_at* is the owner's
     statement of when the record set was fixed; a state the boundary already holds keeps the
-    time it was given. *max_slice_bytes* bounds how much of the slice is read.
+    time it was given. *max_slice_bytes* bounds how much of the slice is read. *signing_key* is the
+    owner's 32-byte ed25519 seed; given one, the document carries the owner's signature, which a
+    consumer checks against the public half it was handed (``--trust-owner-key``).
     """
     loaded = load_bundle(Path(bundle))
     cast = resolve_cast(loaded.flux_documents, simulation_id=simulation_id)
@@ -91,7 +95,15 @@ def boundary_state(
         committed_at=committed_at,
         max_slice_bytes=max_slice_bytes,
     )
-    path = write_state_document(out, state)
+    signer = None
+    owner_key: Optional[Dict[str, str]] = None
+    if signing_key is not None:
+        from flux_engine.concordance.record import Ed25519Signer
+
+        public_key = Ed25519Signer(private_key=signing_key, key_id="owner").public_key
+        signer = Ed25519Signer(private_key=signing_key, key_id=owner_key_id(public_key))
+        owner_key = {"keyId": signer.key_id, "publicKey": public_key.hex()}
+    path = write_state_document(out, state, signer=signer)
     return StageResult(
         stage=STAGE,
         exit_code=0,
@@ -104,11 +116,18 @@ def boundary_state(
             "committedAt": state.committed_at,
             "g": state.g,
             "c2": state.c2,
+            "signed": signer is not None,
+            "ownerKey": owner_key,
         },
         stdout=(
             f"wrote {path}\n"
             f"state {state.ordinal} of {state.expose_id}: {state.record_count} records, "
             f"committed {state.committed_at}\n"
             f"C2 {state.c2}"
+            + (
+                ""
+                if owner_key is None
+                else f"\nsigned by {owner_key['keyId']}, public key {owner_key['publicKey']}"
+            )
         ),
     )

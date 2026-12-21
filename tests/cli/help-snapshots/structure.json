@@ -1423,6 +1423,36 @@
         "choices": null
       },
       {
+        "class": "_AppendAction",
+        "option_strings": [
+          "--boundary-state"
+        ],
+        "dest": "boundary_state",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_expose_path_type",
+        "required": false,
+        "help": "the owner's state document for one table (written by fluxsim boundary commit, format 1-1-0), compared with in place of the owner's records, as EXPOSE_ID=FILE; repeatable, once per table, and never with --committed-slice for the same table. The document is checked against this run's declarations before anything is compared, and its age is measured against this host's clock",
+        "metavar": "EXPOSE_ID=FILE",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--trust-owner-key"
+        ],
+        "dest": "trust_owner_key",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_trust_key_type",
+        "required": false,
+        "help": "file holding the owner's 32-byte raw ed25519 PUBLIC key (raw or hex); every --boundary-state document must then carry the owner's signature and verify against it, and this state directory refuses an older state of the same table signed by this key. Without it a document is attributed to nobody and the record says so",
+        "metavar": "PATH",
+        "choices": null
+      },
+      {
         "class": "_StoreTrueAction",
         "option_strings": [
           "--update-golden"
@@ -1825,6 +1855,36 @@
         "choices": null
       },
       {
+        "class": "_AppendAction",
+        "option_strings": [
+          "--boundary-state"
+        ],
+        "dest": "boundary_state",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_expose_path_type",
+        "required": false,
+        "help": "the owner's state document for one table (written by fluxsim boundary commit, format 1-1-0), compared with in place of the owner's records, as EXPOSE_ID=FILE; repeatable, once per table, and never with --committed-slice for the same table. The document is checked against this run's declarations before anything is compared, and its age is measured against this host's clock",
+        "metavar": "EXPOSE_ID=FILE",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--trust-owner-key"
+        ],
+        "dest": "trust_owner_key",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_trust_key_type",
+        "required": false,
+        "help": "file holding the owner's 32-byte raw ed25519 PUBLIC key (raw or hex); every --boundary-state document must then carry the owner's signature and verify against it, and this state directory refuses an older state of the same table signed by this key. Without it a document is attributed to nobody and the record says so",
+        "metavar": "PATH",
+        "choices": null
+      },
+      {
         "class": "_StoreAction",
         "option_strings": [
           "--profile"
@@ -2196,6 +2256,36 @@
         "choices": null
       },
       {
+        "class": "_AppendAction",
+        "option_strings": [
+          "--boundary-state"
+        ],
+        "dest": "boundary_state",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_expose_path_type",
+        "required": false,
+        "help": "the owner's state document for one table (written by fluxsim boundary commit, format 1-1-0), compared with in place of the owner's records, as EXPOSE_ID=FILE; repeatable, once per table, and never with --committed-slice for the same table. The document is checked against this run's declarations before anything is compared, and its age is measured against this host's clock",
+        "metavar": "EXPOSE_ID=FILE",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--trust-owner-key"
+        ],
+        "dest": "trust_owner_key",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_trust_key_type",
+        "required": false,
+        "help": "file holding the owner's 32-byte raw ed25519 PUBLIC key (raw or hex); every --boundary-state document must then carry the owner's signature and verify against it, and this state directory refuses an older state of the same table signed by this key. Without it a document is attributed to nobody and the record says so",
+        "metavar": "PATH",
+        "choices": null
+      },
+      {
         "class": "_StoreAction",
         "option_strings": [
           "--profile"
@@ -2505,6 +2595,21 @@
         "required": false,
         "help": "read at most N bytes of a committed slice and refuse a larger file (default: 67108864). The file is held whole and parsed, which takes about ten times its size in memory for typical records and up to about fifty for lines of many small containers",
         "metavar": "N",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--signing-key"
+        ],
+        "dest": "signing_key",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_signing_key_type",
+        "required": false,
+        "help": "file holding the owner's 32-byte ed25519 seed (raw or hex); the document then carries the owner's signature over every other member, which a consumer checks with --trust-owner-key and the public half of this key. Without it the document is unsigned",
+        "metavar": "FILE",
         "choices": null
       },
       {

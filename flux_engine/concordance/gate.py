@@ -41,7 +41,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from flux_engine.concordance.boundary.slice import CommittedState
+from flux_engine.concordance.boundary.slice import PublishedState
 from flux_engine.concordance.boundary.statistic import Row
 from flux_engine.concordance.compiler import CompiledFidelity
 from flux_engine.concordance.errors import FLX_8001
@@ -273,16 +273,49 @@ def _default_output_digest(
     return emit_stream_digest(header=header, rows=rows, subject=subject)
 
 
+def measured_age(
+    committed_at_ms: int,
+    now_ms: int,
+    max_age_ms: Optional[int],
+    *,
+    future_allowance_ms: int = 0,
+) -> Tuple[bool, str]:
+    """Whether a state dated *committed_at_ms* is fresh at *now_ms*, and the sentence that says so.
+
+    A time after *now_ms* by no more than *future_allowance_ms* counts as age zero; further ahead,
+    the state is not fresh, as dated in the future. Otherwise it is fresh when no maximum is
+    declared, or when its age is at most *max_age_ms*. ``verify`` and ``ship`` both decide here.
+    """
+    age = now_ms - committed_at_ms
+    if -future_allowance_ms <= age < 0:
+        age = 0
+    if age < 0:
+        detail = "the committed state is dated after the instant it is being checked at"
+        if future_allowance_ms:
+            detail += (
+                f", by more than the allowed {future_allowance_ms} ms "
+                f"({future_allowance_ms / 60000:g} minutes) of clock skew"
+            )
+        return False, detail
+    if max_age_ms is None:
+        return True, f"the committed state is {age} ms old; no maximum age is declared"
+    return (
+        age <= max_age_ms,
+        f"the committed state is {age} ms old against a declared maximum of {max_age_ms} ms",
+    )
+
+
 def run_gate(
     *,
     compiled: CompiledFidelity,
     record_document: Mapping[str, Any],
-    committed: CommittedState,
+    committed: PublishedState,
     packed: PackedEmit,
     now_ms: Optional[int] = None,
     trusted_keys: TrustedKeys = None,
     self_attested: bool = False,
     output_digest: OutputDigestFn = _default_output_digest,
+    future_allowance_ms: int = 0,
 ) -> GateDecision:
     """Run §7's checks and return the decision, without acting on it.
 
@@ -305,6 +338,11 @@ def run_gate(
     process moments earlier, so an age computed from it is identically
     zero and the budget could never refuse anything. The age check then
     reports ``checked=False`` instead of a green result.
+
+    *future_allowance_ms* is how far after *now_ms* a commitment time may be and still count as
+    age zero: ``0`` when the time was stamped on this host, the consumer's clock skew allowance
+    (:data:`~flux_engine.concordance.boundary.consumer.CLOCK_SKEW_ALLOWANCE_MS`) when it is the
+    owner's claim read from a document.
     """
     expose_id = compiled.block.expose_id
     checks: List[GateCheck] = []
@@ -506,18 +544,9 @@ def run_gate(
             )
         )
     else:
-        age = now_ms - committed.committed_at_ms
-        if age < 0:
-            fresh = False
-            age_detail = "the committed state is dated after the instant it is being checked at"
-        elif max_age is None:
-            fresh = True
-            age_detail = f"the committed state is {age} ms old; no maximum age is declared"
-        else:
-            fresh = age <= max_age
-            age_detail = (
-                f"the committed state is {age} ms old against a declared maximum of {max_age} ms"
-            )
+        fresh, age_detail = measured_age(
+            committed.committed_at_ms, now_ms, max_age, future_allowance_ms=future_allowance_ms
+        )
         checks.append(GateCheck("committedState.age", fresh, age_detail))
 
     passed = all(check.passed for check in checks)

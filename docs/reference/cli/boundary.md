@@ -51,6 +51,7 @@ fluxsim boundary commit ./bundle \
 | `--simulation-id` | `SIMULATION_ID` | which Simulation document to resolve (default: the bundle's only one) |
 | `--committed-at` | `RFC3339` | when the owner fixed these records, as an RFC 3339 instant; it dates the state the first time this record set is committed in the state directory. A record set the directory already holds keeps the time it was given, and a different time declared for it is refused; without the option the time the directory holds is used, or the instant of the first commit |
 | `--max-slice-bytes` | `N` | read at most N bytes of a committed slice and refuse a larger file (default: 67108864). The file is held whole and parsed, which takes about ten times its size in memory for typical records and up to about fifty for lines of many small containers |
+| `--signing-key` | `FILE` | file holding the owner's 32-byte ed25519 seed (raw or hex); the document then carries the owner's signature over every other member, which a consumer checks with --trust-owner-key and the public half of this key. Without it the document is unsigned |
 | `--state-dir` | `STATE_DIR` | run-state directory (default: ./.flux) |
 | `-j, --json` |  | emit machine-readable JSON |
 

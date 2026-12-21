@@ -19,6 +19,8 @@ from flux_engine.cli._args import (
     _add_state_dir,
     _kv_pair_type,
     _kv_pairs,
+    _read_signing_key,
+    _signing_key_type,
 )
 from flux_engine.cli._output import _finish
 from flux_engine.cli._parser import Example
@@ -129,6 +131,17 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         ),
     )
     _add_max_slice_bytes(commit_p)
+    commit_p.add_argument(
+        "--signing-key",
+        default=None,
+        type=_signing_key_type,
+        metavar="FILE",
+        help=(
+            "file holding the owner's 32-byte ed25519 seed (raw or hex); the document then carries "
+            "the owner's signature over every other member, which a consumer checks with "
+            "--trust-owner-key and the public half of this key. Without it the document is unsigned"
+        ),
+    )
     _add_state_dir(commit_p)
     _add_json_flag(commit_p)
 
@@ -258,6 +271,7 @@ def _cmd_boundary_commit(args: argparse.Namespace) -> int:
         state_dir=args.state_dir,
         simulation_id=args.simulation_id,
         committed_at=args.committed_at,
+        signing_key=_read_signing_key(args),
         max_slice_bytes=(
             args.max_slice_bytes if args.max_slice_bytes is not None else DEFAULT_MAX_SLICE_BYTES
         ),

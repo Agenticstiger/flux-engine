@@ -202,6 +202,49 @@ def _slice_bound_type(value: str) -> int:
     return bound
 
 
+def _expose_path_type(item: str) -> str:
+    """``argparse`` ``type=`` callable for ``--boundary-state``: ``EXPOSE_ID=PATH``, both halves given."""
+    name, sep, value = item.partition("=")
+    if not sep or not name or not value:
+        raise argparse.ArgumentTypeError(f"expected EXPOSE_ID=PATH, got {item!r}")
+    return item
+
+
+def _add_boundary_state(parser: argparse.ArgumentParser) -> None:
+    """``--boundary-state`` and ``--trust-owner-key``: the owner's document in place of the records."""
+    parser.add_argument(
+        "--boundary-state",
+        action="append",
+        type=_expose_path_type,
+        metavar="EXPOSE_ID=FILE",
+        help=(
+            "the owner's state document for one table (written by fluxsim boundary commit, format "
+            "1-1-0), compared with in place of the owner's records, as EXPOSE_ID=FILE; repeatable, "
+            "once per table, and never with --committed-slice for the same table. The document is "
+            "checked against this run's declarations before anything is compared, and its age is "
+            "measured against this host's clock"
+        ),
+    )
+    parser.add_argument(
+        "--trust-owner-key",
+        default=None,
+        type=_trust_key_type,
+        metavar="PATH",
+        help=(
+            "file holding the owner's 32-byte raw ed25519 PUBLIC key (raw or hex); every "
+            "--boundary-state document must then carry the owner's signature and verify against "
+            "it, and this state directory refuses an older state of the same table signed by "
+            "this key. Without it a document is attributed to nobody and the record says so"
+        ),
+    )
+
+
+def _read_trust_owner_key(args: argparse.Namespace) -> Optional[bytes]:
+    """The already-validated ``--trust-owner-key`` public key, or ``None``."""
+    key = getattr(args, "trust_owner_key", None)
+    return key if isinstance(key, bytes) else None
+
+
 def _add_max_slice_bytes(parser: argparse.ArgumentParser) -> None:
     """``--max-slice-bytes``: how much of each committed slice is read (the slice reader's default)."""
     parser.add_argument(

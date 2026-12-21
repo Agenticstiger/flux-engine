@@ -7,7 +7,7 @@ editLink: false
 
 # References
 
-179 sources, one entry each. The entries are written in [references.bib](https://github.com/Agenticstiger/flux-engine/blob/main/docs/research/references.bib), a plain BibTeX file that any BibTeX tool reads, and this page is made from it. Each DOI, arXiv identifier and RFC number was read from the source's own record, and [the checks](./README.md#how-the-sources-are-kept-true) compare it with that record again. The pages say which decision record cites each source and what it does with it: see [sources by decision](./by-decision.md) for the same facts read from the other side.
+184 sources, one entry each. The entries are written in [references.bib](https://github.com/Agenticstiger/flux-engine/blob/main/docs/research/references.bib), a plain BibTeX file that any BibTeX tool reads, and this page is made from it. Each DOI, arXiv identifier and RFC number was read from the source's own record, and [the checks](./README.md#how-the-sources-are-kept-true) compare it with that record again. The pages say which decision record cites each source and what it does with it: see [sources by decision](./by-decision.md) for the same facts read from the other side.
 
 A relation says what a decision record does with a source. **adopts**: uses the method as published. **adapts**: takes the pattern and changes it. **diverges**: looked at it and chose differently, or does not depend on it. **compares**: set beside the engine for comparison. **context**: cited for a definition or a fact.
 
@@ -659,7 +659,7 @@ Cited in: [ADR 0010](../adr/0010-faster-generation-through-a-second-kernel.md) (
 
 in-toto. in-toto Attestation Framework: the Statement layer, version 1. [github.com/in-toto/attestation/blob/main/spec/v1/statemen...](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md); read 2026-12-18
 
-Cited in: [ADR 0006](../adr/0006-input-digest-is-a-closed-set.md) (compares), [ADR 0048](../adr/0048-a-boundary-state-is-written-as-one-document-that-names-its-format.md) (compares), [The evidence pack, and what it does not claim](../explanation/the-evidence-pack.md), [MODEL-LOCK-SPEC](../spec/MODEL-LOCK-SPEC.md), [PRIVACY-STATEMENT-SPEC](../spec/PRIVACY-STATEMENT-SPEC.md).
+Cited in: [ADR 0006](../adr/0006-input-digest-is-a-closed-set.md) (compares), [ADR 0048](../adr/0048-a-boundary-state-is-written-as-one-document-that-names-its-format.md) (compares), [ADR 0051](../adr/0051-a-consumer-checks-the-owners-state-document-before-it-compares.md) (adopts), [The evidence pack, and what it does not claim](../explanation/the-evidence-pack.md), [MODEL-LOCK-SPEC](../spec/MODEL-LOCK-SPEC.md), [PRIVACY-STATEMENT-SPEC](../spec/PRIVACY-STATEMENT-SPEC.md).
 
 ### iso8601
 
@@ -689,7 +689,7 @@ Cited in: [ADR 0043](../adr/0043-a-living-clone-runs-a-world-forward-on-a-clock.
 
 Krawczyk, H., Bellare, M. and Canetti, R. (1997). HMAC: Keyed-Hashing for Message Authentication. RFC Editor. [doi:10.17487/RFC2104](https://doi.org/10.17487/RFC2104)
 
-Cited in: [ADR 0049](../adr/0049-a-column-commitment-hides-its-values-and-binds-them.md) (adopts).
+Cited in: [ADR 0049](../adr/0049-a-column-commitment-hides-its-values-and-binds-them.md) (adopts), [ADR 0051](../adr/0051-a-consumer-checks-the-owners-state-document-before-it-compares.md) (adopts).
 
 ### laurie2013
 
@@ -763,6 +763,12 @@ Bradner, S. (1997). Key words for use in RFCs to Indicate Requirement Levels. RF
 
 Cited in: [CONSUMER-QUERIES-SPEC](../spec/CONSUMER-QUERIES-SPEC.md).
 
+### rfc3161
+
+Adams, C., Cain, P., Pinkas, D. and Zuccherato, R. (2001). Internet X.509 Public Key Infrastructure Time-Stamp Protocol (TSP). RFC 3161. RFC Editor. [doi:10.17487/RFC3161](https://doi.org/10.17487/RFC3161)
+
+Cited in: [ADR 0051](../adr/0051-a-consumer-checks-the-owners-state-document-before-it-compares.md) (context).
+
 ### rfc3339
 
 Klyne, G. and Newman, C. (2002). Date and Time on the Internet: Timestamps. RFC 3339. RFC Editor. [doi:10.17487/RFC3339](https://doi.org/10.17487/RFC3339)
@@ -793,6 +799,24 @@ Bray, T. (2015). The I-JSON Message Format. RFC 7493. RFC Editor. [doi:10.17487/
 
 Cited in: [KERNEL-SPEC-2](../spec/KERNEL-SPEC-2.md).
 
+### rfc7515
+
+Jones, M., Bradley, J. and Sakimura, N. (2015). JSON Web Signature (JWS). RFC 7515. RFC Editor. [doi:10.17487/RFC7515](https://doi.org/10.17487/RFC7515)
+
+Cited in: [ADR 0051](../adr/0051-a-consumer-checks-the-owners-state-document-before-it-compares.md) (compares).
+
+### rfc7797
+
+Jones, M. (2016). JSON Web Signature (JWS) Unencoded Payload Option. RFC 7797. RFC Editor. [doi:10.17487/RFC7797](https://doi.org/10.17487/RFC7797)
+
+Cited in: [ADR 0051](../adr/0051-a-consumer-checks-the-owners-state-document-before-it-compares.md) (compares).
+
+### rfc8032
+
+Josefsson, S. and Liusvaara, I. (2017). Edwards-Curve Digital Signature Algorithm (EdDSA). RFC 8032. RFC Editor. [doi:10.17487/RFC8032](https://doi.org/10.17487/RFC8032)
+
+Cited in: [ADR 0051](../adr/0051-a-consumer-checks-the-owners-state-document-before-it-compares.md) (adopts).
+
 ### rfc8259
 
 Bray, T. (2017). The JavaScript Object Notation (JSON) Data Interchange Format. RFC 8259. RFC Editor. [doi:10.17487/RFC8259](https://doi.org/10.17487/RFC8259)
@@ -803,7 +827,7 @@ Cited in: [PROFILE-SPEC](../spec/PROFILE-SPEC.md).
 
 Rundgren, A., Jordan, B. and Erdtman, S. (2020). JSON Canonicalization Scheme (JCS). RFC 8785. RFC Editor. [doi:10.17487/RFC8785](https://doi.org/10.17487/RFC8785)
 
-Cited in: [ADR 0009](../adr/0009-flux-stats-distribution.md) (adopts), [ADR 0038](../adr/0038-a-kafka-sink-keys-records-by-entity-delivers-each-stream-exactly-once-and-sends-only-what-its-audience-may-see.md) (diverges), [ADR 0044](../adr/0044-a-model-proposes-to-a-clone-the-engine-decides.md) (adopts), [Determinism and the seed tree](../explanation/determinism-and-the-seed-tree.md), [Sample a contract](../how-to/sample-a-contract.md), [KERNEL-SPEC](../spec/KERNEL-SPEC.md), [MODEL-LOCK-SPEC](../spec/MODEL-LOCK-SPEC.md), [PRIVACY-STATEMENT-SPEC](../spec/PRIVACY-STATEMENT-SPEC.md), [PROFILE-SPEC](../spec/PROFILE-SPEC.md).
+Cited in: [ADR 0009](../adr/0009-flux-stats-distribution.md) (adopts), [ADR 0038](../adr/0038-a-kafka-sink-keys-records-by-entity-delivers-each-stream-exactly-once-and-sends-only-what-its-audience-may-see.md) (diverges), [ADR 0044](../adr/0044-a-model-proposes-to-a-clone-the-engine-decides.md) (adopts), [ADR 0051](../adr/0051-a-consumer-checks-the-owners-state-document-before-it-compares.md) (adopts), [Determinism and the seed tree](../explanation/determinism-and-the-seed-tree.md), [Sample a contract](../how-to/sample-a-contract.md), [KERNEL-SPEC](../spec/KERNEL-SPEC.md), [MODEL-LOCK-SPEC](../spec/MODEL-LOCK-SPEC.md), [PRIVACY-STATEMENT-SPEC](../spec/PRIVACY-STATEMENT-SPEC.md), [PROFILE-SPEC](../spec/PROFILE-SPEC.md).
 
 ### rfc9162
 
@@ -840,6 +864,12 @@ Cited in: [ADR 0012](../adr/0012-a-quantile-is-published-as-the-bin-that-holds-i
 Transaction Processing Performance Council. TPC-DS. [www.tpc.org/tpcds](https://www.tpc.org/tpcds/); read 2026-12-18
 
 Cited in: [ADR 0011](../adr/0011-rows-follow-their-key-entity-and-parent.md) (context).
+
+### tuf
+
+The Update Framework. The Update Framework Specification, version 1.0.37. [theupdateframework.github.io/specification/latest](https://theupdateframework.github.io/specification/latest/); read 2026-12-21
+
+Cited in: [ADR 0051](../adr/0051-a-consumer-checks-the-owners-state-document-before-it-compares.md) (adopts).
 
 ### w3cprovo
 

@@ -1,6 +1,7 @@
 usage: fluxsim ship [-h] --run-id RUN_ID -o OUT_DIR
                     [--committed-slice EXPOSE_ID=file://PATH]
-                    [--max-slice-bytes N] [--profile PATH]
+                    [--max-slice-bytes N] [--boundary-state EXPOSE_ID=FILE]
+                    [--trust-owner-key PATH] [--profile PATH]
                     [--signing-key SIGNING_KEY] [--trust-key PATH]
                     [--held-out FILE] [--max-query-seconds N]
                     [--max-query-memory SIZE] [--state-dir STATE_DIR] [-j]
@@ -45,6 +46,23 @@ options:
                         whole and parsed, which takes about ten times its size
                         in memory for typical records and up to about fifty
                         for lines of many small containers
+  --boundary-state EXPOSE_ID=FILE
+                        the owner's state document for one table (written by
+                        fluxsim boundary commit, format 1-1-0), compared with
+                        in place of the owner's records, as EXPOSE_ID=FILE;
+                        repeatable, once per table, and never with
+                        --committed-slice for the same table. The document is
+                        checked against this run's declarations before
+                        anything is compared, and its age is measured against
+                        this host's clock
+  --trust-owner-key PATH
+                        file holding the owner's 32-byte raw ed25519 PUBLIC
+                        key (raw or hex); every --boundary-state document must
+                        then carry the owner's signature and verify against
+                        it, and this state directory refuses an older state of
+                        the same table signed by this key. Without it a
+                        document is attributed to nobody and the record says
+                        so
   --profile PATH        the profile document this run's plan pins
                         (docs/spec/PROFILE-SPEC.md): every declared fidelity
                         property with no --committed-slice is checked against

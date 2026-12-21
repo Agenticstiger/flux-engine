@@ -212,7 +212,11 @@ def _create_staged(target: Path) -> Tuple[int, str]:
 
 
 def _write_atomic(
-    path: PathLike, data: Union[bytes, str, Sequence[bytes]], *, to_drive: bool = False
+    path: PathLike,
+    data: Union[bytes, str, Sequence[bytes]],
+    *,
+    to_drive: bool = False,
+    mode: Optional[int] = None,
 ) -> Path:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -220,6 +224,9 @@ def _write_atomic(
     # kernel applies the process umask, which is read nowhere and set nowhere.
     handle, staged = _create_staged(target)
     try:
+        if mode is not None and hasattr(os, "fchmod"):
+            # Before the first byte, so the data is never in a file of a looser mode.
+            os.fchmod(handle, mode)
         pieces: Sequence[Union[bytes, str]]
         if isinstance(data, str):
             stream: IO[Any] = os.fdopen(handle, "w", encoding="utf-8", newline="")
@@ -240,17 +247,20 @@ def _write_atomic(
     return target
 
 
-def write_bytes_atomic(path: PathLike, data: bytes, *, to_drive: bool = False) -> Path:
+def write_bytes_atomic(
+    path: PathLike, data: bytes, *, to_drive: bool = False, mode: Optional[int] = None
+) -> Path:
     """Write *data* to *path* through a staged file and one ``os.replace``.
 
     The staged file sits in the target's own directory, is synced, and takes the
     target's name in one rename: the name either is not there or holds the whole
     document, and a link at the name is replaced, not written through. Parent
     directories are created. With *to_drive* the file and the rename are flushed
-    through the drive's write cache too (:func:`sync_file`), for a commit point.
-    Returns *path*.
+    through the drive's write cache too (:func:`sync_file`), for a commit point. With
+    *mode* the file has that mode, whatever the umask, from before its first byte is
+    written. Returns *path*.
     """
-    return _write_atomic(path, data, to_drive=to_drive)
+    return _write_atomic(path, data, to_drive=to_drive, mode=mode)
 
 
 def write_blocks_atomic(path: PathLike, blocks: Sequence[bytes]) -> Path:

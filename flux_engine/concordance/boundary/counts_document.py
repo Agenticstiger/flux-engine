@@ -45,9 +45,9 @@ from flux_engine.concordance.boundary.state_document import (
     _members,
     _parse,
     _refuse,
-    _shown,
     _text,
     _whole,
+    shown_text,
 )
 from flux_engine.concordance.errors import FLX_5044
 from flux_engine.core.canonical import nfc
@@ -162,7 +162,7 @@ def refuse_small_counts(counts: DirectlyFollowsCounts, min_count: int) -> None:
     if not small:
         return
     named = "; ".join(
-        f"object type '{_shown(a)}', from '{_shown(b)}' to '{_shown(c)}'"
+        f"object type '{shown_text(a)}', from '{shown_text(b)}' to '{shown_text(c)}'"
         for a, b, c in small[:_NAMED_ROWS]
     )
     more = f", and {len(small) - _NAMED_ROWS} more" if len(small) > _NAMED_ROWS else ""
@@ -231,7 +231,7 @@ def check_output_name(path: Any) -> None:
     elif failure is None and not listable:
         failure = "is in a directory that cannot be written to"
     if failure is not None:
-        raise FluxError(FLX_5044, f"the output {_shown(str(target))} {failure}")
+        raise FluxError(FLX_5044, f"the output {shown_text(str(target))} {failure}")
 
 
 def _digest_of_rows(keys: Any) -> str:
@@ -313,7 +313,7 @@ def write_counts_document(
     except OSError as exc:
         failure = f"could not be written: {exc.strerror or 'an error'}"
     if failure is not None:
-        raise FluxError(FLX_5044, f"the output {_shown(str(target))} {failure}")
+        raise FluxError(FLX_5044, f"the output {shown_text(str(target))} {failure}")
     return target
 
 
@@ -415,7 +415,7 @@ def read_counts_document(
 def _read(path: Union[str, Path], limits: CountsDocumentLimits) -> CountsDocument:
     if not isinstance(limits, CountsDocumentLimits):
         _refuse("the counts document", "was given bounds that are not a CountsDocumentLimits")
-    where = f"the counts document {_shown(str(path))}"
+    where = f"the counts document {shown_text(str(path))}"
     failure: Optional[str] = None
     data = b""
     try:
