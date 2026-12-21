@@ -43,6 +43,7 @@ from flux_engine.core.errors import FluxError
 from flux_engine.generator import rows as _rows
 from flux_engine.generator.allocation import allocated_given, allocated_levels
 from flux_engine.generator.families import ColumnType, Family
+from flux_engine.generator.memo_check import MemoKeyMismatch
 from flux_engine.generator.paths import CellStreams
 from flux_engine.generator.statistics import integer_width_bounds, joint_level
 from flux_engine.seam.contract import LogicalKind
@@ -113,6 +114,8 @@ def _extend(
     try:
         with localcontext(_rows._KERNEL_CONTEXT):
             columns = _chunk(plan, streams, rows, held)
+    except MemoKeyMismatch:
+        raise  # a defect of the engine, not an error the per-row path may meet in another order
     except Exception:
         # The per-row path works row by row and this one column by column, so the two
         # can meet an error in another order. Whatever this path meets, the slice is

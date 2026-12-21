@@ -118,6 +118,7 @@ from flux_engine.generator.families import (
     choose_family,
     classify_column,
 )
+from flux_engine.generator.memo_check import MemoKeyMismatch
 from flux_engine.generator.paths import (
     GENERATOR_PATH_SHAPE,
     CellStreams,
@@ -2537,7 +2538,9 @@ def generate_rows_at(
     ``None`` when the rows are the slices' own: a plan that is not counter based, that projects,
     that a plugin generates or whose rules hold a window over siblings, a column the column path
     refuses, or any failure at all. A row that raises then raises when it is read by itself, and
-    nothing here raises. *indices* are distinct, each in ``[0, plan.rows)``.
+    nothing here raises but a memo mismatch (:class:`~flux_engine.generator.memo_check.MemoKeyMismatch`),
+    which is a defect of the engine and stops the run. *indices* are distinct, each in
+    ``[0, plan.rows)``.
     """
     if (
         not plan.counter_based
@@ -2575,6 +2578,8 @@ def generate_rows_at(
         for first, stop in _runs(indices):
             out.extend(apply_rules(plan, rows[first:stop], indices[first], root=root))
         return tuple(out)
+    except MemoKeyMismatch:
+        raise  # a defect of the engine, not a reason to take the slices' path
     except Exception:
         return None
 
