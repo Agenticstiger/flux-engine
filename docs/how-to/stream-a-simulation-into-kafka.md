@@ -329,6 +329,20 @@ The streams are also in the run directory as NDJSON, as for every sink, and thos
 
 The progress topic is an input the clone trusts to say how far it got. A record that is not the clone's, was made with other settings or does not match the clone's leaves is refused, but a genuine older record written again is true of the clone at its tick, and the clone would send the ticks after it a second time. Grant Write on the progress topic and on the clone's data topics to the clone's principal only, and read the data topics with `isolation.level=read_committed`.
 
+### Try a clone's Kafka target on this machine
+
+`fluxsim clone up --local` starts a Kafka broker in Docker for the run and removes it afterwards, so you can try a clone's Kafka target without running a cluster. It takes the place of `--to`, and `--to-opt` still gives the settings:
+
+<!-- skip: next "needs Docker and a bundle that pins a profile, which this page does not build; tests/clone/test_local_broker_live.py runs it against a real container" -->
+
+```bash
+fluxsim clone up ./bundle --profile profile.yaml --ticks 30 --local --to-opt audience=internal
+```
+
+It first checks that Docker answers, then shows the commands it will run and asks before it runs them. `--yes` agrees without asking, and with no terminal and no `--yes` nothing starts. When the broker is up, its address is printed on standard error, and it lives as long as the run: give a `--pace` such as `x3600` and no `--ticks` to keep it up while you read the topics with a Kafka client, and stop the clone with Ctrl-C or `fluxsim clone stop`. One port is published, on `127.0.0.1`, and Docker picks the host port. The broker runs on a network made for the run, which no other container is on and which is removed with it, so its controller and inter-broker listeners cannot be reached from other networks. The broker takes plaintext with no login, and Docker lets a container on another network connect to the published port by the broker's container address: do not send it rows you would not show such a container. The image is pinned by digest, nothing is mounted, and if it is not on the machine the pull is one of the commands shown. Settings for a login, TLS, a registry or more than one replica are refused, since the broker is one plaintext node. It needs Docker on a local unix socket, so Linux or macOS.
+
+The audience gate applies as it does for `--to kafka:`: the built-in demo world, and any bundle whose Simulation pins no profile, is refused with `FLX-3512` before any container starts, so use a bundle that pins a profile and give `--profile FILE`. A clone cannot be resumed against the local broker, since it is gone; resume it with `--to kafka:HOST:PORT` on a broker of your own, which is sent the clone's ticks from the first. If the process is killed outright, the container can be left running: remove it with `docker rm -f -v ID` (find it with `docker ps --filter label=flux.local-broker`).
+
 ## Read next
 
 - [Runs offline: your data and your model stay yours](../explanation/offline.md): every place the network can be touched, and how to keep it off.

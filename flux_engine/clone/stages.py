@@ -18,6 +18,7 @@ signal), so ``up`` runs to a stop condition inside a call or, detached, as a chi
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -78,6 +79,9 @@ _DEMO_NAME = "demo-world"
 #: a running clone may wait (:data:`~flux_engine.clone.control.MAX_WAIT_SECONDS`), since the child
 #: runs the genesis before it says anything.
 _DETACH_WAIT_SECONDS = MAX_WAIT_SECONDS
+#: What a detached ``--local`` start adds to that wait: the child may pull the image (600 s), run
+#: four docker calls (60 s each) and wait for the broker (90 s) before it acknowledges.
+_LOCAL_BROKER_WAIT_SECONDS = 600.0 + 4 * 60.0 + 90.0
 _NAME = re.compile(r"[^A-Za-z0-9._-]+")
 #: The longest default clone directory name, well inside every file system's limit for one part.
 _NAME_LENGTH = 64
@@ -999,6 +1003,10 @@ class _UpRequest:
     scale: Any = None
     #: The ``--to-opt`` pairs of a Kafka target.
     to_options: Optional[Mapping[str, str]] = None
+    #: ``--local``: a Kafka broker in Docker for this run, in place of ``--to``.
+    local: bool = False
+    #: Asked with the text of what ``--local`` will start; ``True`` to go on. ``None`` refuses.
+    confirm_local: Optional[Callable[[str], bool]] = None
 
 
 @dataclass(frozen=True)
@@ -1061,8 +1069,31 @@ def _check_up(request: _UpRequest) -> _UpPlan:
         raise CloneUsageError(f"behind is wait or fail, not {request.behind!r}")
     if request.profile is not None and request.bundle is None:
         raise CloneUsageError(_NO_PROFILE_FOR_DEMO)
-    if request.to_options and request.to is None:
-        raise CloneUsageError("--to-opt is for a target: give --to kafka:HOST:PORT")
+    if request.local and request.to is not None:
+        raise CloneUsageError(
+            "--local and --to are two ways to name the target; give one (--local starts a "
+            "broker of its own)"
+        )
+    if request.local and request.confirm_local is None:
+        raise CloneUsageError(
+            "--local starts a Docker container, and nothing was given to ask whether that is "
+            "wanted: use the command line, which asks, or --yes"
+        )
+    if request.local and request.bundle is None:
+        raise CloneUsageError(
+            "--local sends a clone's rows to a Kafka broker, and the built-in demo world has no "
+            "privacy grade, so the audience gate would refuse it (FLX-3512): give a bundle whose "
+            "Simulation pins a profile, and --profile FILE"
+        )
+    if request.local:
+        for name, value in sorted((request.to_options or {}).items()):
+            if _local_broker_cannot_take(name, value):
+                raise CloneUsageError(
+                    f"--to-opt {name} is for a broker of your own: --local starts one node that "
+                    "takes plaintext with no login"
+                )
+    if request.to_options and request.to is None and not request.local:
+        raise CloneUsageError("--to-opt is for a target: give --to kafka:HOST:PORT (or --local)")
     sized = None
     if request.scale is not None:
         from flux_engine.core.sizing import parse_scale, scale_text
@@ -1095,6 +1126,8 @@ def up_stage(
     foreground: bool = False,
     scale: Any = None,
     to_options: Optional[Mapping[str, str]] = None,
+    local: bool = False,
+    confirm_local: Optional[Callable[[str], bool]] = None,
 ) -> StageResult:
     """``clone up``: run *bundle*'s genesis, then start a clone of that run.
 
@@ -1115,6 +1148,12 @@ def up_stage(
     ``kafka:HOST:PORT`` with *to_options*, the target's ``--to-opt`` pairs),
     and *foreground* lets the clone run with no stop condition: it is for ``fluxsim clone up``
     itself, a process that takes the signals and the control file, and is not a facade keyword.
+
+    *local* starts one Kafka broker in Docker for the run, in place of *to*, and removes it when the
+    run ends (:mod:`flux_engine.clone._local_broker`); *to_options* are the Kafka target's. Nothing
+    is started until *confirm_local* has been shown what will run and answers ``True``, and a call
+    with no *confirm_local* is refused. Like *to*, it is for the command line and Python, and no
+    facade or MCP call takes it.
     """
     request = _UpRequest(
         bundle,
@@ -1131,6 +1170,8 @@ def up_stage(
         foreground,
         scale,
         to_options,
+        local,
+        confirm_local,
     )
     return _guarded("clone-up", lambda: _up(request))
 
@@ -1143,8 +1184,12 @@ def _up(request: _UpRequest) -> StageResult:
     plan = _check_up(request)
     if request.detach:
         return _detached(request, plan)
-    # Opened before the genesis run: a target that cannot be used refuses before any work.
-    sink = None if request.to is None else open_target(request.to, options=request.to_options)
+    # Opened before the genesis run: a target that cannot be used refuses before any work. A local
+    # broker has no address yet, so its target is opened for the options and the gate, and again
+    # when the broker is up.
+    sink = _first_target(request, open_target)
+    broker: Any = None
+    signals = contextlib.ExitStack()
     try:
         source = _demo_bundle(plan.state) if request.bundle is None else Path(request.bundle)
         run_id = _genesis_run(source, plan.state, request.profile, plan.scale)
@@ -1154,6 +1199,16 @@ def _up(request: _UpRequest) -> StageResult:
             preflight = getattr(sink, "preflight", None)
             if callable(preflight):
                 preflight(source, plan.state, run_id)
+        if request.local:
+            # After the gate: a run the target would refuse starts no container.
+            from flux_engine.clone._local_broker import terminate_as_exit
+
+            signals.enter_context(terminate_as_exit())
+            # Assigned before it starts, so the finally below removes it whenever it is cut short.
+            broker, broker_plan = _confirmed_local_broker(request)
+            broker.start(broker_plan)
+            sink.close()
+            sink = open_target(f"kafka:{broker.address}", options=request.to_options)
         if sink is not None:
             sink.columns_of = lambda stream: stream_columns(plan.state, run_id, stream)
         try:
@@ -1179,8 +1234,17 @@ def _up(request: _UpRequest) -> StageResult:
                 raise
             raise _where_the_clone_is(error, plan.target, request) from None
     finally:
-        if sink is not None:
-            sink.close()
+        try:
+            if sink is not None:
+                sink.close()
+        finally:
+            try:
+                if broker is not None:
+                    # After the target is closed, so the producer is not left talking to a broker that
+                    # is gone; and whatever the close did, the broker is removed.
+                    broker.remove()
+            finally:
+                signals.close()
     document = report.as_document()
     document.update({"cloneDir": str(plan.target), "runId": run_id})
     if plan.scale is not None:
@@ -1189,13 +1253,75 @@ def _up(request: _UpRequest) -> StageResult:
     return StageResult(stage="clone-up", exit_code=0, _artifacts=document)
 
 
+_LOCAL_FIRST_ADDRESS = "kafka:127.0.0.1:9092"
+
+
+def _local_broker_cannot_take(name: str, value: str) -> bool:
+    """Whether the ``--to-opt`` *name* asks for something the local broker does not have.
+
+    A login, TLS, a registry, and more replicas than its one node.
+    """
+    if name == "replication-factor":
+        return value.strip() != "1"
+    return (
+        name == "security-protocol"
+        or name.startswith(("sasl-", "mtls-", "oauth-", "ssl-"))
+        or name == "registry"
+        or name.startswith("registry-")
+    )
+
+
+def _first_target(request: "_UpRequest", open_target: Callable[..., Any]) -> Any:
+    """The target a request names, opened and checked, with nothing contacted; ``None`` for none.
+
+    For ``--local`` it is the Kafka target at a stand-in address: the options and the audience
+    gate are checked with it, before any broker is started.
+    """
+    if request.local:
+        return open_target(_LOCAL_FIRST_ADDRESS, options=request.to_options)
+    if request.to is None:
+        return None
+    return open_target(request.to, options=request.to_options)
+
+
+def _confirmed_local_broker(request: "_UpRequest", *, detached: bool = False) -> Any:
+    """The broker of ``--local`` and what it will do, once Docker is there and it is agreed.
+
+    Nothing is started. A detached start asks here, in the process the person is at, and the child
+    that runs the clone starts the broker, with a name of its own: the text shows ``<run>`` where
+    that name will be.
+    """
+    from flux_engine.clone._local_broker import LocalBroker
+
+    if request.confirm_local is None:
+        raise CloneUsageError(
+            "--local starts a Docker container, and nothing was given to ask whether that is "
+            "wanted: use the command line, which asks, or --yes"
+        )
+    broker = LocalBroker()
+    plan = broker.prepare()
+    text = plan.text.replace(broker.run, "<run>") if detached else plan.text
+    if not request.confirm_local(text):
+        raise CloneUsageError(
+            "not started: the local broker was declined, and no container was started"
+        )
+    return broker, plan
+
+
 def _where_the_clone_is(error: Exception, target: Path, request: "_UpRequest") -> Exception:
     """*error* with where the clone is and how to go on, when a target refused it after the clone was made.
 
     The clone is valid and resumable (a refusal at the target leaves it at the tick it had), and
     running ``up`` into the same directory again would be refused as not empty.
     """
-    again = f"fluxsim clone resume {target} --ticks N --to {request.to} (and the same --to-opt)"
+    if request.local:
+        # The broker was removed with the run, and a resume with --local is refused.
+        again = (
+            f"fluxsim clone resume {target} --ticks N --to kafka:HOST:PORT (and the same --to-opt) "
+            "on a broker of your own; the local broker is gone"
+        )
+    else:
+        again = f"fluxsim clone resume {target} --ticks N --to {request.to} (and the same --to-opt)"
     said = f"the clone was made at {target} and holds what it had; after the cause is dealt with: {again}"
     if isinstance(error, FluxError):
         return FluxError(error.code, f"{error.detail}; {said}" if error.detail else said)
@@ -1377,10 +1503,15 @@ def _detached_argv(request: _UpRequest, plan: _UpPlan) -> List[str]:
     ):
         if value is not None:
             argv.append(f"{flag}={value}")
+    if request.local:
+        # The person was asked in this process; the child has no terminal, and it starts the
+        # broker, owns it while the clone runs and removes it when it ends.
+        argv += ["--local", "--yes"]
     if request.to is not None:
         if request.to == "-":
             raise CloneUsageError("a detached clone has no standard output to relay rows to")
         argv.append(f"--to={request.to}")
+    if request.to is not None or request.local:
         for name, value in sorted((request.to_options or {}).items()):
             argv.append(f"--to-opt={name}={value}")
     if request.bundle is not None:
@@ -1412,11 +1543,23 @@ def _detached(request: _UpRequest, plan: _UpPlan) -> StageResult:
         from flux_engine.clone.targets import open_target
 
         open_target(request.to, options=request.to_options).close()
+    if request.local:
+        # Checked and agreed here, where the person is; nothing is started in this process.
+        from flux_engine.clone.targets import open_target
+
+        _first_target(request, open_target).close()
+        _confirmed_local_broker(request, detached=True)
     argv = _detached_argv(request, plan)
     with tempfile.TemporaryFile() as log:
         spawned = time.time_ns()
         process = _spawn_clone_up(argv, log)
-        _await_first_ack(plan.target, process, _DETACH_WAIT_SECONDS, log, spawned)
+        _await_first_ack(
+            plan.target,
+            process,
+            _DETACH_WAIT_SECONDS + (_LOCAL_BROKER_WAIT_SECONDS if request.local else 0.0),
+            log,
+            spawned,
+        )
     return StageResult(
         stage="clone-up",
         exit_code=0,
