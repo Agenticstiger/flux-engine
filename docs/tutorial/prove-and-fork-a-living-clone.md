@@ -123,4 +123,4 @@ check the clone's own files, run `fluxsim clone verify` on it.
   clock works, what a clone does by itself and what it does not do.
 - [Determinism and the seed tree](../explanation/determinism-and-the-seed-tree.md): why a value
   depends on its path and not on the order of the draws, which is what lets two clones agree.
-- [`fluxsim clone`](../reference/cli/clone.md): the other commands, such as `export` and `gc`.
+- [Export a clone and clear away old forks](../how-to/export-a-clone-and-clear-away-forks.md): write a clone as a run, and collect the forks that have expired.

@@ -1,6 +1,6 @@
 ---
 title: "How-to guides"
-description: "Steps for one job each, in five groups: get started, shape the data, start from real statistics, check the result, and ship the rows."
+description: "Steps for one job each, in six groups: get started, shape the data, start from real statistics, check the result, run a living clone, and ship the rows."
 ---
 
 # How-to guides
@@ -45,6 +45,12 @@ word is new, the [glossary](../reference/glossary.md) defines it.
 - [Seal and score a prediction](./seal-and-score-a-prediction.md): record a prediction before its outcome is known, then score it against what was seen.
 - [Forecast the next state and score it](./forecast-the-next-state.md): make forecasts before the next profile exists, then score them against it.
 - [Decide an AI call against a policy](./decide-an-ai-call-against-a-policy.md): ask the enforcement gate whether one AI call is allowed, and run the specification's test cases for the gate.
+
+## Run a living clone
+
+- [Start a clone from a recorded run and steer it](./start-a-clone-from-a-recorded-run.md): start a clone from a run you already have, open one parameter, and change it with an entry.
+- [Run a clone in the background and control it](./run-a-clone-in-the-background.md): keep a clone running, then change its pace, pause it, run it on and stop it.
+- [Export a clone and clear away old forks](./export-a-clone-and-clear-away-forks.md): write a clone as a run that `verify` reads, and remove the forks whose expiry has passed.
 
 ## Ship the run and move the rows
 
