@@ -23,7 +23,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 from flux_engine.core.errors import ErrorCode, FluxError
 from flux_engine.seam.history import HistoryEntry, history_entries_of
@@ -153,9 +153,16 @@ def _refuse(expose_id: str, what: str, option: Optional[str] = None) -> FluxErro
 
 
 def stream_shapes(
-    bundle_directory: Path, simulation_id: str, settings: ShapeSettings
+    bundle_directory: Path,
+    simulation_id: str,
+    settings: ShapeSettings,
+    *,
+    only: Optional[Collection[str]] = None,
 ) -> Mapping[str, StreamShape]:
     """One shape per emitted expose of the Simulation, by expose id.
+
+    With *only* a clone's streams are shaped and no other: a clone streams the events of a history
+    and not the Simulation's other tables, whose declarations it is not asked to complete.
 
     ``FLX-3504`` for a setting that names an expose the bundle does not emit, a column it does
     not have or a prefix or key format that cannot be used; ``FLX-3513`` for a stream whose
@@ -167,8 +174,17 @@ def stream_shapes(
     by_id = {entry.expose_id: entry for entry in everything}
     emitted = [entry for entry in everything if not entry.is_hidden_table]
     _check_named(settings, {entry.expose_id for entry in emitted})
+    if only is not None:
+        missing = sorted(set(only) - {entry.expose_id for entry in emitted})
+        if missing:
+            raise FluxError(
+                FLX_3504,
+                f"the stream {missing[0]!r} is not an expose the Simulation {simulation_id!r} emits",
+            )
     shapes = {
-        entry.expose_id: _shape_of(entry, by_id, settings, simulation_id) for entry in emitted
+        entry.expose_id: _shape_of(entry, by_id, settings, simulation_id)
+        for entry in emitted
+        if only is None or entry.expose_id in only
     }
     owner: Dict[str, str] = {}
     for expose_id, shape in shapes.items():

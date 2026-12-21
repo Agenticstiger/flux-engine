@@ -577,6 +577,7 @@ def resume_stage(
     state_dir: Union[str, Path, None] = None,
     to: Optional[str] = None,
     foreground: bool = False,
+    to_options: Optional[Mapping[str, str]] = None,
 ) -> StageResult:
     """``clone resume``, told apart by the directory's writer lock.
 
@@ -585,8 +586,9 @@ def resume_stage(
     from genesis) and stepped to *ticks* or *until*, one of which it needs: a clone that runs on
     is started with ``up``, detached.
 
-    *bundle*, *state_dir* and *to* (where rows go besides the clone directory: ``-`` or a file) are
-    for a clone no process runs, and *foreground* lets that run go on with no stop condition. It is
+    *bundle*, *state_dir* and *to* (where rows go besides the clone directory: ``-``, a file or
+    ``kafka:HOST:PORT``, with *to_options* for the last) are for a clone no process runs, and
+    *foreground* lets that run go on with no stop condition. It is
     for ``fluxsim clone resume`` itself, a process that takes the signals and the control file, and
     is not a facade keyword.
     """
@@ -602,6 +604,7 @@ def resume_stage(
                 name
                 for name, given in (
                     ("to", to is not None),
+                    ("to_options", bool(to_options)),
                     ("bundle", bundle is not None),
                     ("behind", behind is not None),
                     ("state_dir", state_dir is not None),
@@ -623,7 +626,13 @@ def resume_stage(
                 "clone_up(detach=True), because a clone that runs on is never run inside a call"
             )
         stop_at = None if until is None else parse_instant(until)
-        sink = None if to is None else _open_resume_target(to, clone_dir, state_dir)
+        if to_options and to is None:
+            raise CloneUsageError("--to-opt is for a target: give --to kafka:HOST:PORT")
+        sink = (
+            None
+            if to is None
+            else _open_resume_target(to, clone_dir, state_dir, to_options, bundle)
+        )
         try:
             report = resume_clone(
                 clone_dir,
@@ -645,7 +654,11 @@ def resume_stage(
 
 
 def _open_resume_target(
-    to: str, clone_dir: Union[str, Path], state_dir: Union[str, Path, None]
+    to: str,
+    clone_dir: Union[str, Path],
+    state_dir: Union[str, Path, None],
+    to_options: Optional[Mapping[str, str]] = None,
+    bundle: Union[str, Path, None] = None,
 ) -> Any:
     """The target *to* for a resumed clone, naming columns from the clone's recorded run."""
     from flux_engine.clone.directory import CloneDirectory
@@ -661,6 +674,9 @@ def _open_resume_target(
         to,
         clone_dir=clone_dir,
         columns_of=lambda stream: stream_columns(state, str(run_id), stream),
+        options=to_options,
+        bundle=bundle,
+        state_dir=state_dir,
     )
 
 
@@ -981,6 +997,8 @@ class _UpRequest:
     foreground: bool
     #: The size of the genesis run (``--scale``): text, a number or ``None``; ``_check_up`` reads it once.
     scale: Any = None
+    #: The ``--to-opt`` pairs of a Kafka target.
+    to_options: Optional[Mapping[str, str]] = None
 
 
 @dataclass(frozen=True)
@@ -1043,6 +1061,8 @@ def _check_up(request: _UpRequest) -> _UpPlan:
         raise CloneUsageError(f"behind is wait or fail, not {request.behind!r}")
     if request.profile is not None and request.bundle is None:
         raise CloneUsageError(_NO_PROFILE_FOR_DEMO)
+    if request.to_options and request.to is None:
+        raise CloneUsageError("--to-opt is for a target: give --to kafka:HOST:PORT")
     sized = None
     if request.scale is not None:
         from flux_engine.core.sizing import parse_scale, scale_text
@@ -1074,6 +1094,7 @@ def up_stage(
     profile: Union[str, Path, None] = None,
     foreground: bool = False,
     scale: Any = None,
+    to_options: Optional[Mapping[str, str]] = None,
 ) -> StageResult:
     """``clone up``: run *bundle*'s genesis, then start a clone of that run.
 
@@ -1090,7 +1111,8 @@ def up_stage(
     the tick, the profile, the scale, an ``until`` at or before the demo world's G, the target, and
     that the clone directory is new or empty and its user's.
 
-    *to* names where rows go besides the clone directory (``-`` for standard output, or a file),
+    *to* names where rows go besides the clone directory (``-`` for standard output, a file, or
+    ``kafka:HOST:PORT`` with *to_options*, the target's ``--to-opt`` pairs),
     and *foreground* lets the clone run with no stop condition: it is for ``fluxsim clone up``
     itself, a process that takes the signals and the control file, and is not a facade keyword.
     """
@@ -1108,6 +1130,7 @@ def up_stage(
         profile,
         foreground,
         scale,
+        to_options,
     )
     return _guarded("clone-up", lambda: _up(request))
 
@@ -1121,24 +1144,40 @@ def _up(request: _UpRequest) -> StageResult:
     if request.detach:
         return _detached(request, plan)
     # Opened before the genesis run: a target that cannot be used refuses before any work.
-    sink = None if request.to is None else open_target(request.to)
+    sink = None if request.to is None else open_target(request.to, options=request.to_options)
     try:
         source = _demo_bundle(plan.state) if request.bundle is None else Path(request.bundle)
         run_id = _genesis_run(source, plan.state, request.profile, plan.scale)
         if sink is not None:
+            # A target that reaches another system refuses a run it may not carry before the
+            # clone is made, so the refusal leaves the run and no clone directory.
+            preflight = getattr(sink, "preflight", None)
+            if callable(preflight):
+                preflight(source, plan.state, run_id)
+        if sink is not None:
             sink.columns_of = lambda stream: stream_columns(plan.state, run_id, stream)
-        report = start_clone(
-            source,
-            run_id=run_id,
-            state_dir=plan.state,
-            clone_dir=plan.target,
-            tick_ms=plan.tick_ms,
-            pace=request.pace or "max",
-            ticks=request.ticks,
-            to=plan.stop_at,
-            behind=request.behind or "wait",
-            relay=sink,
-        )
+        try:
+            report = start_clone(
+                source,
+                run_id=run_id,
+                state_dir=plan.state,
+                clone_dir=plan.target,
+                tick_ms=plan.tick_ms,
+                pace=request.pace or "max",
+                ticks=request.ticks,
+                to=plan.stop_at,
+                behind=request.behind or "wait",
+                relay=sink,
+            )
+        except (FluxError, CloneError) as error:
+            # Only a target that binds to the clone (the Kafka target) refuses after the clone is made.
+            if (
+                sink is None
+                or not callable(getattr(sink, "bind", None))
+                or not plan.target.exists()
+            ):
+                raise
+            raise _where_the_clone_is(error, plan.target, request) from None
     finally:
         if sink is not None:
             sink.close()
@@ -1148,6 +1187,19 @@ def _up(request: _UpRequest) -> StageResult:
         # Present only for a sized start, so the document of an unsized one is what it was.
         document["scale"] = plan.scale
     return StageResult(stage="clone-up", exit_code=0, _artifacts=document)
+
+
+def _where_the_clone_is(error: Exception, target: Path, request: "_UpRequest") -> Exception:
+    """*error* with where the clone is and how to go on, when a target refused it after the clone was made.
+
+    The clone is valid and resumable (a refusal at the target leaves it at the tick it had), and
+    running ``up`` into the same directory again would be refused as not empty.
+    """
+    again = f"fluxsim clone resume {target} --ticks N --to {request.to} (and the same --to-opt)"
+    said = f"the clone was made at {target} and holds what it had; after the cause is dealt with: {again}"
+    if isinstance(error, FluxError):
+        return FluxError(error.code, f"{error.detail}; {said}" if error.detail else said)
+    return type(error)(f"{error}; {said}")
 
 
 def _bundle_facts(bundle: Union[str, Path, None], profile: Union[str, Path, None]) -> Any:
@@ -1329,6 +1381,8 @@ def _detached_argv(request: _UpRequest, plan: _UpPlan) -> List[str]:
         if request.to == "-":
             raise CloneUsageError("a detached clone has no standard output to relay rows to")
         argv.append(f"--to={request.to}")
+        for name, value in sorted((request.to_options or {}).items()):
+            argv.append(f"--to-opt={name}={value}")
     if request.bundle is not None:
         # After `--`, so a bundle named like a flag is a path, never a flag.
         argv += ["--", str(request.bundle)]
@@ -1352,6 +1406,12 @@ def _detached(request: _UpRequest, plan: _UpPlan) -> StageResult:
     import tempfile
 
     _require_detach_possible()
+    if request.to is not None and request.to.startswith("kafka:"):
+        # The options are checked here, so a password given by mistake is refused and never
+        # reaches the child's argument list, which the process table shows.
+        from flux_engine.clone.targets import open_target
+
+        open_target(request.to, options=request.to_options).close()
     argv = _detached_argv(request, plan)
     with tempfile.TemporaryFile() as log:
         spawned = time.time_ns()

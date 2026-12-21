@@ -18,6 +18,7 @@ from flux_engine.cli._args import (
     _add_json_flag,
     _add_state_dir,
     _digest_type,
+    _kv_pairs,
     _scale_type,
     _signing_key_type,
     _trust_key_type,
@@ -182,9 +183,21 @@ _PACE_HELP = (
     "(N world seconds per wall second) or live (catch up, then follow the wall clock)"
 )
 _TO_HELP = (
-    "where rows go besides the clone directory: - for standard output or a file path; each "
-    "tick is relayed once it is committed, one JSON line per row naming its stream, tick and "
-    "columns (a Kafka target is not built yet)"
+    "where rows go besides the clone directory: - for standard output, a file path, or "
+    "kafka:HOST:PORT; each tick is relayed once it is committed. A file or standard output "
+    "gets one JSON line per row naming its stream, tick and columns. Kafka gets one "
+    "transaction a tick, holding the rows of every stream and the clone's progress on its own "
+    "compacted topic. It needs --to-opt audience=internal or audience=external, and a bundle "
+    "whose Simulation pins a profile: a run that pins none, such as the built-in demo world, has "
+    "no privacy grade and is refused with FLX-3512"
+)
+_TO_OPT_HELP = (
+    "a setting of a Kafka --to target, repeatable, as --sink-opt of fluxsim run takes them "
+    "(audience=, topic-prefix=, key.EXPOSE=, timestamp.EXPOSE=, retention=, replication-factor=, "
+    "sasl-username-env=VAR); commit-every is read and ignored, since a tick is one transaction; "
+    "also progress-topic=NAME (default: one made from the clone's id) "
+    "and profile=FILE (the profile an external audience is held to). Never a password: pass "
+    "the name of an environment variable"
 )
 _PROFILE_HELP = (
     "the profile document the bundle's Simulation pins, as fluxsim run --profile takes it: a "
@@ -210,6 +223,14 @@ _SCALE_START_REFUSAL = (
     "--scale sizes a genesis run, and clone start takes a run that was made: the run records its "
     "size, so give --scale to fluxsim run (or use clone up, which runs the genesis itself)"
 )
+
+
+def _to_opt_type(item: str) -> str:
+    """``argparse`` ``type=`` callable for ``--to-opt``: the ``KEY=VALUE`` shape, and only that."""
+    key, separator, _value = item.partition("=")
+    if not separator or not key.strip():
+        raise argparse.ArgumentTypeError("expected KEY=VALUE, as audience=internal")
+    return item
 
 
 def _add_genesis_scale(parser: argparse.ArgumentParser, note: str = "") -> None:
@@ -361,6 +382,9 @@ def _add_resume_parser(
     _add_pace(resume_p, default=None)
     _add_stop(resume_p)
     resume_p.add_argument("--to", default=None, metavar="TARGET", help=_TO_HELP)
+    resume_p.add_argument(
+        "--to-opt", action="append", type=_to_opt_type, metavar="KEY=VALUE", help=_TO_OPT_HELP
+    )
     _add_wait(resume_p)
     _add_state_dir(resume_p)
     _add_json_flag(resume_p)
@@ -499,11 +523,12 @@ def _add_up_parser(
             "record its run in the clone, start the clone and "
             "keep it running until `fluxsim clone stop`, a signal, --ticks or --until; with "
             "neither of the last two it needs a --pace other than max. A target "
-            "(--to) receives each tick only after the tick is committed in the clone directory, "
-            "one JSON line per row, naming its stream, tick and columns; a file ends with a progress "
-            "line naming its last tick and the "
-            "head through it, and `clone resume --to FILE` refuses a file the clone's leaves do "
-            "not match."
+            "(--to) receives each tick only after the tick is committed in the clone directory: "
+            "standard output and a file get one JSON line per row, naming its stream, tick and "
+            "columns, and a file ends with a progress line naming its last tick and the head "
+            "through it; `kafka:HOST:PORT` (with --to-opt) gets one transaction a tick that holds "
+            "the rows and the clone's progress. `clone resume --to` refuses a file or a progress "
+            "record that the clone's leaves do not match."
         ),
     )
     up_p.add_argument(
@@ -520,6 +545,9 @@ def _add_up_parser(
     )
     _add_genesis_scale(up_p)
     up_p.add_argument("--to", default=None, metavar="TARGET", help=_TO_HELP)
+    up_p.add_argument(
+        "--to-opt", action="append", type=_to_opt_type, metavar="KEY=VALUE", help=_TO_OPT_HELP
+    )
     up_p.add_argument(
         "--clone-dir",
         default=None,
@@ -1002,6 +1030,7 @@ def _cmd_clone_resume(args: argparse.Namespace) -> int:
             state_dir=args.state_dir,
             to=args.to,
             foreground=True,
+            to_options=_kv_pairs(args.to_opt),
         ),
     )
     hints: List[str] = []
@@ -1161,6 +1190,7 @@ def _up(args: argparse.Namespace) -> Any:
         profile=args.profile,
         foreground=True,
         scale=args.scale,
+        to_options=_kv_pairs(args.to_opt),
     )
     if not result.success:
         return result

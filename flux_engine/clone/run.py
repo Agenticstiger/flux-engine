@@ -149,7 +149,12 @@ _PUBLISH_SECONDS = 1.0
 
 
 class Relay(Protocol):
-    """Where a run relays its rows besides the clone directory (:mod:`flux_engine.clone.targets`)."""
+    """Where a run relays its rows besides the clone directory (:mod:`flux_engine.clone.targets`).
+
+    A target that reaches another system (the Kafka target) also has ``bind(directory)``, which the
+    drive calls first, with the clone directory open and its writer lock held. It is optional: a
+    file and standard output have none.
+    """
 
     def begin(self, leaves: Sequence[bytes]) -> None:
         """The clone's leaves, genesis first, as the run starts."""
@@ -1545,6 +1550,12 @@ def _drive(
         with _signals(options.stop):
             steer.started()
             if options.relay is not None:
+                # A target that reaches another system checks the clone against it first, with the
+                # clone directory open and its writer lock held (a file or standard output has no
+                # such step).
+                bind = getattr(options.relay, "bind", None)
+                if callable(bind):
+                    bind(directory)
                 options.relay.begin(directory.leaves())
             stopped, made = _drive_ticks(world, directory, checkpoints, steer, options)
             checkpoints.at_stop()

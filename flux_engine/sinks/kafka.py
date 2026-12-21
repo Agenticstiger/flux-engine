@@ -643,6 +643,152 @@ def known_strings_of(settings: KafkaSettings) -> List[Known]:
 # -- the target --------------------------------------------------------------------
 
 
+class TimeGuard:
+    """The time checks of one topic: what its limits and its retention refuse of a record's time.
+
+    The sink checks each batch of a stream with it, and a clone's target checks each tick's
+    records: a record the topic would refuse, or one its retention would delete within the hour of
+    the commit, is ``FLX-3514`` before anything is sent.
+    """
+
+    def __init__(self, topic: str, info: Optional[TopicInfo], clock: "Clock") -> None:
+        self.topic = topic
+        #: Both are empty for a topic not read yet (*info* ``None``): nothing is refused for it.
+        self.retention = None if info is None else _time_limit(info)
+        self.limits = () if info is None else self._limits_of(info)
+        self._clock = clock
+
+    @staticmethod
+    def _limits_of(info: TopicInfo) -> Tuple[Tuple[str, int, bool], ...]:
+        """The topic's timestamp limits that are numbers: ``(name, limit, how late is refused)``."""
+        found = []
+        for name, late in (
+            ("message.timestamp.before.max.ms", True),
+            ("message.timestamp.after.max.ms", False),
+        ):
+            limit = info.configs.get(name)
+            if limit is not None and limit.lstrip("-").isdigit():
+                found.append((name, int(limit), late))
+        return tuple(found)
+
+    def wall_ms(self) -> int:
+        """The wall clock when a time limit or the topic's retention needs it, else 0."""
+        if self.limits or self.retention is not None:
+            return self._clock.wall_ms()
+        return 0
+
+    def check(self, stamps: Sequence[int], rows: Sequence[int]) -> None:
+        """``FLX-3514`` for the first of a batch's records the topic would refuse.
+
+        The wall clock is read once for the batch, which takes milliseconds to send against
+        limits that are hours; the records are looked at one by one only when the batch's
+        earliest or latest time is out of bounds, to name the first that is.
+        """
+        if not stamps:
+            return
+        if not self.limits and self.retention is None and min(stamps) > 0:
+            return
+        low, high = min(stamps), max(stamps)
+        now = self.wall_ms()
+        if low > 0 and not any(
+            (now - low > limit) if late else (high - now > limit) for _, limit, late in self.limits
+        ):
+            if self.retention is None or now - low <= self.retention - RETENTION_MARGIN_MS:
+                return
+        for stamp, row in zip(stamps, rows, strict=True):
+            self.check_one(stamp, row, now)
+
+    def check_one(self, stamp: int, row: int, now: int) -> None:
+        """``FLX-3514`` when a record at *stamp* would be refused, or misread, at wall time *now*."""
+        if stamp <= 0:
+            raise FluxError(
+                FLX_3514,
+                f"topic {self.topic!r}: the record of row {row} is at or before "
+                "1970-01-01T00:00:00Z; brokers refuse a negative timestamp and a producer reads "
+                "0 as the current time; run a window that starts after it",
+            )
+        _refuse_expired(self.topic, self.retention, row, stamp, now)
+        for name, limit, late in self.limits:
+            if (now - stamp > limit) if late else (stamp - now > limit):
+                raise FluxError(
+                    FLX_3514,
+                    f"topic {self.topic!r}: the record of row {row} is outside "
+                    f"{name}={limit}; configure the topic for a backfill (a larger limit) or run "
+                    "a window nearer the present",
+                )
+
+
+def checked_topic(
+    broker: Broker, settings: "KafkaSettings", shape: StreamShape
+) -> Tuple[TopicInfo, bool]:
+    """*shape*'s topic as the brokers hold it, made when it is missing, and whether this call made it.
+
+    A topic is made with ``retention.ms`` as the settings say (``-1``, no limit, by default) and no
+    size limit. One that was there is refused (``FLX-3514``) when it would drop the records it is
+    given: a size limit, or a ``LogAppendTime`` that replaces each record's event time, or too
+    weak a durability, and a snapshot that is not compacted.
+    """
+    info = broker.describe(shape.topic)
+    created = info is None
+    # The metadata `describe` read names the brokers, so this is the cluster the topic is on.
+    brokers = broker.brokers()
+    if info is None:
+        info = broker.create(
+            shape.topic,
+            partitions=settings.partitions,
+            replication_factor=_replication_factor(
+                shape.topic, settings.replication_factor, brokers
+            ),
+            configs={
+                "retention.ms": str(settings.retention_ms),
+                "retention.bytes": str(UNLIMITED),
+                **({"min.insync.replicas": str(DURABLE_MIN_INSYNC)} if _durable(brokers) else {}),
+                **({"cleanup.policy": "compact"} if shape.compacted else {}),
+            },
+        )
+    if info.configs.get("message.timestamp.type") == "LogAppendTime":
+        raise FluxError(
+            FLX_3514,
+            f"topic {shape.topic!r} has message.timestamp.type=LogAppendTime, which would "
+            "replace each record's event time with the time of the write; set it to "
+            "CreateTime, or choose another topic with --sink-opt topic.EXPOSE=NAME",
+        )
+    if shape.compacted and "compact" not in info.configs.get("cleanup.policy", ""):
+        raise FluxError(
+            FLX_3514,
+            f"topic {shape.topic!r} holds a snapshot and is not compacted "
+            f"(cleanup.policy={info.configs.get('cleanup.policy', 'delete')}); set "
+            "cleanup.policy=compact, or choose another topic with --sink-opt topic.EXPOSE=NAME",
+        )
+    _refuse_size_limit(shape.topic, info)
+    _refuse_weak_durability(shape.topic, info, brokers)
+    _warn_unreported(shape.topic, info)
+    return info, created
+
+
+def settings_fingerprint(shape: StreamShape, settings: "KafkaSettings") -> str:
+    """The first 16 hex digits of a digest of what decides a record's bytes besides its row.
+
+    The key columns and format, and the value form: plain JSON, or the registry's value format
+    and subject (never the schema's id, which a registry hands out by its own count).
+    """
+    value: Any
+    if settings.registry is None:
+        value = "json"
+    elif shape.subject is not None:
+        value = [shape.subject.value_format.lower(), shape.subject.subject]
+    else:
+        value = [settings.value_format, f"{shape.topic}-value"]
+    document = {
+        "key": list(shape.key_columns),
+        "keyFormat": shape.key_format,
+        "value": value,
+        "timestamp": [shape.timestamp_column, shape.timestamp_default],
+        "pinnedVersion": shape.subject.version if shape.subject is not None else None,
+    }
+    return sha256_hex(canonical_bytes(document))[:16]
+
+
 class KafkaTarget:
     """The Kafka sink's checked settings, handing out one sink per stream.
 
@@ -951,8 +1097,7 @@ class KafkaSink:
         self._since_age = 0
         self._fingerprint = ""
         self._info: Optional[TopicInfo] = None
-        self._limits: Tuple[Tuple[str, int, bool], ...] = ()
-        self._retention: Optional[int] = None
+        self._times = TimeGuard(shape.topic, None, owner.clock)
         self._serialize: Optional[ValueSerializer] = None
         self._text = False
         self._producer: Optional[TxnProducer] = None
@@ -1026,8 +1171,7 @@ class KafkaSink:
         if callable(identify):
             identify(self.client_name)
         self._info, created = self._topic(broker)
-        self._limits = self._limits_of(self._info)
-        self._retention = _time_limit(self._info)
+        self._times = TimeGuard(shape.topic, self._info, self._owner.clock)
         self._serialize = self._serializer()
         # Without a registry a value is its compact JSON, which the builder writes itself.
         self._text = self._settings.registry is None
@@ -1198,7 +1342,7 @@ class KafkaSink:
         done = 0
         if not self._paced:
             done = min(max(self._done - self._seq, 0), len(values))
-            self._check_times(batch.timestamps[done:], batch.rows[done:])
+            self._times.check(batch.timestamps[done:], batch.rows[done:])
         return batch, values, done
 
     def _dispatch(self, batch: RecordBatch, values: List[Optional[bytes]], done: int) -> None:
@@ -1289,47 +1433,7 @@ class KafkaSink:
 
     def _topic(self, broker: Broker) -> Tuple[TopicInfo, bool]:
         """The stream's topic, checked, and whether this delivery created it."""
-        shape, settings = self.shape, self._settings
-        info = broker.describe(shape.topic)
-        created = info is None
-        # The metadata `describe` read names the brokers, so this is the cluster the topic is on.
-        brokers = broker.brokers()
-        if info is None:
-            info = broker.create(
-                shape.topic,
-                partitions=settings.partitions,
-                replication_factor=_replication_factor(
-                    shape.topic, settings.replication_factor, brokers
-                ),
-                configs={
-                    "retention.ms": str(settings.retention_ms),
-                    "retention.bytes": str(UNLIMITED),
-                    **(
-                        {"min.insync.replicas": str(DURABLE_MIN_INSYNC)}
-                        if _durable(brokers)
-                        else {}
-                    ),
-                    **({"cleanup.policy": "compact"} if shape.compacted else {}),
-                },
-            )
-        if info.configs.get("message.timestamp.type") == "LogAppendTime":
-            raise FluxError(
-                FLX_3514,
-                f"topic {shape.topic!r} has message.timestamp.type=LogAppendTime, which would "
-                "replace each record's event time with the time of the write; set it to "
-                "CreateTime, or choose another topic with --sink-opt topic.EXPOSE=NAME",
-            )
-        if shape.compacted and "compact" not in info.configs.get("cleanup.policy", ""):
-            raise FluxError(
-                FLX_3514,
-                f"topic {shape.topic!r} holds a snapshot and is not compacted "
-                f"(cleanup.policy={info.configs.get('cleanup.policy', 'delete')}); set "
-                "cleanup.policy=compact, or choose another topic with --sink-opt topic.EXPOSE=NAME",
-            )
-        _refuse_size_limit(shape.topic, info)
-        _refuse_weak_durability(shape.topic, info, brokers)
-        _warn_unreported(shape.topic, info)
-        return info, created
+        return checked_topic(broker, self._settings, self.shape)
 
     def _serializer(self) -> ValueSerializer:
         settings = self._settings
@@ -1352,64 +1456,6 @@ class KafkaSink:
         )
 
     # -- sending -----------------------------------------------------------------
-
-    def _limits_of(self, info: TopicInfo) -> Tuple[Tuple[str, int, bool], ...]:
-        """The topic's timestamp limits that are numbers: ``(name, limit, how late is refused)``."""
-        found = []
-        for name, late in (
-            ("message.timestamp.before.max.ms", True),
-            ("message.timestamp.after.max.ms", False),
-        ):
-            limit = info.configs.get(name)
-            if limit is not None and limit.lstrip("-").isdigit():
-                found.append((name, int(limit), late))
-        return tuple(found)
-
-    def _check_times(self, stamps: Sequence[int], rows: Sequence[int]) -> None:
-        """``FLX-3514`` for the first of an unpaced batch's records the topic would refuse.
-
-        The wall clock is read once for the batch, which takes milliseconds to send against
-        limits that are hours; the records are looked at one by one only when the batch's
-        earliest or latest time is out of bounds, to name the first that is.
-        """
-        if not stamps:
-            return
-        if not self._limits and self._retention is None and min(stamps) > 0:
-            return
-        low, high = min(stamps), max(stamps)
-        now = self._wall_ms()
-        if low > 0 and not any(
-            (now - low > limit) if late else (high - now > limit) for _, limit, late in self._limits
-        ):
-            if self._retention is None or now - low <= self._retention - RETENTION_MARGIN_MS:
-                return
-        for stamp, row in zip(stamps, rows, strict=True):
-            self._check_time(stamp, row, now)
-
-    def _wall_ms(self) -> int:
-        """The wall clock when a time limit or the topic's retention needs it, else 0."""
-        if self._limits or self._retention is not None:
-            return self._owner.clock.wall_ms()
-        return 0
-
-    def _check_time(self, stamp: int, row: int, now: int) -> None:
-        """``FLX-3514`` when a record at *stamp* would be refused, or misread, at wall time *now*."""
-        if stamp <= 0:
-            raise FluxError(
-                FLX_3514,
-                f"topic {self.shape.topic!r}: the record of row {row} is at or before "
-                "1970-01-01T00:00:00Z; brokers refuse a negative timestamp and a producer reads "
-                "0 as the current time; run a window that starts after it",
-            )
-        _refuse_expired(self.shape.topic, self._retention, row, stamp, now)
-        for name, limit, late in self._limits:
-            if (now - stamp > limit) if late else (stamp - now > limit):
-                raise FluxError(
-                    FLX_3514,
-                    f"topic {self.shape.topic!r}: the record of row {row} is outside "
-                    f"{name}={limit}; configure the topic for a backfill (a larger limit) or run "
-                    "a window nearer the present",
-                )
 
     def _begin(self) -> None:
         assert self._producer is not None
@@ -1508,7 +1554,7 @@ class KafkaSink:
             return
         # Every record is held already: refuse the oldest one before the first wait, not after it.
         oldest = min((records[index] for index in remaining), key=lambda r: r.timestamp_ms)
-        self._check_time(oldest.timestamp_ms, oldest.row, self._wall_ms())
+        self._times.check_one(oldest.timestamp_ms, oldest.row, self._times.wall_ms())
         pacer = Pacer(self._settings.pace, monotonic=clock.monotonic, sleep=clock.sleep)
         pacer.start(scheduled[remaining[0]])
         every = self._settings.commit_interval
@@ -1521,7 +1567,7 @@ class KafkaSink:
                 self._commit(position, complete=False)
             pacer.wait(due)
             # A paced stream reads the wall clock for each record, since it waits between them.
-            self._check_time(record.timestamp_ms, record.row, self._wall_ms())
+            self._times.check_one(record.timestamp_ms, record.row, self._times.wall_ms())
             self._send(record.key, value, record.timestamp_ms, record.headers)
             position += 1
 
@@ -1555,27 +1601,8 @@ class KafkaSink:
         self._pending = []
 
     def _settings_fingerprint(self) -> str:
-        """The first 16 hex digits of a digest of what decides a record's bytes besides its row.
-
-        The key columns and format, and the value form: plain JSON, or the registry's value format
-        and subject (never the schema's id, which a registry hands out by its own count).
-        """
-        shape, settings = self.shape, self._settings
-        value: Any
-        if settings.registry is None:
-            value = "json"
-        elif shape.subject is not None:
-            value = [shape.subject.value_format.lower(), shape.subject.subject]
-        else:
-            value = [settings.value_format, f"{shape.topic}-value"]
-        document = {
-            "key": list(shape.key_columns),
-            "keyFormat": shape.key_format,
-            "value": value,
-            "timestamp": [shape.timestamp_column, shape.timestamp_default],
-            "pinnedVersion": shape.subject.version if shape.subject is not None else None,
-        }
-        return sha256_hex(canonical_bytes(document))[:16]
+        """See :func:`settings_fingerprint`."""
+        return settings_fingerprint(self.shape, self._settings)
 
     # -- the receipt -------------------------------------------------------------
 
