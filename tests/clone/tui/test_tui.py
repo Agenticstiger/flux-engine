@@ -20,11 +20,13 @@ import time
 import tomllib
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Awaitable, Callable, List, Tuple
+from typing import Any, Awaitable, Callable, Iterator, List, Tuple
 
 import pytest
 
 pytest.importorskip("textual")
+
+from textual.widgets import DataTable  # noqa: E402
 
 from flux_engine.api.stages import StageResult  # noqa: E402
 from flux_engine.cli import main  # noqa: E402
@@ -105,6 +107,31 @@ async def _said(pilot: Any, prefix: str) -> str:
     """The message line once it starts with *prefix*, after at most 30 seconds; else as it stands."""
     await _until(pilot, lambda: bool(pilot.app.last_message.startswith(prefix)))
     return str(pilot.app.last_message)
+
+
+def _clone_ready(directory: Path, seconds: float = 90.0) -> None:
+    """Wait until the clone in *directory* can be steered: its writer holds it, it reads as a clone the list
+    shows, and its writer has said who it is.
+
+    A writer takes the directory's lock as it starts to make the directory, before it is a clone the list can
+    read. A list read in that moment is empty, so the palette answers "no clone to act on" and writes no
+    request: the lock alone does not say the clone is ready.
+    """
+    from flux_engine.clone import browse
+    from flux_engine.clone.control import liveness, read_live
+
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            if liveness(directory) != "stopped" and read_live(directory) is not None:
+                found = browse.find_clones(directory.parent, include_root=True)
+                if Path(directory.name) in found.clones:
+                    browse.read_clone(directory)
+                    return
+        except Exception:
+            pass
+        time.sleep(0.05)
+    pytest.fail(f"the clone in {directory} was not ready in {seconds:g} s")
 
 
 async def _live(pilot: Any, directory: Path, surface: str) -> Any:
@@ -676,8 +703,6 @@ def test_a_hostile_stream_name_is_shown_escaped(
 def test_the_palette_steers_a_running_detached_clone(
     world: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from flux_engine.clone.control import liveness
-
     # The palette waits 3 seconds for the clone to acknowledge a request and then shows the state it has
     # seen. A clone on a runner shared with other jobs can take longer, so the wait is a deadline here.
     monkeypatch.setattr(_model, "ACTION_WAIT_SECONDS", 30.0)
@@ -706,16 +731,7 @@ def test_the_palette_steers_a_running_detached_clone(
         start_new_session=True,
     )
     try:
-        deadline = time.monotonic() + 90
-        while time.monotonic() < deadline:
-            try:
-                if liveness(root / "running") != "stopped":
-                    break
-            except Exception:
-                pass
-            time.sleep(0.2)
-        else:
-            pytest.fail("the clone did not start")
+        _clone_ready(root / "running")
         app = CloneApp(root)
         states: List[str] = []
 
@@ -723,7 +739,7 @@ def test_the_palette_steers_a_running_detached_clone(
             await _command(pilot, "pause")
             states.append(await _said(pilot, "pause: the clone is paused"))
             live = await _live(pilot, root / "running", "tui")
-            assert live is not None and live.surface == "tui", live
+            assert live is not None and live.surface == "tui", (live, app.last_message)
             await _command(pilot, "speed x60")
             states.append(await _said(pilot, "speed: the clone is"))
             await _command(pilot, "stop")
@@ -738,6 +754,75 @@ def test_the_palette_steers_a_running_detached_clone(
         if child.poll() is None:
             os.killpg(child.pid, signal.SIGKILL)
             child.wait()
+
+
+# -- a clone whose writer has the directory and has not finished making it ----------------------------
+
+
+@pytest.fixture
+def unfinished(world: Path, tmp_path: Path) -> Iterator[Tuple[Path, Path, Path]]:
+    """A root holding a clone whose writer lock is held while its ``clone.json`` is not there yet.
+
+    That is the moment a starting writer takes the directory's lock, before the directory is a clone the
+    list can read. The fixture yields the root, the clone's directory and where ``clone.json`` waits;
+    the test puts it back when the writer is to be done.
+    """
+    import fcntl
+
+    root = tmp_path / "unfinished"
+    shutil.copytree(world, root)
+    clone = root / "library"
+    waiting = tmp_path / "clone.json.waiting"
+    shutil.move(str(clone / "clone.json"), str(waiting))
+    descriptor = os.open(clone, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    fcntl.flock(descriptor, fcntl.LOCK_EX)
+    try:
+        yield root, clone, waiting
+    finally:
+        os.close(descriptor)
+
+
+@posix_only
+def test_a_clone_whose_writer_holds_its_directory_but_is_not_readable_yet_is_not_to_act_on(
+    unfinished: Tuple[Path, Path, Path],
+) -> None:
+    """The lock says running, the list is empty, and the palette writes no request.
+
+    This is what a steering test sees when it starts as soon as the lock is held, so it must wait for more.
+    """
+    from flux_engine.clone.control import liveness
+
+    root, clone, _ = unfinished
+    assert liveness(clone) == "running"
+    seen: dict = {}
+
+    async def script(pilot: Any) -> None:
+        await _command(pilot, "pause")
+        seen["message"] = pilot.app.last_message
+        seen["rows"] = pilot.app.query_one(DataTable).row_count
+
+    _drive(CloneApp(root), script)
+    assert seen == {"message": "no clone to act on", "rows": 0}
+
+
+@posix_only
+def test_the_wait_for_a_clone_holds_until_it_is_readable_and_has_said_who_its_writer_is(
+    unfinished: Tuple[Path, Path, Path],
+) -> None:
+    root, clone, waiting = unfinished
+    with pytest.raises(pytest.fail.Exception, match="was not ready"):
+        _clone_ready(clone, seconds=0.5)
+    shutil.move(str(waiting), str(clone / "clone.json"))
+    _clone_ready(clone, seconds=5)
+    seen: dict = {}
+
+    async def script(pilot: Any) -> None:
+        await _command(pilot, "pause")
+        seen["listed"] = pilot.app.query_one(DataTable).row_count
+        seen["message"] = pilot.app.last_message
+
+    _drive(CloneApp(root), script)
+    assert seen["listed"] == 1 and seen["message"] != "no clone to act on", seen
 
 
 # -- cold path and the extra ---------------------------------------------------------------------
