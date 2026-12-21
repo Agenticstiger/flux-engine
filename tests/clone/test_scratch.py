@@ -26,8 +26,8 @@ from typing import Any, List
 import pytest
 
 from flux_engine.clone import replay_clone
-from flux_engine.clone import scratch as scratch_mod
 from flux_engine.core.errors import FluxError
+from flux_engine.stages import _scratch as scratch_mod
 from tests.clone._recorded import Recorded, build
 
 pytestmark = [
@@ -62,16 +62,6 @@ with scratch_directory() as held:
     print(held, flush=True)
     sys.stdin.read()
 """
-
-
-@pytest.fixture
-def temp_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A temporary directory of the test's own, for this process and every child it starts."""
-    root = tmp_path / "tmp"
-    root.mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", str(root))
-    monkeypatch.setenv("TMPDIR", str(root))
-    return root
 
 
 def _scratch_dirs(root: Path) -> List[str]:

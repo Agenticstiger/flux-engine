@@ -34,6 +34,7 @@ whichever gate produced it. See ``tests/flux_examples.py``.
 
 from __future__ import annotations
 
+import tempfile
 from pathlib import Path
 from typing import Tuple
 
@@ -187,3 +188,13 @@ def beyond_the_lifetime_budget(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(ledger_ceiling, "check_stated_loss", lambda loss, *, where: None)
     monkeypatch.setattr(ledger_ceiling, "check_budget", lambda *args, **kwargs: None)
+
+
+@pytest.fixture
+def temp_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A temporary directory of the test's own, for this process and every child it starts."""
+    root = tmp_path / "tmp"
+    root.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(root))
+    monkeypatch.setenv("TMPDIR", str(root))
+    return root
