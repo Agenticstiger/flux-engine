@@ -25,7 +25,7 @@ root, a clone's detail, the `:` palette for pause, resume, speed and stop as the
 the keys, and `--read-only`, also spelled `--readonly`); the server tools and the palette entries for fork, export and
 collect (the amendment of 2026-12-17 below). The server has no tool for `verify` yet.
 
-**Not built:** `--local` (the Kafka target is built: the amendment of 2026-12-21 below); and the badge's "verified", which waits for a run that records a privacy receipt.
+**Not built:** `--local` for a resume or through MCP (`--local` on `up` and the Kafka target are built: the amendments of 2026-12-21 below); and the badge's "verified", which waits for a run that records a privacy receipt.
 
 ## Context
 
@@ -99,9 +99,10 @@ performed). The receipts, with versions and licences, are in the change that add
   audience gate. A file target ends with a progress line naming its last tick and the head through it, and resume
   refuses a file whose progress line the clone's leaves do not match.
 - **`--local`** with a Kafka target may start a single-node broker on the person's machine: through the Docker
-  command line, with a list of arguments and never a shell, from an image pinned by digest; it prints the command and
-  the address it will use and asks before it runs it, unless `--yes`. Testcontainers is used only once its licence is
-  checked, as an optional extra. Nothing starts a container for a person who did not ask.
+  command line, with a list of arguments and never a shell, from an image pinned by digest; it prints the commands and
+  the address it will use and asks before it runs them, unless `--yes`. Testcontainers is not used: its start-script
+  pattern is adapted (the amendment of 2026-12-21 on the local broker). Nothing starts a container for a person who did
+  not ask.
 - **Output.** Every verb has `--json`, the envelope of RESULT-SPEC; human output stays short and prints `next:` hints
   on standard error, which `FLUX_NO_PROGRESS` silences. `--to -` and `--json` both write standard output, so together
   they are a usage error.
@@ -407,7 +408,7 @@ its description and is reviewed against this table before it merges.
   when its durability is too weak (`FLX-3514`); the progress topic is refused unless its `cleanup.policy` is `compact`
   alone and it has one partition. These are the sink's own checks, called from both, not copied.
 - **Not built.** Values are plain JSON: `registry` is refused for a clone, and so is `pace`, since the clone sets its
-  own; `commit-every` is read and ignored, since a tick is one transaction. `--local` is the next change. The MCP server gets no `to`: a client must not name a broker, and a Kafka target
+  own; `commit-every` is read and ignored, since a tick is one transaction. `--local` is built: the amendment below. The MCP server gets no `to`: a client must not name a broker, and a Kafka target
   is reached only through a clone the person started, with the person's options and environment. Credentials are the
   environment variables the `-env` options name; a password given as an option is refused and never echoed.
 - **Limits.** The gate is checked before the clone directory is made, as above. Every other refusal (a topic that would
@@ -441,3 +442,69 @@ its description and is reviewed against this table before it merges.
   gate refuses a run with no grade before a topic is made and, in `clone up`, before the clone directory is made (the
   genesis run stays, as a record of its own). Denial of service (a topic that would delete the stream, or a
   progress topic that can be compacted away): each is refused before a record is sent.
+
+## Amendment of 2026-12-21: a local broker for a Kafka target
+
+- **Status.** Built: `fluxsim clone up --local`, with `--yes`, starts one Apache Kafka broker in Docker for the run and
+  removes it when the run ends. It takes the place of `--to kafka:HOST:PORT` (the two together are a usage error), and
+  `--to-opt` still gives the target's settings, except those for something the broker does not have: a login, TLS, a
+  registry or more than one replica are refused before anything runs. It is for the command line and Python; the MCP
+  server and the facade take neither `--local` nor a target. `clone resume --local` is refused with a message: the broker
+  is gone with the run, and a resume goes to a broker of your own with `--to kafka:HOST:PORT`, which is sent the clone's
+  ticks from the first. It needs a Docker daemon on a local unix socket, so Linux or macOS.
+- **What starts.** `docker run` as a list of arguments, never a shell, of `apache/kafka:4.4.0` pinned by digest, the image
+  the sink's container tests run. The container is named from a random id of its own and carries the label
+  `flux.local-broker` with it. It mounts nothing, may not gain privileges (`no-new-privileges`, all capabilities
+  dropped) and has a memory limit of 1 GiB, with a JVM heap of at most 512 MiB so the broker is not killed for the limit.
+  Its client port is published as `127.0.0.1::9092`: the loopback interface and a host port Docker picks, so no port
+  another stack uses is taken. The address is printed when the broker is up. The container is on a user-defined bridge
+  network made for the run (`docker network create`, labelled with the run id), so no other container is on its network
+  and its unpublished listeners, the controller and the inter-broker one, cannot be reached from other networks. The
+  client port is published, and Docker keeps a published port reachable by container address from other networks
+  (measured on Docker Desktop 29.4.1: a container on the default network and one on another user-defined network
+  connect to it, and neither connects to an unpublished listener). The broker takes plaintext with no login, like the
+  sink's own local test brokers; the confirmation says so. A daemon on another host is refused: a `DOCKER_HOST`, or a
+  docker context in use, whose endpoint is not a local socket, and a context that cannot be read. The confirmation names
+  the endpoint in use. On an engine older than 28.0, other than Docker Desktop, it also warns that before 28.0 a host on
+  the same network segment could connect to a port mapped on a loopback address on Linux: the release notes of Docker
+  Engine 28.0.0 list that as a security fix (moby/moby#49325).
+- **The port handshake.** A broker tells its clients its own address, and that address holds the port, which is known
+  only once the container is up. So the container starts with a command that waits for a start script, `docker port`
+  gives the host port, and the script is written into the container with `docker exec -i`, its text going through
+  standard input and made of constants and one integer. The script sets the advertised listener and the container goes on
+  into the image's own entrypoint. The wait for the script has a deadline of 60 s of its own, so a container whose script
+  never arrives ends by itself even when the process that started it is killed and cannot remove it; it then stays as a
+  stopped container, which `docker rm` removes. The start-script handshake is the pattern of testcontainers-python
+  (Apache-2.0); it is adapted, not used as a dependency, because that library pins an image by tag and drives Docker
+  through its SDK, and this ADR asks for the command line and a digest.
+- **Order.** Everything that needs no Docker and no genesis run comes first: a call with nobody to ask, a command line
+  with no terminal and no `--yes`, the built-in demo world (it has no privacy grade, so the gate would refuse it with
+  `FLX-3512`: a bundle whose Simulation pins a profile is needed), and the options of the target. Then the audience gate,
+  which is the Kafka target's, unchanged, after the genesis run it reads, which a refusal leaves as it is. A refused run
+  starts no container and does not look for Docker. A detached start asks before the gate, since the child makes the run
+  the gate reads, and the child then refuses. Then Docker is looked for (a missing or broken command, a daemon that does
+  not answer and a call that hangs are each a refusal that names the way out), the commands and the address are shown, and
+  the person agrees: at a terminal by answering y or yes, and anything else is a no; with `--yes`, which shows them and
+  does not ask. A decline, like a missing Docker, leaves the genesis run and no clone. An image that is not on the machine
+  is pulled as one of the commands that were shown, never silently. The read-only calls that look at Docker and at the
+  container are named in the confirmation. Then the container starts and is awaited with a metadata request until it
+  answers (90 s), and the clone runs.
+- **Removal.** The container is removed by the id Docker returned for it (`docker rm -f -v`), and then its network by
+  the id Docker returned for that (`docker network rm`; a network with the container still on it cannot go), on the ways
+  out a process can take: the run ending, a refusal, an error, and an interrupt, a termination or a hang-up signal, which end the run as
+  an exit. The first of those signals does that; later ones, and any that arrive while the removal runs, are ignored, so
+  the removal is not cut short. A signal that was ignored when the command began (`nohup` ignores a hang-up) stays
+  ignored. A removal that fails keeps the id and says how to do it by hand. A container or a network that Docker made and
+  could not start, or whose creation was cut short, has no id to give, and is removed by its own exact name (the
+  container first); if the daemon was still making the container, it ends on its own deadline and stays as a stopped container. A process that is killed outright cannot
+  remove the broker: the container then runs until it is removed with `docker rm -f -v ID`, and the label and the name
+  find it, and `docker network rm` removes the network.
+- **A detached start.** `up` with `detach` asks in the process the person is at, and hands the child `--local --yes`. The
+  child that runs the clone starts the broker with a name of its own (the confirmation shows `<run>` for it), owns it for
+  as long as the clone runs and removes it when it ends; the process that handed the run over starts and removes nothing,
+  so it ending early leaves the broker to the child that still uses it. The parent waits longer for the child's first
+  acknowledgement, since the child may pull the image first. The child's standard error is not kept, so a removal that
+  fails at its end shows nobody the hand-removal command: the label finds the container.
+- **Limits.** The broker is for trying a clone's Kafka target on one machine, not for keeping a clone's rows: it is gone
+  when the run ends. While it runs, any user of the machine, and a container on another network that connects to the published port by the
+  broker's container address, can read what the run sends. The threat-model row for an unexpected image or command stands, and a test pins the whole argument list.

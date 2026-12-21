@@ -3615,6 +3615,21 @@
         "choices": null
       },
       {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "--local"
+        ],
+        "dest": "local",
+        "nargs": 0,
+        "const": "True",
+        "default": "False",
+        "type": null,
+        "required": false,
+        "help": "refused: the broker of clone up --local is removed when the run ends, so a resume has none to come back to; give --to kafka:HOST:PORT on a broker of your own",
+        "metavar": null,
+        "choices": null
+      },
+      {
         "class": "_AppendAction",
         "option_strings": [
           "--to-opt"
@@ -3945,7 +3960,7 @@
     "class": "_FluxArgumentParser",
     "prog": "fluxsim clone up",
     "usage": null,
-    "description": "Run the bundle's genesis itself (the built-in demo world when there is no bundle), record its run in the clone, start the clone and keep it running until `fluxsim clone stop`, a signal, --ticks or --until; with neither of the last two it needs a --pace other than max. A target (--to) receives each tick only after the tick is committed in the clone directory: standard output and a file get one JSON line per row, naming its stream, tick and columns, and a file ends with a progress line naming its last tick and the head through it; `kafka:HOST:PORT` (with --to-opt) gets one transaction a tick that holds the rows and the clone's progress. `clone resume --to` refuses a file or a progress record that the clone's leaves do not match.",
+    "description": "Run the bundle's genesis itself (the built-in demo world when there is no bundle), record its run in the clone, start the clone and keep it running until `fluxsim clone stop`, a signal, --ticks or --until; with neither of the last two it needs a --pace other than max. A target (--to) receives each tick only after the tick is committed in the clone directory: standard output and a file get one JSON line per row, naming its stream, tick and columns, and a file ends with a progress line naming its last tick and the head through it; `kafka:HOST:PORT` (with --to-opt) gets one transaction a tick that holds the rows and the clone's progress; --local starts a Kafka broker in Docker for the run and removes it afterwards. `clone resume --to` refuses a file or a progress record that the clone's leaves do not match.",
     "epilog": null,
     "formatter_class": "_HelpFormatter",
     "defaults": {
@@ -3963,6 +3978,10 @@
       {
         "command": "fluxsim clone up ./library --clone-dir ./clone --ticks 30 --to ./rows.ndjson",
         "note": "the same into a file, which ends in a line naming the last tick and its head"
+      },
+      {
+        "command": "fluxsim clone up ./bundle --profile profile.yaml --ticks 30 --local \\\n    --to-opt audience=internal",
+        "note": "the same into a Kafka broker that Docker runs for this run and removes after it"
       }
     ],
     "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
@@ -4040,6 +4059,36 @@
         "required": false,
         "help": "where rows go besides the clone directory: - for standard output, a file path, or kafka:HOST:PORT; each tick is relayed once it is committed. A file or standard output gets one JSON line per row naming its stream, tick and columns. Kafka gets one transaction a tick, holding the rows of every stream and the clone's progress on its own compacted topic. It needs --to-opt audience=internal or audience=external, and a bundle whose Simulation pins a profile: a run that pins none, such as the built-in demo world, has no privacy grade and is refused with FLX-3512",
         "metavar": "TARGET",
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "--local"
+        ],
+        "dest": "local",
+        "nargs": 0,
+        "const": "True",
+        "default": "False",
+        "type": null,
+        "required": false,
+        "help": "start one Apache Kafka broker in Docker for this run, in place of --to kafka:HOST:PORT, and remove it when the run ends. It publishes one port on 127.0.0.1 (Docker picks the host port), runs a pinned image on a network of its own, mounts nothing, takes plaintext with no login (a container on another network can still connect to the published port by the broker's container address), and is started only after the commands are shown and you agree (or --yes). Everything --to kafka: needs still applies: --to-opt audience=, and a bundle whose Simulation pins a profile with --profile FILE (the built-in demo world is refused). Settings for a login, TLS, a registry or more than one replica are refused. Needs Docker on a local unix socket (Linux or macOS) and the [kafka] extra; the broker is gone when the run ends, so the clone cannot be resumed against it",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "--yes"
+        ],
+        "dest": "yes",
+        "nargs": 0,
+        "const": "True",
+        "default": "False",
+        "type": null,
+        "required": false,
+        "help": "agree to the commands --local shows, and do not ask (needed where there is no terminal)",
+        "metavar": null,
         "choices": null
       },
       {

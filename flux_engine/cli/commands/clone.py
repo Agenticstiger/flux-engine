@@ -10,6 +10,7 @@ import argparse
 import dataclasses
 import os
 import shlex
+import sys
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from flux_engine.cli._args import (
@@ -50,6 +51,11 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
         Example(
             "fluxsim clone up ./library --clone-dir ./clone --ticks 30 --to ./rows.ndjson",
             "the same into a file, which ends in a line naming the last tick and its head",
+        ),
+        Example(
+            "fluxsim clone up ./bundle --profile profile.yaml --ticks 30 --local \\\n"
+            "    --to-opt audience=internal",
+            "the same into a Kafka broker that Docker runs for this run and removes after it",
         ),
     ),
     "clone tui": (
@@ -190,6 +196,21 @@ _TO_HELP = (
     "compacted topic. It needs --to-opt audience=internal or audience=external, and a bundle "
     "whose Simulation pins a profile: a run that pins none, such as the built-in demo world, has "
     "no privacy grade and is refused with FLX-3512"
+)
+_LOCAL_HELP = (
+    "start one Apache Kafka broker in Docker for this run, in place of --to kafka:HOST:PORT, and "
+    "remove it when the run ends. It publishes one port on 127.0.0.1 (Docker picks the host "
+    "port), runs a pinned image on a network of its own, mounts nothing, takes plaintext with no "
+    "login (a container on another network can still connect to the published port by the "
+    "broker's container address), and is started only after the commands are shown and you "
+    "agree (or --yes). Everything --to kafka: needs still applies: --to-opt "
+    "audience=, and a bundle whose Simulation pins a profile with --profile FILE (the built-in "
+    "demo world is refused). Settings for a login, TLS, a registry or more than one replica are "
+    "refused. Needs Docker on a local unix socket (Linux or macOS) and the [kafka] extra; the "
+    "broker is gone when the run ends, so the clone cannot be resumed against it"
+)
+_YES_HELP = (
+    "agree to the commands --local shows, and do not ask (needed where there is no terminal)"
 )
 _TO_OPT_HELP = (
     "a setting of a Kafka --to target, repeatable, as --sink-opt of fluxsim run takes them "
@@ -383,6 +404,14 @@ def _add_resume_parser(
     _add_stop(resume_p)
     resume_p.add_argument("--to", default=None, metavar="TARGET", help=_TO_HELP)
     resume_p.add_argument(
+        "--local",
+        action="store_true",
+        help=(
+            "refused: the broker of clone up --local is removed when the run ends, so a resume "
+            "has none to come back to; give --to kafka:HOST:PORT on a broker of your own"
+        ),
+    )
+    resume_p.add_argument(
         "--to-opt", action="append", type=_to_opt_type, metavar="KEY=VALUE", help=_TO_OPT_HELP
     )
     _add_wait(resume_p)
@@ -527,7 +556,8 @@ def _add_up_parser(
             "standard output and a file get one JSON line per row, naming its stream, tick and "
             "columns, and a file ends with a progress line naming its last tick and the head "
             "through it; `kafka:HOST:PORT` (with --to-opt) gets one transaction a tick that holds "
-            "the rows and the clone's progress. `clone resume --to` refuses a file or a progress "
+            "the rows and the clone's progress; --local starts a Kafka broker in Docker for the "
+            "run and removes it afterwards. `clone resume --to` refuses a file or a progress "
             "record that the clone's leaves do not match."
         ),
     )
@@ -545,6 +575,8 @@ def _add_up_parser(
     )
     _add_genesis_scale(up_p)
     up_p.add_argument("--to", default=None, metavar="TARGET", help=_TO_HELP)
+    up_p.add_argument("--local", action="store_true", help=_LOCAL_HELP)
+    up_p.add_argument("--yes", action="store_true", help=_YES_HELP)
     up_p.add_argument(
         "--to-opt", action="append", type=_to_opt_type, metavar="KEY=VALUE", help=_TO_OPT_HELP
     )
@@ -1005,7 +1037,15 @@ def _checkpoints_text(held: Any) -> str:
     return ", ".join(str(tick) for tick in held.checkpoints) or "none"
 
 
+_RESUME_LOCAL_REFUSAL = (
+    "--local is for clone up: its broker is removed when the run ends, so a resume has none to "
+    "come back to. Resume with --to kafka:HOST:PORT on a broker of your own"
+)
+
+
 def _cmd_clone_resume(args: argparse.Namespace) -> int:
+    if args.local:
+        return _usage("clone-resume", _RESUME_LOCAL_REFUSAL, as_json=args.json)
     if args.to == "-" and args.json:
         return _usage("clone-resume", _TO_JSON_REFUSAL)
     from flux_engine.clone.control import liveness
@@ -1167,9 +1207,46 @@ def _cmd_clone_stop(args: argparse.Namespace) -> int:
 _TO_JSON_REFUSAL = "--to - and --json cannot be used together: both write standard output"
 
 
+def _has_terminal() -> bool:
+    """Whether standard input is a terminal that can be asked (it is ``None`` when it is closed)."""
+    return sys.stdin is not None and sys.stdin.isatty()
+
+
+def _local_confirm(yes: bool) -> Callable[[str], bool]:
+    """Show what ``--local`` will run, on standard error, and say whether to go on.
+
+    ``--yes`` agrees. Without it a terminal is asked, and without a terminal nothing is started: a
+    pipe or a job with no one to answer is never taken for a yes.
+    """
+    from flux_engine.clone.run import CloneUsageError
+
+    def confirm(text: str) -> bool:
+        print(text, file=sys.stderr)
+        if yes:
+            return True
+        if not _has_terminal():
+            raise CloneUsageError(
+                "--local asks before it starts a container, and there is no terminal to ask at: "
+                "add --yes to agree to the commands above"
+            )
+        sys.stderr.write("Start it? [y/N] ")
+        sys.stderr.flush()
+        return sys.stdin.readline().strip().lower() in ("y", "yes")
+
+    return confirm
+
+
 def _cmd_clone_up(args: argparse.Namespace) -> int:
     if args.to == "-" and args.json:
         return _usage("clone-up", _TO_JSON_REFUSAL)
+    if args.yes and not args.local:
+        return _usage("clone-up", "--yes agrees to what --local starts: give --local with it")
+    if args.local and not args.yes and not _has_terminal():
+        return _usage(
+            "clone-up",
+            "--local asks before it starts a container, and there is no terminal to ask at: "
+            "add --yes to agree to the commands it will show",
+        )
     result = _stage_call("clone-up", args.clone_dir, lambda: _up(args))
     return _print_result(result, as_json=args.json, next_steps=_up_hints(args, result))
 
@@ -1191,6 +1268,8 @@ def _up(args: argparse.Namespace) -> Any:
         foreground=True,
         scale=args.scale,
         to_options=_kv_pairs(args.to_opt),
+        local=args.local,
+        confirm_local=_local_confirm(args.yes) if args.local else None,
     )
     if not result.success:
         return result

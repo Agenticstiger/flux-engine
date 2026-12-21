@@ -1,6 +1,6 @@
 usage: fluxsim clone resume [-h] [--from {genesis}] [--bundle BUNDLE]
                             [--pace PACE] [--behind {wait,fail}]
-                            [--ticks N | --until T] [--to TARGET]
+                            [--ticks N | --until T] [--to TARGET] [--local]
                             [--to-opt KEY=VALUE] [--wait SECONDS]
                             [--state-dir STATE_DIR] [-j]
                             clone
@@ -54,6 +54,9 @@ options:
                         whose Simulation pins a profile: a run that pins none,
                         such as the built-in demo world, has no privacy grade
                         and is refused with FLX-3512
+  --local               refused: the broker of clone up --local is removed
+                        when the run ends, so a resume has none to come back
+                        to; give --to kafka:HOST:PORT on a broker of your own
   --to-opt KEY=VALUE    a setting of a Kafka --to target, repeatable, as
                         --sink-opt of fluxsim run takes them (audience=,
                         topic-prefix=, key.EXPOSE=, timestamp.EXPOSE=,
