@@ -190,6 +190,7 @@ from flux_engine.generator.dates import (
     unit_of,
     window_in_units,
 )
+from flux_engine.generator.memo_check import MemoKeyMismatch
 from flux_engine.generator.paths import dates_rule_text
 from flux_engine.generator.rates import Rates, thin
 from flux_engine.generator.statistics import DATE_EPOCH_ORDINAL
@@ -5854,7 +5855,7 @@ def apply_rules(
     Under kernel 0.2.0 a slice is set a rule at a time on arrays where the rule allows it
     (:func:`_apply_on_arrays`); anything that path does not take, or meets an error in, is
     set row by row, so what is raised is what the per-row path raises, at the row and rule it
-    raises it for.
+    raises it for. A memo mismatch is no such error: it stops the run.
     """
     if plan.rules is not None and plan.rules.windowed:
         if start != 0 or len(rows) != plan.rows:
@@ -5863,6 +5864,8 @@ def apply_rules(
     if plan.counter_based and rows:
         try:
             done = _apply_on_arrays(plan, rows, start, root, tally)
+        except MemoKeyMismatch:
+            raise  # a defect of the engine, not a reason to take the rows' path
         except Exception:
             done = None
         if done is not None:
@@ -5880,12 +5883,15 @@ def apply_rules_at(
 
     What :func:`apply_rules` makes for rows that need not lie side by side, set a rule at a time on
     arrays (:func:`_apply_on_arrays`). ``None`` where the array path does not take the rows, or
-    meets an error in them: the caller sets each run of rows that count up by one, as a slice.
+    meets an error in them (a memo mismatch excepted, which stops the run): the caller sets each
+    run of rows that count up by one, as a slice.
     """
     if not plan.counter_based or not rows or (plan.rules is not None and plan.rules.windowed):
         return None
     try:
         return _apply_on_arrays(plan, rows, numbers[0], root, None, numbers)
+    except MemoKeyMismatch:
+        raise  # a defect of the engine, not a reason to take the rows' path
     except Exception:
         return None
 

@@ -148,6 +148,7 @@ from flux_engine.generator.history import (
     validity_bound,
     version_valid_on,
 )
+from flux_engine.generator.memo_check import MemoKeyMismatch
 from flux_engine.generator.parent_bounds import deferred_bound
 from flux_engine.generator.paths import CellStreams
 from flux_engine.generator.reference import (
@@ -2066,10 +2067,13 @@ class RelationReader:
         are the rows a slice of one row each would have made. A refusal on a row nothing has read
         is left to the one-row path, which raises it only for a row that is read; so is any other
         failure of the whole pass (a recursion limit, say), which the one-row path may not meet.
+        A memo mismatch is neither: it stops the run.
         """
         memo.filling = True
         try:
             whole = _rows.generate_row_slice(plan, 0, plan.rows, root=self.root)
+        except MemoKeyMismatch:
+            raise  # a defect of the engine, not a refusal a row nobody reads may meet
         except Exception:
             memo.singles = -(1 << 62)  # do not try again
             return False
@@ -2195,6 +2199,8 @@ class RelationReader:
                     # that has a way to make them a slice at a time are made so.
                     self._prefetch_view(view, column, rows)
                     return tuple(self._view_batch(view, column, rows.tolist()))
+            except MemoKeyMismatch:
+                raise  # a defect of the engine, not a row nobody reads that refuses
             except Exception as error:  # a row nobody reads may refuse: that is no reason to stop
                 raise _NoViewTable from error
 
@@ -2684,14 +2690,17 @@ def make_parents_ahead(
 
     For each relationship a rule follows (:func:`followed_relationships`), the parent rows its
     foreign key's own draws pick (:meth:`RelationReader.parents_ahead`) are made in one pass
-    (:meth:`RelationReader.final_rows`). A read ahead never raises: anything it meets is met again,
-    at the row and in the order it always was, when the row reads its parent.
+    (:meth:`RelationReader.final_rows`). A read ahead raises nothing but a memo mismatch, which
+    stops the run: anything else it meets is met again, at the row and in the order it always
+    was, when the row reads its parent.
     """
     for relationship in followed_relationships(plan):
         try:
             parents = reader.parents_ahead(plan, relationship, rows)
             if parents:
                 reader.final_rows(_reached_plan(plan, relationship), parents)
+        except MemoKeyMismatch:
+            raise  # a defect of the engine, not an error the row meets again where it reads
         except Exception:
             continue  # the row's own read raises what it always raised, where it always did
 
