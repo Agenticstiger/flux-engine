@@ -1,8 +1,9 @@
 usage: fluxsim run [-h] [--simulation-id SIMULATION_ID] [--zone ZONE]
                    [--verify] [--ship] [-o OUT_DIR] [--sink NAME:TARGET]
                    [--sink-opt KEY=VALUE]
-                   [--committed-slice EXPOSE_ID=file://PATH] [--update-golden]
-                   [--reason REASON] [--allow-declared-baseline-drift]
+                   [--committed-slice EXPOSE_ID=file://PATH]
+                   [--max-slice-bytes N] [--update-golden] [--reason REASON]
+                   [--allow-declared-baseline-drift]
                    [--signing-key SIGNING_KEY] [--trust-key PATH]
                    [--allow-generator NAME]
                    [--generator-sandbox {auto,seatbelt,bubblewrap,landlock,none}]
@@ -71,10 +72,17 @@ options:
   --committed-slice EXPOSE_ID=file://PATH
                         the committed real-data slice one expose's fidelity
                         check is measured against, as EXPOSE_ID=file://PATH;
-                        repeatable, once per expose; the file holds one JSON
-                        object per line, keyed by the expose's contract column
-                        names (e.g. {"subscriber_id": "s-1", "amount":
-                        "12.50"})
+                        repeatable, once per expose; the file is opened as a
+                        regular file only (a link at its own name, a pipe, a
+                        device and a directory are refused) and read up to
+                        --max-slice-bytes; the file holds one JSON object per
+                        line, keyed by the expose's contract column names
+                        (e.g. {"subscriber_id": "s-1", "amount": "12.50"})
+  --max-slice-bytes N   read at most N bytes of a committed slice and refuse a
+                        larger file (default: 67108864). The file is held
+                        whole and parsed, which takes about ten times its size
+                        in memory for typical records and up to about fifty
+                        for lines of many small containers
   --update-golden       record this run as the golden baseline (requires
                         --reason)
   --reason REASON       why the golden baseline is being updated

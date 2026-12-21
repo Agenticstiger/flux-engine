@@ -69,6 +69,20 @@ def test_verify_points_at_ship_and_carries_the_committed_slices() -> None:
     ]
 
 
+def test_verify_carries_the_slice_bound_to_ship_and_run_carries_it_to_verify() -> None:
+    slices = ["a=file:///x.ndjson"]
+    steps = _steps("verify", {}, run_id="abc123", committed_slice=slices, max_slice_bytes=4096)
+    assert steps == [
+        "fluxsim ship ./bundle --run-id abc123 -o out "
+        "--committed-slice a=file:///x.ndjson --max-slice-bytes 4096"
+    ]
+    plan_and_apply = {"plan": {"run_id": "abc123"}, "apply": {"run_id": "abc123"}}
+    assert _steps("run", plan_and_apply, committed_slice=slices, max_slice_bytes=4096) == [
+        "fluxsim verify ./bundle --run-id abc123 "
+        "--committed-slice a=file:///x.ndjson --max-slice-bytes 4096"
+    ]
+
+
 def test_a_run_names_the_stage_it_stopped_before() -> None:
     plan_and_apply = {"plan": {"run_id": "abc123"}, "apply": {"run_id": "abc123"}}
     assert _steps("run", plan_and_apply) == ["fluxsim verify ./bundle --run-id abc123"]

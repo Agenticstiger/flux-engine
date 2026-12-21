@@ -744,10 +744,11 @@ def test_a_relative_path_is_refused_even_when_the_file_is_there(
     assert "absolute" in str(caught.value)
 
 
-def test_a_very_large_byte_bound_is_refused_not_an_overflow(tmp_path: Path) -> None:
+def test_a_very_large_byte_bound_reads_the_log_without_an_overflow(tmp_path: Path) -> None:
     uri = _write(tmp_path, _base())
+    expected = _counts(uri)
     for bound in (2**50, 2**63, 2**64, 2**70):
-        _refused(uri, limits=OcelLimits(max_bytes=bound))
+        assert _counts(uri, limits=OcelLimits(max_bytes=bound)) == expected
 
 
 def test_a_long_path_is_cut_in_the_message(tmp_path: Path) -> None:

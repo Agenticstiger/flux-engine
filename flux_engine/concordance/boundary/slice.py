@@ -58,7 +58,6 @@ import secrets
 import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import unquote, urlparse
 
@@ -90,6 +89,7 @@ from flux_engine.safeio import UnsafeFileError, json_lines, read_bytes_nofollow
 __all__ = [
     "C2_PREFIX",
     "CommittedState",
+    "DEFAULT_MAX_SLICE_BYTES",
     "MINIMUM_BLINDING_BYTES",
     "SLICE_DIGEST_PREFIX",
     "SliceReference",
@@ -114,6 +114,10 @@ SLICE_DIGEST_PREFIX = b"flux-fidelity-slice/1\x00"
 #: the digest it feeds, a blinding value is guessable, and a guessable
 #: blinding value is no blinding value.
 MINIMUM_BLINDING_BYTES = 32
+
+#: How much of a slice is read when the caller names no bound. The file is held whole and parsed
+#: into rows, which takes about ten times its size in memory, so the bound is a bound on memory.
+DEFAULT_MAX_SLICE_BYTES = 64 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -147,6 +151,14 @@ def _refuse_float(text: str) -> Decimal:
     )
 
 
+def _refuse_constant(name: str) -> Decimal:
+    raise FluxError(
+        FLX_5035,
+        "the slice carries a number that is not finite (NaN or Infinity); numbers are exact "
+        "decimal strings (KERNEL-SPEC §2.1)",
+    )
+
+
 _UNPRINTED = frozenset({"Cc", "Cf", "Zl", "Zp"})
 
 
@@ -163,7 +175,7 @@ def _printable(text: str) -> str:
 def _hardened_text(uri: str, parsed: Any, where: str, max_bytes: int) -> Tuple[str, str]:
     """The text of the regular file a ``file://`` URL names, and its path, or ``FLX-5035``.
 
-    The stricter open of a command that is handed a path by someone else: the URL may hold no
+    The open of every committed slice, whoever handed over the path: the URL may hold no
     control character, no space (a name that holds one is percent-encoded), no ``?`` and no
     ``#``; the last part of the path must not be a link; the name must be a regular file (a
     pipe or a device is refused, never opened for a read that could not end); and no more
@@ -232,13 +244,13 @@ def read_slice(
     to tell which one is wrong. A path is not a record, so naming it takes
     nothing out of the boundary.
 
-    With *max_bytes* the file is opened the stricter way of
-    :func:`_hardened_text`, and at most that many bytes are read. Without it the
-    slice is read as it always was, which is what ``verify`` and ``ship`` rely on.
+    The file is opened the strict way of :func:`_hardened_text`, by every caller: a regular file
+    only (a link, a pipe, a device and a directory are refused), no more than *max_bytes* read
+    (:data:`DEFAULT_MAX_SLICE_BYTES` when ``None``), and a line that names a key twice refused.
     """
     where = f"the committed slice for {expose_id!r}" if expose_id else "the committed slice"
     parsed = urlparse(uri)
-    shown = uri if max_bytes is None else _printable(uri)
+    shown = _printable(uri)
     if parsed.scheme != "file":
         raise FluxError(
             FLX_5035,
@@ -250,24 +262,13 @@ def read_slice(
         )
     if parsed.netloc not in ("", "localhost"):
         raise FluxError(FLX_5035, f"{where} names no host other than localhost: {shown}")
-    if max_bytes is not None:
-        text, path_text = _hardened_text(uri, parsed, where, max_bytes)
-    else:
-        path = Path(unquote(parsed.path))
-        path_text = str(path)
-        try:
-            text = path.read_text(encoding="utf-8")
-        except OSError as exc:
-            raise FluxError(
-                FLX_5035, f"{where} at {path} could not be read: {exc.strerror}"
-            ) from exc
-        except UnicodeDecodeError:
-            raise FluxError(FLX_5035, f"{where} at {path} is not UTF-8 text") from None
-    return _rows_of(text, where, path_text, maximum, uri, strict=max_bytes is not None)
+    bound = DEFAULT_MAX_SLICE_BYTES if max_bytes is None else max_bytes
+    text, path_text = _hardened_text(uri, parsed, where, bound)
+    return _rows_of(text, where, path_text, maximum, uri)
 
 
 def _no_repeated_key(where: str, path: str, number: int) -> Any:
-    """The ``object_pairs_hook`` of the strict read: a line that names a key twice is refused."""
+    """The ``object_pairs_hook`` of the read: a line that names a key twice is refused."""
 
     def hook(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
         seen: Dict[str, Any] = {}
@@ -280,13 +281,13 @@ def _no_repeated_key(where: str, path: str, number: int) -> Any:
     return hook
 
 
-#: How deep a record of the strict read may nest. A record is a row of scalars; the bound is far
+#: How deep a record of a slice may nest. A record is a row of scalars; the bound is far
 #: above any real one and far below what the interpreter can hold.
 _MAX_RECORD_DEPTH = 64
 
 
 def _refuse_odd_record(record: Dict[str, Any], where: str, path: str, number: int) -> None:
-    """Strict read: refuse a record nested past the bound, or whose keys are one key once normalised."""
+    """Refuse a record nested past the bound, or whose keys are one key once normalised."""
     if len({nfc(str(key)) for key in record}) != len(record):
         raise FluxError(FLX_5035, f"{where} at {path} line {number} repeats a key")
     stack: List[Tuple[Any, int]] = [(record, 1)]
@@ -304,7 +305,7 @@ def _refuse_odd_record(record: Dict[str, Any], where: str, path: str, number: in
 
 
 def _rows_of(
-    text: str, where: str, path: str, maximum: Optional[int], uri: str, *, strict: bool = False
+    text: str, where: str, path: str, maximum: Optional[int], uri: str
 ) -> Tuple[List[Row], SliceReference]:
     rows: List[Row] = []
     first_line = 0
@@ -313,14 +314,12 @@ def _rows_of(
         if not line.strip():
             continue
         try:
-            if strict:
-                record = json.loads(
-                    line,
-                    parse_float=_refuse_float,
-                    object_pairs_hook=_no_repeated_key(where, path, number),
-                )
-            else:
-                record = json.loads(line, parse_float=_refuse_float)
+            record = json.loads(
+                line,
+                parse_float=_refuse_float,
+                parse_constant=_refuse_constant,
+                object_pairs_hook=_no_repeated_key(where, path, number),
+            )
         except json.JSONDecodeError as exc:
             raise FluxError(
                 FLX_5035, f"{where} at {path} line {number} is not JSON: {exc.msg}"
@@ -328,15 +327,11 @@ def _rows_of(
         except FluxError:
             raise
         except RecursionError:
-            if not strict:
-                raise
             raise FluxError(
                 FLX_5035,
                 f"{where} at {path} line {number} nests deeper than {_MAX_RECORD_DEPTH} levels",
             ) from None
         except ValueError:
-            if not strict:
-                raise
             raise FluxError(
                 FLX_5035,
                 f"{where} at {path} line {number} holds an integer too long to read",
@@ -346,8 +341,7 @@ def _rows_of(
                 FLX_5035,
                 f"{where} at {path} line {number} is a {type(record).__name__}, not an object",
             )
-        if strict:
-            _refuse_odd_record(record, where, path, number)
+        _refuse_odd_record(record, where, path, number)
         rows.append({nfc(str(key)): value for key, value in record.items()})
         if first_line == 0:
             first_line = number

@@ -204,7 +204,7 @@ more: fluxsim explain FLX-8001  https://agenticstiger.github.io/flux/engine/refe
 
 ## Write a slice
 
-A slice is the committed real-data sample the check is measured against. The file holds one JSON object per line. The keys are the contract's column names. Decimals are strings, such as `"42.5000"`, because a JSON float is refused. The array-per-line form of the run's own `emits/*.ndjson` is refused too. Keep the file outside the bundle directory, since the loader refuses unknown files in it.
+A slice is the committed real-data sample the check is measured against. The file holds one JSON object per line. The keys are the contract's column names. Decimals are strings, such as `"42.5000"`, because a JSON float is refused. The array-per-line form of the run's own `emits/*.ndjson` is refused too. Keep the file outside the bundle directory, since the loader refuses unknown files in it. The slice must be a regular file, not a link, and `verify`, `ship` and `run` read at most `--max-slice-bytes` of it (64 MiB unless you raise it). A line that names a key twice is refused.
 
 Start with four lines that are well formed but do not match the generated rows.
 

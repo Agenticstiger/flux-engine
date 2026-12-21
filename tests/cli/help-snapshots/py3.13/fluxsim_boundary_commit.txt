@@ -48,11 +48,11 @@ options:
                         given, and a different time declared for it is
                         refused; without the option the time the directory
                         holds is used, or the instant of the first commit
-  --max-slice-bytes N   read at most N bytes of the slice and refuse a larger
-                        file (default: 67108864). The file is held whole and
-                        parsed, which takes about ten times its size in memory
-                        for typical records and up to about fifty for lines of
-                        many small containers
+  --max-slice-bytes N   read at most N bytes of a committed slice and refuse a
+                        larger file (default: 67108864). The file is held
+                        whole and parsed, which takes about ten times its size
+                        in memory for typical records and up to about fifty
+                        for lines of many small containers
   --state-dir STATE_DIR
                         run-state directory (default: ./.flux)
   -j, --json            emit machine-readable JSON

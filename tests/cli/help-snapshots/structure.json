@@ -1403,8 +1403,23 @@
         "default": "None",
         "type": "_kv_pair_type",
         "required": false,
-        "help": "the committed real-data slice one expose's fidelity check is measured against, as EXPOSE_ID=file://PATH; repeatable, once per expose; the file holds one JSON object per line, keyed by the expose's contract column names (e.g. {\"subscriber_id\": \"s-1\", \"amount\": \"12.50\"})",
+        "help": "the committed real-data slice one expose's fidelity check is measured against, as EXPOSE_ID=file://PATH; repeatable, once per expose; the file is opened as a regular file only (a link at its own name, a pipe, a device and a directory are refused) and read up to --max-slice-bytes; the file holds one JSON object per line, keyed by the expose's contract column names (e.g. {\"subscriber_id\": \"s-1\", \"amount\": \"12.50\"})",
         "metavar": "EXPOSE_ID=file://PATH",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--max-slice-bytes"
+        ],
+        "dest": "max_slice_bytes",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_slice_bound_type",
+        "required": false,
+        "help": "read at most N bytes of a committed slice and refuse a larger file (default: 67108864). The file is held whole and parsed, which takes about ten times its size in memory for typical records and up to about fifty for lines of many small containers",
+        "metavar": "N",
         "choices": null
       },
       {
@@ -1790,8 +1805,23 @@
         "default": "None",
         "type": "_kv_pair_type",
         "required": false,
-        "help": "the committed real-data slice one expose's fidelity check is measured against, as EXPOSE_ID=file://PATH; repeatable, once per expose; the file holds one JSON object per line, keyed by the expose's contract column names (e.g. {\"subscriber_id\": \"s-1\", \"amount\": \"12.50\"})",
+        "help": "the committed real-data slice one expose's fidelity check is measured against, as EXPOSE_ID=file://PATH; repeatable, once per expose; the file is opened as a regular file only (a link at its own name, a pipe, a device and a directory are refused) and read up to --max-slice-bytes; the file holds one JSON object per line, keyed by the expose's contract column names (e.g. {\"subscriber_id\": \"s-1\", \"amount\": \"12.50\"})",
         "metavar": "EXPOSE_ID=file://PATH",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--max-slice-bytes"
+        ],
+        "dest": "max_slice_bytes",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_slice_bound_type",
+        "required": false,
+        "help": "read at most N bytes of a committed slice and refuse a larger file (default: 67108864). The file is held whole and parsed, which takes about ten times its size in memory for typical records and up to about fifty for lines of many small containers",
+        "metavar": "N",
         "choices": null
       },
       {
@@ -2146,8 +2176,23 @@
         "default": "None",
         "type": "_kv_pair_type",
         "required": false,
-        "help": "the committed real-data slice one expose's fidelity check is measured against, as EXPOSE_ID=file://PATH; repeatable, once per expose; the file holds one JSON object per line, keyed by the expose's contract column names (e.g. {\"subscriber_id\": \"s-1\", \"amount\": \"12.50\"})",
+        "help": "the committed real-data slice one expose's fidelity check is measured against, as EXPOSE_ID=file://PATH; repeatable, once per expose; the file is opened as a regular file only (a link at its own name, a pipe, a device and a directory are refused) and read up to --max-slice-bytes; the file holds one JSON object per line, keyed by the expose's contract column names (e.g. {\"subscriber_id\": \"s-1\", \"amount\": \"12.50\"})",
         "metavar": "EXPOSE_ID=file://PATH",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--max-slice-bytes"
+        ],
+        "dest": "max_slice_bytes",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_slice_bound_type",
+        "required": false,
+        "help": "read at most N bytes of a committed slice and refuse a larger file (default: 67108864). The file is held whole and parsed, which takes about ten times its size in memory for typical records and up to about fifty for lines of many small containers",
+        "metavar": "N",
         "choices": null
       },
       {
@@ -2447,9 +2492,9 @@
         "nargs": null,
         "const": "None",
         "default": "None",
-        "type": "int",
+        "type": "_slice_bound_type",
         "required": false,
-        "help": "read at most N bytes of the slice and refuse a larger file (default: 67108864). The file is held whole and parsed, which takes about ten times its size in memory for typical records and up to about fifty for lines of many small containers",
+        "help": "read at most N bytes of a committed slice and refuse a larger file (default: 67108864). The file is held whole and parsed, which takes about ten times its size in memory for typical records and up to about fifty for lines of many small containers",
         "metavar": "N",
         "choices": null
       },

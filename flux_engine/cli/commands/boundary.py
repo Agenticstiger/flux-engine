@@ -14,6 +14,7 @@ from flux_engine.cli._args import (
     _SIMULATION_ID_HELP,
     _SLICE_FORMAT_HELP,
     _add_json_flag,
+    _add_max_slice_bytes,
     _add_state_dir,
     _kv_pair_type,
     _kv_pairs,
@@ -104,17 +105,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
             "instant of the first commit"
         ),
     )
-    commit_p.add_argument(
-        "--max-slice-bytes",
-        type=int,
-        default=None,
-        metavar="N",
-        help=(
-            "read at most N bytes of the slice and refuse a larger file (default: 67108864). "
-            "The file is held whole and parsed, which takes about ten times its size in memory "
-            "for typical records and up to about fifty for lines of many small containers"
-        ),
-    )
+    _add_max_slice_bytes(commit_p)
     _add_state_dir(commit_p)
     _add_json_flag(commit_p)
 
