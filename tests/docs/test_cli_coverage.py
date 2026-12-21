@@ -38,7 +38,7 @@ pytestmark = pytest.mark.unit
 #: How many commands no tested page runs yet. Lower it when an entry leaves ``NO_EXAMPLE_YET``
 #: because a page now runs the command. Raising it means a command was added with no page,
 #: and the pull request that does that has to say why.
-COMMANDS_WITHOUT_AN_EXAMPLE = 15
+COMMANDS_WITHOUT_AN_EXAMPLE = 8
 
 
 def test_every_command_is_run_by_a_tested_page_or_listed_with_a_reason() -> None:
@@ -431,7 +431,11 @@ def test_the_command_line_passes_on_the_repository_and_lists_on_request(
     assert summary in out
     code, out, err = _run(capsys, "--list")
     assert (code, err) == (0, "")
-    assert all(text in out for text in (summary, "clone start", REASON, "run     README.md:"))
+    # A command that is still on the list shows with its reason, and one that a page runs with where.
+    listed = next(iter(NO_EXAMPLE_YET))
+    assert all(
+        text in out for text in (summary, listed, NO_EXAMPLE_YET[listed], "run     README.md:")
+    )
 
 
 @pytest.mark.parametrize(
