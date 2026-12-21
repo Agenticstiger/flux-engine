@@ -10,20 +10,17 @@
       {
         "column": "aborted_at",
         "leafCount": 100000,
-        "leafFunction": "sha256",
-        "root": "sha256:2834b2a201c612439a8a434812c18ed70b6df0c221b778b12abd33c0fc54528e"
+        "leafFunction": "sha256-keyed/2"
       },
       {
         "column": "amount",
         "leafCount": 100000,
-        "leafFunction": "sha256",
-        "root": "sha256:6e5879ef5244d15b551987c814630a6f6c300836467627053e54907fa6caa573"
+        "leafFunction": "sha256-keyed/2"
       },
       {
         "column": "market",
         "leafCount": 100000,
-        "leafFunction": "sha256",
-        "root": "sha256:bdd2590348dd60da3437dee98137b701bb90c1f88997477b844083d65ff57f89"
+        "leafFunction": "sha256-keyed/2"
       }
     ],
     "checkOrdinal": 1,

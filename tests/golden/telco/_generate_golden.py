@@ -59,10 +59,11 @@ EXPOSE_ID = "payment_recovery_moment"
 #: ``signature`` -- and, since security-3, the sibling ``signer`` block
 #: naming the key that produced it -- is produced by a fresh ephemeral
 #: ed25519 key every ship() call (flux_engine.stages.ship._ephemeral_key),
-#: and ``C2`` commits over those -- none is reproducible across two runs
+#: and ``C2`` commits over those, and each ``C1`` ``root`` is hashed with a secret derived from the
+#: state's blinding value, drawn fresh for each state -- none is the same across two runs
 #: of this generator, and none is part of what the golden is pinning (the
 #: *statistical outcome*, not a wall-clock fact or a throwaway signing key).
-_EXTRA_VOLATILE_FIELDS = frozenset({"committedAt", "signature", "signer", "C2"})
+_EXTRA_VOLATILE_FIELDS = frozenset({"committedAt", "signature", "signer", "C2", "root"})
 
 
 def _masked(document: dict) -> dict:

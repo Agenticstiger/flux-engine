@@ -68,6 +68,7 @@ from flux_engine.concordance.boundary.merkle import (
     LeafFunction,
     category_body,
     commit_column,
+    leaf_secret,
     order_commitments,
     units_body,
     units_body_width,
@@ -550,8 +551,15 @@ def commit_state(
     """
     if ordinal < 0:
         raise FluxError(FLX_5035, "a stateOrdinal is a non-negative counter")
+    refuse_weak_blinding(blinding)
     committed_at_ms = parse_rfc3339_ms(committed_at)
     bodies = _column_bodies(rows, compiled)
+    if len({nfc(name) for name in bodies}) != len(bodies):
+        raise FluxError(
+            FLX_5035,
+            "two columns are named alike once their names are put in Unicode normal form C, "
+            "and a column's secret is taken from that form",
+        )
     commitments = order_commitments(
         [
             commit_column(
@@ -559,6 +567,7 @@ def commit_state(
                 bodies=encoded,
                 padded_to=compiled.block.records.maximum,
                 width=width,
+                secret=leaf_secret(blinding, name),
                 leaf_function=leaf_function,
             )
             for name, (encoded, width) in sorted(bodies.items())

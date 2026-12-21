@@ -27,6 +27,7 @@ from flux_engine.concordance.boundary.merkle import (
     category_body,
     commit_column,
     leaf_preimage,
+    leaf_secret,
     merkle_root,
     order_commitments,
     units_body,
@@ -48,6 +49,7 @@ pytestmark = pytest.mark.unit
 
 BLINDING = bytes(range(32))
 OTHER_BLINDING = bytes(range(1, 33))
+SECRET = leaf_secret(BLINDING, "c")
 
 
 # ---------------------------------------------------------------------------
@@ -58,41 +60,49 @@ OTHER_BLINDING = bytes(range(1, 33))
 def _leaves(bodies: List[bytes | None], width: int) -> List[str]:
     function = Sha256Leaf()
     return [
-        function(leaf_preimage(LeafStatus.PRESENT if b is not None else LeafStatus.NULL, b, width))
-        for b in bodies
+        function(
+            leaf_preimage(
+                LeafStatus.PRESENT if b is not None else LeafStatus.NULL,
+                b,
+                width,
+                secret=SECRET,
+                index=index,
+            )
+        )
+        for index, b in enumerate(bodies)
     ]
 
 
 def test_a_present_zero_a_null_and_a_padding_position_differ(document) -> None:
     width = 4
-    present = leaf_preimage(LeafStatus.PRESENT, units_body(0, width), width)
-    null = leaf_preimage(LeafStatus.NULL, None, width)
-    padding = leaf_preimage(LeafStatus.PADDING, None, width)
+    present = leaf_preimage(LeafStatus.PRESENT, units_body(0, width), width, secret=SECRET, index=0)
+    null = leaf_preimage(LeafStatus.NULL, None, width, secret=SECRET, index=0)
+    padding = leaf_preimage(LeafStatus.PADDING, None, width, secret=SECRET, index=0)
     assert len({present, null, padding}) == 3
 
 
 def test_a_leaf_carries_a_validity_flag(document) -> None:
     width = 2
-    present = leaf_preimage(LeafStatus.PRESENT, units_body(1, width), width)
-    null = leaf_preimage(LeafStatus.NULL, None, width)
+    present = leaf_preimage(LeafStatus.PRESENT, units_body(1, width), width, secret=SECRET, index=0)
+    null = leaf_preimage(LeafStatus.NULL, None, width, secret=SECRET, index=0)
     assert present[-width - 1 : -width] == b"\x01"
     assert null[-width - 1 : -width] == b"\x00"
 
 
 def test_a_leaf_of_the_wrong_width_is_refused() -> None:
     with pytest.raises(FluxError) as caught:
-        leaf_preimage(LeafStatus.PRESENT, b"\x00", 4)
+        leaf_preimage(LeafStatus.PRESENT, b"\x00", 4, secret=SECRET, index=0)
     assert caught.value.code.code == "FLX-5035"
 
 
 def test_a_present_position_without_a_value_is_refused() -> None:
     with pytest.raises(FluxError):
-        leaf_preimage(LeafStatus.PRESENT, None, 4)
+        leaf_preimage(LeafStatus.PRESENT, None, 4, secret=SECRET, index=0)
 
 
 def test_a_null_position_with_a_value_is_refused() -> None:
     with pytest.raises(FluxError):
-        leaf_preimage(LeafStatus.NULL, b"\x00", 1)
+        leaf_preimage(LeafStatus.NULL, b"\x00", 1, secret=SECRET, index=0)
 
 
 def test_a_value_wider_than_the_committed_width_is_refused() -> None:
@@ -124,15 +134,15 @@ def test_the_root_depends_on_the_order_of_the_leaves() -> None:
 
 def test_padding_to_records_max_makes_the_root_independent_of_the_record_count() -> None:
     """Two states of different sizes commit trees of the same shape."""
-    short = commit_column(column="c", bodies=[b"\x01"], padded_to=8, width=1)
-    long = commit_column(column="c", bodies=[b"\x01"] * 4, padded_to=8, width=1)
+    short = commit_column(column="c", bodies=[b"\x01"], padded_to=8, width=1, secret=SECRET)
+    long = commit_column(column="c", bodies=[b"\x01"] * 4, padded_to=8, width=1, secret=SECRET)
     assert short.leaf_count == long.leaf_count == 8
     assert short.root != long.root
 
 
 def test_a_null_and_a_present_zero_give_different_roots() -> None:
-    with_zero = commit_column(column="c", bodies=[b"\x00"], padded_to=4, width=1)
-    with_null = commit_column(column="c", bodies=[None], padded_to=4, width=1)
+    with_zero = commit_column(column="c", bodies=[b"\x00"], padded_to=4, width=1, secret=SECRET)
+    with_null = commit_column(column="c", bodies=[None], padded_to=4, width=1, secret=SECRET)
     assert with_zero.root != with_null.root
     assert with_zero.present_count == 1 and with_zero.null_count == 0
     assert with_null.present_count == 0 and with_null.null_count == 1
@@ -140,20 +150,22 @@ def test_a_null_and_a_present_zero_give_different_roots() -> None:
 
 def test_a_null_and_a_padding_position_give_different_roots() -> None:
     """Extending a state with nulls must not leave its root unchanged."""
-    padded = commit_column(column="c", bodies=[b"\x01"], padded_to=4, width=1)
-    nulled = commit_column(column="c", bodies=[b"\x01", None], padded_to=4, width=1)
+    padded = commit_column(column="c", bodies=[b"\x01"], padded_to=4, width=1, secret=SECRET)
+    nulled = commit_column(column="c", bodies=[b"\x01", None], padded_to=4, width=1, secret=SECRET)
     assert padded.root != nulled.root
 
 
 def test_more_records_than_records_max_are_refused() -> None:
     with pytest.raises(FluxError) as caught:
-        commit_column(column="c", bodies=[b"\x01"] * 5, padded_to=4, width=1)
+        commit_column(column="c", bodies=[b"\x01"] * 5, padded_to=4, width=1, secret=SECRET)
     assert caught.value.code.code == "FLX-5035"
 
 
 def test_changing_one_value_changes_the_root() -> None:
-    base = commit_column(column="c", bodies=[b"\x01", b"\x02"], padded_to=4, width=1)
-    moved = commit_column(column="c", bodies=[b"\x01", b"\x03"], padded_to=4, width=1)
+    base = commit_column(column="c", bodies=[b"\x01", b"\x02"], padded_to=4, width=1, secret=SECRET)
+    moved = commit_column(
+        column="c", bodies=[b"\x01", b"\x03"], padded_to=4, width=1, secret=SECRET
+    )
     assert base.root != moved.root
 
 
@@ -166,22 +178,26 @@ def test_a_categorical_body_is_a_fixed_width_digest_of_its_nfc_bytes() -> None:
 
 
 def test_the_commitment_document_names_the_leaf_function() -> None:
-    document = commit_column(column="c", bodies=[b"\x01"], padded_to=2, width=1).to_document()
-    assert document["leafFunction"] == "sha256"
+    document = commit_column(
+        column="c", bodies=[b"\x01"], padded_to=2, width=1, secret=SECRET
+    ).to_document()
+    assert document["leafFunction"] == "sha256-keyed/2"
     assert document["root"].startswith("sha256:")
     assert set(document) == {"column", "root", "leafCount", "leafFunction"}
 
 
 def test_a_commitment_document_carries_no_null_count() -> None:
     """§4's list of what leaves the boundary does not include one."""
-    commitment = commit_column(column="c", bodies=[b"\x01", None], padded_to=4, width=1)
+    commitment = commit_column(
+        column="c", bodies=[b"\x01", None], padded_to=4, width=1, secret=SECRET
+    )
     assert commitment.null_count == 1
     assert "nullCount" not in commitment.to_document()
 
 
 def test_commitments_are_ordered_by_column_name() -> None:
     made = [
-        commit_column(column=name, bodies=[b"\x01"], padded_to=2, width=1)
+        commit_column(column=name, bodies=[b"\x01"], padded_to=2, width=1, secret=SECRET)
         for name in ("z", "a", "m")
     ]
     assert [entry.column for entry in order_commitments(made)] == ["a", "m", "z"]
@@ -193,8 +209,10 @@ def test_commitments_are_ordered_by_column_name() -> None:
 )
 @pytest.mark.property
 def test_a_commitment_is_a_pure_function_of_its_leaves(bodies, padded_to) -> None:
-    first = commit_column(column="c", bodies=bodies, padded_to=padded_to, width=1)
-    second = commit_column(column="c", bodies=list(bodies), padded_to=padded_to, width=1)
+    first = commit_column(column="c", bodies=bodies, padded_to=padded_to, width=1, secret=SECRET)
+    second = commit_column(
+        column="c", bodies=list(bodies), padded_to=padded_to, width=1, secret=SECRET
+    )
     assert first == second
     assert first.present_count + first.null_count == len(bodies)
 
