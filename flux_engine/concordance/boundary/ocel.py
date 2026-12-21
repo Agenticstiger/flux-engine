@@ -67,8 +67,9 @@ before the structural bounds are checked, so the bounds on bytes and on
 containers are what limit memory, and a parsed document takes up to about fifty
 times the bytes it came from: raise a bound only for a log that is meant to be
 that large. The counts are exact. Nothing here applies a disclosure floor or
-noise; a count over few objects can say something about them, and a caller must
-not publish one before the rule for that exists.
+noise: that is the job of the document that writes the counts out
+(:mod:`flux_engine.concordance.boundary.counts_document`, ADR 0050), which holds
+each edge to the distinct objects behind it (``objects``).
 """
 
 from __future__ import annotations
@@ -163,9 +164,16 @@ class OcelLog:
 
 @dataclass(frozen=True)
 class DirectlyFollowsCounts:
-    """The directly-follows counts that may leave the boundary, in normal form C."""
+    """The directly-follows counts that may leave the boundary, in normal form C.
 
-    counts: Mapping[Tuple[str, str, str], int]
+    ``objects`` holds, for each of the same keys, how many distinct objects took the step at
+    least once. It never leaves the boundary on its own: it is what a disclosure floor is held
+    to, since one object that repeats a step makes a count that no other object stands behind.
+    It is ``None`` for a value built by hand from counts alone.
+    """
+
+    counts: Mapping[Tuple[str, str, str], int] = field(repr=False)
+    objects: Optional[Mapping[Tuple[str, str, str], int]] = field(default=None, repr=False)
 
     def to_document(self) -> List[Dict[str, Any]]:
         """The counts as rows sorted by object type, then ``from``, then ``to``."""
@@ -570,6 +578,7 @@ def directly_follows_counts(
         for object_type, pairs in declared.items()
         for source, target in pairs
     }
+    objects: Dict[Tuple[str, str, str], int] = dict(counts)
     type_of = dict(log.objects)
     by_object: Dict[str, List[_Event]] = {
         object_id: [] for object_id, object_type in log.objects if object_type in declared
@@ -583,8 +592,12 @@ def directly_follows_counts(
         object_type = type_of[object_id]
         edge_set = declared[object_type]
         sequence.sort(key=lambda event: (event.time_ms, event.index))
+        taken: Set[Tuple[str, str]] = set()
         for before, after in zip(sequence, sequence[1:], strict=False):
             edge = (before.activity, after.activity)
             if edge in edge_set:
                 counts[(object_type,) + edge] += 1
-    return DirectlyFollowsCounts(counts=MappingProxyType(counts))
+                taken.add(edge)
+        for edge in taken:
+            objects[(object_type,) + edge] += 1
+    return DirectlyFollowsCounts(counts=MappingProxyType(counts), objects=MappingProxyType(objects))

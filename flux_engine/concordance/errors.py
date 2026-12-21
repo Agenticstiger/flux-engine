@@ -48,6 +48,7 @@ __all__ = [
     "FLX_5039",
     "FLX_5043",
     "FLX_5044",
+    "FLX_5045",
     "FLX_8001",
     "FLX_8002",
     "FLX_8003",
@@ -150,18 +151,34 @@ FLX_5043: ErrorCode = register(
 
 FLX_5044: ErrorCode = register(
     "FLX-5044",
-    "a boundary state document cannot be written or read",
+    "a boundary document cannot be written or read",
     "The owner's side writes what leaves the boundary as one document that names its format and "
-    "version (SEAM-FIDELITY-SPEC section 4). The write was refused because the output name is "
+    "version (SEAM-FIDELITY-SPEC section 4): a state document or a document of counts. The write "
+    "was refused because an edge was taken by fewer objects than the minimum the owner set (the message names the declared edges), because a declaration would give a document past the reader's bounds, because the output name is "
     "taken, is a link, has no directory beside it or cannot be given a name without replacing "
     "one (a file system with no hard links), because the document would not be one this reader "
     "reads (a level of the data longer than the reader's string bound, say), or because the file "
     "could not be written. The read was refused because the file is not a regular file, is larger "
     "than the bound, is not UTF-8 JSON, holds a non-finite number, a binary floating-point "
     "number, an integer past 2^53 - 1 or a key twice, names a format or version this reader does "
-    "not know, or has a member that is missing, unknown or of the wrong shape. The message names "
+    "not know, a digest that is not sha256, a minimum outside 1 to 1,000, a name that is not in Unicode normal form C, rows out of order or repeated, more than 16,384 rows, a count above zero beneath its own minimum, or has a member that is missing, unknown or of the wrong shape. The message names "
     "the file and the place inside it, never a value from it. Write to a new name, or fetch the "
     "document again.",
+)
+
+FLX_5045: ErrorCode = register(
+    "FLX-5045",
+    "an event log declaration cannot be read",
+    "The owner names the question asked of an event log in a declaration file: object types, each "
+    "with the activity pairs whose direct succession is counted (ADR 0050). The file was refused "
+    "because it is not a regular file the reader may open (a link, a directory, a pipe), is "
+    "larger than a bound (bytes, brackets, nesting, the length of a name, the number of object "
+    "types or edges), is not UTF-8 JSON or has a byte order mark, holds a number of any kind, a "
+    "non-finite constant or a key twice, names a format or version this reader does not know, has "
+    "a member that is missing, unknown or of the wrong shape, names an object type or an edge "
+    "twice, gives an object type no edge, or spells one name two ways that differ only in "
+    "Unicode form. The message names the file and the place inside it, never a value from it. "
+    "Fix the declaration.",
 )
 
 FLX_8001: ErrorCode = register(
@@ -223,6 +240,7 @@ OWNED_CODES: tuple[ErrorCode, ...] = (
     FLX_5039,
     FLX_5043,
     FLX_5044,
+    FLX_5045,
     FLX_8001,
     FLX_8002,
     FLX_8003,

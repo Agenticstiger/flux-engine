@@ -2,12 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""``fluxsim boundary``: the owner's side of the fidelity check (``commit``)."""
+"""``fluxsim boundary``: the owner's side of the fidelity check (``commit``, ``count``)."""
 
 from __future__ import annotations
 
 import argparse
-from typing import Dict, Tuple
+import re
+from typing import Any, Dict, Optional, Tuple
 
 from flux_engine.cli._args import (
     _BUNDLE_HELP,
@@ -21,6 +22,11 @@ from flux_engine.cli._args import (
 from flux_engine.cli._output import _finish
 from flux_engine.cli._parser import Example
 
+#: The floor of ``count``, spelled here so building the parser imports nothing of the boundary.
+#: A test holds them equal to ``flux_engine.concordance.boundary.counts_document``.
+DEFAULT_MIN_COUNT = 5
+MAX_MIN_COUNT = 1_000
+
 EXAMPLES: Dict[str, Tuple[Example, ...]] = {
     "boundary": (
         Example(
@@ -28,6 +34,22 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
             "    --committed-slice payment_recovery_moment=file:///data/slice.ndjson \\\n"
             "    -o ./payment_recovery_moment.boundary-state.json",
             "fix the owner's records for one table and write the document that may leave",
+        ),
+        Example(
+            "fluxsim boundary count \\\n"
+            "    --event-log file:///data/loans.ocel.json \\\n"
+            "    --declare ./loans.declaration.json \\\n"
+            "    -o ./loans.boundary-counts.json",
+            "count the declared steps of an event log and write the document that may leave",
+        ),
+    ),
+    "boundary count": (
+        Example(
+            "fluxsim boundary count \\\n"
+            "    --event-log file:///data/loans.ocel.json \\\n"
+            "    --declare ./loans.declaration.json \\\n"
+            "    -o ./loans.boundary-counts.json",
+            "count the declared steps of an event log and write the document that may leave",
         ),
     ),
     "boundary commit": (
@@ -45,10 +67,11 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Add ``fluxsim boundary`` to *sub*, the commands of the ``fluxsim`` parser."""
     boundary_p = sub.add_parser(
         "boundary",
-        help="the owner's side of the fidelity check: commit",
+        help="the owner's side of the fidelity check: commit, count",
         description=(
             "Run where the real records are. What leaves is a document of aggregates, never a "
-            "record: `commit` writes it for one table."
+            "record: `commit` writes it for one table, and `count` writes the directly-follows "
+            "counts of an event log."
         ),
     )
     boundary_sub = boundary_p.add_subparsers(
@@ -120,6 +143,63 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
 
     commit_p.set_defaults(stage_name="boundary-commit")
 
+    count_p = boundary_sub.add_parser(
+        "count",
+        help="write the directly-follows counts of an event log that may leave the owner's side",
+        description=(
+            "Run on the owner's side, where the event log is. Read an OCEL 2.0 JSON log and "
+            "write, as one JSON document that names its format (SEAM-FIDELITY-SPEC section 4), "
+            "how often one activity directly follows another on the same object, for the edges "
+            "a declaration file names and only those. It holds no id, no time, no attribute, no "
+            "size of the log and no path. It makes no state directory and keeps nothing. An edge "
+            "that from 1 to --min-count minus 1 objects took is refused and nothing is written, "
+            "so a step that few objects took does not leave, however often they repeat it. The "
+            "document records the minimum it was written under and the digest of the "
+            "declaration. It is written to a new name: a name that exists, a link and a "
+            "directory are refused."
+        ),
+    )
+    count_p.add_argument(
+        "--event-log",
+        required=True,
+        action=_GivenOnce,
+        metavar="file://PATH",
+        help="the owner's event log, an OCEL 2.0 JSON file, as a file:// URL; a regular file only",
+    )
+    count_p.add_argument(
+        "--declare",
+        required=True,
+        action=_GivenOnce,
+        metavar="FILE",
+        help=(
+            "the declaration: a JSON file naming each object type and the (from, to) activity "
+            "pairs to count (docs/reference/boundary-counts.md); a regular file only"
+        ),
+    )
+    count_p.add_argument(
+        "-o",
+        "--out",
+        required=True,
+        action=_GivenOnce,
+        metavar="FILE",
+        help="where to write the document; a name that exists is refused, and its directory is not made",
+    )
+    count_p.add_argument(
+        "--min-count",
+        type=_floor_value,
+        action=_GivenOnce,
+        default=None,
+        metavar="N",
+        help=(
+            f"refuse the document when a declared edge was taken by 1 to N - 1 objects "
+            f"(default: {DEFAULT_MIN_COUNT}; from 1 to {MAX_MIN_COUNT}); an edge no object took "
+            "passes. The document records N"
+        ),
+    )
+    _add_json_flag(count_p)
+
+    count_p.set_defaults(stage_name="boundary-count")
+
 
 def check_boundary_commit_options(
     args: argparse.Namespace, parser: argparse.ArgumentParser
@@ -130,6 +210,48 @@ def check_boundary_commit_options(
             "--committed-slice is given once: a document holds one table, "
             "so write one document for each table"
         )
+
+
+class _GivenOnce(argparse.Action):
+    """An option that a second occurrence refuses, so no value is dropped without a word."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: Optional[str] = None,
+    ) -> None:
+        if getattr(namespace, self.dest, None) is not None:
+            parser.error(f"{option_string} is given once")
+        setattr(namespace, self.dest, values)
+
+
+def _floor_value(text: str) -> int:
+    """The floor as ASCII digits only: ``' 5'``, ``'+5'``, ``'5_0'`` and other digits are refused."""
+    if re.fullmatch(r"[0-9]{1,4}", text) is None:
+        raise argparse.ArgumentTypeError(f"a whole number from 1 to {MAX_MIN_COUNT}")
+    return int(text)
+
+
+def check_boundary_count_options(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    """The floor is a whole number from 1 to 1,000, given once; 5 when not given."""
+    if args.min_count is None:
+        args.min_count = DEFAULT_MIN_COUNT
+    if not 1 <= args.min_count <= MAX_MIN_COUNT:
+        parser.error(f"--min-count is a whole number from 1 to {MAX_MIN_COUNT}")
+
+
+def _cmd_boundary_count(args: argparse.Namespace) -> int:
+    from flux_engine.stages.boundary_count import boundary_count
+
+    result = boundary_count(
+        event_log_uri=args.event_log,
+        declaration=args.declare,
+        out=args.out,
+        min_count=args.min_count,
+    )
+    return _finish(args, result)
 
 
 def _cmd_boundary_commit(args: argparse.Namespace) -> int:

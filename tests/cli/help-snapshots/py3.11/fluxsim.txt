@@ -25,7 +25,7 @@ commands:
   run         plan + apply, with --verify/--sink/--ship sugar
   verify      golden regression + row conformance + RFC-04 + fidelity
   ship        the fidelity gate, then the evidence pack
-  boundary    the owner's side of the fidelity check: commit
+  boundary    the owner's side of the fidelity check: commit, count
   replay      re-execute a recorded plan; assert its digest
   sample      sample a FLUID contract's ports from its text alone
   clone       run a recorded world forward on a clock: up, status, pause,

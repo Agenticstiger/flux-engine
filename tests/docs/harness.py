@@ -116,6 +116,7 @@ TESTED = (
     "docs/reference/how-init-reads-a-profile.md",
     "docs/reference/sample.md",
     "docs/reference/boundary-state.md",
+    "docs/reference/boundary-counts.md",
     "docs/reference/events.md",
     "docs/reference/mcp.md",
 )
