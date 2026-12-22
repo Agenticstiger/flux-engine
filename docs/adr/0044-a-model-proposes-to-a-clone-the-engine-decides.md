@@ -324,7 +324,7 @@ its description and is reviewed against this table before it merges.
   `run` returns a text `SkillProposal`, which cannot carry the bytes a server returned or the typed record
   of a call that got no answer. A port of the right shape is a later change of that API.
 - **The key and the index.** A call's key is section 4's: its seed path, the model pin, the prompt
-  digest (of the request's bytes, as the amendment of 2026-12-17 fixes it) and the policy digest, which is
+  digest (of the chat request's bytes, as the amendment of 2026-12-17 fixes it) and the policy digest, which is
   the one the policy gate states in its decision. Its identity is the SHA-256 of its canonical JSON, so a key
   never becomes a path. Each line of `outcomes.ndjson` is the canonical JSON of the key, that digest, the
   outcome's kind, its descriptor, the model identity the server reported (for an answer only) and the

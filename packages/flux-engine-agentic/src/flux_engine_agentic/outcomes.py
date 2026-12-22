@@ -126,11 +126,11 @@ def _digest(value: object, what: str) -> str:
 
 @dataclass(frozen=True)
 class CallKey:
-    """What makes a call reproducible: ADR 0004's key, as ADR 0044 section 4 states it.
+    """What makes a call repeatable: ADR 0004's key, as ADR 0044 section 4 states it.
 
     ``seed_path`` is the call's seed path, strings and whole numbers; ``model_pin`` is the model
     the call asks for, ``local/<name>@<digest>`` of the model lock; ``prompt_digest`` is the
-    digest of the request's bytes, which carry the state, the template, the schema, the model name,
+    digest of the chat request's bytes, which carry the state, the template, the schema, the model name,
     the token budget and the seed; ``policy_digest`` is the digest of the governing policy. A change
     to any is another key.
     """

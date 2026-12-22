@@ -7,8 +7,8 @@
 ADR 0044 sections 2 to 5. A cadence's calls arrive in canonical order, the scenario's first and
 then the archetypes' by ordinal. For each call the runner
 
-1. builds the request (:func:`flux_engine_agentic.chat.build_chat_request`) and with it the call's
-   key: the seed path, the model pin, the digest of the request's bytes and the policy digest;
+1. builds the chat request (:func:`flux_engine_agentic.chat.build_chat_request`) and with it the call's
+   key: the seed path, the model pin, the digest of the chat request's bytes and the policy digest;
 2. asks the policy gate for the call (``flux_spec.enforce.decide``, passing the tokens the window
    has spent so far, which is how a window budget is enforced and why the gate's own running
    count across calls is not used), and charges the call's requested tokens in canonical order,
@@ -277,7 +277,7 @@ class Runner:
                 "the stored outcome and the budget disagree about whether the call was allowed",
             )
         if stored.requested != call.token_budget:
-            # The key's prompt digest covers the budget the request asked for; the index's own
+            # The key's prompt digest covers the budget the call asked for; the index's own
             # count must say the same, or a window would be charged what the call never asked.
             raise _missing(call, "the stored outcome states another token budget than the call's")
 

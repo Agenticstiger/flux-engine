@@ -5,7 +5,7 @@
 """A clone whose skills ask a model, recorded, and replayed with no model at all (ADR 0044 sections 4 and 5).
 
 A fake client stands in for the model server: it answers a schema-shaped document that depends on
-the request's bytes, and counts what it was asked. The skills are the tests' own, with a judge that
+the chat request's bytes, and counts what it was asked. The skills are the tests' own, with a judge that
 takes every well-formed answer. Real HTTP is the package's own tests' business
 (``packages/flux-engine-agentic/tests``); what is held here is the clone's: that every outcome is
 stored before the tick that rests on it, that a leaf binds it, that a replay, a regeneration and a

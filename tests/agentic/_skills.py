@@ -32,7 +32,7 @@ SCHEMA = {
 class FakeClient:
     """Answers each request with a schema-shaped document, and counts what it was asked.
 
-    The answer depends on the request's bytes, or, with *vary*, on nothing the clone could repeat:
+    The answer depends on the chat request's bytes, or, with *vary*, on nothing the clone could repeat:
     a server that never answers the same way twice.
     """
 
