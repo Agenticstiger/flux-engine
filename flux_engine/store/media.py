@@ -151,8 +151,9 @@ def _table() -> Mapping[str, MediaType]:
     rows = (
         # A body is checked against the bound shape by the clique-table codec, which needs
         # that shape; the table's reader hands the bytes on. The cap holds just under 4.2 million
-        # cells, and a table is rebuilt as nested texts of about 100 bytes a cell, so it also bounds
-        # the memory a stored table takes once it is read.
+        # cells. A table is held as the array the blob has, eight bytes a cell, but the parameter
+        # register lists every cell, about 500 bytes a cell in plan and validate, so the cap also
+        # bounds the memory of a run (ADR 0021, amendment of 2026-12-22).
         MediaType(CLIQUE_TABLE, 32 * MIB, _passthrough),
         MediaType(TEXT_MARKDOWN, 1 * MIB, read_markdown),
         MediaType(RECORD_JSON, 16 * MIB, _passthrough),

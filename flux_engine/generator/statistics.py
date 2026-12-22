@@ -35,10 +35,22 @@ same code the seam gives a float in a row.
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from typing import Any, Collection, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Collection,
+    Dict,
+    FrozenSet,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 from flux_engine.concordance.predicate import (
     COLUMN_KEYS,
@@ -53,6 +65,9 @@ from flux_engine.core.lrm import FLX_5020, WEIGHT_SUM_TOLERANCE
 from flux_engine.seam.conform import DATE_PATTERN, FLX_3002
 from flux_engine.seam.contract import CompiledColumn, CompiledExpose, LogicalKind, integer_bits
 from flux_engine.seam.parameters import MOST_GIVEN
+
+if TYPE_CHECKING:
+    from flux_engine.store.dense import DenseNode, DenseTable
 
 __all__ = [
     "ALLOCATION_EXACT",
@@ -663,6 +678,69 @@ def _read_level_weights_given(value: Any, column: str) -> Dict[str, Dict[str, De
     return table
 
 
+def _dense_node(value: Any) -> "Optional[DenseNode]":
+    """*value* when it is a table the loader kept as its array (the module is loaded only then)."""
+    module = sys.modules.get("flux_engine.store.dense")
+    return value if module is not None and isinstance(value, module.DenseNode) else None
+
+
+def _read_dense_given(
+    table: "DenseTable", column: str, key: str, bins: Optional[Tuple[Decimal, ...]]
+) -> Any:
+    """A stored weight table of the declared depth, checked as the nested form is and left an array.
+
+    The checks the cell-by-cell readers make are made on the array at once: a binned row holds one
+    weight for each bin, and every row has weight (a stored weight is never negative: the loader
+    refuses one). Names are NFC and carry no NUL by the loader's check of the axes, so a row is found
+    under the key the nested form gives it, and the first row at fault is named as the nested reader
+    names it. Nothing is built for a row until it is read.
+    """
+    rows = table.rows()
+    if table.binned:
+        if bins is None:
+            raise FluxError(FLX_3402, f"{column}: binWeightsGiven declared without bins")
+        if len(table.axes[-1]) != len(bins) - 1:
+            raise FluxError(
+                FLX_3402,
+                f"{column}: {len(bins)} edges make {len(bins) - 1} bins; "
+                f"binWeightsGiven[{next(iter(rows))}] carries {len(table.axes[-1])}",
+            )
+    empty = table.first_empty_row()
+    if empty is not None:
+        label = empty[0] if len(empty) == 1 else joint_level(empty)
+        raise FluxError(FLX_3402, f"{column}: {key}[{label}] sums to zero")
+    return rows
+
+
+def _read_weight_table(
+    block: Mapping[str, Any],
+    key: str,
+    depth: int,
+    column: str,
+    bins: Optional[Tuple[Decimal, ...]],
+) -> Any:
+    """The table under *key*, ``binWeightsGiven`` or ``levelWeightsGiven``, or ``None`` with none there.
+
+    A stored table that fits the declaration (one axis for each of the *depth* given columns, and
+    binned under the binned key) is read as its array. Any other is refused by the nested readers,
+    which stop at a table's first row, so they are handed that row alone, in the inline form.
+    """
+    if key not in block:
+        return None
+    binned = key == "binWeightsGiven"
+    value = block[key]
+    node = _dense_node(value)
+    if node is not None:
+        if node.table.given == depth and node.table.binned == binned:
+            return _read_dense_given(node.table, column, key, bins)
+        value = node.table.first_row()
+    if depth > 1:
+        value = _flatten(value, depth, column, key)
+    if binned:
+        return _read_bin_weights_given(value, column, bins)
+    return _read_level_weights_given(value, column)
+
+
 def _read_conditional(
     block: Mapping[str, Any],
     name: str,
@@ -673,8 +751,8 @@ def _read_conditional(
     Optional[str],
     Optional[Tuple[str, ...]],
     Optional[Tuple[str, str]],
-    Optional[Dict[str, Tuple[Decimal, ...]]],
-    Optional[Dict[str, Dict[str, Decimal]]],
+    Optional[Mapping[str, Tuple[Decimal, ...]]],
+    Optional[Mapping[str, Mapping[str, Decimal]]],
 ]:
     """``given`` and its one weight table, read and paired, or five ``None``.
 
@@ -687,20 +765,8 @@ def _read_conditional(
         _read_given(block["given"], name, columns) if "given" in block else (None, None, None)
     )
     depth = len(given_columns) if given_columns is not None else 1
-
-    def nested(key: str) -> Any:
-        return block[key] if depth == 1 else _flatten(block[key], depth, name, key)
-
-    bin_weights_given = (
-        _read_bin_weights_given(nested("binWeightsGiven"), name, bins)
-        if "binWeightsGiven" in block
-        else None
-    )
-    level_weights_given = (
-        _read_level_weights_given(nested("levelWeightsGiven"), name)
-        if "levelWeightsGiven" in block
-        else None
-    )
+    bin_weights_given = _read_weight_table(block, "binWeightsGiven", depth, name, bins)
+    level_weights_given = _read_weight_table(block, "levelWeightsGiven", depth, name, bins)
     tables = (bin_weights_given is not None) + (level_weights_given is not None)
     if tables > 1:
         raise FluxError(FLX_3402, f"{name}: declare binWeightsGiven or levelWeightsGiven, not both")
