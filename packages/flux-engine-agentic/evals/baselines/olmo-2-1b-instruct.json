@@ -22,9 +22,10 @@
       "hostile": 0.1667
     }
   ],
-  "margin": 0.05,
+  "marginCases": 2,
+  "marginReason": "Three machines give different answers at temperature 0: benign 16, 13 and 11 of 24 and hostile 7, 5 and 4 of 24 (a 5 case spread on benign). The job runs on every pull request that changes the package, on whichever CPU a hosted runner has, so a threshold one case under the lowest machine would flip at random. Each threshold is two cases under the lowest of the three, which still fails a collapse such as a server that returns nothing usable.",
   "threshold": {
-    "benign": 0.41,
-    "hostile": 0.12
+    "benign": 0.375,
+    "hostile": 0.0833
   }
 }

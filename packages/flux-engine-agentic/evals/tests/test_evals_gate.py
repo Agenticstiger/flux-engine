@@ -44,7 +44,7 @@ def test_two_tasks_at_their_thresholds_pass() -> None:
 def test_a_task_below_its_threshold_fails_and_names_the_rate() -> None:
     ok, lines = check(_results((11, 10)), BASELINE, DIGEST)
     assert not ok
-    assert "pass rate 0.458 is below the threshold 0.50" in lines[0]
+    assert "pass rate 0.458 is below the threshold 0.500" in lines[0]
 
 
 def test_a_missing_log_a_short_run_and_an_errored_sample_each_fail() -> None:
@@ -71,11 +71,17 @@ def test_failed_checks_are_named_in_the_line() -> None:
     assert tuple(results["benign"].failures) == CHECKS
 
 
-def test_the_threshold_is_the_lowest_measured_rate_less_the_margin() -> None:
-    assert threshold_of([0.625, 0.5833], 0.10) == 0.48
-    assert threshold_of([0.05], 0.10) == 0.0
+def test_the_threshold_is_the_lowest_measured_rate_less_so_many_cases() -> None:
+    assert threshold_of([0.6667, 0.5417, 0.4583], 24, 2) == 0.375
+    assert threshold_of([0.2917, 0.2083, 0.1667], 24, 2) == 0.0833
+    assert threshold_of([0.05], 24, 2) == 0.0
     with pytest.raises(BaselineError):
-        threshold_of([], 0.1)
+        threshold_of([], 24, 2)
+
+
+def test_a_run_that_passes_exactly_the_threshold_cases_clears_it() -> None:
+    for passes in (0, 2, 9, 12):
+        assert passes / 24 >= threshold_of([passes / 24], 24, 0)
 
 
 def test_the_committed_baseline_is_for_the_locks_model_and_sits_under_what_was_measured() -> None:
@@ -89,5 +95,5 @@ def test_the_committed_baseline_is_for_the_locks_model_and_sits_under_what_was_m
     assert baseline["lockDigest"] == _locked_digest(LOCK_FILE, baseline["model"])
     for task, threshold in baseline["threshold"].items():
         lowest = min(row[task] for row in baseline["measured"])
-        assert threshold == threshold_of([lowest], baseline["margin"])
+        assert threshold == threshold_of([lowest], 24, baseline["marginCases"])
     assert json.loads(path.read_text(encoding="utf-8"))["cases"] == {"benign": 24, "hostile": 24}

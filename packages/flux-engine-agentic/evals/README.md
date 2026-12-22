@@ -72,7 +72,7 @@ need no model: `python -m pytest tests`.
 ## The baseline
 
 `baselines/<model>.json` holds, for the pinned model, the pass rate of each task measured on each
-machine kind, the margin, and the threshold: the lowest measured rate less the margin. The gate
+machine kind, the margin in cases and the reason for it, and the threshold: the lowest measured rate less that many cases. The gate
 fails a task below its threshold, a run that is short or has an errored sample, and a baseline whose
 model digest is not the lock's, since a new pin needs a new measurement. To measure again, run the
 two tasks, read `gate report`, and set the numbers by `flux_agentic_evals.gate.threshold_of`.

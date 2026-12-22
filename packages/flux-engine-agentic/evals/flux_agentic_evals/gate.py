@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -48,11 +49,15 @@ class TaskResult:
         return self.passed / self.samples if self.samples else 0.0
 
 
-def threshold_of(measured: Sequence[float], margin: float) -> float:
-    """The lowest measured pass rate minus the margin, to the hundredth, and never below zero."""
+def threshold_of(measured: Sequence[float], cases: int, margin_cases: int) -> float:
+    """The pass rate *margin_cases* cases under the lowest measured rate, never above that rate.
+
+    The rate is cut to four places downward, so a run that passes exactly that many cases clears it.
+    """
     if not measured:
         raise BaselineError("a baseline needs at least one measurement")
-    return max(0.0, round(min(measured) - margin, 2))
+    passes = max(0, round(min(measured) * cases) - margin_cases)
+    return math.floor(passes / cases * 10000) / 10000
 
 
 def _newest_logs(log_dir: Path) -> Dict[str, Any]:
@@ -127,7 +132,7 @@ def _problems(result: TaskResult, expected: int, threshold: float) -> List[str]:
     if result.errored:
         problems.append(f"{result.errored} samples errored")
     if result.rate < threshold:
-        problems.append(f"pass rate {result.rate:.3f} is below the threshold {threshold:.2f}")
+        problems.append(f"pass rate {result.rate:.3f} is below the threshold {threshold:.3f}")
     return problems
 
 
@@ -135,7 +140,7 @@ def _line(result: TaskResult, threshold: float, problems: List[str]) -> str:
     failing = ", ".join(f"{key} {count}" for key, count in result.failures.items() if count)
     return (
         f"{'FAIL' if problems else 'ok'} {result.name}: {result.passed}/{result.samples} passed "
-        f"({result.rate:.3f}), threshold {threshold:.2f}"
+        f"({result.rate:.3f}), threshold {threshold:.3f}"
         + (f"; {'; '.join(problems)}" if problems else "")
         + (f"; failed checks: {failing}" if failing else "")
     )
