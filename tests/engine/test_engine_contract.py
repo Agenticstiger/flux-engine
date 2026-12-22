@@ -57,8 +57,8 @@ _PAIRS: Dict[str, Any] = {
 }
 
 #: The keywords a facade callable sets itself and does not offer, by stage, each with its value.
-#: ``apply`` always holds a recorded plan to its generator digests (``FLX-2126``): the stage
-#: function leaves the check to its caller, and a host has no way to turn it off.
+#: ``apply`` holds a recorded plan to its generator digests (``FLX-2126``) whenever it generates the
+#: rows: the stage function leaves the check to its caller, and a host has no way to turn it off.
 _SET_BY_THE_FACADE: Dict[str, Dict[str, Any]] = {"apply": {"check_generator_digests": True}}
 
 

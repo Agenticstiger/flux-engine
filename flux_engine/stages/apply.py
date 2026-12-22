@@ -306,9 +306,11 @@ def require_generator_digests(
 
     Each emit of a recorded plan, a hidden table included, names, under ``generator``, the ``generatorDigest`` of the plan the
     generator drew its rows from. *result* was made under the plan's own era, so the digest of its
-    generator plan is the recorded one unless the engine moved without a plan-era key. A plan that
-    records none for an emit, which is a plan from before the member, and an emit with no generator
-    plan are not checked. Nothing is written before this is asked.
+    generator plan is the recorded one unless the engine moved without a plan-era key. The digest is
+    of the plan document: a change in how the engine draws that leaves the document alone is not
+    seen here, and ``replay --assert-digest`` shows it. A plan that records none for an emit, which
+    is a plan from before the member, and an emit with no generator plan are not checked. ``apply``
+    asks this once the rows are generated and before it writes the run.
     """
     emits = plan_document.get("emits")
     if not isinstance(emits, Mapping):
@@ -333,7 +335,7 @@ def require_generator_digests(
                 FLX_2126,
                 f"the recorded plan names generator digest {shown} for "
                 f"{outcome.resolved.expose_id!r}, and this engine works out {worked_out}: the "
-                "engine moved in a way the plan's era does not cover, so applying it would write "
+                "engine moved in a way the plan's era does not cover, so applying it could write "
                 "other rows; plan again with this engine, or run the plan with the engine that "
                 "recorded it",
             )
@@ -822,11 +824,13 @@ def apply(
     (the stage holds the whole run) is refused (``FLX-3123``).
 
     *check_generator_digests* refuses (``FLX-2126``) a recorded plan whose ``generatorDigest`` of an
-    emit is not the one this engine works out for it, before anything is written
-    (:func:`require_generator_digests`). It is off, which is what every caller before it had:
-    ``fluxsim apply`` and the engine's ``apply`` ask for it, and ``replay``, which exists to
-    report a run that moved as ``FLX-2106``, a clone start and a forecast, which generate a
-    recorded run again and compare its run digest themselves, do not.
+    emit is not the one this engine works out for it, before the run is written
+    (:func:`require_generator_digests`). It is made when this call generates the rows: rows staged
+    by ``plan``, and a committed run that is kept, are taken as they are. It is off, which is what
+    every caller before it had: ``fluxsim apply`` and the engine's ``apply`` ask for it. These do
+    not: ``replay``, which exists to report a run that moved as ``FLX-2106``; a clone start, which
+    generates a recorded run again and compares its run digest itself; and ``run`` and a forecast,
+    which apply a plan they have just made.
 
     *on_event* is called with each progress event of this stage, in order, from this thread
     (:mod:`flux_engine.stages.progress`); it is outside every digest, and an exception it raises

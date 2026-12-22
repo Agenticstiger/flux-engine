@@ -2,21 +2,22 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""``apply --run-id`` holds a recorded plan to the generator digests it recorded.
+"""``apply --run-id`` holds a recorded plan to the generator digests it recorded, when it generates the rows.
 
 A recorded plan names, for each emit, the ``generatorDigest`` of the plan the generator drew its
 rows from. ``apply`` rebuilds that plan under the plan's own era (the keys of ``plan.json`` that say
 how it was made), so the digest it works out is the recorded one for a plan this engine still
 makes the same way, and another one only when the engine moved without a plan-era key. Such a plan
-used to be written out again with other rows and no word; it is refused now (``FLX-2126``), before
-anything is written. ``replay`` is the command that reports a moved run, as ``FLX-2106``, so it
+could be written out again with other rows and no word; it is refused now (``FLX-2126``), before
+the run is written. ``replay`` is the command that reports a moved run, as ``FLX-2106``, so it
 does not make the check.
 
 The pins: every recorded fixture plan (kernel 0.2.0, two plan eras) still applies; a plan made under
 the first generator version (kernel 0.1.0) applies and records the first version's digests; a
 plan-era key moves a fresh plan's digests while the older plan keeps its own and applies; a recorded
 digest that is not the one this engine works out is refused and leaves the run as it was; a plan that
-records none applies; and ``replay`` still says ``FLX-2106``.
+records none applies; rows that ``plan`` staged are committed without the check; and ``replay``
+still says ``FLX-2106``.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from flux_engine.cli import main
 from flux_engine.core.digest import build_plan_digest
 from flux_engine.core.errors import FluxError
 from flux_engine.stages.apply import require_generator_digests
+from flux_engine.stages.errors import FLX_2126
 from flux_engine.stages.layout import run_id_for
 from flux_engine.stages.replay import replay
 
@@ -160,17 +162,23 @@ def test_a_plan_era_key_moves_a_fresh_plans_digests_and_the_older_plan_keeps_its
 ) -> None:
     bundle, state = _copy(tmp_path, "end-share-run-0.11.1", "a28e95573384a621")
     old = json.loads((state / "runs" / "a28e95573384a621" / "plan.json").read_text("utf-8"))
-    assert "historyEndShare" not in old
+    assert "historyEndShare" not in old and "versionCounts" not in old
     fresh = plan_module.plan(bundle, state_dir=tmp_path / "fresh", kernel="0.2.0", stage=False)
     assert fresh.success, fresh.stderr
     new = json.loads(
         (tmp_path / "fresh" / "runs" / fresh.artifacts["run_id"] / "plan.json").read_text("utf-8")
     )
-    assert new["historyEndShare"] == "entities"
+    assert new["historyEndShare"] == "entities" and new["versionCounts"] == "fit"
     moved = [
         expose for expose, digest in _digests(old).items() if _digests(new).get(expose) != digest
     ]
-    assert moved, "a plan-era key moved no digest of a fresh plan"
+    assert sorted(moved) == [
+        "service_visit",
+        "vehicle_change",
+        "vehicle_current",
+        "vehicle_month",
+        "vehicle_version",
+    ]
     applied = _apply(bundle, state, "a28e95573384a621")
     assert applied.success, applied.stderr
     assert _apply(bundle, tmp_path / "fresh", fresh.artifacts["run_id"]).success
@@ -327,6 +335,26 @@ def test_the_apply_command_makes_the_check(
     code = main(["apply", str(bundle), "--run-id", run_id, "--state-dir", str(state)])
     assert code != 0
     assert "FLX-2126" in capsys.readouterr().err
+
+
+def test_rows_that_plan_staged_are_committed_without_the_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The stage holds the rows made with the plan, so an engine that moved since writes no others."""
+
+    def moved(*_: object) -> None:
+        raise FluxError(FLX_2126, "the engine moved")
+
+    codes = {}
+    for name, options in (("staged", []), ("generated", ["--no-stage"])):
+        state = ["--state-dir", str(tmp_path / name)]
+        with monkeypatch.context() as patched:
+            assert main(["plan", str(TELCO), *state, *options, "--json"]) == 0
+            run_id = json.loads(capsys.readouterr().out)["artifacts"]["run_id"]
+            patched.setattr(apply_module, "require_generator_digests", moved)
+            codes[name] = main(["apply", str(TELCO), "--run-id", run_id, *state])
+            assert ("FLX-2126" in capsys.readouterr().err) is (name == "generated")
+    assert codes["staged"] == 0 and codes["generated"] != 0
 
 
 def test_the_engine_facade_makes_the_check(tmp_path: Path) -> None:

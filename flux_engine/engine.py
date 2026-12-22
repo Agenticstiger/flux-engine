@@ -223,8 +223,10 @@ async def apply(
 ) -> StageResult:
     """``fluxsim apply``, off the event loop.
 
-    A recorded plan is always held to the generator digests it records: one that this engine does
-    not work out again is refused with ``FLX-2126``, as the command refuses it.
+    When this call generates the rows of a recorded plan, it holds the plan to the generator digests
+    it records: one that this engine does not work out again is refused with ``FLX-2126``, as the
+    command refuses it, and no argument turns that off. Rows that ``plan`` staged, and a committed
+    run that is kept, are taken as they are.
 
     *allow_generators* names the generator plugins the person allows to be imported (``--allow-generator``);
     to name the store a declared model is read from (``--generator-store``) pass a

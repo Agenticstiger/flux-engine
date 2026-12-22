@@ -289,11 +289,12 @@ FLX_2126: ErrorCode = register(
     "FLX-2126",
     "a recorded plan's generator digest is not the one this engine works out",
     "A recorded plan names, for each emit, the `generatorDigest` of the plan the generator drew "
-    "its rows from. `fluxsim apply --run-id` builds that plan again under the plan's own era (the "
-    "keys of `plan.json` that say how it was made) before it writes anything, and refuses a plan "
-    "whose recorded digest is not the one it works out: the engine moved in a way no plan-era key "
-    "covers, so the same plan would write other rows, with no word. The message names the emit "
-    "and both digests. Plan again with this engine to record the digests it works out, or run the "
+    "its rows from. When `fluxsim apply --run-id` generates the rows, it builds that plan again "
+    "under the plan's own era (the keys of `plan.json` that say how it was made), and refuses, "
+    "before it writes the run, a plan whose recorded digest is not the one it works out: the "
+    "engine moved in a way no plan-era key covers, so the same plan could write other rows, with "
+    "no word. Rows that `fluxsim plan` staged, and a committed run that is kept, are taken as they "
+    "are. The message names the emit and both digests. Plan again with this engine to record the digests it works out, or run the "
     "plan with the engine that recorded it. `fluxsim replay --assert-digest` does not make this "
     "check: it is the command that reports a run that moved, as `FLX-2106`.",
 )
