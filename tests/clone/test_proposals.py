@@ -271,6 +271,8 @@ def _steps(call: Callable[[], None]) -> int:
         frame.f_trace_opcodes = True
         return local
 
+    # Python 3.12 sends no opcode event unless a frame asked for them before the trace was set.
+    sys._getframe().f_trace_opcodes = True
     before = sys.gettrace()
     sys.settrace(trace)
     try:
