@@ -14,12 +14,12 @@ from __future__ import annotations
 
 import random
 import re
-import time
-from typing import Callable, List, Sequence
+from typing import Callable
 
 import pytest
 
 from flux_engine.core import credentials
+from tests.cpu_time import cpu_seconds, least_cpu_seconds
 
 pytestmark = pytest.mark.unit
 
@@ -59,33 +59,6 @@ def test_the_scan_agrees_on_chosen_texts(text: str) -> None:
     assert _rests(credentials._URL_AT, text) == _rests(_UNANCHORED, text)
 
 
-def _cpu_seconds(call: Callable[[], object]) -> float:
-    """The CPU time of one run of *call*: not wall-clock time, so a machine busy with other jobs does not move it."""
-    started = time.process_time()
-    call()
-    return time.process_time() - started
-
-
-def _least_cpu_seconds(calls: Sequence[Callable[[], object]], rounds: int = 7) -> List[float]:
-    """The least CPU time of each of *calls* over *rounds* rounds, the calls taken in turn within a round.
-
-    The least of several rounds, so that a run which lost its core in the middle is not the one measured,
-    and the calls in turn, so that a busy spell on a shared machine falls on all of them and not on the one
-    that ran last. A round in which a call took seconds is the last: a scan that slow gains nothing from
-    being repeated.
-    """
-    least = [float("inf")] * len(calls)
-    for _ in range(rounds):
-        slowest = 0.0
-        for index, call in enumerate(calls):
-            elapsed = _cpu_seconds(call)
-            least[index] = min(least[index], elapsed)
-            slowest = max(slowest, elapsed)
-        if slowest > 2.0:
-            break
-    return least
-
-
 def _read(text: str) -> Callable[[], object]:
     return lambda: (list(credentials._URL_AT.finditer(text)), credentials.credential_value(text))
 
@@ -100,7 +73,9 @@ _SHORT, _LONG, _LIMIT = 50_000, 200_000, 8
 @pytest.mark.parametrize("unit", ["a", "1", "a-", "a.", "+a", "a_", "a/"])
 def test_the_scan_takes_time_in_proportion_to_the_length_of_a_text(unit: str) -> None:
     """Four times the text takes about four times the time; a scan that starts at every character takes sixteen times."""
-    short, long = _least_cpu_seconds([_read(unit * (n // len(unit))) for n in (_SHORT, _LONG)])
+    short, long = least_cpu_seconds(
+        [_read(unit * (n // len(unit))) for n in (_SHORT, _LONG)], rounds=7
+    )
     assert long < _LIMIT * max(short, 0.02), (short, long)
     # A backstop that does not depend on the first reading: the scan from every character took 25 s here.
     assert long < 20.0, long
@@ -109,4 +84,4 @@ def test_the_scan_takes_time_in_proportion_to_the_length_of_a_text(unit: str) ->
 def test_a_text_the_size_of_a_contract_file_is_read_in_bounded_time() -> None:
     """A contract file may hold 4 MiB, and a binding location may be all of it: seconds, not hours."""
     text = "a" * (4 * 1024 * 1024)
-    assert _cpu_seconds(lambda: credentials.credential_value(text)) < 30.0
+    assert cpu_seconds(lambda: credentials.credential_value(text)) < 30.0

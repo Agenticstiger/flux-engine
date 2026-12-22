@@ -21,7 +21,6 @@ or a partition whose value is a number or a date (``date_key=20260101``).
 from __future__ import annotations
 
 import json
-import time
 from typing import Any, Callable, Dict
 
 import pytest
@@ -32,6 +31,7 @@ from flux_engine.lineage.emitter import (
     dataset_ref_for_binding,
     render_run_event,
 )
+from tests.cpu_time import least_cpu_seconds
 
 pytestmark = pytest.mark.unit
 
@@ -397,22 +397,23 @@ def test_the_binding_helper_names_no_dataset_for_a_location_it_cannot_clean() ->
     )
 
 
-def _cpu_seconds(call: Callable[[], object], runs: int = 3) -> float:
-    """The least CPU time of *runs* runs of *call*.
+def _name(length: int, unit: str) -> Callable[[], None]:
+    """Name three locations that each hold a run of *length* characters, and check that each has a name."""
+    run = unit * (length // len(unit))
+    locations = (f"s3://library-loans/{run}", f"//{run}", run)
 
-    CPU time and not wall-clock time, so that a machine busy with other jobs does not move it, and the
-    least of several runs, so that a run which lost its core in the middle is not the one measured. A
-    run that already takes seconds is not repeated.
-    """
-    best = float("inf")
-    for _ in range(runs):
-        started = time.process_time()
-        call()
-        elapsed = time.process_time() - started
-        best = min(best, elapsed)
-        if elapsed > 2.0:
-            break
-    return best
+    def named() -> None:
+        assert all(dataset_ref_for_binding(location) is not None for location in locations)
+
+    return named
+
+
+#: The two lengths, and the limit on the ratio of the times. A run eight times as long takes about eight
+#: times as long to name, and a rule that scans from every character takes 64 times as long. The limit is a
+#: factor of two above the first: with one length twice the other and a limit of 3 it was a factor of 1.5,
+#: and the noise of a runner shared with other jobs moved a ratio of 2 past it. A quadratic part that takes
+#: 1.4 times as long as the linear one at the longer length is over the limit; before, it had to take twice.
+_SHORT, _LONG, _LIMIT = 12_500, 100_000, 16
 
 
 @pytest.mark.parametrize(
@@ -426,14 +427,8 @@ def _cpu_seconds(call: Callable[[], object], runs: int = 3) -> float:
 )
 def test_the_time_to_name_a_long_location_grows_in_proportion_to_its_length(unit: str) -> None:
     """A run of scheme characters was scanned from each of its characters: time quadratic in its length."""
-
-    def name(length: int) -> float:
-        run = unit * (length // len(unit))
-        locations = (f"s3://library-loans/{run}", f"//{run}", run)
-        assert all(dataset_ref_for_binding(location) is not None for location in locations)
-        return _cpu_seconds(lambda: [dataset_ref_for_binding(location) for location in locations])
-
-    small, large = name(50_000), name(100_000)
-    assert large < 3 * max(small, 0.02), (small, large)
-    # A backstop that does not depend on the first reading: the scan from every character took minutes here.
-    assert large < 20.0, large
+    short, long = least_cpu_seconds([_name(length, unit) for length in (_SHORT, _LONG)], rounds=5)
+    # The floor keeps a time of zero, from a clock too coarse for the short run, from setting the limit.
+    assert long < _LIMIT * max(short, 0.001), (short, long)
+    # A backstop that does not depend on the first reading: the scan from every character took 25 s and more.
+    assert long < 20.0, long
