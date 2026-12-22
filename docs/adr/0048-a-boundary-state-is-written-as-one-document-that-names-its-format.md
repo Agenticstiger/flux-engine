@@ -114,3 +114,12 @@ was given.
   row and never the level) before the state directory is touched. A column that declares no support is read as it is. A
   record set that the statistic refuses for another reason also leaves the state directory as it was: the state is
   tried before the boundary keeps an ordinal or a blinding value for it.
+
+## Amendment of 2026-12-21: every command opens a slice the same way
+
+`verify`, `ship` and `run` now open a `--committed-slice` as `fluxsim boundary commit` does: a regular file only (a
+link, a pipe, a device and a directory are refused), no space, control character, `?` or `#` in the URL, at most
+`--max-slice-bytes` read (64 MiB unless raised), and a line that names a key twice refused. There is one reader of a
+slice and no second, laxer one. The sentence of the decision that kept the old reading for `verify` and `ship` no
+longer holds. A slice that was a link before now needs the path of the file itself. No statistic, digest or gate
+changes: a slice the old reading accepted and the new one accepts gives the same rows.

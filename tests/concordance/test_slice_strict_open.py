@@ -2,11 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The stricter open of a committed slice, for a command that is handed the path by someone else.
+"""The open of a committed slice, the one every command reads a slice with.
 
-``read_slice`` takes ``max_bytes`` to opt in. With it, the name must be a regular file that is not a
-link, no more than the bound is read, and the URL may hold no character that parsing would drop.
-Without it the slice is read as it always was, because ``verify`` and ``ship`` rely on that. A
+The name must be a regular file that is not a link, no more than ``max_bytes`` is read (the
+default bound when the caller names none), a line may not name a key twice, and the URL may hold no
+character that parsing would drop. ``boundary commit``, ``verify`` and ``ship`` all read this way. A
 refusal names the place and never a value of the file.
 """
 
@@ -42,21 +42,44 @@ def _refused(uri: str, **kwargs: Any) -> FluxError:
     return caught.value
 
 
-def test_a_regular_file_is_read_the_same_either_way(tmp_path: Path) -> None:
+def test_a_regular_file_is_read_the_same_with_a_bound_named_or_the_default(tmp_path: Path) -> None:
     path = _slice(tmp_path)
-    strict = read_slice(f"file://{path}", max_bytes=BOUND)
-    legacy = read_slice(f"file://{path}")
-    assert strict == legacy
-    assert [row["a"] for row in strict[0]] == ["1", "2"]
+    bounded = read_slice(f"file://{path}", max_bytes=BOUND)
+    default = read_slice(f"file://{path}")
+    assert bounded == default
+    assert [row["a"] for row in bounded[0]] == ["1", "2"]
 
 
-def test_without_the_bound_a_link_is_still_followed_as_it_always_was(tmp_path: Path) -> None:
-    """``verify`` and ``ship`` keep their behaviour: nothing here changes how they read."""
+def test_with_no_bound_named_a_link_is_refused_too(tmp_path: Path) -> None:
+    """No caller reads a slice the old way: a link is refused whether or not a bound is named."""
     path = _slice(tmp_path)
     link = tmp_path / "link.ndjson"
     link.symlink_to(path)
-    rows, _ = read_slice(f"file://{link}")
-    assert len(rows) == 2
+    with pytest.raises(FluxError) as caught:
+        read_slice(f"file://{link}")
+    assert caught.value.code.code == "FLX-5035"
+    assert "link.ndjson" in str(caught.value)
+
+
+def test_with_no_bound_named_a_pipe_is_refused_and_does_not_hang(tmp_path: Path) -> None:
+    pipe = tmp_path / "pipe.ndjson"
+    os.mkfifo(pipe)
+    with pytest.raises(FluxError) as caught:
+        read_slice(f"file://{pipe}")
+    assert "not a regular file" in str(caught.value)
+
+
+def test_with_no_bound_named_the_default_bound_is_applied(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import flux_engine.concordance.boundary.slice as module
+
+    assert module.DEFAULT_MAX_SLICE_BYTES == 64 * 1024 * 1024
+    path = _slice(tmp_path)
+    monkeypatch.setattr(module, "DEFAULT_MAX_SLICE_BYTES", path.stat().st_size - 1)
+    with pytest.raises(FluxError) as caught:
+        read_slice(f"file://{path}")
+    assert f"larger than {path.stat().st_size - 1} bytes" in str(caught.value)
 
 
 def test_with_the_bound_a_link_is_refused(tmp_path: Path) -> None:
@@ -125,11 +148,19 @@ def test_a_bound_that_is_not_a_whole_number_of_at_least_one_is_refused(
     assert caught.value.code.code == "FLX-5035"
 
 
-def test_a_bound_too_large_to_read_under_is_a_refusal(tmp_path: Path) -> None:
+@pytest.mark.parametrize("bound", [2**63 - 1, 2**63, 10**30])
+def test_a_bound_past_any_file_reads_a_small_file(tmp_path: Path, bound: int) -> None:
+    """The file is read in pieces, so a large bound reserves nothing and overflows nothing."""
     path = _slice(tmp_path)
-    with pytest.raises(FluxError) as caught:
-        read_slice(f"file://{path}", max_bytes=10**30)
-    assert caught.value.code.code == "FLX-5035"
+    rows, _ = read_slice(f"file://{path}", max_bytes=bound)
+    assert [row["a"] for row in rows] == ["1", "2"]
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_a_number_that_is_not_finite_is_refused(tmp_path: Path, constant: str) -> None:
+    path = _slice(tmp_path, '{"a": "1"}\n{"a": ' + constant + "}\n")
+    error = _refused(f"file://{path}")
+    assert "not finite" in str(error)
 
 
 @pytest.mark.parametrize(
@@ -229,8 +260,9 @@ def test_a_line_with_a_repeated_key_is_refused_naming_the_line_and_never_the_val
     error = _refused(f"file://{path}")
     assert "line 2" in str(error) and "repeats a key" in str(error)
     assert SECRET not in str(error)
-    rows, _ = read_slice(f"file://{path}")
-    assert rows[1]["a"] == "2"
+    with pytest.raises(FluxError) as caught:
+        read_slice(f"file://{path}")
+    assert "repeats a key" in str(caught.value) and SECRET not in str(caught.value)
 
 
 @pytest.mark.parametrize(

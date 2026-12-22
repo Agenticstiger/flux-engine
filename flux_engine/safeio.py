@@ -112,6 +112,8 @@ FLX_2118: ErrorCode = register(
 
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+#: How much one read of :func:`read_bytes_nofollow` asks for when a limit is given.
+_READ_PIECE = 1 << 20
 
 #: ``fcntl`` command that makes the drive write out its own cache (51 in ``<sys/fcntl.h>``); macOS only, where ``os.fsync`` does not.
 _F_FULLFSYNC: Optional[int] = 51 if sys.platform == "darwin" else None
@@ -403,7 +405,8 @@ def read_bytes_nofollow(path: PathLike, limit: Optional[int] = None) -> bytes:
     after the open, and the open does not block, so a name that is swapped for a
     pipe between a check and a read cannot hang the stage, and a link to
     ``/dev/zero`` cannot be read without end. With *limit*, at most that many bytes are read,
-    so a file that grows after its size was checked is not read whole.
+    so a file that grows after its size was checked is not read whole; they are read in pieces,
+    so a large *limit* reserves no memory the file does not fill.
     """
     target = Path(path)
     if not _NOFOLLOW and _lstat_is_link(target):
@@ -421,7 +424,17 @@ def read_bytes_nofollow(path: PathLike, limit: Optional[int] = None) -> bytes:
         os.close(descriptor)
         raise
     with os.fdopen(descriptor, "rb") as stream:
-        return stream.read() if limit is None else stream.read(limit)
+        if limit is None:
+            return stream.read()
+        pieces: List[bytes] = []
+        remaining = limit
+        while remaining > 0:
+            piece = stream.read(min(remaining, _READ_PIECE))
+            if not piece:
+                break
+            pieces.append(piece)
+            remaining -= len(piece)
+        return b"".join(pieces)
 
 
 def read_text_nofollow(path: PathLike) -> str:
