@@ -307,7 +307,8 @@ A column the Simulation lists under `identifiers` (ADR 0030, SEAM-FIDELITY-SPEC 
 patterns of its contract's `identifierFormat`, in place of section 6.1's digits and of the identifier key layout of
 KERNEL-SPEC §8.2. Each alternative of the format gives one pattern per prefix, in order. A pattern's **label** is its
 prefix in mask syntax, a backslash before each `9`, `A`, `X` and backslash of it, then its mask, so a label is itself a
-mask: the prefix `LEGACY-` before the mask `A9-99AA` is `LEG\ACY-A9-99AA`.
+mask: the prefix `LEGACY-` before the mask `A9-99AA` is `LEG\ACY-A9-99AA`. In a mask a backslash makes the next
+character stand for itself, and is no character of the value.
 
 A pattern of `d` nines, `a` letters and `x` alphanumerics holds `D = 10^d * 26^a * 36^x` values. A number `v < D` is
 written in the mask's mixed radix, the last symbol least significant: a `9` takes `0` to `9`, an `A` takes `A` to `Z`,
@@ -332,6 +333,10 @@ so no two rows do. The keys read `H` and the column, never the seed, so nothing 
 across a sweep, as section 6.1's does. A pattern whose `c_g` exceeds its `D_g`, or whose `D_g` exceeds `2^256`, is
 refused before a row is made (`FLX-3422`). The label `["format", ...]` is new and only the `identifiers` key reads it,
 so section 12 holds: a bundle without the key keeps every byte. Kernel `0.1.0` refuses the key (`FLX-3105`).
+
+In a history the listed column is its natural key or a key of its versions. Any other column is carried (section 8.4):
+each entity's versions repeat one value, so neither the values' uniqueness nor the patterns' shares would hold over the
+rows, and it is refused (`FLX-3105`).
 
 A clone (section 8.8) makes no new value of a format, whose counts are dealt over genesis's rows: a history whose
 natural key follows one goes on with its entities' keys, and a continued stream with a column of its own that follows

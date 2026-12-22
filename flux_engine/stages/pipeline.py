@@ -145,6 +145,7 @@ from flux_engine.generator.history import (
 )
 from flux_engine.generator.identifier_formats import (
     check_formats_applied,
+    refuse_set_elsewhere,
     refuse_unformattable,
     with_identifier_formats,
 )
@@ -297,7 +298,12 @@ from flux_engine.seam.parameters import (
     check_contract_citations,
 )
 from flux_engine.seam.profile import require_profile
-from flux_engine.seam.projections import PROJECTS_KEY, projection_keys_of, refuse_projection
+from flux_engine.seam.projections import (
+    PROJECTS_KEY,
+    SNAPSHOTS_KEY,
+    projection_keys_of,
+    refuse_projection,
+)
 from flux_engine.seam.resolve import (
     EXTENSION_NAMESPACE,
     FLX_3105,
@@ -3829,7 +3835,8 @@ def _refuse_listed_columns(
     """Refuse what no plan accepts of the listed columns, whatever rows the emits have (``FLX-3105``).
 
     ``validate`` lays no table out when an emit's rows follow from the run, so each emit's listed
-    columns are held to what their contract and statistics say before any plan is built.
+    columns are held to what their contract and statistics say before any plan is built. What a
+    count decides, a pattern's room for its rows, is left to the plans.
     """
     for resolved in resolved_emits:
         entries = _formats_of(resolved, where=where)
@@ -3844,6 +3851,26 @@ def _refuse_listed_columns(
             related=_related_of(resolved),
             where=where,
         )
+        refuse_set_elsewhere(
+            resolved.expose_id,
+            entries,
+            linked=_linked_columns(resolved),
+            copied=(
+                frozenset(nfc(column.name) for column in expose.columns)
+                if SNAPSHOTS_KEY in (resolved.extension or {})
+                else uncut_columns(resolved, resolved_emits)
+            ),
+            versioned=(
+                _related_of(resolved) if HISTORY_KEY in (resolved.extension or {}) else None
+            ),
+            where=where,
+        )
+
+
+def _linked_columns(resolved: ResolvedEmit) -> FrozenSet[str]:
+    """The columns a relationship of the contract gives the emit."""
+    links = () if resolved.keys is None else resolved.keys.relationships
+    return frozenset(column for link in links for column in link.from_columns)
 
 
 def _check_formats(planned_emits: Sequence[_PlannedEmit], *, where: str) -> None:

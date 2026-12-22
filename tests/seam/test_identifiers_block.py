@@ -6,8 +6,11 @@
 
 from __future__ import annotations
 
+import itertools
 import json
+import random
 import re
+import time
 from fractions import Fraction
 from typing import Any, Dict, List
 
@@ -129,6 +132,36 @@ def test_patterns_of_one_length_that_differ_at_one_place_do_not_overlap() -> Non
     )
 
 
+def test_the_overlap_check_agrees_with_comparing_every_two_patterns() -> None:
+    drawn = random.Random(7)
+    masks = ["".join(drawn.choices("9AXab17", k=drawn.randint(1, 3))) for _ in range(6_000)]
+    held = [mask for mask in masks if set(mask) & set("9AX")]
+    seen = set()
+    for start in range(0, len(held) - 4, 4):
+        some = [_patterns([{"mask": mask}])[0] for mask in held[start : start + 4]]
+        shared = any(
+            len(a.symbols) == len(b.symbols)
+            and all(set(x) & set(y) for x, y in zip(a.symbols, b.symbols, strict=True))
+            for a, b in itertools.combinations(some, 2)
+        )
+        seen.add(shared)
+        try:
+            _patterns([{"mask": mask} for mask in held[start : start + 4]])
+        except FluxError:
+            assert shared, held[start : start + 4]
+        else:
+            assert not shared, held[start : start + 4]
+    assert seen == {True, False}
+
+
+def test_the_largest_format_is_read_without_comparing_every_two_patterns() -> None:
+    """1,024 prefixes that differ in their last places alone took over ten seconds pair by pair."""
+    prefixes = ["Q" * 252 + f"{number:04d}" for number in range(1024)]
+    started = time.process_time()
+    assert len(_patterns([{"prefixes": prefixes, "mask": "9" * 64}])) == 1024
+    assert time.process_time() - started < 3
+
+
 # --- the expression -----------------------------------------------------------------------------
 
 
@@ -208,6 +241,7 @@ def test_what_h_binds_is_read_back_and_spells_a_share_one_way() -> None:
         ({"tower_id": {"shares": ["0.6"]}}, "mapping of pattern labels"),
         ({"tower_id": {"shares": {**SHARES, "ZZZ99": "0"}}}, "no pattern of the column"),
         ({"tower_id": {"shares": {"MSC99999": "1"}}}, "no share"),
+        ({"bay": {"shares": {99999: "1"}}}, "names '99999' without quotes"),
         ({"tower_id": {"shares": {**SHARES, "MSC99999": "0.61"}}}, "exactly 1"),
         ({"tower_id": {"shares": {**SHARES, "MSC99999": 0.6}}}, "exact decimal"),
         ({"tower_id": {"shares": {**SHARES, "MSC99999": "-0.6"}}}, "exact decimal"),

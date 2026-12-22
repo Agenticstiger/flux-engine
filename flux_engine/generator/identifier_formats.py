@@ -50,6 +50,7 @@ __all__ = [
     "PatternRun",
     "check_formats_applied",
     "formatted_layout",
+    "refuse_set_elsewhere",
     "refuse_unformattable",
     "with_identifier_formats",
 ]
@@ -64,7 +65,7 @@ FLX_3422 = register(
     "Give the mask more room in the contract, move share to a pattern with room, or take the "
     "column off the `identifiers` list, and it generates as an identifier without a format. "
     "`fluxsim init` can write such a list for a table projected from a history: it judges the "
-    "room by the rows the profile publishes, and the run derives its own. A pattern of more than "
+    "room by the rows the profile publishes and by the history's, and the run derives its own. A pattern of more than "
     "2^256 values is refused with this code too, since the permutation that keeps its values "
     "apart covers no more.",
 )
@@ -206,6 +207,18 @@ def _format_key(plan: "GeneratorPlan", *parts: str) -> bytes:
     return bytes.fromhex(sha256_hex(kernel2.IDENTIFIER_LABEL + _NUL + seam + _NUL + label))
 
 
+def _space_of(pattern: Pattern, expose_id: str, column: str) -> int:
+    """The values of *pattern*, or ``FLX-3422`` when they are more than the permutation covers."""
+    space = pattern.capacity
+    if space > PERMUTE_MAX_DOMAIN:
+        raise FluxError(
+            FLX_3422,
+            f"expose {expose_id!r} column {column!r} pattern {pattern.label!r} "
+            "holds more than 2^256 values; shorten its mask",
+        )
+    return space
+
+
 def formatted_layout(
     plan: "GeneratorPlan", column: str, declared: ColumnFormat, rows: int
 ) -> FormattedKey:
@@ -220,13 +233,7 @@ def formatted_layout(
     runs: List[PatternRun] = []
     start = 0
     for pattern, count in zip(declared.entry.patterns, counts, strict=True):
-        space = pattern.capacity
-        if space > PERMUTE_MAX_DOMAIN:
-            raise FluxError(
-                FLX_3422,
-                f"expose {plan.expose.expose_id!r} column {column!r} pattern {pattern.label!r} "
-                "holds more than 2^256 values; shorten its mask",
-            )
+        space = _space_of(pattern, plan.expose.expose_id, column)
         key = _format_key(plan, column, "pattern", pattern.label)
         runs.append(PatternRun(pattern, key, start, count, space))
         start += count
@@ -273,6 +280,44 @@ def refuse_unformattable(
             reason = _not_an_identifier(column, statistics, column.name in related)
             if reason is not None:
                 raise _refuse(f"{where}: " if where else "", nfc(column.name), reason)
+
+
+def _taken_elsewhere(by: str) -> str:
+    return f"takes its values elsewhere ({by}); list the column they come from instead"
+
+
+#: Why a history's own identifier takes no format: KERNEL-SPEC-2 section 8.4 carries it.
+_CARRIED = (
+    "every version of an entity repeats, so its values would not be unique; in a history a format "
+    "is for the natural key and for a key of the versions"
+)
+
+
+def refuse_set_elsewhere(
+    expose_id: str,
+    entries: Sequence[IdentifierEntry],
+    *,
+    linked: AbstractSet[str],
+    copied: AbstractSet[str],
+    versioned: Optional[AbstractSet[str]],
+    where: str,
+) -> None:
+    """Refuse, before any rows are known, a listing that :func:`check_formats_applied` refuses later.
+
+    *linked* names the columns a relationship sets, *copied* those a projection reads from its
+    history, and *versioned*, given for a history's emit alone, the only columns a format can
+    set there. A pattern past the permutation's domain is refused here too (``FLX-3422``).
+    """
+    prefix = f"{where}: " if where else ""
+    for entry in entries:
+        if entry.column in copied:
+            raise _refuse(prefix, entry.column, _taken_elsewhere("version"))
+        if entry.column in linked:
+            raise _refuse(prefix, entry.column, _taken_elsewhere("relationship"))
+        if versioned is not None and entry.column not in versioned:
+            raise _refuse(prefix, entry.column, _CARRIED)
+        for pattern in entry.patterns:
+            _space_of(pattern, expose_id, entry.column)
 
 
 def with_identifier_formats(
@@ -325,34 +370,51 @@ def with_identifier_formats(
     return replace(plan, columns=tuple(columns))
 
 
+def _laid_out(plan: "GeneratorPlan", column_plan: "ColumnPlan") -> Any:
+    """What lays the column's values out: its key's driver, over entities or rows, or its format."""
+    from flux_engine.generator.relations import EntityColumn
+
+    driver = None if plan.relations is None else plan.relations.driver(column_plan.column.name)
+    if isinstance(driver, EntityColumn):
+        return driver.layout
+    return column_plan.format_layout if driver is None else driver
+
+
+def _decided_by(plan: "GeneratorPlan") -> Dict[str, str]:
+    """What decides each column's values; a column of a projection's history is always its version's."""
+    from flux_engine.generator.coverage import coverage_of_plan
+
+    decided = {held.column: held.decided_by for held in coverage_of_plan(plan).columns}
+    if plan.projection is not None:
+        history = plan.projection.history.columns
+        decided.update(dict.fromkeys((item.column.name for item in history), "version"))
+    return decided
+
+
 def check_formats_applied(plan: "GeneratorPlan", *, where: str = "") -> None:
     """Refuse a listed column that something else sets (``FLX-3105``) or that lacks room (``FLX-3422``).
 
     Asked of a plan whose relations and projection are attached: a foreign key and a copied column
     hold the value of the row they read, whose own column follows its own format, a rule writes
-    what it computes, and one column of a several-column key is a coordinate of that key.
+    what it computes, and one column of a several-column key is a coordinate of that key. A
+    history's identifier that is no key is drawn on an entity's first version and repeated on the
+    others, so its values are not unique and its patterns' shares are not the declared ones.
     """
-    from flux_engine.generator.coverage import coverage_of_plan
-    from flux_engine.generator.relations import EntityColumn
+    from flux_engine.generator.relations import carried_columns
 
     listed = [item for item in plan.columns if item.format is not None]
     if not listed:
         return
     prefix = f"{where}: " if where else ""
-    decided = {held.column: held.decided_by for held in coverage_of_plan(plan).columns}
+    carried = carried_columns(plan)
+    decided = _decided_by(plan)
     for column_plan in listed:
-        name = column_plan.column.name
-        driver = None if plan.relations is None else plan.relations.driver(name)
-        if isinstance(driver, EntityColumn):
-            driver = driver.layout
-        laid_out = column_plan.format_layout if driver is None else driver
+        name, laid_out = column_plan.column.name, _laid_out(plan, column_plan)
         by = decided[name]
         if not isinstance(laid_out, FormattedKey) or by not in ("identifier", "key", "entity"):
-            raise _refuse(
-                prefix,
-                name,
-                f"takes its values elsewhere ({by}); list the column they come from instead",
-            )
+            raise _refuse(prefix, name, _taken_elsewhere(by))
+        if name in carried:
+            raise _refuse(prefix, name, _CARRIED)
         for run in laid_out.runs:
             if run.count > run.space:
                 raise _without_room(

@@ -348,23 +348,61 @@ def test_validate_and_plan_refuse_what_no_format_can_set(
     assert not checked.success and said in str(checked.artifacts.get("problems") or checked.stderr)
 
 
-def test_a_column_copied_from_a_history_is_listed_on_the_history(tmp_path: Path) -> None:
-    def also(document: Dict[str, Any]) -> None:
+def _also(expose: str, column: str, declared: Any) -> Any:
+    """The history's bundle with one more column that declares a format, and its listing."""
+    shares = {"shares": {"SUB-99": "0.75", "A999": "0.25"}} if len(declared) > 1 else {}
+
+    def contract(document: Dict[str, Any]) -> None:
         _texts(document)
-        _column(document, "subscription_current", "subscription_id")["identifierFormat"] = [
-            {"prefixes": ["SUB-"], "mask": "99"},
-            {"mask": "A999"},
-        ]
+        schema = next(e for e in document["exposes"] if e["exposeId"] == expose)["contract"]
+        if column == "ticket":
+            schema["schema"].append(
+                {"name": column, "type": "STRING", "required": True, "semanticType": "identifier"}
+            )
+        _column(document, expose, column)["identifierFormat"] = declared
 
     def lists(space: Dict[str, Any]) -> None:
         _list_texts(space)
-        space["identifiers"]["subscription_current"] = {
-            "subscription_id": {"shares": {"SUB-99": "0.75", "A999": "0.25"}}
-        }
+        space["identifiers"].setdefault(expose, {})[column] = shares
 
-    bundle = _edited(PROJECTIONS, tmp_path / "bundle", also, lists)
+    return contract, lists
+
+
+_SUBSCRIPTION = [{"prefixes": ["SUB-"], "mask": "99"}, {"mask": "A999"}]
+
+
+@pytest.mark.parametrize(
+    ("expose", "column", "declared", "said"),
+    [
+        ("subscription_current", "subscription_id", _SUBSCRIPTION, "elsewhere (version)"),
+        ("subscription_change", "subscription_id", _SUBSCRIPTION, "elsewhere (version)"),
+        ("invoice", "subscription_id", _SUBSCRIPTION, "elsewhere (relationship)"),
+        ("subscription_version", "ticket", [{"mask": "9999"}], "every version of an entity"),
+        ("subscription_version", "subscription_id", [{"mask": "X" * 64}], "more than 2^256"),
+    ],
+    ids=["snapshot copy", "event copy", "foreign key", "carried by a history", "past 2^256"],
+)
+def test_validate_and_plan_refuse_alike_beside_a_history(
+    tmp_path: Path, expose: str, column: str, declared: Any, said: str
+) -> None:
+    """``validate`` lays no table out here, since a projected emit's rows follow from the run."""
+    bundle = _edited(PROJECTIONS, tmp_path / "bundle", *_also(expose, column, declared))
     refused = plan(bundle, state_dir=tmp_path / "state", kernel="0.2.0")
-    assert not refused.success and "takes its values elsewhere (version)" in refused.stderr
+    assert not refused.success and said in refused.stderr
+    checked = validate(bundle)
+    assert not checked.success and said in str(checked.artifacts.get("problems") or checked.stderr)
+
+
+def test_an_identifier_a_projected_emit_makes_itself_is_unique_over_its_rows(
+    tmp_path: Path,
+) -> None:
+    bundle = _edited(
+        PROJECTIONS,
+        tmp_path / "bundle",
+        *_also("subscription_change", "ticket", [{"prefixes": ["T-"], "mask": "9999"}]),
+    )
+    rows = _tables(pipeline.execute(bundle, kernel=KERNEL_V2))["subscription_change"]
+    assert len({row["ticket"] for row in rows}) == len(rows) > 60
 
 
 def test_validate_refuses_a_listing_wherever_the_emit_stands(tmp_path: Path) -> None:

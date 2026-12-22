@@ -43,7 +43,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.core.canonical import nfc
 from flux_engine.core.errors import ErrorCode, FluxError
@@ -179,20 +179,42 @@ def _alternative(raw: Any, at: str, code: ErrorCode) -> List[Pattern]:
     return [Pattern(_escaped(prefix) + mask, (*prefix, *symbols)) for prefix in prefixes]
 
 
+def _meeting(alphabets: Iterable[str]) -> Dict[str, int]:
+    """Each alphabet of one place, with a bit for every pattern whose own has a character of it."""
+    held: Dict[str, int] = {}
+    for index, alphabet in enumerate(alphabets):
+        held[alphabet] = held.get(alphabet, 0) | 1 << index
+    found: Dict[str, int] = {}
+    for alphabet in held:
+        characters = frozenset(alphabet)
+        found[alphabet] = sum(bits for o, bits in held.items() if not characters.isdisjoint(o))
+    return found
+
+
 def _refuse_overlap(patterns: Sequence[Pattern], at: str, code: ErrorCode) -> None:
-    """Refuse two patterns that share a value: one length, and a common character at every place."""
-    by_length: Dict[int, List[Tuple[Pattern, Tuple[FrozenSet[str], ...]]]] = {}
+    """Refuse two patterns that share a value: one length, and a common character at every place.
+
+    The patterns that meet a pattern so far are the bits of one integer, which each place narrows,
+    so the work follows the format's characters and not its pairs of patterns.
+    """
+    by_length: Dict[int, List[Pattern]] = {}
     for pattern in patterns:
-        places = tuple(frozenset(alphabet) for alphabet in pattern.symbols)
-        others = by_length.setdefault(len(places), [])
-        for other, held in others:
-            if all(not a.isdisjoint(b) for a, b in zip(places, held, strict=True)):
+        by_length.setdefault(len(pattern.symbols), []).append(pattern)
+    for alike in by_length.values():
+        places = [_meeting(place) for place in zip(*(p.symbols for p in alike), strict=True)]
+        for index, pattern in enumerate(alike):
+            earlier = (1 << index) - 1
+            for alphabet, meeting in zip(pattern.symbols, places, strict=True):
+                earlier &= meeting[alphabet]
+                if not earlier:
+                    break
+            if earlier:
+                other = alike[(earlier & -earlier).bit_length() - 1]
                 raise FluxError(
                     code,
                     f"{at}: the patterns {_named(other.label)} and {_named(pattern.label)} share "
                     "a value, so a value's pattern is not known",
                 )
-        others.append((pattern, places))
 
 
 def patterns_of(declared: Any, *, where: str, code: ErrorCode) -> Tuple[Pattern, ...]:
@@ -256,7 +278,12 @@ def _shares(
         )
     if not isinstance(raw, Mapping):
         raise FluxError(code, f"{at} is a mapping of pattern labels to shares")
-    unknown = sorted(str(key) for key in raw if key not in labels)
+    unquoted = [key for key in raw if not isinstance(key, str)]
+    if unquoted:
+        raise FluxError(
+            code, f"{at} names {_named(unquoted[0])} without quotes, so it is no text; quote it"
+        )
+    unknown = sorted(key for key in raw if key not in labels)
     if unknown:
         raise FluxError(
             code,

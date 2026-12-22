@@ -60,7 +60,18 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from fractions import Fraction
-from typing import TYPE_CHECKING, Any, Collection, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Collection,
+    Dict,
+    Iterator,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 from flux_engine.clone.block import YEAR_DAYS, ContinuationBlock, ContinuedHistory
 from flux_engine.clone.continuation import Continuation, _means, continuation_for
@@ -203,6 +214,23 @@ def check_same_horizon(where: str, horizons: Collection[int]) -> None:
         )
 
 
+def _counted_columns(plan: Any) -> Iterator[Tuple[str, str]]:
+    """Each column of *plan* whose values are counted over genesis's rows, and why none goes on."""
+    for column in sorted(_exact_columns(plan)):
+        yield (
+            column,
+            "the column declares allocation exact, which reads the row count, so a continued "
+            "emit cannot hold it",
+        )
+    for column_plan in plan.columns:
+        if column_plan.format is not None:
+            yield (
+                column_plan.column.name,
+                "the column follows an identifier format, whose values are dealt over the rows "
+                "genesis has, so a continued row has none; take it off the identifiers list",
+            )
+
+
 def check_events_plan(emit: str, plan: Any) -> None:
     """Refuse (``FLX-3403``) a plan of an events emit whose columns a continued row cannot draw alone.
 
@@ -226,21 +254,8 @@ def check_events_plan(emit: str, plan: Any) -> None:
             "a column a generator plugin generates is made for the emit's whole rows, so a "
             "continued stream does not carry it",
         )
-    for column in sorted(_exact_columns(plan)):
-        raise refuse(
-            emit,
-            column,
-            "the column declares allocation exact, which reads the row count, so a continued "
-            "emit cannot hold it",
-        )
-    for column_plan in plan.columns:
-        if column_plan.format is not None:
-            raise refuse(
-                emit,
-                column_plan.column.name,
-                "the column follows an identifier format, whose values are dealt over the rows "
-                "genesis has, so a continued row has none; take it off the identifiers list",
-            )
+    for column, reason in _counted_columns(plan):
+        raise refuse(emit, column, reason)
     for rule in () if plan.rules is None else plan.rules.rules:
         name = rule.column or rule.id
         if rule.windowed:

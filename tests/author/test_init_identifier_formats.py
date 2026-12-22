@@ -10,14 +10,16 @@ import json
 import re
 from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List
 
 import pytest
 import yaml
 
-from flux_engine.author.identifier_formats import equal_shares
+from flux_engine.author.identifier_formats import equal_shares, identifiers_block
 from flux_engine.cli._init import run_init
 from flux_engine.generator.identifier_formats import pattern_counts
+from flux_engine.seam.contract import LogicalKind
 from flux_engine.seam.identifiers import patterns_of
 from flux_engine.seam.resolve import FLX_3105
 from flux_engine.stages.run import run
@@ -178,13 +180,79 @@ def test_a_format_the_engine_cannot_use_never_stops_init_and_the_report_says_why
     assert listed["member"].keys() >= {"member_id"}
 
 
+def test_a_foreign_key_is_named_only_when_its_format_is_not_its_parents(tmp_path: Path) -> None:
+    def change(columns: Any) -> None:
+        columns["member", "branch_id"]["identifierFormat"] = columns["branch", "branch_id"][
+            "identifierFormat"
+        ]
+        columns["loan", "member_id"]["identifierFormat"] = [{"mask": "XXX-9"}]
+
+    written = _init(tmp_path / "b", _edited(tmp_path, change))
+    assert written.exit_code == 0, written.stderr
+    (line,) = [item for item in written.stdout.splitlines() if "that is not generated:" in item]
+    assert line.startswith("  - member_id: ")
+    assert "takes its values from another row, a rule or a several-column key" in line
+
+
+def _listed(
+    rows: int, entities: int, published: int, column: Dict[str, Any], *, history: bool
+) -> Any:
+    """What a history ``log`` or its events ``change`` lists for *column*, and what is left out."""
+    expose = SimpleNamespace(
+        expose_id="log" if history else "change",
+        kinds={"ticket": LogicalKind.STRING},
+        columns=[],
+        assumptions=[],
+        **{name: {} for name in ("derives", "copies", "dependents", "aggregated", "guarded")},
+    )
+    contract = {
+        "exposes": [
+            {"exposeId": "log", "contract": {"schema": [column] if history else []}},
+            {"exposeId": "change", "contract": {"schema": [column]}},
+        ]
+    }
+    namespace = {
+        "emits": {"log": {"rows": rows, "fidelity": {}}, "change": {"fidelity": {}}},
+        "history": [{"emit": "log", "entities": entities}],
+        "events": [{"emit": "change", "of": "log"}],
+    }
+    profile = {"tables": {"change": {"rowCount": published}}}
+    block = identifiers_block(contract, None, namespace, [expose], profile, code=FLX_3105)
+    return block.get("identifiers", {}), [sentence for _, sentence in expose.assumptions]
+
+
+TICKET = {"name": "ticket", "type": "STRING", "tags": ["identifier"]}
+
+
+@pytest.mark.parametrize(("mask", "fits"), [("A99", True), ("999", False)])
+def test_an_events_column_has_room_for_every_version_and_every_end(mask: str, fits: bool) -> None:
+    """The profile publishes 400 rows, and the history may give 1,500 versions and 500 ends."""
+    column = {**TICKET, "identifierFormat": [{"mask": mask}]}
+    listed, left_out = _listed(1_500, 500, 400, column, history=False)
+    assert listed == ({"change": {"ticket": {"shares": {mask: "1"}}}} if fits else {})
+    assert len(left_out) == (0 if fits else 1)
+    assert fits or "the column may need 2000" in left_out[0]
+
+
+def test_an_identifier_every_version_repeats_is_not_listed() -> None:
+    column = {**TICKET, "identifierFormat": [{"mask": "XXXXXX"}]}
+    listed, (said,) = _listed(1_500, 500, 0, column, history=True)
+    assert listed == {}
+    assert "every version of an entity repeats the column's value" in said
+
+
 def test_a_format_left_out_is_no_gap_of_the_profile(tmp_path: Path) -> None:
     """``--strict`` refuses for what the profile lacks, so it counts what it counted before."""
     plain = _edited(tmp_path, lambda columns: None)
     before = run_init(
         str(tmp_path / "a"), contract=str(plain), profile=str(PROFILE), strict=True
     ).stderr
-    formatted = _edited(tmp_path, _format("branch", "city", [{"mask": "AAA"}]))
+
+    def change(columns: Any) -> None:
+        for name in (("branch", "city"), ("loan", "member_id")):
+            columns[name]["identifierFormat"] = [{"mask": "AAA"}]
+
+    formatted = _edited(tmp_path, change)
     after = run_init(
         str(tmp_path / "b"), contract=str(formatted), profile=str(PROFILE), strict=True
     ).stderr

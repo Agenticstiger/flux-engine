@@ -33,6 +33,12 @@ stay Proposed.
   format, and a clone goes on with those keys. A clone makes no new value of a format, whose
   counts are dealt over genesis's rows: a stream with a column of its own that follows one, its
   key or another, is refused.
+- **A history's column that is no key is refused.** Section 1 lets a Simulation list any identifier
+  column. A history draws such a column once for each entity and repeats it on every version, so
+  its values would not be unique and its shares would not hold.
+- **What `validate` refuses.** Section 1 leaves every refusal to `validate`. It makes each one that
+  needs no row count. In a bundle where an emit's rows follow from the run, a listed column that
+  a rule or a several-column key sets, and a pattern with too little room, are refused by `plan`.
 - **`init`'s equal shares** give a pattern no more than its mask has room for. A format never
   stops `init`: a column whose format the engine cannot use, or whose patterns together hold fewer
   values than its rows, is not listed and generates as it did.
