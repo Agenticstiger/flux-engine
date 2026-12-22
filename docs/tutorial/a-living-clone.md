@@ -128,15 +128,21 @@ window 1 (ticks 1-7): pass
 ...
 window 2 (ticks 8-8, partial): pass
 ...
-privacy receipt: none recorded
+privacy receipt: the run pins no profile: its numbers come from no records
 entries: no entries
+not yet checked: ...
+badge: declared numbers only (the bundle pins no profile: its numbers come from no records)
 the clone holds
 ```
 
 It also checks that the rows of a tick are in record order, and that the engine's checks on
-the histories the bundle declares hold in each window of seven days. It does not check the
-privacy receipt or the statistical lines yet. For the receipt it says none is recorded, and it
-never calls that a pass.
+the histories the bundle declares hold in each window of seven days. It checks the privacy
+receipt through the run the clone cites: the run's digest file must be the clone's genesis, its
+plan the one that file names, and the receipt the plan names the one beside it. The library
+pins no profile, so it has no receipt, and the badge says so: `declared numbers only`. A clone
+reads `verified` only when a full check passes and the receipt it rests on holds; a run that
+pins a profile and records no receipt never does. The statistical lines are not checked yet, and
+the report ends with a list of what it did not check.
 
 ## Read next
 

@@ -355,7 +355,9 @@ def test_verify_exits_0_for_a_clean_clone_and_reports_its_windows(
     report = envelope["artifacts"]
     assert report["ok"] is True and report["through"] == 9
     assert [w["ticks"] for w in report["windows"]] == [[1, 7], [8, 9]]
-    assert report["privacyReceipt"]["status"] == "not-recorded"
+    assert report["privacyReceipt"]["status"] == "not-applicable"
+    assert report["badge"]["text"] == "declared numbers only"
+    assert report["notYetChecked"]
     assert report["bundle"]["from"] == "clone" and report["stateDir"]["from"] == "flag"
     assert report["runId"] == recorded.run_id
 
@@ -366,8 +368,34 @@ def test_verify_exits_0_for_a_clean_clone_and_reports_its_windows(
     assert "record: pass" in text and "order: pass" in text
     assert "through tick 3 of P1D, head sha256:" in text
     assert "window 1 (ticks 1-3, partial): pass" in text
-    assert "privacy receipt: none recorded" in text and "entries: no entries" in text
+    assert "privacy receipt: the run pins no profile" in text and "entries: no entries" in text
+    assert "not yet checked: the statistical lines" in text
     assert "the clone holds" in text
+    assert "badge: declared numbers only" in text and "badge: verified" not in text
+
+
+def test_verify_exits_1_for_a_receipt_that_does_not_hold_and_says_so(
+    recorded: Recorded,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from flux_engine.clone import verify as verify_module
+    from flux_engine.clone.receipt_check import ReceiptLine
+
+    _started(recorded, tmp_path / "clone", capsys, 3)
+    for status, detail, code in (("fail", "a link broke", 1), ("not-checked", "a file", 0)):
+        line = ReceiptLine(status, detail)
+        monkeypatch.setattr(verify_module, "check_receipt", lambda *args, line=line: line)
+        assert main(_verify_argv(recorded, tmp_path / "clone")) == code
+        text = capsys.readouterr().out
+        shown = (
+            "privacy receipt: FAIL: a link broke"
+            if code
+            else "privacy receipt: not checked: a file"
+        )
+        assert shown in text
+        assert ("the clone does not hold" in text) is bool(code)
 
 
 def test_verify_exits_1_for_a_tick_the_bundle_does_not_give(

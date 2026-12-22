@@ -118,13 +118,135 @@ def test_through_outside_the_committed_ticks_is_refused(recorded: Recorded, clon
             verify_clone(clone, through=through, state_dir=recorded.state)
 
 
-def test_the_privacy_receipt_is_not_recorded_and_never_passes(
+def test_a_run_that_pins_no_profile_has_no_receipt_to_check_and_never_a_pass(
+    recorded: Recorded, clone: Path
+) -> None:
+    report = verify_clone(clone, through=2, state_dir=recorded.state)
+    document = report.as_document()
+    assert document["privacyReceipt"]["status"] == "not-applicable"
+    assert "pins no profile" in document["privacyReceipt"]["detail"]
+    assert "digest" not in document["privacyReceipt"]
+    assert document["entries"] == {"status": "none", "detail": "no entries", "count": 0}
+    assert report.ok
+    assert document["badge"] == {
+        "text": "declared numbers only",
+        "reason": "the bundle pins no profile: its numbers come from no records",
+        "receiptDigest": None,
+    }
+
+
+def test_the_report_keeps_its_list_of_what_it_does_not_check_yet(
     recorded: Recorded, clone: Path
 ) -> None:
     document = verify_clone(clone, through=2, state_dir=recorded.state).as_document()
-    assert document["privacyReceipt"]["status"] == "not-recorded"
-    assert document["privacyReceipt"]["detail"] == "none recorded"
-    assert document["entries"] == {"status": "none", "detail": "no entries", "count": 0}
+    held = " ".join(document["notYetChecked"])
+    for what in (
+        "statistical lines",
+        "arrivals and the population",
+        "divergence along entity paths",
+    ):
+        assert what in held
+    assert "entries on dwell and on length rates" in held
+    assert document["notYetChecked"] == list(verify_module.NOT_YET_CHECKED)
+
+
+def _receipt_says(monkeypatch: pytest.MonkeyPatch, status: str, digest: Any = None) -> None:
+    """Make the receipt chain give *status*: the chain itself is tested on its own (test_receipt_check)."""
+    from flux_engine.clone.receipt_check import ReceiptLine
+
+    line = ReceiptLine(status, f"the chain said {status}", digest)
+    monkeypatch.setattr(verify_module, "check_receipt", lambda state, run_id, genesis: line)
+
+
+def test_a_full_verify_that_passed_with_a_receipt_that_holds_reads_verified(
+    recorded: Recorded, clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _receipt_says(monkeypatch, "pass", "sha256:" + "f" * 64)
+    report = verify_clone(clone, state_dir=recorded.state)
+    assert report.ok and report.full and report.through == report.committed == TICKS
+    assert report.badge.text == "verified"
+    assert report.badge.receipt_digest == "sha256:" + "f" * 64
+    assert report.as_document()["badge"]["text"] == "verified"
+
+
+def test_a_verify_that_stops_before_the_last_tick_never_reads_verified(
+    recorded: Recorded, clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _receipt_says(monkeypatch, "pass", "sha256:" + "f" * 64)
+    report = verify_clone(clone, through=3, state_dir=recorded.state)
+    assert report.ok and report.full and report.through == 3 < report.committed
+    assert report.badge.text == "receipt verified; full checks not run on this head"
+
+
+def test_a_failing_receipt_fails_the_report_and_never_reads_verified(
+    recorded: Recorded, clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _receipt_says(monkeypatch, "fail")
+    report = verify_clone(clone, through=2, state_dir=recorded.state)
+    assert not report.ok and report.record.status == "pass"
+    assert report.badge.text == "unverified: the run's evidence does not hold"
+    assert report.badge.receipt_digest is None
+
+
+@pytest.mark.parametrize("status", ["not-recorded", "not-applicable", "not-checked"])
+def test_a_receipt_that_is_not_there_never_reads_verified_and_is_no_fault(
+    recorded: Recorded, clone: Path, monkeypatch: pytest.MonkeyPatch, status: str
+) -> None:
+    _receipt_says(monkeypatch, status)
+    report = verify_clone(clone, through=2, state_dir=recorded.state)
+    assert report.ok
+    assert report.badge.text != "verified"
+    assert not report.badge.text.startswith("receipt verified")
+
+
+def test_a_check_from_a_checkpoint_never_reads_verified(
+    recorded: Recorded, clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import dataclasses
+
+    _receipt_says(monkeypatch, "pass", "sha256:" + "f" * 64)
+    report = verify_clone(clone, through=2, state_dir=recorded.state)
+    cut = dataclasses.replace(report, from_checkpoint=(1, report.head))
+    assert cut.ok and not cut.full
+    assert cut.badge.text == "receipt verified; full checks not run on this head"
+
+
+def test_a_clone_whose_record_does_not_hold_never_reads_verified(
+    recorded: Recorded, clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import dataclasses
+
+    _receipt_says(monkeypatch, "pass", "sha256:" + "f" * 64)
+    report = verify_clone(clone, through=2, state_dir=recorded.state)
+    broken = dataclasses.replace(
+        report, record=dataclasses.replace(report.record, failing=(1, None))
+    )
+    assert not broken.ok
+    assert broken.badge.text == "unverified: a check of this clone failed"
+    cut = dataclasses.replace(broken, from_checkpoint=(1, report.head))
+    assert not cut.ok and cut.badge.text == "unverified: a check of this clone failed"
+    whole = verify_clone(clone, state_dir=recorded.state)
+    failed = dataclasses.replace(whole, record=dataclasses.replace(whole.record, failing=(1, None)))
+    assert failed.full and not failed.ok
+    assert failed.badge.text == "unverified: a check of this clone failed"
+    assert "does not hold" in failed.badge.reason
+
+
+def test_export_and_fork_name_a_failing_receipt_when_they_refuse(
+    recorded: Recorded, clone: Path
+) -> None:
+    import dataclasses
+
+    from flux_engine.clone.export import _why
+    from flux_engine.clone.fork import _failing_line
+
+    report = verify_clone(clone, through=2, state_dir=recorded.state)
+    broken = dataclasses.replace(
+        report, privacy_receipt={"status": "fail", "detail": "the receipt does not hash"}
+    )
+    assert not broken.ok
+    assert "privacy receipt does not hold" in _why(broken)
+    assert "privacy receipt line fails" in _failing_line(broken)
 
 
 def test_verify_writes_nothing(recorded: Recorded, clone: Path, tmp_path: Path) -> None:
@@ -323,6 +445,8 @@ def test_the_json_document_has_its_shape(recorded: Recorded, clone: Path) -> Non
         "order",
         "windows",
         "privacyReceipt",
+        "badge",
+        "notYetChecked",
         "fromCheckpoint",
         "windowLines",
         "scope",
@@ -335,6 +459,7 @@ def test_the_json_document_has_its_shape(recorded: Recorded, clone: Path) -> Non
         "genesis",
     }
     assert set(document["bundle"]) == {"path", "from"}
+    assert set(document["badge"]) == {"text", "reason", "receiptDigest"}
     assert set(document["record"]) == {"status", "verifiedFrom", "verifiedThrough", "failing"}
     assert set(document["order"]) == {"status", "failing", "checkedAfter"}
     window: List[Any] = document["windows"]
