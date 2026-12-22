@@ -74,7 +74,13 @@ from flux_engine.clone import checkpoint as checkpoint_mod
 from flux_engine.clone import entries as entries_mod
 from flux_engine.clone import leaf as leaf_mod
 from flux_engine.clone import tree
-from flux_engine.clone.calls import CadenceDriver, CallBinding, TickCalls
+from flux_engine.clone.calls import (
+    MODEL_AUTHORS,
+    OUTCOMES_DIR,
+    CadenceDriver,
+    CallBinding,
+    TickCalls,
+)
 from flux_engine.clone.checkpoint import BodyLine, CheckpointError, ReceiptEntry, UnknownCheckpoint
 from flux_engine.clone.continuation import (
     MAX_STEPS_PER_TICK,
@@ -100,6 +106,7 @@ from flux_engine.clone.events import (
 from flux_engine.clone.keys import Reach, check_reach, continued_key
 from flux_engine.clone.leaf import StreamTick
 from flux_engine.clone.plan_lines import CheckedStream, check_continuation
+from flux_engine.clone.proposals import JudgingBook, TickKernel, cut_unbound
 from flux_engine.clone.refusals import refuse, refuse_steps
 from flux_engine.clone.scratch import scratch_directory
 from flux_engine.clone.ticks import tick_bounds, tick_through
@@ -754,19 +761,27 @@ class _Stream:
         return block
 
 
-def _due_calls(driver: Optional[CadenceDriver], tick: int) -> Optional[TickCalls]:
+def _due_calls(world: "_World", tick: int) -> Optional[TickCalls]:
     """The calls due at *tick* that its leaf binds: ``None`` for a clone that asks no model.
 
     A model-assisted clone's every tick leaf binds its calls, an empty list on a tick none is due
-    at, so a driver that answers anything but a :class:`TickCalls` is refused.
+    at, so a driver that answers anything but a :class:`TickCalls` is refused. The driver is lent
+    the tick's kernel, through which what a model proposed reaches the entries log before any row of
+    the tick is made (ADR 0044 section 4); a writer's kernel writes the log, a replay's never does.
     """
+    driver = world.driver
     if driver is None:
         return None
-    called = driver.before_tick(tick)
+    assert world.book is not None
+    if world.judging is None:
+        world.judging = JudgingBook(world.book)
+    kernel = TickKernel(world.book, world.judging, world.streams, tick, world.entry_log)
+    called = driver.before_tick(tick, kernel)
     if not isinstance(called, TickCalls):
         raise TypeError(
             "a cadence driver gives the calls due at a tick, none as an empty TickCalls"
         )
+    kernel.finish()
     return called
 
 
@@ -798,6 +813,11 @@ class _World:
         self.book: Optional[entries_mod.EntryBook] = None
         #: A model-assisted clone's skills (ADR 0044); ``None`` for every other clone.
         self.driver: Optional[CadenceDriver] = None
+        #: The book its proposals are judged on while ticks the log has entries past are made again.
+        self.judging: Optional[JudgingBook] = None
+        #: The entries log a writer's model-assisted clone appends accepted proposals to; ``None``
+        #: for a replay and while committed ticks are regenerated, which write nothing.
+        self.entry_log: Optional[Path] = None
 
     def load_entries(self, lines: Sequence[bytes]) -> List[str]:
         """Read the stored entries log into the world's book; what does not hold in it, in words.
@@ -806,6 +826,7 @@ class _World:
         or when :meth:`restore` stands the world at a tick it is in force by.
         """
         assert self.book is not None
+        self.judging = None
         return self.book.load(lines)
 
     def boundary(self, cont: Continuation, tick: int) -> int:
@@ -838,7 +859,7 @@ class _World:
         """
         _, end = tick_bounds(self.g_ms, self.tick_ms, k)
         # The calls due are stored and synced before any row of the tick is made (ADR 0044 s. 4).
-        called = _due_calls(self.driver, k)
+        called = _due_calls(self, k)
         bound: Optional[str] = None
         if self.book is not None and self.book.at_tick(k):
             # An entry takes effect at its tick: the law is set from past the last tick's
@@ -1772,7 +1793,10 @@ def start_clone(
     directory = CloneDirectory.create(clone_dir, manifest, source=source)
     with directory:
         if agentic is not None:
+            # The store's directory marks the clone as one that asks a model from before its first call.
+            (directory.path / OUTCOMES_DIR).mkdir(exist_ok=True)
             agentic.bind(directory.path)
+            world.entry_log = entries_mod.log_path(directory.path)
         channel = _announce(directory, pace)
         wall = clock or WallClock()
         checkpoints = _Checkpoints(world, directory, wall, [])
@@ -1862,6 +1886,8 @@ def resume_clone(
             raise CloneDirectoryError(
                 f"the clone directory does not hold: {error.detail}"
             ) from error
+        if agentic is None:
+            _refuse_without_skills(directory)
         world = _genesis(
             bundle,
             run_id=str(source["runId"]),
@@ -1903,6 +1929,9 @@ def resume_clone(
                     f"leaf is {_leaf_digest(recorded[k])}; the bundle, the run or the clone "
                     "directory changed",
                 )
+        if agentic is not None:
+            # Only the ticks made from here on may write an entry: no committed tick ever does.
+            world.entry_log = entries_mod.log_path(directory.path)
         target = _target(world, directory.committed_tick(), ticks, to)
         _require_a_stop(world, target, parsed)
         if genesis is not None:
@@ -1934,6 +1963,19 @@ def resume_clone(
         )
 
 
+def _refuse_without_skills(directory: CloneDirectory) -> None:
+    """Refuse (``FLX-4122``) to step a clone that asks a model with no skills to ask it."""
+    from flux_engine.api.agentic import FLX_4122
+    from flux_engine.clone.verify import asks_a_model
+
+    if asks_a_model(directory):
+        raise FluxError(
+            FLX_4122,
+            "this clone asks a model: it holds an outcome store, or its first tick leaf binds model "
+            "calls, and it was resumed without its skills; no tick was made",
+        )
+
+
 def _attach_driver(
     world: _World,
     agentic: Optional[CadenceDriver],
@@ -1945,20 +1987,29 @@ def _attach_driver(
 
     Every call due at or before the committed tick must have a stored outcome (``FLX-4120``
     otherwise), so a regeneration never calls a model and no row rests on an answer the clone
-    forgot. From genesis nothing past what the committed leaves bind is trusted: the index is cut
-    to the outcomes those leaves bind (ADR 0044 section 5).
+    forgot. From genesis nothing past what the committed leaves bind is trusted: the entries log and
+    the index are cut to what those leaves bind (ADR 0044 section 5), once the bindings are checked.
     """
     world.driver = agentic
     if agentic is None:
         return
     agentic.bind(directory.path)
+    committed = directory.committed_tick()
     if from_genesis:
+        assert world.book is not None
         bound: List[CallBinding] = []
         for leaf in directory.leaves()[1:]:
             called = leaf_mod.tick_calls_of(leaf_mod.read_leaf(leaf))
             bound.extend(() if called is None else called.calls)
+        # Every check comes before the first cut. The log is cut before the index, so that a kill
+        # between them leaves outcomes with no entries (a resume writes them again), never entries
+        # with no outcome (a wedge).
+        agentic.require_bound(bound, committed)
+        if cut_unbound(directory.path, world.book, committed):
+            # What the cut outcomes yielded is no longer in the log: the book is read again.
+            _load_entries(world, directory.path)
         agentic.keep_bound(bound)
-    agentic.require_held(directory.committed_tick())
+    agentic.require_held(committed)
 
 
 def _load_entries(world: _World, clone_dir: Union[str, Path], *, trim: bool = False) -> None:
@@ -2096,9 +2147,11 @@ def add_entry(
     The bundle and the recorded run are read as a resume reads them, to know the parameters
     ``spec.clone.open`` opens and the law they change, and the log written so far is held to the same
     rules again before the new entry is judged. A refused proposal writes nothing. The tick the
-    entry is for is the report's ``from_tick``; a clone at the end of its reach takes none.
+    entry is for is the report's ``from_tick``; a clone at the end of its reach takes none. A clone that
+    asks a model takes a person's entries only: a model's come from its stored outcomes.
     """
     from flux_engine.clone.control import require_private_directory
+    from flux_engine.clone.verify import asks_a_model
 
     require_private_directory(clone_dir)
     try:
@@ -2108,6 +2161,11 @@ def add_entry(
             f"{error.detail}; an entry is added to a clone no process runs: stop it first"
         ) from error
     with directory:
+        if author in MODEL_AUTHORS and asks_a_model(directory):
+            raise CloneUsageError(
+                f"an entry of the {author} of a clone that asks a model comes from a stored outcome; "
+                "add it as a person"
+            )
         manifest = directory.manifest
         source = directory.read_source()
         bundle = bundle_dir if bundle_dir is not None else source.get("bundle")

@@ -329,13 +329,16 @@ def test_a_driver_that_gives_anything_but_its_calls_is_refused(
         def bind(self, clone_dir: Path) -> None:
             pass
 
-        def before_tick(self, tick: int) -> Any:
+        def before_tick(self, tick: int, kernel: Any) -> Any:
             return None
 
         def held_through(self, tick: int) -> int:
             return 0
 
         def require_held(self, tick: int) -> None:
+            pass
+
+        def require_bound(self, bound: Any, tick: int) -> None:
             pass
 
         def keep_bound(self, bound: Any) -> None:

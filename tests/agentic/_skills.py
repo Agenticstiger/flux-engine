@@ -67,7 +67,7 @@ class NoClient:
         raise AssertionError("a model was asked")
 
 
-def drafts(cadence: int, tick: int) -> Sequence[Draft]:
+def drafts(cadence: int, tick: int, kernel: Any) -> Sequence[Draft]:
     return [
         Draft(
             ordinal=subject,
@@ -81,7 +81,7 @@ def drafts(cadence: int, tick: int) -> Sequence[Draft]:
     ]
 
 
-def judge(call: Call, answer: Any) -> Judgement:
+def judge(call: Call, answer: Any, kernel: Any) -> Judgement:
     return Judgement("accepted", json.dumps(answer, sort_keys=True).encode("utf-8"))
 
 
