@@ -439,6 +439,8 @@ those files again.
 
 `planDigest` = digest of `plan.json` with its own `planDigest` and `generated_at` masked (forge-cli `plan_digest` rule). `apply`/`run` refuse to proceed if `inputDigest` or `planDigest` moved (`FLX-2101`, `FLX-2102`).
 
+A recorded plan also names, for each emit with a generator plan, that plan's `generatorDigest` (`emits.<id>.generator`). `apply --run-id` builds the generator plan again under the plan's own era, which is the plan-era keys of `plan.json`, and refuses with `FLX-2126` a plan whose recorded digest is not the one it works out, before anything is written. A plan-era key moves the digests of plans made after it and not those of plans made before, so a recorded plan is built as it was made and works out the digest it recorded. `replay` does not make this check; it reports a run that moved as `FLX-2106`. The check covers every emit, a hidden table included.
+
 ## 12. Fixed-point statistics (`flux_stats.fixedpoint`)
 
 All statistics over emitted columns and over aggregate inputs are computed on a declared grid: `fractionalBits`

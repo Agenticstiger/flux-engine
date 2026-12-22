@@ -79,6 +79,10 @@ RECORDS: Dict[Site, str] = {
     ): "the plan's own document: a record of the digest, no memo",
     ("generator/projections.py", "as_document"): "the projection member of a plan's document",
     ("stages/plan.py", "_fidelity_summary"): "plan.json's record of the generator digest, no memo",
+    (
+        "stages/apply.py",
+        "require_generator_digests",
+    ): "compared with the digest a recorded plan holds, and quoted in the refusal: no memo",
 }
 
 #: Keys whose ``run_set_key`` is made over another plan than the one whose digest sits beside it.

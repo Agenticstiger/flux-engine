@@ -41,6 +41,7 @@ __all__ = [
     "FLX_2123",
     "FLX_2124",
     "FLX_2125",
+    "FLX_2126",
     "FLX_4103",
     "FLX_4104",
     "ColumnProvenanceMoved",
@@ -282,6 +283,19 @@ FLX_2125: ErrorCode = register(
     "that is a link is refused (`FLX-2118`). Name a file in a directory of your own, outside "
     "the state directory and the bundle directory, or leave `--scorecard-out` out to write the "
     "scorecard beside the run.",
+)
+
+FLX_2126: ErrorCode = register(
+    "FLX-2126",
+    "a recorded plan's generator digest is not the one this engine works out",
+    "A recorded plan names, for each emit, the `generatorDigest` of the plan the generator drew "
+    "its rows from. `fluxsim apply --run-id` builds that plan again under the plan's own era (the "
+    "keys of `plan.json` that say how it was made) before it writes anything, and refuses a plan "
+    "whose recorded digest is not the one it works out: the engine moved in a way no plan-era key "
+    "covers, so the same plan would write other rows, with no word. The message names the emit "
+    "and both digests. Plan again with this engine to record the digests it works out, or run the "
+    "plan with the engine that recorded it. `fluxsim replay --assert-digest` does not make this "
+    "check: it is the command that reports a run that moved, as `FLX-2106`.",
 )
 
 

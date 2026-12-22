@@ -132,6 +132,7 @@ def _cmd_apply(args: argparse.Namespace) -> int:
                 allow_generators=_allowed_generators(args),
                 generator_path=args.generator_path,
                 max_rows=args.max_rows,
+                check_generator_digests=True,
                 on_event=on_event,
             )
     return _finish(args, result)

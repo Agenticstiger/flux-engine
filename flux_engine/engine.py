@@ -252,6 +252,7 @@ async def apply(
         allow_generators=allow_generators,
         generator_path=generator_path,
         max_rows=max_rows,
+        check_generator_digests=True,
         on_event=on_event,
     )
 
