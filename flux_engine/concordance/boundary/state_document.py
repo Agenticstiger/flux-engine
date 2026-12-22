@@ -50,6 +50,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, NoReturn, Optional, Sequence, Tuple, Union
 
 from flux_engine.concordance.boundary.slice import (
+    DEFAULT_MAX_SLICE_BYTES,
     CommittedState,
     commit_state,
     generate_blinding,
@@ -85,10 +86,6 @@ __all__ = [
 STATE_DOCUMENT_SCHEMA_URL = (
     "https://agenticstiger.github.io/flux/engine/spec/boundary-state/1-0-0/FluxBoundaryState.json"
 )
-
-#: How much of a slice the owner's side reads. The file is held whole and parsed into rows, which
-#: takes about ten times its size in memory, so the bound is a bound on memory.
-DEFAULT_MAX_SLICE_BYTES = 64 * 1024 * 1024
 
 _KNOWN_FORMATS = frozenset({STATE_DOCUMENT_SCHEMA_URL})
 
@@ -183,9 +180,9 @@ def form_state(
     carry one time, and a *committed_at* that differs from the held one is refused (``FLX-5044``)
     rather than dropped. The check counter is not touched.
 
-    The slice is opened the strict way (:func:`~flux_engine.concordance.boundary.slice.read_slice`
-    with *max_slice_bytes*): a link, a pipe, a device or a directory is refused, and no more than
-    that many bytes are read. ``verify`` and ``ship`` read their slices as they always did.
+    The slice is opened as :func:`~flux_engine.concordance.boundary.slice.read_slice` opens every
+    slice, with *max_slice_bytes* as its bound: a link, a pipe, a device or a directory is refused,
+    and no more than that many bytes are read.
     """
     # Before anything is read or kept: the boundary stores the time it is given, and a time
     # that is not one would be kept for every later check of these records.

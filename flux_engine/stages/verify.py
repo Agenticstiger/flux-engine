@@ -2221,6 +2221,7 @@ def _fidelity_leg(
     trust_anchor: Optional[bytes] = None,
     self_attested: bool = False,
     against: Optional["ProfileLegs"] = None,
+    max_slice_bytes: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Each emit's fidelity check: against its committed slice, else against the pinned profile.
 
@@ -2236,7 +2237,8 @@ def _fidelity_leg(
         slice_uri = committed_slice.get(expose_id)
         if slice_uri is not None:
             outcome = (against or ProfileLegs()).also(
-                expose_id, _run_fidelity_check(layout, expose_id, slice_uri)
+                expose_id,
+                _run_fidelity_check(layout, expose_id, slice_uri, max_slice_bytes=max_slice_bytes),
             )
         else:
             outcome = (against or ProfileLegs()).unsliced(expose_id)
@@ -2269,7 +2271,9 @@ def _fidelity_leg(
 _UNDECLARED_COMMITMENT_TIME = "2026-01-01T00:00:00.000Z"
 
 
-def _run_fidelity_check(layout: RunLayout, expose_id: str, slice_uri: str) -> Dict[str, Any]:
+def _run_fidelity_check(
+    layout: RunLayout, expose_id: str, slice_uri: str, *, max_slice_bytes: Optional[int] = None
+) -> Dict[str, Any]:
     from flux_engine.concordance.boundary.slice import read_slice
     from flux_engine.concordance.boundary.store import BoundaryStore
     from flux_engine.concordance.compiler import compile_fidelity
@@ -2300,7 +2304,12 @@ def _run_fidelity_check(layout: RunLayout, expose_id: str, slice_uri: str) -> Di
             "detail": declared.reason,
         }
 
-    rows, reference = read_slice(slice_uri, maximum=compiled.block.records.maximum)
+    rows, reference = read_slice(
+        slice_uri,
+        maximum=compiled.block.records.maximum,
+        expose_id=expose_id,
+        max_bytes=max_slice_bytes,
+    )
     # The same boundary store `ship` commits through, so a slice checked
     # here and then shipped is one committed state with one blinding value
     # and one C2 -- not two states that happen to hold the same records.
@@ -2738,6 +2747,7 @@ def verify(
     update_golden: bool = False,
     reason: Optional[str] = None,
     committed_slice: Optional[Dict[str, str]] = None,
+    max_slice_bytes: Optional[int] = None,
     vectors_path: Optional[Union[str, Path]] = None,
     allow_declared_baseline_drift: bool = False,
     signing_key: Optional[bytes] = None,
@@ -2790,6 +2800,11 @@ def verify(
 
     *jobs* is how many processes may read the run's emits at once (each emit is decoded, its
     rows checked and its shape counted in one worker); it never changes a verdict or a byte.
+
+    Each ``--committed-slice`` is opened as a regular file only, never a link, a pipe, a device or
+    a directory, and no more than *max_slice_bytes* of it are read (64 MiB when ``None``); a line
+    that names a key twice is refused (``FLX-5035``,
+    :func:`~flux_engine.concordance.boundary.slice.read_slice`).
 
     A bundle that declares ``consumers`` has every query counted on the run, and the scorecard's
     ``queries`` dimension holds the rates, the calibration queries apart from the held-out ones
@@ -2862,6 +2877,7 @@ def verify(
         bundle_directory=bundle_directory,
         run_id=run_id,
         committed_slice=committed_slice or {},
+        max_slice_bytes=max_slice_bytes,
         vectors_path=vectors_path,
         signing_key=signing_key,
         trust_key=trust_key,
@@ -3360,6 +3376,7 @@ def _run_legs(
     bundle_directory: Union[str, Path],
     run_id: str,
     committed_slice: Dict[str, str],
+    max_slice_bytes: Optional[int],
     vectors_path: Optional[Union[str, Path]],
     signing_key: Optional[bytes],
     trust_key: Optional[bytes],
@@ -3451,6 +3468,7 @@ def _run_legs(
         trust_anchor=trust_anchor,
         self_attested=self_attested,
         against=against,
+        max_slice_bytes=max_slice_bytes,
     )
     fidelity_failed = [
         expose_id

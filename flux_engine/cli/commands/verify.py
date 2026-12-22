@@ -14,6 +14,7 @@ from flux_engine.cli._args import (
     _RUN_ID_HELP,
     _SLICE_HELP,
     _add_json_flag,
+    _add_max_slice_bytes,
     _add_profile,
     _add_query_flags,
     _add_state_dir,
@@ -98,6 +99,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         metavar="EXPOSE_ID=file://PATH",
         help=_SLICE_HELP,
     )
+    _add_max_slice_bytes(verify_p)
     _add_profile(verify_p, scores=True)
     _add_scorecard_out(verify_p)
     verify_p.add_argument(
@@ -234,6 +236,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             update_golden=args.update_golden,
             reason=args.reason,
             committed_slice=_kv_pairs(args.committed_slice),
+            max_slice_bytes=args.max_slice_bytes,
             vectors_path=args.vectors,
             allow_declared_baseline_drift=args.allow_declared_baseline_drift,
             signing_key=_read_signing_key(args),

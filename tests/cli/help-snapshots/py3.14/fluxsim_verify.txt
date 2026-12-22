@@ -1,8 +1,9 @@
 usage: fluxsim verify [-h] --run-id RUN_ID [--update-golden] [--reason REASON]
                       [--committed-slice EXPOSE_ID=file://PATH]
-                      [--profile PATH] [--scorecard-out PATH]
-                      [--sample FRACTION] [--sample-block N] [--sample-seed N]
-                      [--vectors VECTORS] [--allow-declared-baseline-drift]
+                      [--max-slice-bytes N] [--profile PATH]
+                      [--scorecard-out PATH] [--sample FRACTION]
+                      [--sample-block N] [--sample-seed N] [--vectors VECTORS]
+                      [--allow-declared-baseline-drift]
                       [--signing-key SIGNING_KEY] [--trust-key PATH]
                       [--jobs N] [--statement FILE] [--statement-key PEM]
                       [--held-out FILE] [--max-query-seconds N]
@@ -41,10 +42,17 @@ options:
   --committed-slice EXPOSE_ID=file://PATH
                         the committed real-data slice one expose's fidelity
                         check is measured against, as EXPOSE_ID=file://PATH;
-                        repeatable, once per expose; the file holds one JSON
-                        object per line, keyed by the expose's contract column
-                        names (e.g. {"subscriber_id": "s-1", "amount":
-                        "12.50"})
+                        repeatable, once per expose; the file is opened as a
+                        regular file only (a link at its own name, a pipe, a
+                        device and a directory are refused) and read up to
+                        --max-slice-bytes; the file holds one JSON object per
+                        line, keyed by the expose's contract column names
+                        (e.g. {"subscriber_id": "s-1", "amount": "12.50"})
+  --max-slice-bytes N   read at most N bytes of a committed slice and refuse a
+                        larger file (default: 67108864). The file is held
+                        whole and parsed, which takes about ten times its size
+                        in memory for typical records and up to about fifty
+                        for lines of many small containers
   --profile PATH        the profile document this run's plan pins
                         (docs/spec/PROFILE-SPEC.md): every declared fidelity
                         property with no --committed-slice is checked against

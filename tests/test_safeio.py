@@ -689,3 +689,16 @@ def test_on_macos_the_flush_to_the_drive_is_the_real_f_fullfsync(tmp_path: Path)
     assert safeio._F_FULLFSYNC == fcntl.F_FULLFSYNC
     write_bytes_atomic(tmp_path / "receipt.json", b"{}\n", to_drive=True)
     assert (tmp_path / "receipt.json").read_bytes() == b"{}\n"
+
+
+def test_a_read_with_a_limit_reads_in_pieces_and_stops_at_the_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import flux_engine.safeio as safeio
+
+    monkeypatch.setattr(safeio, "_READ_PIECE", 3)
+    path = tmp_path / "data.bin"
+    path.write_bytes(b"abcdefghij")
+    assert read_bytes_nofollow(path, limit=4) == b"abcd"
+    assert read_bytes_nofollow(path, limit=10**30) == b"abcdefghij"
+    assert read_bytes_nofollow(path, limit=0) == b""
