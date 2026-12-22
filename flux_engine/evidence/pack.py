@@ -49,6 +49,7 @@ from flux_engine.safeio import (
     write_bytes_atomic,
     write_text_atomic,
 )
+from flux_engine.seam.coverage import printable
 from flux_engine.spec.bundle import pack as _spec_pack
 
 __all__ = [
@@ -401,6 +402,7 @@ def pack_evidence(
 
     Returns ``ok=False`` with ``problems`` naming why when the staged
     bundle does not validate; nothing is written to *out_dir* in that case.
+    So it does when the files are more than an archive may hold, in bytes or in number.
     The same is true when *out_dir* already holds evidence for a different
     run and *force* is not set (see :func:`_occupied_by_another_run`), and
     when *out_dir* is *bundle_dir* itself.
@@ -442,7 +444,8 @@ def pack_evidence(
         return EvidencePackResult(ok=False, problems=(occupied,))
 
     with tempfile.TemporaryDirectory(prefix="flux-evidence-") as tmp:
-        staged = Path(tmp) / bundle_dir.name
+        # In a directory of its own, so that no bundle's name is that of the packer's output.
+        staged = Path(tmp) / "staged" / bundle_dir.name
         # symlinks=True: a link is staged as a link, never as a copy of
         # whatever it points at -- so a link that appeared between the
         # scan above and this copy reaches the staging tree *as a link*,
@@ -470,36 +473,15 @@ def pack_evidence(
         if staged_unsafe:
             return EvidencePackResult(ok=False, problems=tuple(staged_unsafe))
 
-        # `spec.bundle.pack` prints a "sign it: ssh-keygen ... <dir>/
-        # flux-manifest.json" hint naming the directory it packed -- which
-        # here is this staging copy, deleted before the operator can read
-        # the line. Capture its output and rewrite that one line to name
-        # the durable copy written below, so the last instruction `fluxsim
-        # ship` prints is one that can actually be run.
         manifest_path = out_dir / f"{staged.name}.{_MANIFEST_NAME}"
         # The packer writes the archive and the build statement itself, with plain
         # opens that follow a link at either name. It is pointed at a private
         # directory instead, and each output is moved into the real one below
         # through a staged rename, which replaces a link rather than following it.
         private_out = Path(tmp) / "out"
-        # The packer validates the staged tree with flux_spec's own read, which
-        # bounds nothing, so the tree it is about to read is held to the read's
-        # bounds first: the same tree, after the scan, so nothing can change
-        # between the check and the pack.
-        bounded = _refuse_out_of_bounds(staged)
-        if bounded:
-            return EvidencePackResult(ok=False, problems=bounded)
-        captured = io.StringIO()
-        with contextlib.redirect_stdout(captured):
-            exit_code = _spec_pack(staged, private_out, validator)
-        # Each printed path is rebuilt from the real directory the way the packer
-        # builds it from its own, so `-o .` prints `name.flux.tgz`, not `./name.flux.tgz`.
-        printed = captured.getvalue().replace(str(private_out) + os.sep, str(out_dir / "x")[:-1])
-        print(_retarget_signing_hint(printed, manifest_path), end="")
-        if exit_code != 0:
-            return EvidencePackResult(
-                ok=False, problems=("staged bundle failed validation; see the pack() output above",)
-            )
+        problems = _pack_staged(staged, private_out, out_dir, manifest_path, validator)
+        if problems:
+            return EvidencePackResult(ok=False, problems=problems)
 
         archive = out_dir / f"{staged.name}.flux.tgz"
         private_archive = private_out / archive.name
@@ -541,6 +523,46 @@ def pack_evidence(
     )
 
 
+def _pack_staged(
+    staged: Path,
+    private_out: Path,
+    out_dir: Path,
+    manifest_path: Path,
+    validator: Draft202012Validator,
+) -> Tuple[str, ...]:
+    """Run ``spec.bundle.pack`` over *staged* into *private_out*; why there is no pack, or nothing.
+
+    The packer validates the staged tree with flux_spec's own read, which bounds nothing, so the
+    tree is held to the read's bounds first: the same tree, after the scan, so nothing can change
+    between the check and the pack. An archive past flux_spec's caps is one its own ``verify``
+    refuses, so none is written: the staged files are counted first, and again once the packer has
+    added the manifest, which the caps count too.
+    """
+    refused = _refuse_out_of_bounds(staged) or _refuse_past_the_archive_caps(staged, manifest=False)
+    if refused:
+        return refused
+    # `spec.bundle.pack` prints a "sign it: ssh-keygen ... <dir>/
+    # flux-manifest.json" hint naming the directory it packed -- which
+    # here is this staging copy, deleted before the operator can read
+    # the line. Capture its output and rewrite that one line to name
+    # the durable copy written beside the archive, so the last instruction
+    # `fluxsim ship` prints is one that can actually be run.
+    captured = io.StringIO()
+    with contextlib.redirect_stdout(captured):
+        exit_code = _spec_pack(staged, private_out, validator)
+    # Before the packer's own words are printed: they say the pack was written.
+    refused = _refuse_past_the_archive_caps(staged, manifest=True)
+    if exit_code == 0 and refused:
+        return refused
+    # Each printed path is rebuilt from the real directory the way the packer
+    # builds it from its own, so `-o .` prints `name.flux.tgz`, not `./name.flux.tgz`.
+    printed = captured.getvalue().replace(str(private_out) + os.sep, str(out_dir / "x")[:-1])
+    print(_retarget_signing_hint(printed, manifest_path), end="")
+    if exit_code != 0:
+        return ("staged bundle failed validation; see the pack() output above",)
+    return ()
+
+
 def verify_evidence(
     archive: Union[str, Path], *, validator: Optional[Draft202012Validator] = None
 ) -> int:
@@ -576,6 +598,44 @@ def _refuse_out_of_bounds(directory: Path) -> Tuple[str, ...]:
     except FluxError as error:
         return (str(error),)
     return ()
+
+
+def _refuse_past_the_archive_caps(directory: Path, *, manifest: bool) -> Tuple[str, ...]:
+    """Why the files of *directory* are more than ``verify`` reads from one archive, or nothing.
+
+    ``spec.bundle.verify`` refuses an archive whose members declare more than ``MAX_BUNDLE_BYTES``
+    together, or that has more than ``MAX_MEMBERS`` of them, and ``pack`` writes one without a word.
+    Past the bytes, the largest files are named, since they are what to make smaller. A detached
+    signature is not packed, so it is not counted, and *manifest* says whether the packer has
+    written its own: before that, a manifest in the bundle is one it replaces, and its own is
+    counted as a file of a size not known yet.
+    """
+    from flux_engine.spec.bundle import MAX_BUNDLE_BYTES, MAX_MEMBERS
+
+    sizes = {
+        path.relative_to(directory).as_posix(): path.stat().st_size
+        for path in directory.rglob("*")
+        if path.is_file() and not path.name.endswith(".sig")
+    }
+    problems: List[str] = []
+    if not manifest:
+        sizes.pop(_MANIFEST_NAME, None)
+    files = len(sizes) + (0 if manifest else 1)
+    if files > MAX_MEMBERS:
+        problems.append(
+            f"the evidence pack would hold {files:,} files, above the {MAX_MEMBERS:,} an archive "
+            "may hold, so it could not be verified"
+        )
+    total = sum(sizes.values())
+    if total > MAX_BUNDLE_BYTES:
+        largest = sorted(sizes.items(), key=lambda item: (-item[1], item[0]))[:3]
+        named = ", ".join(f"{printable(name)} ({size:,} bytes)" for name, size in largest)
+        problems.append(
+            f"the evidence pack would hold {'' if manifest else 'at least '}{total:,} bytes, above "
+            f"the {MAX_BUNDLE_BYTES:,} bytes an archive may hold, so it could not be verified; its "
+            f"largest files are {named}"
+        )
+    return tuple(problems)
 
 
 def _archive_out_of_bounds(archive: Path) -> List[str]:
