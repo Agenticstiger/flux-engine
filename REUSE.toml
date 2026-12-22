@@ -21,6 +21,7 @@ path = [
   "README.md",
   "packages/flux-stats/README.md",
   "packages/flux-engine-agentic/README.md",
+  "packages/flux-engine-agentic/evals/README.md",
   "CHANGELOG.md",
   "CONTRIBUTING.md",
   "GOLDEN-CHANGELOG.md",

@@ -1,0 +1,160 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: Agentic evals
+
+# How well the default local model proposes, measured the way a clone would ask it
+# (packages/flux-engine-agentic/evals). Two Inspect tasks, a benign set and a hostile set of
+# fixed cases, each answer scored by deterministic checks; the job fails when a task's pass
+# rate falls below the threshold in evals/baselines/ for the pinned model.
+#
+# It is advisory: it is not a required check, and nothing it installs reaches a release. It
+# runs for a pull request that changes the package or this file, and on request. It has no
+# schedule.
+#
+# What it downloads, and from where. The model and the server are the two files that
+# evals/flux-model-lock.json pins, each by revision, size and sha256, and nothing else is
+# fetched but the Python packages and build backend of evals/evals.lock.txt (installed with
+# --require-hashes, and the checkout's own packages installed without build isolation):
+#   - the model, a GGUF file of 935,515,296 bytes, from its publisher's page on huggingface.co;
+#   - the server, llama.cpp's llama-server, a 24.5 MB archive from its release page on github.com.
+# `python -m flux_agentic_evals.pin fetch` builds each address from the lock and keeps a file
+# only when its sha256 is the lock's. The files are cached on those sha256 values, and checked
+# again after a cache hit. No install script is run, nothing is piped into a shell, and the
+# server listens on 127.0.0.1 only. The workflow holds `contents: read`, uses no secret, and
+# its trigger is `pull_request`, never `pull_request_target`, so a run from a fork has a
+# read-only token and waits for a maintainer's approval as GitHub's default.
+on:
+  pull_request:
+    paths:
+      - "packages/flux-engine-agentic/**"
+      - ".github/workflows/agentic-evals.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # Naming bash is what turns on `-o pipefail` (see ci.yml).
+    shell: bash
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+concurrency:
+  group: agentic-evals-${{ github.ref }}
+  # A newer push to a pull request replaces its stale run; a dispatched run is never cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  evals:
+    name: Proposal evals (OLMo 2 1B)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packages/flux-engine-agentic/evals/evals.lock.txt
+
+      # One hash-pinned file holds the engine's runtime dependencies, Inspect, pytest and the
+      # build backend. The engine, flux-stats and the agentic package come from this checkout,
+      # without dependency resolution and without build isolation, so nothing is resolved or
+      # fetched outside that file at install time. The pip that setup-python ships is used as it is.
+      - name: Install
+        run: |
+          pip install --require-hashes --no-deps -r packages/flux-engine-agentic/evals/evals.lock.txt
+          pip install --no-deps --no-build-isolation -e packages/flux-stats -e . -e packages/flux-engine-agentic
+
+      # The scorer, the cases, the gate and the pin tool, and the two tasks against a stand-in
+      # server that needs no model.
+      - name: Tests of the harness
+        working-directory: packages/flux-engine-agentic/evals
+        run: python -m pytest -p no:cacheprovider tests
+
+      - name: Cache key of the pinned files
+        id: pin
+        working-directory: packages/flux-engine-agentic/evals
+        run: echo "key=$(python -m flux_agentic_evals.pin cache-key)" >> "${GITHUB_OUTPUT}"
+
+      - name: Cached model and server
+        id: cached
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pin
+          key: agentic-evals-pin-${{ steps.pin.outputs.key }}
+
+      - name: Fetch the pinned model and server
+        working-directory: packages/flux-engine-agentic/evals
+        run: python -m flux_agentic_evals.pin fetch "${RUNNER_TEMP}/pin"
+
+      # Saved as soon as every file has matched the lock, so a later red step does not lose it.
+      - name: Keep the verified files
+        if: steps.cached.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pin
+          key: agentic-evals-pin-${{ steps.pin.outputs.key }}
+
+      - name: Start the server on 127.0.0.1
+        id: server
+        working-directory: packages/flux-engine-agentic/evals
+        run: |
+          pin="${RUNNER_TEMP}/pin"
+          mkdir -p "${RUNNER_TEMP}/server"
+          tar -xzf "$(python -m flux_agentic_evals.pin path llama.cpp "${pin}")" \
+            -C "${RUNNER_TEMP}/server" --strip-components=1 --no-same-owner
+          nohup "${RUNNER_TEMP}/server/llama-server" \
+            --model "$(python -m flux_agentic_evals.pin path olmo-2-1b-instruct "${pin}")" \
+            --alias olmo-2-1b-instruct --host 127.0.0.1 --port 18080 \
+            --ctx-size 4096 --parallel 1 --threads "$(nproc)" --jinja \
+            > "${RUNNER_TEMP}/server.log" 2>&1 &
+          echo "$!" > "${RUNNER_TEMP}/server.pid"
+          for _ in $(seq 1 120); do
+            if curl --silent --fail --max-time 2 http://127.0.0.1:18080/health > /dev/null; then
+              echo "server is up"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "the server did not start" >&2
+          cat "${RUNNER_TEMP}/server.log" >&2
+          exit 1
+
+      - name: Both tasks
+        working-directory: packages/flux-engine-agentic/evals
+        run: |
+          inspect eval tasks.py --model mockllm/model --max-samples 1 \
+            --log-dir "${RUNNER_TEMP}/logs" --no-log-images \
+            -T endpoint=http://127.0.0.1:18080 -T model=olmo-2-1b-instruct
+
+      - name: Gate
+        working-directory: packages/flux-engine-agentic/evals
+        run: |
+          python -m flux_agentic_evals.gate check --log-dir "${RUNNER_TEMP}/logs" \
+            --baseline baselines/olmo-2-1b-instruct.json --summary "${GITHUB_STEP_SUMMARY}"
+
+      # Only the process this job started, by its own pid.
+      - name: Stop the server
+        if: always()
+        run: |
+          if [[ -f "${RUNNER_TEMP}/server.pid" ]]; then
+            kill "$(cat "${RUNNER_TEMP}/server.pid")" || true
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: agentic-evals-logs
+          path: |
+            ${{ runner.temp }}/logs
+            ${{ runner.temp }}/server.log
+          if-no-files-found: warn
+          overwrite: true

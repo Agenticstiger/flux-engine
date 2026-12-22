@@ -1,0 +1,14 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# What the eval job installs besides the engine, flux-stats and flux-engine-agentic from this checkout.
+# Dev and CI only: nothing here is a dependency of any distribution, and the root uv.lock never sees it.
+# The engine's own runtime dependencies come from the root pyproject, so one file pins the whole job.
+# To change a pin, edit this file and rerun the command at the top of evals.lock.txt.
+inspect-ai==0.3.298
+pytest>=8.2
+# The build backend of the engine, flux-stats and the agentic package, so that their editable installs
+# need no build isolation and fetch nothing.
+setuptools>=77.0.3
+wheel
