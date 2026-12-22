@@ -182,10 +182,9 @@ dev = [
   # tests/sinks/conftest.py uses to skip where pyarrow cannot import.
   "pytest>=8.2",
   "pytest-cov>=4.1",
-  # Held below 6.172: hypothesis-jsonschema 0.23.2, the accuracy group's pin
-  # and its latest release, calls hypothesis.internal.conjecture.utils.many,
-  # which Hypothesis 6.172.0 removed. Lift the cap once hypothesis-jsonschema
-  # ships a release that no longer calls it.
+  # hypothesis-jsonschema 0.23.3, the accuracy group's pin, needs 6.172 or
+  # newer. The cap keeps a later release out until the accuracy tests have
+  # run on it.
   "hypothesis>=6.100,<6.175",
   "mypy>=1.10",
   "ruff>=0.5",
