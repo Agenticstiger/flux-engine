@@ -415,7 +415,9 @@ spec:
 ```
 
 Rules enforced by `fluxsim validate` (offline): every `column` and `groupBy` is a member of the referenced expose
-schema; every key of `extensions[...].emits` is an `exposeId` the Simulation actually emits; bins are strictly
+schema; every key of `extensions[...].emits` is an `exposeId` the Simulation actually emits; no two entries of
+`spec.emits` give one `exposeId`, whichever contract each names (`FLX-3105`: a run keeps an emit's rows, digest and
+block under its `exposeId` alone); bins are strictly
 increasing and partition the declared range; a `levelHistogram` names a `support` column and carries no `bins`;
 a `daysBetween` names two different DATE columns that each declare a `range`, carries `bins` of whole days, and its
 `groupBy`, if any, is a `support` column that is not one of the pair (`FLX-5030`; bins that are not whole numbers,

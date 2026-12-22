@@ -123,16 +123,23 @@ def prepare_queries(
     ``None`` when the bundle declares no ``consumers`` and no held-out profile was given. The block is
     read against the engine's own ceilings, as every stage reads it: a bundle may only lower them, and
     *ceilings* (what the flags raised) only set the limits of a query the bundle gave none for.
-    Refusals: an unreadable bundle or a block past the engine's ceilings (``FLX-3614``, ``FLX-3615``), a
+    Refusals: an unreadable bundle, one that gives an ``exposeId`` twice (``FLX-3105``: the run holds the
+    rows of one of the emits only), a block past the engine's ceilings (``FLX-3614``, ``FLX-3615``), a
     held-out profile that cannot be read (``FLX-3109``, ``FLX-5036``), and the separation of the two sets
     (``FLX-3701``, ``FLX-3702``).
     """
     from flux_engine.consumers.outcome import require_apart
     from flux_engine.consumers.schema import bundle_schema, expose_schema
-    from flux_engine.seam.resolve import declared_consumers, load_bundle, resolve_all_emits
+    from flux_engine.seam.resolve import (
+        declared_consumers,
+        load_bundle,
+        require_one_emit_per_expose,
+        resolve_all_emits,
+    )
 
     simulation_id = str(receipt.get("simulationId") or plan_document.get("simulationId"))
     loaded = load_bundle(Path(bundle_directory))
+    require_one_emit_per_expose(loaded.simulation(simulation_id), where=simulation_id)
     registry = declared_consumers(loaded.simulation(simulation_id), where=simulation_id)
     held = load_profile(Path(held_out)) if held_out is not None else None
     if registry is None:
