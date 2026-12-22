@@ -1075,6 +1075,7 @@ def regenerate(
             raise CloneDirectoryError(
                 f"the clone's genesis leaf is not the one the recorded run digest {world.run_digest} gives"
             )
+        _refuse_model_assisted(directory)
         restored = 0
         if from_checkpoint:
             # A checkpoint at ``last`` would leave nothing to check, so one before it is taken.
@@ -1115,6 +1116,35 @@ def regenerate(
             ),
         )
         return Regenerated(report, world, tuple(pairs), dict(source), where.bundle, where.state)
+
+
+def asks_a_model(directory: CloneDirectory) -> bool:
+    """Whether the clone asks a model: its outcome store or index exists, or its first tick leaf binds calls.
+
+    The store and its index are the clone-level marker (ADR 0044 section 5). Every tick leaf of such
+    a clone also holds ``calls``, an empty list on a tick no call is due at, so the first tick leaf
+    is read for it as a second line.
+    """
+    import os
+
+    from flux_engine.clone.calls import OUTCOMES_DIR, OUTCOMES_INDEX
+
+    if any(os.path.lexists(directory.path / name) for name in (OUTCOMES_DIR, OUTCOMES_INDEX)):
+        return True
+    leaves = directory.leaves()
+    return len(leaves) > 1 and "calls" in leaf_mod.read_leaf(leaves[1])
+
+
+def _refuse_model_assisted(directory: CloneDirectory) -> None:
+    """Refuse (``FLX-4122``) a clone that asks a model: verify, export and fork do not read its outcomes yet."""
+    if asks_a_model(directory):
+        from flux_engine.api.agentic import FLX_4122
+
+        raise FluxError(
+            FLX_4122,
+            "this clone asks a model: it holds an outcome store, or its first tick leaf binds model calls, "
+            "and verify, export and fork do not read its outcomes yet; nothing was written",
+        )
 
 
 def _check_directory(directory: CloneDirectory, after: int) -> None:

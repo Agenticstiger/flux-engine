@@ -319,6 +319,8 @@ class Header:
     plain_digest: str
     #: How many entries of the clone's log are in force at the tick: those whose ``from`` is at or before it.
     entries: int = 0
+    #: How many outcomes the outcome index held for calls due at or before the tick (ADR 0044 section 5).
+    outcomes: int = 0
 
 
 def _header_document(
@@ -332,6 +334,7 @@ def _header_document(
     body: Descriptor,
     plain: bytes,
     entries: int = 0,
+    outcomes: int = 0,
 ) -> Dict[str, Any]:
     return {
         "arrivalCursor": 0,
@@ -340,7 +343,7 @@ def _header_document(
         "cloneId": clone_id,
         "entries": entries,
         "kernel": kernel,
-        "outcomes": 0,
+        "outcomes": outcomes,
         "plain": {"digest": "sha256:" + sha256_hex(plain), "size": len(plain)},
         "planDigest": plan_digest,
         "rows": {name: int(count) for name, count in sorted(rows.items())},
@@ -362,11 +365,12 @@ def _read_header(data: bytes, tick: int, streams: Sequence[str]) -> Header:
         raise _refuse(tick, "the header does not hold exactly the members its format defines")
     if _whole(document["tick"], "the header's tick", tick) != tick:
         raise _refuse(tick, "the header is of another tick than the receipt says")
-    # Nothing commits inside a tick, and no arrival or outcome exists yet: any other value is forged.
-    # The entries count is the log's own, which the clone compares with the log before it reads the body.
-    for name in ("arrivalCursor", "outcomes"):
-        if _whole(document[name], name, tick) != 0:
-            raise _refuse(tick, f"{name} is not 0, and nothing this engine writes sets it")
+    # Nothing commits inside a tick, and no arrival exists yet: any other value is forged.
+    # The entries count is the log's own, which the clone compares with the log before it reads the
+    # body; the outcomes count is the outcome index's, which a resume holds the index to the same way.
+    if _whole(document["arrivalCursor"], "arrivalCursor", tick) != 0:
+        raise _refuse(tick, "arrivalCursor is not 0, and nothing this engine writes sets it")
+    outcomes = _whole(document["outcomes"], "outcomes", tick)
     entries = _whole(document["entries"], "entries", tick)
     for name in ("kernel", "cloneId", "planDigest"):
         if not isinstance(document[name], str):
@@ -411,6 +415,7 @@ def _read_header(data: bytes, tick: int, streams: Sequence[str]) -> Header:
         plain_size=plain_size,
         plain_digest=plain_digest,
         entries=entries,
+        outcomes=outcomes,
     )
 
 
@@ -497,6 +502,7 @@ def write_checkpoint(
     tree_edge: Sequence[str],
     plain: bytes,
     entries: int = 0,
+    outcomes: int = 0,
 ) -> ReceiptEntry:
     """Write the body, then the header, to *store*; the receipt entry that commits them.
 
@@ -518,6 +524,7 @@ def write_checkpoint(
         body=body,
         plain=plain,
         entries=entries,
+        outcomes=outcomes,
     )
     header = write_blob(store, RECORD_JSON, canonical_bytes(document))
     return ReceiptEntry(tick, head, header)

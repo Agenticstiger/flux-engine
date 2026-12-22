@@ -254,6 +254,10 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 | [FLX-4116](./FLX-4116.md) | an offline kit fails a check |
 | [FLX-4117](./FLX-4117.md) | a model server does not honour the response schema it was sent |
 | [FLX-4118](./FLX-4118.md) | a model call is refused before it is sent |
+| [FLX-4119](./FLX-4119.md) | a clone's outcome store or its index is not valid, or refuses a write |
+| [FLX-4120](./FLX-4120.md) | a replay or a resume holds no outcome that matches a call, or one that does not match |
+| [FLX-4121](./FLX-4121.md) | a skill call is refused before a request is built |
+| [FLX-4122](./FLX-4122.md) | a clone that asks a model is refused by a command that does not read its outcomes yet |
 
 ## 5000: numerics
 

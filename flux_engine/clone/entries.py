@@ -89,6 +89,7 @@ __all__ = [
     "Parameter",
     "Verdict",
     "append_line",
+    "cut_partial_line",
     "digest_of",
     "entry_from_line",
     "read_lines",
@@ -1025,40 +1026,73 @@ def read_lines(path: Union[str, "os.PathLike[str]"]) -> List[bytes]:
     return lines
 
 
-def trim_partial_line(path: Union[str, "os.PathLike[str]"]) -> bool:
-    """Cut a part of a line at the end of the log, left by a crash while appending; whether it cut.
+def cut_partial_line(
+    path: Union[str, "os.PathLike[str]"],
+    *,
+    limit: int,
+    reads_whole: Callable[[bytes], bool],
+    refuse: Callable[[str], Exception],
+) -> bool:
+    """Cut a part of a line a crash left at the end of an append-only log; whether it cut.
 
-    Only a part that is not a whole entry is cut: a crash cuts a line before its line feed, and a
-    line cut that way does not read. A last line that reads as an entry but lacks its line feed is
-    not cut (it may be bound in a committed leaf), and neither is a log above
-    :data:`MAX_LOG_BYTES`, which is not read whole: both are refused as a log that does not hold.
+    Only a part that is not a whole line is cut: a crash cuts a line before its line feed, and a
+    line cut that way does not read (*reads_whole* says whether one does). A last line that reads
+    whole but lacks its line feed is not cut (a committed leaf may bind it), and neither is a log
+    above *limit* bytes, which is not read whole: *refuse* is called with ``"size"``,
+    ``"unterminated"`` or ``"irregular"`` and its exception raised. The entries log and a
+    model-assisted clone's outcome index share this rule.
     """
     target = Path(path)
     try:
-        data = safeio.read_bytes_nofollow(target, MAX_LOG_BYTES + 1)
+        data = safeio.read_bytes_nofollow(target, limit + 1)
     except FileNotFoundError:
         return False
-    if len(data) > MAX_LOG_BYTES:
-        raise EntryError(f"the entries log is above {MAX_LOG_BYTES:,} bytes")
+    if len(data) > limit:
+        raise refuse("size")
     if not data or data.endswith(b"\n"):
         return False
     size = data.rfind(b"\n") + 1
-    try:
-        entry_from_line(data[size:])
-    except EntryError:
-        pass
-    else:
-        raise EntryError("the last entry of the log has no line feed after it")
+    if reads_whole(data[size:]):
+        raise refuse("unterminated")
     flags = os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     descriptor = os.open(target, flags)
     try:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            raise EntryError("the entries log is not a regular file")
+            raise refuse("irregular")
         os.ftruncate(descriptor, size)
         os.fsync(descriptor)
     finally:
         os.close(descriptor)
     return True
+
+
+def _reads_as_entry(line: bytes) -> bool:
+    try:
+        entry_from_line(line)
+    except EntryError:
+        return False
+    return True
+
+
+_TRIM_REFUSALS = {
+    "size": f"the entries log is above {MAX_LOG_BYTES:,} bytes",
+    "unterminated": "the last entry of the log has no line feed after it",
+    "irregular": "the entries log is not a regular file",
+}
+
+
+def trim_partial_line(path: Union[str, "os.PathLike[str]"]) -> bool:
+    """Cut a part of a line at the end of the log, left by a crash while appending; whether it cut.
+
+    :func:`cut_partial_line` over the entries log: a last line that reads as an entry but lacks its
+    line feed, and a log above :data:`MAX_LOG_BYTES`, are refused as a log that does not hold.
+    """
+    return cut_partial_line(
+        path,
+        limit=MAX_LOG_BYTES,
+        reads_whole=_reads_as_entry,
+        refuse=lambda why: EntryError(_TRIM_REFUSALS[why]),
+    )
 
 
 def write_lines(path: Union[str, "os.PathLike[str]"], lines: Sequence[bytes]) -> None:

@@ -67,6 +67,7 @@ from typing import (
 )
 
 from flux_engine.api.accuracy import IDENTIFIER_PATTERN
+from flux_engine.clone.calls import OUTCOMES_DIR, OUTCOMES_INDEX
 from flux_engine.clone.directory import (
     CONTROL_FILES,
     MAX_FILE_BYTES,
@@ -102,10 +103,14 @@ _LEVELS: Dict[str, Tuple[Pattern[str], _Rules]] = {
             "clone.json",
             "leaves.ndjson",
             "entries.ndjson",
+            OUTCOMES_INDEX,
             "checkpoints.json",
             *CONTROL_FILES,
         ),
-        ((_names("segments"), "segments"), (_names("checkpoints"), "store")),
+        (
+            (_names("segments"), "segments"),
+            (_names("checkpoints", OUTCOMES_DIR), "store"),
+        ),
     ),
     "segments": (re.compile(r"\A[0-9]{12}\.manifest\.json\Z"), ((_names("streams"), "streams"),)),
     "streams": (re.compile(r"\A(?!x)x"), ((IDENTIFIER_PATTERN, "stream"),)),
