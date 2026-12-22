@@ -23,7 +23,7 @@ the agentic tier ships separately and can be uninstalled without touching
 anything else.
 
 The same module owns what the core needs to know about that distribution: the
-refusals its commands share (``FLX-4105`` to ``FLX-4109`` and ``FLX-4111`` to ``FLX-4118``),
+refusals its commands share (``FLX-4105`` to ``FLX-4109`` and ``FLX-4111`` to ``FLX-4122``),
 :func:`schema_error_messages`, which validates a document for it, :func:`ed25519_verifies`, which
 checks a signature for it, and
 :func:`load_agentic_distribution`, the one place the core imports it. The
@@ -275,6 +275,58 @@ FLX_4118: ErrorCode = register(
     "key. Nothing was sent. The model-assisted mode is planned and in no release.",
 )
 
+FLX_4119: ErrorCode = register(
+    "FLX-4119",
+    "a clone's outcome store or its index is not valid, or refuses a write",
+    "A model-assisted clone keeps every model call's outcome in `outcomes/`, an artefact store, "
+    "and maps each call's key to its outcome in `outcomes.ndjson`. The index is refused when it "
+    "cannot be read as a regular file, is over 64 MiB, holds a line over 8 KiB, a line that is "
+    "not canonical JSON of the format's closed members, a repeated key, a number that is not "
+    "a whole number, a digest that is not sha256: and 64 lowercase hex digits, a key whose "
+    "digest differs from the one the line states, or a last line that reads whole but lacks its "
+    "line feed (a part of a line a crash left is cut by the writer instead). A write is refused "
+    "when the key already has an outcome, because nothing is asked twice, when the outcome is "
+    "over 16 MiB, or when the index would pass its cap. A blob that fails the store's size or "
+    "digest check is the store's own refusal. The message names the check and quotes nothing "
+    "a model server said. Nothing was changed when a write was refused.",
+)
+
+FLX_4120: ErrorCode = register(
+    "FLX-4120",
+    "a replay or a resume holds no outcome that matches a call, or one that does not match",
+    "A model-assisted clone never asks a model again: a replay, a resume and a regeneration read "
+    "the outcomes the clone recorded. They are refused when the outcome index holds another number "
+    "of outcomes for the calls due by a tick than the clone's skills make, when a call due at a "
+    "tick has no stored outcome under its key, when the stored outcome and the budget disagree "
+    "about whether the call was allowed or state another token budget than the call's, when a "
+    "committed leaf binds a call the index does not hold as bound, or when an outcome in the "
+    "index belongs to no skill of the clone. A message about one call names its tick and skill. "
+    "Nothing was sent to a model.",
+)
+
+FLX_4121: ErrorCode = register(
+    "FLX-4121",
+    "a skill call is refused before a request is built",
+    "The skill runner refuses a call, and sends and records nothing, when the call is not one it "
+    "may make: its seed path is not 1 to 16 parts of text and whole numbers, its model pin is not "
+    "a name of the model lock, its calls in one cadence are not in canonical order or repeat an "
+    "ordinal, its token budget is not a whole number from 1 to 65536, or its policy digest is "
+    "not a digest. A call the window budget refuses is not this error: it is recorded as an "
+    "outcome and changes nothing for the cadence.",
+)
+
+FLX_4122: ErrorCode = register(
+    "FLX-4122",
+    "a clone that asks a model is refused by a command that does not read its outcomes yet",
+    "A model-assisted clone keeps the outcome of every model call in `outcomes/` and "
+    "`outcomes.ndjson`, and each of its tick leaves binds the calls due at the tick. "
+    "`fluxsim clone verify`, `clone export` and `clone fork` regenerate a clone from its bundle "
+    "and do not read those outcomes yet, so they refuse such a clone rather than report the "
+    "leaves they regenerate as different from the stored ones. A clone is taken to ask a model "
+    "when its directory holds the outcome store or its index, or when its first tick leaf holds `calls`. "
+    "Nothing was written. The model-assisted mode is planned and in no release.",
+)
+
 #: The step the refusal of :func:`load_agentic_distribution` ends with. The distribution is not
 #: published yet, so the step builds it from a checkout of the repository.
 INSTALL_STEP = "pip install ./packages/flux-engine-agentic"
@@ -385,6 +437,11 @@ class SkillRunner(Protocol):
     no implementation of this shape and no parameter through which a
     consumer could inject one. :class:`AIGate.invoke
     <flux_engine.governance.gate.AIGate>` reaches the model port directly.
+    The model-assisted mode's runner in ``flux-engine-agentic`` is not of
+    this shape: :meth:`run` returns a text :class:`SkillProposal`, which
+    cannot carry the bytes a server returned or the typed record of a call
+    that got no answer. A port of the right shape is a later change of this
+    API.
     """
 
     def run(self, invocation: SkillInvocation, model: ModelPort) -> SkillProposal:

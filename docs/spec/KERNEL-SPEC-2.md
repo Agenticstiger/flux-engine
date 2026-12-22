@@ -1119,8 +1119,8 @@ manifest that changed, a source that is missing or moved, or a bundle that gives
 
 **Checkpoints.** A clone keeps checkpoints in an artefact store at `checkpoints/` (ADR 0040), committed by
 `checkpoints.json`, which lists each kept checkpoint's tick, the head at that tick and its header's descriptor,
-genesis first. The header is `flux-clone-checkpoint/1` (RFC-11's record): `arrivalCursor`, `entries` and `outcomes`
-are 0 in this version and any other value is refused; `body` cites the gzip NDJSON body; `plain` states the body's
+genesis first. The header is `flux-clone-checkpoint/1` (RFC-11's record): `arrivalCursor` is 0 in this version and any other value is refused; `entries` and `outcomes` count what the
+clone's entries log and outcome index held by the tick, and a resume refuses a clone whose log or index holds fewer; `body` cites the gzip NDJSON body; `plain` states the body's
 plain size and digest; `rows` is the rows each stream has placed; `treeEdge` the compact right edge of the tree at the
 tick. The body has one canonical line per stream and entity, sorted by stream then entity: `{"cursor", "entity",
 "pending", "stream"}`, the cursor that of section 8.8's events, bound to the continuation block. When an event waits

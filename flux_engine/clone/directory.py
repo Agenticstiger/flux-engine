@@ -96,6 +96,7 @@ from flux_engine import safeio
 from flux_engine.api.accuracy import IDENTIFIER_PATTERN
 from flux_engine.clone import cow
 from flux_engine.clone import leaf as leaf_mod
+from flux_engine.clone.calls import OUTCOMES_DIR, OUTCOMES_INDEX
 from flux_engine.clone.leaf import LeafError, StreamTick
 from flux_engine.core.canonical import canonical_bytes, sha256_hex, sha256_hex_chunks
 from flux_engine.core.clonecodes import FLX_3408
@@ -147,6 +148,8 @@ _FORK_KEY = "fork"
 _FORK_KEYS = frozenset({"expires", "head", "parent", "tick"})
 _PREIMAGE_KEYS = frozenset({"clone", "nonce", "planDigest"})
 _SEGMENT_KEYS = frozenset({"entries", "format", "leaf", "streams", "tick"})
+#: A model-assisted clone's segment manifest also holds the calls its leaf binds.
+_SEGMENT_CALL_KEYS = _SEGMENT_KEYS | {"calls", "decisions"}
 _SEGMENT_FORMAT = "flux-clone-segment/1"
 _DIGEST = re.compile(r"\Asha256:[0-9a-f]{64}\Z")
 _NONCE = re.compile(r"\A[0-9a-f]{64}\Z")
@@ -660,15 +663,17 @@ def read_source_file(path: "os.PathLike[str] | str") -> Dict[str, Any]:
 def _segment_manifest_bytes(tick: int, streams: Mapping[str, StreamTick], leaf: bytes) -> bytes:
     """The canonical segment manifest of a tick whose leaf is *leaf*."""
     document = leaf_mod.read_leaf(leaf)
-    return canonical_bytes(
-        {
-            "entries": document["entries"],
-            "format": _SEGMENT_FORMAT,
-            "leaf": _digest(leaf),
-            "streams": {name: part.as_document() for name, part in streams.items()},
-            "tick": tick,
-        }
-    )
+    manifest: Dict[str, Any] = {
+        "entries": document["entries"],
+        "format": _SEGMENT_FORMAT,
+        "leaf": _digest(leaf),
+        "streams": {name: part.as_document() for name, part in streams.items()},
+        "tick": tick,
+    }
+    if "calls" in document:
+        manifest["calls"] = document["calls"]
+        manifest["decisions"] = document["decisions"]
+    return canonical_bytes(manifest)
 
 
 def _read_segment_manifest(
@@ -679,7 +684,10 @@ def _read_segment_manifest(
         document = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as error:
         raise CloneDirectoryError(f"segment manifest {tick} is JSON: {error}") from error
-    if not isinstance(document, dict) or frozenset(document) != _SEGMENT_KEYS:
+    if not isinstance(document, dict) or frozenset(document) not in (
+        _SEGMENT_KEYS,
+        _SEGMENT_CALL_KEYS,
+    ):
         raise CloneDirectoryError(f"segment manifest {tick} holds exactly its closed key set")
     if document["format"] != _SEGMENT_FORMAT or document["tick"] != tick:
         raise CloneDirectoryError(f"segment manifest {tick} is not for tick {tick}")
@@ -694,6 +702,11 @@ def _read_segment_manifest(
         }
     except (KeyError, TypeError, LeafError) as error:
         raise CloneDirectoryError(f"segment manifest {tick}: {error}") from error
+    if "calls" in document:
+        try:
+            leaf_mod.tick_calls_of(document)
+        except LeafError as error:
+            raise CloneDirectoryError(f"segment manifest {tick}: {error}") from error
     if names is not None and sorted(document["streams"]) != sorted(names):
         raise CloneDirectoryError(
             f"segment manifest {tick} names streams {sorted(document['streams'])}, "
@@ -704,7 +717,12 @@ def _read_segment_manifest(
 
 def _rebuild_leaf(document: Mapping[str, Any]) -> bytes:
     """A committed tick's leaf, rebuilt from its segment manifest and checked against its digest."""
-    rebuilt = leaf_mod.tick_leaf(document["tick"], document["streams"], document["entries"])
+    rebuilt = leaf_mod.tick_leaf(
+        document["tick"],
+        document["streams"],
+        document["entries"],
+        leaf_mod.tick_calls_of(document),
+    )
     if _digest(rebuilt) != document["leaf"]:
         raise CloneDirectoryError(f"segment manifest {document['tick']} does not give its leaf")
     return rebuilt
@@ -1489,7 +1507,10 @@ class CloneDirectory:
         """
         _audit(self._root)
         # ``entries.ndjson`` is the entries log (flux_engine.clone.entries): bound by the leaves, not read here.
+        # ``outcomes/`` and ``outcomes.ndjson`` are a model-assisted clone's outcome store and its index
+        # (flux_engine_agentic.outcomes): each outcome's digest is bound by a leaf, not read here.
         expected = {"clone.json", "leaves.ndjson", "segments", _SOURCE_NAME, "entries.ndjson"}
+        expected |= {OUTCOMES_DIR, OUTCOMES_INDEX}
         expected |= {CHECKPOINT_STORE, CHECKPOINT_RECEIPT}
         expected |= set(CONTROL_FILES)
         if sys.platform == "win32":  # pragma: no cover - the lock file is Windows only
