@@ -223,6 +223,9 @@ async def apply(
 ) -> StageResult:
     """``fluxsim apply``, off the event loop.
 
+    A recorded plan is always held to the generator digests it records: one that this engine does
+    not work out again is refused with ``FLX-2126``, as the command refuses it.
+
     *allow_generators* names the generator plugins the person allows to be imported (``--allow-generator``);
     to name the store a declared model is read from (``--generator-store``) pass a
     :class:`flux_engine.generators.sandbox.AllowedGenerators` built with ``store=``.
