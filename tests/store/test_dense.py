@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import pickle
 from decimal import Decimal
+from itertools import product
 from pathlib import Path
 from typing import Any, List, Tuple
 
@@ -23,7 +24,7 @@ import pytest
 
 from flux_engine.core.errors import FluxError
 from flux_engine.generator import statistics
-from flux_engine.store.dense import DenseNode, DenseRows, DenseTable
+from flux_engine.store.dense import DenseNode, DenseRows, DenseTable, _joint
 from flux_engine.store.weights import rebuild
 
 pytestmark = pytest.mark.unit
@@ -155,6 +156,37 @@ def test_an_unknown_or_unspelled_key_is_not_a_row() -> None:
         with pytest.raises(KeyError):
             rows[key]  # type: ignore[index]
     assert rows.get("nothing") is None
+
+
+#: Names whose spelling in a joint key could differ between two writers of it.
+ODD_NAMES = [
+    'say "hi"',
+    "back\\slash",
+    "\u00e9t\u00e9",
+    "\u6771\u4eac",
+    "",
+    "a,b",
+    "a",
+    "b",
+    '","',
+    "\t",
+]
+
+
+@pytest.mark.parametrize("given", [1, 2, 3])
+def test_a_joint_key_is_spelled_as_the_generator_spells_it(given: int) -> None:
+    """The store spells a joint key itself, since it does not import the generator: a drift loses rows."""
+    combinations = list(product(ODD_NAMES, repeat=given))
+    for levels in combinations:
+        assert _joint(levels) == statistics.joint_level(levels)
+    array = numpy.arange(1, 2 * len(combinations) + 1, dtype="int64")
+    array = array.reshape((len(ODD_NAMES),) * given + (2,))
+    rows = DenseTable([*[ODD_NAMES] * given, ["x", "y"]], 0, array, binned=False).rows()
+    # the key the generator looks a row up under: the level itself for one given column
+    keys = [levels[0] if given == 1 else statistics.joint_level(levels) for levels in combinations]
+    assert list(rows) == keys
+    for place, key in enumerate(keys):
+        assert rows[key]["x"] == 2 * place + 1
 
 
 def test_the_views_keep_their_rows_in_the_order_of_the_axes() -> None:
