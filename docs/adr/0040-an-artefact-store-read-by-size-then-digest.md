@@ -7,16 +7,19 @@ title: "ADR 0040: an artefact store read by size, then digest"
 ## Status
 
 Accepted 2026-11-29. Built with the clique-table type as its first media type: a large clique table is kept in
-the bundle's store. The model type, for a generator's model, was built 2026-12-17 (the last amendment). Builds on [ADR 0006](./0006-input-digest-is-a-closed-set.md)
+the bundle's store. The model type, for a generator's model, was built 2026-12-17 (the amendment of that date). Builds on [ADR 0006](./0006-input-digest-is-a-closed-set.md)
 (the closed set of inputs), [ADR 0021](./0021-clique-marginals-are-drawn-through-a-junction-tree.md) and
 [ADR 0036](./0036-binned-number-columns-join-clique-marginals.md) (clique marginals), and
 [ADR 0032](./0032-a-generator-plugin-is-declared-graded-and-stored.md) (a model pinned by its digest). The worker that
 is handed a model's bytes is [ADR 0042](./0042-generator-plugins-run-in-a-sandboxed-worker.md)'s.
 
 **Amended 2026-11-29:** a living clone's checkpoints are the one store read from an unbound record and the one
-store the engine prunes (see the last amendment).
+store the engine prunes (see the amendment of that date).
 
 **Amended 2026-12-17:** the status says what is built and what is not.
+
+**Amended 2026-12-22:** a stored clique table is held in memory as its array, no longer as nested decimal texts (see
+the last amendment).
 
 **Built:** the layout, the descriptor, the one reader and the one writer, and five media types: the clique table, the markdown text, the record, the compressed NDJSON that a clone's checkpoints use, and the model of a generator, which the engine reads from a store the command names and hands to the plugin's worker. **Not built:** nothing of this record's own is outstanding.
 
@@ -275,3 +278,20 @@ The model row of section 5 is built, as the first plugin that reads a model need
   does not read `index.json` to learn what a blob is (section 1). A bundle that names the digest of another blob in the
   store that `--generator-store` names would hand that blob to the plugin, so the person names a store that holds
   models only, as they name a plugin directory that holds the plugins they allow.
+
+## Amendment of 2026-12-22: a stored clique table is held as its array
+
+The amendment of 2026-11-30 says that a stored table is rebuilt as nested decimal texts of about 100 bytes a cell, and
+that a load then restores a few hundred megabytes at most. Neither is so any more.
+
+- **The table stays the array its blob holds**, read-only and in the buffer the blob was read into, and a row is spelled
+  when a reader takes it ([ADR 0021](./0021-clique-marginals-are-drawn-through-a-junction-tree.md#amendment-of-2026-12-22-a-stored-table-is-held-as-its-array)).
+  A load, with the generator's read, takes about 9 bytes a cell (4,000,000 cells measured), so about 38 MB for the
+  4,194,304 cells one load restores.
+- **One case is still rebuilt as nested texts:** a table with a name that is not in NFC, or that holds a NUL. For it the
+  figures of 2026-11-30 stand.
+- **The cap and the budget stay**, 32 MiB and the cells one blob at that cap holds, counted as before. They now bound
+  the parameter register, which lists every cell at about 500 bytes a cell in plan and validate (100,000 cells
+  measured): about 2 GB at the limit, at that rate. The register took the same before this change, and the megabytes
+  given on 2026-11-30 left it out.
+- The format of the blob, the form in the Simulation and every refusal are as they were.

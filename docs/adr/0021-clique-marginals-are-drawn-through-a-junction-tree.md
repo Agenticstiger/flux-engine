@@ -18,7 +18,7 @@ columns is cited once in the register, and each of its rows with no mass once
 **Amended 2026-12-22:** a stored table is held as its array, which takes the load and draw path from 188 to 9 bytes
 a cell and leaves the limit where it is ([the amendment](#amendment-of-2026-12-22-a-stored-table-is-held-as-its-array)).
 
-**Built:** the junction tree and its draw, a weight table cited once in the register, and, from [ADR 0040](./0040-an-artefact-store-read-by-size-then-digest.md), a table of at least 1,024 cells kept in the bundle's store, so the 4 MiB file bound no longer limits it. **Not built:** a denser form in memory. A stored table is rebuilt as nested decimal texts of about 100 bytes a cell, so a load restores at most the cells one blob at the cap (32 MiB, about 4.2 million cells) holds, and a table past that cap, or spelled to more than 18 places, stays in the Simulation, where the 4 MiB bound still applies.
+**Built:** the junction tree and its draw, a weight table cited once in the register, and, from [ADR 0040](./0040-an-artefact-store-read-by-size-then-digest.md), a table of at least 1,024 cells kept in the bundle's store, so the 4 MiB file bound no longer limits it. A stored table is held in memory as the array its blob holds, at about 9 bytes a cell. **Not built:** a register that holds a stored table as one block. It lists every cell, at about 500 bytes a cell in plan and validate, so a load still restores at most the cells one blob at the cap (32 MiB, about 4.2 million cells) holds, and a table past that cap, or spelled to more than 18 places, stays in the Simulation, where the 4 MiB bound still applies.
 
 ## Context
 
@@ -144,7 +144,7 @@ draw path.
 
 ### Consequences
 
-- A table of 4,000,000 cells, just under the limit, loads and is read within 9 bytes a cell at its peak, which
+- A table of 4,000,000 cells, just under the limit, loads and is read at about 9 bytes a cell at its peak, which
   includes the buffer the blob is read into. The nested form took 188 at 500,000 cells. The register is unchanged,
   and is now the larger part of a run's memory on a table at the limit.
 - **The bound is for one process.** A worker of a run with `--jobs` receives the plan, so it holds its own copy of the
