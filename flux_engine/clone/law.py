@@ -27,7 +27,9 @@ continuation asks it. A :class:`Law` with no schedule changes nothing.
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from dataclasses import dataclass
+from operator import itemgetter
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.core.kernel2 import log_basic
@@ -164,14 +166,17 @@ class Law:
             self._floats[key] = found
         return found
 
+    def row_piece(
+        self, path: str, levels: Sequence[str], instant: int
+    ) -> Tuple[int, Optional[LevelTable]]:
+        """The group's latest row piece at *instant*: where it starts and its table, ``None`` for the bundle's row."""
+        pieces = self._pieces(path, levels)
+        place = bisect_right(pieces, instant, key=itemgetter(0))
+        return pieces[place - 1] if place else (0, None)
+
     def row_at(self, path: str, levels: Sequence[str], instant: int) -> Optional[LevelTable]:
         """The table the group's latest row piece at *instant* gives, or ``None`` for the bundle's row."""
-        held: Optional[LevelTable] = None
-        for start, table in self._pieces(path, levels):
-            if start > instant:
-                break
-            held = table
-        return held
+        return self.row_piece(path, levels, instant)[1]
 
     def paths(self) -> List[str]:
         return sorted(self._schedules)

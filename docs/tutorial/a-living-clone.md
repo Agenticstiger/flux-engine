@@ -141,8 +141,12 @@ receipt through the run the clone cites: the run's digest file must be the clone
 plan the one that file names, and the receipt the plan names the one beside it. The library
 pins no profile, so it has no receipt, and the badge says so: `declared numbers only`. A clone
 reads `verified` only when a full check passes and the receipt it rests on holds; a run that
-pins a profile and records no receipt never does. The statistical lines are not checked yet, and
-the report ends with a list of what it did not check.
+pins a profile and records no receipt never does.
+
+Each window also gets statistical lines: the changes and ends the clone made are scored against the
+law the bundle declares, and a CUSUM over the windows fails the check when they drift from it. A
+window with too little in it to test says so, never passes, and leaves its counts to the next
+one. The report ends with a list of what it did not check.
 
 ## Read next
 

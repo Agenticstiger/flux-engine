@@ -439,6 +439,8 @@ def test_the_json_document_has_its_shape(recorded: Recorded, clone: Path) -> Non
         "storedHead",
         "tickMs",
         "ok",
+        "holds",
+        "statisticalAlarms",
         "checkedThrough",
         "notChecked",
         "record",
@@ -463,7 +465,7 @@ def test_the_json_document_has_its_shape(recorded: Recorded, clone: Path) -> Non
     assert set(document["record"]) == {"status", "verifiedFrom", "verifiedThrough", "failing"}
     assert set(document["order"]) == {"status", "failing", "checkedAfter"}
     window: List[Any] = document["windows"]
-    assert set(window[0]) == {"window", "ticks", "partial", "lines"}
+    assert set(window[0]) == {"window", "ticks", "partial", "lines", "statistics"}
     for line in window[0]["lines"].values():
         assert set(line) == {"status", "entities", "failing"}
     json.dumps(document)

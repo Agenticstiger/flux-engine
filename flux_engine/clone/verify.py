@@ -68,7 +68,12 @@ a run that records a receipt whose links all hold, ``fail`` for a link that does
 ``none recorded`` or ``not applicable`` for a run that records none, which is no fault. The report's
 badge is ``verified`` only for a full check that passed, receipt line included (ADR 0045 section 7).
 
-**Not yet checked.** The statistical lines.
+**The statistical lines** (:mod:`flux_engine.clone.stat_lines`). Each full window scores the changes and the ends of
+each continued history against the law in force. One that fails is an alarm and not damage: it is either
+chance or draws that do not follow the declared law. It fails the report (:attr:`VerifyReport.ok`), and an
+export and a fork, which need :attr:`VerifyReport.holds`, go on and name it.
+
+**Not yet checked.** What :data:`NOT_YET_CHECKED` lists.
 """
 
 from __future__ import annotations
@@ -113,6 +118,7 @@ from flux_engine.clone.run import (
     _Stream,
     _World,
 )
+from flux_engine.clone.stat_lines import Geometry, StatBook, StatLine, lines_of
 from flux_engine.clone.ticks import tick_bounds
 from flux_engine.concordance.history_checks import history_shares, moment_ms, open_sentinel
 from flux_engine.concordance.projection_checks import entity_columns, events_shares
@@ -161,7 +167,7 @@ DIVERGENCE_LINE = "divergence:klPerWindow"
 #: What a verify does not check yet, in the words the report prints after its lines. A line moves
 #: out of this list when it is built; the report never drops the list while it holds an item.
 NOT_YET_CHECKED = (
-    "the statistical lines (transitions, lengths, ends, the seam window)",
+    "the statistical lines of lengths and of the window at the seam",
     "arrivals and the population against its expected path",
     "divergence along entity paths",
     "entries on dwell and on length rates",
@@ -243,6 +249,24 @@ class LineResult:
 
 
 @dataclass(frozen=True)
+class StatisticalAlarm:
+    """A statistical line that fails: its name, its stream, the first window it fails in and what that window compared."""
+
+    line: str
+    stream: str
+    window: int
+    detail: str
+
+    def as_document(self) -> Dict[str, Any]:
+        return {
+            "line": self.line,
+            "stream": self.stream,
+            "window": self.window,
+            "detail": self.detail,
+        }
+
+
+@dataclass(frozen=True)
 class WindowReport:
     """One window: its number, its first and last tick, whether it is cut short (by the clone's end, or at its start by a checkpoint), its lines."""
 
@@ -254,10 +278,17 @@ class WindowReport:
     #: For each parameter with an entry in force at the window's end: the divergence from the bundle
     #: of its groups' law, in nats, and the cap per window it is held to (``None`` for none).
     divergence: Tuple[Mapping[str, Optional[str]], ...] = ()
+    #: The statistical lines of the window: counts against the law in force, and the CUSUM of each over the windows.
+    statistics: Tuple[StatLine, ...] = ()
+
+    @property
+    def holds(self) -> bool:
+        """Whether every enforced line holds. One that fails is damage; no lawful clone has one."""
+        return all(line.status == PASS for line in self.lines.values())
 
     @property
     def ok(self) -> bool:
-        return all(line.status == PASS for line in self.lines.values())
+        return self.holds and all(line.status != FAIL for line in self.statistics)
 
     def as_document(self) -> Dict[str, Any]:
         document: Dict[str, Any] = {
@@ -268,6 +299,7 @@ class WindowReport:
         }
         if self.divergence:
             document["divergence"] = [dict(held) for held in self.divergence]
+        document["statistics"] = [line.as_document() for line in self.statistics]
         return document
 
 
@@ -425,15 +457,35 @@ class VerifyReport:
         return self.record.verified_through
 
     @property
-    def ok(self) -> bool:
-        """Whether the record, the order, the entries log, the receipt (no fault if none) and every window hold."""
+    def holds(self) -> bool:
+        """Whether the record, the order, the entries log, the receipt (no fault if none) and every enforced line of a window hold.
+
+        This is what an export and a fork need. It leaves out the statistical lines: a lawful clone fails
+        one by chance, though seldom, and its rows are still the ones the bundle and the entries give.
+        """
         return (
             self.record.status == PASS
             and self.order.status == PASS
             and self.entries.get("status") != FAIL
             and self.privacy_receipt.get("status") != FAIL
-            and all(window.ok for window in self.windows)
+            and all(window.holds for window in self.windows)
         )
+
+    @property
+    def ok(self) -> bool:
+        """Whether the clone holds (:attr:`holds`) and no statistical line fails."""
+        return self.holds and not self.statistical_alarms
+
+    @property
+    def statistical_alarms(self) -> Tuple[StatisticalAlarm, ...]:
+        """For each statistical line that fails, by line and stream, the first window it fails in."""
+        found: Dict[Tuple[str, str], StatisticalAlarm] = {}
+        for window in self.windows:
+            for line in window.statistics:
+                if line.status == FAIL:
+                    alarm = StatisticalAlarm(line.name, line.stream, window.window, line.detail)
+                    found.setdefault((line.name, line.stream), alarm)
+        return tuple(found.values())
 
     @property
     def badge(self) -> "CloneBadge":
@@ -447,6 +499,8 @@ class VerifyReport:
             "storedHead": self.head,
             "tickMs": str(self.tick_ms),
             "ok": self.ok,
+            "holds": self.holds,
+            "statisticalAlarms": [alarm.as_document() for alarm in self.statistical_alarms],
             "checkedThrough": self.checked_through,
             "record": self.record.as_document(),
             "order": self.order.as_document(),
@@ -493,6 +547,7 @@ class _Pair:
         recorded: Mapping[str, Any],
         *,
         keep_steps: bool = False,
+        last: int = 0,
     ) -> None:
         self.stream = stream
         self.g_ms = world.g_ms
@@ -536,6 +591,14 @@ class _Pair:
         self.regenerated: List[Tuple[leaf_mod.StreamTick, int]] = []
         #: With *keep_steps*, the steps put in the table, by entity ordinal, in the order they went in.
         self.applied: Optional[Dict[int, List[Step]]] = {} if keep_steps else None
+        #: The statistical lines of the history; ``None`` where no line is run (a check from a checkpoint).
+        self.stats: Optional[StatBook] = StatBook(
+            self.events_id,
+            stream.cont,
+            stream.states,
+            Geometry(stream.cont.kind, world.g_ms, world.tick_ms, WINDOW_MS, last),
+            sum(len(lines_of(held.cont)) for held in world.streams),
+        )
         stream.observe = self.observe
 
     # -- the recorded versions --
@@ -566,6 +629,8 @@ class _Pair:
     def observe(
         self, step: Step, _before: Tuple[str, ...], event: Optional[ContinuedEvent]
     ) -> None:
+        if self.stats is not None:
+            self.stats.observe(step, _before)
         if event is not None:
             at = event.record * DAY_MS if self.date_kind is LogicalKind.DATE else event.record
         else:
@@ -929,7 +994,12 @@ def _last_tick(through: Optional[int], committed: int) -> int:
 
 
 def _recorded_pairs(
-    world: _World, source: Mapping[str, Any], state: Optional[str], *, keep_steps: bool = False
+    world: _World,
+    source: Mapping[str, Any],
+    state: Optional[str],
+    *,
+    keep_steps: bool = False,
+    last: int = 0,
 ) -> List[_Pair]:
     """One pair per stream, from the recorded run's files; the run digest is read again and must be the genesis one."""
     layout = RunLayout.for_state_dir(
@@ -950,6 +1020,7 @@ def _recorded_pairs(
             layout,
             recorded if isinstance(recorded, Mapping) else {},
             keep_steps=keep_steps,
+            last=last,
         )
         for stream in world.streams
     ]
@@ -1101,7 +1172,7 @@ def regenerate(
         )
         _require_same_clone(world, manifest)
         stored, problems = _read_entries(world, directory)
-        pairs = _recorded_pairs(world, source, where.state, keep_steps=keep_steps)
+        pairs = _recorded_pairs(world, source, where.state, keep_steps=keep_steps, last=last)
         leaves = directory.leaves()
         if leaves[0] != leaf_mod.genesis_leaf(world.run_digest):
             raise CloneDirectoryError(
@@ -1117,6 +1188,8 @@ def regenerate(
             _check_directory(directory, restored)
             if restored:
                 _stand_at(world, pairs, restored)
+                for pair in pairs:
+                    pair.stats = None  # the steps before the checkpoint were not observed
         head = leaf_mod.head(leaves[: last + 1])
         record, order, windows = _walk(world, directory, pairs, last, leaves, start=restored)
         skipped = None
@@ -1304,7 +1377,9 @@ def _place(state: _WalkState, held_rows: Mapping[str, List[_Row]]) -> None:
         pair.placed += len(rows)
 
 
-def _close_window(state: _WalkState, window: int, last_in_window: int, partial: bool) -> None:
+def _close_window(
+    state: _WalkState, window: int, last_in_window: int, partial: bool, stats: bool = True
+) -> None:
     """Close the window being built, from the walk's first tick to *last_in_window*, and add its report.
 
     A window a check from a checkpoint starts inside is partial too: it holds ticks the check did not walk.
@@ -1321,6 +1396,7 @@ def _close_window(state: _WalkState, window: int, last_in_window: int, partial: 
             partial,
             state.window_rows,
             state.window_numbers,
+            stats,
         )
     )
 
@@ -1349,7 +1425,7 @@ def _walk(
         held_rows = _check_tick(state, directory, leaves, k)
         if state.record_failure is not None:
             if state.first_tick < k:
-                _close_window(state, window_of(k - 1, tick_ms), k - 1, True)
+                _close_window(state, window_of(k - 1, tick_ms), k - 1, True, False)
             break
         _place(state, held_rows)
         state.verified = k
@@ -1379,6 +1455,7 @@ def _finish_window(
     partial: bool,
     rows: Dict[str, List[_Row]],
     numbers: Dict[str, List[int]],
+    stats: bool = True,
 ) -> WindowReport:
     end_ms = world.g_ms + last_in_window * world.tick_ms
     merged: Dict[str, LineResult] = {}
@@ -1403,6 +1480,12 @@ def _finish_window(
     if any(item["cap"] is not None for item in forced):
         over = any(item["over"] == "true" for item in forced)
         merged[DIVERGENCE_LINE] = LineResult(FAIL if over else PASS, 0)
+    statistics = tuple(
+        line
+        for pair in pairs
+        if stats and pair.stats is not None
+        for line in pair.stats.close(window, partial=partial, waiting=pair.stream.pending)
+    )
     return WindowReport(
         window,
         first,
@@ -1410,6 +1493,7 @@ def _finish_window(
         partial,
         merged,
         tuple({name: value for name, value in item.items() if name != "over"} for item in forced),
+        statistics,
     )
 
 

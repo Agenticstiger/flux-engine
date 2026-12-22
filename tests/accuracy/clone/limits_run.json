@@ -1,0 +1,1330 @@
+{
+  "clones": 100000,
+  "codeDigest": "sha256:7ac7a3ecd793bac5a3233b735f9be1c6ce495a4f4fa31d71d24c82f77e069658",
+  "drawnScores": {
+    "ends, one line, 5 ends a test": {
+      "above2": 0.03158,
+      "above3": 0.00545,
+      "mean": 0.001,
+      "sd": 0.996
+    },
+    "ends, two lines, many of each": {
+      "above2": 0.02375,
+      "above3": 0.00192,
+      "mean": 0.005,
+      "sd": 0.997
+    },
+    "transitions, one line, 1 group of 10 changes": {
+      "above2": 0.02121,
+      "above3": 0.00178,
+      "mean": -0.394,
+      "sd": 1.601
+    },
+    "transitions, one line, 1 group of 11 changes": {
+      "above2": 0.01177,
+      "above3": 0.00083,
+      "mean": 0.081,
+      "sd": 0.857
+    },
+    "transitions, one line, 1 group of 30 changes to 4 levels": {
+      "above2": 0.02426,
+      "above3": 0.00173,
+      "mean": 0.002,
+      "sd": 1.004
+    },
+    "transitions, one line, 500 groups of 10 to 17 changes": {
+      "above2": 0.02433,
+      "above3": 0.00168,
+      "mean": -0.004,
+      "sd": 1.012
+    },
+    "transitions, one line, 6 groups of 17 changes": {
+      "above2": 0.02317,
+      "above3": 0.00137,
+      "mean": 0.001,
+      "sd": 1.003
+    },
+    "transitions, two lines, many of each": {
+      "above2": 0.02234,
+      "above3": 0.0012,
+      "mean": 0.001,
+      "sd": 0.999
+    }
+  },
+  "histories": {
+    "a rare end": {
+      "clones": 300,
+      "failed": 0,
+      "lines": {
+        "ends": {
+          "above2": 0.03429,
+          "above3": 0.00427,
+          "mean": 0.007,
+          "sd": 1.01,
+          "tests": 10529,
+          "windows": 15600
+        },
+        "transitions": {
+          "above2": 0.02155,
+          "above3": 0.00176,
+          "mean": -0.077,
+          "sd": 1.13,
+          "tests": 12482,
+          "windows": 15600
+        }
+      },
+      "windowsEach": 52
+    },
+    "a rare end, events recorded up to 20 days late": {
+      "clones": 300,
+      "failed": 0,
+      "lines": {
+        "ends": {
+          "above2": 0.03279,
+          "above3": 0.00477,
+          "mean": 0.007,
+          "sd": 1.004,
+          "tests": 10491,
+          "windows": 15600
+        },
+        "transitions": {
+          "above2": 0.02201,
+          "above3": 0.00167,
+          "mean": -0.074,
+          "sd": 1.13,
+          "tests": 12587,
+          "windows": 15600
+        }
+      },
+      "windowsEach": 52
+    },
+    "fewer entities, a frequent end": {
+      "clones": 300,
+      "failed": 0,
+      "lines": {
+        "ends": {
+          "above2": 0.03509,
+          "above3": 0.00459,
+          "mean": 0.017,
+          "sd": 1.01,
+          "tests": 4360,
+          "windows": 7800
+        },
+        "transitions": {
+          "above2": 0.02476,
+          "above3": 0.00111,
+          "mean": -0.065,
+          "sd": 1.169,
+          "tests": 5413,
+          "windows": 7800
+        }
+      },
+      "windowsEach": 26
+    },
+    "many entities for five years": {
+      "clones": 30,
+      "failed": 0,
+      "lines": {
+        "ends": {
+          "above2": 0.03191,
+          "above3": 0.00464,
+          "mean": 0.002,
+          "sd": 0.998,
+          "tests": 6895,
+          "windows": 7800
+        },
+        "transitions": {
+          "above2": 0.02256,
+          "above3": 0.00115,
+          "mean": -0.031,
+          "sd": 1.002,
+          "tests": 7800,
+          "windows": 7800
+        }
+      },
+      "windowsEach": 260
+    }
+  },
+  "lawful": {
+    "24 lines, 5 ends a test in each": {
+      "lines": [
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        }
+      ],
+      "sets": [
+        {
+          "alarmsByTests": {
+            "1040": 68,
+            "12": 2,
+            "260": 65,
+            "52": 42
+          },
+          "interval95": [
+            0.000528,
+            0.000862
+          ]
+        },
+        {
+          "alarmsByTests": {
+            "1040": 76,
+            "12": 4,
+            "260": 70,
+            "52": 44
+          },
+          "interval95": [
+            0.000599,
+            0.000951
+          ]
+        }
+      ]
+    },
+    "eight lines, 5 ends a test in each": {
+      "lines": [
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        }
+      ],
+      "sets": [
+        {
+          "alarmsByTests": {
+            "1040": 68,
+            "12": 4,
+            "260": 59,
+            "52": 41
+          },
+          "interval95": [
+            0.000528,
+            0.000862
+          ]
+        },
+        {
+          "alarmsByTests": {
+            "1040": 63,
+            "12": 8,
+            "260": 60,
+            "52": 48
+          },
+          "interval95": [
+            0.000484,
+            0.000806
+          ]
+        }
+      ]
+    },
+    "eight lines, few of each": {
+      "lines": [
+        {
+          "transitions": {
+            "groups": [
+              [
+                1,
+                17,
+                [
+                  0.6,
+                  0.4
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.7,
+                  0.3
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ]
+            ]
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "transitions": {
+            "groups": [
+              [
+                1,
+                17,
+                [
+                  0.6,
+                  0.4
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.7,
+                  0.3
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ]
+            ]
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "transitions": {
+            "groups": [
+              [
+                1,
+                17,
+                [
+                  0.6,
+                  0.4
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.7,
+                  0.3
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ]
+            ]
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        },
+        {
+          "transitions": {
+            "groups": [
+              [
+                1,
+                17,
+                [
+                  0.6,
+                  0.4
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.7,
+                  0.3
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ]
+            ]
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        }
+      ],
+      "sets": [
+        {
+          "alarmsByTests": {
+            "1040": 39,
+            "12": 1,
+            "260": 35,
+            "52": 27
+          },
+          "interval95": [
+            0.000277,
+            0.000533
+          ]
+        },
+        {
+          "alarmsByTests": {
+            "1040": 41,
+            "12": 2,
+            "260": 37,
+            "52": 27
+          },
+          "interval95": [
+            0.000294,
+            0.000556
+          ]
+        }
+      ]
+    },
+    "one line, 1 group of 10 changes": {
+      "lines": [
+        {
+          "transitions": {
+            "groups": [
+              [
+                1,
+                10,
+                [
+                  0.5,
+                  0.5
+                ]
+              ]
+            ]
+          }
+        }
+      ],
+      "sets": [
+        {
+          "alarmsByTests": {
+            "1040": 9,
+            "12": 3,
+            "260": 9,
+            "52": 7
+          },
+          "interval95": [
+            4.1e-05,
+            0.000171
+          ]
+        },
+        {
+          "alarmsByTests": {
+            "1040": 10,
+            "12": 0,
+            "260": 10,
+            "52": 9
+          },
+          "interval95": [
+            4.8e-05,
+            0.000184
+          ]
+        }
+      ]
+    },
+    "one line, 1 group of 11 changes": {
+      "lines": [
+        {
+          "transitions": {
+            "groups": [
+              [
+                1,
+                11,
+                [
+                  0.5,
+                  0.5
+                ]
+              ]
+            ]
+          }
+        }
+      ],
+      "sets": [
+        {
+          "alarmsByTests": {
+            "1040": 10,
+            "12": 1,
+            "260": 10,
+            "52": 8
+          },
+          "interval95": [
+            4.8e-05,
+            0.000184
+          ]
+        },
+        {
+          "alarmsByTests": {
+            "1040": 17,
+            "12": 4,
+            "260": 17,
+            "52": 14
+          },
+          "interval95": [
+            9.9e-05,
+            0.000272
+          ]
+        }
+      ]
+    },
+    "one line, 1 group of 30 changes to 4 levels": {
+      "lines": [
+        {
+          "transitions": {
+            "groups": [
+              [
+                1,
+                30,
+                [
+                  0.4,
+                  0.23,
+                  0.2,
+                  0.17
+                ]
+              ]
+            ]
+          }
+        }
+      ],
+      "sets": [
+        {
+          "alarmsByTests": {
+            "1040": 14,
+            "12": 0,
+            "260": 13,
+            "52": 9
+          },
+          "interval95": [
+            7.7e-05,
+            0.000235
+          ]
+        },
+        {
+          "alarmsByTests": {
+            "1040": 12,
+            "12": 4,
+            "260": 10,
+            "52": 9
+          },
+          "interval95": [
+            6.2e-05,
+            0.00021
+          ]
+        }
+      ]
+    },
+    "one line, 5 ends a test": {
+      "lines": [
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        }
+      ],
+      "sets": [
+        {
+          "alarmsByTests": {
+            "1040": 65,
+            "12": 8,
+            "260": 61,
+            "52": 45
+          },
+          "interval95": [
+            0.000502,
+            0.000828
+          ]
+        },
+        {
+          "alarmsByTests": {
+            "1040": 51,
+            "12": 9,
+            "260": 47,
+            "52": 32
+          },
+          "interval95": [
+            0.00038,
+            0.000671
+          ]
+        }
+      ]
+    },
+    "one line, 500 groups of 10 to 17 changes": {
+      "lines": [
+        {
+          "transitions": {
+            "groups": [
+              [
+                300,
+                10,
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              [
+                200,
+                17,
+                [
+                  0.7,
+                  0.3
+                ]
+              ]
+            ]
+          }
+        }
+      ],
+      "sets": [
+        {
+          "alarmsByTests": {
+            "1040": 17,
+            "12": 2,
+            "260": 16,
+            "52": 12
+          },
+          "interval95": [
+            9.9e-05,
+            0.000272
+          ]
+        },
+        {
+          "alarmsByTests": {
+            "1040": 19,
+            "12": 2,
+            "260": 19,
+            "52": 15
+          },
+          "interval95": [
+            0.000114,
+            0.000297
+          ]
+        }
+      ]
+    },
+    "one line, 6 groups of 17 changes": {
+      "lines": [
+        {
+          "transitions": {
+            "groups": [
+              [
+                1,
+                17,
+                [
+                  0.6,
+                  0.4
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.7,
+                  0.3
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ]
+            ]
+          }
+        }
+      ],
+      "sets": [
+        {
+          "alarmsByTests": {
+            "1040": 17,
+            "12": 2,
+            "260": 16,
+            "52": 11
+          },
+          "interval95": [
+            9.9e-05,
+            0.000272
+          ]
+        },
+        {
+          "alarmsByTests": {
+            "1040": 12,
+            "12": 2,
+            "260": 11,
+            "52": 8
+          },
+          "interval95": [
+            6.2e-05,
+            0.00021
+          ]
+        }
+      ]
+    },
+    "two lines, few of each": {
+      "lines": [
+        {
+          "transitions": {
+            "groups": [
+              [
+                1,
+                17,
+                [
+                  0.6,
+                  0.4
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.7,
+                  0.3
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              [
+                1,
+                17,
+                [
+                  0.5,
+                  0.5
+                ]
+              ]
+            ]
+          }
+        },
+        {
+          "ends": {
+            "expected": 5.0
+          }
+        }
+      ],
+      "sets": [
+        {
+          "alarmsByTests": {
+            "1040": 35,
+            "12": 3,
+            "260": 32,
+            "52": 23
+          },
+          "interval95": [
+            0.000244,
+            0.000487
+          ]
+        },
+        {
+          "alarmsByTests": {
+            "1040": 55,
+            "12": 3,
+            "260": 50,
+            "52": 31
+          },
+          "interval95": [
+            0.000414,
+            0.000716
+          ]
+        }
+      ]
+    },
+    "two lines, many of each": {
+      "lines": [
+        {
+          "transitions": {
+            "groups": [
+              [
+                1,
+                100,
+                [
+                  0.6,
+                  0.4
+                ]
+              ],
+              [
+                1,
+                100,
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              [
+                1,
+                100,
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              [
+                1,
+                100,
+                [
+                  0.7,
+                  0.3
+                ]
+              ],
+              [
+                1,
+                100,
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              [
+                1,
+                100,
+                [
+                  0.5,
+                  0.5
+                ]
+              ]
+            ]
+          }
+        },
+        {
+          "ends": {
+            "expected": 50.0
+          }
+        }
+      ],
+      "sets": [
+        {
+          "alarmsByTests": {
+            "1040": 12,
+            "12": 1,
+            "260": 11,
+            "52": 8
+          },
+          "interval95": [
+            6.2e-05,
+            0.00021
+          ]
+        },
+        {
+          "alarmsByTests": {
+            "1040": 22,
+            "12": 5,
+            "260": 21,
+            "52": 15
+          },
+          "interval95": [
+            0.000138,
+            0.000333
+          ]
+        }
+      ]
+    }
+  },
+  "power": {
+    "departures": [
+      {
+        "afterTests": 0,
+        "caught": 0.253,
+        "clones": 10000,
+        "departure": 0.2,
+        "line": "ends, 5 expected a test",
+        "medianTests": null
+      },
+      {
+        "afterTests": 260,
+        "caught": 0.1236,
+        "clones": 10000,
+        "departure": 0.2,
+        "line": "ends, 5 expected a test",
+        "medianTests": null
+      },
+      {
+        "afterTests": 0,
+        "caught": 1.0,
+        "clones": 10000,
+        "departure": 0.5,
+        "line": "ends, 5 expected a test",
+        "medianTests": 16.0
+      },
+      {
+        "afterTests": 260,
+        "caught": 1.0,
+        "clones": 10000,
+        "departure": 0.5,
+        "line": "ends, 5 expected a test",
+        "medianTests": 25.0
+      },
+      {
+        "afterTests": 0,
+        "caught": 0.9988,
+        "clones": 10000,
+        "departure": 0.2,
+        "line": "ends, 20 expected a test",
+        "medianTests": 25.0
+      },
+      {
+        "afterTests": 260,
+        "caught": 0.9959,
+        "clones": 10000,
+        "departure": 0.2,
+        "line": "ends, 20 expected a test",
+        "medianTests": 37.0
+      },
+      {
+        "afterTests": 0,
+        "caught": 1.0,
+        "clones": 10000,
+        "departure": 0.5,
+        "line": "ends, 20 expected a test",
+        "medianTests": 6.0
+      },
+      {
+        "afterTests": 260,
+        "caught": 1.0,
+        "clones": 10000,
+        "departure": 0.5,
+        "line": "ends, 20 expected a test",
+        "medianTests": 9.0
+      },
+      {
+        "afterTests": 0,
+        "caught": 1.0,
+        "clones": 10000,
+        "departure": 0.2,
+        "line": "ends, 50 expected a test",
+        "medianTests": 11.0
+      },
+      {
+        "afterTests": 260,
+        "caught": 1.0,
+        "clones": 10000,
+        "departure": 0.2,
+        "line": "ends, 50 expected a test",
+        "medianTests": 17.0
+      },
+      {
+        "afterTests": 0,
+        "caught": 1.0,
+        "clones": 10000,
+        "departure": 0.5,
+        "line": "ends, 50 expected a test",
+        "medianTests": 4.0
+      },
+      {
+        "afterTests": 260,
+        "caught": 1.0,
+        "clones": 10000,
+        "departure": 0.5,
+        "line": "ends, 50 expected a test",
+        "medianTests": 6.0
+      },
+      {
+        "afterTests": 0,
+        "caught": 1.0,
+        "clones": 10000,
+        "departure": 0.2,
+        "line": "ends, 150 expected a test",
+        "medianTests": 6.0
+      },
+      {
+        "afterTests": 260,
+        "caught": 1.0,
+        "clones": 10000,
+        "departure": 0.2,
+        "line": "ends, 150 expected a test",
+        "medianTests": 9.0
+      },
+      {
+        "afterTests": 0,
+        "caught": 1.0,
+        "clones": 10000,
+        "departure": 0.5,
+        "line": "ends, 150 expected a test",
+        "medianTests": 2.0
+      },
+      {
+        "afterTests": 260,
+        "caught": 1.0,
+        "clones": 10000,
+        "departure": 0.5,
+        "line": "ends, 150 expected a test",
+        "medianTests": 3.0
+      },
+      {
+        "afterTests": 0,
+        "caught": 1.0,
+        "clones": 10000,
+        "departure": 0.1,
+        "line": "transitions, 6 groups of 17 changes",
+        "medianTests": 19.0
+      },
+      {
+        "afterTests": 260,
+        "caught": 0.9999,
+        "clones": 10000,
+        "departure": 0.1,
+        "line": "transitions, 6 groups of 17 changes",
+        "medianTests": 29.0
+      },
+      {
+        "afterTests": 0,
+        "caught": 1.0,
+        "clones": 10000,
+        "departure": 0.2,
+        "line": "transitions, 6 groups of 17 changes",
+        "medianTests": 4.0
+      },
+      {
+        "afterTests": 260,
+        "caught": 1.0,
+        "clones": 10000,
+        "departure": 0.2,
+        "line": "transitions, 6 groups of 17 changes",
+        "medianTests": 6.0
+      },
+      {
+        "afterTests": 0,
+        "caught": 1.0,
+        "clones": 10000,
+        "departure": 0.1,
+        "line": "transitions, 6 groups of 100 changes",
+        "medianTests": 3.0
+      },
+      {
+        "afterTests": 260,
+        "caught": 1.0,
+        "clones": 10000,
+        "departure": 0.1,
+        "line": "transitions, 6 groups of 100 changes",
+        "medianTests": 5.0
+      },
+      {
+        "afterTests": 0,
+        "caught": 1.0,
+        "clones": 10000,
+        "departure": 0.2,
+        "line": "transitions, 6 groups of 100 changes",
+        "medianTests": 2.0
+      },
+      {
+        "afterTests": 260,
+        "caught": 1.0,
+        "clones": 10000,
+        "departure": 0.2,
+        "line": "transitions, 6 groups of 100 changes",
+        "medianTests": 2.0
+      }
+    ],
+    "lines": 2,
+    "within": 104
+  },
+  "seeds": {
+    "drawnScores": "default_rng([3, line])",
+    "histories": "each case from seed 0 to its number of clones less 1",
+    "lawful": "numpy default_rng([set, world, batch]), worlds and batches of 25000 clones counted from 0 in their order",
+    "power": "default_rng([4, line, afterTests])",
+    "sets": [
+      1,
+      2
+    ]
+  },
+  "start": 9.25,
+  "target": "the upper end of the 95% interval is at or under 1 in 1,000 whole clones",
+  "tests": 1040
+}

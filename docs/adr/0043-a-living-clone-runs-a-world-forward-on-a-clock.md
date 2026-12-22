@@ -666,3 +666,61 @@ This replaces what the amendment on verify says of the privacy receipt.
   clone was verified against compares every cell but the key of an added version.
 - The run id of an export comes from its plan, which names no key: an export made again has the run id it had, with other
   bytes and another run digest.
+
+## Amendment of 2026-12-22: the statistical lines of verify, transitions and ends
+
+Section 8 asks for statistical lines on every window. This adds the first two, and replaces what the amendment on verify
+says of them.
+
+- **What each window gets.** `clone verify` gives each window a `statistics` list, with up to two lines for each
+  continued history. `transitions`, for a history with a tracked column: the changes that left each level, against the
+  row in force at each change, entries applied, scored by the G statistic with cells that expect fewer than five pooled
+  and each level's G scaled to the mean the chi-square law expects of it. `ends`, for a history with a hazard: the ends,
+  against the exact hazard of every instant a version stood at risk. Each line gives its status, its score as a normal
+  `z`, its CUSUM, its limit, the tests it has made and its counts. The lines read the steps the verify regenerates. They
+  check that the engine draws from the law the bundle and its entries declare; that the stored rows are those steps is
+  what the record line checks.
+- **What waits.** A window with too little to test is `not-checked`, never a pass, and its counts wait for the next
+  window. Whether there is enough must not depend on where the changes went, and a count of changes would: an entity
+  leaves a level again only if it came back. So a test counts an entity once for each level it leaves, and its next
+  change from that level waits for the level's next test. A level that fewer than about ten entities ever leave is
+  never tested. The ends wait for enough exposure. The last window is not scored while it is partial, so a verify at any
+  `--through` scores the same full windows and gives them the same scores.
+- **A record lag.** An entity whose event waits for its record time is not advanced, so its later steps are seen late.
+  Its exposure is counted only as far as it has been looked at, and a late step counts in the window still open.
+- **When a line fails.** A CUSUM with reference value 0.5 runs over the tests of each line. The line fails, and with it
+  the report (exit 1), when the CUSUM passes `start + ln(lines) + 2 ln(max(tests, 12) / 12)`, for `lines` the
+  statistical lines of the clone. Under a fixed limit every lawful clone would fail once it is old enough. This limit
+  rises as the time-varying threshold of Huang and Veeravalli does (arXiv 2408.05817, equation 7, `r = 2`), whose
+  chances of an alarm add up to a bounded sum. Their proof needs independent observations and the CUSUM of the log
+  likelihood ratio, and these scores meet neither in full, so it gives the shape and the simulation gives the rate.
+  Repeated verifies of one clone look at the same tests again and add no chance of their own.
+- **How the limit is set.** By simulation, as section 8 says: the upper end of the 95% interval of the share of lawful
+  clones that fail is at or under 1 in 1,000 whole clones, in every world simulated, over 1,040 tests (twenty years of
+  weekly windows) and up to 24 lines. Past either the rate is not measured.
+  `tests/accuracy/clone/limits_run.json` records the worlds, the seeds, the rates and the departures caught. The engine
+  holds the digest of the code the limits were measured with, and a test fails when that code changes and the limits
+  were not measured again.
+- **A row an entry gives.** The changes of one test are all draws of one row. Changes from a level on the bundle's row
+  are one group, and each row an entry gives has a group of its own, by the levels the entry is for and the instant it
+  is in force from; a row that replaces another starts a new one. The level, the other levels and the law in force are
+  known before a change is drawn, so the grouping selects on nothing the draw decides. When a row gave
+  too few changes for a test before another replaced it, they are never tested. They stay in the count of the changes
+  that wait, which the line gives beside the number it tested.
+- **What it sees.** The lines find a departure in proportion to the events a window holds. With about five ends a test
+  a hazard 20% above the law's is seldom found; with 50 it is found within months. A pass on a small clone is weak
+  evidence, and the counts in the report say how weak.
+- **What "holds" means for export and fork.** Both refuse a clone that does not hold (`FLX-3407`). There, a clone holds
+  when its record, its order, its entries log, its privacy receipt and the enforced lines of every window do. The
+  statistical lines are left out: a lawful clone fails one by chance, its rows are still the ones the bundle, the
+  seed and the entries give, and nothing could ever clear the alarm, so a refusal would lock it for good. Export and
+  fork go on and name each such line with its first failing window, in the text output and as `statisticalAlarms` in
+  the report. That report is the only record: the exported run does not carry the alarm, since its plan would then
+  depend on the limits of an engine version, and a fork's own verify fails on it too. An alarm is either chance or
+  draws that do not follow the declared law. `clone verify` still exits 1 on one, its JSON report says which it is
+  (`holds` and `statisticalAlarms` beside `ok`), and the badge does not read `verified`.
+- **Not run.** A verify from a checkpoint runs no statistical line, as it runs no window line.
+- **Not yet checked.** The lengths of versions and the window at the seam, arrivals and the population against its
+  expected path, divergence along entity paths, and entries on dwell and on length rates.
+- **Not changed.** No tick, leaf, head, plan or run digest, and no error code. No digest, receipt or badge covers the
+  statistics; the badge follows the report's result, as it does for every line.

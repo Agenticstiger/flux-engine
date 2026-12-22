@@ -285,11 +285,11 @@ def test_a_window_whose_divergence_fails_in_a_tail_says_fail_not_that_its_lines_
     from flux_engine.cli.commands.clone import _window_lines
 
     window = SimpleNamespace(
-        window=2, first=6, last=8, partial=True, lines={}, divergence=[], ok=False
+        window=2, first=6, last=8, partial=True, lines={}, divergence=[], statistics=(), ok=False
     )
     assert _window_lines(window, lines_run=False)[0].endswith("partial): FAIL")
     held = SimpleNamespace(
-        window=2, first=6, last=8, partial=True, lines={}, divergence=[], ok=True
+        window=2, first=6, last=8, partial=True, lines={}, divergence=[], statistics=(), ok=True
     )
     assert _window_lines(held, lines_run=False)[0].endswith("partial): window lines not run")
 

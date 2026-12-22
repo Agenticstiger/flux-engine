@@ -742,7 +742,8 @@ async def clone_export(
 
     The clone is checked first, and one that does not hold is refused (exit code 1). The run is
     ``<to>/runs/<run id>`` and ``fluxsim verify`` takes it. ``artifacts`` is the export report's
-    document: ``runId``, ``runDir``, the digests, ``rows`` and ``leftOut``.
+    document: ``runId``, ``runDir``, the digests, ``rows``, ``leftOut`` and ``statisticalAlarms``, the
+    statistical lines of the clone's verify that fail, which warn and refuse nothing.
     """
     return await _clone_call(
         "export_stage",
@@ -770,7 +771,8 @@ async def clone_fork(
 
     *at* defaults to the committed tick. *ttl* is a fixed ISO 8601 duration that marks when the
     fork may be collected; only :func:`clone_gc` removes it. ``artifacts`` is the fork report's
-    document: ``cloneId``, ``parent``, ``tick``, ``head``, ``expires`` and ``cloneDir``.
+    document: ``cloneId``, ``parent``, ``tick``, ``head``, ``expires``, ``cloneDir`` and
+    ``statisticalAlarms``, the statistical lines of the parent's verify that fail, which warn and refuse nothing.
     """
     return await _clone_call(
         "fork_stage",

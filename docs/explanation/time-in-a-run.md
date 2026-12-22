@@ -78,7 +78,7 @@ The head depends on the tick length, because leaves cut at tick boundaries, so a
 - **A clone cannot continue every history.** Among others, it refuses `parent.lifetime`, a parent that is itself a history, snapshots and periods of a continued history, exact allocation, an exposure entry, and a tick so long that one entity would take more than 4,096 steps (`FLX-3406`) (`flux_engine/clone/refusals.py`, `check_continuable`; `tests/clone/test_keys_and_refusals.py`). It refuses a step past its reach, the earliest range end or key room.
 - **No one new arrives.** Until arrivals are built, a clone's population can only shrink (ADR 0043, Consequences).
 - **A clone does not decide alone.** Its law changes only through bounded entries that someone adds. A model-assisted mode is in [ADR 0044](../adr/0044-a-model-proposes-to-a-clone-the-engine-decides.md), but its skill runner, outcome store and skills are not built.
-- **Some clone checks are missing.** `clone verify` does not yet check the privacy receipt or the statistical lines ([clone reference](../reference/cli/clone.md)).
+- **Some clone checks are missing.** `clone verify` does not yet check the lengths of versions, the window at the seam, arrivals and the population, divergence along entity paths, or entries on dwell and on length rates. Its report ends with that list ([clone reference](../reference/cli/clone.md)).
 - **A checkpoint is trusted.** Whoever can write the clone directory can forge one, and a replay against a trusted head catches it (ADR 0043, section 4).
 - **No claim about the world.** The seasons, dwells and rates are the numbers the bundle declares ([FLUX in plain words](./in-plain-words.md)).
 
