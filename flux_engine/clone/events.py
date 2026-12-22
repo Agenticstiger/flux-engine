@@ -6,8 +6,9 @@
 
 Each change after ``G`` is a ``u`` about its new version and an end is a ``d``: about the last
 version under ``closeLast``, which takes ordinal ``j + 1`` on the lag path, one past the last
-version as section 8.5 has it, and about the final version under ``finalVersion``. No ``c`` is
-made (an arrival comes later). ``on`` keeps the ops an events entry lists; ``when`` reads row values,
+version as section 8.5 has it, and about the final version under ``finalVersion``. A ``c`` is made
+only by an entity that comes after ``G`` (:mod:`flux_engine.clone.arrivals`), about its version 0:
+the recorded run holds every other entity's. ``on`` keeps the ops an events entry lists; ``when`` reads row values,
 so it is the caller's, given as *keep*.
 
 **The lag** is the entry's ``lag`` read as section 8.5 reads it, but uncut: over ``[0, 2**62]``,
@@ -34,6 +35,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.clone.continuation import (
+    ARRIVE,
     CHANGE,
     END_CLOSE,
     END_FINAL,
@@ -88,7 +90,7 @@ class ContinuedEvent:
     version's end. ``lag`` and ``record`` are in the date column's unit, ``record`` being
     ``instant`` converted to it, plus ``lag``, held to the entity's previous record and to ``G+``. ``word`` is the
     text key of the event's type: the tracked column a ``u`` moved, ``u`` for a change that moved
-    none, ``d`` for a ``d``. ``before`` and ``after`` are the tracked levels on each side (``None``
+    none, ``c`` for a ``c`` and ``d`` for a ``d``. ``before`` and ``after`` are the tracked levels on each side (``None``
     for none, as genesis writes NULL).
     """
 
@@ -249,6 +251,10 @@ def _event_of(
         instant = step.start
         word = names[step.reason] if step.reason is not None else "u"
         before, after = before_levels, step.levels
+    elif step.kind == ARRIVE:
+        op, about, ordinal = "c", step.version, step.version
+        instant = step.start
+        word, before, after = "c", None, step.levels
     elif step.kind == END_CLOSE:
         # The d closes the last version: it is about that version, and its lag is drawn one
         # past it. Its instant is the version's end.

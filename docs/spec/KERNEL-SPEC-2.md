@@ -340,7 +340,8 @@ rows, and it is refused (`FLX-3105`).
 
 A clone (section 8.8) makes no new value of a format, whose counts are dealt over genesis's rows: a history whose
 natural key follows one goes on with its entities' keys, and a continued stream with a column of its own that follows
-one, its key or another, is refused (`FLX-3403`).
+one, its key or another, is refused (`FLX-3403`). So is a history with `arrivals` whose natural key follows one: a new
+entity needs a new key.
 
 ## 7. `permute/2` (replaces the round function of KERNEL-SPEC §4.1)
 
@@ -1002,8 +1003,8 @@ however the time after `G` is cut. Nothing here moves a draw of section 8.4 or 8
 **The rules** are module facts (ADR 0018), under `extensions["com.agentics.flux/1"].continuation.histories`, one entry
 per continued history's emit: an optional `dwell`, a duration as a lifetime declares one (ADR 0025 section 3: a
 histogram, an exponential with a `mean` and an optional `open` share, or a family by the level of a column the
-history tracks), and an optional `end` hazard per year, one decimal or one per level of a tracked column with an
-`otherwise`. A year is the Gregorian year of 365.2425 days. An `end` hazard needs the history's `end` entry. The block
+history tracks), an optional `end` hazard per year, one decimal or one per level of a tracked column with an
+`otherwise`, and an optional `arrivals` rate, the new entities below. A year is the Gregorian year of 365.2425 days. An `end` hazard needs the history's `end` entry. The block
 is outside `H`: genesis is planned from the bundle without it, so every genesis byte is that bundle's. A family's
 `given` and a hazard's `given` are tracked columns of the history, and a hazard of ending or an exponential mean whose
 rate, in the chain's unit, is outside section 5.4's bounds is `FLX-5021`, refused when the continuation is built and
@@ -1019,9 +1020,9 @@ tracked levels section 8.4 gave it.
 | position | read for | what |
 |---|---|---|
 | 0 | version `j0` | its whole length given its age |
-| 1 | each version `j > j0` | its length |
+| 1 | each version `j > j0`, and version 0 of a new entity | its length |
 | 2 | each version `j > j0`, with two or more reason classes | the reason of the change into `j` |
-| 3 | each version `j >= j0` whose level's hazard is above 0 | its end draw |
+| 3 | each version `j >= j0`, and each of a new entity, whose level's hazard is above 0 | its end draw |
 | `256 + c` | each version `j > j0` whose reason is tracked column `c` | `c`'s next level |
 
 An events emit of the history has a path of the same shape under its own `exposeId`, whose position 0 is the lag of
@@ -1071,6 +1072,77 @@ the version closes at the end, or the day before it under `dayBefore`; under `fi
 the end, carries `value` in `column` and stays open. A closed version ends where section 8.4 ends one: at the next
 start under `nextStart`, the day before under `dayBefore`.
 
+**New entities.** A rule with `arrivals` lets entities come after `G`. It holds `perDay`, a decimal string of 0 or
+more, and optionally `month`, `dayOfWeek` and `hourOfWeek`, the factors of a `rates` entry with that entry's rules
+(EXPR-SPEC-2 section 7; `hourOfWeek` for a TIMESTAMP chain only). The rate at a unit `t` of the chain is `r(t) = perDay * f(t)`
+entities a day, `f(t)` the product of the given factors' weights at `t`, read in UTC, a DATE as its day; so `perDay` is the rate
+where every weight is 1. Entities come as a Poisson process at that rate, drawn by thinning numbered candidates:
+
+- *The path.* `("sim", sim_id, "gen", exposeId, "arrive", candidate)`, `exposeId` the history's own emit and never an
+  events emit's, one ordinal, counter `(candidate, 0, draw, attempt)`. Every draw is one `uniform53` at the position below, at
+  attempt 0. Positions 3 to 255 are kept for later use, and nothing reads them.
+
+  | position | read for | what |
+  |---|---|---|
+  | 0 | every candidate | its gap to the candidate before |
+  | 1 | every candidate | its thinning test |
+  | 2 | any candidate of a history with a `parent` | the entity whose parent it takes |
+  | `256 + c` | any candidate | the first level of tracked column `c` |
+
+  What a candidate would be does not depend on whether it is kept, so an implementation may draw positions 2 and `256 + c` for
+  the kept ones alone.
+
+- *The envelope* is `R = perDay * F * M` candidates a day, an exact rational. `F` is the product of each given factor's
+  own largest weight, whether or not those weights ever fall on one instant: it is not the largest `f(t)` that occurs.
+  `M` is the largest multiplier the Simulation allows for the rate: the high end of `times` of its `spec.clone.open`
+  key `<exposeId>.arrivals.perDay`, which is at least 1 since `times` holds 1, and 1 when there is no such key. A larger `F` or `M` gives other candidates, so
+  `M` must be stated: a bound on that key with no `times` (`klPerWindow` alone names no largest multiplier), one that
+  cannot be read, and one with a `by`, an empty one included, are refused (`FLX-3403`, naming the emit and the key).
+  So is any other key at or under `<exposeId>.arrivals`, and the key written twice: keys are compared in NFC.
+  `klPerWindow` beside `times` changes nothing here. A rule with no `arrivals` reads none of these keys.
+- *Candidate `m`*, from 0, comes `d_m = g_0 + ... + g_m` milliseconds after the instant `G`, with `g = max(1, x)` for `x`
+  section 5.4's exponential at scale 0 with rate `R / 86,400,000`, rounded to binary64 once. The sum is of integers.
+  It starts at the first unit of the chain at or after that instant: `G + d_m` for a TIMESTAMP chain, and the day
+  `G + ceil(d_m / 86,400,000)` for a DATE chain. So none starts on or before `G`.
+- *It is kept* when `a * R < r(t) * 2^53`, `a` the `uniform53` at position 1 and `t` its start, compared exactly. A candidate
+  that is kept is entity `E + m`, `E` the entities genesis laid out; the number of one that is not kept is never used.
+  With `perDay` 0 there is no candidate and nothing is drawn. No entry changes this rate yet. One that multiplies it by
+  `k`, from 0 to `M`, is to keep a candidate when `a * R < k * r(t) * 2^53`: the candidates stay, and the choice among them
+  moves. A `k` above `M` is never applied.
+
+The bias of whole milliseconds: with `q = R / 86,400,000`, the mean of `max(1, round(x))` is
+`1 + e^(-3q/2) / (1 - e^(-q))`, so the rate is low by the share `11 q^2 / 24` to leading order: `6.1e-5` at the largest `R`,
+`10^6`, and `6.1e-11` at 1,000 a day.
+
+A new entity's first version is version 0. It starts at `t`, takes for each tracked column the level a `categorical`
+picks at position `256 + c` from the column's initial weights (section 8.4), and then lives as a later version does: its
+length is at position 1 of `(E + m, 0)`'s `continue` path and its end draw at position 3, counted from `t`. Position
+0 is not read. Its row is row `N + m` of the history's emit, `N` the emit's genesis rows, which no genesis row and no
+other draw reads:
+
+- the natural key is the value the key's own layout gives place `E + m`: an identifier's `permute/2` image, or `E + m + 1`;
+- the parent, for `b` the `uniform53` at position 2, is the parent row of genesis entity `floor(b * E / 2^53)`, an integer
+  division over all `E` of them, ended ones included. So each parent keeps, in expectation, the share of entities genesis gave
+  it, and a parent genesis gave none gets none. The `parent` entry's `children` and `minChildren` lay out genesis and
+  bound nothing after it;
+- the activation, if the history names one, is `t`, and the end is open;
+- every other column is drawn as a carried column is on a genesis entity's first version row, that row being `N + m`, and
+  the emit's rules then run over it. Whatever is addressed by a row takes `N + m`: a cell, the pick of a foreign key, a
+  copula, a rule's own stream and the NULL draws of a dependency. Later versions carry the row.
+
+Its first event is a `c` about version 0, of instant `t`, with `before` NULL, its lag at version 0; `on` keeps or drops it
+as any other. No draw reads a tick, so the entities are the same however the time after `G` is cut.
+
+A history with `arrivals` is refused (`FLX-3403`, naming the emit and the column) when its natural key is not one column, or
+not one a continued key may be (**Keys**, below); when a generator plugin or a `conditions` group sets a column of its
+emit; when its parent's foreign key declares a `nullFraction`; when the emit has another key than its surrogate and
+its natural one, a parent it is `one_to_one` with, a foreign key whose pick is not `declared`, `uniform` or `weighted`, a column drawn given one the
+history sets or given a column of its parent, a copula over a column the history sets, or a conditional or as-of link; and when a rule of
+the emit reads another row, the surrogate key or `spec.timeBounds.end`. So is an `R` above `10^6`. An `R` outside section 5.4's
+bounds is `FLX-5021`, and a tick that expects more than `10^6` candidates is `FLX-3406`. The surrogate key is not drawn
+at row `N + m`, and a continued events emit does not carry it: the rows the history's own emit adds are numbered `N + p`
+by their place among its inserts (**Deltas** and **Keys**, below), which is another number than `N + m`.
+
 **Events.** Each change after `G` is a `u` about its new version, and an end is a `d`, about the last version under
 `closeLast` and the final version under `finalVersion`. `on` and `when` keep events as section 8.5 says. The lag is
 section 8.5's `lag` read over `[0, 2^62]`, uncut, at position 0 of the events emit's path, and none when the entry has
@@ -1084,7 +1156,8 @@ in a TIMESTAMP chain under a DATE column records on the day after. Records go by
 `c`, `u`, `d`.
 
 **A cursor** holds what is read to give an entity's next step: its version, its levels, the instant its end draw counts
-from, the instant it next changes (or none) and whether it has ended; for events it also holds the record time the
+from, the instant it next changes (or none), whether it has ended and, for a new entity whose first step is still to come,
+that it is arriving; for events it also holds the record time the
 next event is held to. A step is a function of the rules and the cursor alone, so a cursor saved after any step and read
 back gives the steps and the events of one uninterrupted run. The cursor document carries no identity of the
 continuation's seed, so the checkpoint that stores it binds it to that; it carries `block`, the digest of the
@@ -1092,7 +1165,7 @@ continuation block it was written under. Its entity and every instant (`origin`,
 `record`) are decimal strings, a JSON number above `2^53` not being read back exactly (RFC 7493 section 2.2); the
 other counters are integers. A cursor is read back only when the entity and each instant are canonical decimals below
 `2^64` (no sign, no leading zero, no space), `version` is at least 0, `origin` is at least `G`, `changeAt` is after
-`origin`, there is one level for each tracked column, `record` is at least `G+` and `block` is the digest in use;
+`origin`, `arriving` is absent or true, and then `version` is 0, `ended` false and `changeAt` null, there is one level for each tracked column, `record` is at least `G+` and `block` is the digest in use;
 anything else is refused naming the field. A step of the events goes to a given
 instant, in the chain's unit: it takes the entity's changes only while the next one starts at or before it, and gives
 the next event the stream keeps, or none with the cursor where it stopped when the next change starts after the
@@ -1101,7 +1174,7 @@ drops, so a stream that keeps no event still returns. Resumed from the cursor it
 stream gives the events of one step to the later instant.
 
 **Deltas.** An events emit appends its events. The history's own emit is a versions table, upserted by its version
-key: a change into `j` closes version `j - 1` at its end and inserts `j`; a `closeLast` end closes the last version;
+key: a new entity inserts its version 0; a change into `j` closes version `j - 1` at its end and inserts `j`; a `closeLast` end closes the last version;
 a `finalVersion` end closes it and inserts the final version, setting the end entry's `column` to its `value` on it,
 whether or not that column is tracked. A close changes a row that exists and takes no place. The rows the history's own
 emit adds are its inserts, and they go by start, entity, then version, at the instant of the change with no lag, so
@@ -1114,8 +1187,10 @@ start, or one STRING or uuid identifier column, whose row `N + p` takes the iden
 (its own space, a bijection, so no continued key meets a genesis key, and only an identifier laid out by `permute/2`
 is continued), or one INT column with neither a declared range nor bins, whose key layout puts row `i` at `i + 1`,
 from 1, so row `N + p` takes `N + p + 1`. Every other primary key is `FLX-3403`, a key spread over a declared range
-among them. A row past an identifier's space, or past the INT ceiling `2^63 - 1`, is refused. Every other column of a
-continued row is drawn on the generator's cell path at row `N + p`, as a genesis row's is, and a column whose draw reads
+among them. A row past an identifier's space, or past the INT ceiling `2^63 - 1`, is refused. Every other column of an
+events emit's continued row is drawn on the generator's cell path at row `N + p`, as a genesis row's is. On the history's own emit
+`N + p` is only the place its surrogate key takes: no cell is read there, and the cell rows from `N` on are the candidates'
+`N + m` for new entities, whose cells later versions carry. A column whose draw reads
 `N` is refused where the rules are compiled, which `plan` runs (`FLX-3403`, naming the emit and the column): a column under
 `allocation: exact`, a column a generator plugin makes, and a rule that holds a window over siblings.
 
@@ -1161,14 +1236,16 @@ manifest that changed, a source that is missing or moved, or a bundle that gives
 
 **Checkpoints.** A clone keeps checkpoints in an artefact store at `checkpoints/` (ADR 0040), committed by
 `checkpoints.json`, which lists each kept checkpoint's tick, the head at that tick and its header's descriptor,
-genesis first. The header is `flux-clone-checkpoint/1` (RFC-11's record): `arrivalCursor` is 0 in this version and any other value is refused; `entries` and `outcomes` count what the
+genesis first. The header is `flux-clone-checkpoint/1` (RFC-11's record): `arrivalCursor` counts the candidates for new entities, kept or not, whose `G + d_m` is at or before the tick's end, over every continued history an events emit reads, so it is 0 without `arrivals` and at genesis; a resume draws the gaps again and refuses another number; `entries` and `outcomes` count what the
 clone's entries log and outcome index held by the tick, and a resume refuses a clone whose log or index holds fewer; `body` cites the gzip NDJSON body; `plain` states the body's
 plain size and digest; `rows` is the rows each stream has placed; `treeEdge` the compact right edge of the tree at the
 tick. The body has one canonical line per stream and entity, sorted by stream then entity: `{"cursor", "entity",
 "pending", "stream"}`, the cursor that of section 8.8's events, bound to the continuation block. When an event waits
 past the tick on its lag, `pending` is true and the cursor is the one the event was taken from; a resume takes it
 again from that cursor with the tick's own lookahead, which gives the same event, the same cursor after it and the
-same steps counted, and refuses when no event waits past the tick. The current version's final row is not held: it is
+same steps counted, and refuses when no event waits past the tick. The entities it names are those genesis left open and
+the new ones that start by the tick's lookahead, which a resume draws again; an arriving cursor is the one the draws give
+and has an event waiting, and any other cursor of a new entity has an `origin` at or after its start. The current version's final row is not held: it is
 the genesis row of the entity's last version. A resume reads the latest kept checkpoint; one of another format is
 passed over for an older one, and any other that does not hold (a blob that fails its read, a stated plain size above
 1 GiB, a header of another kernel, clone or plan, a tree edge whose root is not the receipt's head and the recorded
@@ -1192,7 +1269,10 @@ mean of its bins taken at the middle of the units each holds, weighted, with its
 the last bin, and a `length`'s that of its table; every member of a dwell family is checked, and the `length` where
 the rule declares no dwell or a level of the family's column has none. The cap moves no draw.
 
-**Section 12.** The `continue` path is additive: the literal `continue` stands after `exposeId` where no other shape has
+**Section 12.** The `arrive` path is additive: the literal `arrive` stands after `exposeId` where no other shape has it,
+only a rule that declares `arrivals` reads it, nothing that exists moves, and `tests/vectors/kernel2-arrival-vectors.json` holds
+its key label, key, counters, blocks and the first candidates of four rates. The rows from `N` on of a history's emit are
+read on the cell path by such a rule alone. The `continue` path is additive: the literal `continue` stands after `exposeId` where no other shape has
 it, only a bundle that declares `continuation` reads it, nothing that exists moves (genesis is planned without the
 block), and `tests/vectors/kernel2-continuation-vectors.json` holds its keys, counters, blocks and chosen entities'
 steps, lags and record times.
@@ -1227,6 +1307,7 @@ of a column a key of its own.
 | `tests/vectors/kernel2-dates-vectors.json` | The dates stream of EXPR-SPEC-2 section 7: its key label, key, counters and blocks at positions 0, 1 and 257 for a DATE column and for a TIMESTAMP column, and the cell path of a hidden column; the thinning positions 2, 3 and 256 and a thinning run over a fixed intensity. |
 | `tests/vectors/kernel2-association-vectors.json` | Section 8.7's pairing: for five layouts (sparse, repeats allowed, capped, moved by the Gale-Ryser step, and dense, laid out again whole), the `associate` path, its stubs and switches keys, each side's parent rows, shape and degrees, the rows, the moves, what the repair did and the second side's parent of every row. |
 | `tests/vectors/kernel2-continuation-vectors.json` | Section 8.8's continuation: the `continue` path's key label, key, counters and blocks at positions 0 to 3 and `256`; chosen entities' state at `G` and first steps under `length` (inside and past the last edge), a histogram dwell, an exponential dwell with an `open` share and a family; ends by a hazard per level under `closeLast` and `finalVersion`, an end at the instant of a change, `dayBefore`, and bins closed above in a length and in a dwell; a histogram dwell past its last bin with an `open` weight; uncut lags and record times held to the first unit after `G` and to the previous record, one where the previous record binds, and a TIMESTAMP chain with a DATE date column. |
+| `tests/vectors/kernel2-arrival-vectors.json` | Section 8.8's new entities: the `arrive` path's key label, key, counters and blocks at positions 0, 1, 2, `256` and `257`; for four rates (one rate, `month` and `dayOfWeek`, `dayOfWeek` and `hourOfWeek` on a TIMESTAMP chain, and an envelope 2.5 times the rate), the first candidates with their uniforms, milliseconds after `G`, start, whether each is kept, the genesis entity whose parent it takes, its first levels and its first steps; its row `N + m` with one cell's counter, uniform and level there, its place `E + m` with the INT key and the identifier of that place, and the uniform of its `c`'s lag; and the edges: a gap that rounds to 0 and is taken as 1, and starts at, just before and just after a midnight. |
 
 Words, keys and binary64 values are written as hex digits. Integers that can exceed `2^53` (uniforms, bounds,
 domains, images, thresholds) are decimal strings; small ones (ordinals inside a path, draw indices, attempts, lengths,

@@ -1,0 +1,2573 @@
+{
+  "description": "KERNEL-SPEC-2 section 8.8's new entities of a continued history: the arrive path's key label, key, counter and blocks at positions 0, 1, 2, 256 and 257; and, for four rates over the histories of kernel2-continuation-vectors.json, the first candidates with the uniforms they are drawn from, their milliseconds after G, the unit they start on, whether each is kept, the genesis entity whose parent each takes, its first levels and, for one that is kept, its first steps; and what its row N + m and its place E + m address: a cell's uniform and level, the INT key and the identifier of the place, and the uniform of the lag of its first event. Computed by tests/clone/_reference.py from tests/kernel2/reference.py, never typed; words are hex and uniforms decimal strings.",
+  "regenerate": "python -m tests.kernel2.test_arrival_vectors",
+  "root": "54cc31669d995034b71f2cfd012f8d8e9b22f569864754895cda5d380a9348f7",
+  "path": {
+    "shape": {
+      "name": "arrive",
+      "path": [
+        "sim",
+        "s",
+        "gen",
+        "subscription_version",
+        "arrive",
+        41
+      ],
+      "ordinalPositions": [
+        5
+      ],
+      "keyLabel": "73696d1f731f67656e1f737562736372697074696f6e5f76657273696f6e1f6172726976651f",
+      "ordinals": [
+        41
+      ],
+      "key": "03f9ebd5b34c37ec8ed75ea13a697429",
+      "counter": [
+        "0000000000000029",
+        "0000000000000000",
+        "0000000000000000",
+        "0000000000000000"
+      ],
+      "block": [
+        "63d403a8691c3d7a",
+        "28665ad52c1c58f6",
+        "5af890f47a9b06d1",
+        "dfaa3918458838ba"
+      ]
+    },
+    "blocks": [
+      {
+        "position": 0,
+        "counter": [
+          "0000000000000029",
+          "0000000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "block": [
+          "63d403a8691c3d7a",
+          "28665ad52c1c58f6",
+          "5af890f47a9b06d1",
+          "dfaa3918458838ba"
+        ],
+        "uniform53": "3512391858725767"
+      },
+      {
+        "position": 1,
+        "counter": [
+          "0000000000000029",
+          "0000000000000000",
+          "0000000000000001",
+          "0000000000000000"
+        ],
+        "block": [
+          "3c820b2a4944d298",
+          "10192dedee645428",
+          "83c27af10f0d35e5",
+          "2df6a3428de5a839"
+        ],
+        "uniform53": "2128935383541914"
+      },
+      {
+        "position": 2,
+        "counter": [
+          "0000000000000029",
+          "0000000000000000",
+          "0000000000000002",
+          "0000000000000000"
+        ],
+        "block": [
+          "4c9070c8e1ba8932",
+          "0ab57d86e3954bb2",
+          "648cbdb620a00f85",
+          "d2c0a5b682531d04"
+        ],
+        "uniform53": "2693864038872913"
+      },
+      {
+        "position": 256,
+        "counter": [
+          "0000000000000029",
+          "0000000000000000",
+          "0000000000000100",
+          "0000000000000000"
+        ],
+        "block": [
+          "0e9ef793e1ea7199",
+          "5cd20ee7408493a8",
+          "d642fa959629342f",
+          "f1d56fee28264ff5"
+        ],
+        "uniform53": "514429481139534"
+      },
+      {
+        "position": 257,
+        "counter": [
+          "0000000000000029",
+          "0000000000000000",
+          "0000000000000101",
+          "0000000000000000"
+        ],
+        "block": [
+          "e9bbb6539fea217e",
+          "ce1d294bbd5aef86",
+          "4d90f2e857f22121",
+          "66cd8bd2f50c9660"
+        ],
+        "uniform53": "8223757666876740"
+      }
+    ]
+  },
+  "edges": {
+    "gap": {
+      "perDay": "1000000",
+      "candidate": 51,
+      "uniform53": "35231958951622",
+      "gapMs": 1
+    },
+    "starts": [
+      {
+        "offsetMs": 1,
+        "daysAfterG": 1
+      },
+      {
+        "offsetMs": 86399999,
+        "daysAfterG": 1
+      },
+      {
+        "offsetMs": 86400000,
+        "daysAfterG": 1
+      },
+      {
+        "offsetMs": 86400001,
+        "daysAfterG": 2
+      },
+      {
+        "offsetMs": 172800000,
+        "daysAfterG": 2
+      }
+    ]
+  },
+  "cell": {
+    "column": "channel",
+    "levels": {
+      "desk": "0.5",
+      "phone": "0.3",
+      "web": "0.2"
+    }
+  },
+  "identifier": {
+    "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "length": 12
+  },
+  "rates": [
+    {
+      "name": "one rate, DATE",
+      "history": "(a) finalVersion, plan and tier tracked with reasons, DATE",
+      "horizon": 20453,
+      "entities": 16,
+      "rule": {
+        "dwell": {
+          "mean": "80",
+          "open": "0.2"
+        },
+        "end": {
+          "hazardPerYear": "0.7"
+        },
+        "arrivals": {
+          "perDay": "0.4"
+        }
+      },
+      "multiplier": "1",
+      "candidates": [
+        {
+          "candidate": 0,
+          "offsetMs": 143003115,
+          "start": 20455,
+          "kept": true,
+          "uniform53": {
+            "0": "4361356839668670",
+            "1": "5317547028204423",
+            "2": "838094905984814",
+            "256": "2575115033867744",
+            "257": "1551504044864709"
+          },
+          "parentOfEntity": 1,
+          "levels": [
+            "basic",
+            "high"
+          ],
+          "row": 56,
+          "cell": {
+            "uniform53": "220328650803503",
+            "level": "desk"
+          },
+          "place": 16,
+          "intKey": 17,
+          "identifier": "d782e7e36209",
+          "lagUniform53": "8000732385670724",
+          "steps": [
+            {
+              "entity": 16,
+              "version": 0,
+              "start": 20455,
+              "levels": [
+                "basic",
+                "high"
+              ],
+              "reason": null,
+              "kind": "arrive"
+            },
+            {
+              "entity": 16,
+              "version": 1,
+              "start": 20483,
+              "levels": [
+                "pro",
+                "high"
+              ],
+              "reason": 0,
+              "kind": "change"
+            },
+            {
+              "entity": 16,
+              "version": 2,
+              "start": 20568,
+              "levels": [
+                "team",
+                "high"
+              ],
+              "reason": 0,
+              "kind": "change"
+            }
+          ]
+        },
+        {
+          "candidate": 1,
+          "offsetMs": 357511000,
+          "start": 20458,
+          "kept": true,
+          "uniform53": {
+            "0": "5670666681846247",
+            "1": "7940501695796918",
+            "2": "1121951413763839",
+            "256": "2459106891792544",
+            "257": "8246503952239568"
+          },
+          "parentOfEntity": 1,
+          "levels": [
+            "basic",
+            "mid"
+          ],
+          "row": 57,
+          "cell": {
+            "uniform53": "5979109258794112",
+            "level": "phone"
+          },
+          "place": 17,
+          "intKey": 18,
+          "identifier": "83584c704acf",
+          "lagUniform53": "3620409645506072",
+          "steps": [
+            {
+              "entity": 17,
+              "version": 0,
+              "start": 20458,
+              "levels": [
+                "basic",
+                "mid"
+              ],
+              "reason": null,
+              "kind": "arrive"
+            },
+            {
+              "entity": 17,
+              "version": 1,
+              "start": 20812,
+              "levels": [
+                "basic",
+                "mid"
+              ],
+              "reason": null,
+              "kind": "end_final"
+            }
+          ]
+        },
+        {
+          "candidate": 2,
+          "offsetMs": 529129222,
+          "start": 20460,
+          "kept": true,
+          "uniform53": {
+            "0": "4937800060517764",
+            "1": "1576118622519104",
+            "2": "2734258581437672",
+            "256": "5586124491699839",
+            "257": "4140039450500092"
+          },
+          "parentOfEntity": 4,
+          "levels": [
+            "basic",
+            "low"
+          ],
+          "row": 58,
+          "cell": {
+            "uniform53": "3168458421794253",
+            "level": "desk"
+          },
+          "place": 18,
+          "intKey": 19,
+          "identifier": "f1af94c2948c",
+          "lagUniform53": "4637172283845508",
+          "steps": [
+            {
+              "entity": 18,
+              "version": 0,
+              "start": 20460,
+              "levels": [
+                "basic",
+                "low"
+              ],
+              "reason": null,
+              "kind": "arrive"
+            },
+            {
+              "entity": 18,
+              "version": 1,
+              "start": 20480,
+              "levels": [
+                "pro",
+                "low"
+              ],
+              "reason": 0,
+              "kind": "change"
+            },
+            {
+              "entity": 18,
+              "version": 2,
+              "start": 20515,
+              "levels": [
+                "pro",
+                "low"
+              ],
+              "reason": null,
+              "kind": "end_final"
+            }
+          ]
+        },
+        {
+          "candidate": 3,
+          "offsetMs": 1165499379,
+          "start": 20467,
+          "kept": true,
+          "uniform53": {
+            "0": "8533950423886491",
+            "1": "2773713121210540",
+            "2": "7668093408634378",
+            "256": "8832772063152014",
+            "257": "1672463626516495"
+          },
+          "parentOfEntity": 13,
+          "levels": [
+            "pro",
+            "high"
+          ],
+          "row": 59,
+          "cell": {
+            "uniform53": "5882899714486837",
+            "level": "phone"
+          },
+          "place": 19,
+          "intKey": 20,
+          "identifier": "49d5acd54af3",
+          "lagUniform53": "3675221301285279",
+          "steps": [
+            {
+              "entity": 19,
+              "version": 0,
+              "start": 20467,
+              "levels": [
+                "pro",
+                "high"
+              ],
+              "reason": null,
+              "kind": "arrive"
+            },
+            {
+              "entity": 19,
+              "version": 1,
+              "start": 20547,
+              "levels": [
+                "basic",
+                "high"
+              ],
+              "reason": 0,
+              "kind": "change"
+            },
+            {
+              "entity": 19,
+              "version": 2,
+              "start": 20593,
+              "levels": [
+                "team",
+                "high"
+              ],
+              "reason": 0,
+              "kind": "change"
+            }
+          ]
+        },
+        {
+          "candidate": 4,
+          "offsetMs": 1325164220,
+          "start": 20469,
+          "kept": true,
+          "uniform53": {
+            "0": "4706252838909340",
+            "1": "6406362091653787",
+            "2": "3132710050262687",
+            "256": "5375653706869010",
+            "257": "958078520699090"
+          },
+          "parentOfEntity": 5,
+          "levels": [
+            "basic",
+            "high"
+          ],
+          "row": 60,
+          "cell": {
+            "uniform53": "4163181032835388",
+            "level": "desk"
+          },
+          "place": 20,
+          "intKey": 21,
+          "identifier": "68676533a443",
+          "lagUniform53": "3276279663353638",
+          "steps": [
+            {
+              "entity": 20,
+              "version": 0,
+              "start": 20469,
+              "levels": [
+                "basic",
+                "high"
+              ],
+              "reason": null,
+              "kind": "arrive"
+            },
+            {
+              "entity": 20,
+              "version": 1,
+              "start": 20519,
+              "levels": [
+                "basic",
+                "low"
+              ],
+              "reason": 1,
+              "kind": "change"
+            },
+            {
+              "entity": 20,
+              "version": 2,
+              "start": 20531,
+              "levels": [
+                "team",
+                "low"
+              ],
+              "reason": 0,
+              "kind": "change"
+            }
+          ]
+        },
+        {
+          "candidate": 5,
+          "offsetMs": 1441261458,
+          "start": 20470,
+          "kept": true,
+          "uniform53": {
+            "0": "3745063593722325",
+            "1": "7084910959175988",
+            "2": "700498091495218",
+            "256": "2546551779653415",
+            "257": "3870354612248135"
+          },
+          "parentOfEntity": 1,
+          "levels": [
+            "basic",
+            "low"
+          ],
+          "row": 61,
+          "cell": {
+            "uniform53": "103453634341335",
+            "level": "desk"
+          },
+          "place": 21,
+          "intKey": 22,
+          "identifier": "f48744e22fbe",
+          "lagUniform53": "2543167161718865",
+          "steps": [
+            {
+              "entity": 21,
+              "version": 0,
+              "start": 20470,
+              "levels": [
+                "basic",
+                "low"
+              ],
+              "reason": null,
+              "kind": "arrive"
+            },
+            {
+              "entity": 21,
+              "version": 1,
+              "start": 20541,
+              "levels": [
+                "pro",
+                "low"
+              ],
+              "reason": 0,
+              "kind": "change"
+            },
+            {
+              "entity": 21,
+              "version": 2,
+              "start": 20561,
+              "levels": [
+                "team",
+                "low"
+              ],
+              "reason": 0,
+              "kind": "change"
+            }
+          ]
+        },
+        {
+          "candidate": 6,
+          "offsetMs": 1451934868,
+          "start": 20470,
+          "kept": true,
+          "uniform53": {
+            "0": "434263452807867",
+            "1": "2198632081549203",
+            "2": "4888275967067587",
+            "256": "5522575182263762",
+            "257": "5246302321011890"
+          },
+          "parentOfEntity": 8,
+          "levels": [
+            "basic",
+            "low"
+          ],
+          "row": 62,
+          "cell": {
+            "uniform53": "8143292032476455",
+            "level": "web"
+          },
+          "place": 22,
+          "intKey": 23,
+          "identifier": "c44d474248b3",
+          "lagUniform53": "2998244775340356",
+          "steps": [
+            {
+              "entity": 22,
+              "version": 0,
+              "start": 20470,
+              "levels": [
+                "basic",
+                "low"
+              ],
+              "reason": null,
+              "kind": "arrive"
+            },
+            {
+              "entity": 22,
+              "version": 1,
+              "start": 20502,
+              "levels": [
+                "pro",
+                "low"
+              ],
+              "reason": 0,
+              "kind": "change"
+            },
+            {
+              "entity": 22,
+              "version": 2,
+              "start": 20516,
+              "levels": [
+                "team",
+                "low"
+              ],
+              "reason": 0,
+              "kind": "change"
+            }
+          ]
+        },
+        {
+          "candidate": 7,
+          "offsetMs": 1535995689,
+          "start": 20471,
+          "kept": true,
+          "uniform53": {
+            "0": "2903752172510765",
+            "1": "4185556428094619",
+            "2": "3487208567018581",
+            "256": "8390690670982337",
+            "257": "6617735424897656"
+          },
+          "parentOfEntity": 6,
+          "levels": [
+            "pro",
+            "mid"
+          ],
+          "row": 63,
+          "cell": {
+            "uniform53": "3249918374793206",
+            "level": "desk"
+          },
+          "place": 23,
+          "intKey": 24,
+          "identifier": "64b0ea7aba9d",
+          "lagUniform53": "5475703928642906",
+          "steps": [
+            {
+              "entity": 23,
+              "version": 0,
+              "start": 20471,
+              "levels": [
+                "pro",
+                "mid"
+              ],
+              "reason": null,
+              "kind": "arrive"
+            },
+            {
+              "entity": 23,
+              "version": 1,
+              "start": 20642,
+              "levels": [
+                "basic",
+                "mid"
+              ],
+              "reason": 0,
+              "kind": "change"
+            },
+            {
+              "entity": 23,
+              "version": 2,
+              "start": 20953,
+              "levels": [
+                "basic",
+                "mid"
+              ],
+              "reason": null,
+              "kind": "end_final"
+            }
+          ]
+        },
+        {
+          "candidate": 8,
+          "offsetMs": 1957305028,
+          "start": 20476,
+          "kept": true,
+          "uniform53": {
+            "0": "7726356869367549",
+            "1": "7945902945029211",
+            "2": "4227641082351459",
+            "256": "364956046234642",
+            "257": "764991340242574"
+          },
+          "parentOfEntity": 7,
+          "levels": [
+            "basic",
+            "high"
+          ],
+          "row": 64,
+          "cell": {
+            "uniform53": "507213140596",
+            "level": "desk"
+          },
+          "place": 24,
+          "intKey": 25,
+          "identifier": "4dc6202c54d8",
+          "lagUniform53": "2132670307974717",
+          "steps": [
+            {
+              "entity": 24,
+              "version": 0,
+              "start": 20476,
+              "levels": [
+                "basic",
+                "high"
+              ],
+              "reason": null,
+              "kind": "arrive"
+            },
+            {
+              "entity": 24,
+              "version": 1,
+              "start": 20494,
+              "levels": [
+                "basic",
+                "high"
+              ],
+              "reason": null,
+              "kind": "end_final"
+            }
+          ]
+        },
+        {
+          "candidate": 9,
+          "offsetMs": 1963920142,
+          "start": 20476,
+          "kept": true,
+          "uniform53": {
+            "0": "271668982426892",
+            "1": "5767341922816922",
+            "2": "2744094803858791",
+            "256": "774755307084110",
+            "257": "4602257764316240"
+          },
+          "parentOfEntity": 4,
+          "levels": [
+            "basic",
+            "low"
+          ],
+          "row": 65,
+          "cell": {
+            "uniform53": "5173646067630723",
+            "level": "phone"
+          },
+          "place": 25,
+          "intKey": 26,
+          "identifier": "63030463e4f0",
+          "lagUniform53": "4481489851769580",
+          "steps": [
+            {
+              "entity": 25,
+              "version": 0,
+              "start": 20476,
+              "levels": [
+                "basic",
+                "low"
+              ],
+              "reason": null,
+              "kind": "arrive"
+            },
+            {
+              "entity": 25,
+              "version": 1,
+              "start": 20591,
+              "levels": [
+                "basic",
+                "high"
+              ],
+              "reason": 1,
+              "kind": "change"
+            },
+            {
+              "entity": 25,
+              "version": 2,
+              "start": 20650,
+              "levels": [
+                "basic",
+                "low"
+              ],
+              "reason": 1,
+              "kind": "change"
+            }
+          ]
+        },
+        {
+          "candidate": 10,
+          "offsetMs": 2140092871,
+          "start": 20478,
+          "kept": true,
+          "uniform53": {
+            "0": "5022707804104039",
+            "1": "5476576487384556",
+            "2": "2445361606907323",
+            "256": "7129046902796967",
+            "257": "8641283062773990"
+          },
+          "parentOfEntity": 4,
+          "levels": [
+            "pro",
+            "mid"
+          ],
+          "row": 66,
+          "cell": {
+            "uniform53": "2629444016719984",
+            "level": "desk"
+          },
+          "place": 26,
+          "intKey": 27,
+          "identifier": "067834776326",
+          "lagUniform53": "2593133279159588",
+          "steps": [
+            {
+              "entity": 26,
+              "version": 0,
+              "start": 20478,
+              "levels": [
+                "pro",
+                "mid"
+              ],
+              "reason": null,
+              "kind": "arrive"
+            },
+            {
+              "entity": 26,
+              "version": 1,
+              "start": 20535,
+              "levels": [
+                "team",
+                "mid"
+              ],
+              "reason": 0,
+              "kind": "change"
+            },
+            {
+              "entity": 26,
+              "version": 2,
+              "start": 20639,
+              "levels": [
+                "pro",
+                "mid"
+              ],
+              "reason": 0,
+              "kind": "change"
+            }
+          ]
+        },
+        {
+          "candidate": 11,
+          "offsetMs": 2506447023,
+          "start": 20483,
+          "kept": true,
+          "uniform53": {
+            "0": "7355276135651481",
+            "1": "4018907647175916",
+            "2": "8779429144720031",
+            "256": "5805445855609719",
+            "257": "1445339595337863"
+          },
+          "parentOfEntity": 15,
+          "levels": [
+            "basic",
+            "high"
+          ],
+          "row": 67,
+          "cell": {
+            "uniform53": "2913416045531469",
+            "level": "desk"
+          },
+          "place": 27,
+          "intKey": 28,
+          "identifier": "77d9bec7db73",
+          "lagUniform53": "7768644107301502",
+          "steps": [
+            {
+              "entity": 27,
+              "version": 0,
+              "start": 20483,
+              "levels": [
+                "basic",
+                "high"
+              ],
+              "reason": null,
+              "kind": "arrive"
+            },
+            {
+              "entity": 27,
+              "version": 1,
+              "start": 20586,
+              "levels": [
+                "basic",
+                "low"
+              ],
+              "reason": 1,
+              "kind": "change"
+            },
+            {
+              "entity": 27,
+              "version": 2,
+              "start": 20653,
+              "levels": [
+                "pro",
+                "low"
+              ],
+              "reason": 0,
+              "kind": "change"
+            }
+          ]
+        },
+        {
+          "candidate": 12,
+          "offsetMs": 2645246596,
+          "start": 20484,
+          "kept": true,
+          "uniform53": {
+            "0": "4270059340949620",
+            "1": "7018003604880089",
+            "2": "8304701264406000",
+            "256": "5456186343066069",
+            "257": "1867408183374673"
+          },
+          "parentOfEntity": 14,
+          "levels": [
+            "basic",
+            "low"
+          ],
+          "row": 68,
+          "cell": {
+            "uniform53": "1351007795669353",
+            "level": "desk"
+          },
+          "place": 28,
+          "intKey": 29,
+          "identifier": "1fa3b149a112",
+          "lagUniform53": "5522696264409966",
+          "steps": [
+            {
+              "entity": 28,
+              "version": 0,
+              "start": 20484,
+              "levels": [
+                "basic",
+                "low"
+              ],
+              "reason": null,
+              "kind": "arrive"
+            },
+            {
+              "entity": 28,
+              "version": 1,
+              "start": 20593,
+              "levels": [
+                "pro",
+                "low"
+              ],
+              "reason": 0,
+              "kind": "change"
+            },
+            {
+              "entity": 28,
+              "version": 2,
+              "start": 20643,
+              "levels": [
+                "pro",
+                "high"
+              ],
+              "reason": 1,
+              "kind": "change"
+            }
+          ]
+        },
+        {
+          "candidate": 13,
+          "offsetMs": 2701103795,
+          "start": 20485,
+          "kept": true,
+          "uniform53": {
+            "0": "2052441242742805",
+            "1": "4999046386303690",
+            "2": "2681131346380162",
+            "256": "1929376717104184",
+            "257": "4415444864289903"
+          },
+          "parentOfEntity": 4,
+          "levels": [
+            "basic",
+            "low"
+          ],
+          "row": 69,
+          "cell": {
+            "uniform53": "3652327766754187",
+            "level": "desk"
+          },
+          "place": 29,
+          "intKey": 30,
+          "identifier": "3f88fb5a743b",
+          "lagUniform53": "4011015790365616",
+          "steps": [
+            {
+              "entity": 29,
+              "version": 0,
+              "start": 20485,
+              "levels": [
+                "basic",
+                "low"
+              ],
+              "reason": null,
+              "kind": "arrive"
+            },
+            {
+              "entity": 29,
+              "version": 1,
+              "start": 20506,
+              "levels": [
+                "basic",
+                "low"
+              ],
+              "reason": null,
+              "kind": "end_final"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "month and dayOfWeek, DATE",
+      "history": "(c) finalVersion in the tracked column, and a share of changes that move none, DATE",
+      "horizon": 20453,
+      "entities": 16,
+      "rule": {
+        "arrivals": {
+          "perDay": "1.5",
+          "month": [
+            "0.5",
+            "0.6",
+            "0.7",
+            "0.8",
+            "0.9",
+            "1",
+            "1.25",
+            "1",
+            "0.9",
+            "0.8",
+            "0.7",
+            "0.6"
+          ],
+          "dayOfWeek": [
+            "1",
+            "0.8",
+            "0.6",
+            "0.6",
+            "0.9",
+            "0.3",
+            "0.1"
+          ]
+        }
+      },
+      "multiplier": "1",
+      "candidates": [
+        {
+          "candidate": 0,
+          "offsetMs": 30507331,
+          "start": 20454,
+          "kept": false,
+          "uniform53": {
+            "0": "4361356839668670",
+            "1": "5317547028204423",
+            "2": "838094905984814",
+            "256": "2575115033867744"
+          },
+          "parentOfEntity": 1,
+          "levels": [
+            "basic"
+          ],
+          "row": 56,
+          "cell": {
+            "uniform53": "220328650803503",
+            "level": "desk"
+          },
+          "place": 16,
+          "intKey": 17,
+          "identifier": "d782e7e36209",
+          "lagUniform53": "8000732385670724"
+        },
+        {
+          "candidate": 1,
+          "offsetMs": 76269013,
+          "start": 20454,
+          "kept": false,
+          "uniform53": {
+            "0": "5670666681846247",
+            "1": "7940501695796918",
+            "2": "1121951413763839",
+            "256": "2459106891792544"
+          },
+          "parentOfEntity": 1,
+          "levels": [
+            "basic"
+          ],
+          "row": 57,
+          "cell": {
+            "uniform53": "5979109258794112",
+            "level": "phone"
+          },
+          "place": 17,
+          "intKey": 18,
+          "identifier": "83584c704acf",
+          "lagUniform53": "3620409645506072"
+        },
+        {
+          "candidate": 2,
+          "offsetMs": 112880900,
+          "start": 20455,
+          "kept": true,
+          "uniform53": {
+            "0": "4937800060517764",
+            "1": "1576118622519104",
+            "2": "2734258581437672",
+            "256": "5586124491699839"
+          },
+          "parentOfEntity": 4,
+          "levels": [
+            "basic"
+          ],
+          "row": 58,
+          "cell": {
+            "uniform53": "3168458421794253",
+            "level": "desk"
+          },
+          "place": 18,
+          "intKey": 19,
+          "identifier": "f1af94c2948c",
+          "lagUniform53": "4637172283845508",
+          "steps": [
+            {
+              "entity": 18,
+              "version": 0,
+              "start": 20455,
+              "levels": [
+                "basic"
+              ],
+              "reason": null,
+              "kind": "arrive"
+            },
+            {
+              "entity": 18,
+              "version": 1,
+              "start": 20541,
+              "levels": [
+                "pro"
+              ],
+              "reason": 0,
+              "kind": "change"
+            },
+            {
+              "entity": 18,
+              "version": 2,
+              "start": 20644,
+              "levels": [
+                "pro"
+              ],
+              "reason": null,
+              "kind": "untracked"
+            }
+          ]
+        },
+        {
+          "candidate": 3,
+          "offsetMs": 248639867,
+          "start": 20456,
+          "kept": false,
+          "uniform53": {
+            "0": "8533950423886491",
+            "1": "2773713121210540",
+            "2": "7668093408634378",
+            "256": "8832772063152014"
+          },
+          "parentOfEntity": 13,
+          "levels": [
+            "pro"
+          ],
+          "row": 59,
+          "cell": {
+            "uniform53": "5882899714486837",
+            "level": "phone"
+          },
+          "place": 19,
+          "intKey": 20,
+          "identifier": "49d5acd54af3",
+          "lagUniform53": "3675221301285279"
+        },
+        {
+          "candidate": 4,
+          "offsetMs": 282701700,
+          "start": 20457,
+          "kept": false,
+          "uniform53": {
+            "0": "4706252838909340",
+            "1": "6406362091653787",
+            "2": "3132710050262687",
+            "256": "5375653706869010"
+          },
+          "parentOfEntity": 5,
+          "levels": [
+            "basic"
+          ],
+          "row": 60,
+          "cell": {
+            "uniform53": "4163181032835388",
+            "level": "desk"
+          },
+          "place": 20,
+          "intKey": 21,
+          "identifier": "68676533a443",
+          "lagUniform53": "3276279663353638"
+        },
+        {
+          "candidate": 5,
+          "offsetMs": 307469111,
+          "start": 20457,
+          "kept": false,
+          "uniform53": {
+            "0": "3745063593722325",
+            "1": "7084910959175988",
+            "2": "700498091495218",
+            "256": "2546551779653415"
+          },
+          "parentOfEntity": 1,
+          "levels": [
+            "basic"
+          ],
+          "row": 61,
+          "cell": {
+            "uniform53": "103453634341335",
+            "level": "desk"
+          },
+          "place": 21,
+          "intKey": 22,
+          "identifier": "f48744e22fbe",
+          "lagUniform53": "2543167161718865"
+        },
+        {
+          "candidate": 6,
+          "offsetMs": 309746105,
+          "start": 20457,
+          "kept": false,
+          "uniform53": {
+            "0": "434263452807867",
+            "1": "2198632081549203",
+            "2": "4888275967067587",
+            "256": "5522575182263762"
+          },
+          "parentOfEntity": 8,
+          "levels": [
+            "basic"
+          ],
+          "row": 62,
+          "cell": {
+            "uniform53": "8143292032476455",
+            "level": "web"
+          },
+          "place": 22,
+          "intKey": 23,
+          "identifier": "c44d474248b3",
+          "lagUniform53": "2998244775340356"
+        },
+        {
+          "candidate": 7,
+          "offsetMs": 327679080,
+          "start": 20457,
+          "kept": false,
+          "uniform53": {
+            "0": "2903752172510765",
+            "1": "4185556428094619",
+            "2": "3487208567018581",
+            "256": "8390690670982337"
+          },
+          "parentOfEntity": 6,
+          "levels": [
+            "pro"
+          ],
+          "row": 63,
+          "cell": {
+            "uniform53": "3249918374793206",
+            "level": "desk"
+          },
+          "place": 23,
+          "intKey": 24,
+          "identifier": "64b0ea7aba9d",
+          "lagUniform53": "5475703928642906"
+        },
+        {
+          "candidate": 8,
+          "offsetMs": 417558406,
+          "start": 20458,
+          "kept": false,
+          "uniform53": {
+            "0": "7726356869367549",
+            "1": "7945902945029211",
+            "2": "4227641082351459",
+            "256": "364956046234642"
+          },
+          "parentOfEntity": 7,
+          "levels": [
+            "basic"
+          ],
+          "row": 64,
+          "cell": {
+            "uniform53": "507213140596",
+            "level": "desk"
+          },
+          "place": 24,
+          "intKey": 25,
+          "identifier": "4dc6202c54d8",
+          "lagUniform53": "2132670307974717"
+        },
+        {
+          "candidate": 9,
+          "offsetMs": 418969630,
+          "start": 20458,
+          "kept": false,
+          "uniform53": {
+            "0": "271668982426892",
+            "1": "5767341922816922",
+            "2": "2744094803858791",
+            "256": "774755307084110"
+          },
+          "parentOfEntity": 4,
+          "levels": [
+            "basic"
+          ],
+          "row": 65,
+          "cell": {
+            "uniform53": "5173646067630723",
+            "level": "phone"
+          },
+          "place": 25,
+          "intKey": 26,
+          "identifier": "63030463e4f0",
+          "lagUniform53": "4481489851769580"
+        },
+        {
+          "candidate": 10,
+          "offsetMs": 456553146,
+          "start": 20459,
+          "kept": false,
+          "uniform53": {
+            "0": "5022707804104039",
+            "1": "5476576487384556",
+            "2": "2445361606907323",
+            "256": "7129046902796967"
+          },
+          "parentOfEntity": 4,
+          "levels": [
+            "pro"
+          ],
+          "row": 66,
+          "cell": {
+            "uniform53": "2629444016719984",
+            "level": "desk"
+          },
+          "place": 26,
+          "intKey": 27,
+          "identifier": "067834776326",
+          "lagUniform53": "2593133279159588"
+        },
+        {
+          "candidate": 11,
+          "offsetMs": 534708699,
+          "start": 20460,
+          "kept": false,
+          "uniform53": {
+            "0": "7355276135651481",
+            "1": "4018907647175916",
+            "2": "8779429144720031",
+            "256": "5805445855609719"
+          },
+          "parentOfEntity": 15,
+          "levels": [
+            "basic"
+          ],
+          "row": 67,
+          "cell": {
+            "uniform53": "2913416045531469",
+            "level": "desk"
+          },
+          "place": 27,
+          "intKey": 28,
+          "identifier": "77d9bec7db73",
+          "lagUniform53": "7768644107301502"
+        },
+        {
+          "candidate": 12,
+          "offsetMs": 564319275,
+          "start": 20460,
+          "kept": false,
+          "uniform53": {
+            "0": "4270059340949620",
+            "1": "7018003604880089",
+            "2": "8304701264406000",
+            "256": "5456186343066069"
+          },
+          "parentOfEntity": 14,
+          "levels": [
+            "basic"
+          ],
+          "row": 68,
+          "cell": {
+            "uniform53": "1351007795669353",
+            "level": "desk"
+          },
+          "place": 28,
+          "intKey": 29,
+          "identifier": "1fa3b149a112",
+          "lagUniform53": "5522696264409966"
+        },
+        {
+          "candidate": 13,
+          "offsetMs": 576235477,
+          "start": 20460,
+          "kept": false,
+          "uniform53": {
+            "0": "2052441242742805",
+            "1": "4999046386303690",
+            "2": "2681131346380162",
+            "256": "1929376717104184"
+          },
+          "parentOfEntity": 4,
+          "levels": [
+            "basic"
+          ],
+          "row": 69,
+          "cell": {
+            "uniform53": "3652327766754187",
+            "level": "desk"
+          },
+          "place": 29,
+          "intKey": 30,
+          "identifier": "3f88fb5a743b",
+          "lagUniform53": "4011015790365616"
+        }
+      ]
+    },
+    {
+      "name": "dayOfWeek and hourOfWeek, TIMESTAMP",
+      "history": "(b) closeLast, plan and tier tracked with reasons, TIMESTAMP",
+      "horizon": 1767139200000,
+      "entities": 16,
+      "rule": {
+        "dwell": {
+          "mean": "80",
+          "open": "0.2"
+        },
+        "end": {
+          "hazardPerYear": "0.7"
+        },
+        "arrivals": {
+          "perDay": "30",
+          "dayOfWeek": [
+            "1",
+            "0.8",
+            "0.6",
+            "0.6",
+            "0.9",
+            "0.3",
+            "0.1"
+          ],
+          "hourOfWeek": [
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1",
+            "0.1"
+          ]
+        }
+      },
+      "multiplier": "1",
+      "candidates": [
+        {
+          "candidate": 0,
+          "offsetMs": 1906708,
+          "start": 1767141106708,
+          "kept": false,
+          "uniform53": {
+            "0": "4361356839668670",
+            "1": "5317547028204423",
+            "2": "838094905984814",
+            "256": "2575115033867744",
+            "257": "1551504044864709"
+          },
+          "parentOfEntity": 1,
+          "levels": [
+            "basic",
+            "high"
+          ],
+          "row": 56,
+          "cell": {
+            "uniform53": "220328650803503",
+            "level": "desk"
+          },
+          "place": 16,
+          "intKey": 17,
+          "identifier": "d782e7e36209",
+          "lagUniform53": "8000732385670724"
+        },
+        {
+          "candidate": 1,
+          "offsetMs": 4766813,
+          "start": 1767143966813,
+          "kept": false,
+          "uniform53": {
+            "0": "5670666681846247",
+            "1": "7940501695796918",
+            "2": "1121951413763839",
+            "256": "2459106891792544",
+            "257": "8246503952239568"
+          },
+          "parentOfEntity": 1,
+          "levels": [
+            "basic",
+            "mid"
+          ],
+          "row": 57,
+          "cell": {
+            "uniform53": "5979109258794112",
+            "level": "phone"
+          },
+          "place": 17,
+          "intKey": 18,
+          "identifier": "83584c704acf",
+          "lagUniform53": "3620409645506072"
+        },
+        {
+          "candidate": 2,
+          "offsetMs": 7055056,
+          "start": 1767146255056,
+          "kept": false,
+          "uniform53": {
+            "0": "4937800060517764",
+            "1": "1576118622519104",
+            "2": "2734258581437672",
+            "256": "5586124491699839",
+            "257": "4140039450500092"
+          },
+          "parentOfEntity": 4,
+          "levels": [
+            "basic",
+            "low"
+          ],
+          "row": 58,
+          "cell": {
+            "uniform53": "3168458421794253",
+            "level": "desk"
+          },
+          "place": 18,
+          "intKey": 19,
+          "identifier": "f1af94c2948c",
+          "lagUniform53": "4637172283845508"
+        },
+        {
+          "candidate": 3,
+          "offsetMs": 15539991,
+          "start": 1767154739991,
+          "kept": false,
+          "uniform53": {
+            "0": "8533950423886491",
+            "1": "2773713121210540",
+            "2": "7668093408634378",
+            "256": "8832772063152014",
+            "257": "1672463626516495"
+          },
+          "parentOfEntity": 13,
+          "levels": [
+            "pro",
+            "high"
+          ],
+          "row": 59,
+          "cell": {
+            "uniform53": "5882899714486837",
+            "level": "phone"
+          },
+          "place": 19,
+          "intKey": 20,
+          "identifier": "49d5acd54af3",
+          "lagUniform53": "3675221301285279"
+        },
+        {
+          "candidate": 4,
+          "offsetMs": 17668856,
+          "start": 1767156868856,
+          "kept": false,
+          "uniform53": {
+            "0": "4706252838909340",
+            "1": "6406362091653787",
+            "2": "3132710050262687",
+            "256": "5375653706869010",
+            "257": "958078520699090"
+          },
+          "parentOfEntity": 5,
+          "levels": [
+            "basic",
+            "high"
+          ],
+          "row": 60,
+          "cell": {
+            "uniform53": "4163181032835388",
+            "level": "desk"
+          },
+          "place": 20,
+          "intKey": 21,
+          "identifier": "68676533a443",
+          "lagUniform53": "3276279663353638"
+        },
+        {
+          "candidate": 5,
+          "offsetMs": 19216819,
+          "start": 1767158416819,
+          "kept": false,
+          "uniform53": {
+            "0": "3745063593722325",
+            "1": "7084910959175988",
+            "2": "700498091495218",
+            "256": "2546551779653415",
+            "257": "3870354612248135"
+          },
+          "parentOfEntity": 1,
+          "levels": [
+            "basic",
+            "low"
+          ],
+          "row": 61,
+          "cell": {
+            "uniform53": "103453634341335",
+            "level": "desk"
+          },
+          "place": 21,
+          "intKey": 22,
+          "identifier": "f48744e22fbe",
+          "lagUniform53": "2543167161718865"
+        },
+        {
+          "candidate": 6,
+          "offsetMs": 19359131,
+          "start": 1767158559131,
+          "kept": false,
+          "uniform53": {
+            "0": "434263452807867",
+            "1": "2198632081549203",
+            "2": "4888275967067587",
+            "256": "5522575182263762",
+            "257": "5246302321011890"
+          },
+          "parentOfEntity": 8,
+          "levels": [
+            "basic",
+            "low"
+          ],
+          "row": 62,
+          "cell": {
+            "uniform53": "8143292032476455",
+            "level": "web"
+          },
+          "place": 22,
+          "intKey": 23,
+          "identifier": "c44d474248b3",
+          "lagUniform53": "2998244775340356"
+        },
+        {
+          "candidate": 7,
+          "offsetMs": 20479942,
+          "start": 1767159679942,
+          "kept": false,
+          "uniform53": {
+            "0": "2903752172510765",
+            "1": "4185556428094619",
+            "2": "3487208567018581",
+            "256": "8390690670982337",
+            "257": "6617735424897656"
+          },
+          "parentOfEntity": 6,
+          "levels": [
+            "pro",
+            "mid"
+          ],
+          "row": 63,
+          "cell": {
+            "uniform53": "3249918374793206",
+            "level": "desk"
+          },
+          "place": 23,
+          "intKey": 24,
+          "identifier": "64b0ea7aba9d",
+          "lagUniform53": "5475703928642906"
+        },
+        {
+          "candidate": 8,
+          "offsetMs": 26097400,
+          "start": 1767165297400,
+          "kept": false,
+          "uniform53": {
+            "0": "7726356869367549",
+            "1": "7945902945029211",
+            "2": "4227641082351459",
+            "256": "364956046234642",
+            "257": "764991340242574"
+          },
+          "parentOfEntity": 7,
+          "levels": [
+            "basic",
+            "high"
+          ],
+          "row": 64,
+          "cell": {
+            "uniform53": "507213140596",
+            "level": "desk"
+          },
+          "place": 24,
+          "intKey": 25,
+          "identifier": "4dc6202c54d8",
+          "lagUniform53": "2132670307974717"
+        },
+        {
+          "candidate": 9,
+          "offsetMs": 26185602,
+          "start": 1767165385602,
+          "kept": false,
+          "uniform53": {
+            "0": "271668982426892",
+            "1": "5767341922816922",
+            "2": "2744094803858791",
+            "256": "774755307084110",
+            "257": "4602257764316240"
+          },
+          "parentOfEntity": 4,
+          "levels": [
+            "basic",
+            "low"
+          ],
+          "row": 65,
+          "cell": {
+            "uniform53": "5173646067630723",
+            "level": "phone"
+          },
+          "place": 25,
+          "intKey": 26,
+          "identifier": "63030463e4f0",
+          "lagUniform53": "4481489851769580"
+        },
+        {
+          "candidate": 10,
+          "offsetMs": 28534572,
+          "start": 1767167734572,
+          "kept": false,
+          "uniform53": {
+            "0": "5022707804104039",
+            "1": "5476576487384556",
+            "2": "2445361606907323",
+            "256": "7129046902796967",
+            "257": "8641283062773990"
+          },
+          "parentOfEntity": 4,
+          "levels": [
+            "pro",
+            "mid"
+          ],
+          "row": 66,
+          "cell": {
+            "uniform53": "2629444016719984",
+            "level": "desk"
+          },
+          "place": 26,
+          "intKey": 27,
+          "identifier": "067834776326",
+          "lagUniform53": "2593133279159588"
+        },
+        {
+          "candidate": 11,
+          "offsetMs": 33419294,
+          "start": 1767172619294,
+          "kept": true,
+          "uniform53": {
+            "0": "7355276135651481",
+            "1": "4018907647175916",
+            "2": "8779429144720031",
+            "256": "5805445855609719",
+            "257": "1445339595337863"
+          },
+          "parentOfEntity": 15,
+          "levels": [
+            "basic",
+            "high"
+          ],
+          "row": 67,
+          "cell": {
+            "uniform53": "2913416045531469",
+            "level": "desk"
+          },
+          "place": 27,
+          "intKey": 28,
+          "identifier": "77d9bec7db73",
+          "lagUniform53": "7768644107301502",
+          "steps": [
+            {
+              "entity": 27,
+              "version": 0,
+              "start": 1767172619294,
+              "levels": [
+                "basic",
+                "high"
+              ],
+              "reason": null,
+              "kind": "arrive"
+            },
+            {
+              "entity": 27,
+              "version": 1,
+              "start": 1776042593307,
+              "levels": [
+                "basic",
+                "low"
+              ],
+              "reason": 1,
+              "kind": "change"
+            },
+            {
+              "entity": 27,
+              "version": 2,
+              "start": 1781798020952,
+              "levels": [
+                "pro",
+                "low"
+              ],
+              "reason": 0,
+              "kind": "change"
+            }
+          ]
+        },
+        {
+          "candidate": 12,
+          "offsetMs": 35269955,
+          "start": 1767174469955,
+          "kept": false,
+          "uniform53": {
+            "0": "4270059340949620",
+            "1": "7018003604880089",
+            "2": "8304701264406000",
+            "256": "5456186343066069",
+            "257": "1867408183374673"
+          },
+          "parentOfEntity": 14,
+          "levels": [
+            "basic",
+            "low"
+          ],
+          "row": 68,
+          "cell": {
+            "uniform53": "1351007795669353",
+            "level": "desk"
+          },
+          "place": 28,
+          "intKey": 29,
+          "identifier": "1fa3b149a112",
+          "lagUniform53": "5522696264409966"
+        },
+        {
+          "candidate": 13,
+          "offsetMs": 36014718,
+          "start": 1767175214718,
+          "kept": true,
+          "uniform53": {
+            "0": "2052441242742805",
+            "1": "4999046386303690",
+            "2": "2681131346380162",
+            "256": "1929376717104184",
+            "257": "4415444864289903"
+          },
+          "parentOfEntity": 4,
+          "levels": [
+            "basic",
+            "low"
+          ],
+          "row": 69,
+          "cell": {
+            "uniform53": "3652327766754187",
+            "level": "desk"
+          },
+          "place": 29,
+          "intKey": 30,
+          "identifier": "3f88fb5a743b",
+          "lagUniform53": "4011015790365616",
+          "steps": [
+            {
+              "entity": 29,
+              "version": 0,
+              "start": 1767175214718,
+              "levels": [
+                "basic",
+                "low"
+              ],
+              "reason": null,
+              "kind": "arrive"
+            },
+            {
+              "entity": 29,
+              "version": 0,
+              "start": 1769023049887,
+              "levels": [
+                "basic",
+                "low"
+              ],
+              "reason": null,
+              "kind": "end_close"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "one rate under an envelope 2.5 times it, TIMESTAMP",
+      "history": "(b) closeLast, plan and tier tracked with reasons, TIMESTAMP",
+      "horizon": 1767139200000,
+      "entities": 16,
+      "rule": {
+        "arrivals": {
+          "perDay": "3"
+        }
+      },
+      "multiplier": "2.5",
+      "candidates": [
+        {
+          "candidate": 0,
+          "offsetMs": 7626833,
+          "start": 1767146826833,
+          "kept": false,
+          "uniform53": {
+            "0": "4361356839668670",
+            "1": "5317547028204423",
+            "2": "838094905984814",
+            "256": "2575115033867744",
+            "257": "1551504044864709"
+          },
+          "parentOfEntity": 1,
+          "levels": [
+            "basic",
+            "high"
+          ],
+          "row": 56,
+          "cell": {
+            "uniform53": "220328650803503",
+            "level": "desk"
+          },
+          "place": 16,
+          "intKey": 17,
+          "identifier": "d782e7e36209",
+          "lagUniform53": "8000732385670724"
+        },
+        {
+          "candidate": 1,
+          "offsetMs": 19067254,
+          "start": 1767158267254,
+          "kept": false,
+          "uniform53": {
+            "0": "5670666681846247",
+            "1": "7940501695796918",
+            "2": "1121951413763839",
+            "256": "2459106891792544",
+            "257": "8246503952239568"
+          },
+          "parentOfEntity": 1,
+          "levels": [
+            "basic",
+            "mid"
+          ],
+          "row": 57,
+          "cell": {
+            "uniform53": "5979109258794112",
+            "level": "phone"
+          },
+          "place": 17,
+          "intKey": 18,
+          "identifier": "83584c704acf",
+          "lagUniform53": "3620409645506072"
+        },
+        {
+          "candidate": 2,
+          "offsetMs": 28220226,
+          "start": 1767167420226,
+          "kept": true,
+          "uniform53": {
+            "0": "4937800060517764",
+            "1": "1576118622519104",
+            "2": "2734258581437672",
+            "256": "5586124491699839",
+            "257": "4140039450500092"
+          },
+          "parentOfEntity": 4,
+          "levels": [
+            "basic",
+            "low"
+          ],
+          "row": 58,
+          "cell": {
+            "uniform53": "3168458421794253",
+            "level": "desk"
+          },
+          "place": 18,
+          "intKey": 19,
+          "identifier": "f1af94c2948c",
+          "lagUniform53": "4637172283845508",
+          "steps": [
+            {
+              "entity": 18,
+              "version": 0,
+              "start": 1767167420226,
+              "levels": [
+                "basic",
+                "low"
+              ],
+              "reason": null,
+              "kind": "arrive"
+            },
+            {
+              "entity": 18,
+              "version": 1,
+              "start": 1774598663269,
+              "levels": [
+                "pro",
+                "low"
+              ],
+              "reason": 0,
+              "kind": "change"
+            },
+            {
+              "entity": 18,
+              "version": 2,
+              "start": 1783580174759,
+              "levels": [
+                "team",
+                "low"
+              ],
+              "reason": 0,
+              "kind": "change"
+            }
+          ]
+        },
+        {
+          "candidate": 3,
+          "offsetMs": 62159968,
+          "start": 1767201359968,
+          "kept": true,
+          "uniform53": {
+            "0": "8533950423886491",
+            "1": "2773713121210540",
+            "2": "7668093408634378",
+            "256": "8832772063152014",
+            "257": "1672463626516495"
+          },
+          "parentOfEntity": 13,
+          "levels": [
+            "pro",
+            "high"
+          ],
+          "row": 59,
+          "cell": {
+            "uniform53": "5882899714486837",
+            "level": "phone"
+          },
+          "place": 19,
+          "intKey": 20,
+          "identifier": "49d5acd54af3",
+          "lagUniform53": "3675221301285279",
+          "steps": [
+            {
+              "entity": 19,
+              "version": 0,
+              "start": 1767201359968,
+              "levels": [
+                "pro",
+                "high"
+              ],
+              "reason": null,
+              "kind": "arrive"
+            },
+            {
+              "entity": 19,
+              "version": 1,
+              "start": 1783949904168,
+              "levels": [
+                "basic",
+                "high"
+              ],
+              "reason": 0,
+              "kind": "change"
+            },
+            {
+              "entity": 19,
+              "version": 2,
+              "start": 1793692845654,
+              "levels": [
+                "team",
+                "high"
+              ],
+              "reason": 0,
+              "kind": "change"
+            }
+          ]
+        },
+        {
+          "candidate": 4,
+          "offsetMs": 70675426,
+          "start": 1767209875426,
+          "kept": false,
+          "uniform53": {
+            "0": "4706252838909340",
+            "1": "6406362091653787",
+            "2": "3132710050262687",
+            "256": "5375653706869010",
+            "257": "958078520699090"
+          },
+          "parentOfEntity": 5,
+          "levels": [
+            "basic",
+            "high"
+          ],
+          "row": 60,
+          "cell": {
+            "uniform53": "4163181032835388",
+            "level": "desk"
+          },
+          "place": 20,
+          "intKey": 21,
+          "identifier": "68676533a443",
+          "lagUniform53": "3276279663353638"
+        },
+        {
+          "candidate": 5,
+          "offsetMs": 76867279,
+          "start": 1767216067279,
+          "kept": false,
+          "uniform53": {
+            "0": "3745063593722325",
+            "1": "7084910959175988",
+            "2": "700498091495218",
+            "256": "2546551779653415",
+            "257": "3870354612248135"
+          },
+          "parentOfEntity": 1,
+          "levels": [
+            "basic",
+            "low"
+          ],
+          "row": 61,
+          "cell": {
+            "uniform53": "103453634341335",
+            "level": "desk"
+          },
+          "place": 21,
+          "intKey": 22,
+          "identifier": "f48744e22fbe",
+          "lagUniform53": "2543167161718865"
+        },
+        {
+          "candidate": 6,
+          "offsetMs": 77436528,
+          "start": 1767216636528,
+          "kept": true,
+          "uniform53": {
+            "0": "434263452807867",
+            "1": "2198632081549203",
+            "2": "4888275967067587",
+            "256": "5522575182263762",
+            "257": "5246302321011890"
+          },
+          "parentOfEntity": 8,
+          "levels": [
+            "basic",
+            "low"
+          ],
+          "row": 62,
+          "cell": {
+            "uniform53": "8143292032476455",
+            "level": "web"
+          },
+          "place": 22,
+          "intKey": 23,
+          "identifier": "c44d474248b3",
+          "lagUniform53": "2998244775340356",
+          "steps": [
+            {
+              "entity": 22,
+              "version": 0,
+              "start": 1767216636528,
+              "levels": [
+                "basic",
+                "low"
+              ],
+              "reason": null,
+              "kind": "arrive"
+            },
+            {
+              "entity": 22,
+              "version": 1,
+              "start": 1775816933754,
+              "levels": [
+                "pro",
+                "low"
+              ],
+              "reason": 0,
+              "kind": "change"
+            },
+            {
+              "entity": 22,
+              "version": 2,
+              "start": 1782666818533,
+              "levels": [
+                "team",
+                "low"
+              ],
+              "reason": 0,
+              "kind": "change"
+            }
+          ]
+        },
+        {
+          "candidate": 7,
+          "offsetMs": 81919772,
+          "start": 1767221119772,
+          "kept": false,
+          "uniform53": {
+            "0": "2903752172510765",
+            "1": "4185556428094619",
+            "2": "3487208567018581",
+            "256": "8390690670982337",
+            "257": "6617735424897656"
+          },
+          "parentOfEntity": 6,
+          "levels": [
+            "pro",
+            "mid"
+          ],
+          "row": 63,
+          "cell": {
+            "uniform53": "3249918374793206",
+            "level": "desk"
+          },
+          "place": 23,
+          "intKey": 24,
+          "identifier": "64b0ea7aba9d",
+          "lagUniform53": "5475703928642906"
+        },
+        {
+          "candidate": 8,
+          "offsetMs": 104389603,
+          "start": 1767243589603,
+          "kept": false,
+          "uniform53": {
+            "0": "7726356869367549",
+            "1": "7945902945029211",
+            "2": "4227641082351459",
+            "256": "364956046234642",
+            "257": "764991340242574"
+          },
+          "parentOfEntity": 7,
+          "levels": [
+            "basic",
+            "high"
+          ],
+          "row": 64,
+          "cell": {
+            "uniform53": "507213140596",
+            "level": "desk"
+          },
+          "place": 24,
+          "intKey": 25,
+          "identifier": "4dc6202c54d8",
+          "lagUniform53": "2132670307974717"
+        },
+        {
+          "candidate": 9,
+          "offsetMs": 104742409,
+          "start": 1767243942409,
+          "kept": false,
+          "uniform53": {
+            "0": "271668982426892",
+            "1": "5767341922816922",
+            "2": "2744094803858791",
+            "256": "774755307084110",
+            "257": "4602257764316240"
+          },
+          "parentOfEntity": 4,
+          "levels": [
+            "basic",
+            "low"
+          ],
+          "row": 65,
+          "cell": {
+            "uniform53": "5173646067630723",
+            "level": "phone"
+          },
+          "place": 25,
+          "intKey": 26,
+          "identifier": "63030463e4f0",
+          "lagUniform53": "4481489851769580"
+        },
+        {
+          "candidate": 10,
+          "offsetMs": 114138288,
+          "start": 1767253338288,
+          "kept": false,
+          "uniform53": {
+            "0": "5022707804104039",
+            "1": "5476576487384556",
+            "2": "2445361606907323",
+            "256": "7129046902796967",
+            "257": "8641283062773990"
+          },
+          "parentOfEntity": 4,
+          "levels": [
+            "pro",
+            "mid"
+          ],
+          "row": 66,
+          "cell": {
+            "uniform53": "2629444016719984",
+            "level": "desk"
+          },
+          "place": 26,
+          "intKey": 27,
+          "identifier": "067834776326",
+          "lagUniform53": "2593133279159588"
+        },
+        {
+          "candidate": 11,
+          "offsetMs": 133677176,
+          "start": 1767272877176,
+          "kept": false,
+          "uniform53": {
+            "0": "7355276135651481",
+            "1": "4018907647175916",
+            "2": "8779429144720031",
+            "256": "5805445855609719",
+            "257": "1445339595337863"
+          },
+          "parentOfEntity": 15,
+          "levels": [
+            "basic",
+            "high"
+          ],
+          "row": 67,
+          "cell": {
+            "uniform53": "2913416045531469",
+            "level": "desk"
+          },
+          "place": 27,
+          "intKey": 28,
+          "identifier": "77d9bec7db73",
+          "lagUniform53": "7768644107301502"
+        },
+        {
+          "candidate": 12,
+          "offsetMs": 141079820,
+          "start": 1767280279820,
+          "kept": false,
+          "uniform53": {
+            "0": "4270059340949620",
+            "1": "7018003604880089",
+            "2": "8304701264406000",
+            "256": "5456186343066069",
+            "257": "1867408183374673"
+          },
+          "parentOfEntity": 14,
+          "levels": [
+            "basic",
+            "low"
+          ],
+          "row": 68,
+          "cell": {
+            "uniform53": "1351007795669353",
+            "level": "desk"
+          },
+          "place": 28,
+          "intKey": 29,
+          "identifier": "1fa3b149a112",
+          "lagUniform53": "5522696264409966"
+        },
+        {
+          "candidate": 13,
+          "offsetMs": 144058871,
+          "start": 1767283258871,
+          "kept": false,
+          "uniform53": {
+            "0": "2052441242742805",
+            "1": "4999046386303690",
+            "2": "2681131346380162",
+            "256": "1929376717104184",
+            "257": "4415444864289903"
+          },
+          "parentOfEntity": 4,
+          "levels": [
+            "basic",
+            "low"
+          ],
+          "row": 69,
+          "cell": {
+            "uniform53": "3652327766754187",
+            "level": "desk"
+          },
+          "place": 29,
+          "intKey": 30,
+          "identifier": "3f88fb5a743b",
+          "lagUniform53": "4011015790365616"
+        }
+      ]
+    }
+  ]
+}

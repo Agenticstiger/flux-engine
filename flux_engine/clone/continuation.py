@@ -15,6 +15,9 @@ takes it forward, one :class:`Step` at a time, in time order:
   the reason names and draws its own length;
 * an optional hazard per year can end the entity first, and an end at the instant of a change wins.
 
+An entity that comes after ``G`` (:mod:`flux_engine.clone.arrivals`) has no state there: its cursor
+is ``arriving`` until its first step, :data:`ARRIVE`, which opens version 0 and draws its length.
+
 **Nothing here reads a tick, a window or ``spec.timeBounds.end``.** Each draw is one ``uniform53``
 at a position of one version's ``continue`` path (:data:`~flux_engine.generator.paths.CONTINUE_PATH_SHAPE`),
 so the steps are the same however the time after ``G`` is cut: :class:`StepCursor` hands them
@@ -90,6 +93,7 @@ from flux_engine.seam.history import Histogram as LengthHistogram
 from flux_engine.seam.history import HistoryEntry
 
 __all__ = [
+    "ARRIVE",
     "CHANGE",
     "END_CLOSE",
     "END_FINAL",
@@ -126,7 +130,8 @@ POSITION_END = 3
 POSITION_VALUE = 256
 
 #: What a step is: an ordinary change that moves a tracked column, one that moves none, a
-#: ``closeLast`` end and a ``finalVersion`` end.
+#: ``closeLast`` end, a ``finalVersion`` end, and the first version of an entity that comes after ``G``.
+ARRIVE = "arrive"
 CHANGE = "change"
 UNTRACKED = "untracked"
 END_CLOSE = "end_close"
@@ -159,8 +164,9 @@ class Step:
 
     ``kind`` is :data:`CHANGE` or :data:`UNTRACKED` (a change into version ``version``, whose
     ``levels`` are the new version's), :data:`END_CLOSE` (the entity's last version ``version``
-    closes at ``start``, and ``levels`` are its own) or :data:`END_FINAL` (version ``version``, the
-    final one, starts at ``start`` and carries ``levels``, with the end column's value set after).
+    closes at ``start``, and ``levels`` are its own), :data:`END_FINAL` (version ``version``, the
+    final one, starts at ``start`` and carries ``levels``, with the end column's value set after) or
+    :data:`ARRIVE` (version 0 of a new entity starts at ``start``, at ``levels``).
     ``reason`` is the place in ``tracked`` of the column a :data:`CHANGE` moves, and ``None``
     for every other kind. ``set_values`` is, for :data:`END_FINAL`, the ``(column, value)`` the
     end entry sets on the final version, whether the column is tracked or not; empty otherwise.
@@ -761,7 +767,9 @@ class EntityCursor:
     ``version`` and ``levels`` are the entity's current version and its tracked levels; ``origin``
     is the instant its next end draw counts from (``G`` for the version open at ``G``, the
     version's start otherwise); ``change_at`` is the instant the version changes, ``None`` when it
-    never does; ``ended`` is true once the entity's end step has been handed out. A cursor is
+    never does; ``ended`` is true once the entity's end step has been handed out. ``arriving`` is
+    true for an entity that came after ``G`` until its first step is handed out: ``origin`` is then
+    the instant it comes, ``version`` 0 and ``change_at`` ``None``, as its length is not drawn yet. A cursor is
     plain values, so a checkpoint can hold it as :meth:`as_document` and resume from
     :meth:`from_document` with the same steps as an uninterrupted run.
     """
@@ -772,6 +780,7 @@ class EntityCursor:
     origin: int
     change_at: Optional[int]
     ended: bool = False
+    arriving: bool = False
 
     def as_document(self, *, continuation: "Continuation") -> Dict[str, Any]:
         """The cursor as a JSON document of the *continuation* it belongs to.
@@ -779,8 +788,9 @@ class EntityCursor:
         The entity and every instant are decimal strings, since a JSON number above ``2**53`` is
         not read back exactly (RFC 7493 section 2.2); ``version`` is an integer, ``levels`` a list
         of level texts, ``ended`` a boolean and ``block`` the digest of the continuation block.
+        ``arriving`` is a member only when it is true.
         """
-        return {
+        document: Dict[str, Any] = {
             "entity": str(self.entity),
             "version": self.version,
             "levels": list(self.levels),
@@ -789,6 +799,9 @@ class EntityCursor:
             "ended": self.ended,
             "block": continuation.block,
         }
+        if self.arriving:
+            document["arriving"] = True
+        return document
 
     @classmethod
     def from_document(
@@ -799,8 +812,9 @@ class EntityCursor:
         Refused: a field of the wrong type; an entity or an instant that is not a canonical
         decimal in ``[0, 2**64)`` (no sign, no leading zero, no space); a negative ``version``;
         an ``origin`` before ``G``; a ``changeAt`` that is not after ``origin``; a ``levels`` list
-        that is not one level for each tracked column; and a ``block`` that is not the digest of
-        the continuation block *continuation* reads.
+        that is not one level for each tracked column; an ``arriving`` that is not true, or on a
+        cursor past its arrival; and a ``block`` that is not the digest of the continuation block
+        *continuation* reads.
         """
         levels = document_field(document, "levels", (list, tuple))
         if not all(isinstance(text, str) for text in levels):
@@ -821,13 +835,22 @@ class EntityCursor:
         if change_at is not None and change_at <= origin:
             raise ValueError("cursor field 'changeAt' must be after 'origin'")
         document_block(document, continuation.block)
+        ended = document_field(document, "ended", bool)
+        arriving = "arriving" in document
+        if arriving and (
+            document["arriving"] is not True or version or ended or change_at is not None
+        ):
+            raise ValueError(
+                "cursor field 'arriving' must be true, on version 0 with no change and no end"
+            )
         return cls(
             entity=entity,
             version=version,
             levels=tuple(levels),
             origin=origin,
             change_at=change_at,
-            ended=document_field(document, "ended", bool),
+            ended=ended,
+            arriving=arriving,
         )
 
 
@@ -914,7 +937,7 @@ def retime(cont: Continuation, cursor: EntityCursor) -> EntityCursor:
     it is the one the kernel made. A version a multiplier of 0 kept from changing is drawn again too,
     so a later entry that raises the multiplier ends it. Nothing is drawn that was not drawn before.
     """
-    if cursor.ended:
+    if cursor.ended or cursor.arriving:
         return cursor
     dwell = cont._dwell_at(cursor.levels)
     if not isinstance(dwell, ExponentialDwell):
@@ -932,11 +955,19 @@ def advance(cont: Continuation, cursor: EntityCursor) -> Tuple[Optional[Step], E
     """The next step of the entity at *cursor* and the cursor after it; ``(None, cursor)`` when nothing more can happen.
 
     Pure: the step and the cursor are a function of *cont* and *cursor* alone, so the cursor can
-    be saved after any step and resumed. An end at the instant of a change wins.
+    be saved after any step and resumed. An end at the instant of a change wins. An arriving
+    entity's first step is its arrival, which draws the length of version 0 as any later version's.
     """
     if cursor.ended:
         return None, cursor
     entity, version, levels = cursor.entity, cursor.version, cursor.levels
+    if cursor.arriving:
+        length = cont.length_of(entity, version, levels, cursor.origin)
+        return Step(entity, version, cursor.origin, levels, None, ARRIVE), replace(
+            cursor,
+            change_at=None if length is None else cursor.origin + length,
+            arriving=False,
+        )
     ends = cont.end_instant(entity, version, levels, cursor.origin)
     if ends is not None and (cursor.change_at is None or ends <= cursor.change_at):
         if cont.entry.end is not None and cont.entry.end.mode == "closeLast":

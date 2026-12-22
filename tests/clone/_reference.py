@@ -13,13 +13,15 @@ A *spec* is the history as a dictionary: ``kind`` (``DATE`` or ``TIMESTAMP``), `
 count (the horizon ``G`` in the chain's unit), ``length`` (a histogram), ``tracked`` (a list of
 ``{column, transitions}``), ``reasons`` (``{levels, levelWeights}`` or ``None``), ``untracked`` (a
 decimal text or ``None``), ``end`` (``{mode, share, column, value}`` or ``None``) and ``chain``. A
-*rule* is the continuation block's entry as a dictionary: ``dwell`` and ``end``, each optional.
+*rule* is the continuation block's entry as a dictionary: ``dwell``, ``end`` and ``arrivals``, each
+optional.
 """
 
 from __future__ import annotations
 
 import hashlib
 from bisect import bisect_right
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from fractions import Fraction
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -60,6 +62,17 @@ def draw(root: bytes, sim: str, expose: str, entity: int, version: int, position
     """The ``uniform53`` at *position* of one version's ``continue`` path, at attempt 0."""
     key = stream_key(root, continue_path(sim, expose, entity, version), (5, 6))
     return k2.philox_block((entity, version, position, 0), key)[0] >> 11
+
+
+def arrive_draw(root: bytes, sim: str, expose: str, candidate: int, position: int) -> int:
+    """The ``uniform53`` at *position* of one candidate's ``arrive`` path, at attempt 0."""
+    key = stream_key(root, ("sim", sim, "gen", expose, "arrive", candidate), (5,))
+    return k2.philox_block((candidate, 0, position, 0), key)[0] >> 11
+
+
+def start_of(horizon: int, offset: int, scale: int) -> int:
+    """The first unit of the chain, of *scale* milliseconds, at or after *offset* milliseconds past ``G``."""
+    return horizon - (-offset // scale)
 
 
 # -- histograms read as a section 6 histogram of whole days ------------------------------------------
@@ -300,17 +313,84 @@ class Reference:
         ends = self.end_at(entity, version, levels, horizon)
         return life is not None and ends is not None and ends == horizon + life
 
+    # -- new entities --
+
+    def seasonal(self, value: int) -> Fraction:
+        """The product of the factors at *value*, an instant in the chain's unit, by the calendar."""
+        declared = self.rule["arrivals"]
+        at = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(
+            milliseconds=value * (DAY_MS // self.unit)
+        )
+        found = Fraction(1)
+        if "month" in declared:
+            found *= Fraction(declared["month"][at.month - 1])
+        if "dayOfWeek" in declared:
+            found *= Fraction(declared["dayOfWeek"][at.isoweekday() - 1])
+        if "hourOfWeek" in declared:
+            found *= Fraction(declared["hourOfWeek"][(at.isoweekday() - 1) * 24 + at.hour])
+        return found
+
+    def envelope(self, multiplier: Fraction = Fraction(1)) -> Fraction:
+        """``perDay`` times each factor's largest weight times the largest multiplier."""
+        declared = self.rule["arrivals"]
+        found = Fraction(declared["perDay"]) * multiplier
+        for key in ("month", "dayOfWeek", "hourOfWeek"):
+            if key in declared:
+                found *= max(Fraction(text) for text in declared[key])
+        return found
+
+    def candidates(self, through: int, multiplier: Fraction = Fraction(1)) -> List[Dict[str, Any]]:
+        """Every candidate that would start at or before *through*, one at a time, kept or not."""
+        envelope, found = self.envelope(multiplier), []
+        scale, offset, number = DAY_MS // self.unit, 0, 0
+        while envelope > 0:
+            gap = arrive_draw(self.root, self.sim, self.expose, number, 0)
+            offset += max(1, exponential_units(gap, envelope / DAY_MS))
+            start = start_of(self.spec["until"], offset, scale)
+            if start > through:
+                break
+            test = arrive_draw(self.root, self.sim, self.expose, number, 1)
+            rate = Fraction(self.rule["arrivals"]["perDay"]) * self.seasonal(start)
+            found.append(
+                {
+                    "candidate": number,
+                    "offsetMs": offset,
+                    "start": start,
+                    "kept": test * envelope < rate * TWO_53,
+                }
+            )
+            number += 1
+        return found
+
+    def first_levels(self, candidate: int, initial: Sequence[Dict[str, Decimal]]) -> List[str]:
+        """The tracked levels a new entity starts at, by each column's *initial* weights."""
+        return [
+            k2.categorical(arrive_draw(self.root, self.sim, self.expose, candidate, 256 + c), row)
+            for c, row in enumerate(initial)
+        ]
+
     # -- the steps --
 
-    def steps(self, state: Dict[str, Any], limit: int) -> List[Dict[str, Any]]:
-        """Up to *limit* steps of one entity from its state at ``G``: entity, version, start, levels, reason and kind."""
-        horizon = self.spec["until"]
+    def _opening(self, state: Dict[str, Any]) -> Tuple[int, Optional[int]]:
+        """Where the first version's clocks count from, and how long it lasts from there."""
         entity, version, start = state["entity"], state["version"], state["start"]
-        levels = list(state["levels"])
-        life, _past = self.remaining_life(entity, version, levels, horizon - start)
-        change = None if life is None else horizon + life
-        origin = horizon
+        if state.get("arrives"):
+            return start, self.length(entity, version, state["levels"])
+        horizon = self.spec["until"]
+        return horizon, self.remaining_life(entity, version, state["levels"], horizon - start)[0]
+
+    def steps(self, state: Dict[str, Any], limit: int) -> List[Dict[str, Any]]:
+        """Up to *limit* steps of one entity from its state at ``G``: entity, version, start, levels, reason and kind.
+
+        A state with ``arrives`` is a new entity's: its first step is its arrival at ``start``, and
+        version 0 takes a later version's length and end.
+        """
+        entity, version, levels = state["entity"], state["version"], list(state["levels"])
         found: List[Dict[str, Any]] = []
+        if state.get("arrives"):
+            found.append(_step(entity, 0, state["start"], levels, None, "arrive"))
+        origin, lasts = self._opening(state)
+        change = None if lasts is None else origin + lasts
         end = self.spec.get("end")
         while len(found) < limit:
             ends = self.end_at(entity, version, levels, origin)

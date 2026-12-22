@@ -39,8 +39,8 @@ each window's end:
 * ADR 0017 section 14's history lines are run on the chains the window touched, and ADR 0027 section
   10's ``event:matches_transition`` and ``event:transition_matches`` on the window's stored event rows
   against the chain each touched entity has by then (its version in force at the window's start and
-  the versions the window made). A ``c`` is not expected: a continued stream makes none, and the
-  recorded events hold each entity's.
+  the versions the window made). A ``c`` is expected, once, of an entity that came in the window (ADR 0043,
+  amendment on arrivals) and of no other: the recorded events or an earlier window hold theirs.
 
 The lines are the rule checks themselves (:func:`~flux_engine.concordance.history_checks.history_shares`
 and :func:`~flux_engine.concordance.projection_checks.events_shares`); nothing here restates them.
@@ -69,11 +69,16 @@ a run that records a receipt whose links all hold, ``fail`` for a link that does
 badge is ``verified`` only for a full check that passed, receipt line included (ADR 0045 section 7).
 
 **The statistical lines** (:mod:`flux_engine.clone.stat_lines`). Each full window scores the changes and the ends of
-each continued history against the law in force. One that fails is an alarm and not damage: it is either
-chance or draws that do not follow the declared law. It fails the report (:attr:`VerifyReport.ok`), and an
-export and a fork, which need :attr:`VerifyReport.holds`, go on and name it.
+each continued history against the law in force. An entity that came after ``G`` counts in the first and
+not in the second: its changes are draws of the same rows, but the ends line follows the entities at
+``G`` alone, so a later entity's end is neither counted nor expected there.
 
-**Not yet checked.** What :data:`NOT_YET_CHECKED` lists.
+A line that fails is an alarm and not damage: it is either chance or draws that do not follow the
+declared law. It fails the report (:attr:`VerifyReport.ok`), and an export and a fork, which need
+:attr:`VerifyReport.holds`, go on and name it.
+
+**Not yet checked.** What :data:`NOT_YET_CHECKED` lists, and for a clone with ``arrivals``
+:data:`ENDS_OF_NEW_ENTITIES` (:attr:`VerifyReport.not_yet_checked`).
 """
 
 from __future__ import annotations
@@ -103,7 +108,7 @@ from typing import (
 from flux_engine.clone import entries as entries_mod
 from flux_engine.clone import leaf as leaf_mod
 from flux_engine.clone.badge import badge_of_report
-from flux_engine.clone.continuation import END_CLOSE, Step
+from flux_engine.clone.continuation import ARRIVE, END_CLOSE, Step
 from flux_engine.clone.deltas import CLOSE, version_deltas
 from flux_engine.clone.directory import CloneDirectory, CloneDirectoryError
 from flux_engine.clone.documents import clone_document
@@ -133,6 +138,7 @@ from flux_engine.expr2.rows import Rows
 from flux_engine.generator.rules import model_from_contract
 from flux_engine.generator.versionview import DAY_MS, unit_value
 from flux_engine.safeio import json_lines, read_bytes_nofollow, read_text_nofollow
+from flux_engine.seam.conform import render_cell
 from flux_engine.seam.contract import LogicalKind
 from flux_engine.seam.coverage import printable
 from flux_engine.stages.errors import FLX_2110
@@ -142,6 +148,7 @@ if TYPE_CHECKING:
     from flux_engine.api.clone import CloneBadge
 
 __all__ = [
+    "ENDS_OF_NEW_ENTITIES",
     "NOT_YET_CHECKED",
     "WINDOW_MS",
     "FailingRow",
@@ -164,14 +171,16 @@ WINDOW_MS = 7 * DAY_MS
 #: The name of the window line that holds the groups of each capped parameter to ``klPerWindow``.
 DIVERGENCE_LINE = "divergence:klPerWindow"
 
-#: What a verify does not check yet, in the words the report prints after its lines. A line moves
-#: out of this list when it is built; the report never drops the list while it holds an item.
+#: What a verify of any clone does not check yet, in the words the report prints after its lines. A line
+#: moves out of this list when it is built; the report never drops the list while it holds an item.
 NOT_YET_CHECKED = (
     "the statistical lines of lengths and of the window at the seam",
     "arrivals and the population against its expected path",
     "divergence along entity paths",
     "entries on dwell and on length rates",
 )
+#: The item the list of a clone with ``arrivals`` has besides: no other clone has such entities.
+ENDS_OF_NEW_ENTITIES = "the ends of entities that came after the clone started"
 
 PASS = "pass"
 FAIL = "fail"
@@ -415,6 +424,13 @@ class VerifyReport:
     #: at. Ticks ``1..tick`` were not regenerated or digested again, and no window line was run.
     from_checkpoint: Optional[Tuple[int, str]] = None
     committed: Optional[int] = None  # the last committed tick
+    #: Whether a history of the clone declares ``arrivals``.
+    gains_entities: bool = False
+
+    @property
+    def not_yet_checked(self) -> Tuple[str, ...]:
+        """What this clone's verify does not check yet, in the words the report prints."""
+        return (*NOT_YET_CHECKED, *((ENDS_OF_NEW_ENTITIES,) if self.gains_entities else ()))
 
     @property
     def full(self) -> bool:
@@ -512,7 +528,7 @@ class VerifyReport:
             "genesis": self.genesis,
             "notChecked": None if self.not_checked is None else self.not_checked.as_document(),
             "privacyReceipt": dict(self.privacy_receipt),
-            "notYetChecked": list(NOT_YET_CHECKED),
+            "notYetChecked": list(self.not_yet_checked),
             "badge": clone_document(self.badge),
             "entries": dict(self.entries),
             "fromCheckpoint": (
@@ -584,6 +600,9 @@ class _Pair:
         self.queue: Dict[int, Deque[Tuple[int, Step]]] = {}
         self.last_record: Dict[int, int] = {}
         self.window_start: Dict[_Key, int] = {}
+        #: The natural key of each entity that came after ``G``, by its ordinal, which is past every
+        #: recorded entity's.
+        self.arrived: Dict[int, _Key] = {}
         self._cells: Dict[Tuple[str, str], Any] = {}
         self._covers: Optional[Any] = None
         self.placed = 0
@@ -637,15 +656,53 @@ class _Pair:
             at = step.start * DAY_MS if self.kind is LogicalKind.DATE else step.start
             at = max(at, self.last_record.get(step.entity, 0))
         self.last_record[step.entity] = at
+        if step.kind == ARRIVE:
+            self._know(step.entity)
         self.queue.setdefault(step.entity, deque()).append((at, step))
+
+    def _know(self, entity: int) -> None:
+        """Hold the key, the ordinal and the place of a new *entity*, which no recorded version names."""
+        row = self._arrival_row(entity)
+        key = tuple(row[column] for column in self.versions.entity)
+        self.arrived[entity] = key
+        self.ordinal[key] = entity
+        # Entities are reported in the order of their first rows: new ones after every recorded one.
+        self.first_row[key] = self.stream.history_plan.rows + entity
+
+    def _arrival_row(self, entity: int) -> _Row:
+        """A new entity's first version, read as the table's recorded versions are.
+
+        The surrogate key is left out: a clone makes none, and no line reads it.
+        """
+        stream = self.stream
+        assert stream.arrival_rows is not None
+        cells = stream._carry(entity)
+        held = {
+            item.column.name: render_cell(value, item.column.logical_type)
+            for item, value in zip(stream.history_plan.columns, cells, strict=True)
+            if not item.column.hidden and item.column.name not in stream.arrival_rows.unmade
+        }
+        return stored_rows(self.model_history, self.history_id, list(held), [list(held.values())])[
+            0
+        ]
+
+    def catch_up(self) -> None:
+        """Watch a restored stream for new entities alone: the ones it has taken up, and the ones it will."""
+        for entity in self.stream.arrived:
+            self._know(entity)
+        self.stream.observe = None if self.stream.arrivals is None else self._observe_arrival
+
+    def _observe_arrival(self, step: Step, _before: Any, _event: Any) -> None:
+        if step.kind == ARRIVE:
+            self._know(step.entity)
 
     def apply(self, end_ms: int) -> Set[_Key]:
         """Put in the table every step recorded by *end_ms*; the keys of the entities it changed."""
         changed: Set[_Key] = set()
         for entity in list(self.queue):
             waiting = self.queue[entity]
-            key = self.keys[entity]
-            chain = self.chains[key]
+            key = self.arrived[entity] if entity in self.arrived else self.keys[entity]
+            chain = self.chains.setdefault(key, [])
             while waiting and waiting[0][0] <= end_ms:
                 _, step = waiting.popleft()
                 self.window_start.setdefault(key, len(chain))
@@ -684,7 +741,7 @@ class _Pair:
                 if step.kind == END_CLOSE and end is not None and end.column and end.value:
                     closed[end.column] = self._cell(end.column, end.value)
                 continue
-            made = dict(chain[-1])
+            made = dict(chain[-1]) if chain else self._arrival_row(step.entity)
             made[versions.start] = self._instant(delta.at)
             made[str(versions.end)] = self.open_value
             for column, level in zip(self.tracked, delta.levels or (), strict=True):
@@ -712,7 +769,7 @@ class _Pair:
         return lambda row: bool(checked.evaluate(views[id(row)]))
 
     def _events_entry(self) -> Any:
-        """The entry without ``c``: a continued stream makes none, and the recorded events hold each entity's."""
+        """The entry without ``c``, for an entity that is there already: its one ``c`` is in the recorded events or an earlier window."""
         return dataclasses.replace(self.entry, on=tuple(op for op in self.entry.on if op != "c"))
 
     def _slice(self, key: _Key) -> List[_Row]:
@@ -727,11 +784,39 @@ class _Pair:
     def _events_lines(
         self, keys: Sequence[_Key], rows: Sequence[_Row]
     ) -> Tuple[Tuple[str, Holds], ...]:
+        """The events' lines on the stored *rows* of *keys*, each entity held to what its chain did in the window.
+
+        An entity whose chain opens in the window came in it, so its ``c`` is expected, once and with
+        nothing before it. For every other entity a ``c`` is a row no change made, which fails.
+        """
         if self.entity_cols is None:
             return ()
+        came = {key for key in keys if self.window_start.get(key) == 0}
+        if not came:
+            return self._events_lines_of(self._events_entry(), keys, rows)
+        columns = self.entity_cols
+        new = [tuple(row.get(column) for column in columns) in came for row in rows]
+        lines = (
+            self._events_lines_of(
+                entry,
+                [key for key in keys if (key in came) is among],
+                [row for row, is_new in zip(rows, new, strict=True) if is_new is among],
+            )
+            for entry, among in ((self._events_entry(), False), (self.entry, True))
+        )
+        merged: Dict[str, Holds] = {}
+        for name, holds in (line for found in lines for line in found):
+            before = merged.get(name, Holds(0, 0))
+            merged[name] = Holds(before.satisfied + holds.satisfied, before.total + holds.total)
+        return tuple(merged.items())
+
+    def _events_lines_of(
+        self, entry: Any, keys: Sequence[_Key], rows: Sequence[_Row]
+    ) -> Tuple[Tuple[str, Holds], ...]:
+        assert self.entity_cols is not None
         table = [row for key in keys for row in self._slice(key)]
         return events_shares(
-            self._events_entry(),
+            entry,
             self.history,
             rows,
             table,
@@ -1216,6 +1301,7 @@ def regenerate(
             tick_ms=world.tick_ms,
             not_checked=skipped,
             committed=directory.committed_tick(),
+            gains_entities=any(stream.arrivals is not None for stream in world.streams),
             privacy_receipt=check_receipt(
                 Path(where.state) if where.state is not None else _DEFAULT_STATE,
                 str(source["runId"]),
@@ -1269,14 +1355,14 @@ def _check_directory(directory: CloneDirectory, after: int) -> None:
 
 
 def _stand_at(world: _World, pairs: Sequence[_Pair], tick: int) -> None:
-    """Set each pair where the restored world stands at *tick*: its rows placed, and told of no step.
+    """Set each pair where the restored world stands at *tick*: its rows placed, its table left as recorded.
 
-    No pair is told of a step in a check from a checkpoint (the window lines that read them are
-    not run), so the table each holds stays the recorded one.
+    A pair puts no step in its table in a check from a checkpoint (the window lines that read it
+    are not run). The order line reads each row's entity, so a pair is told of new entities.
     """
     placed = world.rows()
     for pair in pairs:
-        pair.stream.observe = None
+        pair.catch_up()
         pair.placed = placed[pair.events_id]
 
 

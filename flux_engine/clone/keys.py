@@ -32,6 +32,7 @@ from typing import Any, Iterable, Mapping, Optional, Sequence, Tuple
 from flux_engine.clone.refusals import refuse
 from flux_engine.generator.relations import IdentifierKey
 from flux_engine.seam.contract import CompiledColumn, LogicalKind
+from flux_engine.seam.coverage import printable
 
 __all__ = [
     "COUNTER",
@@ -114,7 +115,7 @@ def key_rule(
     a counter-based one (kernel ``0.2.0``'s ``permute/2``); without it, or with a layout of kernel
     ``0.1.0``, the key is refused (``FLX-3403``). *genesis_rows* is ``N``.
     """
-    key_text = ", ".join(primary_key) if primary_key else "no primary key"
+    key_text = ", ".join(map(printable, primary_key)) if primary_key else "no primary key"
     if not primary_key:
         raise refuse(emit, key_text, "a continued emit needs a primary key")
     if start is not None and entity and set(primary_key) == {*entity, start}:
@@ -131,7 +132,7 @@ def key_rule(
         if identifier is None:
             raise refuse(
                 emit,
-                column.name,
+                printable(column.name),
                 "a STRING key is continued only where genesis laid it out as hex digits or a UUID, "
                 "whose space has room for another row; a key that follows an identifier format is "
                 "not, because its format's values are dealt over the rows genesis has",
@@ -139,7 +140,7 @@ def key_rule(
         if not identifier.counter_based:
             raise refuse(
                 emit,
-                column.name,
+                printable(column.name),
                 "an identifier laid out by kernel 0.1.0's permute cannot be continued; the "
                 "continued rows take permute/2's, so only a counter-based layout is continued",
             )
@@ -148,14 +149,14 @@ def key_rule(
         if column.has_range or column.has_bins:
             raise refuse(
                 emit,
-                column.name,
+                printable(column.name),
                 "a key spread over a declared range or in bins has no room for another row; "
                 "an INT key is continued only with neither",
             )
         return KeyRule(emit, COUNTER, (column.name,), genesis_rows)
     raise refuse(
         emit,
-        column.name,
+        printable(column.name),
         f"a key of type {column.kind.value} cannot be continued; it is a STRING or uuid "
         "identifier, an INT with no range or bins, or the natural entity and the start",
     )
@@ -181,7 +182,7 @@ def continued_key(
         if row >= rule.identifier.space:
             raise refuse(
                 rule.emit,
-                rule.columns[0],
+                printable(rule.columns[0]),
                 f"the identifier holds {rule.identifier.space} values and row {row} is past them",
             )
         return (rule.identifier.value_at(row),)
@@ -189,7 +190,7 @@ def continued_key(
         if row >= _INT_MAX:
             raise refuse(
                 rule.emit,
-                rule.columns[0],
+                printable(rule.columns[0]),
                 f"row {row} is past the {_INT_MAX} values an INT key holds",
             )
         return (1 + row,)
