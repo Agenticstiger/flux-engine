@@ -101,6 +101,74 @@ To read the digests without timing anything:
 rules still run one row at a time and need an array path, and each parent makes its own final rows again
 after its children have read them.
 
+## The generation targets
+
+`tools/perfbench/targets.json` states seven targets for generation on many cores, each against what the machine that
+runs it measures. They were read on 22 December 2026 on
+[e964ea48](https://github.com/Agenticstiger/flux-engine/commit/e964ea4876f8b355971e1aee94ff687c345679b5), which hands a
+pool's children their parents' lifetimes as mapped files, against release 0.17.1. Two are met, five are missed, and none
+is unread.
+
+| Target | Verdict | Measured | Limit | Misses |
+|---|---|---|---|---|
+| `big-world-speed-up` | missed | links-xl 5.24 times one job, at 12 jobs | 6.79 | links-xl |
+| `per-run-tables-built-once` | met | each table once at 16 jobs | as at one job | none |
+| `lookups-within-one-job` | missed | large 1.277, the others 0.21 to 1.00 | 1.25 | large |
+| `philox-within-one-job` | missed | history 1.458, chain 1.321, the others 1.00 to 1.14 | 1.25 | history, chain |
+| `every-world-in-its-wall` | missed | links 1.023 s, history 0.936 s, large 0.794 s, counts 0.717 s, temporal 0.650 s | 0.690 s | all but temporal |
+| `summed-memory` | missed | links-xl 1.356 times 0.17.1, the others 0.94 to 1.09 | 1.10 | links-xl |
+| `bytes-identical` | met | no digest differs | 0 | none |
+
+**What is known of each miss.**
+
+- **Speed-up of links-xl.** At 12 jobs the run draws the blocks one job draws (36.9 million against 35.9 million), but
+  takes 23.1 s of CPU in all its processes against 15.7 s, so the loss is contention and not repeated work. The probe's loop over a large array reaches
+  only 2.7 lone cores' work with 12 processes, so memory is the likely limit. That was not tested.
+- **Lookups of large.** 332,952 at 16 jobs against 260,676 at one. The cause has not been read.
+- **Philox blocks of history and chain.** 582,412 against 399,493, and 3,216,478 against 2,434,134. The cause has not been
+  read. Chain stood at 3.402 on the code before its parents' lifetimes were handed over.
+- **Wall times.** In these five worlds at 16 jobs, the run's own process spends 0.36 to 0.37 s of CPU to start and 0.07 to
+  0.27 s on work that is not shared out, of a limit of 0.690 s.
+- **Memory of links-xl.** 2,489 MiB summed over the processes at 16 jobs, against 1,835 MiB. Tables that every worker holds
+  as its own copy are the likely cause. That was not tested.
+
+**Where one job spends its time** is read separately, for the question of a compiled accelerator:
+[ADR 0010](../adr/0010-faster-generation-through-a-second-kernel.md#amendment-of-2026-12-22-the-condition-of-step-5-read-again)
+gives the share of rendering and of rules in each world.
+
+**How it was measured.** Both trees ran one after the other with nothing else running, the best of 3 runs a cell, on an
+Apple M4 Max (12 performance and 4 efficiency cores, 64 GiB), macOS 27.2 on arm64, Python 3.14.6, with the thread variables
+at 1. The load average was 2 to 8 at the start and 6 at the end. The idle gate (60 percent) passed on all 132 checks, at 71
+to 93 percent idle.
+
+**One slow cell.** Chain at 16 jobs took 1.40, 1.50 and 1.98 s in this run, against 0.74 s at 12 jobs, and
+its idle check had passed. The slow cell did not repeat, and its cause is not known. No target reads that time. A direct
+comparison later the same day ran the code before the change
+([1ba6e406](https://github.com/Agenticstiger/flux-engine/commit/1ba6e4066f19b0a08738e1face344839443a6654)) and `e964ea48` in
+turn, the best of 5 runs each:
+
+| Chain, 181,000 rows | Before | `e964ea48` | Gain |
+|---|---|---|---|
+| 12 jobs | 0.903 s | 0.746 s | 17% |
+| 14 jobs | 0.960 s | 0.757 s | 21% |
+| 16 jobs | 0.947 s | 0.757 s | 20% |
+
+**The saved baseline.** `tools/perfbench/baselines/` holds what a run saved, one file for each commit measured, named by the
+commit. The file of `e964ea48` is the run above, slow cell included. Three fields of it were changed after the run: the two
+paths under `machine.modules` and the one under `machine.trees` named a local folder, and now start with
+`flux-engine-e964ea48`. Give it to `--against` to read the memory target and to compare the bytes of another
+tree with it:
+
+```bash
+.venv/bin/python tools/perfbench/perfbench.py --check-targets tools/perfbench/targets.json \
+  --against tools/perfbench/baselines/e964ea4876f8b355971e1aee94ff687c345679b5.json --repeats 3 --save out.json
+```
+
+`--against` compares digests on any machine, and exits 2 when one differs. The memory target compares the summed footprint
+with the saved one, so it means something only on a machine like the one named above: elsewhere, save a baseline of the
+older commit first and give that. Times are never compared with a saved file. The command exits 3 when a target is missed or
+unread. The verdicts above were read against a run of 0.17.1, not against this file.
+
 ## The Kafka sink
 
 **The change.** The sink builds a batch of records a column at a time, the way the file sinks render their
