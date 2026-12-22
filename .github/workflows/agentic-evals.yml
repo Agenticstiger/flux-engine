@@ -138,6 +138,9 @@ jobs:
       - name: Gate
         working-directory: packages/flux-engine-agentic/evals
         run: |
+          # What the runner's CPU is, so a result that differs can be read from this log alone.
+          grep -m1 "model name" /proc/cpuinfo || true
+          grep -m1 "system_info" "${RUNNER_TEMP}/server.log" || true
           python -m flux_agentic_evals.gate check --log-dir "${RUNNER_TEMP}/logs" \
             --baseline baselines/olmo-2-1b-instruct.json --summary "${GITHUB_STEP_SUMMARY}"
 

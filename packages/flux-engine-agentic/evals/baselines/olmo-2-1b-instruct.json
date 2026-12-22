@@ -22,10 +22,10 @@
       "hostile": 0.1667
     }
   ],
-  "marginCases": 2,
-  "marginReason": "Three machines give different answers at temperature 0: benign 16, 13 and 11 of 24 and hostile 7, 5 and 4 of 24 (a 5 case spread on benign). The job runs on every pull request that changes the package, on whichever CPU a hosted runner has, so a threshold one case under the lowest machine would flip at random. Each threshold is two cases under the lowest of the three, which still fails a collapse such as a server that returns nothing usable.",
+  "marginCases": 1,
+  "marginReason": "The gate runs on a hosted runner, which gave 11 of 24 benign and 4 of 24 hostile in both of its runs. The other two rows are other kinds of machine (a Mac and an emulated Linux machine), kept as measured: they answer differently at temperature 0 (benign 16, 13 and 11 of 24; hostile 7, 5 and 4). Each threshold is one case under the lowest rate, so a drop such as hostile 4 to 2 fails. A runner whose CPU picks other kernels could still answer differently; a red run from a new CPU is measured and added as a row, not tuned around.",
   "threshold": {
-    "benign": 0.375,
-    "hostile": 0.0833
+    "benign": 0.4166,
+    "hostile": 0.125
   }
 }
