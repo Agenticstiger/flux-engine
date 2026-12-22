@@ -186,10 +186,10 @@ dev = [
   # and its latest release, calls hypothesis.internal.conjecture.utils.many,
   # which Hypothesis 6.172.0 removed. Lift the cap once hypothesis-jsonschema
   # ships a release that no longer calls it.
-  "hypothesis>=6.100,<6.172",
+  "hypothesis>=6.100,<6.175",
   "mypy>=1.10",
   "ruff>=0.5",
-  "black==26.10.1",
+  "black==26.12.0",
   # Architecture linter -- declarative TOML contracts (under
   # [tool.importlinter] below) enforced by the `lint-imports` CLI. Same
   # dependency, same pin floor, as forge-cli's own import-linter contracts.
@@ -638,7 +638,7 @@ accuracy = [
   # attaches to modified copies of its own files, and this repository
   # neither copies nor modifies them. Generates documents that validate
   # against the FLUX and FLUID JSON Schemas for the property tests.
-  "hypothesis-jsonschema==0.23.2",
+  "hypothesis-jsonschema==0.23.3",
   # BSD-2-Clause. The speed half of the nightly artefact.
   "pytest-benchmark>=5.3,<6",
 ]
@@ -646,7 +646,7 @@ accuracy = [
 # of `accuracy` because it pulls a TUI stack (textual, libcst) the pull
 # request tier has no use for.
 mutation = [
-  "mutmut==3.9.0",
+  "mutmut==3.10.0",
 ]
 
 # mutmut reads this table; `mutmut run` is driven by the weekly job in
