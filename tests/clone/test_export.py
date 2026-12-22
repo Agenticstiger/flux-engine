@@ -401,6 +401,7 @@ def test_the_document_has_its_shape(clone: Path, exported: ExportReport) -> None
         "runDir",
         "rows",
         "leftOut",
+        "statisticalAlarms",
     }
     assert document["rows"] == exported.rows
     json.dumps(document)

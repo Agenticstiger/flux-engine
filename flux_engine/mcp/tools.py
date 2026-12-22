@@ -202,7 +202,7 @@ _WRITE: Tuple[ToolSpec, ...] = (
             "clone_fork_complete",
             f"Fork the clone that clone_fork_prepare planned. {_COMPLETED}{_SAME_HISTORY} The "
             "parent is checked through that tick first, and a clone that does not hold is not "
-            "forked. It adds a directory and removes nothing, and waits up to "
+            "forked; statisticalAlarms names statistical lines that fail, which only warn. It adds a directory and removes nothing, and waits up to "
             f"{_TIMEOUT:g} seconds for the fork. {_RULE}",
             write=True,
             read_only=False,
@@ -218,7 +218,8 @@ _WRITE: Tuple[ToolSpec, ...] = (
         ToolSpec(
             "clone_export_complete",
             f"Export the clone that clone_export_prepare planned. {_COMPLETED}{_SAME_HISTORY} The "
-            "clone is checked first, and one that does not hold is not exported. It adds a run "
+            "clone is checked first, and one that does not hold is not exported; statisticalAlarms "
+            "names statistical lines that fail, which only warn. It adds a run "
             f"and removes nothing, and waits up to {_TIMEOUT:g} seconds for the export. {_RULE}",
             write=True,
             read_only=False,

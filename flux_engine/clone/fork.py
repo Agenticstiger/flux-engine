@@ -54,7 +54,12 @@ from flux_engine.clone.directory import (
 from flux_engine.clone.gc import remove_layout, remove_layout_at
 from flux_engine.clone.run import CloneUsageError, WallClock, _Checkpoints, _genesis
 from flux_engine.clone.ticks import NotAboveZero, TickError, parse_tick
-from flux_engine.clone.verify import Regenerated, VerifyReport, regenerate
+from flux_engine.clone.verify import (
+    Regenerated,
+    StatisticalAlarm,
+    VerifyReport,
+    regenerate,
+)
 from flux_engine.core.clonecodes import FLX_3407
 from flux_engine.core.errors import FluxError
 from flux_engine.seam.coverage import printable
@@ -76,6 +81,8 @@ class ForkReport:
     #: The instant after which the fork may be collected, in milliseconds; ``None`` when it has none.
     expires_ms: Optional[int]
     clone_dir: str
+    #: The statistical lines of the clone's verify that fail. They warn and refuse nothing: the rows are the bundle's.
+    statistical_alarms: Tuple[StatisticalAlarm, ...] = ()
 
     def as_document(self) -> Dict[str, Any]:
         return {
@@ -86,6 +93,7 @@ class ForkReport:
             "expires": None if self.expires_ms is None else str(self.expires_ms),
             "expiresAt": None if self.expires_ms is None else _rfc3339(self.expires_ms),
             "cloneDir": self.clone_dir,
+            "statisticalAlarms": [alarm.as_document() for alarm in self.statistical_alarms],
         }
 
 
@@ -139,11 +147,13 @@ def _failing_line(report: VerifyReport) -> str:
     """The first line of *report* that does not hold, by name and place; never a value of the data."""
     if report.record.failing is not None:
         tick, stream = report.record.failing
-        return f"the record line fails at tick {tick}" + ("" if stream is None else f" in {stream}")
+        return f"the record line fails at tick {tick}" + (
+            "" if stream is None else f" in {printable(stream)}"
+        )
     if report.order.failing is not None:
         tick, stream, row = report.order.failing
         where = "" if row is None else f", row {row}"
-        return f"the order line fails at tick {tick} in {stream}{where}"
+        return f"the order line fails at tick {tick} in {printable(stream)}{where}"
     if report.entries.get("status") == "fail":
         return "the entries line fails: the entries log does not hold"
     if report.privacy_receipt.get("status") == "fail":
@@ -151,7 +161,7 @@ def _failing_line(report: VerifyReport) -> str:
     for window in report.windows:
         for name, line in window.lines.items():
             if line.failing is not None:
-                return f"{name} fails in window {window.window} in {line.failing.stream}"
+                return f"{name} fails in window {window.window} in {printable(line.failing.stream)}"
             if line.status != "pass":
                 return f"{name} fails in window {window.window}"
     return "a line of the report does not hold"
@@ -180,7 +190,8 @@ def fork_clone(
 
     *at* is from 1 to the parent's committed tick (a usage error otherwise). The parent is
     verified through *at* first, and a parent that does not hold is refused (``FLX-3407``, naming
-    the line that fails) before anything is made. *ttl* sets the fork's expiry that long from the
+    the line that fails) before anything is made. A parent whose rows hold and whose statistical lines
+    do not is forked, and the report names the lines. *ttl* sets the fork's expiry that long from the
     clock's now. *bundle_dir* and *state_dir* name where the recorded run is when the parent's
     ``source.json`` does not say, or says it somewhere else; the fork records them.
     """
@@ -197,7 +208,7 @@ def fork_clone(
             clone_dir, through=tick, bundle_dir=bundle_dir, state_dir=state_dir
         )
         report = regenerated.report
-        if not report.ok:
+        if not report.holds:
             raise FluxError(
                 FLX_3407,
                 f"the clone does not verify through tick {tick}, so it is not forked: "
@@ -261,6 +272,7 @@ def fork_clone(
             head=head,
             expires_ms=expires,
             clone_dir=str(clone_dir_new),
+            statistical_alarms=report.statistical_alarms,
         )
 
 

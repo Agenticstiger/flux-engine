@@ -778,7 +778,14 @@ def _add_verify_parser(
             "failing entity is named by its ordinal, never by its key. The entries log is read into "
             "the regeneration and replayed under the rules that accepted it, each entry in force is "
             "named by the digest of its line, and in a window where a parameter that declares "
-            "klPerWindow has an entry in force its groups are held to that cap. The privacy "
+            "klPerWindow has an entry in force its groups are held to that cap. Each window also "
+            "gets up to two statistical lines for each continued history: the changes of each tracked "
+            "column against the row of transitions in force at each change, and the ends against "
+            "the hazard each instant at risk carried. A window scores each as a normal score, a "
+            "CUSUM runs over the tests, and a line fails when its CUSUM passes a limit that was set by "
+            "simulating lawful clones and rises with the number of tests: over twenty years of weekly "
+            "windows at most 1 in 1,000 lawful clones fails, in every world simulated. A window with too little to test, or one that is not "
+            "complete, is not checked, never a pass: its counts wait for the next window. The privacy "
             "receipt is checked through the run the genesis leaf cites: the run's digest file is "
             "the genesis, its plan is the one it names, and the receipt the plan names is the one "
             "beside it; it is a pass only for a run that records a receipt whose links all hold, "
@@ -1598,6 +1605,16 @@ def _line_text(name: str, line: Any) -> str:
     return text
 
 
+def _stat_text(line: Any) -> str:
+    """One statistical line of a window: its status, what it compared and where its CUSUM stands."""
+    from flux_engine.seam.coverage import printable
+
+    return (
+        f"  statistics {line.name} of {printable(line.stream)}: {line.status}, {line.detail}; "
+        f"CUSUM {line.cusum:.2f} of {line.limit:.2f}"
+    )
+
+
 def _window_lines(window: Any, *, lines_run: bool = True) -> List[str]:
     """A window's own line and one line for each of its enforced lines.
 
@@ -1610,6 +1627,7 @@ def _window_lines(window: Any, *, lines_run: bool = True) -> List[str]:
         verdict = "pass" if lines_run else "window lines not run"
     lines = [f"window {window.window} (ticks {window.first}-{window.last}{cut}): {verdict}"]
     lines.extend(_line_text(name, line) for name, line in window.lines.items())
+    lines.extend(_stat_text(held) for held in window.statistics)
     from decimal import Decimal
 
     for held in window.divergence:
@@ -1639,6 +1657,16 @@ def _receipt_line(held: Mapping[str, str]) -> str:
     return f"privacy receipt: {held['detail']}"
 
 
+def _why_not(report: Any) -> str:
+    """What a verify that fails says last: damage, or rows that hold and a statistical line that does not."""
+    if not report.holds:
+        return "the clone does not hold"
+    return (
+        "every row is the bundle's, but a statistical line fails: "
+        "chance, or draws that do not follow the declared law"
+    )
+
+
 def _verify_text(report: Any) -> str:
     lines = _sources_lines(report)
     if report.from_checkpoint is not None:
@@ -1666,7 +1694,7 @@ def _verify_text(report: Any) -> str:
     badge = report.badge
     lines.append(f"badge: {badge.text} ({badge.reason})")
     if report.full:
-        lines.append("the clone holds" if report.ok else "the clone does not hold")
+        lines.append("the clone holds" if report.ok else _why_not(report))
     else:
         lines.extend(f"not checked: {item}" for item in report.skipped)
         lines.append(
@@ -1690,7 +1718,7 @@ def _cmd_clone_verify(args: argparse.Namespace) -> int:
         )
         if report.ok:
             return report.as_document(), _verify_text(report), 0, ""
-        return report.as_document(), _verify_text(report), 1, "the clone does not hold"
+        return report.as_document(), _verify_text(report), 1, _why_not(report)
 
     return _guarded(args, "clone-verify", work, args.clone)
 
@@ -1879,7 +1907,9 @@ def _add_export_parser(
         description=(
             "Write the clone as of a tick as a run directory, DIR/runs/<run id>, that "
             "fluxsim verify reads like any other run. The clone is checked first, as clone verify "
-            "checks it, and one that does not hold is not exported. The events and the history "
+            "checks it, and one that does not hold is not exported. A clone whose rows hold and whose "
+            "statistical lines do not is exported with a warning (statisticalAlarms in the JSON "
+            "report). The events and the history "
             "are the ones the clone made through that tick; the plan carries a clone member that "
             "names the clone, the tick and its head, and the run id is the one its new plan gives. "
             "What fluxsim ship wrote for the recorded run (the scorecard, the evidence report, the "
@@ -1941,7 +1971,9 @@ def _add_fork_parser(
         help="make a new clone that holds a clone's first ticks and carries on from them",
         description=(
             "Make a new clone from a clone's first K ticks. The clone is checked through tick K "
-            "first, as clone verify checks it, and one that does not hold is not forked. The new "
+            "first, as clone verify checks it, and one that does not hold is not forked. A clone whose "
+            "rows hold and whose statistical lines do not is forked with a warning "
+            "(statisticalAlarms in the JSON report). The new "
             "clone has a new id and the same history, genesis, tick size and recorded run, so it "
             "has the same privacy receipt and budget; nothing is refreshed. Its leaves and ticks "
             "1 to K are copies of the parent's, it holds a checkpoint at tick K, and its "
@@ -2034,6 +2066,17 @@ def _add_gc_parser(
     gc_p.set_defaults(stage_name="clone-gc")
 
 
+def _alarm_lines(report: Any, more: str = "") -> List[str]:
+    """One warning for each statistical line of the clone's verify that fails; *more* ends it."""
+    from flux_engine.seam.coverage import printable
+
+    return [
+        f"warning: the statistical line {alarm.line} of {printable(alarm.stream)} first fails in window "
+        f"{alarm.window} ({alarm.detail}): chance, or draws that do not follow the declared law{more}"
+        for alarm in report.statistical_alarms
+    ]
+
+
 def _export_text(report: Any, args: argparse.Namespace) -> str:
     from flux_engine.seam.coverage import printable
 
@@ -2051,6 +2094,7 @@ def _export_text(report: Any, args: argparse.Namespace) -> str:
             "left out, ship the export for its own evidence: "
             + ", ".join(printable(name) for name in report.left_out)
         )
+    lines.extend(_alarm_lines(report))
     lines.append(f"next: fluxsim verify {bundle} --run-id {report.run_id} --state-dir {state}")
     return "\n".join(lines)
 
@@ -2084,6 +2128,7 @@ def _fork_text(report: Any) -> str:
             f"clone {report.clone_id}, forked from {report.parent}",
             f"at tick {report.tick}, head {report.head}",
             f"in {printable(report.clone_dir)}, {expiry}",
+            *_alarm_lines(report, "; the fork's own verify fails on it too"),
             f"next: fluxsim clone resume {_arg(report.clone_dir)}   carry it on from tick {report.tick}",
         ]
     )

@@ -4,17 +4,18 @@ usage: fluxsim clone fork [-h] --clone-dir NEW [--at K] [--ttl DURATION]
 
 Make a new clone from a clone's first K ticks. The clone is checked through
 tick K first, as clone verify checks it, and one that does not hold is not
-forked. The new clone has a new id and the same history, genesis, tick size
-and recorded run, so it has the same privacy receipt and budget; nothing is
-refreshed. Its leaves and ticks 1 to K are copies of the parent's, it holds a
-checkpoint at tick K, and its clone.json names its parent, the tick and the
-head through it. fluxsim clone resume carries it on. --ttl only marks when the
-fork may be collected: nothing removes it but fluxsim clone gc. Exit 0 when
-the fork is made; exit 1 for a clone that does not hold (FLX-3407), a --clone-
-dir that holds anything, that you do not own, or that is, or lies under, the
-clone being forked, or a link in the way; exit 2 for an --at outside the
-committed ticks, a --ttl that is not a fixed duration above zero, and a clone
-with no committed tick.
+forked. A clone whose rows hold and whose statistical lines do not is forked
+with a warning (statisticalAlarms in the JSON report). The new clone has a new
+id and the same history, genesis, tick size and recorded run, so it has the
+same privacy receipt and budget; nothing is refreshed. Its leaves and ticks 1
+to K are copies of the parent's, it holds a checkpoint at tick K, and its
+clone.json names its parent, the tick and the head through it. fluxsim clone
+resume carries it on. --ttl only marks when the fork may be collected: nothing
+removes it but fluxsim clone gc. Exit 0 when the fork is made; exit 1 for a
+clone that does not hold (FLX-3407), a --clone-dir that holds anything, that
+you do not own, or that is, or lies under, the clone being forked, or a link
+in the way; exit 2 for an --at outside the committed ticks, a --ttl that is
+not a fixed duration above zero, and a clone with no committed tick.
 
 examples:
   # a new clone from tick 14, marked to expire in seven days

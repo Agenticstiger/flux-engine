@@ -226,3 +226,28 @@ def test_gc_of_a_path_that_does_not_exist_is_a_usage_error(
     with pytest.raises(SystemExit) as error:
         main(["clone", "gc"])
     assert error.value.code == 2
+
+
+def test_a_statistical_alarm_is_a_warning_line_of_an_export_and_of_a_fork(
+    recorded: Recorded,
+    clone: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from flux_engine.clone.verify import StatisticalAlarm, VerifyReport
+
+    alarm = StatisticalAlarm("ends", "vehicle_change", 2, "3 ends where 14.2000 are expected")
+    monkeypatch.setattr(VerifyReport, "statistical_alarms", property(lambda self: (alarm,)))
+    warning = (
+        "warning: the statistical line ends of vehicle_change first fails in window 2 "
+        "(3 ends where 14.2000 are expected): chance, or draws that do not follow the declared law"
+    )
+    assert main(_export(recorded, clone, tmp_path / "exported")) == 0
+    assert warning in capsys.readouterr().out.splitlines()
+    assert main(_fork(recorded, clone, tmp_path / "forked")) == 0
+    assert (
+        warning + "; the fork's own verify fails on it too" in capsys.readouterr().out.splitlines()
+    )
+    assert main(["clone", "verify", str(clone), "--state-dir", str(recorded.state)]) == 1
+    assert "every row is the bundle's, but a statistical line fails" in capsys.readouterr().out

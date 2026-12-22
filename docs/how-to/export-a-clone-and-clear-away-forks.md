@@ -33,7 +33,7 @@ rows: membership_change=..., membership_version=...
 next: fluxsim verify BUNDLE --run-id ... --state-dir exported
 ```
 
-The command checks the clone first, as `clone verify` does, and exports nothing if the clone does not hold. It writes the run only after the clone, its history and the target have all held. The folders it makes are for you alone.
+The command checks the clone first, as `clone verify` does, and exports nothing if the clone does not hold. A statistical line that fails is only a warning, since every row is still the one the bundle gives: the run is written, and the output names the line and the window. That output, or the `--json` report, is the only record of the warning: the exported run does not carry it. It writes the run only after the clone, its history and the target have all held. The folders it makes are for you alone.
 
 ## 3. Check the exported run
 

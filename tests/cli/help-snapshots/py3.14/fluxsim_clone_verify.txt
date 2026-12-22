@@ -22,27 +22,36 @@ the input digest and the run digest it checked; a failing entity is named by
 its ordinal, never by its key. The entries log is read into the regeneration
 and replayed under the rules that accepted it, each entry in force is named by
 the digest of its line, and in a window where a parameter that declares
-klPerWindow has an entry in force its groups are held to that cap. The privacy
-receipt is checked through the run the genesis leaf cites: the run's digest
-file is the genesis, its plan is the one it names, and the receipt the plan
-names is the one beside it; it is a pass only for a run that records a receipt
-whose links all hold, a failure for a link that does not, and no fault for a
-run that records none. The report ends with the badge it supports, which reads
-verified only for a full check that passed with a receipt that holds, and
-names what it did not check. Exit 0 when the record, the order, the entries
-log and every window hold and the receipt does not fail (a receipt that cannot
-be read is no fault); exit 1 when one does not, and for a directory that does
-not hold (FLX-3408), a recorded run that does not generate again (FLX-3407) or
-whose files do not give its run digest (FLX-2110); exit 2 for a --through
-outside the committed ticks, a bundle that is not a directory and a clone with
-no committed tick. With --from-checkpoint the latest kept checkpoint before
---through is restored, and only the ticks after it are digested, regenerated
-and compared, so the time follows the tail and not the clone's age. The ticks
-up to the checkpoint stand on its receipt and tree edge, which must give the
-recorded head (FLX-3409), as a resume trusts them, and the ticks after it are
-regenerated from the checkpoint's state, which no leaf binds; the window lines
-are not run. The report says what was not checked, and the command does not
-say the clone holds. With no checkpoint after genesis it checks in full.
+klPerWindow has an entry in force its groups are held to that cap. Each window
+also gets up to two statistical lines for each continued history: the changes
+of each tracked column against the row of transitions in force at each change,
+and the ends against the hazard each instant at risk carried. A window scores
+each as a normal score, a CUSUM runs over the tests, and a line fails when its
+CUSUM passes a limit that was set by simulating lawful clones and rises with
+the number of tests: over twenty years of weekly windows at most 1 in 1,000
+lawful clones fails, in every world simulated. A window with too little to
+test, or one that is not complete, is not checked, never a pass: its counts
+wait for the next window. The privacy receipt is checked through the run the
+genesis leaf cites: the run's digest file is the genesis, its plan is the one
+it names, and the receipt the plan names is the one beside it; it is a pass
+only for a run that records a receipt whose links all hold, a failure for a
+link that does not, and no fault for a run that records none. The report ends
+with the badge it supports, which reads verified only for a full check that
+passed with a receipt that holds, and names what it did not check. Exit 0 when
+the record, the order, the entries log and every window hold and the receipt
+does not fail (a receipt that cannot be read is no fault); exit 1 when one
+does not, and for a directory that does not hold (FLX-3408), a recorded run
+that does not generate again (FLX-3407) or whose files do not give its run
+digest (FLX-2110); exit 2 for a --through outside the committed ticks, a
+bundle that is not a directory and a clone with no committed tick. With
+--from-checkpoint the latest kept checkpoint before --through is restored, and
+only the ticks after it are digested, regenerated and compared, so the time
+follows the tail and not the clone's age. The ticks up to the checkpoint stand
+on its receipt and tree edge, which must give the recorded head (FLX-3409), as
+a resume trusts them, and the ticks after it are regenerated from the
+checkpoint's state, which no leaf binds; the window lines are not run. The
+report says what was not checked, and the command does not say the clone
+holds. With no checkpoint after genesis it checks in full.
 
 examples:
   # read a clone back: its record, the order of its rows and each week's enforced lines

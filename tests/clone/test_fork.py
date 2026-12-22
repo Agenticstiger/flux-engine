@@ -16,6 +16,7 @@ import os
 import shutil
 import stat
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict
 
 import pytest
@@ -173,6 +174,23 @@ def test_a_parent_whose_stored_tick_changed_is_refused_and_nothing_is_made(
     # A fork below the changed tick holds, so the refusal names the first tick that does not.
     _fork(recorded, held, tmp_path / "early", at=2)
     assert CloneDirectory.open(tmp_path / "early").committed_tick() == 2
+
+
+def test_a_failing_line_names_its_stream_with_no_control_character() -> None:
+    stream = "loans\x1b[2J\n"
+    line = SimpleNamespace(status="fail", failing=SimpleNamespace(stream=stream))
+    window = SimpleNamespace(window=1, lines={"chain": line})
+    good = {"status": "pass"}
+    for record, order in (((3, stream), None), (None, (3, stream, 1)), (None, None)):
+        report: Any = SimpleNamespace(
+            record=SimpleNamespace(failing=record),
+            order=SimpleNamespace(failing=order),
+            entries=good,
+            privacy_receipt=good,
+            windows=(window,),
+        )
+        named = fork_module._failing_line(report)
+        assert "loans" in named and named.isprintable()
 
 
 @pytest.mark.parametrize("at", [0, -1, TICKS + 1, True, 2.5])

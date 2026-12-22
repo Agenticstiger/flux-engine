@@ -11,6 +11,7 @@ clone.
 
 from __future__ import annotations
 
+import random
 from dataclasses import replace
 from decimal import Decimal
 from fractions import Fraction
@@ -222,6 +223,31 @@ def test_a_row_replaces_the_transitions_of_its_group_from_its_instant() -> None:
 
 
 # -- the book ---------------------------------------------------------------------------------------
+
+
+def test_the_row_in_force_is_the_last_piece_a_walk_from_the_first_finds() -> None:
+    """Over random pieces in rising order of start, equal starts included, and at every instant around them."""
+    rng = random.Random(20261222)
+    tables = [
+        level_table([("a", Fraction(share, 10)), ("b", Fraction(10 - share, 10))])
+        for share in range(1, 10)
+    ]
+    equal = 0
+    for _ in range(300):
+        starts = sorted(rng.randint(5, 25) for _ in range(rng.randint(0, 12)))
+        equal += len(starts) != len(set(starts))
+        pieces = tuple((start, rng.choice([None, *tables])) for start in starts)
+        law = law_mod.Law()
+        law.set({"transitions.plan": Schedule(by=(0,), groups={("basic",): pieces})})
+        for instant in range(3, 28):
+            walked = None
+            for start, table in pieces:
+                if start > instant:
+                    break
+                walked = table
+            assert law.row_at("transitions.plan", ("basic", "monthly"), instant) is walked
+        assert law.row_at("transitions.plan", ("pro", "monthly"), 15) is None
+    assert equal > 100
 
 
 def test_the_open_block_names_what_this_engine_changes_and_why_not() -> None:

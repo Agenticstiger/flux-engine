@@ -75,6 +75,7 @@ from flux_engine.clone.run import CloneError, _Stream
 from flux_engine.clone.verify import (
     _DEFAULT_STATE,
     Regenerated,
+    StatisticalAlarm,
     VerifyReport,
     _columns_of,
     _Pair,
@@ -165,6 +166,8 @@ class ExportReport:
     rows: Mapping[str, int]
     #: The names, relative to the recorded run, of what was not copied.
     left_out: Tuple[str, ...]
+    #: The statistical lines of the clone's verify that fail. They warn and refuse nothing: the rows are the bundle's.
+    statistical_alarms: Tuple[StatisticalAlarm, ...] = ()
 
     def as_document(self) -> Dict[str, Any]:
         return {
@@ -177,6 +180,7 @@ class ExportReport:
             "runDir": self.run_dir,
             "rows": dict(self.rows),
             "leftOut": list(self.left_out),
+            "statisticalAlarms": [alarm.as_document() for alarm in self.statistical_alarms],
         }
 
 
@@ -788,7 +792,8 @@ def export_clone(
 ) -> ExportReport:
     """Write the clone in *clone_dir*, as of tick *through* (its committed tick by default), as a run under *to*.
 
-    The run is ``<to>/runs/<run id>``. A clone that does not verify is refused (``FLX-3407``), as
+    The run is ``<to>/runs/<run id>``. A clone that does not hold is refused (``FLX-3407``); one whose rows
+    hold and whose statistical lines do not is exported, and the report names the lines. Also refused
     is a target run directory that exists, a target that is or lies under the clone or the recorded
     run, and one a failed write leaves unusable (:class:`CloneExportError`); a link anywhere is
     ``FLX-2118``. Nothing is written until the clone, the history and the target have all held, and
@@ -804,7 +809,7 @@ def export_clone(
         keep_steps=True,
     )
     report = held.report
-    if not report.ok:
+    if not report.holds:
         raise FluxError(FLX_3407, _why(report))
     recorded = RunLayout.for_state_dir(
         Path(held.state_dir) if held.state_dir is not None else _DEFAULT_STATE,
@@ -846,4 +851,5 @@ def export_clone(
         run_dir=str(layout.run_dir),
         rows=rows,
         left_out=tuple(left_out),
+        statistical_alarms=report.statistical_alarms,
     )
