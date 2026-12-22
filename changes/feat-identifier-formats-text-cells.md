@@ -12,4 +12,6 @@
 
 - `fluxsim init` lists every identifier column whose contract declares an `identifierFormat`, at
   equal shares, so a new bundle of such a contract generates those columns in their format instead
-  of as 32 hex digits. A contract without a format gives the bundle it gave before.
+  of as 32 hex digits. A contract without a format gives the bundle it gave before, and a format
+  the engine cannot use leaves its column out rather than stopping `init`, and the report names
+  the column and the reason.

@@ -145,6 +145,7 @@ from flux_engine.generator.history import (
 )
 from flux_engine.generator.identifier_formats import (
     check_formats_applied,
+    refuse_unformattable,
     with_identifier_formats,
 )
 from flux_engine.generator.plugin import PluginExpose, check_rows, generate_values, request_of
@@ -1910,6 +1911,7 @@ def check_relations_declared(
     """
     counter_based = _kernels.new_plan_is_counter_based()
     version = GENERATOR_VERSION_2 if counter_based else GENERATOR_VERSION
+    _refuse_listed_columns(resolved_emits, plugins or {}, where=sim_id)
     planned: List[_PlannedEmit] = []
     for resolved in resolved_emits:
         plugin = (plugins or {}).get(resolved.expose_id)
@@ -3821,8 +3823,31 @@ def _refuse_undrawn_formats(resolved: ResolvedEmit, *, drawn: bool, where: str) 
         )
 
 
+def _refuse_listed_columns(
+    resolved_emits: Sequence[ResolvedEmit], plugins: Mapping[str, PluginExpose], *, where: str
+) -> None:
+    """Refuse what no plan accepts of the listed columns, whatever rows the emits have (``FLX-3105``).
+
+    ``validate`` lays no table out when an emit's rows follow from the run, so each emit's listed
+    columns are held to what their contract and statistics say before any plan is built.
+    """
+    for resolved in resolved_emits:
+        entries = _formats_of(resolved, where=where)
+        if not entries:
+            continue
+        _refuse_undrawn_formats(resolved, drawn=resolved.expose_id in plugins, where=where)
+        expose = resolved.compile_planned()
+        statistics = statistics_from_fidelity(expose, resolved.fidelity)
+        refuse_unformattable(
+            [(column, statistics[column.name]) for column in expose.columns],
+            entries,
+            related=_related_of(resolved),
+            where=where,
+        )
+
+
 def _check_formats(planned_emits: Sequence[_PlannedEmit], *, where: str) -> None:
-    """Refuse (``FLX-3105``) a listed column that something other than its format sets."""
+    """Refuse a listed column that something other than its format sets, or that lacks room."""
     for planned in planned_emits:
         if planned.plan is not None:
             check_formats_applied(planned.plan, where=where)

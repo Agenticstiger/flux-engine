@@ -306,6 +306,9 @@ before it. The prefix `LEGACY-` is written `LEG\ACY-`.
 
 A label that is no pattern of the format is refused, and the message lists the labels to copy.
 
+A format the engine cannot use never stops `init`. The column generates as it does without a format,
+and the report names it and the reason under `assumed`.
+
 ## 5. Run it, check it, ship it
 
 Before the run, check the bundle against the profile it pins. Plain `fluxsim validate` reads no

@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import pytest
+import yaml
 
 from flux_engine.author.children import _open_edge
 from flux_engine.cli._init import run_init
@@ -39,7 +40,7 @@ from flux_engine.stages.run import run
 from flux_engine.stages.verify import verify
 from tests.bundles import init_from_texts
 
-from ._written import plan_written, simulation_of
+from ._written import plan_written
 from .test_children import (
     BINS,
     CONTRACT,
@@ -61,7 +62,8 @@ SHOP = ("shop.fluid.yaml", "shop.profile.json")
 
 
 def _namespace(tmp_path: Path) -> Dict[str, Any]:
-    block: Dict[str, Any] = simulation_of(tmp_path / "bundle")["extensions"][NAMESPACE]
+    text = (tmp_path / "bundle" / "simulation.flux.yml").read_text(encoding="utf-8")
+    block: Dict[str, Any] = yaml.safe_load(text)["extensions"][NAMESPACE]
     return block
 
 

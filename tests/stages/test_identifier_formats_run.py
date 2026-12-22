@@ -10,7 +10,6 @@ key. The tests change its text, or that of the subscriptions fixtures, for the s
 
 from __future__ import annotations
 
-import json
 import re
 import shutil
 from collections import Counter
@@ -28,15 +27,20 @@ from flux_engine.seam.emit import seam_digests
 from flux_engine.seam.identifiers import format_expression, patterns_of
 from flux_engine.seam.resolve import FLX_3105, load_bundle, resolve_all_emits
 from flux_engine.stages import pipeline
-from flux_engine.stages.apply import apply, load_recorded_plan
-from flux_engine.stages.layout import RunLayout
+from flux_engine.stages.apply import load_recorded_plan
 from flux_engine.stages.plan import plan
 from flux_engine.stages.replay import replay
 from flux_engine.stages.validate import validate
 from flux_engine.stages.verify import verify
 
 from ._fleet import run_bundle
-from ._same_run import assert_shares_join_to_the_run, plan_naming
+from ._same_run import (
+    assert_same_run_at_one_and_four_jobs,
+    assert_shares_join_to_the_run,
+    plan_naming,
+)
+from .test_conditional_links_run import _tables
+from .test_declared_range_replay import recorded_digest
 
 pytestmark = pytest.mark.integration
 
@@ -72,15 +76,6 @@ def _edited(
 def _column(document: Mapping[str, Any], expose: str, column: str) -> Dict[str, Any]:
     held = next(e for e in document["exposes"] if e["exposeId"] == expose)
     return next(c for c in held["contract"]["schema"] if c["name"] == column)
-
-
-def _tables(outcome: pipeline.PipelineResult) -> Dict[str, List[Dict[str, Any]]]:
-    return {
-        emit.resolved.expose_id: [
-            dict(zip(emit.expose.column_names, row, strict=True)) for row in emit.rows
-        ]
-        for emit in outcome.emits
-    }
 
 
 def _expression(document: Mapping[str, Any], expose: str, column: str) -> "re.Pattern[str]":
@@ -123,30 +118,16 @@ def test_every_foreign_key_holds_a_formatted_key_of_its_parent(library: Any) -> 
     assert {row["member_id"] for row in library["loan"]} <= members
 
 
-def _bytes_of(state: Path, run_id: str) -> Dict[str, bytes]:
-    folder = RunLayout.for_state_dir(state, run_id).emit_path("branch").parent
-    return {path.name: path.read_bytes() for path in sorted(folder.iterdir())}
-
-
 @pytest.fixture(scope="module")
 def applied(tmp_path_factory: pytest.TempPathFactory) -> Any:
     state = tmp_path_factory.mktemp("library") / ".flux"
-    planned = plan(LIBRARY, state_dir=state, kernel="0.2.0")
-    assert planned.success, planned.stderr
-    run_id = str(planned.artifacts["run_id"])
-    done = apply(LIBRARY, run_id=run_id, state_dir=state, auto_plan=False)
-    assert done.success, done.stderr
-    return state, run_id, done
+    return state, run_bundle(LIBRARY, state)
 
 
-def test_the_jobs_and_the_seed_move_no_identifier(applied: Any, tmp_path: Path) -> None:
-    state, run_id, _done = applied
-    four = plan(LIBRARY, state_dir=tmp_path / "four", kernel="0.2.0", jobs=4)
-    assert four.success and four.artifacts["run_id"] == run_id
-    assert apply(
-        LIBRARY, run_id=run_id, state_dir=tmp_path / "four", auto_plan=False, jobs=4
-    ).success
-    assert _bytes_of(tmp_path / "four", run_id) == _bytes_of(state, run_id)
+def test_four_jobs_write_what_one_job_writes() -> None:
+    """At ten times the rows, so that the tables are shared out among worker processes."""
+    one, _four = assert_same_run_at_one_and_four_jobs(LIBRARY, kernel=KERNEL_V2, scale=Decimal(10))
+    assert {emit.resolved.expose_id: len(emit.rows) for emit in one.emits}["loan"] == 12_000
 
 
 @pytest.mark.parametrize("count", [2, 5])
@@ -187,11 +168,11 @@ def test_a_pattern_past_its_capacity_is_refused_at_plan(tmp_path: Path) -> None:
 
 
 def test_replay_reproduces_the_run(applied: Any) -> None:
-    state, run_id, done = applied
+    state, layout = applied
     again = replay(
         LIBRARY,
-        run_id=run_id,
-        assert_digest=str(done.artifacts["run_digest"]),
+        run_id=layout.run_id,
+        assert_digest=recorded_digest(state, layout.run_id),
         state_dir=state,
         jobs=4,
     )
@@ -201,24 +182,18 @@ def test_replay_reproduces_the_run(applied: Any) -> None:
 # --- what the plan records ----------------------------------------------------------------------
 
 
-def _plan_document(bundle: Path, state: Path) -> Dict[str, Any]:
-    planned = plan(bundle, state_dir=state, kernel="0.2.0", stage=False)
-    assert planned.success, planned.stderr
-    layout = RunLayout.for_state_dir(state, str(planned.artifacts["run_id"]))
-    document: Dict[str, Any] = json.loads(layout.plan_path.read_text(encoding="utf-8"))
-    return document
-
-
-def test_the_plan_says_how_its_formats_are_laid_out_only_when_it_has_one(tmp_path: Path) -> None:
-    assert _plan_document(LIBRARY, tmp_path / "a")["identifierFormats"] == "permuted"
+def test_the_plan_says_how_its_formats_are_laid_out_only_when_it_has_one(
+    applied: Any, tmp_path: Path
+) -> None:
+    _state, layout = applied
+    assert load_recorded_plan(layout)["identifierFormats"] == "permuted"
     unlisted = _edited(LIBRARY, tmp_path / "b", simulation=lambda space: space.pop("identifiers"))
-    assert "identifierFormats" not in _plan_document(unlisted, tmp_path / "c")
+    assert "identifierFormats" not in load_recorded_plan(run_bundle(unlisted, tmp_path / "c"))
 
 
 def test_a_plan_that_lays_its_formats_out_another_way_is_refused(applied: Any) -> None:
-    state, run_id, _done = applied
-    recorded = RunLayout.for_state_dir(state, run_id)
-    moved = plan_naming(state, recorded, "identifierFormats", "shuffled")
+    state, layout = applied
+    moved = plan_naming(state, layout, "identifierFormats", "shuffled")
     with pytest.raises(FluxError, match="FLX-2102.*identifierFormats 'shuffled'.*'permuted'"):
         load_recorded_plan(moved)
 
@@ -392,6 +367,57 @@ def test_a_column_copied_from_a_history_is_listed_on_the_history(tmp_path: Path)
     assert not refused.success and "takes its values elsewhere (version)" in refused.stderr
 
 
+def test_validate_refuses_a_listing_wherever_the_emit_stands(tmp_path: Path) -> None:
+    """``subscription_change`` follows an emit whose rows its history gives, so no table is laid out."""
+
+    def contract(document: Dict[str, Any]) -> None:
+        _column(document, "subscription_change", "event_id")["identifierFormat"] = [
+            {"mask": "9999999"}
+        ]
+
+    def lists(space: Dict[str, Any]) -> None:
+        space["identifiers"] = {"subscription_change": {"event_id": {}}}
+
+    checked = validate(_edited(PROJECTIONS, tmp_path / "bundle", contract, lists))
+    assert not checked.success
+    assert "is INT; a format" in str(checked.artifacts.get("problems") or checked.stderr)
+
+
+def test_validate_refuses_a_listing_of_an_emit_nothing_is_drawn_for(tmp_path: Path) -> None:
+    bundle = _edited(
+        LIBRARY, tmp_path / "b", simulation=lambda space: space["emits"]["branch"].pop("fidelity")
+    )
+    checked = validate(bundle)
+    assert not checked.success
+    assert "declares no fidelity block" in str(checked.artifacts.get("problems") or checked.stderr)
+
+
+def test_a_projected_emit_is_held_to_the_rows_it_derives_and_not_to_a_guess(
+    tmp_path: Path,
+) -> None:
+    """Only ending entities write a ``d``: fewer rows than the entities it is first planned at."""
+
+    def contract(document: Dict[str, Any]) -> None:
+        _texts(document)
+        _column(document, "subscription_change", "event_id")["identifierFormat"] = [{"mask": "99"}]
+
+    def lists(space: Dict[str, Any]) -> None:
+        _list_texts(space)
+        (entry,) = space["history"]
+        entry.update({"entities": 180, "end": {"mode": "closeLast", "share": "0.2"}})
+        entry["versions"] = {"bins": ["1", "2"], "binWeights": ["1"]}
+        space["emits"]["subscription_version"]["rows"] = 180
+        space["identifiers"].pop("subscription_version")
+        (events,) = space["events"]
+        events.update({"on": ["d"]})
+        events.pop("after")
+
+    bundle = _edited(PROJECTIONS, tmp_path / "bundle", contract, lists)
+    rows = _tables(pipeline.execute(bundle, kernel=KERNEL_V2))["subscription_change"]
+    assert 0 < len(rows) <= 100
+    assert len({row["event_id"] for row in rows}) == len(rows)
+
+
 def test_kernel_0_1_0_refuses_the_key_by_name(tmp_path: Path) -> None:
     refused = plan(LIBRARY, state_dir=tmp_path, kernel="0.1.0")
     assert not refused.success
@@ -412,8 +438,8 @@ def _formats_of(result: Any) -> Dict[str, Any]:
 
 
 def test_verify_holds_each_listed_column_to_its_format(applied: Any) -> None:
-    state, run_id, _done = applied
-    result = verify(LIBRARY, run_id=run_id, state_dir=state)
+    state, layout = applied
+    result = verify(LIBRARY, run_id=layout.run_id, state_dir=state)
     assert result.success, result.stderr
     found = _formats_of(result)
     assert set(found) == {
@@ -428,10 +454,8 @@ def test_a_declared_format_the_simulation_does_not_list_is_reported_and_fails_no
     tmp_path: Path,
 ) -> None:
     bundle = _edited(LIBRARY, tmp_path / "b", simulation=lambda space: space.pop("identifiers"))
-    planned = plan(bundle, state_dir=tmp_path / "s", kernel="0.2.0")
-    run_id = str(planned.artifacts["run_id"])
-    assert apply(bundle, run_id=run_id, state_dir=tmp_path / "s", auto_plan=False).success
-    result = verify(bundle, run_id=run_id, state_dir=tmp_path / "s")
+    layout = run_bundle(bundle, tmp_path / "s")
+    result = verify(bundle, run_id=layout.run_id, state_dir=tmp_path / "s")
     assert result.success, result.stderr
     row = _formats_of(result)["branch.branch_id.identifierFormat"]
     assert (row["enforced"], row["met"], row["satisfied"], row["total"]) == (False, None, 0, 40)

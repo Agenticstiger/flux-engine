@@ -92,10 +92,57 @@ def test_a_history_with_a_formatted_natural_key_goes_on_with_its_entities_keys(
     assert streamed and streamed <= genesis
 
 
-def test_a_stream_whose_own_key_follows_a_format_is_refused_by_name(tmp_path: Path) -> None:
-    bundle = prepare(tmp_path, contract=_formatted_events, simulation=_list_events)
+def _refused(tmp_path: Path, contract: Any, simulation: Any) -> str:
+    bundle = prepare(tmp_path, contract=contract, simulation=simulation)
     refused = plan(bundle, state_dir=tmp_path / "state")
     assert not refused.success
-    assert "FLX-3403" in refused.stderr
-    assert EVENTS in refused.stderr and "event_id" in refused.stderr
-    assert "a key that follows an identifier format is not" in " ".join(refused.stderr.split())
+    return " ".join(refused.stderr.split())
+
+
+def test_a_stream_whose_own_key_follows_a_format_is_refused_by_name(tmp_path: Path) -> None:
+    said = _refused(tmp_path, _formatted_events, _list_events)
+    assert "FLX-3403" in said and EVENTS in said and "event_id" in said
+    assert "values are dealt over the rows genesis has" in said
+
+
+@pytest.mark.parametrize("entity", [None, "unique"], ids=["marked", "a second key"])
+def test_a_formatted_column_of_a_stream_is_refused_at_plan_and_not_mid_run(
+    tmp_path: Path, entity: Any
+) -> None:
+    """A continued row is drawn at row ``N + p``, which no layout over ``N`` rows holds."""
+
+    def ticket(document: Dict[str, Any]) -> None:
+        held = next(e for e in document["exposes"] if e["exposeId"] == EVENTS)
+        held["contract"]["schema"].append(
+            {
+                "name": "ticket",
+                "type": "STRING",
+                "required": True,
+                "semanticType": "identifier",
+                "identifierFormat": [{"mask": "999999"}],
+            }
+        )
+        if entity is not None:
+            held["semantics"]["entities"].append(
+                {"name": "ticket", "type": entity, "expr": "ticket"}
+            )
+
+    def listed(document: Dict[str, Any]) -> None:
+        document["extensions"][NAMESPACE]["identifiers"] = {EVENTS: {"ticket": {}}}
+
+    said = _refused(tmp_path, ticket, listed)
+    assert "FLX-3403" in said and "ticket" in said and "take it off the identifiers list" in said
+
+
+def test_a_history_whose_own_key_follows_a_format_is_told_why(tmp_path: Path) -> None:
+    def versions(document: Dict[str, Any]) -> None:
+        _column(document, HISTORY, "vehicle_sk").update(
+            {"type": "STRING", "identifierFormat": [{"mask": "999999"}]}
+        )
+
+    def listed(document: Dict[str, Any]) -> None:
+        document["extensions"][NAMESPACE]["identifiers"] = {HISTORY: {"vehicle_sk": {}}}
+
+    said = _refused(tmp_path, versions, listed)
+    assert "FLX-3403" in said and "vehicle_sk" in said
+    assert "a key that follows an identifier format is not" in said

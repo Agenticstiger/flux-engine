@@ -81,10 +81,13 @@ def test_a_pattern_at_its_capacity_holds_every_value_once() -> None:
     assert sorted(_all(layout)) == [f"{p}{d}" for p in "BC" for d in range(10)]
 
 
-def test_one_row_past_the_capacity_is_refused_by_its_own_code() -> None:
-    with pytest.raises(FluxError, match="takes 11 of the 21 rows .* holds 10 values") as refused:
-        _layout([("B9", "0.5"), ("C9", "0.5")], 21)
-    assert refused.value.code.code == "FLX-3422"
+def test_a_row_past_its_patterns_capacity_is_refused_by_its_own_code_on_either_path() -> None:
+    """The layout itself is made: a projected emit is laid out at a guess of its rows first."""
+    layout = _layout([("B9", "0.5"), ("C9", "0.5")], 21)
+    for read in (lambda: _all(layout), lambda: [layout.value_at(row) for row in range(21)]):
+        with pytest.raises(FluxError, match="takes 11 of the 21 rows .* holds 10 values") as said:
+            read()
+        assert said.value.code.code == "FLX-3422"
 
 
 def test_a_pattern_the_permutation_cannot_cover_is_refused() -> None:

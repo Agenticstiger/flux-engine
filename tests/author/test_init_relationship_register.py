@@ -32,8 +32,6 @@ from tests.author.test_init_relationship_settings import (
     _profile,
 )
 
-from ._written import simulation_of
-
 pytestmark = pytest.mark.integration
 
 #: Where the garden's rule sits in the Simulation, as a register pointer.
@@ -61,8 +59,8 @@ def _init(tmp_path: Path, profile: Dict[str, Any]) -> Any:
 
 
 def _register(tmp_path: Path) -> List[Dict[str, Any]]:
-    space = simulation_of(tmp_path / "bundle")["extensions"][NAMESPACE]
-    entries: List[Dict[str, Any]] = space["parameters"]
+    text = (tmp_path / "bundle" / "simulation.flux.yml").read_text(encoding="utf-8")
+    entries: List[Dict[str, Any]] = yaml.safe_load(text)["extensions"][NAMESPACE]["parameters"]
     return entries
 
 

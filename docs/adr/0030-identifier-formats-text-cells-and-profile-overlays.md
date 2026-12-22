@@ -31,9 +31,11 @@ stay Proposed.
   they are bound into `H` alone, as links and the overlay are.
 - **A history's natural key** is laid out over its entities, not its rows, as it is without a
   format, and a clone goes on with those keys. A clone makes no new value of a format, whose
-  counts are dealt over genesis's rows: a stream whose own key follows one is refused.
-- **`init`'s equal shares** give a pattern no more than its mask has room for, and a column whose
-  patterns together hold fewer values than its rows is not listed.
+  counts are dealt over genesis's rows: a stream with a column of its own that follows one, its
+  key or another, is refused.
+- **`init`'s equal shares** give a pattern no more than its mask has room for. A format never
+  stops `init`: a column whose format the engine cannot use, or whose patterns together hold fewer
+  values than its rows, is not listed and generates as it did.
 - **Format numbers.** Profile 1-3-0, request 1-1-0 and scorecard 1-4-0 shipped without shapes.
   Section 4's statistic takes the next number of each when it is built.
 

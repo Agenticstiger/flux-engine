@@ -31,7 +31,7 @@ from flux_engine.seam.history import history_entries_of
 from flux_engine.seam.projections import EVENTS_KEY, PERIODS_KEY, SNAPSHOTS_KEY
 from flux_engine.stages.plan import plan
 
-from ._written import plan_written, resolved_emits, simulation_of
+from ._written import plan_written, resolved_emits
 from .test_history_init import (
     TIER,
     _bins,
@@ -483,7 +483,8 @@ def test_a_contract_range_ending_in_year_9999_leaves_the_window_plannable(
 
 
 def _namespace_spec(tmp_path: Path) -> Dict[str, Any]:
-    found: Dict[str, Any] = simulation_of(tmp_path / "bundle")["spec"]
+    text = (tmp_path / "bundle" / "simulation.flux.yml").read_text(encoding="utf-8")
+    found: Dict[str, Any] = yaml.safe_load(text)["spec"]
     return found
 
 

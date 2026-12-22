@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -16,18 +17,19 @@ import yaml
 
 from flux_engine.author.identifier_formats import equal_shares
 from flux_engine.cli._init import run_init
+from flux_engine.generator.identifier_formats import pattern_counts
 from flux_engine.seam.identifiers import patterns_of
 from flux_engine.seam.resolve import FLX_3105
 from flux_engine.stages.run import run
 
-from ._written import bundle_digests, simulation_of
+from .test_init_copula import _block
+from .test_noisy_history_fixture import _digests
 
 pytestmark = pytest.mark.integration
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "library-formats-init"
 CONTRACT = FIXTURE / "library.fluid.yml"
 PROFILE = FIXTURE / "library.profile.json"
-NAMESPACE = "com.agentics.flux/1"
 
 #: The sha256 of each file ``init`` writes for the fixture. A change here changes new bundles whose
 #: contract declares an ``identifierFormat``, and no other.
@@ -42,11 +44,6 @@ WRITTEN: Dict[str, str] = {
 
 def _init(target: Path, contract: Path = CONTRACT) -> Any:
     return run_init(str(target), contract=str(contract), profile=str(PROFILE))
-
-
-def _space(bundle: Path) -> Dict[str, Any]:
-    found: Dict[str, Any] = simulation_of(bundle)["extensions"][NAMESPACE]
-    return found
 
 
 @pytest.fixture(scope="module")
@@ -72,11 +69,11 @@ def _edited(tmp_path: Path, change: Any) -> Path:
 
 
 def test_the_files_init_writes_are_the_pinned_ones(bundle: Path) -> None:
-    assert bundle_digests(bundle.parent) == WRITTEN
+    assert _digests(bundle) == WRITTEN
 
 
 def test_every_identifier_that_declares_a_format_is_listed_at_equal_shares(bundle: Path) -> None:
-    assert _space(bundle)["identifiers"] == {
+    assert _block(bundle.parent)["identifiers"] == {
         "branch": {"branch_id": {"shares": {"LIB999": "0.5", "\\AN\\X999": "0.5"}}},
         "member": {
             "member_id": {"shares": {"M-A9999X": "0.5", "LEG\\ACY-A9-99AA": "0.5"}},
@@ -86,7 +83,7 @@ def test_every_identifier_that_declares_a_format_is_listed_at_equal_shares(bundl
 
 
 def test_every_share_is_registered_as_a_default(bundle: Path) -> None:
-    entries = [e for e in _space(bundle)["parameters"] if "/identifiers/" in e["pointer"]]
+    entries = [e for e in _block(bundle.parent)["parameters"] if "/identifiers/" in e["pointer"]]
     assert [entry["pointer"].rpartition("/identifiers/")[2] for entry in entries] == [
         "branch/branch_id/shares",
         "member/member_id/shares",
@@ -119,7 +116,7 @@ def test_a_contract_without_a_format_writes_no_key(tmp_path: Path) -> None:
             column.pop("identifierFormat", None)
 
     assert _init(tmp_path / "b", _edited(tmp_path, drop)).exit_code == 0
-    space = _space(tmp_path / "b")
+    space = _block(tmp_path, "b")
     assert "identifiers" not in space
     assert not [entry for entry in space["parameters"] if "/identifiers/" in entry["pointer"]]
 
@@ -134,7 +131,7 @@ def test_a_foreign_key_a_plain_column_and_a_format_too_small_are_not_listed(tmp_
 
     written = _init(tmp_path / "b", _edited(tmp_path, change))
     assert written.exit_code == 0, written.stderr
-    listed = _space(tmp_path / "b")["identifiers"]
+    listed = _block(tmp_path, "b")["identifiers"]
     assert {name: set(columns) for name, columns in listed.items()} == {
         "branch": {"branch_id"},
         "member": {"card_code"},
@@ -146,6 +143,70 @@ def _shares(masks: List[str], rows: Any) -> Any:
     return equal_shares(patterns_of(declared, where="f", code=FLX_3105), rows)
 
 
+def _format(expose: str, name: str, declared: Any, **others: Any) -> Any:
+    def change(columns: Any) -> None:
+        columns[expose, name].update({"identifierFormat": declared, **others})
+
+    return change
+
+
+@pytest.mark.parametrize(
+    ("left", "declared", "others", "said"),
+    [
+        (("loan", "loan_id"), [{"mask": "999999"}], {}, "the column is no string"),
+        (("branch", "branch_id"), [{"mask": "999"}], {"type": "uuid"}, "the column is a UUID"),
+        (("branch", "city"), [{"mask": "AAA"}], {}, "the column is no identifier"),
+        (("member", "card_code"), [{"mask": "---"}], {}, "holds no symbol"),
+        (("member", "card_code"), [{"mask": "XX"}, {"mask": "99"}], {}, "share a value"),
+        (("member", "card_code"), [{"mask": "X" * 64}], {}, "more than 2^256 values"),
+        (("member", "card_code"), [{"mask": "99"}], {}, "hold 100 values and the column may need"),
+    ],
+    ids=["INT", "UUID", "no identifier", "no symbol", "overlapping", "past 2^256", "too few"],
+)
+def test_a_format_the_engine_cannot_use_never_stops_init_and_the_report_says_why(
+    tmp_path: Path, left: Any, declared: Any, others: Any, said: str
+) -> None:
+    """Each of these contracts gave a bundle before the engine read formats, and still does."""
+    expose, column = left
+    written = _init(tmp_path / "b", _edited(tmp_path, _format(expose, column, declared, **others)))
+    assert written.exit_code == 0, written.stderr
+    (line,) = [item for item in written.stdout.splitlines() if "that is not generated:" in item]
+    assert line.startswith(f"  - {column}: The contract declares an identifierFormat")
+    assert said in line
+    listed = _block(tmp_path, "b")["identifiers"]
+    assert column not in listed.get(expose, {})
+    assert listed["member"].keys() >= {"member_id"}
+
+
+def test_a_format_left_out_is_no_gap_of_the_profile(tmp_path: Path) -> None:
+    """``--strict`` refuses for what the profile lacks, so it counts what it counted before."""
+    plain = _edited(tmp_path, lambda columns: None)
+    before = run_init(
+        str(tmp_path / "a"), contract=str(plain), profile=str(PROFILE), strict=True
+    ).stderr
+    formatted = _edited(tmp_path, _format("branch", "city", [{"mask": "AAA"}]))
+    after = run_init(
+        str(tmp_path / "b"), contract=str(formatted), profile=str(PROFILE), strict=True
+    ).stderr
+    assert "assumptions standing in" in before
+    assert after == before
+
+
+def test_a_natural_entity_with_no_history_is_left_as_it_was(tmp_path: Path) -> None:
+    """A plan lays a natural key out over a history's entities, so without one it is no key."""
+    document = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
+    branch = next(e for e in document["exposes"] if e["exposeId"] == "branch")
+    city = next(c for c in branch["contract"]["schema"] if c["name"] == "city")
+    city["identifierFormat"] = [{"mask": "AAA"}]
+    branch["semantics"]["entities"].append({"name": "city", "type": "natural", "expr": "city"})
+    path = tmp_path / "library.fluid.yml"
+    path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    written = _init(tmp_path / "b", path)
+    assert written.exit_code == 0, written.stderr
+    assert "city" not in _block(tmp_path, "b")["identifiers"]["branch"]
+    assert "  - city: The contract declares an identifierFormat that is not" in written.stdout
+
+
 def test_equal_shares_add_up_to_one_and_leave_no_pattern_past_its_room() -> None:
     assert _shares(["D9", "B9", "C9"], None) == {
         "D9": "0.333334",
@@ -154,4 +215,15 @@ def test_equal_shares_add_up_to_one_and_leave_no_pattern_past_its_room() -> None
     }
     assert _shares(["K9", "L999", "M999"], 100) == {"K9": "0.1", "L999": "0.45", "M999": "0.45"}
     assert _shares(["K9", "L9"], 20) == {"K9": "0.5", "L9": "0.5"}
-    assert _shares(["K9", "L9"], 21) is None
+
+
+@pytest.mark.parametrize("rows", [11, 109, 110, 1_110, 1_109, 987_654])
+def test_dealing_the_rows_by_the_shares_overfills_no_pattern(rows: int) -> None:
+    masks = ["K9", "L99", "M999", "N999999"]
+    capacities = [10, 100, 1_000, 1_000_000]
+    for count in range(1, len(masks) + 1):
+        if sum(capacities[:count]) >= rows:
+            exact = [Fraction(share) for share in _shares(masks[:count], rows).values()]
+            dealt = pattern_counts(rows, exact)
+            assert sum(exact) == 1 and sum(dealt) == rows
+            assert all(d <= c for d, c in zip(dealt, capacities, strict=False))

@@ -211,6 +211,7 @@ def check_events_plan(emit: str, plan: Any) -> None:
 
     * a column a generator plugin makes (its values come for the whole emit's rows);
     * a column under ``allocation: exact`` (its classes are counted over the row count);
+    * a column that follows an identifier format (its values are dealt over genesis's rows);
     * a rule that holds a window over siblings (its partition is the whole emit, so a continued
       row would move a genesis row's value);
     * a rule that reads ``spec.timeBounds.end``: a ``within`` entry and a period read the window,
@@ -232,6 +233,14 @@ def check_events_plan(emit: str, plan: Any) -> None:
             "the column declares allocation exact, which reads the row count, so a continued "
             "emit cannot hold it",
         )
+    for column_plan in plan.columns:
+        if column_plan.format is not None:
+            raise refuse(
+                emit,
+                column_plan.column.name,
+                "the column follows an identifier format, whose values are dealt over the rows "
+                "genesis has, so a continued row has none; take it off the identifiers list",
+            )
     for rule in () if plan.rules is None else plan.rules.rules:
         name = rule.column or rule.id
         if rule.windowed:

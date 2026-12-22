@@ -334,8 +334,8 @@ refused before a row is made (`FLX-3422`). The label `["format", ...]` is new an
 so section 12 holds: a bundle without the key keeps every byte. Kernel `0.1.0` refuses the key (`FLX-3105`).
 
 A clone (section 8.8) makes no new value of a format, whose counts are dealt over genesis's rows: a history whose
-natural key follows one goes on with its entities' keys, and a stream whose own key follows one is refused
-(`FLX-3403`).
+natural key follows one goes on with its entities' keys, and a continued stream with a column of its own that follows
+one, its key or another, is refused (`FLX-3403`).
 
 ## 7. `permute/2` (replaces the round function of KERNEL-SPEC §4.1)
 

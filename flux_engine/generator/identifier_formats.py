@@ -24,7 +24,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
-from typing import TYPE_CHECKING, AbstractSet, Any, Dict, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, AbstractSet, Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -34,9 +34,10 @@ from flux_engine.core.errors import FluxError, register
 from flux_engine.core.lrm import largest_remainder
 from flux_engine.core.permute import PERMUTE_MAX_DOMAIN, permute2
 from flux_engine.core.seedtree import digest_bytes, key_label
-from flux_engine.generator.families import ColumnType
+from flux_engine.generator.families import is_identifier
 from flux_engine.generator.paths import GENERATOR_RULE_PATH_SHAPE, generator_rule_path
-from flux_engine.seam.contract import LogicalKind
+from flux_engine.generator.statistics import ColumnStatistics
+from flux_engine.seam.contract import CompiledColumn, LogicalKind
 from flux_engine.seam.identifiers import IDENTIFIERS_KEY, IdentifierEntry, Pattern
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -49,6 +50,7 @@ __all__ = [
     "PatternRun",
     "check_formats_applied",
     "formatted_layout",
+    "refuse_unformattable",
     "with_identifier_formats",
 ]
 
@@ -59,9 +61,12 @@ FLX_3422 = register(
     "`identifierFormat`, and no two rows share one. Each pattern gets its share of the rows, so a "
     "pattern whose share is more rows than its mask holds values would have to repeat one: `999` "
     "holds 1,000 values. The message names the column, the pattern, its rows and its values. "
-    "Lengthen the mask in the contract, move share to a pattern with room, or lower the rows. A "
-    "pattern of more than 2^256 values is refused with this code too, since the permutation that "
-    "keeps its values apart covers no more.",
+    "Give the mask more room in the contract, move share to a pattern with room, or take the "
+    "column off the `identifiers` list, and it generates as an identifier without a format. "
+    "`fluxsim init` can write such a list for a table projected from a history: it judges the "
+    "room by the rows the profile publishes, and the run derives its own. A pattern of more than "
+    "2^256 values is refused with this code too, since the permutation that keeps its values "
+    "apart covers no more.",
 )
 
 _NUL = b"\x00"
@@ -120,7 +125,10 @@ class FormattedKey:
         # The last run that starts at or before the position: an empty run starts where the
         # next one does, so it is found only when it is the last of all, which no position reaches.
         run = self.runs[bisect_right(self.starts, position) - 1]
-        return run.pattern.text(permute2(run.key, run.space, position - run.start))
+        rank = position - run.start
+        if rank >= run.space:
+            raise _without_room(run, self.rows)
+        return run.pattern.text(permute2(run.key, run.space, rank))
 
     def values_at(self, rows: "np.ndarray") -> List[str]:
         """:meth:`value_at` of each of *rows*, a pattern at a time."""
@@ -130,6 +138,8 @@ class FormattedKey:
         for index, run in enumerate(self.runs):
             at = np.nonzero(held == index)[0]
             if at.shape[0]:
+                if run.count > run.space:
+                    raise _without_room(run, self.rows)
                 found[at] = _texts(run, positions[at] - run.start)
         values: List[str] = found.tolist()
         return values
@@ -140,6 +150,16 @@ class FormattedKey:
             "rows": self.rows,
             "patterns": [{"label": run.pattern.label, "rows": run.count} for run in self.runs],
         }
+
+
+def _without_room(run: PatternRun, rows: int, where: str = "") -> FluxError:
+    return FluxError(
+        FLX_3422,
+        f"{where}pattern {run.pattern.label!r} takes {run.count} of the {rows} rows by its share "
+        f"and holds {run.space} values. Give the mask more room in the contract, move share to "
+        "another pattern, or take the column off the identifiers list, and it generates without "
+        "a format",
+    )
 
 
 def _texts(run: PatternRun, ranks: "np.ndarray") -> List[str]:
@@ -189,20 +209,23 @@ def _format_key(plan: "GeneratorPlan", *parts: str) -> bytes:
 def formatted_layout(
     plan: "GeneratorPlan", column: str, declared: ColumnFormat, rows: int
 ) -> FormattedKey:
-    """The layout of *column* over *rows* rows, or ``FLX-3422`` for a pattern without the room."""
+    """The layout of *column* over *rows* rows.
+
+    Refused with ``FLX-3422``: a pattern of more values than the permutation covers. A pattern
+    without the room for its rows is laid out, and refused by :func:`check_formats_applied` or by
+    the first row that asks for a value: a projected emit is planned at a guess of its rows before
+    they are derived, and a guess past the room refuses nothing.
+    """
     counts = pattern_counts(rows, declared.entry.shares)
     runs: List[PatternRun] = []
     start = 0
     for pattern, count in zip(declared.entry.patterns, counts, strict=True):
         space = pattern.capacity
-        where = f"expose {plan.expose.expose_id!r} column {column!r} pattern {pattern.label!r}"
         if space > PERMUTE_MAX_DOMAIN:
-            raise FluxError(FLX_3422, f"{where} holds more than 2^256 values; shorten its mask")
-        if count > space:
             raise FluxError(
                 FLX_3422,
-                f"{where} takes {count} of the {rows} rows by its share and holds {space} values; "
-                "lengthen its mask, move share to another pattern, or lower the rows",
+                f"expose {plan.expose.expose_id!r} column {column!r} pattern {pattern.label!r} "
+                "holds more than 2^256 values; shorten its mask",
             )
         key = _format_key(plan, column, "pattern", pattern.label)
         runs.append(PatternRun(pattern, key, start, count, space))
@@ -218,21 +241,38 @@ def _refuse(where: str, column: str, reason: str) -> FluxError:
     )
 
 
-def _not_an_identifier(column_plan: "ColumnPlan", related: bool) -> Optional[str]:
+def _not_an_identifier(
+    column: CompiledColumn, statistics: ColumnStatistics, related: bool
+) -> Optional[str]:
     """Why the column cannot take a format, as its contract and statistics declare it."""
-    column = column_plan.column
     if column.logical_type.kind is not LogicalKind.STRING:
         return f"is {column.type_name}; a format is a string column's"
     if column.declared_type.strip().lower() in ("uuid", "uniqueidentifier", "guid"):
         return "is a UUID, whose form its type gives"
-    if column_plan.statistics.identifier_length is not None:
+    if statistics.identifier_length is not None:
         return "declares an identifierLength; its format gives each value's length, so drop it"
-    if not related and column_plan.column_type is not ColumnType.IDENTIFIER:
+    if not related and not is_identifier(column, statistics):
         return (
             "is no identifier: it is no key of its expose, declares no `unique` and has no "
             "identifier semanticType or tag"
         )
     return None
+
+
+def refuse_unformattable(
+    columns: Iterable[Tuple[CompiledColumn, ColumnStatistics]],
+    entries: Sequence[IdentifierEntry],
+    *,
+    related: AbstractSet[str],
+    where: str = "",
+) -> None:
+    """Refuse (``FLX-3105``) a listed column that is no string identifier, is a UUID or declares a length."""
+    listed = {entry.column for entry in entries}
+    for column, statistics in columns:
+        if nfc(column.name) in listed:
+            reason = _not_an_identifier(column, statistics, column.name in related)
+            if reason is not None:
+                raise _refuse(f"{where}: " if where else "", nfc(column.name), reason)
 
 
 def with_identifier_formats(
@@ -249,7 +289,8 @@ def with_identifier_formats(
     (:func:`flux_engine.generator.relations.relate_plans`), which knows whether a key covers the
     rows or a history's entities. Refused with ``FLX-3105``: a plan of kernel 0.1.0 or of a
     reference expose, and a column that is no string identifier, is a UUID or declares an
-    ``identifierLength``. A pattern without the room is ``FLX-3422``.
+    ``identifierLength``. Whether each pattern has the room is asked once the rows are settled
+    (:func:`check_formats_applied`).
     """
     if not entries:
         return plan
@@ -259,17 +300,20 @@ def with_identifier_formats(
         raise _refuse(
             prefix, entries[0].column, "kernel 0.2.0 generates; this run is on kernel 0.1.0"
         )
+    refuse_unformattable(
+        [(item.column, item.statistics) for item in plan.columns],
+        entries,
+        related=related,
+        where=where,
+    )
     columns: List["ColumnPlan"] = []
     for column_plan in plan.columns:
         name = nfc(column_plan.column.name)
-        entry = held.pop(name, None)
+        entry = held.get(name)
         if entry is None:
             columns.append(column_plan)
             continue
         keyed = column_plan.column.name in related
-        reason = _not_an_identifier(column_plan, keyed)
-        if reason is not None:
-            raise _refuse(prefix, name, reason)
         declared = ColumnFormat(entry)
         columns.append(
             replace(
@@ -282,7 +326,7 @@ def with_identifier_formats(
 
 
 def check_formats_applied(plan: "GeneratorPlan", *, where: str = "") -> None:
-    """Refuse (``FLX-3105``) a listed column that something other than its format sets.
+    """Refuse a listed column that something else sets (``FLX-3105``) or that lacks room (``FLX-3422``).
 
     Asked of a plan whose relations and projection are attached: a foreign key and a copied column
     hold the value of the row they read, whose own column follows its own format, a rule writes
@@ -309,3 +353,8 @@ def check_formats_applied(plan: "GeneratorPlan", *, where: str = "") -> None:
                 name,
                 f"takes its values elsewhere ({by}); list the column they come from instead",
             )
+        for run in laid_out.runs:
+            if run.count > run.space:
+                raise _without_room(
+                    run, laid_out.rows, f"expose {plan.expose.expose_id!r} column {name!r} "
+                )

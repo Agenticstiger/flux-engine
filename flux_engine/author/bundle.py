@@ -5135,7 +5135,9 @@ def _namespace_block(
     )
     if asof:
         namespace[ASOF_KEY] = asof
-    namespace.update(identifiers_block(contract, keys, namespace, authored, code=FLX_3105))
+    namespace.update(
+        identifiers_block(contract, keys, namespace, authored, reading.profile, code=FLX_3105)
+    )
     return namespace
 
 
