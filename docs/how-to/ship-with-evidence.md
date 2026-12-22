@@ -55,6 +55,8 @@ demo/run/EVIDENCE.md
 
 `flux-manifest.json` lists every other file in the archive with its digest. `EVIDENCE.md` is the report. Read it straight from the archive.
 
+An archive holds at most 10,000 files, and 256 MiB of them before compression. `ship` exits 1 for a run past either and writes no pack, since an archive that large could not be verified. The message says which limit was passed and by how much, and past 256 MiB it names the largest files. When they are the rows, plan the run again with a smaller `--scale`.
+
 ```console
 $ tar xzOf ../out/demo.flux.tgz demo/run/EVIDENCE.md
 # Evidence: demo
@@ -382,7 +384,7 @@ The pack carries the register as `run/parameter-register.json`, and `EVIDENCE.md
 
 ## Use it in CI
 
-Put `--json` before the command name to get one JSON document. The exit status is the gate: 0 when the pack was written, 1 when an emit was withheld. In the JSON, `ok` and `exitCode` repeat it, `artifacts.withheld` lists the withheld exposes, and `artifacts.archive` is the archive path on success.
+Put `--json` before the command name to get one JSON document. The exit status is the gate: 0 when the pack was written, 1 when an emit was withheld or the pack could not be written. In the JSON, `ok` and `exitCode` repeat it, `artifacts.withheld` lists the withheld exposes, and `artifacts.archive` is the archive path on success.
 
 ```console
 $ fluxsim --json ship . --run-id $(ls -t .flux/runs | head -1) -o ../out-e > ../report.json   # exit 1
