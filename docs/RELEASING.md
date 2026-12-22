@@ -127,6 +127,17 @@ The package version is the set of strings below, and only that set.
    The PyPI upload follows once a reviewer signs off on the `pypi` environment
    (see "Publishing to PyPI").
 
+   The seven cells install the versions that `uv.lock` records. A person who installs
+   the wheel gets the newest releases that the ranges allow, so on a tag the packaging
+   job also installs the built wheel that way and smoke-tests it. The whole suite meets
+   the newest releases only in the scheduled runs: `CI` weekly, the accuracy program and
+   the Kafka integration daily. Before you tag, check that the last run of each is green,
+   or dispatch `CI` on the commit with `newest` and `full_matrix`. Also dispatch `CI` on the
+   merge commit with `full_matrix` and without `newest`: otherwise the seven cells run on the
+   locked versions for the first time on the tag. The weekly `CI` run also
+   checks the pin files under `.github/ci` against the OSV advisories. When it fails there,
+   regenerate the file with the command in its `.in` file.
+
 5. **After the tag, bump the site.** The docs site lives in the `Agenticstiger/flux` repository and
    carries the pages of the latest release tag. In that repository:
    - update `scripts/engine-docs.ref` to the new tag;

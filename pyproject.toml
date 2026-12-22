@@ -320,7 +320,7 @@ flux_engine = [
 # (ADR 0009). uv resolves the `flux-stats` requirement above to that member
 # and installs it editable, so `uv sync` and uv.lock cover both. pip reads none
 # of this: an install with pip names the member first,
-# `pip install -e packages/flux-stats -e ".[dev]"`, as CI does. The layout is
+# `pip install -e packages/flux-stats -e ".[dev]"`, as scripts/ci_install.sh does. The layout is
 # the one opentelemetry-python, pydantic (for pydantic-core) and Apache
 # Airflow declare their distributions with.
 [tool.uv.workspace]
@@ -646,6 +646,17 @@ accuracy = [
 # request tier has no use for.
 mutation = [
   "mutmut==3.10.0",
+]
+# MIT. The in-memory Iceberg catalogue of the publishing sinks' tests goes through
+# SQLAlchemy, which pyiceberg does not require. Installed beside the `publish` extra
+# (`make publish-extra`), and listed here so uv.lock records its version too.
+publish-test = [
+  "sqlalchemy>=2.0.18,<3",
+]
+# MIT. The pip of the environments CI jobs build wheels into. The one an interpreter ships can be
+# older than 25.1, the first that reads `--group`, so scripts/ci_install.sh holds them to this one.
+ci-pip = [
+  "pip>=25.1",
 ]
 
 # mutmut reads this table; `mutmut run` is driven by the weekly job in

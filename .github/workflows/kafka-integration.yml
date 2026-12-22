@@ -21,7 +21,17 @@ on:
     # Daily 03:23 UTC, a minute no other workflow in this repository uses.
     - cron: "23 3 * * *"
   workflow_dispatch:
+    inputs:
+      newest:
+        description: "Install the newest releases the ranges allow, as the daily run does"
+        type: boolean
+        default: true
   workflow_call:
+    inputs:
+      newest:
+        description: "Install the newest releases the ranges allow instead of uv.lock."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -36,6 +46,8 @@ env:
   # Same as in ci.yml: a missing sibling FLUX checkout fails a pytest job
   # instead of skipping it.
   FLUX_EXAMPLES_REQUIRED: "1"
+  # The daily run installs the newest releases; a caller gets uv.lock unless it asks.
+  FLUX_DEPS: ${{ (github.event_name == 'schedule' || inputs.newest) && 'newest' || 'locked' }}
   PYTHONUNBUFFERED: "1"
   # CI installs into the runner's own interpreter (see the Makefile).
   BIN: ""
@@ -54,15 +66,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
           cache-dependency-path: |
             flux-engine/pyproject.toml
             flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
 
       - name: Install flux_engine and flux-stats (dev and kafka extras)
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e packages/flux-stats -e ".[dev,kafka]"
+        run: bash scripts/ci_install.sh project --extra dev --extra kafka
 
       # The suite skips itself when Docker is missing; the target fails on a
       # skipped test or on none run, so that cannot pass.
@@ -82,15 +94,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
           cache-dependency-path: |
             flux-engine/pyproject.toml
             flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
 
       - name: Install flux_engine and flux-stats (dev and kafka extras)
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e packages/flux-stats -e ".[dev,kafka]"
+        run: bash scripts/ci_install.sh project --extra dev --extra kafka
 
       # The suite skips itself when Docker is missing; the target fails on a
       # skipped test or on none run, so that cannot pass.

@@ -418,11 +418,11 @@ first release with wheels for the interpreter. That is 1.26.0 for 3.11 and
 under the night's fresh seeds: kernel draws, generator rows, seed-tree
 entropies, and the run digest of one small end-to-end run. A final job
 requires every manifest to be byte-identical. The cells at the NumPy floor
-also run the pinned digest set. `ci.yml` already runs that set at the
-latest NumPy on every pull request and weekly on all seven cells, so it is not
-repeated there. Linux runs nightly. macOS runs weekly, on Mondays (UTC), and
-on demand: label a pull request `accuracy-weekly`, or dispatch the workflow
-with `weekly` set.
+also run the pinned digest set. `ci.yml` runs that set on every pull request at
+the NumPy that `uv.lock` records, and weekly on all seven cells at the newest,
+so the cells at the latest NumPy do not repeat it. Linux runs nightly. macOS
+runs weekly, on Mondays (UTC), and on demand: label a pull request
+`accuracy-weekly`, or dispatch the workflow with `weekly` set.
 
 ### 8. Nightly accuracy and speed
 

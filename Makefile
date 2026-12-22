@@ -11,7 +11,7 @@
 #
 # The workflow does run a handful of commands that are not `make` targets,
 # and none of them is a check. Counted from the workflow at the time of
-# writing, they are: five `pip install -e packages/flux-stats -e ".[dev]"` steps, three assertions
+# writing, they are: the installs (`scripts/ci_install.sh`), three assertions
 # that the sibling FLUX checkout is on disk (a contributor does not need it,
 # see below), one step printing the runner's cpu_count, the upload and the
 # download of the coverage shards' data files, and the `CI gate` job's own
@@ -492,8 +492,10 @@ gate-conform:
 # starter files installs fine and then fails on the first command anyone types.
 #
 # With PKG_LOCK_DIR unset (every local run, and the Packaging job) the build
-# toolchain and the engine's dependencies come from the index, as they always
-# did. The release workflow sets PKG_LOCK_DIR to a directory holding
+# toolchain and the engine's dependencies come from the index. The Packaging job
+# holds them to uv.lock with pip's constraints (scripts/ci_install.sh), except in
+# its scheduled run and in a release's first smoke test, which take the newest.
+# The release workflow sets PKG_LOCK_DIR to a directory holding
 # build-tools.txt and runtime.txt. Then the toolchain is installed from the
 # first with --require-hashes and the wheels are built without build isolation,
 # so the backend is the one that was hashed, and the engine's dependencies are
@@ -606,12 +608,12 @@ lineage-extra:
 # Mirrors the `Publish extra` job. Every other target runs without pyiceberg,
 # deltalake and obstore, so the Iceberg, Delta and object-store sink tests
 # skip. This one needs the `publish` extra plus SQLAlchemy, which pyiceberg's
-# in-memory catalogue uses (`uv sync --extra dev --extra publish` then
-# `uv pip install "sqlalchemy>=2.0.18,<3"`), and fails when a library cannot
+# in-memory catalogue uses (`uv sync --extra dev --extra publish --group
+# publish-test`), and fails when a library cannot
 # be imported or when any of those tests skips, so a mirror run cannot pass by
 # skipping them.
 publish-extra:
-	$(BIN)python -c "import pyarrow, pyiceberg, deltalake, obstore, sqlalchemy" || { echo "publish-extra needs the publish extra and sqlalchemy: uv sync --extra dev --extra publish && uv pip install 'sqlalchemy>=2.0.18,<3'" >&2; exit 1; }
+	$(BIN)python -c "import pyarrow, pyiceberg, deltalake, obstore, sqlalchemy" || { echo "publish-extra needs the publish extra and sqlalchemy: uv sync --extra dev --extra publish --group publish-test" >&2; exit 1; }
 	$(BIN)pytest $(OFFLINE) -m "not slow" -rs --junitxml=$(CI_SCRATCH)/publish-extra.xml tests/sinks/test_iceberg.py tests/sinks/test_delta.py tests/sinks/test_object_targets.py
 	$(BIN)python -c "import sys, xml.etree.ElementTree as E; s = [c.get('name') for c in E.parse('$(CI_SCRATCH)/publish-extra.xml').iter('testcase') if c.find('skipped') is not None]; sys.exit('publish-extra: tests skipped: ' + ', '.join(s)) if s else print('publish-extra: no test skipped')"
 

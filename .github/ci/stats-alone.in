@@ -1,0 +1,13 @@
+# Copyright 2026 Agentics Transformation Limited
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# What the `flux-stats alone` job installs on Python 3.10, one below the floor uv.lock
+# covers, beside the `test` group of packages/flux-stats/pyproject.toml.
+# Regenerate with, naming the day a week ago so a release has had time to be pulled:
+#   uv pip compile .github/ci/stats-alone.in --group packages/flux-stats/pyproject.toml:test \
+#     --universal --python-version 3.10 --exclude-newer YYYY-MM-DD --no-header --no-annotate -o .github/ci/stats-alone.txt
+pip
+build
+setuptools>=84.1.0
+wheel
