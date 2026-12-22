@@ -98,3 +98,4 @@ def test_a_stream_whose_own_key_follows_a_format_is_refused_by_name(tmp_path: Pa
     assert not refused.success
     assert "FLX-3403" in refused.stderr
     assert EVENTS in refused.stderr and "event_id" in refused.stderr
+    assert "a key that follows an identifier format is not" in " ".join(refused.stderr.split())

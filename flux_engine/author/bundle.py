@@ -5135,6 +5135,7 @@ def _namespace_block(
     )
     if asof:
         namespace[ASOF_KEY] = asof
+    namespace.update(identifiers_block(contract, keys, namespace, authored, code=FLX_3105))
     return namespace
 
 
@@ -6333,24 +6334,6 @@ def _draft_documents(
         planned.needs,
         dated,
         declared.as_of_entries() if declared is not None else None,
-    )
-    namespace.update(
-        identifiers_block(
-            contract,
-            planned.keys,
-            namespace,
-            {
-                expose.expose_id: {
-                    *expose.derives,
-                    *expose.copies,
-                    *expose.dependents,
-                    *expose.aggregated,
-                    *expose.guarded,
-                }
-                for expose in planned.authored
-            },
-            code=FLX_3105,
-        )
     )
     emits = namespace["emits"]
     joined = plan_relationship_settings(
@@ -8017,7 +8000,8 @@ def _generator_version(emits: Sequence[Any], counted: FrozenSet[Tuple[str, str]]
 
     A reference expose, a column drawn given a linked row, a column under exact allocation, a
     copula, a column given a bin, a relationship on the counted layout, a history and an identifier
-    that follows its format generate under kernel 0.2.0 only, so one of any puts every plan of the simulation there.
+    that follows its format generate under kernel 0.2.0 only, so one of any puts every plan of
+    the simulation there.
     """
     from flux_engine.generator.copula import declares_copula
     from flux_engine.generator.rows import GENERATOR_VERSION, GENERATOR_VERSION_2

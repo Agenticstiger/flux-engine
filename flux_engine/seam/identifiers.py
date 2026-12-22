@@ -128,6 +128,12 @@ def _named(value: Any) -> str:
     return repr(shown if len(shown) <= 60 else shown[:60] + "...")
 
 
+def _listed(labels: Sequence[str]) -> str:
+    """The first ten *labels* as they are written, each between backquotes, with none escaped."""
+    more = f" and {len(labels) - 10} more" if len(labels) > 10 else ""
+    return ", ".join(f"`{printable(label)}`" for label in labels[:10]) + more
+
+
 def _mask_symbols(mask: str, at: str, code: ErrorCode) -> Tuple[str, ...]:
     symbols: List[str] = []
     position = 0
@@ -253,7 +259,10 @@ def _shares(
     unknown = sorted(str(key) for key in raw if key not in labels)
     if unknown:
         raise FluxError(
-            code, f"{at} names {_named(unknown[0])}, which is no pattern of the column's format"
+            code,
+            f"{at} names {_named(unknown[0])}, which is no pattern of the column's format; its "
+            f"labels are {_listed(labels)} (a backslash stands before each 9, A, X and backslash "
+            "of a prefix)",
         )
     missing = [label for label in labels if label not in raw]
     if missing:

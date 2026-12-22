@@ -20,7 +20,6 @@ from __future__ import annotations
 
 from typing import (
     Any,
-    Collection,
     Dict,
     FrozenSet,
     Iterator,
@@ -28,11 +27,13 @@ from typing import (
     Mapping,
     Optional,
     Sequence,
+    Set,
     Tuple,
 )
 
 from flux_engine.author.basis import Basis, default
 from flux_engine.core.canonical import nfc
+from flux_engine.core.errors import ErrorCode
 from flux_engine.seam.identifiers import (
     FORMAT_KEY,
     IDENTIFIERS_KEY,
@@ -129,51 +130,62 @@ def _share_text(units: int) -> str:
     return f"{whole}.{places:0{_PLACES}d}".rstrip("0").rstrip(".")
 
 
+def _set_by_rules(expose: Any) -> Set[str]:
+    """The columns of an authored *expose* that a contract rule sets."""
+    return {
+        *expose.derives,
+        *expose.copies,
+        *expose.dependents,
+        *expose.aggregated,
+        *expose.guarded,
+    }
+
+
+def _shares_of(
+    column: Mapping[str, Any], rows: Optional[int], where: str, code: ErrorCode
+) -> Optional[Dict[str, Any]]:
+    """The entry of a *column* that declares a format, or ``None`` when its patterns hold too few."""
+    shares = equal_shares(patterns_of(column[FORMAT_KEY], where=where, code=code), rows)
+    return None if shares is None else {"shares": shares}
+
+
 def identifiers_block(
     contract: Mapping[str, Any],
     keys: Optional[ContractKeys],
     namespace: Mapping[str, Any],
-    set_by_rules: Mapping[str, Collection[str]],
+    authored: Sequence[Any],
     *,
-    code: Any,
+    code: ErrorCode,
 ) -> Dict[str, Any]:
-    """The ``identifiers`` key of *namespace*'s emits, or ``{}`` when no column is to be listed.
+    """The ``identifiers`` key of the *authored* exposes, or ``{}`` when no column is to be listed.
 
-    *set_by_rules* names the columns of each expose a contract rule sets. A format that cannot be
-    read is refused with *code*, as a plan of the bundle would refuse it.
+    A format that cannot be read is refused with *code*, as a plan of the bundle would refuse it.
     """
     columns = _columns_of(contract)
     copied = _copied_from(namespace)
     found: Dict[str, Any] = {}
-    for emit, block in namespace["emits"].items():
-        name = nfc(str(emit))
-        fidelity = block.get("fidelity")
+    for expose in authored:
+        name = nfc(str(expose.expose_id))
+        fidelity = namespace["emits"][expose.expose_id].get("fidelity")
         if fidelity is None:
             continue
         held = keys.expose(name) if keys is not None else None
         alone, elsewhere = _keyed(held)
         natural = {e.column for e in held.entities if e.kind == "natural"} if held else set()
-        history = {str(c.get("name")) for c in columns.get(copied.get(name, ""), ())}
-        skipped = {*elsewhere, *set_by_rules.get(name, ()), *history}
-        listed: Dict[str, Any] = {}
+        history = {nfc(str(c.get("name"))) for c in columns.get(copied.get(name, ""), ())}
+        skipped = elsewhere | history | _set_by_rules(expose)
+        listed = {}
         for column in columns.get(name, ()):
             title = nfc(str(column.get("name")))
             declared = (fidelity.get("columns") or {}).get(title) or {}
-            if (
-                column.get(FORMAT_KEY) is None
-                or title in skipped
-                or "identifierLength" in declared
-                or not (title in alone or _is_marked(column, declared))
-            ):
+            if column.get(FORMAT_KEY) is None or title in skipped or "identifierLength" in declared:
                 continue
-            patterns = patterns_of(
-                column[FORMAT_KEY], where=f"exposes[{name}].{title}.{FORMAT_KEY}", code=code
-            )
-            shares = equal_shares(patterns, _rows_of(namespace, emit, title in natural))
-            if shares is not None:
-                listed[title] = {"shares": shares}
-        if listed:
-            found[name] = listed
+            if title in alone or _is_marked(column, declared):
+                rows = _rows_of(namespace, expose.expose_id, title in natural)
+                listed[title] = _shares_of(column, rows, f"{name}.{title}.{FORMAT_KEY}", code)
+        kept = {title: entry for title, entry in listed.items() if entry is not None}
+        if kept:
+            found[name] = kept
     return {IDENTIFIERS_KEY: found} if found else {}
 
 

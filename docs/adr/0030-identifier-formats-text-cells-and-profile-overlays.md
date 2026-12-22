@@ -24,8 +24,9 @@ stay Proposed.
 - **The permutation keys are 32 bytes.** Section 2 cut each key to its first 16 bytes. `permute/2`
   takes a 32-byte key and no other (KERNEL-SPEC-2 section 7), so a key is the whole sha256.
 - **A label is a mask.** Section 1's rule escapes each `9`, `A`, `X` and backslash of a prefix, and
-  its examples left the `A` of `LEGACY-` as it was. The rule stands and the examples follow it:
-  `LEG\ACY-A9-99AA`. A label then reads as the mask of the whole value, and nothing else.
+  its examples left the `A` of `LEGACY-` as it was. The examples were wrong: the label is
+  `LEG\ACY-A9-99AA`. A label is then itself a valid mask, for exactly the pattern's values. No
+  release read these labels, so nothing written before moves.
 - **`G` leaves `identifiers` and `text` out.** They decide rows and no committed statistic, so
   they are bound into `H` alone, as links and the overlay are.
 - **A history's natural key** is laid out over its entities, not its rows, as it is without a

@@ -6,11 +6,13 @@
 
 from __future__ import annotations
 
+import json
 import re
 from fractions import Fraction
 from typing import Any, Dict, List
 
 import pytest
+import yaml
 
 from flux_engine.core.errors import FluxError
 from flux_engine.seam.identifiers import (
@@ -221,6 +223,23 @@ def test_an_entry_the_format_does_not_carry_is_refused(listed: Any, said: str) -
     with pytest.raises(FluxError, match=re.escape(said)) as refused:
         _entries(listed)
     assert refused.value.code.code == "FLX-3105"
+
+
+def test_an_unescaped_label_is_refused_with_the_labels_to_copy() -> None:
+    unescaped = {"MSC99999": "0.6", "TWR99999": "0.3", "LEGACY-A9-99AA": "0.1"}
+    with pytest.raises(FluxError) as refused:
+        _entries({"tower_id": {"shares": unescaped}})
+    said = str(refused.value)
+    assert "names 'LEGACY-A9-99AA', which is no pattern" in said
+    assert "its labels are `MSC99999`, `TWR99999`, `LEG\\ACY-A9-99AA` (a backslash" in said
+
+
+def test_a_label_reads_alike_from_yaml_and_from_json() -> None:
+    """The spellings docs/how-to/write-a-bundle-from-a-profile.md gives for one label."""
+    label = "LEG\\ACY-A9-99AA"
+    assert yaml.safe_load("{'LEG\\ACY-A9-99AA': '0.1'}") == {label: "0.1"}
+    assert yaml.safe_load('{"LEG\\\\ACY-A9-99AA": "0.1"}') == {label: "0.1"}
+    assert json.loads('{"LEG\\\\ACY-A9-99AA": "0.1"}') == {label: "0.1"}
 
 
 @pytest.mark.parametrize(

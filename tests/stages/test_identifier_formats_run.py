@@ -22,14 +22,15 @@ import pytest
 import yaml
 
 from flux_engine.core.digest import digest_of_contract
+from flux_engine.core.errors import FluxError
 from flux_engine.core.kernels import KERNEL_V1, KERNEL_V2
 from flux_engine.seam.emit import seam_digests
 from flux_engine.seam.identifiers import format_expression, patterns_of
 from flux_engine.seam.resolve import FLX_3105, load_bundle, resolve_all_emits
 from flux_engine.stages import pipeline
-from flux_engine.stages.apply import apply
-from flux_engine.stages.layout import RunLayout
-from flux_engine.stages.plan import plan
+from flux_engine.stages.apply import apply, load_recorded_plan
+from flux_engine.stages.layout import RunLayout, run_id_for
+from flux_engine.stages.plan import build_plan_digest, plan
 from flux_engine.stages.replay import replay
 from flux_engine.stages.validate import validate
 from flux_engine.stages.verify import verify
@@ -226,6 +227,18 @@ def test_the_plan_says_how_its_formats_are_laid_out_only_when_it_has_one(tmp_pat
     assert _plan_document(LIBRARY, tmp_path / "a")["identifierFormats"] == "permuted"
     unlisted = _edited(LIBRARY, tmp_path / "b", simulation=lambda space: space.pop("identifiers"))
     assert "identifierFormats" not in _plan_document(unlisted, tmp_path / "c")
+
+
+def test_a_plan_that_lays_its_formats_out_another_way_is_refused(applied: Any) -> None:
+    state, run_id, _done = applied
+    recorded = load_recorded_plan(RunLayout.for_state_dir(state, run_id))
+    forged = {**recorded, "identifierFormats": "shuffled"}
+    forged["planDigest"] = build_plan_digest(forged).ref.value
+    moved = RunLayout.for_state_dir(state, run_id_for(forged["planDigest"]))
+    moved.run_dir.mkdir(parents=True)
+    moved.plan_path.write_text(json.dumps(forged, indent=2, sort_keys=True), "utf-8")
+    with pytest.raises(FluxError, match="FLX-2102.*identifierFormats 'shuffled'.*'permuted'"):
+        load_recorded_plan(moved)
 
 
 def _digests(bundle: Path) -> Dict[str, Any]:

@@ -49,12 +49,14 @@ def test_every_row_has_its_own_value_and_each_pattern_its_share(rows: int) -> No
     values = _all(layout)
     assert len(set(values)) == rows
     assert Counter(v[0] if v[0] in "PQ" and "-" not in v else "-" for v in values) == Counter(
-        dict(zip("PQ-", pattern_counts(rows, layout_shares()), strict=True))
+        dict(
+            zip(
+                "PQ-",
+                pattern_counts(rows, (Fraction(1, 2), Fraction(1, 4), Fraction(1, 4))),
+                strict=True,
+            )
+        )
     )
-
-
-def layout_shares() -> Tuple[Fraction, ...]:
-    return (Fraction(1, 2), Fraction(1, 4), Fraction(1, 4))
 
 
 @pytest.mark.parametrize(
