@@ -68,6 +68,7 @@ __all__ = [
     "determinism_facet",
     "flux_seam_facet",
     "governance_facet",
+    "holds_credential",
     "job_namespace",
     "render_run_event",
     "schema_facet",
@@ -241,6 +242,15 @@ def _holds_credential(text: str) -> bool:
     connection-string reading only: a pasted key is looked for in all of *text*.
     """
     return credential_value(text) or credential_dsn(_PARTITION_FOLDER.sub("x", text))
+
+
+def holds_credential(text: str) -> bool:
+    """Whether *text* holds a credential the engine's dataset-name rules read in it.
+
+    The same check that keeps a credential out of a dataset's name, for a caller that writes such
+    a name somewhere else (a Kafka sink's lineage headers) and checks it again there.
+    """
+    return _holds_credential(text)
 
 
 def dataset_for_expose(

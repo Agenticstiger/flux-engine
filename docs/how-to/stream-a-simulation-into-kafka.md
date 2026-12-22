@@ -91,7 +91,15 @@ fluxsim run . --profile ../devices.profile.json --sink kafka:localhost:9092 --si
   --sink-opt topic-prefix=synthetic. --sink-opt topic.device_change=changes
 ```
 
-A missing topic is created with the broker's default partitions and replication, or with `partitions` and `replication-factor` when you give them (on a cluster of three brokers or more, three replicas; see [Durability](#durability-on-three-brokers-or-more)), and it keeps every record (`retention.ms=-1` and `retention.bytes=-1`; see [Keep the history](#keep-the-history-topic-retention)). A snapshot's topic is created with `cleanup.policy=compact`. A topic that exists is checked first (`FLX-3514`): its `message.timestamp.type` must be `CreateTime`, since `LogAppendTime` would replace event time with the time of the write, a snapshot's topic must be compacted, its retention must not delete the stream, and on a cluster of three brokers or more it must keep three replicas.
+A missing topic is created with the broker's default partitions and replication, or with `partitions` and `replication-factor` when you give them (on a cluster of three brokers or more, three replicas; see [Durability](#durability-on-three-brokers-or-more)), and it keeps every record (`retention.ms=-1` and `retention.bytes=-1`; see [Keep the history](#keep-the-history-topic-retention)). A snapshot's topic is created with `cleanup.policy=compact`. A topic that exists is checked first (`FLX-3514`): its `message.timestamp.type` must be `CreateTime`, since `LogAppendTime` would replace event time with the time of the write, a snapshot's topic must be compacted, the topic of a stream that compaction would shorten must not be, its retention must not delete the stream, and on a cluster of three brokers or more it must keep three replicas.
+
+### Compact a keyed entity stream
+
+`--sink-opt compact.EXPOSE=true` writes a table that holds one row per entity to a compacted topic, where a reader keeps each key's latest value, as a table read from a change stream would. A topic the sink creates gets `cleanup.policy=compact` and keeps every record by time and size; a topic that exists must compact (`compact` or `compact,delete`), else `FLX-3514`, and one that also deletes is held to its retention as below. The stream must be keyed by its whole primary entity: the default key of a table whose primary entity is one column, or a `key.EXPOSE` that names exactly its primary columns (with `key-format=json` for more than one): a key that repeats keeps only its last row on a compacted topic, so the option is `FLX-3504` for a table keyed by other columns and for an event history (`history`, `events`, `periods`), whose earlier events compaction would delete. A snapshot's topic is compacted already. A stream that compaction would shorten (an event history, or a table not keyed by its whole primary entity) sent to an existing topic that compacts is `FLX-3514` before anything is sent, with or without the option.
+
+### A topic of one partition
+
+Each partition is read by one consumer of a group, so a large stream on a topic of one partition has one reader. A stream of 1,000,000 rows or more on such a topic is logged as a warning on the `flux_engine.sinks.kafka` logger, naming the topic. For a topic the sink creates, give `partitions=N`; adding partitions to a topic that exists moves keys to other partitions, so do it before its first delivery. The warning refuses nothing and changes no record.
 
 Every record is keyed by its entity, so one entity's records keep their order in one partition. The key of a history's emit and of each of its projections is the history's natural entity; the key of any other expose is its primary entity. `key.EXPOSE=COLUMN[,COLUMN...]` names the columns instead, and an expose with neither is refused with `FLX-3513` naming the option.
 
@@ -139,6 +147,7 @@ The sink holds every topic to that, before it sends:
 - **A topic with a `retention.bytes` limit** is refused with `FLX-3514` before a producer opens, since a stream's size is not known before it is sent.
 - **A topic with a `retention.ms` limit** takes a stream whose records all have at least an hour of the limit left when they are sent (the brokers check every 5 minutes by default, and their clocks and yours may differ), and refuses with `FLX-3514` the first record with less, before that record is sent. Rows are not in event-time order, so that record can come late in the stream: an unpaced stream is then aborted with nothing committed, unless `commit-every` committed earlier parts, which hold only records inside the limit, and no record past the limit is ever sent. A paced stream, held whole in memory, is refused before its first wait.
 - A compacted topic (`cleanup.policy=compact` without `delete`) deletes nothing by time or size, so neither limit applies to it.
+- `retention` applies to the topics that delete. A compacted topic the sink creates (a snapshot's, or one `compact.EXPOSE` names) keeps `retention.ms=-1`, since a topic that only compacts ignores the value: a warning names each such topic, and each receipt says under `retention` the option's milliseconds, the topic's `retention.ms` and whether the topic holds the option's value (`applied`).
 - A topic that reports neither value (some stand-ins for Kafka do not) is not refused; the sink logs a warning to the `flux_engine.sinks.kafka` logger instead.
 
 A record inside a topic's `retention.ms` still goes when it ages past it, as the topic's owner chose. The message names the topic, the limit and the remedies: lift the limit on the topic, choose another topic with `topic.EXPOSE`, or run a window nearer the present.
@@ -301,12 +310,14 @@ The two files are given together. They are looked at when a stream starts, and o
 | `topic-prefix`, `topic.EXPOSE` | the topic's prefix and a stream's name |
 | `key.EXPOSE`, `key-format` | the key columns, and `string` or `json` |
 | `timestamp.EXPOSE` | the timestamp column |
+| `compact.EXPOSE` | `true` to write a stream keyed by its whole primary entity to a compacted topic; not for an event history |
+| `lineage-headers` | `true` to add the run's lineage job and dataset to each record's headers; internal audience only |
 | `value-format` | `json` for a derived JSON Schema instead of Avro |
 | `pace`, `commit-every` | `max`, `realtime` or `xN` (N at least 0.001); and the seconds between transactions (at least 0.1; 1 by default for a paced stream, and for an unpaced one a third of `transaction-timeout`, at most 30 (20 at the default); `never` keeps an unpaced stream in one transaction) |
 | `transaction-timeout` | the seconds a transaction may stay open, 60 by default; at least 1 (the producer's 1000 ms), at most the brokers' `transaction.max.timeout.ms`, and at most 2147483 |
 | `compression` | `none`, `gzip`, `snappy`, `lz4` (the default) or `zstd`: the codec of the producer's batches |
 | `partitions`, `replication-factor` | for a topic the sink creates; at most 2147483647 and 32767; on a cluster of three brokers or more, `replication-factor` is 3 unless given, and at least 3 |
-| `retention` | how long a topic the sink creates keeps a record: `forever` (the default, `retention.ms=-1`) or a number of seconds, at least 7200 |
+| `retention` | how long a topic the sink creates keeps a record: `forever` (the default, `retention.ms=-1`) or a number of seconds, at least 7200; a compacted topic keeps `retention.ms=-1`, and the log and the receipt say so |
 | `timeout` | the time limit for a broker or registry call, in seconds; at most 3600 |
 | `security-protocol`, `sasl-mechanism`, `sasl-username-env`, `sasl-password-env`, `ssl-ca-location` | the connection |
 | `oauth-client-id-env`, `oauth-client-secret-env`, `oauth-endpoint`, `oauth-scope`, `oauth-ca-location` | the login of `sasl-mechanism=OAUTHBEARER`: the client's credentials, the issuer's endpoint and its authorities |
@@ -318,6 +329,8 @@ Any other option is `FLX-3504`, as for every sink.
 ## Read the receipt
 
 Every record carries headers that label it synthetic and name its stream: `flux.synthetic` (`true`), `flux.run-id`, `flux.expose`, `flux.output-digest` and `flux.row`, the row's position in the stream.
+
+With `lineage-headers=true`, each record also carries, before `flux.row`, the names the run's own OpenLineage event gives: `flux.lineage.job-namespace` (`flux://` and the Simulation's id), `flux.lineage.job-name` (the Simulation's id), and `flux.lineage.dataset-namespace` and `flux.lineage.dataset-name`, the expose's dataset. The dataset is named as the lineage event names it, without any credential the binding's location holds, and a value that still holds one is left out. It names the contract's real binding, so the option is refused for `audience=external`. A receipt then says `lineageHeaders`, and the receipt of a stream written with `compact.EXPOSE` says its `cleanupPolicy`.
 
 The run's `sink-receipts.json` holds one receipt for each stream. It names the topic and its partition count, the shape (`debezium` or `row`), the value format and subject, the key format, the pace, the compression, the transactions, the records sent and the records skipped as already delivered, the audience, and the grade. The grade is the run's, or, when `--profile` was given, the weaker of the run's and the one worked out from the profile, which is also recorded as `profileGrade`. `gradeSource` says which the grade was held to: `profile`, or `plan` when the grade is the run's own record alone. A stream that stopped after committing part of itself has an entry under `progress` instead, a receipt of the stream so far that counts the records `committed`. The file holds no credential.
 

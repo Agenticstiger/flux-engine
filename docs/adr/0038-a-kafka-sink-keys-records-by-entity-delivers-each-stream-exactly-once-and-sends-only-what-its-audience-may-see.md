@@ -25,6 +25,11 @@ to be, and the text of the check of the advertised brokers says when that check 
 certificate (mutual TLS), and sends a bearer token and a client certificate to a registry (see the amendment of that
 date).
 
+**Amended 2026-12-22:** a keyed entity stream may be written to a compacted topic (`compact.EXPOSE`), an event history
+or a table whose keys repeat is refused on a compacted topic, `retention` applies to topics that delete and is said to
+be left out on a compacted one, a large stream on one partition is logged, and records may name the run's lineage job
+and dataset (`lineage-headers`) (see the amendment of that date).
+
 ## Context
 
 A simulation lands in files, databases, Iceberg and Delta through the sinks of `flux_engine.sinks`. Kafka is where
@@ -538,3 +543,57 @@ Nothing about the records, the receipts or any digest changes.
 Prior art for this amendment: librdkafka 2.16's `sasl.oauthbearer.*`, `https.ca.location`, `ssl.certificate.location`
 and `ssl.key.*` settings (BSD-2-Clause); KIP-768 (the OIDC login the Java client and the brokers share); KIP-887's
 `EnvVarConfigProvider`, for secrets that come from the environment.
+
+## Amendment of 2026-12-22: compaction, one partition, and lineage headers
+
+Three options, one refusal and one rule for `retention`, each about what a topic keeps or what a record says. A delivery that sets none of the
+options writes the same records, receipts and settings fingerprints as before.
+
+**A keyed entity stream may be compacted.** `--sink-opt compact.EXPOSE=true` writes the stream of `EXPOSE` to a
+compacted topic: a topic the sink creates gets `cleanup.policy=compact` beside `retention.ms=-1` and
+`retention.bytes=-1`, as a snapshot's topic does, and an existing one must compact (`compact`, alone or with `delete`),
+else `FLX-3514`. Apache Kafka's log compaction keeps the latest value of each key, so the option is for a stream that
+holds one value per key: a table keyed by its whole primary entity, which is the default key of a table whose primary
+entity is one column, or a `key.EXPOSE` that names exactly its primary columns (with `key-format=json` for more than
+one). It is refused (`FLX-3504`) for an event history (`history`,
+`events`, `periods`), where compaction would keep only each entity's last event and delete the rest of the stream, and
+for a table keyed by other columns, whose repeated keys would keep only their last row. On a snapshot it changes
+nothing. The receipt of such a stream says `cleanupPolicy`.
+
+**Compaction meets the 2026-12-17 rule this way.** A topic that compacts and deletes (`compact,delete`, KIP-71) is
+held to its `retention.ms` and `retention.bytes` as that amendment holds any deleting topic. A topic that only compacts
+deletes nothing by time or size. Neither shortens a stream that holds one value per key. Two cases needed a rule:
+
+- **`retention` applies to a topic that deletes.** The option is given for the whole delivery, and a delivery may hold
+  compacted entity tables beside event histories kept for a time. A compacted topic the sink creates (a snapshot's, or
+  one `compact.EXPOSE` names) gets `cleanup.policy=compact`, `retention.ms=-1` and `retention.bytes=-1` whatever
+  `retention` says. Before, a snapshot's topic was made with the option's `retention.ms`, which a compact-only topic
+  ignores, so the option did nothing there and nothing said so. Now a warning names each compacted topic the option was
+  not applied to, and when `retention` is given each receipt says it under `retention`: the option's milliseconds, the
+  topic's `retention.ms`, and whether the topic holds the option's value (`applied`: a topic that deletes and keeps
+  that `retention.ms`, made by this delivery or by an earlier attempt of it). A topic that deletes keeps the 2026-12-17 behaviour and its checks.
+- **A stream compaction would shorten, on a compacted topic,** is `FLX-3514` before anything is sent: an existing topic
+  whose `cleanup.policy` includes `compact` keeps only each key's last value, so an event history (`history`,
+  `events`, `periods`) would keep only each entity's last event, and a table not keyed by its whole primary entity
+  only the last row of each repeated key. A living clone's topics are held to it too.
+
+**A large stream on one partition is logged.** A stream of `LARGE_STREAM_ROWS` (1,000,000) rows or more on a topic of
+one partition is a warning on the `flux_engine.sinks.kafka` logger: one consumer of a group then reads all of it. The
+line names the topic and the remedies (`partitions=N` for a topic the sink creates; adding partitions to an existing
+topic moves keys to other partitions). It refuses nothing and changes no byte the sink writes. A partition count has no
+one right value; Confluent's guidance has many users settle on 12 to 24 a topic and names no fixed throughput of one.
+
+**Records may name the run's lineage.** `--sink-opt lineage-headers=true` adds four headers to each record, before
+`flux.row`: `flux.lineage.job-namespace` (`flux://` and the Simulation's id) and `flux.lineage.job-name` (that id), and
+`flux.lineage.dataset-namespace` and `flux.lineage.dataset-name`, the expose's dataset. They are the names the run's own
+OpenLineage event gives, so a consumer can join a record to that event. The dataset comes from the engine's dataset
+naming, which never holds a credential the binding's location carries, and each value is checked again when the header
+is made: one that holds a credential, or is empty, is left out. The dataset names the contract's own binding, its real
+host and topic, so the option is refused for `audience=external` (`FLX-3504`). The settings fingerprint names the
+option when it is set, so a delivery is not resumed with records of the other kind, and a living clone's records carry
+the same headers.
+
+Prior art for this amendment: Apache Kafka's log compaction and KIP-71 (`compact,delete`); the CloudEvents Kafka
+protocol binding, which carries an event's attributes as headers under one prefix (`ce_`), as the sink carries its own
+under `flux.`; OpenLineage's naming of jobs and datasets, whose Kafka transport keys its own messages by the job and
+run but defines no record headers.

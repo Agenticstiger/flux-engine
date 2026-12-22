@@ -23,9 +23,20 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import (
+    Any,
+    Collection,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+    Union,
+)
 
 from flux_engine.core.errors import ErrorCode, FluxError
+from flux_engine.lineage.emitter import dataset_for_expose
 from flux_engine.seam.history import HistoryEntry, history_entries_of
 from flux_engine.seam.keys import window_ends
 from flux_engine.seam.projections import (
@@ -40,6 +51,7 @@ from flux_engine.seam.resolve import ResolvedEmit, load_bundle, resolve_all_emit
 from flux_engine.sinks.errors import FLX_3504, FLX_3513, FLX_3515
 
 __all__ = [
+    "EVENT_ROLES",
     "KEY_FORMATS",
     "SOURCE_FIELDS",
     "Envelope",
@@ -79,13 +91,15 @@ _VALUE_FORMATS: Mapping[str, str] = {
 @dataclass(frozen=True)
 class ShapeSettings:
     """The options that decide a stream's shape: ``--sink-opt`` ``topic-prefix``, ``topic.EXPOSE``,
-    ``key.EXPOSE``, ``timestamp.EXPOSE`` and ``key-format``."""
+    ``key.EXPOSE``, ``timestamp.EXPOSE``, ``compact.EXPOSE`` and ``key-format``."""
 
     topic_prefix: str = "sim."
     topics: Mapping[str, str] = field(default_factory=dict)
     keys: Mapping[str, Tuple[str, ...]] = field(default_factory=dict)
     timestamps: Mapping[str, str] = field(default_factory=dict)
     key_format: str = "string"
+    #: ``compact.EXPOSE``, by expose: ``True`` writes that keyed entity stream to a compacted topic.
+    compact: Mapping[str, bool] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -145,6 +159,11 @@ class StreamShape:
     product_ref: str
     simulation_id: str
     contract_digest: str
+    #: Why log compaction would shorten the stream (:func:`compaction_shortens`), or ``None``.
+    compaction_shortens: Optional[str] = None
+    #: The OpenLineage dataset the run's lineage event names for the expose, as (namespace, name):
+    #: :func:`~flux_engine.lineage.emitter.dataset_for_expose`, which never holds a credential.
+    dataset: Tuple[str, str] = ("flux", "")
 
 
 def _refuse(expose_id: str, what: str, option: Optional[str] = None) -> FluxError:
@@ -263,6 +282,7 @@ def _check_named(settings: ShapeSettings, emitted: "set[str]") -> None:
         ("topic", settings.topics),
         ("key", settings.keys),
         ("timestamp", settings.timestamps),
+        ("compact", settings.compact),
     ):
         for expose_id in named:
             if expose_id not in emitted:
@@ -344,6 +364,8 @@ def _shape_of(
             f"its key has {len(key_columns)} columns, which a string key cannot hold",
             "key-format=json",
         )
+    if settings.compact.get(expose_id, False):
+        _check_compactable(entry, role, key_columns)
     timestamp_column, timestamp_default = _timestamp(
         entry, role, origin, snapshot, events, periods, kinds, settings
     )
@@ -364,12 +386,72 @@ def _shape_of(
         timestamp_column=timestamp_column,
         timestamp_default=timestamp_default,
         envelope=envelope,
-        compacted=role == "snapshot",
+        compacted=role == "snapshot" or settings.compact.get(expose_id, False),
         subject=subject,
         product_ref=entry.product_ref,
         simulation_id=simulation_id,
         contract_digest=entry.contract_digest.value,
+        dataset=_dataset_of(entry),
+        compaction_shortens=compaction_shortens(entry, role, key_columns),
     )
+
+
+def _dataset_of(entry: ResolvedEmit) -> Tuple[str, str]:
+    ref = dataset_for_expose(entry.contract_document, entry.expose_id)
+    return (ref.namespace, ref.name)
+
+
+#: The roles whose records are an entity's events, one after another: compaction would keep only
+#: each entity's last event and delete the rest of the stream.
+EVENT_ROLES: Tuple[str, ...] = ("history", "events", "periods")
+
+
+def _primary_of(entry: ResolvedEmit) -> List[str]:
+    keys = entry.keys
+    return [] if keys is None else [k.column for k in keys.entities if k.kind == "primary"]
+
+
+def compaction_shortens(
+    entry: ResolvedEmit, role: str, key_columns: Sequence[str]
+) -> Optional[str]:
+    """Why log compaction would shorten the stream, or ``None`` when it would keep every record.
+
+    A compacted topic keeps the latest value of each key (Apache Kafka's log compaction): a
+    snapshot already holds one record per entity, and a table keyed by its whole primary entity
+    holds one row per key. An event history, or a table keyed by other columns, has keys that
+    repeat, and compaction would delete every value but the last of each.
+    """
+    if role in EVENT_ROLES:
+        return (
+            f"is an event history ({role}): compaction keeps only each entity's last event and "
+            "deletes the rest of the stream"
+        )
+    if role == "snapshot":
+        return None
+    primary = _primary_of(entry)
+    if primary and set(key_columns) == set(primary):
+        return None
+    named = ", ".join(primary) if primary else "none"
+    hint = (
+        f"; pass --sink-opt key.{entry.expose_id}={','.join(primary)} with key-format=json"
+        if len(primary) > 1
+        else ""
+    )
+    return (
+        f"is keyed by {', '.join(key_columns)}, not its whole primary entity ({named}): a key "
+        f"that repeats keeps only its last row on a compacted topic{hint}"
+    )
+
+
+def _check_compactable(entry: ResolvedEmit, role: str, key_columns: Sequence[str]) -> None:
+    """``FLX-3504`` unless the stream is a keyed entity stream that compaction cannot shorten."""
+    why = compaction_shortens(entry, role, key_columns)
+    if why is not None:
+        raise FluxError(
+            FLX_3504,
+            f"the option compact.{entry.expose_id} is for a keyed entity stream, and expose "
+            f"{entry.expose_id!r} {why}",
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -449,9 +531,7 @@ def _key_columns(
                 f"key.{expose_id}=COLUMN",
             )
         return natural
-    primary = (
-        [] if entry.keys is None else [k.column for k in entry.keys.entities if k.kind == "primary"]
-    )
+    primary = _primary_of(entry)
     if primary and primary[0] in columns:
         return (primary[0],)
     raise _refuse(

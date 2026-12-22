@@ -135,12 +135,17 @@ def visible(broker: FakeBroker) -> Dict[str, List[Stored]]:
     return {topic: broker.read(topic) for topic in TOPICS if broker.read(topic)}
 
 
-@pytest.fixture(scope="module")
-def reference(kept: Kept) -> Dict[str, List[Stored]]:
+def clean_delivery(kept: Kept) -> Dict[str, List[Stored]]:
     """What one clean delivery leaves on every topic."""
     broker = FakeBroker()
     deliver(kept, broker)
     return visible(broker)
+
+
+@pytest.fixture(scope="module")
+def reference(kept: Kept) -> Dict[str, List[Stored]]:
+    """What one clean delivery leaves on every topic."""
+    return clean_delivery(kept)
 
 
 # -- options -----------------------------------------------------------------------
@@ -766,10 +771,17 @@ def test_retention_sets_how_long_a_created_topic_keeps_a_record(
     kept: Kept, reference: Mapping[str, List[Stored]], option: str, retention_ms: str
 ) -> None:
     broker = FakeBroker()
-    deliver(kept, broker, {"retention": option})
-    assert {broker.topics[topic].configs["retention.ms"] for topic in TOPICS} == {retention_ms}
+    receipts = deliver(kept, broker, {"retention": option})
+    # The snapshot's topic compacts alone and would ignore a retention.ms: it keeps -1, and its
+    # receipt says the option was not applied (ADR 0038, amendment of 2026-12-22).
+    deleting = [topic for topic in TOPICS if topic != "sim.device_current"]
+    assert {broker.topics[topic].configs["retention.ms"] for topic in deleting} == {retention_ms}
+    assert broker.topics["sim.device_current"].configs["retention.ms"] == "-1"
     assert {broker.topics[topic].configs["retention.bytes"] for topic in TOPICS} == {"-1"}
     assert broker.read("sim.reading") == reference["sim.reading"]
+    if option != "forever":
+        (snapshot,) = [r for r in receipts if r.writer["topic"] == "sim.device_current"]
+        assert snapshot.writer["retention"]["applied"] is False
 
 
 def test_retention_is_read_in_seconds_and_forever_is_no_limit() -> None:
