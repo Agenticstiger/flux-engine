@@ -14,6 +14,7 @@ a plan can record them.
 
 from __future__ import annotations
 
+import unicodedata
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Tuple
 
@@ -21,7 +22,7 @@ from flux_engine.core.errors import FluxError
 from flux_engine.seam import store_reader
 from flux_engine.seam.coverage import printable
 from flux_engine.store.descriptor import parse_descriptor
-from flux_engine.store.errors import FLX_3800
+from flux_engine.store.errors import FLX_3800, FLX_3803
 from flux_engine.store.media import CLIQUE_TABLE, MEDIA_TYPES
 from flux_engine.store.weights import MAX_SCALE, WEIGHT_KEYS, is_stored_form, rebuild
 
@@ -70,9 +71,18 @@ class _Budget:
         self.left -= cells
 
 
+def _keyed_as_authored(axes: List[List[str]]) -> bool:
+    """Whether every name of every axis is the key the generator reads it under (NFC, no NUL)."""
+    return all(
+        "\x00" not in name and unicodedata.normalize("NFC", name) == name
+        for axis in axes
+        for name in axis
+    )
+
+
 def _one(
     form: Mapping[str, Any], store: Path, where: str, budget: _Budget, *, binned: bool
-) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+) -> Tuple[Mapping[str, Any], Dict[str, Any]]:
     axes = _axes(form, where)
     scale = form["scale"]
     if isinstance(scale, bool) or not isinstance(scale, int) or not 0 <= scale <= MAX_SCALE:
@@ -96,6 +106,14 @@ def _one(
     read, decode = hooks
     data = read(store, descriptor.as_document())
     array = decode(data, tuple(len(axis) for axis in axes))
+    if _keyed_as_authored(axes):
+        from flux_engine.store.dense import DenseTable
+
+        # The table stays the array the blob holds (eight bytes a cell): a row is spelled when a
+        # reader takes it, and no cell is built beforehand (ADR 0021).
+        if array.size and int(array.min()) < 0:
+            raise FluxError(FLX_3803, "a stored weight is negative")
+        return DenseTable(axes, scale, array, binned=binned).nested(), descriptor.as_document()
     return rebuild(axes, scale, array, binned=binned), descriptor.as_document()
 
 
@@ -142,7 +160,7 @@ def restore_stored_tables(
     sorted by digest and each is listed once.
 
     One load restores at most the cells one blob at the clique-table cap holds, counted over every
-    stored form, a blob cited twice counting twice, since each is rebuilt as nested texts: a form
+    stored form, a blob cited twice counting twice, since each is read into memory: a form
     past that is refused (``FLX-3105``) before its blob is read.
     """
     store = directory / STORE_DIRECTORY

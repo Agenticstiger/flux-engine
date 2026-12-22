@@ -15,6 +15,9 @@ columns is cited once in the register, and each of its rows with no mass once
 
 **Amended 2026-12-17:** the status says what is built and what is not.
 
+**Amended 2026-12-22:** a stored table is held as its array, which takes the load and draw path from 188 to 9 bytes
+a cell and leaves the limit where it is ([the amendment](#amendment-of-2026-12-22-a-stored-table-is-held-as-its-array)).
+
 **Built:** the junction tree and its draw, a weight table cited once in the register, and, from [ADR 0040](./0040-an-artefact-store-read-by-size-then-digest.md), a table of at least 1,024 cells kept in the bundle's store, so the 4 MiB file bound no longer limits it. **Not built:** a denser form in memory. A stored table is rebuilt as nested decimal texts of about 100 bytes a cell, so a load restores at most the cells one blob at the cap (32 MiB, about 4.2 million cells) holds, and a table past that cap, or spelled to more than 18 places, stays in the Simulation, where the 4 MiB bound still applies.
 
 ## Context
@@ -111,3 +114,42 @@ builds three times and `run` builds again.
   tables, under a key present only when cliques are, which is left for a later change.
 - For each statistic that would replace an assumption, init counts the register entries it would
   replace. For a clique's table that count is now one per row with no mass, not one per cell.
+
+## Amendment of 2026-12-22: a stored table is held as its array
+
+### Context
+
+A stored table was read back as nested decimal texts, and the generator then read every text as a `Decimal`.
+Measured on a table of 500,000 cells, the two forms together held 188 bytes a cell at their peak, on the load and
+draw path.
+
+### Decision
+
+1. **A stored table is held as the array its blob holds.** The loader keeps the read-only `int64` array, its axes and
+   its scale (`flux_engine.store.dense`), and a row is spelled when a reader takes it: the texts of the nested form for
+   the readers of the document, and `Decimal` values for the generator. Every text and every key is the one the nested
+   form gives, so every reader sees what it saw. The array is the buffer the blob was read into: it is not copied.
+2. **The generator reads the array as it read the nested table.** The checks that were made cell by cell are made on
+   the array at once, and refuse the same tables with the same text: a table with fewer or more axes than the column
+   has given columns, a binned table whose rows do not hold one weight for each bin, and a row with no weight, named
+   by its first key. A weight below zero is refused when the blob is read (`FLX-3803`), as before. A table whose names
+   are not in NFC, or hold a NUL, is rebuilt as nested texts, where the generator normalises them as it always did.
+3. **The limit stays.** The cap of the clique-table type, 32 MiB, and the cells one load restores, 4,194,304, are
+   as they were. The parameter register lists every number of a Simulation, and so every cell of a stored table, at
+   about 500 bytes a cell in plan and validate (100,000 cells measured, 500.7 bytes a cell with the nested form and
+   501.7 with the array), and the record `apply` writes holds one entry for each. Lifting the limit takes a form in
+   which the register holds a stored table as a block, which is left for a later change.
+4. **Nothing else moves.** The rows a run draws, the digest at one job and at four, the register's citations, the plan
+   and the formats are as they were: a run of a stored bundle gives the digest of the same profile written inline.
+
+### Consequences
+
+- A table of 4,000,000 cells, just under the limit, loads and is read within 9 bytes a cell at its peak, which
+  includes the buffer the blob is read into. The nested form took 188 at 500,000 cells. The register is unchanged,
+  and is now the larger part of a run's memory on a table at the limit.
+- **The bound is for one process.** A worker of a run with `--jobs` receives the plan, so it holds its own copy of the
+  array at eight bytes a cell: a run with `n` workers holds the table `n + 1` times. Sharing the blob between the
+  processes by mapping it, as the two-phase pool does for the lifetime tables, is a later change.
+- `fluxsim init` still builds a table as nested texts before it stores it.
+- A binned column whose edges a declared range cuts is rebuilt row by row from its table, which holds that column's
+  `Decimal` values as before; the bound above does not cover it.

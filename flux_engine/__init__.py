@@ -27,9 +27,10 @@ __all__ = ["__version__"]
 def _read_blob(root: "Path", descriptor: Mapping[str, Any]) -> bytes:
     # The store reads files and names temporary ones; the kernel's loader reaches it only through
     # this registration, and `flux_engine.store` (which imports numpy) loads on the first read.
-    from flux_engine.store import read_blob
+    # The buffer the read fills is handed on as it is: a copy of a stored table would hold it twice.
+    from flux_engine.store import read_blob_buffer
 
-    return read_blob(root, descriptor)
+    return read_blob_buffer(root, descriptor)
 
 
 def _decode_table(data: bytes, shape: Tuple[int, ...]) -> Any:

@@ -98,5 +98,5 @@ def decode_clique_table(data: bytes, shape: Sequence[int]) -> "numpy.ndarray[Any
         raise _refuse("the body is not as long as the bound shape states")
     if bytes(data[: len(header)]) != header:
         raise _refuse("the body does not start with the header the bound shape states")
-    array = numpy.frombuffer(data, dtype=_DTYPE, offset=len(header))
+    array = numpy.frombuffer(memoryview(data).toreadonly(), dtype=_DTYPE, offset=len(header))
     return array.reshape(axes)
