@@ -1078,18 +1078,22 @@ def test_a_resume_names_its_refusal_of_local_in_its_help(
 
 
 def test_two_signals_that_arrive_together_do_not_cut_the_cleanup_short() -> None:
-    import os
     import signal
+    import threading
 
     docker = FakeDocker()
     before = {n: signal.getsignal(n) for n in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
 
     def terminated_and_hung_up(address: str) -> bool:
         mask = {signal.SIGTERM, signal.SIGHUP}
+        me = threading.get_ident()
         signal.pthread_sigmask(signal.SIG_BLOCK, mask)
-        os.kill(os.getpid(), signal.SIGTERM)
-        os.kill(os.getpid(), signal.SIGHUP)
-        signal.pthread_sigmask(signal.SIG_UNBLOCK, mask)  # both arrive at once
+        try:
+            # Sent to this thread, so another thread cannot take them and run the handler here early.
+            signal.pthread_kill(me, signal.SIGTERM)
+            signal.pthread_kill(me, signal.SIGHUP)
+        finally:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, mask)  # both arrive at once
         return False
 
     broker = lb.LocalBroker(
@@ -1100,6 +1104,33 @@ def test_two_signals_that_arrive_together_do_not_cut_the_cleanup_short() -> None
     assert docker.removed() == [["docker", "rm", "-f", "-v", CONTAINER]], "the second is ignored"
     assert broker.container is None
     assert {n: signal.getsignal(n) for n in before} == before
+
+
+def test_the_two_signals_test_leaves_the_signal_mask_as_it_found_it() -> None:
+    """With another thread alive, as under a test runner with workers, nothing stays blocked after it.
+
+    A signal sent to the process while one thread blocks it may land on another thread, and its
+    handler then runs in the first thread at the very call that sent it. A mask that is only given
+    back after that call stays set for every later test in the same process.
+    """
+    import signal
+    import threading
+
+    stop = threading.Event()
+    beside = threading.Thread(target=stop.wait, daemon=True)
+    beside.start()
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+    left = []
+    try:
+        for _ in range(10):  # which thread takes a signal is up to the system
+            test_two_signals_that_arrive_together_do_not_cut_the_cleanup_short()
+            left.append(signal.pthread_sigmask(signal.SIG_BLOCK, set()))
+            signal.pthread_sigmask(signal.SIG_SETMASK, before)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, before)
+        stop.set()
+        beside.join()
+    assert all(mask == before for mask in left)
 
 
 def test_an_interrupt_ends_the_run_as_an_exit_and_removes_the_broker() -> None:
