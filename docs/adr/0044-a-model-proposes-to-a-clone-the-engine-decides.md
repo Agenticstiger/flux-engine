@@ -6,7 +6,7 @@ title: "ADR 0044: a model proposes to a clone; the engine decides"
 
 ## Status
 
-Accepted 2026-11-29. Partly built: the client for a model server on a loopback address and the check a server passes before a clone starts (see the amendment of 2026-12-17), and the skill runner and the outcome store (see the amendment of 2026-12-22); the skills are not. It amends [ADR 0004](./0004-concordia-tinytroupe-adapt-the-pattern.md) for clones:
+Accepted 2026-11-29. Partly built: the client for a model server on a loopback address and the check a server passes before a clone starts (see the amendment of 2026-12-17), the skill runner and the outcome store (see the amendment of 2026-12-22), and the scenario and archetype skills (see the second amendment of 2026-12-22); the text skill and the command line are not. It amends [ADR 0004](./0004-concordia-tinytroupe-adapt-the-pattern.md) for clones:
 the kernel still plays Concordia's game master, and TinyTroupe's replay cache becomes an outcome store written ahead
 of use. This is the model-assisted mode, `fidelity: agentic`, on top of the deterministic clone of
 [ADR 0043](./0043-a-living-clone-runs-a-world-forward-on-a-clock.md); every rule of that record holds here. The
@@ -384,3 +384,129 @@ its description and is reviewed against this table before it merges.
   client never reaches the outcome store. An outcome reused on a regenerated tick must state the token budget
   its call asks for. The tests are in `packages/flux-engine-agentic/tests`
   (`test_outcomes.py`, `test_runner.py`, `test_driver.py`) and `tests/agentic/test_skill_runner_clone.py`.
+
+## Amendment of 2026-12-22, second: the scenario and archetype skills
+
+- **What is built.** The scenario skill and the archetype skills of section 1 (`flux_engine_agentic.skills`),
+  the kernel a clone lends them for one tick (`flux_engine.clone.proposals`, with the protocol
+  `flux_engine.clone.calls.Kernel` the core holds), and the default model's lock entry
+  (`flux_engine_agentic.defaults`). `CadenceDriver.before_tick` takes the tick's kernel as its second argument; the hook
+  came in with the previous amendment and is in no release. The text skill, the per-window sum at `plan`, the
+  reading of a bundle's `skills:` and `agentPolicy`, and the command line are not built, and `fidelity: agentic` stays refused there.
+  The scenario's notes are given to the skill as text of at most 4 KiB; reading them from the artefact store comes with the bundle.
+- **Archetype.** An archetype is a row parameter of `spec.clone.open`, a path `transitions.<column>` of a
+  continued history, and its groups are the levels of the columns of its `by`. The skill is told which parameters
+  it serves; a call is made for each, in the order of their keys, from ordinal 1, the scenario's call being
+  ordinal 0. A parameter that is not an open row parameter the kernel states is refused before any request is sent
+  (`FLX-4121`). Nothing is added to the bundle's format.
+- **Shape.** The schema of a call has one required property for each group of each parameter the call may
+  name, `s0`, `s1`, ..., and for a row one required property, `t0`, `t1`, ..., for every level of the row's column but
+  the one it leaves, in name order; the prompt maps them to the contract's own names, so a name the contract holds is a string
+  of the prompt and never a key of the schema. A multiplier is an integer in thousandths, inside the parameter's
+  `times` when it has them; a parameter whose `times` hold no whole thousandth takes no entry and has no slot. A row is
+  one relative weight from 0 to 1000 for each of those levels. The skill drops the levels the bundle's row never leaves
+  to, names each one the answer gave a weight among the call's results, and turns the other weights
+  into a row of millionths totalling the grid by largest remainder, each state keeping a millionth. A row with no
+  weight left, as every row of a level that leaves to nothing is, is a failed check, and so is a number that is not
+  a whole one: JSON Schema takes `1.0` for an integer and the skill does not. This is the
+  one place this record's section 2 is narrowed: a model that has to total exactly one million fails the sum
+  check, which the kernel still makes on the row it is handed, so the model is asked for the part of the row it can
+  give. A call holds at most 64 slots and a row at most 32 targets, both counted from the levels the history declares
+  before any slot is made, and a call over either is not made.
+- **Scope.** A call can name only its own slots: the answer has exactly the slots of its schema and no other
+  property, so it holds at most one entry for a parameter and a group, and an answer that names a parameter,
+  a group or a state outside its scope does not fit its schema and is a recorded refusal, with the law unchanged
+  (threat row M12). The scenario's slots are every group of every open parameter that takes an entry; an
+  archetype's are the groups of its own parameter.
+- **Acceptance.** The skill proposes each slot whose value is not the one in force from the tick before, in order of parameter and
+  group, and a cadence's calls are finished in canonical order, the scenario's first. Every proposal passes the
+  kernel as a person's does: the parameter's bounds, the caps in nats with the pull-back, and `seq`, `author`
+  and `from` set by the kernel, `from` being the tick the call is due at. A call's verdict is `pulledBack` when
+  the kernel pulled any entry back, `accepted` when it took any entry whole or every slot's value was the one in force
+  already, and `refused` when it took none and refused one or a slot failed its check. What a call produced is the
+  checks, the dropped levels and the decisions of its slots; the leaf binds its digest, unless the call was refused.
+  The same answer over the same cap comes back to one row at every cadence, so a row pulled back to the one an
+  entry put in force before the tick writes no entry either. An answer that comes to the value in force is still an answer: an archetype's
+  proposal for a group the scenario kept at the tick is refused, as the scenario's entry would have outranked it. Without
+  that the two would take turns, the scenario writing nothing whenever its value held. An entry that would take the log past the 64 MiB it is read under, or a line past 64 KiB, is refused,
+  a person's as well: a log past either could not be opened again. The clone then goes on under the law in force.
+- **Write order.** The kernel appends each accepted entry's line to `entries.ndjson` and syncs it, then judges the
+  next proposal, and all of a tick's proposals are made before any row of the tick is. The order of a
+  cadence's effects is every call's outcome stored and synced (section 4), then the entries written and synced, call by
+  call, then the tick made and its leaf bound. A call of a cadence therefore never follows an effect of another: no
+  prompt ever showed one, and now none is written before the last call is answered either. The leaf binds the digest of
+  the entries that take effect at its tick, as for a person's.
+- **Crash and resume.** A kill after an outcome is stored and before its entries are written leaves an
+  outcome and no entry: a resume judges the proposals again from the stored outcome and writes them. A kill
+  after the entries are written and before the tick is bound leaves them in the log: a resume reads
+  the stored outcomes, judges the same proposals again, checks that each gives the entry the log holds, and writes nothing.
+  Each proposal is judged on the log before a cut: the next entry of a model the log holds for the tick, so that a
+  person's entry between two of a model's is seen by the second as it was at first; with none left, the first entry of a
+  later tick, so that a refusal stays one; with no later entry either, the whole log, the only case in which an
+  entry may be written. A resume of a tick that was never committed so judges its last proposals with any entry a person
+  added since, and a replay then agrees with that resume. The cut never goes back, so a replay reads each entry of the log once. A part of a
+  line a crash left at the end of the log is cut when a writer opens it, by the same rule as a person's entry
+  (`trim_partial_line`), and a last line that reads whole but lacks its line feed is refused. A resume gives the same head
+  and the same `entries.ndjson` bytes as a clone nothing interrupted, as long as a call that has to be asked again gets
+  the answer it would have had and no person adds an entry in between. `resume --from genesis` trusts
+  nothing past the committed leaves: it cuts the model's entries that no committed leaf binds from the log, as it cuts
+  the outcomes that yielded them, and refuses when a person's entry follows them, since cutting would renumber it.
+  It checks first that the leaves bind exactly the calls due by the committed tick, each with an outcome the index holds
+  as bound (`require_bound` of the hook), then cuts the log, then the index, so a resume refused for its
+  bindings has cut nothing. Two limits: opening a clone as a writer still trims a part of a line a crash left at the
+  end of the log or the index, and a regenerated leaf that differs from the recorded one is found only after the
+  cut, when the lines no leaf binds are already gone.
+- **Replay.** A replay, and the regeneration of a committed tick on a resume, judge the stored outcomes again and write
+  nothing: an entry it would have to write that
+  the log does not hold, an entry the log holds that the outcomes do not yield, and an entry that differs are each
+  refused with `FLX-4123`, naming the tick, the entry's place in the log and the digest of each entry there is.
+- **Skills are required.** `resume_clone` and `step_clone` given no skills refuse a clone that asks a model (`FLX-4122`), or
+  they would make ticks under a model's entries that bind no calls. On such a clone `add_entry` takes a person's entries
+  only, since a model's come from its stored outcomes. `start_clone` makes the directory of the outcome store before the
+  first call, so a clone killed in that call is known for one too.
+- **What a prompt carries.** Nothing the kernel decides is stated in a prompt. A prompt holds the cadence and the tick, the
+  number of entities at each level of each tracked column, each slot's parameter, group, bounds and, for a row, the names of its targets, and, for the scenario skill only, the
+  notes. No row of data, no key and no value of an entity is in it, and nothing of the bundle's rows and rates (section 8,
+  threat row M2). It does not state the law in force, nor whether an earlier answer was taken, since what the kernel
+  makes of an answer depends on the bundle. A weight on a level the bundle's row never leaves to is dropped, so a
+  row's entry in force would show which transitions the records held; a row that was pulled back is `p^(1-t) q^t` of the
+  bundle's row `p` and the answer `q`; and a multiplier is refused when it takes the bundle's own rate outside what the
+  kernel draws, so one in force would bound that rate, closer at each call. A model therefore proposes without seeing
+  what it changed; a multiplier is of the bundle's rate, so its answer means the same at every cadence.
+- **What the time of a call tells.** The kernel syncs a line for an entry it takes and none for one it refuses, so every
+  call of a cadence is sent and stored before the first answer is judged, and when a request arrives says nothing of
+  the answers before it at the same tick. One limit stays: when a clone does not wait for its next tick, under
+  `--pace max` or paced and behind, the time to the next cadence also depends on how many entries the kernel took, and so
+  can tell what was made of the last answers.
+- **What remains.** The counts are the clone's own synthetic state, which section 8 allows, and whoever steers a row and watches
+  them can estimate from their noise what the row does. A dwell that is not exponential takes no entry and has no slot,
+  which shows that much of its form.
+- **When the counts are read.** As the tick the cadence is due at begins, before any row of it is made and after the
+  lookahead of the tick before: an entity whose changes were taken ahead, for an event recorded late, is counted at the
+  level those changes left it at. They are the same live, on a resume and on a replay. An ended entity is not counted.
+- **How long a prompt can be.** Of each column the 64 largest counts are given by name, ties by name, and the rest as
+  one pair of totals, the levels and the entities at them. Every level is known from the first cadence, so the
+  longest prompt a call can have is worked out there, and a clone in which it could pass the client's 1 MiB for a request
+  is refused (`FLX-4118`) before anything is sent. A server's context is far smaller: a prompt it answers with an
+  error is a recorded `transportError`, the law stays as it is for that cadence and the clone goes on. A server that
+  cuts a long prompt short without an error is not detected; its answer passes the same checks as any other.
+- **Where a call goes, and what a name can do.** The
+  call goes to the address the client holds, under the loopback rule of section 7 and the amendment of 2026-12-17.
+  A name in the prompt that the contract holds can say anything, and it cannot reach further than the answer does:
+  the answer is a set of integers in the slots of a fixed schema, each parameter and group it
+  reaches is the kernel's own, and the kernel bounds and pulls back every value. The most a hostile name can do is
+  move the entries of the slots in scope inside the caps.
+- **The evidence.** `fluxsim clone verify`, `export` and `fork` refuse a clone that asks a model
+  (`FLX-4122`), with or without entries of a model in its log. The clone badge speaks for the run's privacy receipt and
+  never reads `verified` for such a clone, since that needs a full verify that passed on the head.
+- **Threat rows this builds.** M12 in full: scope by schema, a refused answer for any other property, and the
+  order. M4 for the entries log: thirteen kill points, between the outcomes of a cadence, its entries and the leaf, each resumed by default and from
+  genesis to the head and the log of a clone nothing interrupted. M2: canaries in a Simulation field outside the contract, a
+  transition weight, a count of rows and a dwell's rate never appear in a prompt, nor do the weights of a row pulled back,
+  and bundles that differ in a row's weights, in the levels it leaves to and in a rate are asked the same bytes at every
+  cadence when they give the same counts and get the same answers, though the kernel decides those answers differently;
+  a prompt is built from the kernel's statement of the open parameters and its counts alone. M13 in part:
+  an entry no committed leaf binds is cut with the outcome that yielded it on `resume --from genesis`. The tests are
+  `packages/flux-engine-agentic/tests/test_skills.py`, `tests/clone/test_proposals.py`,
+  `tests/agentic/test_prompt_independence.py`, `tests/agentic/test_scenario_clone.py` and
+  `tests/agentic/test_scenario_crash.py`.

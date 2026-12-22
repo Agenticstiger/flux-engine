@@ -5,7 +5,9 @@
 """The skill runner: one cadence's calls, each answered once, recorded, and never asked again.
 
 ADR 0044 sections 2 to 5. A cadence's calls arrive in canonical order, the scenario's first and
-then the archetypes' by ordinal. For each call the runner
+then the archetypes' by ordinal. For each call the runner takes steps 1 to 3, and only when every call
+of the cadence has its outcome does it take step 4 for each, in the same order: when a request is
+sent says nothing of what was made of the answer before it. The runner
 
 1. builds the chat request (:func:`flux_engine_agentic.chat.build_chat_request`) and with it the call's
    key: the seed path, the model pin, the digest of the chat request's bytes and the policy digest;
@@ -32,8 +34,8 @@ checked against the call's schema by the engine's validator, and handed to the j
 Nothing a model returns reaches a path, a process or a query.
 
 The judge is the only code that reads an answer's meaning, and it belongs to the kernel's side: it
-checks bounds, scope and caps and says what the call produced. The skills of ADR 0044 section 1 are
-its callers, in later work.
+checks bounds, scope and caps and says what the call produced. The skills of ADR 0044 section 1
+(:mod:`flux_engine_agentic.skills`) give it.
 """
 
 from __future__ import annotations
@@ -222,16 +224,23 @@ class Runner:
             )
         if type(spent) is not int or not 0 <= spent < _SAFE_INTEGER:
             raise FluxError(FLX_4121, "the tokens a window has spent are a whole number, 0 or more")
-        finished: List[Done] = []
+        # Every answer of the cadence is in before the first is judged: what a judge writes takes
+        # time that depends on the bundle, and a server could read that from when the next call comes.
+        answered: List[Tuple[Call, StoredOutcome, Mapping[str, Any]]] = []
         for call in calls:
-            done = self._finish(call, judge, spent)
-            spent += done.stored.charged
-            finished.append(done)
+            stored, decision = self._answer(call, spent)
+            spent += stored.charged
+            answered.append((call, stored, decision))
+        finished: List[Done] = []
+        for call, stored, decision in answered:
+            verdict, produced = self._verdict(call, stored, judge)
+            finished.append(Done(call, stored, verdict, produced, decision))
         return Batch(tuple(finished), spent)
 
     # ------------------------------------------------------------------------------------------
 
-    def _finish(self, call: Call, judge: Judge, spent: int) -> Done:
+    def _answer(self, call: Call, spent: int) -> Tuple[StoredOutcome, Mapping[str, Any]]:
+        """The call's outcome, stored and synced, and the gate's decision about it."""
         request = build_chat_request(
             model=call.model,
             system=call.system,
@@ -265,8 +274,7 @@ class Runner:
             stored = self._ask(call, key, request)
         else:
             stored = self._refuse_budget(call, key, str(decision["reasonCode"]))
-        verdict, produced = self._verdict(call, stored, judge)
-        return Done(call, stored, verdict, produced, decision)
+        return stored, decision
 
     def _check_reuse(self, call: Call, stored: StoredOutcome, allowed: bool) -> None:
         # What the budget decides now must be what it decided when the outcome was stored, or the

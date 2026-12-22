@@ -23,13 +23,27 @@ from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Protocol, Sequence, Tuple
 
 __all__ = [
+    "MODEL_AUTHORS",
+    "MULTIPLIER",
     "OUTCOMES_DIR",
     "OUTCOMES_INDEX",
+    "ROW",
     "VERDICTS",
     "CadenceDriver",
     "CallBinding",
+    "Decision",
+    "Kernel",
+    "OpenParameter",
     "TickCalls",
 ]
+
+#: The authors a model's entries carry (ADR 0044 section 2): the scenario skill's and an archetype's.
+MODEL_AUTHORS = ("scenario", "archetype")
+
+#: The two kinds of parameter ``spec.clone.open`` opens: a rate's multiplier in thousandths and a
+#: transition row's weights in millionths (ADR 0043 section 6).
+MULTIPLIER = "multiplier"
+ROW = "row"
 
 #: The outcome store of a model-assisted clone, a directory of the clone directory, and its index,
 #: a file there (ADR 0044 section 5). Their presence is what marks a clone as one that asks a model.
@@ -75,10 +89,82 @@ class TickCalls:
     decisions: Optional[str]
 
 
+@dataclass(frozen=True)
+class OpenParameter:
+    """One parameter of ``spec.clone.open`` that takes entries, as the kernel states it to a skill.
+
+    ``levels`` holds, for each column of ``by``, its levels in sorted order. ``bounds`` is each
+    bound ``open`` states (``times``, ``klPerDecision``, ``klPerWindow``) as text. ``bundle`` is,
+    for a row, the bundle's row of each level of its own column, as weights in millionths: it is for
+    judging what a model answered, and no prompt holds it or anything worked out from it. ``in_force``
+    is the value in force from the tick before the one asked about, for each group (its levels in
+    ``by`` order) that has an entry: a whole number of thousandths, or a row of weights.
+    """
+
+    key: str
+    kind: str
+    by: Tuple[str, ...]
+    column: Optional[str]
+    levels: Mapping[str, Tuple[str, ...]]
+    bounds: Mapping[str, str]
+    bundle: Mapping[str, Mapping[str, int]]
+    in_force: Mapping[Tuple[str, ...], Any]
+
+
+@dataclass(frozen=True)
+class Decision:
+    """What the kernel did with one proposed entry: its status, its reason in words and the entry it wrote.
+
+    ``status`` is ``accepted``, ``pulledBack`` or ``refused``; ``entry`` is the entry's document as
+    the log holds it, or ``None`` when refused or when a row was pulled back to the one in force; ``divergence`` is a row's, in nats, as text.
+    """
+
+    status: str
+    reason: str
+    entry: Optional[Mapping[str, Any]]
+    divergence: Optional[str]
+
+
+class Kernel(Protocol):
+    """What the clone loop lends a driver for one tick: the state to describe and the one way to propose.
+
+    The kernel decides every proposal exactly as it decides a person's (ADR 0044 section 2): its
+    bounds, its caps and the pull-back, with ``seq`` and ``from`` set by the kernel, ``from`` being
+    the tick. Proposals of a tick are made in canonical order. An accepted proposal is written to the
+    entries log and synced before the next is judged, so no row of the tick rests on an entry the
+    log does not hold. On a resume the log may hold entries of the tick already, and on a replay it holds
+    them all: a proposal is then checked to give the entry the log holds, and writes nothing (``FLX-4123`` when it does not).
+    A committed tick that is regenerated never has an entry written for it.
+    """
+
+    def parameters(self) -> Tuple[OpenParameter, ...]:
+        """The open parameters that take an entry, by key, with the law in force before this tick."""
+
+    def counts(self) -> Mapping[str, Mapping[str, Mapping[str, int]]]:
+        """For each stream and tracked column, the entities at each level the history declares, 0 included.
+
+        They are counted as the tick begins: an entity whose changes were taken ahead, for an event
+        recorded late, stands at the level those changes left it at. An ended entity is at none.
+        """
+
+    def keep(self, author: str, parameter: str, group: Mapping[str, str]) -> None:
+        """Say that *author* answered with the value in force from the tick before: it writes no entry.
+
+        It is an answer all the same. A proposal of a lower author for the group at this tick is
+        refused, as an entry of *author* would have outranked it (ADR 0043 section 6).
+        """
+
+    def propose(
+        self, author: str, parameter: str, group: Mapping[str, str], value: Any
+    ) -> Decision:
+        """Judge one entry of *author* (one of :data:`MODEL_AUTHORS`) taking effect at this tick."""
+
+
 class CadenceDriver(Protocol):
     """What the clone loop asks of a model-assisted clone's skills. The core holds no implementation.
 
-    Every method reads and writes the clone's outcomes only; none may change the world.
+    Every method reads and writes the clone's outcomes only. None changes the world but through the
+    kernel :meth:`before_tick` is lent, which decides each entry and writes the log itself.
     """
 
     def bind(self, clone_dir: Path) -> None:
@@ -88,8 +174,13 @@ class CadenceDriver(Protocol):
         reads a store the driver was given when it was built, and does not call this.
         """
 
-    def before_tick(self, tick: int) -> TickCalls:
+    def before_tick(self, tick: int, kernel: Kernel) -> TickCalls:
         """The calls due at *tick*, each with its outcome stored and synced, before its streams are made.
+
+        *kernel* is the tick's: a driver reads the state to describe through it and proposes the
+        entries a call's answer holds through it, in canonical order, so the entries log holds what
+        was accepted before any row of the tick is made. A driver may be called again for a tick
+        whose entries the log holds already; the kernel then writes nothing.
 
         Called for every tick the clone makes or regenerates. A driver that records answers calls
         its server for a call that has no stored outcome and stores the answer first; a driver that
@@ -101,6 +192,14 @@ class CadenceDriver(Protocol):
 
     def require_held(self, tick: int) -> None:
         """Refuse (``FLX-4120``) unless every call due at or before *tick* has a stored outcome."""
+
+    def require_bound(self, bound: Sequence[CallBinding], tick: int) -> None:
+        """Refuse (``FLX-4120``) unless *bound* is what the leaves through *tick* must bind; writes nothing.
+
+        That is one binding for every call due at or before *tick* and no other, each with the key
+        and the outcome digest the index holds. A regeneration from genesis asks it before it cuts
+        the entries log or, with :meth:`keep_bound`, the index.
+        """
 
     def keep_bound(self, bound: Sequence[CallBinding]) -> None:
         """Keep only the outcomes *bound* names, the ones committed leaves bind, in the index's order.

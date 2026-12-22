@@ -21,8 +21,10 @@ skill's ``every``: ``held_through`` and ``require_held`` count lines by tick fro
 that belongs to no skill of this clone is refused (``FLX-4120``), since it cannot have been written by
 this clone.
 
-The driver changes nothing about the world. What a skill's judge accepts reaches the kernel's
-entries through the judge; the driver only records what the runner finished.
+The driver changes nothing about the world itself. A skill's drafts read the state through the
+tick's kernel, and what its judge makes of an answer reaches the entries log only through the
+kernel, which decides it as it decides a person's entry; the driver only records what the runner
+finished.
 """
 
 from __future__ import annotations
@@ -32,11 +34,12 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
 from flux_engine.api.agentic import FLX_4120, FLX_4121
-from flux_engine.clone.calls import CallBinding, TickCalls
+from flux_engine.clone.calls import CallBinding, Kernel, TickCalls
 from flux_engine.core.canonical import canonical_bytes, sha256_hex
 from flux_engine.core.errors import FluxError
+from flux_engine_agentic.chat import build_chat_request
 from flux_engine_agentic.outcomes import CallKey, OutcomeStore, StoredOutcome
-from flux_engine_agentic.runner import Call, Judge, Runner, window_charges
+from flux_engine_agentic.runner import Call, Judgement, Runner, window_charges
 
 __all__ = [
     "Draft",
@@ -64,7 +67,9 @@ class Draft:
 
     ``ordinal`` is the call's place in the cadence's canonical order across every skill due, and
     ``subject`` the number in its seed path (0 for the scenario, an archetype's ordinal for an
-    archetype).
+    archetype). ``longest`` is the longest ``user`` the same call can have at any cadence, when the
+    skill can tell: a clone whose longest request is one no client would send is refused at the
+    first cadence, before a request is sent, and never half way.
     """
 
     ordinal: int
@@ -73,22 +78,25 @@ class Draft:
     user: str
     schema_name: str
     schema: Mapping[str, Any]
+    longest: Optional[str] = None
 
 
 @dataclass(frozen=True)
 class SkillSpec:
     """One skill's schedule: its name, its cadence in ticks, the calls it makes and the judge of its answers.
 
-    ``drafts(cadence, tick)`` returns exactly ``subjects`` drafts for cadence number ``cadence``,
-    due at ``tick``. ``token_budget`` caps each call and is what each is charged.
+    ``drafts(cadence, tick, kernel)`` returns exactly ``subjects`` drafts for cadence number
+    ``cadence``, due at ``tick``, describing the state through *kernel*. ``judge(call, answer,
+    kernel)`` says what became of an answer, proposing its entries through *kernel*.
+    ``token_budget`` caps each call and is what each is charged.
     """
 
     name: str
     every: int
     subjects: int
     token_budget: int
-    drafts: Callable[[int, int], Sequence[Draft]]
-    judge: Judge
+    drafts: Callable[[int, int, Kernel], Sequence[Draft]]
+    judge: Callable[[Call, Any, Kernel], Judgement]
 
     def __post_init__(self) -> None:
         for what, value, least in (("every", self.every, 1), ("subjects", self.subjects, 1)):
@@ -96,6 +104,42 @@ class SkillSpec:
                 raise FluxError(FLX_4121, f"a skill's {what} is a whole number, {least} or more")
         if not isinstance(self.name, str) or not self.name or not self.name.isprintable():
             raise FluxError(FLX_4121, "a skill's name is printable text")
+
+
+def _require_room(model: str, skill: SkillSpec, draft: Draft, longest: str) -> None:
+    """Refuse (``FLX-4118``) a call whose longest request could not be sent."""
+    try:
+        build_chat_request(
+            model=model,
+            system=draft.system,
+            user=longest,
+            schema_name=draft.schema_name,
+            schema=draft.schema,
+            max_tokens=skill.token_budget,
+            seed=_SEED_LIMIT - 1,
+        )
+    except FluxError as error:
+        raise FluxError(
+            error.code,
+            f"skill {skill.name!r}, the longest prompt of its call {draft.ordinal}: "
+            f"{error.detail}; nothing was sent to a model",
+        ) from None
+
+
+def _bound(store: OutcomeStore, bound: Sequence[CallBinding]) -> List[StoredOutcome]:
+    """The stored outcome each of *bound* names, by its key and its digest."""
+    held = {item.key_digest: item for item in store}
+    found: List[StoredOutcome] = []
+    for binding in bound:
+        stored = held.get(CallKey.from_document(dict(binding.key)).digest())
+        if stored is None or stored.descriptor.digest != binding.outcome:
+            raise FluxError(
+                FLX_4120,
+                "a committed leaf binds a call whose outcome the index does not hold as "
+                "bound; nothing was sent to a model",
+            )
+        found.append(stored)
+    return found
 
 
 class SkillDriver:
@@ -177,15 +221,15 @@ class SkillDriver:
 
     # -- CadenceDriver -------------------------------------------------------------------------
 
-    def before_tick(self, tick: int) -> TickCalls:
+    def before_tick(self, tick: int, kernel: Kernel) -> TickCalls:
         due = [skill for skill in self._skills if (tick - 1) % skill.every == 0]
         if not due:
             return TickCalls((), None)
         calls: List[Call] = []
-        judges: Dict[str, Judge] = {}
+        judges: Dict[str, Callable[[Call, Any, Kernel], Judgement]] = {}
         for skill in due:
             cadence = (tick - 1) // skill.every
-            drafts = skill.drafts(cadence, tick)
+            drafts = skill.drafts(cadence, tick, kernel)
             if len(drafts) != skill.subjects:
                 raise FluxError(
                     FLX_4121,
@@ -194,6 +238,8 @@ class SkillDriver:
                 )
             judges[skill.name] = skill.judge
             for draft in drafts:
+                if cadence == 0 and draft.longest is not None:
+                    _require_room(self._model, skill, draft, draft.longest)
                 path = (
                     "sim",
                     self._sim_id,
@@ -221,8 +267,8 @@ class SkillDriver:
                 )
         calls.sort(key=lambda call: call.ordinal)
 
-        def route(call: Call, answer: Any) -> Any:
-            return judges[call.skill](call, answer)
+        def route(call: Call, answer: Any) -> Judgement:
+            return judges[call.skill](call, answer, kernel)
 
         window_start = ((tick - 1) // self._window) * self._window + 1
         spent = sum(self._charged.get(past, 0) for past in range(window_start, tick))
@@ -243,18 +289,18 @@ class SkillDriver:
             )
         self._runner.seal(tick)
 
+    def require_bound(self, bound: Sequence[CallBinding], tick: int) -> None:
+        found = _bound(self.store, bound)
+        distinct = {item.key.seed_path for item in found if self._tick_of(item) <= tick}
+        wanted = self._expected_through(tick)
+        if not len(distinct) == len(found) == wanted:
+            raise FluxError(
+                FLX_4120,
+                f"the leaves through tick {tick} bind {len(found)} calls, {len(distinct)} of them "
+                f"distinct and due by it, and the clone's skills make {wanted}; nothing was cut "
+                "and nothing was sent to a model",
+            )
+
     def keep_bound(self, bound: Sequence[CallBinding]) -> None:
-        held = {item.key_digest: item for item in self.store}
-        keys: List[str] = []
-        for binding in bound:
-            digest = CallKey.from_document(dict(binding.key)).digest()
-            stored = held.get(digest)
-            if stored is None or stored.descriptor.digest != binding.outcome:
-                raise FluxError(
-                    FLX_4120,
-                    "a committed leaf binds a call whose outcome the index does not hold as "
-                    "bound; nothing was sent to a model",
-                )
-            keys.append(digest)
-        self.store.retain(keys)
+        self.store.retain([item.key_digest for item in _bound(self.store, bound)])
         self._charged = window_charges(self.store, self._tick_of)

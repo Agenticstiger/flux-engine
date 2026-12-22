@@ -49,6 +49,7 @@ import dataclasses
 import json
 import os
 import stat
+from bisect import bisect_right
 from dataclasses import dataclass
 from decimal import Decimal, DecimalException
 from fractions import Fraction
@@ -92,9 +93,11 @@ __all__ = [
     "cut_partial_line",
     "digest_of",
     "entry_from_line",
+    "levels_of",
     "read_lines",
     "trim_partial_line",
     "write_lines",
+    "book_before",
 ]
 
 #: The log in the clone directory.
@@ -287,7 +290,8 @@ def _fraction(text: Any, where: str) -> Fraction:
         raise EntryError(f"{where} is a decimal string") from None
 
 
-def _levels_of(cont: Continuation, place: int) -> FrozenSet[str]:
+def levels_of(cont: Continuation, place: int) -> FrozenSet[str]:
+    """Every level the history declares for its tracked column at *place*."""
     tracked = cont.entry.tracked[place]
     found = {name for name, _ in tracked.transitions}
     for _, row in tracked.transitions:
@@ -312,7 +316,7 @@ def _dwell_is_exponential(cont: Continuation) -> bool:
     place = cont.family_place
     assert place is not None
     named = {state for state, _ in family.states}
-    return _levels_of(cont, place) <= named
+    return levels_of(cont, place) <= named
 
 
 def parameter_for(key: str, bound: Mapping[str, Any], conts: Sequence[Continuation]) -> Parameter:
@@ -383,7 +387,7 @@ def parameter_for(key: str, bound: Mapping[str, Any], conts: Sequence[Continuati
         )
     if len(set(by)) != len(by):
         return refused("by names a column twice", kind, column)
-    levels = {name: _levels_of(cont, _tracked_place(cont, name)) for name in by}
+    levels = {name: levels_of(cont, _tracked_place(cont, name)) for name in by}
     if kind == _MULTIPLIER:
         if times is None and per_window is None:
             return refused("a rate needs times or klPerWindow", kind, column)
@@ -475,6 +479,8 @@ class EntryBook:
         #: The ``seq`` of each stored entry the law cannot take (its parameter or its shape is not
         #: one the bundle opens): it is in the log and its tick's digest, and never in the law.
         self._outside: Set[int] = set()
+        #: Where each entry's line starts in the log, in bytes, and last where the next one will.
+        self._ends: List[int] = [0]
         #: Each entry's own divergence from the bundle, worked out once.
         self._divergences: Dict[int, Decimal] = {}
         #: The schedules each continuation's law was last set to, and the tick they hold through.
@@ -532,13 +538,15 @@ class EntryBook:
 
     def count_through(self, tick: int) -> int:
         """How many entries are in force by *tick*: those whose ``from`` is *tick* or earlier."""
-        return sum(1 for entry in self._entries if entry.from_tick <= tick)
+        # ``from`` never goes back along the log, so the entries by *tick* are its first ones.
+        return bisect_right(self._entries, tick, key=lambda entry: entry.from_tick)
 
     def through(self, tick: int) -> List[Entry]:
         return [entry for entry in self._entries if entry.from_tick <= tick]
 
-    def _add(self, entry: Entry, *, lawful: bool = True) -> None:
+    def _add(self, entry: Entry, *, lawful: bool = True, size: Optional[int] = None) -> None:
         self._entries.append(entry)
+        self._ends.append(self._ends[-1] + (len(entry.line()) + 1 if size is None else size))
         self._by_tick.setdefault(entry.from_tick, []).append(entry)
         if not lawful:
             self._outside.add(entry.seq)
@@ -567,9 +575,10 @@ class EntryBook:
         """
         winners: Dict[Group, Entry] = {}
         for group, at in self._timeline.get(parameter.key, {}).items():
-            ticks = [from_tick for from_tick in at if from_tick <= tick]
-            if ticks:
-                winners[group] = at[max(ticks)]
+            # The pieces are in the order of the log, whose ``from`` never goes back.
+            latest = next((from_tick for from_tick in reversed(at) if from_tick <= tick), None)
+            if latest is not None:
+                winners[group] = at[latest]
         return winners
 
     def _latest(self, parameter: Parameter, extra: Optional[Entry] = None) -> Dict[Group, Entry]:
@@ -764,8 +773,10 @@ class EntryBook:
             total = self._window_total(declared, self._latest(declared, entry))
             if over is not None:
                 return Verdict(REFUSED, over, divergence=format(total, "f"))
-            return Verdict(ACCEPTED, "accepted", entry, format(total, "f"))
-        return self._propose_row(declared, entry)
+            return _written(
+                Verdict(ACCEPTED, "accepted", entry, format(total, "f")), self._ends[-1]
+            )
+        return _written(self._propose_row(declared, entry), self._ends[-1])
 
     def _propose_row(self, parameter: Parameter, entry: Entry) -> Verdict:
         cap = self._row_cap(parameter, entry)
@@ -813,7 +824,7 @@ class EntryBook:
         is left out of the law. The problems are reported with the rest of the clone.
         """
         problems: List[str] = []
-        self._entries, self._by_tick, self._outside = [], {}, set()
+        self._entries, self._by_tick, self._outside, self._ends = [], {}, set(), [0]
         self._current, self._timeline, self._divergences = {}, {}, {}
         self._schedules, self._compiled = {}, None
         for cont in self._conts:
@@ -834,7 +845,7 @@ class EntryBook:
             last_from = entry.from_tick
             found, lawful = self._hold(entry)
             problems.extend(found)
-            self._add(entry, lawful=lawful)
+            self._add(entry, lawful=lawful, size=len(line) + 1)
         return problems
 
     def _hold(self, entry: Entry) -> Tuple[List[str], bool]:
@@ -956,6 +967,36 @@ class EntryBook:
             [(state, Fraction(weight, tilt.GRID)) for state, weight in entry.value],
             f"entry {entry.seq}",
         )
+
+
+def _written(verdict: Verdict, held: int) -> Verdict:
+    """*verdict*, refused when a log of *held* bytes with its entry could not be read back (:func:`read_lines`)."""
+    if verdict.entry is None:
+        return verdict
+    line = verdict.entry.line()
+    if len(line) > MAX_LINE_BYTES:
+        return Verdict(REFUSED, f"the entry's line is above {MAX_LINE_BYTES:,} bytes")
+    if held + len(line) + 1 > MAX_LOG_BYTES:
+        return Verdict(REFUSED, f"the log would pass {MAX_LOG_BYTES:,} bytes, its most")
+    return verdict
+
+
+def book_before(book: EntryBook, seq: int, held: Optional[EntryBook] = None) -> EntryBook:
+    """*book* as it stood when entry *seq* was judged: its entries before *seq*, over the same parameters.
+
+    *held*, a book this function gave for an earlier place of the same log, is moved forward to
+    *seq* rather than made again, so a walk along a log adds each entry once. A book ahead of
+    *seq* is not used. The book holds no continuation to set, so judging on it changes no clone's law.
+    """
+    if held is None or len(held) > seq - 1:
+        held = EntryBook(book.parameters, boundary=book._boundary, continuations=())
+    for place in range(len(held), min(seq - 1, len(book))):
+        entry = book._entries[place]
+        if entry.seq in book._divergences:
+            held._divergences[entry.seq] = book._divergences[entry.seq]
+        size = book._ends[place + 1] - book._ends[place]
+        held._add(entry, lawful=entry.seq not in book._outside, size=size)
+    return held
 
 
 def _unreadable(key: str, why: str) -> Parameter:
@@ -1096,8 +1137,12 @@ def trim_partial_line(path: Union[str, "os.PathLike[str]"]) -> bool:
 
 
 def write_lines(path: Union[str, "os.PathLike[str]"], lines: Sequence[bytes]) -> None:
-    """Write *lines* as a whole log, atomically (staged, synced, renamed): a fork's copy of its parent's entries."""
-    safeio.write_bytes_atomic(Path(path), b"".join(line + b"\n" for line in lines))
+    """Write *lines* as a whole log, atomically (staged, synced to the drive, renamed): a fork's copy, or a cut.
+
+    A cut is followed by the cut of the outcome index, and must not be the one a power loss undoes.
+    """
+    data = b"".join(line + b"\n" for line in lines)
+    safeio.write_bytes_atomic(Path(path), data, to_drive=True)
 
 
 def append_line(path: Union[str, "os.PathLike[str]"], line: bytes) -> None:

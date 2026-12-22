@@ -322,9 +322,27 @@ FLX_4122: ErrorCode = register(
     "`outcomes.ndjson`, and each of its tick leaves binds the calls due at the tick. "
     "`fluxsim clone verify`, `clone export` and `clone fork` regenerate a clone from its bundle "
     "and do not read those outcomes yet, so they refuse such a clone rather than report the "
-    "leaves they regenerate as different from the stored ones. A clone is taken to ask a model "
-    "when its directory holds the outcome store or its index, or when its first tick leaf holds `calls`. "
-    "Nothing was written. The model-assisted mode is planned and in no release.",
+    "leaves they regenerate as different from the stored ones. `fluxsim clone step` and `clone "
+    "resume` hold no skills yet, and refuse it rather than make ticks that bind no calls. A clone is "
+    "taken to ask a model when its directory holds the outcome store or its index, or when its first "
+    "tick leaf holds `calls`. No tick was made and no entry was added. The model-assisted mode is planned and in no release.",
+)
+
+FLX_4123: ErrorCode = register(
+    "FLX-4123",
+    "the entries log of a model-assisted clone does not hold what its stored outcomes yield",
+    "A model's proposals reach the entries log through the kernel, which judges each exactly as "
+    "it judges a person's and writes the entry it accepts before any row of the tick is made. A "
+    "resume, a regeneration or a replay reads the stored outcomes again and judges the same "
+    "proposals against the same law; it is refused when a proposal yields an entry the log does "
+    "not hold at that place, when the log holds an entry of a model at a tick that the "
+    "stored outcomes do not yield, or when a replay or a committed tick made again, which write "
+    "nothing, would have to write one. The message then names the tick and the entry's place in "
+    "the log and gives the digest of the entry the log holds, of the one the outcomes yield, or "
+    "of both. `clone resume --from genesis` is refused with it too, naming the two ticks, when a "
+    "person's entry follows a model's that no committed tick binds, since cutting the first would "
+    "renumber the second. "
+    "No entry was added to the log.",
 )
 
 #: The step the refusal of :func:`load_agentic_distribution` ends with. The distribution is not
