@@ -15,8 +15,8 @@ columns is cited once in the register, and each of its rows with no mass once
 
 **Amended 2026-12-17:** the status says what is built and what is not.
 
-**Amended 2026-12-22:** a stored table is held as its array, which takes the load and draw path from 188 to 9 bytes
-a cell and leaves the limit where it is ([the amendment](#amendment-of-2026-12-22-a-stored-table-is-held-as-its-array)).
+**Amended 2026-12-22:** a stored table is held as its array, which takes its load and the generator's read of it from
+188 to 9 bytes a cell and leaves the limit where it is ([the amendment](#amendment-of-2026-12-22-a-stored-table-is-held-as-its-array)).
 
 **Built:** the junction tree and its draw, a weight table cited once in the register, and, from [ADR 0040](./0040-an-artefact-store-read-by-size-then-digest.md), a table of at least 1,024 cells kept in the bundle's store, so the 4 MiB file bound no longer limits it. A stored table is held in memory as the array its blob holds, at about 9 bytes a cell. **Not built:** a register that holds a stored table as one block. It lists every cell, at about 500 bytes a cell in plan and validate, so a load still restores at most the cells one blob at the cap (32 MiB, about 4.2 million cells) holds, and a table past that cap, or spelled to more than 18 places, stays in the Simulation, where the 4 MiB bound still applies.
 
@@ -120,19 +120,22 @@ builds three times and `run` builds again.
 ### Context
 
 A stored table was read back as nested decimal texts, and the generator then read every text as a `Decimal`.
-Measured on a table of 500,000 cells, the two forms together held 188 bytes a cell at their peak, on the load and
-draw path.
+Measured on a table of 500,000 cells, the two forms together held 188 bytes a cell at their peak, over the load and
+the generator's read.
 
 ### Decision
 
 1. **A stored table is held as the array its blob holds.** The loader keeps the read-only `int64` array, its axes and
    its scale (`flux_engine.store.dense`), and a row is spelled when a reader takes it: the texts of the nested form for
    the readers of the document, and `Decimal` values for the generator. Every text and every key is the one the nested
-   form gives, so every reader sees what it saw. The array is the buffer the blob was read into: it is not copied.
+   form gives, so every reader sees what it saw. The array is the buffer the blob was read into: it is not copied. A row
+   the generator reads by its key is kept, up to 1,024 of them for a table, because a cell drawn on its own reads its
+   row again; a pass over the whole table keeps none.
 2. **The generator reads the array as it read the nested table.** The checks that were made cell by cell are made on
-   the array at once, and refuse the same tables with the same text: a table with fewer or more axes than the column
-   has given columns, a binned table whose rows do not hold one weight for each bin, and a row with no weight, named
-   by its first key. A weight below zero is refused when the blob is read (`FLX-3803`), as before. A table whose names
+   the array at once, and refuse the same tables with the same text: a binned table whose rows do not hold one weight
+   for each bin, and a row with no weight, named by its first key. A table with fewer or more axes than the column has
+   given columns is refused at its first row, so that row alone is handed, as nested texts, to the readers of the
+   nested form, and the text is theirs. A weight below zero is refused when the blob is read (`FLX-3803`), as before. A table whose names
    are not in NFC, or hold a NUL, is rebuilt as nested texts, where the generator normalises them as it always did.
 3. **The limit stays.** The cap of the clique-table type, 32 MiB, and the cells one load restores, 4,194,304, are
    as they were. The parameter register lists every number of a Simulation, and so every cell of a stored table, at
@@ -144,8 +147,15 @@ draw path.
 
 ### Consequences
 
-- A table of 4,000,000 cells, just under the limit, loads and is read at about 9 bytes a cell at its peak, which
-  includes the buffer the blob is read into. The nested form took 188 at 500,000 cells. The register is unchanged,
+- A table of 4,000,000 cells, just under the limit, loads and is checked for the generator at about 9 bytes a cell at
+  its peak, which includes the buffer the blob is read into. The nested form took 188 at 500,000 cells.
+- **The rows a table keeps cost about 150 bytes a kept cell**, 131 to 163 measured on rows of 100 and of 4,000 cells: at
+  most 1,024 rows for a table, whatever their width. So a table of 1,000 rows, once every row has been drawn from, is
+  back near the cost of the nested form. A draw needs most of that anyway: the generator's memo of drawable rows, 1,024
+  over all tables, takes 340 to 380 bytes a cell and holds the same `Decimal` values, and beside it the kept rows add
+  0 to 34.
+- `generatorDigest` still spells every row of a table: with a level table of 200,000 cells the peak of that step is 152
+  bytes a cell, where it was 297, and the digest is the same. The register is unchanged,
   and is now the larger part of a run's memory on a table at the limit.
 - **The bound is for one process.** A worker of a run with `--jobs` receives the plan, so it holds its own copy of the
   array at eight bytes a cell: a run with `n` workers holds the table `n + 1` times. Sharing the blob between the

@@ -138,6 +138,77 @@ def test_the_generator_reads_a_binned_table_as_it_reads_the_nested_one(
     assert str(dense_refusal.value) == str(nested_refusal.value)
 
 
+MISFITS = [
+    (stored, declared, binned)
+    for stored in (1, 2, 3)
+    for declared in (1, 2, 3)
+    for binned in (False, True)
+    if stored != declared
+]
+
+
+def _refusal(block: Any, bins: Any) -> Tuple[str, str]:
+    with pytest.raises(FluxError) as refused:
+        statistics._read_conditional(block, "own", bins, None, ("g0", "g1", "g2", "own"))
+    return refused.value.code.code, str(refused.value)
+
+
+@pytest.mark.parametrize("with_bins", [True, False])
+@pytest.mark.parametrize(("stored", "declared", "binned"), MISFITS)
+def test_a_table_of_the_wrong_depth_is_refused_as_the_nested_one_is(
+    stored: int, declared: int, binned: bool, with_bins: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same code and text, in the same order of checks, and no row but the first is spelled."""
+    from flux_engine.store import dense, weights
+
+    table, axes, _ = _table((3, 4, 2)[:stored], binned=binned)
+    array = numpy.arange(1, table.cells + 1, dtype="int64").reshape([len(axis) for axis in axes])
+    table = DenseTable(axes, 3, array, binned=binned)
+    names = [f"g{place}" for place in range(declared)]
+    given = names if declared > 1 else names[0]
+    key = "binWeightsGiven" if binned else "levelWeightsGiven"
+    bins = (Decimal(0), Decimal(10), Decimal(20), Decimal(30)) if with_bins else None
+    expected = _refusal({"given": given, key: rebuild(axes, 3, array, binned=binned)}, bins)
+
+    spelled: List[int] = []
+    spell = weights.decimal_text
+
+    def counted(cell: int, scale: int) -> str:
+        spelled.append(cell)
+        return spell(cell, scale)
+
+    monkeypatch.setattr(dense, "decimal_text", counted)
+    monkeypatch.setattr(weights, "decimal_text", counted)
+    assert _refusal({"given": given, key: table.nested()}, bins) == expected
+    assert len(spelled) <= len(axes[-1])
+
+
+@pytest.mark.parametrize("binned", [False, True])
+def test_a_table_under_the_other_key_is_refused_as_the_nested_one_is(binned: bool) -> None:
+    table, axes, array = _table((3,), binned=binned)
+    key = "levelWeightsGiven" if binned else "binWeightsGiven"
+    bins = (Decimal(0), Decimal(10), Decimal(20), Decimal(30))
+    nested = {"given": "g0", key: rebuild(axes, table.scale, array, binned=binned)}
+    assert _refusal({"given": "g0", key: table.nested()}, bins) == _refusal(nested, bins)
+
+
+@pytest.mark.parametrize("binned", [False, True])
+def test_a_view_equals_the_inline_form_by_value(binned: bool) -> None:
+    table, axes, array = _table((3, 4), binned=binned)
+    inline = rebuild(axes, table.scale, array, binned=binned)
+    node = table.nested()
+    again = DenseTable(axes, table.scale, array.copy(), binned=binned).nested()
+    assert node == inline and inline == node
+    assert node == node and node == again
+    first, second = node["g0-0"]["g1-0"], node["g0-0"]["g1-1"]
+    plain = inline["g0-0"]["g1-0"]
+    assert first == plain and plain == first
+    assert first != second and second != plain and plain != second
+    assert first != "0" and first != tuple(plain)
+    with pytest.raises(TypeError, match="unhashable"):
+        hash(first)
+
+
 def test_a_row_of_no_weight_is_named_by_its_first_key() -> None:
     table, axes, array = _table((3, 4), binned=False)
     names = ["g0", "g1"]
@@ -194,6 +265,40 @@ def test_the_views_keep_their_rows_in_the_order_of_the_axes() -> None:
     assert list(table.rows()) == axes[0]
     assert list(table.rows()[axes[0][2]]) == LEVELS
     assert list(table.nested()[axes[0][2]]) == LEVELS
+
+
+@pytest.mark.parametrize("binned", [False, True])
+def test_a_row_read_again_is_the_same_row(binned: bool) -> None:
+    """A row is drawn from once a cell: spelled anew each time, its draw is several times slower."""
+    table, axes, array = _table((3, 4), binned=binned)
+    rows = table.rows()
+    key = '["g0-1","g1-2"]'
+    row = rows[key]
+    assert rows[key] is row and rows.get(key) is row
+    inline = rebuild(axes, table.scale, array, binned=binned)["g0-1"]["g1-2"]
+    if binned:
+        assert row == tuple(Decimal(text) for text in inline)
+    else:
+        assert type(row) is dict
+        assert list(row.items()) == [(level, Decimal(text)) for level, text in inline.items()]
+
+
+@pytest.mark.parametrize("binned", [False, True])
+def test_the_rows_kept_are_bounded_and_a_pass_over_the_table_keeps_none(binned: bool) -> None:
+    from flux_engine.store.dense import MOST_ROWS_KEPT
+
+    count = MOST_ROWS_KEPT + 10
+    axes = [[f"g{place}" for place in range(count)], ["0", "1", "2"]]
+    array = numpy.arange(1, 3 * count + 1, dtype="int64").reshape(count, 3)
+    rows = DenseTable(axes, 0, array, binned=binned).rows()
+    assert [key for key, _ in rows.items()] == axes[0]
+    assert len(rows._kept) == 0
+    for key in axes[0]:
+        rows[key]
+    assert len(rows._kept) == MOST_ROWS_KEPT
+    assert "g0" not in rows._kept and axes[0][-1] in rows._kept
+    again = pickle.loads(pickle.dumps(rows))
+    assert len(again._kept) == 0 and again == rows
 
 
 def test_a_table_is_pickled_at_eight_bytes_a_cell() -> None:

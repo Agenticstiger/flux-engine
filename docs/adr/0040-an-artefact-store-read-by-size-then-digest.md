@@ -286,8 +286,8 @@ that a load then restores a few hundred megabytes at most. Neither is so any mor
 
 - **The table stays the array its blob holds**, read-only and in the buffer the blob was read into, and a row is spelled
   when a reader takes it ([ADR 0021](./0021-clique-marginals-are-drawn-through-a-junction-tree.md#amendment-of-2026-12-22-a-stored-table-is-held-as-its-array)).
-  A load, with the generator's read, takes about 9 bytes a cell (4,000,000 cells measured), so about 38 MB for the
-  4,194,304 cells one load restores.
+  A load, with the generator's checks, takes about 9 bytes a cell (4,000,000 cells measured), so about 38 MB for the
+  4,194,304 cells one load restores. ADR 0021 gives what the later steps of a plan take.
 - **One case is still rebuilt as nested texts:** a table with a name that is not in NFC, or that holds a NUL. For it the
   figures of 2026-11-30 stand.
 - **The cap and the budget stay**, 32 MiB and the cells one blob at that cap holds, counted as before. They now bound

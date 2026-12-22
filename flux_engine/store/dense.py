@@ -14,7 +14,7 @@ asks for that row:
 * :class:`DenseNode` is the nested mapping of texts the inline form holds, one mapping per given column;
 * :class:`DenseRows` is the flat mapping the generator reads, keyed by a level, or for several given
   columns by :func:`flux_engine.generator.statistics.joint_level`, whose rows are mappings of
-  ``Decimal`` (a list of ``Decimal`` for a binned column).
+  ``Decimal`` (a tuple of ``Decimal`` for a binned column), and which keeps the rows last read by key.
 
 Every view spells a weight as the nested form spells it, so a reader that takes a row sees what it saw.
 This module imports neither NumPy nor the generator: the array is handed in, and the table's name keys
@@ -24,18 +24,33 @@ are tested by the caller.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import ItemsView, Mapping, Sequence
 from decimal import Decimal
 from itertools import product
 from math import prod
-from typing import TYPE_CHECKING, Any, Callable, Dict, Iterator, List, Tuple, Union, overload
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Optional,
+    Tuple,
+    Union,
+    overload,
+)
 
-from flux_engine.store.weights import decimal_text
+from flux_engine.store.weights import decimal_text, rebuild
 
 if TYPE_CHECKING:
     import numpy
 
-__all__ = ["DenseNode", "DenseRows", "DenseTable"]
+__all__ = ["MOST_ROWS_KEPT", "DenseNode", "DenseRows", "DenseTable"]
+
+#: How many rows a table keeps once the generator has read them by key: as many as the generator's
+#: memo of drawable rows, whose keys hold the same ``Decimal`` values.
+MOST_ROWS_KEPT = 1024
 
 Convert = Callable[[int], Any]
 
@@ -94,6 +109,24 @@ class DenseTable:
     def row(self, places: Tuple[int, ...]) -> List[int]:
         """The cells of the row at *places* (one index for each given column), as Python integers."""
         return self.array[places].tolist()
+
+    def first_empty_row(self) -> Optional[Tuple[str, ...]]:
+        """The given columns' levels of the first row with no weight, or ``None``: every row has some."""
+        empty = ~(self.array != 0).any(axis=-1)
+        if not empty.any():
+            return None
+        flat = int(empty.reshape(-1).argmax())
+        names: List[str] = []
+        for axis in reversed(self.axes[: self.given]):
+            flat, place = divmod(flat, len(axis))
+            names.append(axis[place])
+        return tuple(reversed(names))
+
+    def first_row(self) -> Dict[str, Any]:
+        """The first row alone, in the inline form: nested dicts down to it, and its decimal texts."""
+        axes = [axis[:1] for axis in self.axes[: self.given]]
+        first = self.array[(slice(0, 1),) * self.given]
+        return rebuild([*axes, self.axes[-1]], self.scale, first, binned=self.binned)
 
     def nested(self) -> "DenseNode":
         """The nested mapping of decimal texts the inline form of this table holds."""
@@ -157,6 +190,14 @@ class _TextBins(Sequence[str]):
     def __iter__(self) -> Iterator[str]:
         return iter([self._table.text(cell) for cell in self._table.row(self._places)])
 
+    def __eq__(self, other: object) -> bool:
+        """Equal by value to the list of texts the inline form holds, and to another such row."""
+        if not isinstance(other, (list, _TextBins)):
+            return NotImplemented
+        return list(self) == list(other)
+
+    __hash__ = None  # type: ignore[assignment]
+
 
 class DenseNode(Mapping[str, Any]):
     """One level of the nested mapping of texts: a given column's levels to the next level or a row."""
@@ -212,17 +253,34 @@ class _DecimalRow(Mapping[str, Decimal]):
         return self._values()
 
 
+class _RowItems(ItemsView[str, Any]):
+    """A pass over every row, each spelled as it is read and none kept."""
+
+    _mapping: "DenseRows"
+
+    def __iter__(self) -> Iterator[Tuple[str, Any]]:
+        for key in self._mapping:
+            yield key, self._mapping.view(key)
+
+
 class DenseRows(Mapping[str, Any]):
     """A table as the generator reads it: each combination of the given columns' levels to its row.
 
     The key is the level for one given column, or the combination's :func:`joint_level` text for
-    several. A row is a mapping of ``Decimal`` for a level table and a tuple of ``Decimal`` for a binned one.
+    several. A row is a dict of ``Decimal`` for a level table and a tuple of ``Decimal`` for a binned
+    one. A row read by key is kept, up to :data:`MOST_ROWS_KEPT` of them and the oldest dropped first:
+    the generator reads one for each cell it draws, and its memo finds a row it has met by the hashes
+    of these values. A pass over the items keeps none, and a pickled table carries none.
     """
 
-    __slots__ = ("table",)
+    __slots__ = ("table", "_kept")
 
     def __init__(self, table: DenseTable) -> None:
         self.table = table
+        self._kept: Dict[str, Any] = {}
+
+    def __reduce__(self) -> Tuple[Any, ...]:
+        return DenseRows, (self.table,)
 
     def _places(self, key: str) -> Tuple[int, ...]:
         table = self.table
@@ -243,11 +301,25 @@ class DenseRows(Mapping[str, Any]):
             raise KeyError(key)
         return tuple(table.position(depth, level) for depth, level in enumerate(levels))
 
-    def __getitem__(self, key: str) -> Any:
+    def view(self, key: str) -> Any:
+        """The row at *key*, not kept: a level row is spelled when it is read."""
         places = self._places(key)
         if self.table.binned:
             return tuple(Decimal(self.table.text(cell)) for cell in self.table.row(places))
         return _DecimalRow(self.table, places)
+
+    def __getitem__(self, key: str) -> Any:
+        row = self._kept.get(key)
+        if row is None:
+            view = self.view(key)
+            row = view if self.table.binned else dict(view.items())
+            if len(self._kept) >= MOST_ROWS_KEPT:
+                self._kept.pop(next(iter(self._kept)), None)
+            self._kept[key] = row
+        return row
+
+    def items(self) -> ItemsView[str, Any]:
+        return _RowItems(self)
 
     def __contains__(self, key: object) -> bool:
         try:
