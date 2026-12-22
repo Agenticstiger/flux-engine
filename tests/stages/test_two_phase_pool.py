@@ -113,6 +113,8 @@ def test_the_bytes_are_those_of_one_job_at_every_job_count_and_under_a_shard(
         ]
 
 
+# The memo check builds a table again and compares: it would reject the table this test plants.
+@pytest.mark.usefixtures("memo_check_off")
 def test_the_children_read_the_tables_the_pool_wrote_and_make_no_parent_row(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
