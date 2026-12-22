@@ -137,7 +137,16 @@ def test_the_exported_history_decodes_to_the_regenerated_versions(
     raw = [json.loads(line) for line in json_lines(lines) if line]
     decoded = stored_rows(pair.model_history, HISTORY, names, raw)
     expected = [row for key in pair.keys for row in pair.chains[key]]
-    assert decoded == expected
+    # A verify numbers no version the clone added: its key is test_export_keys.py's to check.
+    counts = pair.stream.chain.versions.counts
+    added = [
+        version >= int(counts[entity])
+        for entity, key in enumerate(pair.keys)
+        for version in range(len(pair.chains[key]))
+    ]
+    assert len(decoded) == len(expected)
+    for made, row, unnumbered in zip(decoded, expected, added, strict=True):
+        assert made == ({**row, "vehicle_sk": made["vehicle_sk"]} if unnumbered else row)
     genesis = len(
         (RunLayout.for_state_dir(recorded.state, recorded.run_id).emit_path(HISTORY))
         .read_bytes()
