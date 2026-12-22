@@ -72,11 +72,13 @@ test = [
 ]
 
 # Read when the tests run from this directory, or from the repository root as
-# `pytest packages/flux-engine-agentic/tests`. `make test-agentic` runs them against
+# `pytest packages/flux-engine-agentic/tests`. `evals/tests` are the tests of the proposal
+# evals' scorer, cases, gate and pin tool; they need no model and no Inspect; the module that
+# drives Inspect skips where it is not installed. `make test-agentic` runs them against
 # the built wheels, in an environment of their own.
 [tool.pytest.ini_options]
 minversion = "8.2"
-testpaths = ["tests"]
+testpaths = ["tests", "evals/tests"]
 addopts = "-q --strict-markers"
 markers = [
   "unit: Unit tests (fast, no I/O beyond loopback)",
