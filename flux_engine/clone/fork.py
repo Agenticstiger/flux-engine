@@ -146,6 +146,8 @@ def _failing_line(report: VerifyReport) -> str:
         return f"the order line fails at tick {tick} in {stream}{where}"
     if report.entries.get("status") == "fail":
         return "the entries line fails: the entries log does not hold"
+    if report.privacy_receipt.get("status") == "fail":
+        return "the privacy receipt line fails: the receipt is not the one the run names"
     for window in report.windows:
         for name, line in window.lines.items():
             if line.failing is not None:

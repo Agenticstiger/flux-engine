@@ -184,7 +184,7 @@ def reading_of(clone_dir: Union[str, Path]) -> Reading:
     from flux_engine.clone.control import observed_liveness, read_live
     from flux_engine.clone.run import clone_status
 
-    # One full open of the directory: the status. The badge reads only what the source names.
+    # One full open of the directory: the status. The badge reads the run's files the source names.
     held = clone_status(clone_dir)
     state, note = observed_liveness(clone_dir)
     recorded = read_live(clone_dir)

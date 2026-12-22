@@ -393,7 +393,7 @@ are in no leaf, manifest, checkpoint or receipt.
   windows left unchecked (the window holding the failing tick among them). A stored tick is parsed only when its bytes
   equal the regenerated ones, and a file larger than the regenerated tick is a record failure that is not read. Entities a window did not touch are not read again, and
   stored rows are read one tick at a time with only the current window's kept.
-- **Not yet checked.** The privacy receipt: a `flux-clone-leaf/1` genesis leaf carries no receipt digest, so the line
+- **Not yet checked.** (The amendment of 2026-12-22 replaces what this says of the privacy receipt.) The privacy receipt: a `flux-clone-leaf/1` genesis leaf carries no receipt digest, so the line
   says "none recorded" and is never a pass; it lands with the genesis gate that adds the digest and compares it with
   the bundle's signed statement. The entries and the divergence line: no entries log exists, so the line says "no
   entries". The statistical lines of this section. None of the three decides the exit code yet.
@@ -624,3 +624,31 @@ clone head` ask it (`flux_engine/clone/prove.py`).
   with `cryptography` alone, and the note this writes is read back by a second parser written in the test.
 - **Not changed.** No tick, leaf, head or digest. No new error code: a document or note that does not hold is a result
   of the command (exit 1), not a refusal.
+
+## Amendment of 2026-12-22: the privacy receipt line of verify
+
+This replaces what the amendment on verify says of the privacy receipt.
+
+- **The chain.** A `flux-clone-leaf/1` genesis leaf carries no receipt digest, and its format does not change.
+  `clone verify` binds the receipt through the run the leaf cites, one link at a time, from the files the clone's
+  `source.json` names: the run's `run-digest.json` hashes to the clone's genesis digest; `plan.json` hashes to its own
+  `planDigest`, which that file names; and, for a plan that pins a profile and names a receipt (`privacyReceipt`, ADR
+  0041), the run digest names the same digest and `privacy-receipt.json` hashes to it. Every file is read through a cap
+  of 16 MiB with no link followed, since a clone directory only names the state directory it is read from. The chain
+  recomputes no ledger: `plan` made it, and a receipt swapped or edited afterwards breaks a link.
+- **The line.** `pass`, with the receipt's digest, only for a run that records a receipt whose links all hold. `fail`
+  for a link that does not, which fails the report (exit 1). `none recorded` for a plan that pins a profile and names
+  no receipt, `not applicable` for one that pins no profile, and `not checked` for a file that cannot be read (missing,
+  a link, above the cap, not JSON). The last three fail nothing and are never a pass. In the JSON report
+  `privacyReceipt` keeps its `status` and `detail`, takes the statuses `not-applicable` and `not-checked`, and gives
+  the `digest` on a pass.
+- **The badge of the report.** The report gains a `badge` (`text`, `reason`, `receiptDigest`), made by the function
+  every surface uses (ADR 0045 section 7). It reads `verified` only for a full check, not one from a checkpoint, that
+  passed with a receipt line of `pass`. Otherwise it names what the receipt chain gave.
+- **Not yet checked.** The report ends with a line that names what it does not check, and `notYetChecked` lists the
+  same in the JSON report: the statistical lines, arrivals and the population against its expected path, divergence
+  along entity paths, and entries on dwell and on length rates. The line stays while it names anything.
+- **Export and fork.** Both check the clone as `verify` does and refuse one that does not hold, so a receipt line that
+  fails now refuses them too (`FLX-3407`), with the message naming the receipt.
+- **Not changed.** No tick, leaf, head, plan or run digest, and no error code. `verify` still takes no lock and writes
+  no file.

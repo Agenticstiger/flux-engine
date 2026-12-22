@@ -11,7 +11,7 @@ import dataclasses
 import os
 import shlex
 import sys
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.cli._args import (
     _BUNDLE_HELP,
@@ -778,10 +778,15 @@ def _add_verify_parser(
             "failing entity is named by its ordinal, never by its key. The entries log is read into "
             "the regeneration and replayed under the rules that accepted it, each entry in force is "
             "named by the digest of its line, and in a window where a parameter that declares "
-            "klPerWindow has an entry in force its groups are held to that cap. The privacy receipt "
-            "(none recorded: never a pass) and the statistical lines are not yet checked. Exit 0 "
-            "when the record, the order, the entries log and every window hold; exit 1 when one "
-            "does not, and for a directory that does not hold "
+            "klPerWindow has an entry in force its groups are held to that cap. The privacy "
+            "receipt is checked through the run the genesis leaf cites: the run's digest file is "
+            "the genesis, its plan is the one it names, and the receipt the plan names is the one "
+            "beside it; it is a pass only for a run that records a receipt whose links all hold, "
+            "a failure for a link that does not, and no fault for a run that records none. The "
+            "report ends with the badge it supports, which reads verified only for a full check "
+            "that passed with a receipt that holds, and names what it did not check. Exit 0 "
+            "when the record, the order, the entries log and every window hold and the receipt does not "
+            "fail (a receipt that cannot be read is no fault); exit 1 when one does not, and for a directory that does not hold "
             "(FLX-3408), a recorded run that does not generate again (FLX-3407) or whose files do "
             "not give its run digest (FLX-2110); exit 2 for a --through outside the committed ticks, "
             "a bundle that is not a directory and a clone with no committed tick. With "
@@ -1622,6 +1627,18 @@ def _not_checked_line(skipped: Any) -> str:
     )
 
 
+def _receipt_line(held: Mapping[str, str]) -> str:
+    """The privacy receipt line: a pass or a failure says so, the rest is the sentence the check gave."""
+    status = held["status"]
+    if status == "pass":
+        return f"privacy receipt: pass: {held['detail']}"
+    if status == "fail":
+        return f"privacy receipt: FAIL: {held['detail']}"
+    if status == "not-checked":
+        return f"privacy receipt: not checked: {held['detail']}"
+    return f"privacy receipt: {held['detail']}"
+
+
 def _verify_text(report: Any) -> str:
     lines = _sources_lines(report)
     if report.from_checkpoint is not None:
@@ -1636,13 +1653,18 @@ def _verify_text(report: Any) -> str:
         lines.extend(_window_lines(window, lines_run=report.full))
     if report.not_checked is not None:
         lines.append(_not_checked_line(report.not_checked))
-    lines.append(f"privacy receipt: {report.privacy_receipt['detail']}")
+    lines.append(_receipt_line(report.privacy_receipt))
     entries = report.entries
     if entries["status"] == "none":
         lines.append(f"entries: {entries['detail']}")
     else:
         verdict = "pass" if entries["status"] == "pass" else "FAIL"
         lines.append(f"entries: {verdict}: {entries['detail']}")
+    from flux_engine.clone.verify import NOT_YET_CHECKED
+
+    lines.append("not yet checked: " + "; ".join(NOT_YET_CHECKED))
+    badge = report.badge
+    lines.append(f"badge: {badge.text} ({badge.reason})")
     if report.full:
         lines.append("the clone holds" if report.ok else "the clone does not hold")
     else:

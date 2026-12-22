@@ -4,51 +4,62 @@
 
 """The privacy badge of a clone (ADR 0045 section 7): one function, from recorded evidence.
 
-Every surface shows one badge per clone, and none makes it. :func:`badge_for` reads what the
-clone's genesis leaf cites: the run whose digest is leaf 0, and in that run's recorded plan whether
-the Simulation pinned a profile.
+Every surface shows one badge per clone, and none makes it. :func:`badge_for` re-checks the receipt
+chain of the run the clone's genesis leaf cites (:func:`~flux_engine.clone.receipt_check.check_receipt`)
+on every read, and names what that found:
 
 * A run that pins no profile reads ``declared numbers only``: its numbers come from no records.
-* A run that pins a profile reads ``unverified: no privacy receipt``: a run records no privacy
-  receipt yet, so there is nothing to check. When runs record one, this function reads it from
-  where they write it, and a badge is never better than what was checked.
+* A run that pins a profile and records no privacy receipt reads ``unverified: no privacy receipt``.
+* A run whose files cannot be read, or whose chain does not hold, reads ``unverified`` with the
+  reason, never a better badge than what was checked.
+* A run whose receipt chain holds reads ``receipt verified; full checks not run on this head``,
+  with the receipt's digest. That is all a surface that does not run a full verify can say.
+  The bare word ``verified`` is only :func:`badge_of_report`'s, for a ``clone verify`` that
+  passed in full on the head it read: the receipt chain holds, and so does every line the verify ran.
 
-A surface shows :attr:`~flux_engine.api.clone.CloneBadge.text` and the reason, and never computes
-either.
+A surface shows :attr:`~flux_engine.api.clone.CloneBadge.text`, the reason and the receipt's digest,
+and never computes any of them.
 """
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional, Union
+from typing import Any, Optional, Union
 
 from flux_engine.api.clone import CloneBadge
-from flux_engine.clone._capped import TooLarge, read_capped
 from flux_engine.clone.directory import CloneDirectory, read_source_file
+from flux_engine.clone.receipt_check import (
+    FAIL,
+    NOT_APPLICABLE,
+    NOT_CHECKED,
+    NOT_RECORDED,
+    PASS,
+    RECEIPT_LIMIT,
+    ChainUnreadable,
+    ReceiptLine,
+    check_receipt,
+    read_genesis,
+)
 from flux_engine.core.errors import FluxError
 
-__all__ = ["PLAN_LIMIT", "badge_for", "badge_of_pin"]
+__all__ = [
+    "PLAN_LIMIT",
+    "badge_for",
+    "badge_of_pin",
+    "badge_of_receipt",
+    "badge_of_report",
+]
 
-#: The most bytes of ``plan.json`` the badge reads. The source of a clone names the state
-#: directory the plan is read from, so the read is capped like any file a clone directory points to.
-PLAN_LIMIT = 16 * 1024 * 1024
+#: The most bytes of any file of the run the badge reads. The source of a clone names the state
+#: directory the files are read from, so each read is capped like any file a clone directory points to.
+PLAN_LIMIT = RECEIPT_LIMIT
+
+#: The text of a badge whose receipt chain holds and whose clone no full verify has passed on.
+RECEIPT_ONLY = "receipt verified; full checks not run on this head"
 
 
 def _unreadable(why: str) -> CloneBadge:
     return CloneBadge("unverified: not checked", f"the run's evidence cannot be read: {why}")
-
-
-def _plan_of(source: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
-    from flux_engine.stages.layout import RunLayout
-
-    state = source.get("stateDir")
-    run_id = source.get("runId")
-    if not isinstance(state, str) or not isinstance(run_id, str):
-        return None
-    layout = RunLayout.for_state_dir(Path(state), run_id)
-    document = json.loads(read_capped(layout.plan_path, PLAN_LIMIT).decode("utf-8"))
-    return document if isinstance(document, dict) else None
 
 
 def badge_of_pin(pins_profile: bool) -> CloneBadge:
@@ -63,25 +74,92 @@ def badge_of_pin(pins_profile: bool) -> CloneBadge:
     )
 
 
-def badge_for(clone: Union[CloneDirectory, str, Path]) -> CloneBadge:
-    """The badge of *clone* (an open directory, or the path of one), from the plan its genesis leaf cites.
+def badge_of_receipt(line: ReceiptLine, *, verified: bool = False) -> CloneBadge:
+    """The badge a receipt chain's result supports.
 
-    Given a path, only ``source.json`` is read of the clone itself. The plan is read from the
-    state directory ``source.json`` names, which may be anywhere: no link is followed, no more
-    than :data:`PLAN_LIMIT` bytes are read, and only the plan's profile pin is looked at. A plan
-    above the cap reads ``unverified: not checked``, with that reason.
+    *verified* is true only for a ``clone verify`` that passed in full on the head it read
+    (:func:`badge_of_report`). Without it a chain that holds reads :data:`RECEIPT_ONLY`: the badge
+    says what was checked and that the rest was not.
     """
-    from flux_engine.stages.plan import PROFILE_PIN_KEY
-
-    try:
-        source = (
-            clone.read_source() if isinstance(clone, CloneDirectory) else read_source_file(clone)
+    if line.status == NOT_APPLICABLE:
+        return badge_of_pin(False)
+    if line.status == NOT_RECORDED:
+        return badge_of_pin(True)
+    if line.status == NOT_CHECKED:
+        return _unreadable(line.detail)
+    if line.status == FAIL:
+        return CloneBadge("unverified: the run's evidence does not hold", line.detail)
+    if line.status != PASS:  # a status this function does not know is not a better badge
+        return _unreadable("the receipt check gave a result this reader does not know")
+    if verified:
+        return CloneBadge(
+            "verified",
+            "the privacy receipt is the one the run names, its ledger is not recomputed here, "
+            "and a full verify passed on this head",
+            line.digest,
         )
-        plan = _plan_of(source)
-    except TooLarge:
-        return _unreadable(f"the run's plan is above {PLAN_LIMIT // (1024 * 1024)} MiB")
-    except (OSError, ValueError, FluxError):
+    return CloneBadge(
+        RECEIPT_ONLY,
+        "the privacy receipt is the one the run names, and its ledger is not recomputed here; "
+        "the clone's own checks were not run on this head, and `fluxsim clone verify` runs them",
+        line.digest,
+    )
+
+
+def badge_of_report(report: Any) -> CloneBadge:
+    """The badge a :class:`~flux_engine.clone.verify.VerifyReport` supports.
+
+    ``verified`` only for a full check that passed (its receipt line a pass among the rest) and
+    reached the clone's last committed tick, so it speaks for the head the clone has. A check from a
+    checkpoint, one that stopped short with ``--through``, a line that fails and a run with no
+    receipt chain that holds read what :func:`badge_of_receipt` says of the chain.
+    """
+    held = report.privacy_receipt
+    line = ReceiptLine(str(held.get("status")), str(held.get("detail")), held.get("digest"))
+    on_head = report.full and report.through == report.committed
+    if not report.ok and line.status == PASS:
+        return CloneBadge(
+            "unverified: a check of this clone failed",
+            "the privacy receipt is the one the run names, but a line of `fluxsim clone verify` does not hold",
+            line.digest,
+        )
+    if not on_head and line.status == PASS:
+        return CloneBadge(
+            RECEIPT_ONLY,
+            "the privacy receipt is the one the run names, and its ledger is not recomputed here; "
+            "this check started from a checkpoint or stopped before the last committed tick, "
+            "so it does not speak for the head",
+            line.digest,
+        )
+    return badge_of_receipt(line, verified=on_head and report.ok)
+
+
+def badge_for(clone: Union[CloneDirectory, str, Path]) -> CloneBadge:
+    """The badge of *clone* (an open directory, or the path of one), from the run its genesis leaf cites.
+
+    Given a path, only ``source.json`` and ``clone.json`` are read of the clone itself. The run's
+    files are read from the state directory ``source.json`` names, which may be anywhere: no link
+    is followed, no more than :data:`PLAN_LIMIT` bytes of any file are read, and what is read is
+    checked against the clone's genesis digest (:func:`~flux_engine.clone.receipt_check.check_receipt`).
+    A file above the cap reads ``unverified: not checked``, with that reason.
+    """
+    try:
+        if isinstance(clone, CloneDirectory):
+            source = clone.read_source()
+            genesis: Optional[str] = clone.manifest.get("genesis")
+            root = clone.path
+        else:
+            source = read_source_file(clone)
+            root = Path(clone)
+            genesis = read_genesis(root)
+        state = source.get("stateDir")
+        run_id = source.get("runId")
+        if not isinstance(state, str) or not isinstance(run_id, str):
+            return _unreadable("the clone does not name its run")
+        if not isinstance(genesis, str):
+            genesis = read_genesis(root)
+    except ChainUnreadable as problem:
+        return _unreadable(str(problem))
+    except (OSError, ValueError, RecursionError, FluxError):
         return _unreadable("the run's plan is not there")
-    if plan is None:
-        return _unreadable("the clone does not name its run")
-    return badge_of_pin(PROFILE_PIN_KEY in plan)
+    return badge_of_receipt(check_receipt(Path(state), run_id, genesis))

@@ -23,13 +23,19 @@ its ordinal, never by its key. The entries log is read into the regeneration
 and replayed under the rules that accepted it, each entry in force is named by
 the digest of its line, and in a window where a parameter that declares
 klPerWindow has an entry in force its groups are held to that cap. The privacy
-receipt (none recorded: never a pass) and the statistical lines are not yet
-checked. Exit 0 when the record, the order, the entries log and every window
-hold; exit 1 when one does not, and for a directory that does not hold
-(FLX-3408), a recorded run that does not generate again (FLX-3407) or whose
-files do not give its run digest (FLX-2110); exit 2 for a --through outside
-the committed ticks, a bundle that is not a directory and a clone with no
-committed tick. With --from-checkpoint the latest kept checkpoint before
+receipt is checked through the run the genesis leaf cites: the run's digest
+file is the genesis, its plan is the one it names, and the receipt the plan
+names is the one beside it; it is a pass only for a run that records a receipt
+whose links all hold, a failure for a link that does not, and no fault for a
+run that records none. The report ends with the badge it supports, which reads
+verified only for a full check that passed with a receipt that holds, and
+names what it did not check. Exit 0 when the record, the order, the entries
+log and every window hold and the receipt does not fail (a receipt that cannot
+be read is no fault); exit 1 when one does not, and for a directory that does
+not hold (FLX-3408), a recorded run that does not generate again (FLX-3407) or
+whose files do not give its run digest (FLX-2110); exit 2 for a --through
+outside the committed ticks, a bundle that is not a directory and a clone with
+no committed tick. With --from-checkpoint the latest kept checkpoint before
 --through is restored, and only the ticks after it are digested, regenerated
 and compared, so the time follows the tail and not the clone's age. The ticks
 up to the checkpoint stand on its receipt and tree edge, which must give the
