@@ -418,7 +418,7 @@ def test_a_table_a_worker_cannot_map_is_left_out_and_the_slice_makes_the_parent_
         "empty": lambda d: (d / "starts.npy").write_bytes(b""),
         "cut short": lambda d: (d / "starts.npy").write_bytes((d / "starts.npy").read_bytes()[:-8]),
         "an archive": lambda d: (d / "starts.npy").write_bytes(
-            b"PK\x05\x06" + bytes(18)  # a zip with no entries, which numpy loads as an archive
+            b"PK\x05\x06" + bytes(18)  # an empty archive file, which numpy loads as an .npz archive
         ),
         "link": link,
     }
