@@ -17,9 +17,10 @@ the fix and the page that explains it, and writes nothing.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, List
+from typing import List
 
 from flux_engine._links import error_url
+from tests.documents import write_documents
 
 from .conftest import parse_json_stdout, refused, run_flux
 
@@ -102,22 +103,15 @@ NO_TIME_BOUNDS = (
 )
 
 
-def _bundle(directory: Path, documents: Dict[str, str]) -> Path:
-    directory.mkdir()
-    for name, text in documents.items():
-        (directory / name).write_text(text, encoding="utf-8")
-    return directory
-
-
 def _quickstart(tmp_path: Path) -> Path:
-    return _bundle(
+    return write_documents(
         tmp_path / "my-universe",
         {"world.flux.yml": WORLD, "hello.fluid.yml": CONTRACT, "sim.flux.yml": SIMULATION},
     )
 
 
 def _with_vertical_and_persona(tmp_path: Path) -> Path:
-    return _bundle(
+    return write_documents(
         tmp_path / "my-universe",
         {
             "world.flux.yml": WORLD.replace("  seed: 7\n", "  seed: 7\n  vertical: telco\n"),

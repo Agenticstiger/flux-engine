@@ -62,7 +62,7 @@ a default ([PARAMETER-REGISTER-SPEC.md](../spec/PARAMETER-REGISTER-SPEC.md)). Th
 below, and the report states the shares under "What Was Not Proven".
 
 The manifest lists every file with its digest and rolls them into one Merkle root. Two
-in-toto statements describe the pack. The *build* statement says what the offline
+[in-toto](../research/references.md#intoto) statements describe the pack. The *build* statement says what the offline
 validator found; the *runtime evidence* statement carries the run digest and the version
 of the engine that produced it. They answer different questions and neither restates the
 other.
@@ -135,7 +135,7 @@ bundle chooses. The pinned profile is bound by its digest. There are five patter
 - **P3, differentially private marginals.** The profile states one release under differential
   privacy, declares that its levels, bin edges and sample-size bands were chosen without the data,
   and holds only noisy statistics: no row count, no column metric, nothing without noise. The
-  report states the guarantee as the profile's own statement, in the terms NIST SP 800-226 asks for
+  report states the guarantee as the profile's own statement, in the terms [NIST SP 800-226](../research/references.md#nistsp800226) asks for
   (the unit of privacy, the privacy loss, and the accounting). The engine checks that the stated
   shares add up and that the cliques agree, not that noise was applied.
 - **P4, differentially private model.** A learned model from a generator plugin, whose bundle
@@ -286,3 +286,8 @@ it is: a precise account of what was run, and a plain list of what was not shown
 
 See also [the six-step loop](./the-six-step-loop.md) for how `ship` fits after `verify`,
 and [the command reference](../reference/cli/ship.md) for every flag.
+
+## Read next
+
+- [Ship with evidence](../how-to/ship-with-evidence.md): pack a run, pass the fidelity gate and sign the record.
+- [Score a run against a profile, in full or sampled](../how-to/score-a-run-against-a-profile.md): see how close a run is to a data owner's profile.

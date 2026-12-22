@@ -72,7 +72,8 @@ class TryReport:
 
     *world* is ``"demo"`` for the built-in demo world and ``"bundle"`` for a bundle, whose path is
     *bundle* (``None`` for the demo world). *columns* names each stream's columns in its order, which
-    a JSON reader that sorts keys would otherwise lose from the sample rows.
+    a JSON reader that sorts keys would otherwise lose from the sample rows. *scale* is the size the
+    genesis was run at (``--scale``) as its plain text, and ``None`` when the try was given none.
     """
 
     world: str
@@ -83,9 +84,10 @@ class TryReport:
     streams: Tuple[str, ...]
     columns: Mapping[str, Tuple[str, ...]]
     ticks: Tuple[TriedTick, ...]
+    scale: Optional[str] = None
 
     def as_document(self) -> Dict[str, Any]:
-        return {
+        document: Dict[str, Any] = {
             "world": self.world,
             "bundle": self.bundle,
             "genesis": self.genesis,
@@ -96,6 +98,10 @@ class TryReport:
             "columns": {name: list(names) for name, names in self.columns.items()},
             "ticks": [tick.as_document() for tick in self.ticks],
         }
+        if self.scale is not None:
+            # Present only for a sized try, so the document of an unsized one is what it was.
+            document["scale"] = self.scale
+        return document
 
 
 def _check_counts(ticks: int, rows: int) -> None:
@@ -103,6 +109,15 @@ def _check_counts(ticks: int, rows: int) -> None:
         raise CloneUsageError(f"--ticks is a whole number from 1 to {MOST_TICKS}, not {ticks!r}")
     if isinstance(rows, bool) or not isinstance(rows, int) or not 0 <= rows <= MOST_ROWS:
         raise CloneUsageError(f"--rows is a whole number from 0 to {MOST_ROWS}, not {rows!r}")
+
+
+def _scale_of(scale: Any) -> Optional[str]:
+    """*scale* as the plain text the plan records, ``FLX-3405`` for one that is no size, ``None`` for none."""
+    if scale is None:
+        return None
+    from flux_engine.core.sizing import parse_scale, scale_text
+
+    return scale_text(parse_scale(scale))
 
 
 def _instant(ms: int) -> str:
@@ -118,21 +133,38 @@ def _instant(ms: int) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _genesis(bundle: Path, state: Path, profile: Union[str, Path, None] = None) -> str:
+def _genesis(
+    bundle: Path,
+    state: Path,
+    profile: Union[str, Path, None] = None,
+    scale: Optional[str] = None,
+) -> str:
     """Plan and apply *bundle* into *state*; its run id, or its refusal raised.
 
-    *profile* is the profile document the Simulation pins, when it pins one.
+    *profile* is the profile document the Simulation pins, when it pins one. *scale* sizes the
+    genesis as ``fluxsim run --scale`` does: every emit's rows and every key's span move together.
     """
     from flux_engine.core.errors import FluxError, get
     from flux_engine.stages.pipeline import PlannedRowsAboveCeiling
     from flux_engine.stages.run import run
 
     try:
-        result = run(bundle, state_dir=state, most_rows=MOST_GENESIS_ROWS, profile=profile)
+        result = run(
+            bundle, state_dir=state, most_rows=MOST_GENESIS_ROWS, profile=profile, scale=scale
+        )
     except PlannedRowsAboveCeiling as error:
+        # A size of 1 is the world as it is: said as no size, with the advice for an unsized one.
+        scaled = scale not in (None, "1")
+        sized = f" at --scale {scale}" if scaled else ""
+        advice = (
+            "run it with fluxsim clone up, or give a smaller --scale"
+            if scaled
+            else "run it with fluxsim run and fluxsim clone start"
+        )
         raise CloneError(
-            f"the genesis plans {error.rows:,} rows, above the {MOST_GENESIS_ROWS:,} a try runs; "
-            "run it with fluxsim run and fluxsim clone start"
+            f"the genesis plans {'at least ' if error.at_least else ''}{error.rows:,} rows{sized}, "
+            f"above the {MOST_GENESIS_ROWS:,} a try "
+            f"runs; {advice}"
         ) from None
     if not result.success:
         if result.error_code:
@@ -216,12 +248,15 @@ def try_clone(
     rows: int = 3,
     tick_ms: int = _DAY_MS,
     profile: Union[str, Path, None] = None,
+    scale: Any = None,
 ) -> TryReport:
     """Run *bundle*'s genesis and *ticks* ticks of a clone of it, in a directory removed after.
 
     With no *bundle*, the built-in demo world (:mod:`flux_engine.clone.demo`). *profile* is the
     profile document a bundle's Simulation pins, as ``fluxsim run --profile`` takes it. *rows* is how many
-    rows of each stream and tick the report holds. The genesis run, the clone and every file of
+    rows of each stream and tick the report holds. *scale* sizes the genesis as ``fluxsim run
+    --scale`` does, rows and key spans together, and is checked before anything is made; the try
+    still refuses a genesis above :data:`MOST_GENESIS_ROWS`. The genesis run, the clone and every file of
     both live in one temporary directory, made owner-only by :mod:`tempfile`; it is removed when
     the try returns or raises, though not when the process is killed. ``SIGINT`` or ``SIGTERM``
     while the clone steps raises :class:`KeyboardInterrupt` once the tick in hand is committed,
@@ -231,6 +266,7 @@ def try_clone(
     from flux_engine.clone.run import start_clone
 
     _check_counts(ticks, rows)
+    sized = _scale_of(scale)
     with tempfile.TemporaryDirectory(prefix="fluxsim-try-") as held:
         base = Path(held)
         if bundle is None:
@@ -239,7 +275,7 @@ def try_clone(
         else:
             source, world, named = Path(bundle), "bundle", str(bundle)
         state = base / "state"
-        run_id = _genesis(source, state, profile)
+        run_id = _genesis(source, state, profile, sized)
         clone_dir = base / "clone"
         report = start_clone(
             source,
@@ -262,6 +298,7 @@ def try_clone(
             streams=tuple(columns),
             columns=columns,
             ticks=tried,
+            scale=sized,
         )
 
 
@@ -286,6 +323,7 @@ def watch_clone(
     rows: int = 3,
     tick_ms: int = _DAY_MS,
     profile: Union[str, Path, None] = None,
+    scale: Any = None,
     show: Callable[[TryReport], None],
     refused: Optional[Callable[[Exception], None]] = None,
     sleep: Callable[[float], None] = time.sleep,
@@ -298,6 +336,7 @@ def watch_clone(
     from flux_engine.core.errors import FluxError, get
 
     _check_counts(ticks, rows)
+    _scale_of(scale)
     target = Path(bundle)
     if not target.is_dir():
         from flux_engine.seam.coverage import printable
@@ -317,7 +356,14 @@ def watch_clone(
                 runs += 1
                 try:
                     show(
-                        try_clone(target, ticks=ticks, rows=rows, tick_ms=tick_ms, profile=profile)
+                        try_clone(
+                            target,
+                            ticks=ticks,
+                            rows=rows,
+                            tick_ms=tick_ms,
+                            profile=profile,
+                            scale=scale,
+                        )
                     )
                 except (FluxError, CloneError, OSError, ValueError) as error:
                     if refused is None:

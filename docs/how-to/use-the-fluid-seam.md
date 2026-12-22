@@ -201,3 +201,8 @@ The engine now reads the keys and holds the bundle to them:
 A contract on FLUID 0.7.6 or earlier is read as before: its entities are not keys to the engine.
 
 See [the seam](../explanation/the-seam.md) for the design, and [FLX-3105](../reference/errors/FLX-3105.md) for the error.
+
+## Read next
+
+- [The FLUID seam](../explanation/the-seam.md): why a simulation refers to a contract and never restates it.
+- [Sample a contract](./sample-a-contract.md): make a few thousand rows in the shape of a contract.

@@ -32,7 +32,7 @@ from typing import Any, Dict, Iterator, List, Tuple
 
 import pytest
 
-from flux_engine.generator import relations, rows
+from flux_engine.generator import datearrays, relations, rows
 from flux_engine.stages import _parallel as parallel
 from flux_engine.stages import pipeline
 
@@ -71,6 +71,79 @@ def single_row_slices(monkeypatch: pytest.MonkeyPatch) -> List[Tuple[str, int]]:
 
     monkeypatch.setattr(rows, "generate_row_slice", counting)
     return seen
+
+
+@pytest.fixture()
+def rules_by_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leave a date within a lifetime to the row by row path: it is the one that makes parents ahead."""
+    monkeypatch.setattr(datearrays, "takes", lambda step, plan: False)
+
+
+def test_a_child_has_the_parent_rows_it_reads_made_ahead_not_one_by_one(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    single_row_slices: List[Tuple[str, int]],
+    harness: ModuleType,
+    rules_by_rows: None,
+) -> None:
+    # Parents larger than what a run keeps of them, at a test's scale: none is made whole.
+    monkeypatch.setattr(relations, "_FINALS_KEPT", 64)
+    bundle = harness._chain_bundle(tmp_path / "chain")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(relations, "followed_relationships", lambda plan: ())
+        relations._finals_store().clear()
+        expected = _digests(pipeline.execute(bundle, scale=Decimal(2), jobs=1))
+    by_itself = len(single_row_slices)
+    single_row_slices.clear()
+    relations._finals_store().clear()
+    got = _digests(pipeline.execute(bundle, scale=Decimal(2), jobs=1))
+
+    assert got == expected
+    # Before: every parent row a date within a lifetime read was made by a slice of its own.
+    assert by_itself > 1000
+    assert single_row_slices == []
+
+
+def test_a_slice_set_together_makes_no_parent_row_by_itself_and_gives_the_same_bytes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    single_row_slices: List[Tuple[str, int]],
+    harness: ModuleType,
+) -> None:
+    monkeypatch.setattr(relations, "_FINALS_KEPT", 64)
+    bundle = harness._chain_bundle(tmp_path / "chain")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(datearrays, "takes", lambda step, plan: False)
+        relations._finals_store().clear()
+        expected = _digests(pipeline.execute(bundle, scale=Decimal(2), jobs=1))
+    single_row_slices.clear()
+    relations._finals_store().clear()
+    got = _digests(pipeline.execute(bundle, scale=Decimal(2), jobs=1))
+
+    assert got == expected
+    assert single_row_slices == []
+
+
+def test_a_pass_holds_the_picks_of_the_rows_it_reads_ahead_and_not_those_of_the_rows_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harness: ModuleType, rules_by_rows: None
+) -> None:
+    monkeypatch.setattr(relations, "_FINALS_KEPT", 64)
+    held: List[int] = []
+    real = relations.RelationReader.parents_ahead
+
+    def watching(self: Any, plan: Any, relationship: str, rows: Any) -> Any:
+        found = real(self, plan, relationship, rows)
+        held.extend(len(picks) for picks in self._ready.values())
+        return found
+
+    monkeypatch.setattr(relations.RelationReader, "parents_ahead", watching)
+    bundle = harness._chain_bundle(tmp_path / "chain")
+    relations._finals_store().clear()
+    pipeline.execute(bundle, scale=Decimal(2), jobs=1)
+
+    assert held and max(held) <= 64
 
 
 def test_a_parent_read_row_by_row_is_made_whole_after_a_share_of_it(
@@ -165,6 +238,29 @@ BOUNDS: Tuple[Bound, ...] = (
     Bound("links", 20, 4, "lookups", 1.75, "each worker reads the parents of its slices"),
     Bound("temporal", 12, 4, "philox_blocks", 1.27, "a worker's first slice draws its tables"),
     Bound("temporal", 12, 4, "lookups", 2.27, "each worker reads the parents of its slices"),
+    # The process that starts the pool works the per-run tables out and hands them over.
+    Bound("counts", 10, 4, "philox_blocks", 1.35, "the counted layouts are drawn once"),
+    Bound("counts", 10, 4, "build:counted layouts", 1.0, "handed to the workers"),
+    Bound("history", 5, 4, "philox_blocks", 1.22, "the per-run tables are drawn once"),
+    Bound("history", 5, 4, "build:counted layouts", 1.0, "handed to the workers"),
+    Bound("history", 5, 4, "build:period layouts", 1.0, "handed to the workers"),
+    Bound("history", 5, 4, "build:projection sources", 1.0, "handed to the workers"),
+    # A periodic emit's history rows are one table the pool's process hands over.
+    Bound("history", 5, 4, "build:history rows", 1.0, "handed to the workers"),
+    Bound(
+        "history", 5, 4, "history_rows", 1.0, "the history rows of a periodic emit are made once"
+    ),
+    Bound("history", 5, 4, "philox_blocks", 1.06, "the history rows are drawn once"),
+    Bound("history", 5, 4, "lookups", 3.0, "the history rows are read once"),
+    # A summary reads the child rows of the parents a call sets and no others, and the parent
+    # columns that a random pick names all over are one table the pool's process hands over.
+    Bound("counts", 10, 4, "philox_blocks", 1.02, "each child row is drawn once"),
+    Bound("counts", 10, 4, "lookups", 1.02, "each child row's parent is read once"),
+    Bound("history", 5, 4, "lookups", 0.45, "a parent column is worked out once for every worker"),
+    Bound("links", 20, 4, "lookups", 1.25, "a parent column is worked out once for every worker"),
+    Bound(
+        "temporal", 12, 4, "lookups", 1.35, "a parent column is worked out once for every worker"
+    ),
 )
 
 

@@ -39,13 +39,15 @@ renders each output's ``facets`` on the wire.
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Mapping, Optional, Sequence, Tuple, Union
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, unquote, urlsplit
 
 from flux_engine.api.lineage import DatasetRef, LineageEvent
+from flux_engine.core.credentials import credential_dsn, credential_key, credential_value
 from flux_engine.core.digest import DigestRef
 from flux_engine.safeio import UnsafeFileError, append_text
 
@@ -66,6 +68,7 @@ __all__ = [
     "determinism_facet",
     "flux_seam_facet",
     "governance_facet",
+    "holds_credential",
     "job_namespace",
     "render_run_event",
     "schema_facet",
@@ -113,39 +116,168 @@ def job_namespace(simulation_id: str) -> str:
     return f"flux://{simulation_id}"
 
 
-def dataset_ref_for_binding(binding_location: str) -> DatasetRef:
+#: The schemes of Azure storage URLs, whose ``CONTAINER@ACCOUNT`` names a container before the ``@``,
+#: not a user: OpenLineage names an ABFSS dataset ``abfss://{container}@{account}.dfs.core.windows.net``.
+_AZURE_SCHEMES = frozenset({"abfs", "abfss", "az", "wasb", "wasbs"})
+#: An Azure container name: 3 to 63 lower-case letters, digits and hyphens, or ``$root`` or ``$web``;
+#: never a ``:``.
+_AZURE_CONTAINER = re.compile(r"[a-z0-9][a-z0-9-]{2,62}|\$root|\$web")
+#: An Azure storage account's host, in the public cloud or a national one, with its port if any.
+_AZURE_HOST = re.compile(
+    r"[a-z0-9]{3,24}\.(?:dfs|blob)\.core\.(?:windows\.net|chinacloudapi\.cn|usgovcloudapi\.net)"
+    r"(?::[0-9]+)?"
+)
+
+
+def _names_a_container(name: str, host: str) -> bool:
+    """Whether ``name@host`` is the container of an Azure storage account.
+
+    Not when *name* has the shape of a pasted key or token: a name of that shape is no container.
+    """
+    return bool(
+        _AZURE_CONTAINER.fullmatch(name)
+        and _AZURE_HOST.fullmatch(host)
+        and not credential_value(name)
+    )
+
+
+def _authority_without_user_information(scheme: str, authority: str) -> str:
+    """*authority* with the user information before its last ``@`` left out.
+
+    An Azure storage URL's container keeps its place, as OpenLineage's naming keeps it.
+    """
+    user, at, host = authority.rpartition("@")
+    if not at:
+        return authority
+    if scheme.lower() in _AZURE_SCHEMES and _names_a_container(user, host.lower()):
+        return authority
+    return host
+
+
+def dataset_ref_for_binding(
+    binding_location: str, *, with_credentials: bool = False
+) -> Optional[DatasetRef]:
     """Split a FLUID binding-location URI into an OpenLineage-shaped :class:`DatasetRef`.
 
     Follows OpenLineage's own dataset-naming convention: ``namespace`` is
-    the physical location (``scheme://authority``), ``name`` is the path
+    the physical location (``scheme://host:port``), ``name`` is the path
     under it. A location with no recognisable scheme+authority (a bare
     table name, for a contract that declares no physical binding yet) is
     named under a ``flux`` namespace rather than rejected -- a run can
     still report *that* it produced something even when it cannot yet say
     exactly where.
+
+    The name never holds a credential the location carries. The user
+    information of a URL (``user:password@``) is left out of the namespace,
+    as OpenLineage's naming leaves it out, except the container of an Azure
+    storage URL, unless that name is a known pasted-key shape; a query and a
+    fragment are never part of the name. A location that holds a credential the split cannot
+    drop names no dataset: an ``@`` past a URL's host (in its path, query or
+    fragment), or in a location that is no ``scheme://authority`` URL (a JDBC
+    URL, ``//user:password@host``, ``user/password@db``, a path with an ``@``
+    in a directory name, a Snowflake stage), and a credential-named value or
+    a pasted key (:func:`~flux_engine.core.credentials.credential_value`),
+    such as the ``;password=`` of a SQL Server URL, in the host or path that
+    would be kept or anywhere in such a location. The check fails closed.
+    One shape that resembles those is named as written: a Hive-style
+    partition folder named for a time or a partition whose value is a number
+    or a date (``date_key=20260101``). The result is otherwise ``None``, and
+    the caller names the dataset as it names one with no location.
+
+    *with_credentials* gives the name an engine before this rule gave, the
+    location as it is written: only to rebuild the record of a plan made then
+    (:func:`flux_engine.stages.apply.plan_lineage_names`).
     """
     parsed = urlsplit(binding_location)
     if parsed.scheme and parsed.netloc:
-        namespace = f"{parsed.scheme}://{parsed.netloc}"
-        name = parsed.path.lstrip("/") or parsed.netloc
-        return DatasetRef(namespace=namespace, name=name)
-    return DatasetRef(namespace="flux", name=binding_location)
+        if with_credentials:
+            return _url_dataset(parsed.scheme, parsed.netloc, parsed.path)
+        return _url_dataset_without_credentials(parsed)
+    if with_credentials or not ("@" in binding_location or _holds_credential(binding_location)):
+        return DatasetRef(namespace="flux", name=binding_location)
+    return None
 
 
-def dataset_for_expose(contract_document: Mapping[str, Any], expose_id: str) -> DatasetRef:
+def _url_dataset(scheme: str, authority: str, path: str) -> DatasetRef:
+    """The dataset ``scheme://authority``, named by *path*, or by the authority when it has none."""
+    return DatasetRef(namespace=f"{scheme}://{authority}", name=path.lstrip("/") or authority)
+
+
+def _url_dataset_without_credentials(parsed: SplitResult) -> Optional[DatasetRef]:
+    """The dataset of a ``scheme://authority`` location without its credentials, or ``None``."""
+    # An ``@`` past the authority: a password holding ``/``, ``?`` or ``#`` ended the
+    # authority before its ``@``, so the authority may hold part of the user information.
+    if "@" in parsed.path or "@" in parsed.query or "@" in parsed.fragment:
+        return None
+    authority = _authority_without_user_information(parsed.scheme, parsed.netloc)
+    # The host and port, without a container kept before an ``@``, and the path, as written and
+    # percent-decoded.
+    kept = (authority.rpartition("@")[2], parsed.path)
+    if any(_holds_credential(part) or _holds_credential(unquote(part)) for part in kept):
+        return None
+    return _url_dataset(parsed.scheme, authority, parsed.path)
+
+
+#: The words a partition folder's name is built from when it names a time or a partition
+#: (``date_key=20260101``, ``load_date_key=2026-12-14``, ``partition_key=7``).
+_PARTITION_WORDS = (
+    "date|datetime|dt|day|week|month|quarter|year|hour|minute|time|timestamp|ts|period|partition|part"
+    "|batch|snapshot"
+)
+#: A folder of a Hive-style partitioned path whose name is built only from those words and ends in
+#: ``key``, and whose value is a number or a date: digits with ``-``, ``:``, ``.`` and ``_``, and no
+#: letter. Such a folder is no credential. Any other name that ends in ``key`` is read as a credential's in
+#: a path, as in a connection string, so ``license_key=...`` and ``hmac_key=...`` are still refused.
+_PARTITION_FOLDER = re.compile(
+    rf"(?<![^/\\])(?:(?:{_PARTITION_WORDS}|load|event|fiscal|calendar)_)*(?:{_PARTITION_WORDS})_key="
+    r"[0-9][0-9_.:-]{0,31}(?![^/\\])",
+    re.IGNORECASE,
+)
+
+
+def _holds_credential(text: str) -> bool:
+    """Whether *text* holds a credential either of the engine's checks reads in it.
+
+    A partition folder named for a time or a partition (``date_key=20260101``) is left out of the
+    connection-string reading only: a pasted key is looked for in all of *text*.
+    """
+    return credential_value(text) or credential_dsn(_PARTITION_FOLDER.sub("x", text))
+
+
+def holds_credential(text: str) -> bool:
+    """Whether *text* holds a credential the engine's dataset-name rules read in it.
+
+    The same check that keeps a credential out of a dataset's name, for a caller that writes such
+    a name somewhere else (a Kafka sink's lineage headers) and checks it again there.
+    """
+    return _holds_credential(text)
+
+
+def dataset_for_expose(
+    contract_document: Mapping[str, Any], expose_id: str, *, with_credentials: bool = False
+) -> DatasetRef:
     """The OpenLineage dataset the expose *expose_id* of a FLUID contract is written to.
 
     The first physical location its ``binding`` declares, split the way
-    :func:`dataset_ref_for_binding` splits one. An expose with no location, or
-    one the contract does not list, is named under the ``flux`` namespace by its
-    own id, so a run can still report *that* it produced something.
+    :func:`dataset_ref_for_binding` splits one. An expose with no location, one
+    whose location holds a credential the split cannot drop, or one the
+    contract does not list, is named under the ``flux`` namespace by its own
+    id, so a run can still report *that* it produced something. So is one whose
+    first location is a mapping or a list, whose text could hold anything, or
+    is keyed by a credential's name (``password``, ``token``), which no FLUID
+    binding location declares.
     """
     for expose in contract_document.get("exposes", []):
         if expose.get("exposeId") == expose_id:
             location = expose.get("binding", {}).get("location", {})
             if isinstance(location, dict) and location:
-                first = next(iter(location.values()))
-                return dataset_ref_for_binding(str(first))
+                key, first = next(iter(location.items()))
+                if not with_credentials and (
+                    isinstance(first, (dict, list)) or credential_key(str(key))
+                ):
+                    return DatasetRef(namespace="flux", name=expose_id)
+                ref = dataset_ref_for_binding(str(first), with_credentials=with_credentials)
+                return ref if ref is not None else DatasetRef(namespace="flux", name=expose_id)
     return DatasetRef(namespace="flux", name=expose_id)
 
 

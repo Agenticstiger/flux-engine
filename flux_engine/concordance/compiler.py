@@ -55,6 +55,7 @@ from flux_engine.concordance.predicate import (
     FidelityBlock,
     PropertyDeclaration,
     PropertyKind,
+    RelationsSchema,
     ToleranceKind,
     parse_fidelity_block,
 )
@@ -88,6 +89,7 @@ from flux_stats.spelling import parse_exact, render_exact
 
 __all__ = [
     "may_declare_no_column",
+    "relations_if_declared",
     "names_a_snapshot",
     "CompiledFidelity",
     "CompiledProperty",
@@ -201,6 +203,9 @@ _FORMED_INTERMEDIATES: Mapping[PropertyKind, Tuple[str, ...]] = MappingProxyType
         PropertyKind.MEAN: ("value", "sum", "meanComparison"),
         PropertyKind.MARGINAL_HISTOGRAM: ("value", "totalVariationComparison"),
         PropertyKind.LEVEL_HISTOGRAM: ("totalVariationComparison",),
+        # A day count is an integer and the edges are whole days, so no value is encoded: the
+        # comparison forms the cross-multiplied total-variation inequality alone (ADR 0046).
+        PropertyKind.DAYS_BETWEEN: ("totalVariationComparison",),
         PropertyKind.SUPPORT: (),
         PropertyKind.QUANTILE: ("value",),
         # A rank correlation forms exact integers (``S`` or ``A4``) in unbounded precision and
@@ -276,7 +281,7 @@ def property_magnitudes(
     formed = _FORMED_INTERMEDIATES[declaration.kind]
     if not formed:
         return {}
-    if declaration.kind is PropertyKind.LEVEL_HISTOGRAM:
+    if declaration.kind in (PropertyKind.LEVEL_HISTOGRAM, PropertyKind.DAYS_BETWEEN):
         # A support column has no range to bound an encoded value by, and
         # the one intermediate a level histogram forms, ``2*d*k**2``, does
         # not read one: the zero interval stands for "no value is
@@ -310,6 +315,10 @@ def _epsilon_of(block: FidelityBlock, declaration: PropertyDeclaration) -> Fract
         # Both sides are the statistic of the grid values, formed by one function, and a tie is a
         # tie on the grid (ADR 0035 decision 7): the grid is part of the definition, so it adds
         # no error to bound.
+        return epsilon_support()
+    if kind is PropertyKind.DAYS_BETWEEN:
+        # A gap is a whole number of days and every edge is one, so the grid moves no record across
+        # an edge: the bound is zero (ADR 0046).
         return epsilon_support()
     if kind is PropertyKind.SUPPORT or kind is PropertyKind.LEVEL_HISTOGRAM:
         # Neither encodes a value: a support check compares member lists,
@@ -369,7 +378,11 @@ def _compile_property(block: FidelityBlock, declaration: PropertyDeclaration) ->
         margin=margin,
         margin_units=units,
         magnitudes=MappingProxyType(dict(sorted(magnitudes.items()))),
-        edges=tuple(block.grid.quantise(edge, subject="bin edge") for edge in declaration.bins),
+        edges=(
+            tuple(int(edge) for edge in declaration.bins)
+            if declaration.kind is PropertyKind.DAYS_BETWEEN
+            else tuple(block.grid.quantise(edge, subject="bin edge") for edge in declaration.bins)
+        ),
     )
 
 
@@ -460,6 +473,22 @@ def names_a_snapshot(extension: Optional[Mapping[str, Any]]) -> bool:
     return isinstance(extension, Mapping) and SNAPSHOTS_KEY in extension
 
 
+def relations_if_declared(
+    block: Any, contract: Mapping[str, Any], expose_id: str
+) -> Optional[RelationsSchema]:
+    """The contract's relations for a fidelity *block* that declares ``relationships``, else ``None``.
+
+    Only a ``relationships`` entry is checked against them (``parse_fidelity_block``), so a block
+    without one does not load the module that reads them. Reading them never raises, so reading
+    them only for such a block changes no decision.
+    """
+    if not (isinstance(block, Mapping) and "relationships" in block):
+        return None
+    from flux_engine.concordance.relations import relations_from_contract
+
+    return relations_from_contract(contract, expose_id)
+
+
 def may_declare_no_column(extension: Optional[Mapping[str, Any]]) -> bool:
     """Whether *extension*'s emit may declare an empty ``fidelity.columns``.
 
@@ -479,6 +508,7 @@ def compile_fidelity(
     expose: ExposeSchema,
     extension: Optional[Mapping[str, Any]] = None,
     block: Optional[FidelityBlock] = None,
+    relations: Optional[RelationsSchema] = None,
     capacity_bits: int = DEFAULT_FIELD_CAPACITY_BITS,
 ) -> CompiledFidelity:
     """Compile the fidelity block of *emit* against *expose*.
@@ -491,7 +521,11 @@ def compile_fidelity(
     before anything is hashed -- so the file and the in-process call
     produce the same ``H``.
 
-    Parses the block when one is not supplied, takes ``H`` and ``G``, then
+    Parses the block when one is not supplied, against *relations*: the facts of the
+    contract a ``relationships`` entry is checked against (ADR 0011, step 3). Left out, they
+    are read from *contract*
+    (:func:`~flux_engine.concordance.relations.relations_from_contract`), so no caller can
+    parse a block without the contract that answers it. Takes ``H`` and ``G``, then
     compiles every property's ``ε`` and ``τ′`` and bounds the
     intermediates its comparison forms. Raises ``FLX-5002`` when an
     epsilon is not smaller than its tolerance and ``FLX-5001`` when an
@@ -514,10 +548,16 @@ def compile_fidelity(
             )
         # A value that is not a mapping is a block nobody can read, not a
         # missing one: the parser refuses it as what it is.
+        written = fidelity_without_hidden(raw, extension)
         block = parse_fidelity_block(
-            fidelity_without_hidden(raw, extension),
+            written,
             expose=expose,
             allow_no_columns=may_declare_no_column(extension),
+            relations=(
+                relations
+                if relations is not None
+                else relations_if_declared(written, contract, expose.expose_id)
+            ),
         )
 
     columns = tuple(nfc(str(name)) for name in expose.column_names)

@@ -58,6 +58,7 @@ since a pass asks for each cell's address once.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Dict, Optional, Protocol, Sequence, Tuple
 
 from flux_engine.core.canonical import canonical_bytes
@@ -537,11 +538,13 @@ GENERATOR_RULE_PATH_SHAPE = PathShape(
 )
 
 
+@lru_cache(maxsize=1 << 12)
 def dates_rule_text(column: str) -> str:
     """``R`` of a date column that a lifetime's duration or a ``within`` entry sets (ADR 0024 section 6).
 
     The canonical JSON (KERNEL-SPEC §2) of ``["dates", <column>]``. Its first element is no
-    element a contract or a bundle rule's ``R`` holds.
+    element a contract or a bundle rule's ``R`` holds. Kept per column name: a row's dates stream
+    asks for it on every row.
     """
     return canonical_bytes(["dates", _require_name(column, "column")]).decode("utf-8")
 
@@ -674,7 +677,7 @@ class CellStreams:
     cell's time went.
     """
 
-    __slots__ = ("root", "_sim_id", "_expose_id", "_prefix", "_columns", "_keys", "_dates_keys")
+    __slots__ = ("root", "_sim_id", "_expose_id", "_prefix", "_columns", "_keys", "_rule_keys")
 
     def __init__(self, root: SeedTreeRoot, sim_id: str, expose_id: str) -> None:
         self.root = root
@@ -684,7 +687,7 @@ class CellStreams:
         self._columns: Dict[str, bytes] = {}
         # Kernel 0.2.0: one Philox key per column, the row in the counter.
         self._keys: Dict[str, Key] = {}
-        self._dates_keys: Dict[str, Tuple[bytes, Key]] = {}
+        self._rule_keys: Dict[str, Tuple[bytes, Key]] = {}
 
     def label(self, row_index: int, column: str) -> bytes:
         """§3's label of ``generator_column_path(sim_id, expose_id, row_index, column)``.
@@ -732,24 +735,45 @@ class CellStreams:
             self._keys[column] = key
         return key
 
-    def dates_key(self, column: str) -> Tuple[bytes, Key]:
-        """The key label and Philox key of the rule stream of the date column *column* (kernel ``0.2.0``).
+    def rule_key(self, rule_text: str) -> Tuple[bytes, Key]:
+        """The key label and Philox key of the rule stream whose ``R`` is *rule_text* (kernel ``0.2.0``).
 
-        The stream is ``<row path> + ("rule", R)`` with ``R`` the canonical JSON of
-        ``["dates", column]`` (ADR 0024 section 6): its key leaves the row out, and its counter
-        carries it. Derived once per column.
+        The stream is ``<row path> + ("rule", R)`` (EXPR-SPEC-2 section 7): its key leaves the row
+        out, and its counter carries it. Derived once per ``R``. *rule_text* is the canonical JSON
+        of ``["contract", <contract id>, <id>]``, ``["bundle", <id>]`` or ``["dates", <column>]``.
         """
-        found = self._dates_keys.get(column)
+        found = self._rule_keys.get(rule_text)
         if found is None:
             if not self.root.counter_based:
                 raise FluxError(
-                    FLX_2202, "a date set by a lifetime or a within entry is kernel 0.2.0's"
+                    FLX_2202,
+                    "a rule stream (a rule's draws, a date a lifetime sets) is kernel 0.2.0's",
                 )
-            path = generator_rule_path(self._sim_id, self._expose_id, 0, dates_rule_text(column))
+            path = generator_rule_path(self._sim_id, self._expose_id, 0, rule_text)
             label, _ordinals = key_label(path, GENERATOR_RULE_PATH_SHAPE)
             found = (label, path_key(self.root, label))
-            self._dates_keys[column] = found
+            self._rule_keys[rule_text] = found
         return found
+
+    def rule_stream_at(self, row_index: int, rule_text: str, first_draw: int = 0) -> CounterStream:
+        """A new stream of the rule whose ``R`` is *rule_text* for one row, whose next draw is *first_draw*.
+
+        A position of EXPR-SPEC-2 section 7 is a draw index, so a value that takes one sampler call
+        at position 1 is the first call of ``rule_stream_at(row, R, 1)``.
+        """
+        label, key = self.rule_key(rule_text)
+        if not 0 <= row_index <= _WORD_MASK:
+            raise FluxError(FLX_2202, f"row {row_index} does not fit in one counter word")
+        return CounterStream(
+            key, (row_index, 0), label=label.decode("utf-8", "replace"), position=first_draw
+        )
+
+    def dates_key(self, column: str) -> Tuple[bytes, Key]:
+        """The key label and Philox key of the rule stream of the date column *column* (kernel ``0.2.0``).
+
+        ``R`` is the canonical JSON of ``["dates", column]`` (ADR 0024 section 6).
+        """
+        return self.rule_key(dates_rule_text(column))
 
     def dates_stream_at(self, row_index: int, column: str, first_draw: int = 0) -> CounterStream:
         """A new stream of *column*'s dates rule for one row, whose next draw is *first_draw*.
@@ -757,12 +781,7 @@ class CellStreams:
         A position of ADR 0024 section 6 is a draw index, so the value of a direct draw is the
         first sampler call of ``dates_stream_at(row, column, 1)``.
         """
-        label, key = self.dates_key(column)
-        if not 0 <= row_index <= _WORD_MASK:
-            raise FluxError(FLX_2202, f"row {row_index} does not fit in one counter word")
-        return CounterStream(
-            key, (row_index, 0), label=label.decode("utf-8", "replace"), position=first_draw
-        )
+        return self.rule_stream_at(row_index, dates_rule_text(column), first_draw)
 
     def stream_at(self, row_index: int, column: str) -> DrawStream:
         """A new stream for one cell, positioned at its first word.

@@ -28,8 +28,9 @@ has no value before the version closes, so an events emit that carries one is re
 
 **Pace, signals and stop conditions** are outside every digest. ``max`` never waits, ``realtime``
 and ``xN`` map world time to wall time from an anchor reset at each call, ``live`` catches up and
-then follows the wall clock. ``SIGINT`` and ``SIGTERM`` ask the run to stop: the tick in hand is
-committed, then the run ends and says the tick it paused at.
+then follows the wall clock as it read at that anchor, on a clock that is never stepped and counts
+a sleep of the machine (a later step of the wall clock does not move a tick). ``SIGINT`` and ``SIGTERM`` ask the run to stop: the tick in hand
+is committed, then the run ends and says the tick it paused at.
 
 **Checkpoints and resume** (ADR 0043 section 4, :mod:`flux_engine.clone.checkpoint`). A start
 writes the genesis checkpoint; a run writes one after a committed tick every
@@ -48,6 +49,7 @@ import dataclasses
 import os
 import re
 import signal
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -69,8 +71,10 @@ from typing import (
 )
 
 from flux_engine.clone import checkpoint as checkpoint_mod
+from flux_engine.clone import entries as entries_mod
 from flux_engine.clone import leaf as leaf_mod
 from flux_engine.clone import tree
+from flux_engine.clone.calls import CadenceDriver, CallBinding, TickCalls
 from flux_engine.clone.checkpoint import BodyLine, CheckpointError, ReceiptEntry, UnknownCheckpoint
 from flux_engine.clone.continuation import (
     MAX_STEPS_PER_TICK,
@@ -80,6 +84,7 @@ from flux_engine.clone.continuation import (
     Step,
     check_step_rate,
     horizon_states,
+    retime,
     start_cursor,
 )
 from flux_engine.clone.directory import CloneDirectory, CloneDirectoryError, new_manifest
@@ -125,6 +130,8 @@ __all__ = [
     "CloneStatus",
     "CloneUsageError",
     "WallClock",
+    "EntryReport",
+    "add_entry",
     "parse_instant",
     "parse_pace",
     "replay_clone",
@@ -143,7 +150,12 @@ _PUBLISH_SECONDS = 1.0
 
 
 class Relay(Protocol):
-    """Where a run relays its rows besides the clone directory (:mod:`flux_engine.clone.targets`)."""
+    """Where a run relays its rows besides the clone directory (:mod:`flux_engine.clone.targets`).
+
+    A target that reaches another system (the Kafka target) also has ``bind(directory)``, which the
+    drive calls first, with the clone directory open and its writer lock held. It is optional: a
+    file and standard output have none.
+    """
 
     def begin(self, leaves: Sequence[bytes]) -> None:
         """The clone's leaves, genesis first, as the run starts."""
@@ -163,13 +175,41 @@ class CloneUsageError(CloneError):
     """A bad argument of a clone command: a pace, a stop condition or a tick that is not usable."""
 
 
+#: A clock that is never stepped and goes on counting while the machine sleeps: ``CLOCK_BOOTTIME``
+#: on Linux, ``CLOCK_MONOTONIC`` on macOS (where ``time.monotonic`` stops during a sleep).
+_SINCE_BOOT: Optional[int] = getattr(
+    time,
+    "CLOCK_BOOTTIME",
+    getattr(time, "CLOCK_MONOTONIC", None) if sys.platform == "darwin" else None,
+)
+
+
+def _since_boot() -> float:
+    """Seconds on :data:`_SINCE_BOOT`, or ``time.monotonic`` where there is no such clock."""
+    if _SINCE_BOOT is None:
+        return time.monotonic()
+    return time.clock_gettime(_SINCE_BOOT)
+
+
 @dataclass(frozen=True)
 class WallClock:
-    """The wall clock a paced run reads: monotonic seconds, a sleep, and the time of day in ms."""
+    """The wall clock a paced run reads: monotonic seconds, a sleep, and the time of day in ms.
+
+    *since_boot* is the clock ``live`` follows the time of day on: one that a step of the wall
+    clock does not move and a sleep of the machine does not stop. Left out, it is the system's
+    such clock with the default *monotonic*, and *monotonic* itself with any other.
+    """
 
     monotonic: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
     now_ms: Callable[[], int] = lambda: time.time_ns() // 1_000_000  # noqa: E731
+    since_boot: Optional[Callable[[], float]] = None
+
+    def elapsed(self) -> float:
+        """Seconds on *since_boot* (see the class)."""
+        if self.since_boot is not None:
+            return self.since_boot()
+        return _since_boot() if self.monotonic is time.monotonic else self.monotonic()
 
 
 @dataclass(frozen=True)
@@ -629,6 +669,21 @@ class _Stream:
         rows = tuple(zip(*columns, strict=True))
         return with_rules(own_plan, rows, first, root=self.root)
 
+    # -- entries --
+
+    def retime(self) -> None:
+        """Re-time each entity's open version under the law an entry has just set.
+
+        The law holds from past the lookahead of the tick before (:meth:`_World.boundary`), so every
+        step the stream has taken, written or waiting, starts before it and stays as it was. Only
+        the change of each open version, drawn when the version started, is drawn again on its
+        recorded quantile (:func:`~flux_engine.clone.continuation.retime`).
+        """
+        for entity, held in list(self.cursors.items()):
+            moved = retime(self.cont, held.steps)
+            if moved is not held.steps:
+                self.cursors[entity] = EventCursor(moved, held.record)
+
     # -- checkpoints --
 
     def snapshot(self) -> Iterator[BodyLine]:
@@ -699,6 +754,27 @@ class _Stream:
         return block
 
 
+def _due_calls(driver: Optional[CadenceDriver], tick: int) -> Optional[TickCalls]:
+    """The calls due at *tick* that its leaf binds: ``None`` for a clone that asks no model.
+
+    A model-assisted clone's every tick leaf binds its calls, an empty list on a tick none is due
+    at, so a driver that answers anything but a :class:`TickCalls` is refused.
+    """
+    if driver is None:
+        return None
+    called = driver.before_tick(tick)
+    if not isinstance(called, TickCalls):
+        raise TypeError(
+            "a cadence driver gives the calls due at a tick, none as an empty TickCalls"
+        )
+    return called
+
+
+def _outcomes_held(world: "_World", tick: int) -> int:
+    """How many outcomes a model-assisted clone's index holds for calls due at or before *tick*."""
+    return 0 if world.driver is None else world.driver.held_through(tick)
+
+
 def _checkpoint_refused(tick: int, check: str) -> CheckpointError:
     return CheckpointError(f"the checkpoint of tick {tick}: {check}")
 
@@ -718,6 +794,34 @@ class _World:
         self.block_digest = ""
         self.history_emit = ""
         self.simulation_id = ""
+        #: The entries log in memory, over the Simulation's ``spec.clone.open``.
+        self.book: Optional[entries_mod.EntryBook] = None
+        #: A model-assisted clone's skills (ADR 0044); ``None`` for every other clone.
+        self.driver: Optional[CadenceDriver] = None
+
+    def load_entries(self, lines: Sequence[bytes]) -> List[str]:
+        """Read the stored entries log into the world's book; what does not hold in it, in words.
+
+        The world stands at genesis: each entry takes effect when :meth:`step` reaches its tick,
+        or when :meth:`restore` stands the world at a tick it is in force by.
+        """
+        assert self.book is not None
+        return self.book.load(lines)
+
+    def boundary(self, cont: Continuation, tick: int) -> int:
+        """The first instant, in *cont*'s chain unit, the law an entry sets at *tick* holds from.
+
+        One past the latest step start the tick before could take: the lookahead of every stream
+        that reads *cont*, at the end of tick ``tick - 1`` (at ``G`` for tick 1). A stream takes steps
+        past the end of a tick to find the events recorded in it, so a law that held from the tick's
+        own start would meet steps already taken under the old one.
+        """
+        end = self.g_ms + (tick - 1) * self.tick_ms
+        return 1 + max(stream._through(end) for stream in self.streams if stream.cont is cont)
+
+    def entries_through(self, tick: int) -> int:
+        """How many entries are in force by *tick*."""
+        return 0 if self.book is None else self.book.count_through(tick)
 
     def last_tick(self) -> Optional[int]:
         """The last tick whose whole lookahead is by the reach; ``None`` for no reach."""
@@ -733,9 +837,19 @@ class _World:
         a tick that ends past the reach is refused only when a change or a record does.
         """
         _, end = tick_bounds(self.g_ms, self.tick_ms, k)
+        # The calls due are stored and synced before any row of the tick is made (ADR 0044 s. 4).
+        called = _due_calls(self.driver, k)
+        bound: Optional[str] = None
+        if self.book is not None and self.book.at_tick(k):
+            # An entry takes effect at its tick: the law is set from past the last tick's
+            # lookahead, and each open version is re-timed on its recorded quantile.
+            self.book.compile(k)
+            for stream in self.streams:
+                stream.retime()
+            bound = self.book.digest_at(k)
         data = {stream.expose_id: stream.tick_bytes(end) for stream in self.streams}
         parts = {name: StreamTick.of(content) for name, content in data.items()}
-        return data, leaf_mod.tick_leaf(k, parts, None)
+        return data, leaf_mod.tick_leaf(k, parts, bound, called)
 
     def snapshot(self) -> Iterator[BodyLine]:
         """Every stream's lines, sorted by stream then entity, made one at a time."""
@@ -746,6 +860,9 @@ class _World:
         return {stream.expose_id: stream.placed for stream in self.streams}
 
     def restore(self, rows: Mapping[str, int], lines: Sequence[BodyLine], tick: int) -> None:
+        if self.book is not None and tick > 0:
+            # The cursors of the body stand under the law in force by this tick.
+            self.book.compile(tick)
         end = self.g_ms if tick == 0 else tick_bounds(self.g_ms, self.tick_ms, tick)[1]
         by_stream: Dict[str, List[BodyLine]] = {stream.expose_id: [] for stream in self.streams}
         for line in lines:
@@ -874,6 +991,13 @@ def _build(world: _World, result: Any, tick_ms: int) -> None:
         world.streams.append(
             _Stream(result, held, states[nfc(held.history.rule.emit)], world.reach)
         )
+    continuations: List[Any] = []
+    for stream in world.streams:
+        if all(stream.cont is not seen for seen in continuations):
+            continuations.append(stream.cont)
+    world.book = entries_mod.EntryBook.build(
+        result.cast.simulation, continuations, boundary=world.boundary
+    )
 
 
 # -- the directory --------------------------------------------------------------------------------
@@ -987,6 +1111,8 @@ class _Checkpoints:
             rows=rows if rows is not None else world.rows(),
             tree_edge=["sha256:" + node.hex() for node in tree.edge_of(leaves)],
             plain=plain,
+            entries=world.entries_through(tick),
+            outcomes=_outcomes_held(world, tick),
         )
         entries = checkpoint_mod.kept([item for item in self.entries if item.tick < tick] + [entry])
         directory.write_receipt(checkpoint_mod.encode_receipt(entries))
@@ -1075,8 +1201,35 @@ def _rows_through(directory: CloneDirectory, tick: int) -> Dict[str, int]:
     return totals
 
 
+def _require_entry_leaves(world: _World, leaves: Sequence[bytes], tick: int) -> None:
+    """Each tick up to *tick* an entry takes effect at binds the digest of the log's entries there, in its stored leaf.
+
+    The stored leaves through *tick* are the ones the receipt's head and the checkpoint's edge
+    give, so an entry of the log that was changed after it was bound no longer matches its leaf.
+    """
+    book = world.book
+    if book is None:
+        return
+    for entry_tick in sorted({entry.from_tick for entry in book.through(tick)}):
+        try:
+            stored = leaf_mod.read_leaf(leaves[entry_tick]).get("entries")
+        except leaf_mod.LeafError as error:
+            raise _checkpoint_refused(
+                tick, f"the leaf of tick {entry_tick} is not a leaf: {error}"
+            ) from error
+        if stored != book.digest_at(entry_tick):
+            raise _checkpoint_refused(
+                tick,
+                f"the leaf of tick {entry_tick} binds other entries than the log holds there",
+            )
+
+
 def _restore_latest(
-    world: _World, directory: CloneDirectory, entries: Optional[Sequence[ReceiptEntry]]
+    world: _World,
+    directory: CloneDirectory,
+    entries: Optional[Sequence[ReceiptEntry]],
+    *,
+    limit: Optional[int] = None,
 ) -> Optional[int]:
     """Restore *world* from the latest kept checkpoint that holds; its tick, or ``None`` for none.
 
@@ -1084,10 +1237,24 @@ def _restore_latest(
     engine does not read: the caller regenerates from genesis. Any other checkpoint that does not
     hold is refused (``FLX-3409``) rather than passed over, so a damaged or forged checkpoint is
     said, and ``--from genesis`` is the way past it.
+
+    With *limit* the world is restored for a check of the ticks after the checkpoint, not for a
+    resume: only a checkpoint at or before *limit* counts, genesis is never restored (the caller
+    regenerates from it), a receipt entry past the last tick this handle loaded is passed over (a
+    live writer has committed since), and the checkpoint's row counts are not compared with the
+    segments of every earlier tick. Nothing but the header and the receipt binds a count: one that
+    is not the stream's moves the keys of every later row of a stream that keys by its row number,
+    which the check regenerates and compares, so it shows as a tail that does not hold. Each entry
+    in force by the checkpoint is held to the digest its own leaf binds, since the check does not
+    regenerate that tick.
     """
     if not entries:
         return None
     committed = directory.committed_tick()
+    if limit is not None:
+        entries = [entry for entry in entries if entry.tick <= committed]
+        if not entries:
+            return None
     if entries[-1].tick > committed:
         raise CheckpointError(
             f"the checkpoint receipt records tick {entries[-1].tick}, after the last committed "
@@ -1097,6 +1264,10 @@ def _restore_latest(
     streams = list(directory.manifest["streams"])
     for entry in reversed(entries):
         tick = entry.tick
+        if limit is not None and tick > limit:
+            continue
+        if limit is not None and tick == 0:
+            return None
         recorded = leaf_mod.head(leaves[: tick + 1])
         if entry.head != recorded:
             raise _checkpoint_refused(tick, "the receipt's head is not the recorded leaves' head")
@@ -1117,8 +1288,18 @@ def _restore_latest(
         edge = [bytes.fromhex(item[len("sha256:") :]) for item in header.tree_edge]
         if "sha256:" + tree.edge_root(edge, tick + 1).hex() != recorded:
             raise _checkpoint_refused(tick, "its tree edge does not give the recorded head")
-        if dict(header.rows) != _rows_through(directory, tick):
+        if limit is None and dict(header.rows) != _rows_through(directory, tick):
             raise _checkpoint_refused(tick, "its row counts are not the segments' counts")
+        if header.entries != world.entries_through(tick):
+            raise _checkpoint_refused(
+                tick, "its count of entries is not the count the entries log has in force by it"
+            )
+        if header.outcomes > _outcomes_held(world, tick):
+            raise _checkpoint_refused(
+                tick, "the outcome index holds fewer outcomes than the checkpoint states it held"
+            )
+        if limit is not None:
+            _require_entry_leaves(world, leaves, tick)
         lines = checkpoint_mod.read_body(
             directory.checkpoint_store,
             header,
@@ -1181,6 +1362,8 @@ class _Steer:
         #: Milliseconds the tick last waited for was late (0 when it was early or on time).
         self.lag_ms = 0
         self.anchor_wall = 0.0
+        self.anchor_elapsed = 0.0
+        self.anchor_now_ms = 0
         self.anchor_tick = 0
         self.anchor_world_ms = 0
         self.state: Dict[str, bool] = {}
@@ -1192,6 +1375,8 @@ class _Steer:
     def reset_anchor(self) -> None:
         """Start the pace again from here, as a start does."""
         self.anchor_wall = self.clock.monotonic()
+        self.anchor_elapsed = self.clock.elapsed()
+        self.anchor_now_ms = self.clock.now_ms()
         self.anchor_tick = self.directory.committed_tick()
         self.anchor_world_ms = self.world.g_ms + self.anchor_tick * self.world.tick_ms
         self.state = {}
@@ -1314,7 +1499,14 @@ class _Steer:
             )
             late = Fraction(self.clock.monotonic()) - due
             return -late, late, Fraction(self.world.tick_ms, 1000) / self.pace.factor
-        wait = Fraction(end_ms - self.clock.now_ms(), 1000)
+        # The time of day is read once, at the anchor, and then followed on a clock that is never
+        # stepped and counts a sleep of the machine: a step of the wall clock (a time sync, a
+        # manual change) does not move a tick, and after a sleep the clone catches up.
+        now_ms = (
+            Fraction(self.anchor_now_ms)
+            + (Fraction(self.clock.elapsed()) - Fraction(self.anchor_elapsed)) * 1000
+        )
+        wait = (end_ms - now_ms) / 1000
         if wait > 0:
             self.state["caught_up"] = True
         return wait, -wait, Fraction(self.world.tick_ms, 1000)
@@ -1389,6 +1581,12 @@ def _drive(
         with _signals(options.stop):
             steer.started()
             if options.relay is not None:
+                # A target that reaches another system checks the clone against it first, with the
+                # clone directory open and its writer lock held (a file or standard output has no
+                # such step).
+                bind = getattr(options.relay, "bind", None)
+                if callable(bind):
+                    bind(directory)
                 options.relay.begin(directory.leaves())
             stopped, made = _drive_ticks(world, directory, checkpoints, steer, options)
             checkpoints.at_stop()
@@ -1534,8 +1732,13 @@ def start_clone(
     clock: Optional[WallClock] = None,
     stop: Optional[threading.Event] = None,
     relay: Optional[Relay] = None,
+    agentic: Optional[CadenceDriver] = None,
 ) -> CloneReport:
-    """Start a clone of a recorded run in *clone_dir* and step it to the stop condition."""
+    """Start a clone of a recorded run in *clone_dir* and step it to the stop condition.
+
+    *agentic* is a model-assisted clone's skills (:mod:`flux_engine.clone.calls`); no command line
+    gives one yet.
+    """
     parsed = parse_pace(pace)
     world = _genesis(
         bundle_dir,
@@ -1545,6 +1748,7 @@ def start_clone(
         zone=zone,
         tick_ms=tick_ms,
     )
+    world.driver = agentic
     target = _target(world, 0, ticks, to)
     _require_a_stop(world, target, parsed)
     manifest = new_manifest(
@@ -1567,6 +1771,8 @@ def start_clone(
     }
     directory = CloneDirectory.create(clone_dir, manifest, source=source)
     with directory:
+        if agentic is not None:
+            agentic.bind(directory.path)
         channel = _announce(directory, pace)
         wall = clock or WallClock()
         checkpoints = _Checkpoints(world, directory, wall, [])
@@ -1597,6 +1803,7 @@ def step_clone(
     clock: Optional[WallClock] = None,
     stop: Optional[threading.Event] = None,
     relay: Optional[Relay] = None,
+    agentic: Optional[CadenceDriver] = None,
 ) -> CloneReport:
     """Step a clone on from its latest checkpoint; the ticks after it are regenerated and checked first."""
     return resume_clone(
@@ -1610,6 +1817,7 @@ def step_clone(
         clock=clock,
         stop=stop,
         relay=relay,
+        agentic=agentic,
     )
 
 
@@ -1626,6 +1834,7 @@ def resume_clone(
     clock: Optional[WallClock] = None,
     stop: Optional[threading.Event] = None,
     relay: Optional[Relay] = None,
+    agentic: Optional[CadenceDriver] = None,
 ) -> CloneReport:
     """Resume a clone: restore its latest checkpoint, regenerate and check the ticks after it, step on.
 
@@ -1662,6 +1871,8 @@ def resume_clone(
             tick_ms=int(manifest["tickMs"]),
         )
         _require_same_clone(world, manifest)
+        _load_entries(world, directory.path, trim=True)
+        _attach_driver(world, agentic, directory, from_genesis=from_genesis)
         wall = clock or WallClock()
         entries = None if from_genesis else _receipt_entries(directory)
         genesis: Optional[Tuple[Optional[bytes], Dict[str, int]]] = None
@@ -1723,6 +1934,52 @@ def resume_clone(
         )
 
 
+def _attach_driver(
+    world: _World,
+    agentic: Optional[CadenceDriver],
+    directory: CloneDirectory,
+    *,
+    from_genesis: bool,
+) -> None:
+    """Give a resumed clone its skills, and hold its outcomes to what its leaves bind.
+
+    Every call due at or before the committed tick must have a stored outcome (``FLX-4120``
+    otherwise), so a regeneration never calls a model and no row rests on an answer the clone
+    forgot. From genesis nothing past what the committed leaves bind is trusted: the index is cut
+    to the outcomes those leaves bind (ADR 0044 section 5).
+    """
+    world.driver = agentic
+    if agentic is None:
+        return
+    agentic.bind(directory.path)
+    if from_genesis:
+        bound: List[CallBinding] = []
+        for leaf in directory.leaves()[1:]:
+            called = leaf_mod.tick_calls_of(leaf_mod.read_leaf(leaf))
+            bound.extend(() if called is None else called.calls)
+        agentic.keep_bound(bound)
+    agentic.require_held(directory.committed_tick())
+
+
+def _load_entries(world: _World, clone_dir: Union[str, Path], *, trim: bool = False) -> None:
+    """Read the clone's entries log into *world*; a log that does not hold is ``FLX-3408``.
+
+    With *trim*, which a writer that holds the lock passes, a part of a line left by a crash while
+    appending is cut first.
+    """
+    path = entries_mod.log_path(clone_dir)
+    try:
+        if trim:
+            entries_mod.trim_partial_line(path)
+        lines = entries_mod.read_lines(path)
+    except (entries_mod.EntryError, OSError) as error:
+        raise CloneDirectoryError(f"the entries log cannot be read: {error}") from None
+    problems = world.load_entries(lines)
+    if problems:
+        more = f" (and {len(problems) - 1} more)" if len(problems) > 1 else ""
+        raise CloneDirectoryError(f"the entries log does not hold: {problems[0]}{more}")
+
+
 def _require_same_clone(world: _World, manifest: Mapping[str, Any]) -> None:
     preimage = manifest["preimage"]
     wanted = {
@@ -1751,10 +2008,16 @@ def replay_clone(
     tick_ms: int = 86_400_000,
     simulation_id: Optional[str] = None,
     zone: Optional[str] = None,
+    entries: Union[str, Path, None] = None,
+    agentic: Optional[CadenceDriver] = None,
 ) -> str:
     """The head after *through* ticks, recomputed in memory from the bundle and the recorded run.
 
-    Refused (``FLX-3407``) when it is not *assert_head*. Nothing is written.
+    Refused (``FLX-3407``) when it is not *assert_head*. Nothing is written. *entries* is the
+    entries log the head was made under (a clone's ``entries.ndjson``); without it the clone is
+    taken to have no entry, and a head made under entries is not the one it gives. *agentic* is a
+    model-assisted clone's skills, built to replay: it reads the outcomes the clone stored and
+    holds no way to reach a model (``FLX-4120`` for a call with no stored outcome).
     """
     if isinstance(through, bool) or through < 0:
         raise CloneUsageError(f"--through is a whole number, 0 or more: {through!r}")
@@ -1767,6 +2030,23 @@ def replay_clone(
         tick_ms=tick_ms,
     )
     _target(world, 0, through, None)
+    world.driver = agentic
+    if agentic is not None:
+        # Replay never asks a model, whatever client the driver was built with: every call due by
+        # *through* must have a stored outcome, and the runner is sealed through it.
+        agentic.require_held(through)
+    if entries is not None:
+        if not os.path.lexists(entries):
+            raise CloneUsageError(
+                f"the entries log {entries} does not exist; give a clone's entries.ndjson"
+            )
+        try:
+            lines = entries_mod.read_lines(entries)
+        except (entries_mod.EntryError, OSError) as error:
+            raise CloneDirectoryError(f"the entries log cannot be read: {error}") from None
+        problems = world.load_entries(lines)
+        if problems:
+            raise CloneDirectoryError(f"the entries log does not hold: {problems[0]}")
     leaves = [leaf_mod.genesis_leaf(world.run_digest)]
     for k in range(1, through + 1):
         leaves.append(world.step(k)[1])
@@ -1779,6 +2059,92 @@ def replay_clone(
             f"{_tick_text(tick_ms)}",
         )
     return found
+
+
+@dataclass(frozen=True)
+class EntryReport:
+    """What :func:`add_entry` did: the clone, the tick the entry takes effect from, and the kernel's verdict."""
+
+    clone_id: str
+    committed: int
+    from_tick: int
+    verdict: entries_mod.Verdict
+
+    def as_document(self) -> Dict[str, Any]:
+        return {
+            "cloneId": self.clone_id,
+            "committed": self.committed,
+            "from": self.from_tick,
+            **self.verdict.as_document(),
+        }
+
+
+def add_entry(
+    clone_dir: Union[str, Path],
+    parameter: str,
+    group: Mapping[str, str],
+    value: Any,
+    *,
+    author: str = "person",
+    bundle_dir: Union[str, Path, None] = None,
+    state_dir: Union[str, Path, None] = None,
+) -> EntryReport:
+    """Give a clone an entry (ADR 0043 section 6): the kernel checks it, then writes and syncs its line.
+
+    The entry takes effect from the first tick not yet generated, so the clone must be one no
+    process runs (the directory's lock is taken, and a clone that is running or paused holds it).
+    The bundle and the recorded run are read as a resume reads them, to know the parameters
+    ``spec.clone.open`` opens and the law they change, and the log written so far is held to the same
+    rules again before the new entry is judged. A refused proposal writes nothing. The tick the
+    entry is for is the report's ``from_tick``; a clone at the end of its reach takes none.
+    """
+    from flux_engine.clone.control import require_private_directory
+
+    require_private_directory(clone_dir)
+    try:
+        directory = CloneDirectory.open(clone_dir, writer=True)
+    except CloneDirectoryError as error:
+        raise CloneDirectoryError(
+            f"{error.detail}; an entry is added to a clone no process runs: stop it first"
+        ) from error
+    with directory:
+        manifest = directory.manifest
+        source = directory.read_source()
+        bundle = bundle_dir if bundle_dir is not None else source.get("bundle")
+        state = state_dir if state_dir is not None else source.get("stateDir")
+        if bundle is None:
+            raise CloneDirectoryError("the clone does not say where its bundle is; give --bundle")
+        world = _genesis(
+            bundle,
+            run_id=str(source["runId"]),
+            state_dir=state,
+            simulation_id=source.get("simulationId"),
+            zone=source.get("zone"),
+            tick_ms=int(manifest["tickMs"]),
+        )
+        _require_same_clone(world, manifest)
+        _load_entries(world, directory.path, trim=True)
+        assert world.book is not None
+        committed = directory.committed_tick()
+        tick = committed + 1
+        last = world.last_tick()
+        if last is not None and tick > last:
+            verdict = entries_mod.Verdict(
+                entries_mod.REFUSED,
+                f"the clone has reached its last tick, {last}; no later tick can hold an entry",
+            )
+        else:
+            try:
+                verdict = world.book.propose(parameter, group, value, author=author, tick=tick)
+            except entries_mod.EntryError as error:
+                raise CloneUsageError(str(error)) from None
+        if verdict.entry is not None:
+            try:
+                entries_mod.append_line(entries_mod.log_path(directory.path), verdict.entry.line())
+            except OSError as error:
+                raise CloneDirectoryError(f"the entries log cannot be written: {error}") from None
+            world.book.record(verdict.entry)
+        return EntryReport(directory.clone_id, committed, tick, verdict)
 
 
 def clone_status(clone_dir: Union[str, Path]) -> CloneStatus:

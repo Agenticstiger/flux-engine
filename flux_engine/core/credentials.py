@@ -287,6 +287,8 @@ _SECRET_SHAPES = re.compile(
     r"|-----BEGIN [A-Z0-9 ]*(?:PRIVATE KEY(?: BLOCK)?|CERTIFICATE)-----"
     r"|\bgh[pousr]_[A-Za-z0-9]{36,}\b"
     r"|\bgithub_pat_[A-Za-z0-9_]{22,}\b"
+    # gitleaks `gitlab-pat`: a GitLab personal access token.
+    r"|\bglpat-[A-Za-z0-9_-]{20,}"
     r"|\bxox[abposr]-[A-Za-z0-9-]{10,}"
     r"|\bAIza[0-9A-Za-z_-]{35}\b"
     # gitleaks `jwt`: three dot-separated parts, the first two starting ``ey`` (base64 of ``{"``).
@@ -297,8 +299,12 @@ _SECRET_SHAPES = re.compile(
     # section 2.1 ``b64token``: letters, digits and ``-._~+/`` then ``=`` padding.
     r"|\b(?:Bearer|BEARER)[ \t]+[A-Za-z0-9._~+/-]{8,}=*"
 )
-#: ``scheme://`` followed by the rest of a URL, up to whitespace or a quote.
-_URL_AT = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"<>]+")
+#: ``scheme://`` followed by the rest of a URL, up to white space or a quote. A scheme is a letter, then
+#: letters, digits, ``+``, ``.`` and ``-``. The match starts where a run of those characters starts, and
+#: takes the digits and signs the run holds before its first letter along, so that a run is scanned once:
+#: tried at every letter of a long run, ``[A-Za-z][A-Za-z0-9+.-]*://`` scanned the run to its end from each
+#: one, in time quadratic in its length. What follows ``://`` is the same either way.
+_URL_AT = re.compile(r"(?<![A-Za-z0-9+.-])[0-9+.-]*[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"<>]+")
 
 
 def credential_value(text: str) -> bool:

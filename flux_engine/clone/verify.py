@@ -50,9 +50,25 @@ history), never by its key. Entities the window did not touch are not read again
 **Memory.** The recorded history's rows are held, as ``fluxsim verify`` holds them. Stored event rows
 are read one tick at a time and only the current window's are kept.
 
-**Not yet checked.** The privacy receipt (a ``flux-clone-leaf/1`` genesis leaf carries none, so the
-line says "none recorded" and is never a pass), the entries and the divergence line (no entries log
-exists: "no entries"), and the statistical lines.
+**The entries log and the divergence line** (ADR 0043 sections 6 and 8). The clone's ``entries.ndjson``
+is read into the regenerated world, so every tick is regenerated under the entries in force at it
+and its leaf binds their digest: a deleted, changed or reordered entry fails the record line at its
+tick. The log itself is replayed under the rules that accepted it (shape, ``seq`` and ``from``, the
+range of each multiplier, the groups of a parameter, the caps), and a log that does not hold fails
+the entries line. Each window's ``divergence:klPerWindow`` line sums, for each parameter that
+declares ``klPerWindow``, the divergence from the bundle of every group's law in force at the
+window's end and fails when it passes the cap, which only a damaged log can show. Each entry in
+force is named by the digest of its line.
+
+**The privacy receipt** (ADR 0043, amendment on the receipt). A ``flux-clone-leaf/1`` genesis leaf
+carries no receipt digest, so the receipt is checked through the run the leaf cites
+(:func:`~flux_engine.clone.receipt_check.check_receipt`): the run's digest file is the genesis, the plan
+is the one it names, and the receipt the plan names is the one beside it. The line is ``pass`` only for
+a run that records a receipt whose links all hold, ``fail`` for a link that does not (exit 1), and
+``none recorded`` or ``not applicable`` for a run that records none, which is no fault. The report's
+badge is ``verified`` only for a full check that passed, receipt line included (ADR 0045 section 7).
+
+**Not yet checked.** The statistical lines.
 """
 
 from __future__ import annotations
@@ -64,6 +80,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import (
+    TYPE_CHECKING,
     Any,
     Callable,
     Deque,
@@ -78,15 +95,21 @@ from typing import (
     Union,
 )
 
+from flux_engine.clone import entries as entries_mod
 from flux_engine.clone import leaf as leaf_mod
+from flux_engine.clone.badge import badge_of_report
 from flux_engine.clone.continuation import END_CLOSE, Step
 from flux_engine.clone.deltas import CLOSE, version_deltas
 from flux_engine.clone.directory import CloneDirectory, CloneDirectoryError
+from flux_engine.clone.documents import clone_document
 from flux_engine.clone.events import OPS, ContinuedEvent
+from flux_engine.clone.receipt_check import check_receipt
 from flux_engine.clone.run import (
     CloneUsageError,
     _genesis,
+    _receipt_entries,
     _require_same_clone,
+    _restore_latest,
     _Stream,
     _World,
 )
@@ -95,6 +118,7 @@ from flux_engine.concordance.history_checks import history_shares, moment_ms, op
 from flux_engine.concordance.projection_checks import entity_columns, events_shares
 from flux_engine.concordance.rule_shares import stored_rows
 from flux_engine.concordance.shares import Holds
+from flux_engine.core.canonical import sha256_hex
 from flux_engine.core.digest import digest_of_document
 from flux_engine.core.errors import FluxError
 from flux_engine.expr2.check import PREDICATE, check
@@ -108,7 +132,11 @@ from flux_engine.seam.coverage import printable
 from flux_engine.stages.errors import FLX_2110
 from flux_engine.stages.layout import RUN_FILE_REMEDY, RunLayout, read_json_object
 
+if TYPE_CHECKING:
+    from flux_engine.api.clone import CloneBadge
+
 __all__ = [
+    "NOT_YET_CHECKED",
     "WINDOW_MS",
     "FailingRow",
     "LineResult",
@@ -126,6 +154,18 @@ __all__ = [
 
 #: A window is seven days (``P7D``) of ticks, laid from ``G``, until a spec pin reads ``spec.clone.window``.
 WINDOW_MS = 7 * DAY_MS
+
+#: The name of the window line that holds the groups of each capped parameter to ``klPerWindow``.
+DIVERGENCE_LINE = "divergence:klPerWindow"
+
+#: What a verify does not check yet, in the words the report prints after its lines. A line moves
+#: out of this list when it is built; the report never drops the list while it holds an item.
+NOT_YET_CHECKED = (
+    "the statistical lines (transitions, lengths, ends, the seam window)",
+    "arrivals and the population against its expected path",
+    "divergence along entity paths",
+    "entries on dwell and on length rates",
+)
 
 PASS = "pass"
 FAIL = "fail"
@@ -204,25 +244,31 @@ class LineResult:
 
 @dataclass(frozen=True)
 class WindowReport:
-    """One window: its number, its first and last tick, whether it is cut short by the clone's end, its lines."""
+    """One window: its number, its first and last tick, whether it is cut short (by the clone's end, or at its start by a checkpoint), its lines."""
 
     window: int
     first: int
     last: int
     partial: bool
     lines: Mapping[str, LineResult]
+    #: For each parameter with an entry in force at the window's end: the divergence from the bundle
+    #: of its groups' law, in nats, and the cap per window it is held to (``None`` for none).
+    divergence: Tuple[Mapping[str, Optional[str]], ...] = ()
 
     @property
     def ok(self) -> bool:
         return all(line.status == PASS for line in self.lines.values())
 
     def as_document(self) -> Dict[str, Any]:
-        return {
+        document: Dict[str, Any] = {
             "window": self.window,
             "ticks": [self.first, self.last],
             "partial": self.partial,
             "lines": {name: line.as_document() for name, line in self.lines.items()},
         }
+        if self.divergence:
+            document["divergence"] = [dict(held) for held in self.divergence]
+        return document
 
 
 @dataclass(frozen=True)
@@ -235,6 +281,8 @@ class RecordReport:
 
     verified_through: int
     failing: Optional[Tuple[int, Optional[str]]] = None
+    #: The first tick regenerated and compared: 1, or the tick after the checkpoint a check restored.
+    verified_from: int = 1
 
     @property
     def status(self) -> str:
@@ -244,7 +292,12 @@ class RecordReport:
         found = (
             None if self.failing is None else {"tick": self.failing[0], "stream": self.failing[1]}
         )
-        return {"status": self.status, "verifiedThrough": self.verified_through, "failing": found}
+        return {
+            "status": self.status,
+            "verifiedFrom": self.verified_from,
+            "verifiedThrough": self.verified_through,
+            "failing": found,
+        }
 
 
 @dataclass(frozen=True)
@@ -257,12 +310,14 @@ class OrderReport:
 
     failing: Optional[Tuple[int, str, Optional[int]]] = None
     checked_through: int = 0
+    #: The last tick not checked before the first one that was: 0, or the tick a check restored.
+    checked_after: int = 0
 
     @property
     def status(self) -> str:
         if self.failing is not None:
             return FAIL
-        return PASS if self.checked_through else NOT_CHECKED
+        return PASS if self.checked_through > self.checked_after else NOT_CHECKED
 
     def as_document(self) -> Dict[str, Any]:
         found = (
@@ -270,7 +325,7 @@ class OrderReport:
             if self.failing is None
             else {"tick": self.failing[0], "stream": self.failing[1], "row": self.failing[2]}
         )
-        return {"status": self.status, "failing": found}
+        return {"status": self.status, "failing": found, "checkedAfter": self.checked_after}
 
 
 @dataclass(frozen=True)
@@ -315,14 +370,41 @@ class VerifyReport:
     tick_ms: int
     #: Set when the record fails: the ticks from the failing one to *through*, and their windows.
     not_checked: Optional[NotChecked] = None
-    #: A ``flux-clone-leaf/1`` genesis leaf carries no receipt digest, so this is never a pass.
+    #: The receipt line, as a :class:`~flux_engine.clone.receipt_check.ReceiptLine` document.
     privacy_receipt: Mapping[str, str] = field(
         default_factory=lambda: {"status": NOT_RECORDED, "detail": "none recorded"}
     )
-    #: No entries log exists yet, so the divergence line has nothing to read.
-    entries: Mapping[str, str] = field(
-        default_factory=lambda: {"status": "none", "detail": "no entries"}
+    #: The entries line: ``none`` for a clone with no entry, else ``pass`` or ``fail`` (a log that
+    #: does not hold), with the count and each entry in force named by the digest of its line.
+    entries: Mapping[str, Any] = field(
+        default_factory=lambda: {"status": "none", "detail": "no entries", "count": 0}
     )
+    #: Set for a check from a checkpoint: the tick of the checkpoint it restored and the head it stood
+    #: at. Ticks ``1..tick`` were not regenerated or digested again, and no window line was run.
+    from_checkpoint: Optional[Tuple[int, str]] = None
+    committed: Optional[int] = None  # the last committed tick
+
+    @property
+    def full(self) -> bool:
+        """Whether every tick was regenerated and every window's lines run: ``False`` for a check from a checkpoint."""
+        return self.from_checkpoint is None
+
+    @property
+    def skipped(self) -> Tuple[str, ...]:
+        """What a check from a checkpoint did not do, in words; none for a full check."""
+        if self.from_checkpoint is None:
+            return ()
+        tick = self.from_checkpoint[0]
+        end = self.through if self.record.status == PASS else self.record.verified_through
+        regenerated = f"{tick + 1}-{end}" if end > tick else f"after {tick} (none held)"
+        return (
+            f"ticks 1-{tick} were not digested again or regenerated: their leaves, the receipt and the "
+            "tree edge are read from the directory, so they bind nobody who can write it",
+            "the window lines were not run: a checkpoint holds no versions table",
+            f"ticks {regenerated} were regenerated from the checkpoint's state, which no "
+            "leaf binds: whoever can write the directory can forge it (ADR 0043 section 4)",
+            "the checkpoint's row counts were not compared with the segments of the ticks before it",
+        )
 
     @property
     def bundle_head(self) -> Optional[str]:
@@ -344,18 +426,24 @@ class VerifyReport:
 
     @property
     def ok(self) -> bool:
-        """Whether the record, the order and every window's lines hold. The two lines not yet checked do not decide."""
+        """Whether the record, the order, the entries log, the receipt (no fault if none) and every window hold."""
         return (
             self.record.status == PASS
             and self.order.status == PASS
+            and self.entries.get("status") != FAIL
+            and self.privacy_receipt.get("status") != FAIL
             and all(window.ok for window in self.windows)
         )
+
+    @property
+    def badge(self) -> "CloneBadge":
+        return badge_of_report(self)
 
     def as_document(self) -> Dict[str, Any]:
         return {
             "cloneId": self.clone_id,
             "through": self.through,
-            "head": self.bundle_head,
+            "head": None if self.from_checkpoint is not None else self.bundle_head,
             "storedHead": self.head,
             "tickMs": str(self.tick_ms),
             "ok": self.ok,
@@ -370,7 +458,17 @@ class VerifyReport:
             "genesis": self.genesis,
             "notChecked": None if self.not_checked is None else self.not_checked.as_document(),
             "privacyReceipt": dict(self.privacy_receipt),
+            "notYetChecked": list(NOT_YET_CHECKED),
+            "badge": clone_document(self.badge),
             "entries": dict(self.entries),
+            "fromCheckpoint": (
+                None
+                if self.from_checkpoint is None
+                else {"tick": self.from_checkpoint[0], "head": self.from_checkpoint[1]}
+            ),
+            "windowLines": "checked" if self.from_checkpoint is None else "not-checked",
+            "scope": "full" if self.from_checkpoint is None else "from-checkpoint",
+            "skipped": list(self.skipped),
         }
 
 
@@ -863,6 +961,7 @@ def verify_clone(
     through: Optional[int] = None,
     bundle_dir: Union[str, Path, None] = None,
     state_dir: Union[str, Path, None] = None,
+    from_checkpoint: bool = False,
 ) -> VerifyReport:
     """Check the clone in *clone_dir* through tick *through* (its committed tick by default), writing nothing.
 
@@ -872,8 +971,78 @@ def verify_clone(
     clone holds. When the record line holds, the report's head is the one the bundle gives; when it
     fails, only the stored head is known (:attr:`VerifyReport.bundle_head` is ``None``). *through* must be
     from 1 to the committed tick, and the bundle a directory (a usage error otherwise).
+
+    With *from_checkpoint* the world is restored from the latest kept checkpoint before *through*
+    and only the ticks after it are digested, regenerated and compared, so the time follows the
+    tail and not the clone's age. The ticks up to the checkpoint rest on its tree edge, which must
+    give the recorded head (``FLX-3409`` otherwise), as a resume trusts them; the window lines are
+    not run, since the versions table they read is made by every step from genesis, and the report
+    says so. A clone with no checkpoint after genesis is checked in full.
     """
-    return regenerate(clone_dir, through=through, bundle_dir=bundle_dir, state_dir=state_dir).report
+    return regenerate(
+        clone_dir,
+        through=through,
+        bundle_dir=bundle_dir,
+        state_dir=state_dir,
+        from_checkpoint=from_checkpoint,
+    ).report
+
+
+def _read_entries(world: _World, directory: CloneDirectory) -> Tuple[List[bytes], List[str]]:
+    """The stored entries log, read into *world*'s book; its lines and what does not hold in it.
+
+    An unreadable log (a link, a file too large) is a directory that does not hold; a log that
+    reads but breaks a rule is a problem the entries line reports, and the book keeps the entries
+    that read so the ticks are still regenerated under them.
+    """
+    try:
+        lines = entries_mod.read_lines(entries_mod.log_path(directory.path))
+    except (entries_mod.EntryError, OSError) as error:
+        raise CloneDirectoryError(f"the entries log cannot be read: {error}") from None
+    return lines, world.load_entries(lines)
+
+
+def _entries_line(
+    world: _World, stored: Sequence[bytes], problems: Sequence[str], last: int, committed: int
+) -> Dict[str, Any]:
+    """The report's entries line: ``none``, or ``pass`` / ``fail`` for the log, with each entry in force by *last* named by its digest."""
+    book = world.book
+    assert book is not None
+    found = list(problems)
+    for entry in book.entries:
+        if entry.from_tick > committed + 1:
+            found.append(
+                f"entry {entry.seq}: from {entry.from_tick} is past the next tick, {committed + 1}"
+            )
+    if not stored and not found:
+        return {"status": "none", "detail": "no entries", "count": 0}
+    forced = book.through(last)
+    named = [
+        {
+            "seq": entry.seq,
+            "from": entry.from_tick,
+            "author": entry.author,
+            "parameter": entry.parameter,
+            "digest": "sha256:" + sha256_hex(entry.line()),
+        }
+        for entry in forced
+    ]
+    status = FAIL if found else PASS
+    detail = (
+        found[0] + (f" (and {len(found) - 1} more)" if len(found) > 1 else "")
+        if found
+        else (
+            f"{len(stored)} {'entry' if len(stored) == 1 else 'entries'}, "
+            f"{len(forced)} in force by tick {last}"
+        )
+    )
+    return {
+        "status": status,
+        "detail": detail,
+        "count": len(stored),
+        "inForce": named,
+        "problems": found,
+    }
 
 
 @dataclass(frozen=True)
@@ -900,11 +1069,13 @@ def regenerate(
     bundle_dir: Union[str, Path, None] = None,
     state_dir: Union[str, Path, None] = None,
     keep_steps: bool = False,
+    from_checkpoint: bool = False,
 ) -> Regenerated:
     """:func:`verify_clone`, keeping the regenerated world and versions tables it checked with.
 
     With *keep_steps* each pair also keeps the steps it put in its table (:attr:`_Pair.applied`),
-    which ``clone export`` replays on the history's generated rows.
+    which ``clone export`` replays on the history's generated rows. *from_checkpoint* is
+    :func:`verify_clone`'s; the export and the fork regenerate the whole clone and never set it.
     """
     directory = CloneDirectory.open(clone_dir)
     with directory:
@@ -912,12 +1083,8 @@ def regenerate(
         source = directory.read_source()
         last = _last_tick(through, directory.committed_tick())
         where = _sources_of(source, bundle_dir, state_dir)
-        try:
-            directory.check()
-        except CloneDirectoryError as error:
-            raise CloneDirectoryError(
-                f"the clone directory does not hold: {printable(error.detail)}"
-            ) from error
+        if not from_checkpoint:
+            _check_directory(directory, 0)
         if not Path(where.bundle).is_dir():
             # Nothing was checked against it, so this is a usage error (exit 2), not a clone
             # that does not hold.
@@ -933,14 +1100,25 @@ def regenerate(
             tick_ms=int(manifest["tickMs"]),
         )
         _require_same_clone(world, manifest)
+        stored, problems = _read_entries(world, directory)
         pairs = _recorded_pairs(world, source, where.state, keep_steps=keep_steps)
         leaves = directory.leaves()
         if leaves[0] != leaf_mod.genesis_leaf(world.run_digest):
             raise CloneDirectoryError(
                 f"the clone's genesis leaf is not the one the recorded run digest {world.run_digest} gives"
             )
+        _refuse_model_assisted(directory)
+        restored = 0
+        if from_checkpoint:
+            # A checkpoint at ``last`` would leave nothing to check, so one before it is taken.
+            restored = (
+                _restore_latest(world, directory, _receipt_entries(directory), limit=last - 1) or 0
+            )
+            _check_directory(directory, restored)
+            if restored:
+                _stand_at(world, pairs, restored)
         head = leaf_mod.head(leaves[: last + 1])
-        record, order, windows = _walk(world, directory, pairs, last, leaves)
+        record, order, windows = _walk(world, directory, pairs, last, leaves, start=restored)
         skipped = None
         if record.failing is not None:
             first = record.failing[0]
@@ -964,8 +1142,69 @@ def regenerate(
             genesis=world.run_digest,
             tick_ms=world.tick_ms,
             not_checked=skipped,
+            committed=directory.committed_tick(),
+            privacy_receipt=check_receipt(
+                Path(where.state) if where.state is not None else _DEFAULT_STATE,
+                str(source["runId"]),
+                world.run_digest,
+            ).as_document(),
+            entries=_entries_line(world, stored, problems, last, directory.committed_tick()),
+            from_checkpoint=(
+                (restored, leaf_mod.head(leaves[: restored + 1])) if restored else None
+            ),
         )
         return Regenerated(report, world, tuple(pairs), dict(source), where.bundle, where.state)
+
+
+def asks_a_model(directory: CloneDirectory) -> bool:
+    """Whether the clone asks a model: its outcome store or index exists, or its first tick leaf binds calls.
+
+    The store and its index are the clone-level marker (ADR 0044 section 5). Every tick leaf of such
+    a clone also holds ``calls``, an empty list on a tick no call is due at, so the first tick leaf
+    is read for it as a second line.
+    """
+    import os
+
+    from flux_engine.clone.calls import OUTCOMES_DIR, OUTCOMES_INDEX
+
+    if any(os.path.lexists(directory.path / name) for name in (OUTCOMES_DIR, OUTCOMES_INDEX)):
+        return True
+    leaves = directory.leaves()
+    return len(leaves) > 1 and "calls" in leaf_mod.read_leaf(leaves[1])
+
+
+def _refuse_model_assisted(directory: CloneDirectory) -> None:
+    """Refuse (``FLX-4122``) a clone that asks a model: verify, export and fork do not read its outcomes yet."""
+    if asks_a_model(directory):
+        from flux_engine.api.agentic import FLX_4122
+
+        raise FluxError(
+            FLX_4122,
+            "this clone asks a model: it holds an outcome store, or its first tick leaf binds model calls, "
+            "and verify, export and fork do not read its outcomes yet; nothing was written",
+        )
+
+
+def _check_directory(directory: CloneDirectory, after: int) -> None:
+    """The directory's own check of the ticks after *after*, its refusal worded as a verify says it."""
+    try:
+        directory.check(after)
+    except CloneDirectoryError as error:
+        raise CloneDirectoryError(
+            f"the clone directory does not hold: {printable(error.detail)}"
+        ) from error
+
+
+def _stand_at(world: _World, pairs: Sequence[_Pair], tick: int) -> None:
+    """Set each pair where the restored world stands at *tick*: its rows placed, and told of no step.
+
+    No pair is told of a step in a check from a checkpoint (the window lines that read them are
+    not run), so the table each holds stays the recorded one.
+    """
+    placed = world.rows()
+    for pair in pairs:
+        pair.stream.observe = None
+        pair.placed = placed[pair.events_id]
 
 
 @dataclass
@@ -984,16 +1223,22 @@ class _WalkState:
     record_failure: Optional[Tuple[int, Optional[str]]] = None
     first_tick: int = 1
     verified: int = 0
+    #: Whether the windows' lines are run: not in a check that starts after genesis.
+    lines: bool = True
 
     @classmethod
-    def start(cls, world: _World, pairs: Sequence[_Pair]) -> "_WalkState":
-        return cls(
+    def start(cls, world: _World, pairs: Sequence[_Pair], begin: int = 0) -> "_WalkState":
+        state = cls(
             world,
             pairs,
             {pair.events_id: None for pair in pairs},
             {pair.events_id: [] for pair in pairs},
             {pair.events_id: [] for pair in pairs},
+            first_tick=begin + 1,
+            verified=begin,
+            lines=begin == 0,
         )
+        return state
 
 
 def _check_pair_tick(
@@ -1049,6 +1294,10 @@ def _place(state: _WalkState, held_rows: Mapping[str, List[_Row]]) -> None:
     """Add a held tick's rows and their numbers in the stream to the window being built."""
     for pair in state.pairs:
         rows = held_rows.get(pair.events_id, [])
+        if not state.lines:
+            # No line reads the window's rows; only the count of rows placed goes on.
+            pair.placed += len(rows)
+            continue
         base = pair.stream.genesis_rows + pair.placed
         state.window_rows[pair.events_id].extend(rows)
         state.window_numbers[pair.events_id].extend(range(base, base + len(rows)))
@@ -1056,11 +1305,16 @@ def _place(state: _WalkState, held_rows: Mapping[str, List[_Row]]) -> None:
 
 
 def _close_window(state: _WalkState, window: int, last_in_window: int, partial: bool) -> None:
-    """Close the window being built, from the walk's first tick to *last_in_window*, and add its report."""
+    """Close the window being built, from the walk's first tick to *last_in_window*, and add its report.
+
+    A window a check from a checkpoint starts inside is partial too: it holds ticks the check did not walk.
+    """
+    if not state.lines and window_of(state.first_tick - 1, state.world.tick_ms) == window:
+        partial = True
     state.windows.append(
         _finish_window(
             state.world,
-            state.pairs,
+            state.pairs if state.lines else (),
             window,
             state.first_tick,
             last_in_window,
@@ -1077,16 +1331,21 @@ def _walk(
     pairs: Sequence[_Pair],
     last: int,
     leaves: Sequence[bytes],
+    start: int = 0,
 ) -> Tuple[RecordReport, OrderReport, List[WindowReport]]:
     """Check ticks ``1..last`` in turn, and stop at the first tick whose stored bytes are not the bundle's.
 
     The ticks before it are checked, as is the order of its own rows, and the window they fall in
     is reported cut short. Ticks from it on are not checked beyond the record line:
     :attr:`VerifyReport.checked_through` and :attr:`VerifyReport.not_checked` say so.
+
+    With *start* above 0 the world stands at that tick (restored from a checkpoint) and only ticks
+    ``start + 1..last`` are walked: the record and the order are checked, the windows are laid out
+    from the first tick walked, and no window line runs.
     """
     tick_ms = world.tick_ms
-    state = _WalkState.start(world, pairs)
-    for k in range(1, last + 1):
+    state = _WalkState.start(world, pairs, start)
+    for k in range(start + 1, last + 1):
         held_rows = _check_tick(state, directory, leaves, k)
         if state.record_failure is not None:
             if state.first_tick < k:
@@ -1100,8 +1359,8 @@ def _walk(
             _close_window(state, window, k, partial)
             state.first_tick = k + 1
     return (
-        RecordReport(state.verified, state.record_failure),
-        OrderReport(state.order_failure, state.verified),
+        RecordReport(state.verified, state.record_failure, start + 1),
+        OrderReport(state.order_failure, state.verified, start),
         state.windows,
     )
 
@@ -1140,4 +1399,37 @@ def _finish_window(
         pair.end_window()
         rows[pair.events_id] = []
         numbers[pair.events_id] = []
-    return WindowReport(window, first, last_in_window, partial, merged)
+    forced = _divergence(world, last_in_window)
+    if any(item["cap"] is not None for item in forced):
+        over = any(item["over"] == "true" for item in forced)
+        merged[DIVERGENCE_LINE] = LineResult(FAIL if over else PASS, 0)
+    return WindowReport(
+        window,
+        first,
+        last_in_window,
+        partial,
+        merged,
+        tuple({name: value for name, value in item.items() if name != "over"} for item in forced),
+    )
+
+
+def _divergence(world: _World, tick: int) -> List[Dict[str, Optional[str]]]:
+    """Each parameter with an entry in force by *tick*: its groups' divergence from the bundle, its cap, and whether it is over."""
+    book = world.book
+    assert book is not None
+    found: List[Dict[str, Optional[str]]] = []
+    for key in sorted(book.parameters):
+        parameter = book.parameters[key]
+        if parameter.problem is not None or not book.in_force(parameter, tick):
+            continue
+        total = book.window_total(key, tick)
+        cap = parameter.kl_per_window
+        found.append(
+            {
+                "parameter": key,
+                "nats": format(total, "f"),
+                "cap": None if cap is None else format(cap, "f"),
+                "over": "true" if cap is not None and total > cap else "false",
+            }
+        )
+    return found

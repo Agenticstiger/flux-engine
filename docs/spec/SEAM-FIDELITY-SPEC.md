@@ -1,5 +1,7 @@
 # Seam generator and fidelity check: normative specification (v0.1)
 
+> **In short.** This page specifies the generator that picks how each column of a contract is drawn (section 1), the fidelity block a Simulation declares to say what its rows must look like (section 2), and the verifier, the record and the gate that check the rows when you ship (sections 5 to 7).
+
 ## 1. The contract-schema generator (`generator/`)
 
 Input: a resolved expose (`seam/contract.py: compile_expose`) → ordered columns with `LogicalType`. For each column
@@ -42,24 +44,24 @@ firing for one subject is one row.
 
 The scenario path (`seam/mapping.py`, `stages/pipeline.py`):
 
-* **the moment is the detector fire**, not the journey transition. A transition exists only where a Journey's
+- **the moment is the detector fire**, not the journey transition. A transition exists only where a Journey's
   trigger held and a persona reaction was drawn, so journey-driven rows would silently drop every burst the
   detector found outside a journey's reach; the detection also carries its matched events, so every mapped column
   has a source.
-* **the mapping is resolved at plan time**, once per emit, by three steps in fixed order, first match wins:
-  (1) the extension block's `mapping` override; (2) the vertical's alias table (`verticals/<pack>.py`, e.g.
+- **the mapping is resolved at plan time**, once per emit, by three steps in fixed order, first match wins:
+  (1) the extension block's `mapping` override; (2) the vertical's alias table (`verticals/<pack>.py`, for example
   `subscriber_id → subject.id`, `aborted_at → event.time`, `amount → event.data.amount`, `market →
   subject.market`); (3) the column's own name, searched under `event.data.`, `subject.`, `subject.traits.` in
   that order. A **required** column no step resolves is `FLX-3302`, naming the column, before any row exists; an
   optional one renders JSON `null`.
-* **an INT column's source is checked in the same step**: it must be integral (KERNEL-SPEC §9), read off the
+- **an INT column's source is checked in the same step**: it must be integral (KERNEL-SPEC §9), read off the
   declared families and never off the values a run drew, or the emit is `FLX-3303`, naming the column and the
   source, before any row exists. A `Decimal` from an integral source reaches the renderer as the exact `int` it
   equals.
-* the moment's event is the **last** matched event of the detection: the one that completed the pattern.
-* rows are scheduled through KERNEL-SPEC §7's scheduler at `phase = EMIT`, keyed on that event's instant, and
+- the moment's event is the **last** matched event of the detection: the one that completed the pattern.
+- rows are scheduled through KERNEL-SPEC §7's scheduler at `phase = EMIT`, keyed on that event's instant, and
   written through the same `EmitWriter`; `outputDigest` is unchanged (§8 of KERNEL-SPEC, computed above the sink).
-* a declared `rows` **caps** a scenario-driven stream; a run with fewer moments emits what it has and never pads.
+- a declared `rows` **caps** a scenario-driven stream; a run with fewer moments emits what it has and never pads.
 
 **Coverage.** Whichever way an emit's rows are produced, every column has one producer, and the plan says which:
 `declared` (its entry under `fidelity.columns` decides the draw, or, for a foreign key, decides the value it then
@@ -411,9 +413,13 @@ spec:
       exposeId: payment_recovery_moment
       fluidVersion: "^0.7.3"
 ```
+
 Rules enforced by `fluxsim validate` (offline): every `column` and `groupBy` is a member of the referenced expose
 schema; every key of `extensions[...].emits` is an `exposeId` the Simulation actually emits; bins are strictly
 increasing and partition the declared range; a `levelHistogram` names a `support` column and carries no `bins`;
+a `daysBetween` names two different DATE columns that each declare a `range`, carries `bins` of whole days, and its
+`groupBy`, if any, is a `support` column that is not one of the pair (`FLX-5030`; bins that are not whole numbers,
+fewer than two or not increasing are `FLX-5032`);
 a `quantile` may carry `bins`, and no other kind but a `marginalHistogram` does;
 a `correlation` property declares two columns and a `minVariance`;
 every property's parameters are present (a contract missing any of them is refused before any statistic is
@@ -503,6 +509,32 @@ A value of either column outside its declared support has no cell, so it is refu
 counted, as a value outside a declared range is. Every group needs `records.min` records, as every group does. A
 declared level the state never holds is a cell of count zero, so the table's shape comes from the declaration and
 never from the data.
+
+**`daysBetween` counts the days from one DATE column to another.** It declares `columns: [start, end]`, two different
+columns whose declared type is DATE and that `fidelity.columns` declares with a `range` written in days (a
+range written as instants is a timestamp column's, and is refused); `bins`; and optionally
+`groupBy`, a `support` column. Its tolerance is a total-variation distance (`type: distance`,
+`measure: totalVariation`). A record's value is `end - start` in whole days (EXPR-SPEC-2's `DAYS_BETWEEN` of two
+dates), negative when `end` is before `start`. A record in which either column is NULL is dropped under
+`null: exclude` and refused under `null: fail`, as for every property; the check names the column, never a value. A
+value that is not a whole number of days is `FLX-5005`. A TIMESTAMP column is refused (`FLX-5030`).
+
+```yaml
+properties:
+  - { property: daysBetween, columns: [ordered_on, delivered_on], bins: ["-1","2","5","10","30","120"],
+      tolerance: { type: distance, measure: totalVariation, max: "0.05" } }
+  - { property: daysBetween, columns: [ordered_on, delivered_on], groupBy: market,
+      bins: ["-1","2","5","10","30","120"], tolerance: { type: distance, measure: totalVariation, max: "0.08" } }
+```
+
+`bins` are whole days, written as decimal strings: at least two edges, strictly increasing (`FLX-5032` otherwise). A
+bin holds its lower edge and not its upper; the last holds both. The first and the last edge bound the values counted:
+a record whose gap is outside them is `FLX-5005`. The edges need not equal a range derived from the two columns'
+declared ranges. `fluxsim validate` also refuses (`FLX-5030`) two columns that are the same or not DATE, a column
+with no `range`, a `groupBy` that is not a `support` column or that is one of the pair, and `groupByBins` or a link
+`groupBy` on this kind. The compiled margin has `ε = 0`: a day count is an integer and the edges are integers. Every
+group needs `records.min` records, as every group does. The plan lists the property with `property` and `columns`
+only, as every kind is listed.
 
 **`given` draws a column conditionally on another.** `given` names one other column of the same expose, and the
 column declaring it carries one weight table per level of that column, in place of its unconditional weights:
@@ -689,10 +721,48 @@ and a sample of blocks, which hold one emit's rows, do not score it: the slice l
 not carry (`FLX-5031`), and `--sample` refuses the emit naming the same reason. The generator reads nothing from the
 dotted `columns` entry.
 
+**`relationships` declares statistics over a relationship** (ADR 0011, step 3). It is a list in the
+child expose's block, at most one entry per relationship, each with these keys and no others:
+
+| Key | Holds |
+|---|---|
+| `relationship` | the `name` of one of this expose's FLUID relationships (`semantics.relationships[]`); the expose is its child, and the relationship's `to` its parent |
+| `rules` | optional: `{ rule, tolerance }` entries, `rule` the `id` of an invariant of this expose's contract (EXPR-SPEC-2 section 1), at most once in the whole block, so under one relationship (`FLX-5030`); `tolerance` as a `levelHistogram`'s |
+| `expressions` | optional: `{ expression, bins, tolerance }` entries; `expression` is exactly one of `difference: { column, parent }` and `ratio: { column, parent }`; `bins` and `tolerance` as a `marginalHistogram`'s |
+
+An entry declares at least one rule or expression. An expression's `column` is a number or timestamp column of this
+expose and its `parent` a column of the parent expose. A `difference` reads two numbers or two timestamps (its value
+in milliseconds), a `ratio` two numbers. Its value is the exact difference or quotient, put on the block's grid as a
+number is (`encoding`), and its bins follow a `marginalHistogram`'s rules, without a declared range: the first and
+last bins bound the values counted.
+
+```yaml
+          relationships:
+            - relationship: sale                 # semantics.relationships[].name on store_returns
+              rules:
+                - { rule: customer_follows_sale, tolerance: { type: distance, measure: totalVariation, max: "0.02" } }
+              expressions:
+                - expression: { difference: { column: sr_returned_date_sk, parent: ss_sold_date_sk } }
+                  bins: ["0", "10", "20", "30", "60", "90", "190"]
+                  tolerance: { type: distance, measure: totalVariation, max: "0.05" }
+```
+
+Each declaration is a statistic over the relationship's **joined rows**: the child rows whose foreign key matches a
+parent row, each with that parent row. A rule's statistic is a `levelHistogram/1` over `["false", "true"]` of the
+joined rows the rule covers (EXPR-SPEC-2 section 6), split into those that violate and those that hold it by the run's
+own check, and its cells count the child table's units where the profile names a unit column
+(PROFILE-SPEC section 5). An expression's is a `marginalHistogram/1` over its bins of the joined rows on which both its operands are
+known, a ratio's divisor is not zero, and its value lies inside the bins. PROFILE-SPEC section 3 says how a profiler
+checks these tables before it publishes them, and section 5 where they are written.
+
+The verifier compares a property from one emit's synthetic rows, and these statistics also need the parent's. Until
+FLUX generates across relationships, the profile path records each declared relationship statistic as outside, with
+that reason, under the id `relationship:<name>:rule:<rule>` or `relationship:<name>:expression:<index>`, and the slice path refuses the declaration (`FLX-5039`), since a committed slice holds one table. A block that declares relationship statistics therefore cannot pass `verify` or `ship` until FLUX generates across relationships: the fidelity leg fails (`verify` exits 1) and `ship` withholds the pack (`FLX-8001`). A sampled `verify` names them among the statistics it does not estimate (SAMPLE-SPEC), and the scorecard does not list them (SCORECARD-SPEC).
+
 ## 3. Digests
 
 - `H` = `jcs-document` digest of `{"contract": <parsed .fluid.yml>, "emit": <emits[] entry>, "extension": <the emit's entry in `extensions["com.agentics.flux/1"].emits`, when it has one>, "columns": [declared column names in order]}`. The `extension` key is **present only when the emit has such an entry**, so a bundle that declares none keeps the `H`, the seed root and the whole stream it had before the block existed. Computed by `fluxsim plan`, printed, and stored in `plan.json`; the run seed derives from it (KERNEL-SPEC §3).
-- `G` = the same with the **excluded set removed** from the emit entry and from the extension block: every `tolerance`, every `minVariance`, `budget.maxStateAge`. `G ⊂ H`. A change that leaves `G` unchanged keeps the committed statistic reusable.
+- `G` = the same with the **excluded set removed** from the emit entry and from the extension block: every `tolerance`, every `minVariance`, `budget.maxStateAge`. `G ⊂ H`. A change that leaves `G` unchanged keeps the committed statistic reusable. A `daysBetween` property is part of the block, so it is bound into `H` and, without its `tolerance`, into `G`, as every property is. A block with no such property has the `H` and `G` it had.
 - A **fact with a tolerance** (`extensions["com.agentics.flux/1"].facts`, ADR 0018) is part of the run's fidelity predicate, so it is bound into `H` before any row is drawn. The emit's `extension` member gains a `facts` key, `{"<ruleId>": {"tolerance": "<decimal as written>"}}`, **only when the Simulation declares a fact with a tolerance for that emit**, so every other emit and every bundle that declares none keeps its `H`. `G` leaves the `facts` member out, as it leaves out every tolerance: an emit whose only extension entry is `facts` has the `G` it had without it.
 - A **link entry** (`extensions["com.agentics.flux/1"].links`, ADR 0022 section 5) is a list of `{emit, relationship, when, sentinels, weight}` entries, each naming an emitted expose and a relationship it declares, with at least one of the other three. `weight` names a number column of the relationship's target, and the parent row is then picked by the weights of the parent's final rows (ADR 0023 section 4, KERNEL-SPEC section 8.2). It changes the rows the emit generates, so it is bound into `H`: the emit's `extension` member gains a `links` key, a list of `{"relationship", "when", "sentinels", "weight"}` (each key only when declared) in relationship order, **only when the Simulation declares an entry for that emit**, so every other emit and every bundle that declares none keeps its `H`. `G` leaves the `links` member out. The namespace's closed set of top-level keys gains `links`, and kernel `0.1.0` refuses the key.
 - A **bridge** (`extensions["com.agentics.flux/1"].bridges`, ADR 0022 section 8) is a list of `{emit, relationships: [a, b]}` entries, each naming an emitted expose and two distinct relationships it declares. It changes the rows the emit generates, so it is bound into `H` the way a link entry is: the emit's `extension` member gains a `bridges` key, a list of `{"relationships": [a, b]}` in name order, **only when the Simulation declares a bridge for that emit**, and `G` leaves the member out. The order of the two names is part of `H`, since `a` is the major part of the pair layout. The namespace's closed set of top-level keys gains `bridges`, and kernel `0.1.0` refuses the key.
@@ -713,22 +783,28 @@ dotted `columns` entry.
 - `ε` per property, computed by the compiler from `encoding`, `columns[].range`, `records.min` (and `minVariance` for correlations) by interval propagation; `τ′ = τ − ε`; `ε ≥ τ` → `FLX-5002` at plan time; `τ′` rounded onto the grid in the tightening direction.
 - Both `H` and `G` and every `ε` are written to `plan.json`. The emit's entry carries the compiled block under `fidelity`, the key the block is declared under: `exposeId`, `H`, `G`, `encoding`, `fieldCapacityBits`, and per property its `epsilon`, `margin` (`τ′`), `maxNonMembers` and `magnitudeBits`. An emit that declares no block carries no such key.
 
-## 4. Boundary side (`concordance/boundary/`, invoked by `fluxsim apply --boundary` from `Playback.sourceStream`)
+## 4. Boundary side (`concordance/boundary/`; the owner writes what leaves with `fluxsim boundary commit`, and `fluxsim verify` and `fluxsim ship` form the same state from a `--committed-slice`)
 
 - **Committed state**: the owner fixes the record set (`file://` slice in v0.1; partition/sequence boundary recorded); `stateOrdinal` increments per state.
-- **C1**: per-column Merkle root (sha256 in v0.1; the leaf function is a port so it can become circuit-friendly later) over fixed-point-encoded values padded to `records.max` with the reserved padding encoding; nulls carry the null encoding; a validity flag per position.
-- **S** (derived statistic): per property the aggregate quantities only: bucket counts on the declared edges, level counts on the declared support, `Sx`, `Sy`, `Sxy`, `Sxx`, `Syy`, the sorted committed support, the quantile witness (for a quantile with bins, the bin that holds it and the records below and through that bin, never the witness), `n`, `k` per property and per group.
+- **C1**: per-column Merkle root (sha256 in v0.1; the leaf function is a port so it can become circuit-friendly later) over fixed-point-encoded values padded to `records.max` with the reserved padding encoding; nulls carry the null encoding; a validity flag per position. Every leaf that holds a record is hashed with a mask of the state, the column and its own position (ADR 0049): the column's secret is HMAC-SHA256 keyed by the state's blinding value over a label, the number of UTF-8 bytes of the column's NFC name and those bytes, the mask of position `i` is HMAC-SHA256 keyed by that secret over a label and `i` as eight big-endian bytes, and the leaf of position `i` is the sha256 of the tag `flux-fidelity-leaf/2`, a zero byte, the mask, the status, the validity flag and the body; the mask of a padding position is HMAC-SHA256 keyed by the column's secret over a label and the position, and a run of padding positions that is the range of one node is a node derived from that secret, its level and its index, not hashed up from the level below. So `C1` hides the column's values and binds them, and the leaf function is named `sha256-keyed/2` in `leafFunction`. A published vector is in `tests/vectors/column-commitment-vectors.json`.
+- **S** (derived statistic): per property the aggregate quantities only: bucket counts on the declared edges, level counts on the declared support, `Sx`, `Sy`, `Sxy`, `Sxx`, `Syy`, the sorted committed support, the quantile witness (for a quantile with bins, the bin that holds it and the records below and through that bin, never the witness), `n`, `k` per property and per group. A `daysBetween` property holds, per group, `k` and the count of records in each declared bin of whole days, spelled `{group, k, binCounts}` as a `marginalHistogram` group is, so nothing of a record leaves the boundary but these counts. S names the property `<n>:daysBetween:<start>+<end>`.
 - **C2**: sha256 over canonical `S` plus a per-state blinding value that never leaves the boundary.
 - What leaves the boundary in v0.1: `S`, `C1`, `C2`, `stateOrdinal`, record count (or declared range), commitment time. **Never a record.** The check counter (`budget.maxChecksPerState`) lives here and refuses beyond budget (`FLX-5010`).
+
+- **An event log** (`concordance/boundary/ocel.py`, ADR 0047): the owner may hold an OCEL 2.0 JSON event log instead of a table. It is read from a `file://` URL through `safeio` and refused (`FLX-5043`) if it is a link or not a regular file, is larger than a declared bound (bytes, containers, events, objects, relationships, nesting, string length), is not UTF-8 JSON, holds a non-finite number or a repeated key, repeats or dangles an id, or has an event time that is not an RFC 3339 instant with an offset and at most millisecond precision. What may leave is the count, per declared object type and declared edge `(a, b)`, of how often `b` directly follows `a` on one object, events ordered by instant and then by file position: integers only, no id, time or attribute, keyed by the declared names in Unicode normal form C. Only declared edges are counted: an event of another activity stays in its object's sequence, so it is not counted but still separates its neighbours (`A`, `C`, `B` with only `(A, B)` declared counts zero). A declared object type or activity the log does not hold gives zeros, not a refusal. How long the call takes is not hidden. A declaration whose names collide in normal form C, or whose shape is wrong, is refused. Counts over logs with disjoint objects add; a partition holds every event of each of its objects, written out with only the objects it holds and in the file order of events at one instant. The counts are exact. They are not yet a property kind. The command `fluxsim boundary count` writes them as one document that names its format (a counts document, below).
+- **A counts document** (`concordance/boundary/counts_document.py` and `event_declaration.py`, ADR 0050): what leaves an event log is written as one JSON document that names its format, in the same OpenLineage envelope as the state document (`_producer`, `_schemaURL` with an exact version). The owner names the question in a declaration file of object types and `(from, to)` pairs, read as hostile input (text only, no number, closed members, bounds, a regular file, `FLX-5045`). The document holds the rows of the counts, every declared edge in order with zeros kept, the digest of the declaration in normal form C, and `minCount`. The owner's floor is `--min-count N` (from 1 to 1,000, 5 when not given), held to the distinct objects that took each declared edge: an edge that from 1 to `N - 1` objects took refuses the document and nothing is written, an edge no object took passes, and a reader refuses a document that holds a count from 1 to its own `minCount - 1`, and one whose digest is not that of the declaration its rows are. The floor is per document and does not stop two documents over overlapping logs from being subtracted. Nothing of the log is in the document: no id, time, attribute, size or path. It is written to a new name with mode 0600, the same way as the state document. Both documents use `FLX-5044`. Beside it: the schemas of the [counts document](./boundary-counts-1-0.schema.json) and the [declaration](./event-log-declaration-1-0.schema.json), with examples.
+- **A state document** (`concordance/boundary/state_document.py`, ADR 0048): what a verifier of the statistic reads from the list above is written for one fixed record set as one JSON document that names its format. `_producer` and `_schemaURL` are the OpenLineage envelope (`https://agenticstiger.github.io/flux/engine/spec/boundary-state/1-0-0/FluxBoundaryState.json`), and `state` holds `S`, `C2`, `stateOrdinal`, `G`, the record count, the commitment time and the slice reference (the file and the line range read, a path that is the owner's own), each exactly as `CommittedState.to_document` gives it. `C1` is not in this format; it joins the document with the first consumer that checks columns. The state is formed by the same store `verify` and `ship` form their states with, so one record set has one ordinal and one blinding value in one state directory and the document, a `verify` and a `ship` give one `C2`; forming it asks the store no question, so `budget.maxChecksPerState` is not touched. `fluxsim boundary commit` writes it, mode 0600, to a name nobody holds (a taken name, a link, a directory is refused and left as it was), from a slice it opens as a regular file only and reads up to `--max-slice-bytes`, as `verify`, `ship` and `run` open theirs. Parts of `S` are values of the data (the committed support, where `fluxsim boundary commit` refuses a level that a column's declared support does not name, the group keys, the exact sums, the witness of a quantile with no bins), and the document is not signed: `C2` binds `S` only, so the ordinal, the time and the slice reference are not bound. A reader refuses a format or version it does not know, a link or a file that is not regular, a file past its bounds, a repeated key, a number that is not an integer, and a member that is missing, unknown or of the wrong type (`FLX-5044`, naming the file and the place, never a value). It checks the shape and the relations inside the document only: whether `C2` commits to `S` is the verifier's to find out. The schema is [boundary-state-1-0.schema.json](./boundary-state-1-0.schema.json) and [an example](./boundary-state-1-0-example.json).
 
 ## 5. Verifier (`concordance/verifier.py`, `ClearStatistic` backend)
 
 Inputs: the contract set (recomputes `H`, `G`), `S`, `C1`, `C2`, and D′ (recomputes D′'s statistics on the same grid and D′'s digest = `outputDigest`). Evaluates each property in the integer cross-multiplied form:
+
 - mean: `|Sx·n′ − Sx′·k| ≤ τ′·k·n′` (absolute) or the relative homogenised form;
 - total variation: `Σ_bins |n′·c − k·c′| ≤ 2·τ′·k·n′`;
 - level histogram: the same form over the declared levels, `Σ_levels |n′·c − k·c′| ≤ 2·τ′·k·n′`, with `ε = 0`;
 - correlation: `L·R ≤ A ≤ U·R` split by signs, with `Qx ≥ k²·v`, `Qy ≥ k²·v`;
 - quantile: order-statistic rule on both sides; with bins (`quantile/2`), the rule read at the reference bin's edges, `binBelow < j ≤ binThrough` with `j = ⌈level·k⌉`, the synthetic order statistic's own ranks, and `e_i − τ′ ≤ w′ ≤ t_i + τ′` for that statistic `w′`, where `t_i` is the bin's largest grid value (`e_{i+1} − 1`, or the last edge for the last bin);
+- days between: the total-variation form of the histogram, `Σ_bins |n′·c − k·c′| ≤ 2·τ′·k·n′`, over the bins of whole days, group by group, with `ε = 0`;
 - support: count of non-members ≤ `max`.
 Fail-closed conditions: `k = 0`, count outside `records`, group below `records.min`, a value outside its range or its declared support, a value that needs more than 1000 digits written out (counted as §2 counts a declared number, and refused before it is formed), a column absent, `ε ≥ τ`. **No proof is generated in v0.1**; the `ProofSystem` port has one implementation, `none`, and the record says so.
 
@@ -757,9 +833,14 @@ profile path's outcomes in a scorecard per property, table, dimension and overal
   "signature": { "alg": "ed25519", "keyId", "sig" }
 }
 ```
+
 The scope statement is generated from a fixed template, never hand-edited; its `doesNotCertify` list is the
 register-discipline guard. The record is signed by the verifier key (ed25519 via `cryptography`), and travels in the
 evidence pack under `run/fidelity-record-<exposeId>.json`.
+
+The `properties` entry of a `daysBetween` property is `{"property": "daysBetween", "columns": [start, end], "groupBy?"}`, as a
+correlation names its two columns. Neither the plan nor the record carries the definition's identifier, `daysBetween/1`: it is the registry's name
+for the computation and appears in no document of this page.
 
 ## 7. The gate (`concordance/gate.py`, invoked by `fluxsim ship`)
 

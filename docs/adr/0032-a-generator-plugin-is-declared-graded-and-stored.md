@@ -6,7 +6,7 @@ title: "ADR 0032: a generator plugin is declared, graded and stored"
 
 ## Status
 
-Proposed 2026-11-22, for review. Amends [ADR 0020](./0020-privacy-grades.md): `P4` is no longer
+Accepted 2026-11-24, shipped in 0.10.0; proposed 2026-11-22. Amends [ADR 0020](./0020-privacy-grades.md): `P4` is no longer
 reserved, and `P5` is added. Kernel 0.2.0 only, and opt-in: a bundle that declares no plugin keeps
 every byte and every digest.
 
@@ -291,3 +291,15 @@ output is checked and written by the engine.
   pinned profile whose account is partial, or lists the pinned profile's release and names other records, is refused (`FLX-4006`) when the run must meet a floor of `P3` or `P4`;
   otherwise `EVIDENCE.md` says the run's ledger could not be composed. An account that names records beside a pinned
   profile that names none is composed with it.
+
+## Amendment of 2026-12-17: a model named by its descriptor
+
+- Section 2's `model` may name the model's `size` and `mediaType` (`application/vnd.cncf.model.weight.v1.raw`)
+  beside its `digest`, both or neither. With them the engine reads the model from the store that `--generator-store`
+  names and hands its bytes to the plugin ([ADR 0040](./0040-an-artefact-store-read-by-size-then-digest.md) and
+  [ADR 0042](./0042-generator-plugins-run-in-a-sandboxed-worker.md), each amended this day). A `size` or `mediaType`
+  alone, another media type, or a size past 1 GiB is refused with the declaration's own code.
+- The plugin's statement still repeats the `model.digest` alone: the digest binds the bytes, and the size and the
+  type follow from them.
+- `plan.json`'s `generators` entry holds the descriptor as `model`, only when one is declared, and `apply`, `replay`
+  and `ship` hold it to the declaration as they hold `modelDigest` (`FLX-3123`).

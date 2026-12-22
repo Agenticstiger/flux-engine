@@ -72,6 +72,7 @@ Everything that cannot hold is refused before a row is drawn (``FLX-3403``).
 
 from __future__ import annotations
 
+import sys
 from bisect import bisect_right
 from collections import OrderedDict
 from dataclasses import dataclass, field, replace
@@ -87,6 +88,7 @@ from typing import (
     Callable,
     Dict,
     FrozenSet,
+    Iterable,
     Iterator,
     List,
     Mapping,
@@ -108,7 +110,6 @@ from flux_engine.core.permute import PERMUTE_MAX_DOMAIN, permute, permute2
 from flux_engine.core.rng import DrawStream, bernoulli, bounded_uint, uniform53
 from flux_engine.core.seedtree import SeedTreeRoot, digest_bytes, path_label
 from flux_engine.expr2.errors import FLX_6106, FLX_6208, FLX_6210, Expr2Error
-from flux_engine.generator import memo_check
 from flux_engine.generator import rows as _rows
 from flux_engine.generator.associations import PairedSide, paired_sides, pairing_for
 from flux_engine.generator.counts import (
@@ -138,6 +139,7 @@ from flux_engine.generator.history import (
     entity_chain,
     entity_states,
     instant_ms,
+    largest_count,
     open_end_unit,
     plan_history,
     tracked_levels_kept,
@@ -146,6 +148,7 @@ from flux_engine.generator.history import (
     validity_bound,
     version_valid_on,
 )
+from flux_engine.generator.memo_check import MemoKeyMismatch
 from flux_engine.generator.parent_bounds import deferred_bound
 from flux_engine.generator.paths import CellStreams
 from flux_engine.generator.reference import (
@@ -323,6 +326,55 @@ def _finals_store() -> "WeakKeyDictionary[SeedTreeRoot, Dict[Tuple[str, str], Tu
     return found
 
 
+# The stream tables of each emit the latest runs have drawn through a reader. A table is a pure function
+# of the root and the emit, and a reader is made for every pass: each made its own and worked out its
+# keys again. A table holds its root, so a table held by a weak key on that root would keep it alive;
+# the tables of the last few roots are kept instead. Each thread keeps its own, so no lock is needed.
+_STREAMS_HERE = local()
+_STREAMS_ROOTS_KEPT = 4
+
+
+def _shared_streams(root: SeedTreeRoot) -> Dict[Tuple[str, str], CellStreams]:
+    """The stream tables kept for *root*, by ``(sim_id, expose_id)``."""
+    store: Optional["OrderedDict[SeedTreeRoot, Dict[Tuple[str, str], CellStreams]]"] = getattr(
+        _STREAMS_HERE, "store", None
+    )
+    if store is None:
+        store = OrderedDict()
+        _STREAMS_HERE.store = store
+    found = store.get(root)
+    if found is None:
+        found = {}
+        store[root] = found
+        while len(store) > _STREAMS_ROOTS_KEPT:
+            store.popitem(last=False)
+    else:
+        store.move_to_end(root)
+    return found
+
+
+# The parent rows each foreign key picked for the rows last read ahead, held by the run's root
+# (RelationReader.parents_ahead), with the plan they were picked for: the rows read ahead are then
+# set by passes with readers of their own. One batch per relationship, so it holds at most the rows
+# of one read ahead.
+_AHEAD_HERE = local()
+
+_Picked = Dict[Tuple[str, str, str], Tuple[Any, Dict[int, Tuple[bool, int]]]]
+
+
+def _picked_ahead(root: SeedTreeRoot) -> _Picked:
+    """The picks read ahead under *root*, with their plan, by sim, expose and relationship."""
+    store = getattr(_AHEAD_HERE, "store", None)
+    if store is None:
+        store = WeakKeyDictionary()
+        _AHEAD_HERE.store = store
+    found: Optional[_Picked] = store.get(root)
+    if found is None:
+        found = {}
+        store[root] = found
+    return found
+
+
 def _finals_of(root: SeedTreeRoot, plan: "_rows.GeneratorPlan") -> _Finals:
     """The final rows kept for *plan*'s emit under *root*: nothing another run or plan has seen."""
     store = _finals_store()
@@ -436,9 +488,9 @@ def _values_of_units(kind: str, exponent: int, units: List[int]) -> List[Any]:
 
 def _units_of_value(kind: str, exponent: int, value: Any) -> int:
     """The grid point a drawn value lies on: the inverse of :func:`_value_of_units`."""
-    if kind == LogicalKind.DATE.value:
+    if kind == _DATE_KIND:
         return int(value.toordinal() - DATE_EPOCH_ORDINAL)
-    if kind == LogicalKind.DECIMAL.value:
+    if kind == _DECIMAL_KIND:
         if isinstance(value, (Decimal, int)):
             # Exact integers all the way, with no Fraction built for each value.
             numerator, denominator = value.as_integer_ratio()
@@ -1114,10 +1166,65 @@ class RelationReader:
         for _, read in plan.reads:
             self.know(read)
 
+    def prime(self, plan: "_rows.GeneratorPlan") -> None:
+        """Work out every table over a whole parent that *plan*, and each plan it reads, reads.
+
+        The counted layout, the weighted thresholds and the history layout of each foreign key,
+        and the largest count of each history, each under the key a row that reads it would use,
+        and so each worked out once for a process that holds it
+        (:mod:`flux_engine.generator.handover`). A pool's process primes
+        its plans so that its workers are handed the tables instead of working them out again.
+        """
+        self.know(plan)
+        for known in list(self._plans.values()):
+            pick = history_pick_of(known)
+            if pick is not None:
+                # The largest count, which the history plan's document reads (its fit's work).
+                largest_count(pick.entities, pick.laid_rows, pick.entry.versions)
+            if known.relations is None:
+                continue
+            owner = owner_of(known)
+            for _, driver in known.relations.drivers:
+                if not isinstance(driver, ForeignKey):
+                    continue
+                if driver.pick == "counted":
+                    self._layout(owner, driver)
+                elif driver.pick == "weighted":
+                    self._thresholds(driver)
+                elif driver.pick == "history":
+                    self._history_of(owner, driver)
+        self.prime_views(plan)
+
+    def prime_views(self, plan: "_rows.GeneratorPlan") -> None:
+        """Work out the parent columns that *plan*, and each plan it reads, names at random.
+
+        A foreign key that picks its parent rows over the whole parent has every slice of children
+        name most of them, so each worker would work most of them out. The column of each such
+        parent is worked out once for every row of it (:meth:`warm_view`), when the parent is no
+        larger than the children that name it. A projected emit has its own foreign keys, which
+        :meth:`prime` leaves to the history it projects, so a pool's process calls this for it too.
+        """
+        self.know(plan)
+        for known in list(self._plans.values()):
+            if known.relations is None:
+                continue
+            for _, driver in known.relations.drivers:
+                if (
+                    isinstance(driver, ForeignKey)
+                    and driver.pick in _SPREAD_PICKS
+                    and driver.parent.rows <= known.rows
+                ):
+                    for column in driver.from_columns:
+                        self.warm_view(driver.parent, driver.target_of(column))
+
     def streams(self, sim_id: str, expose_id: str) -> CellStreams:
         found = self._streams.get((sim_id, expose_id))
         if found is None:
-            found = CellStreams(self.root, sim_id, expose_id)
+            shared = _shared_streams(self.root)
+            found = shared.get((sim_id, expose_id))
+            if found is None:
+                found = CellStreams(self.root, sim_id, expose_id)
+                shared[(sim_id, expose_id)] = found
             self._streams[(sim_id, expose_id)] = found
         return found
 
@@ -1261,7 +1368,7 @@ class RelationReader:
         memo = self._parents.get(key)
         if memo is not None and row in memo:
             return memo[row]
-        ready = self._ready.get(key, _NOTHING).get(row)
+        ready = self._pick_made_ahead(plan, key, row)
         if ready is not None:
             return None if ready[0] else ready[1]
         column_plan = plan.column_plan(driver.from_columns[0])
@@ -1284,6 +1391,17 @@ class RelationReader:
                 parent_row = self._foreign_parent(owner, column_plan, driver, row, None)
         self._record(owner, relationship, row, parent_row)
         return parent_row
+
+    def _pick_made_ahead(
+        self, plan: "_rows.GeneratorPlan", key: Tuple[str, str, str], row: int
+    ) -> Optional[Tuple[bool, int]]:
+        """The pick of *row* made before it was read: by a prefetch, or by a read ahead of *plan*."""
+        ready = self._ready.get(key, _NOTHING).get(row)
+        if ready is None:
+            ahead = _picked_ahead(self.root).get(key)
+            if ahead is not None and ahead[0] is plan:
+                ready = ahead[1].get(row)
+        return ready
 
     def foreign_on_stream(
         self,
@@ -1447,14 +1565,9 @@ class RelationReader:
                 short.child, short.parent = owner.expose_id, driver.parent.expose_id
                 raise
 
-        found = _LAYOUTS.get(held)
-        if found is not None:
-            memo_check.check_hit("counted layouts", found, build)
-        else:
-            found = build()
-            if len(_LAYOUTS) >= _LAYOUTS_KEPT:
-                _LAYOUTS.clear()
-            _LAYOUTS[held] = found
+        from flux_engine.generator import handover  # loaded on the first table, not at start-up
+
+        found = handover.table("counted layouts", _LAYOUTS, _LAYOUTS_KEPT, held, build)
         self._layouts[address] = found
         return found
 
@@ -1508,6 +1621,12 @@ class RelationReader:
         expected: Optional[List[Fraction]] = None
         if parent is not None:
             eligible, expected, _ = self._read_parent(parent, condition, hook, driver.relationship)
+        # The cache hashes this tuple, and a hook hashes by identity. The annotation states that
+        # outright: a hook is typed as a protocol, which a type checker does not take to be hashable.
+        identity: Tuple[Any, ...] = (
+            None if parent is None else (parent.digest().value, run_set_key(parent)),
+            hook,
+        )
         found = plan_history(
             self.root,
             owner.sim_id,
@@ -1524,10 +1643,7 @@ class RelationReader:
                 minimum=counted.minimum or 0,
                 eligible=eligible,
                 expected=expected,
-                identity=(
-                    None if parent is None else (parent.digest().value, run_set_key(parent)),
-                    hook,
-                ),
+                identity=identity,
             ),
             bound=_deferred_bound(self, owner, driver),
             ranged=driver.history.ranged,
@@ -1752,20 +1868,18 @@ class RelationReader:
         assert driver.weight is not None  # relate_plans sets it for this pick
         if driver.weight_values is not None:
             reference = driver.weight_values
-            held = ("reference", reference.digest, reference.column)
-            found = _THRESHOLDS.get(held)
+            from flux_engine.generator import handover  # loaded on the first table, not at start-up
 
-            def from_reference() -> Tuple[int, ...]:
-                return weight_thresholds(reference.values, f"reference column {reference.column!r}")
-
-            if found is not None:
-                memo_check.check_hit(
-                    "weighted pick thresholds", found, from_reference, once_for=(self, driver)
-                )
-            else:
-                found = from_reference()
-                _remember(held, found)
-            return found
+            return handover.table(
+                "weighted pick thresholds",
+                _THRESHOLDS,
+                _THRESHOLDS_KEPT,
+                ("reference", reference.digest, reference.column),
+                lambda: weight_thresholds(
+                    reference.values, f"reference column {reference.column!r}"
+                ),
+                once_for=(self, driver),
+            )
         parent = self._plans.get(driver.parent.expose_id)
         if parent is None:
             raise _refuse(
@@ -1783,27 +1897,16 @@ class RelationReader:
             driver.weight,
         )
         weight = driver.weight
+        from flux_engine.generator import handover  # loaded on the first table, not at start-up
 
-        def from_parent() -> Tuple[int, ...]:
-            position = [column_plan.column.name for column_plan in parent.columns].index(weight)
-            weights: List[Any] = []
-            for start in range(0, parent.rows, _WEIGHT_CHUNK):
-                stop = min(start + _WEIGHT_CHUNK, parent.rows)
-                weights.extend(
-                    row[position]
-                    for row in _rows.generate_row_slice(parent, start, stop, root=root)
-                )
-            return weight_thresholds(weights, f"column {weight!r} of {parent.expose.expose_id!r}")
-
-        found = _THRESHOLDS.get(key)
-        if found is not None:
-            memo_check.check_hit(
-                "weighted pick thresholds", found, from_parent, once_for=(self, driver)
-            )
-        else:
-            found = from_parent()
-            _remember(key, found)
-        return found
+        return handover.table(
+            "weighted pick thresholds",
+            _THRESHOLDS,
+            _THRESHOLDS_KEPT,
+            key,
+            lambda: _parent_thresholds(parent, weight, root),
+            once_for=(self, driver),
+        )
 
     def _point(self, owner: _Owner, composite: CompositeKey, row: int) -> Tuple[int, ...]:
         """Each part's index in the point *composite* decoded to at *row*, cached."""
@@ -1855,6 +1958,108 @@ class RelationReader:
             memo.move_to_end(row)
         return found
 
+    def final_rows(self, plan: "_rows.GeneratorPlan", rows: Sequence[int]) -> None:
+        """Make the final rows *rows* of *plan* that are not kept, in one pass, and keep them.
+
+        What :meth:`final_row` would make for each, a slice of one row at a time, made by one
+        column pass over all of them (:func:`flux_engine.generator.rows.generate_rows_at`), so
+        a later :meth:`final_row` of any of them reads it kept. Of the rows asked for, the
+        lowest :data:`_FINALS_KEPT` are made; the rest are made by themselves when read. A pass that fails,
+        or that the column path does not take, keeps nothing new: each row is then made by
+        itself when it is read, and raises there what it always raised.
+        """
+        memo = _finals_of(self.root, plan)
+        if memo.filling:
+            return
+        wanted = sorted(set(rows))[:_FINALS_KEPT]
+        todo: List[int] = []
+        for row in wanted:
+            if row in memo:
+                memo.move_to_end(row)
+            else:
+                todo.append(row)
+        if len(todo) < 2:
+            return  # a row by itself is what final_row makes
+        if (
+            plan.rows <= _FINALS_KEPT
+            and memo.singles + len(todo) >= max(_FILL_FLOOR, plan.rows // _FILL_SHARE)
+            and self._keep_whole(plan, memo)
+        ):
+            return
+        made = _rows.generate_rows_at(plan, todo, root=self.root)
+        if made is None:
+            return
+        for row, values in zip(todo, made, strict=True):
+            memo[row] = values
+        while len(memo) > _FINALS_KEPT:
+            memo.popitem(last=False)
+
+    def parents_ahead(
+        self, plan: "_rows.GeneratorPlan", relationship: str, rows: Sequence[int]
+    ) -> Optional[List[int]]:
+        """The parent rows *relationship*'s key picks at *rows* of *plan*, worked out together.
+
+        The rows its own draws pick, before any rule of the row sets the key: a rule may still
+        clear the key, so these are the rows the links are expected to reach, read ahead, never
+        a record of what they reached. The picks go where :meth:`parent_row` reads first, as a
+        slice's prefetch puts them. ``None`` when the per-row code must pick: a key that is not a
+        foreign key of one pick per row, a pick a drawn level of another column decides, or a
+        pick that reads other rows.
+        """
+        picks = self._picks_ahead(plan, relationship, rows)
+        if picks is None:
+            return None
+        owner = owner_of(plan)
+        key = (owner.sim_id, owner.expose_id, relationship)
+        picked: Dict[int, Tuple[bool, int]] = dict(
+            zip(np.asarray(rows).tolist(), picks, strict=True)
+        )
+        _picked_ahead(self.root)[key] = (plan, picked)
+        return [pick[1] for pick in picks if not pick[0]]
+
+    def parent_rows_at(
+        self, plan: "_rows.GeneratorPlan", relationship: str, rows: Sequence[int]
+    ) -> Optional["np.ndarray"]:
+        """The parent row *relationship*'s key picks at each of *rows*, ``-1`` for a NULL key.
+
+        The picks of :meth:`parents_ahead`, in the order of *rows* and as an array, and kept for
+        no later read. ``None`` where :meth:`parents_ahead` is ``None``.
+        """
+        picks = self._picks_ahead(plan, relationship, rows)
+        if picks is None:
+            return None
+        return np.array([-1 if null else parent for null, parent in picks], dtype=np.int64)
+
+    def _picks_ahead(
+        self, plan: "_rows.GeneratorPlan", relationship: str, rows: Sequence[int]
+    ) -> Optional[List[Tuple[bool, int]]]:
+        """For each of *rows*, whether its key is NULL and the parent row it picks, or ``None``."""
+        from flux_engine.generator import columns as _columns
+
+        if not len(rows) or not plan.counter_based or plan.relations is None:
+            return None
+        driver = _foreign_driver(plan, relationship)
+        # The picks a slice's column pass works out ahead, on the plans it takes: those without a pick
+        # that a drawn level of another column decides. Other refusals leave the picks to the per-row code.
+        if driver is None or _columns._related_given(plan):
+            return None
+        column_plan = plan.column_plan(driver.from_columns[0])
+        owner = owner_of(plan)
+        array = np.asarray(rows, dtype=np.int64)
+        key = (owner.sim_id, owner.expose_id, relationship)
+        # Only the rows of this read are held, as for a column chunk: a pass holds no row of the last.
+        self._ready.pop(key, None)
+        with localcontext(_rows._KERNEL_CONTEXT):
+            self._prefetch_foreign(owner, column_plan, driver, array)
+        ready = self._ready.get(key, _NOTHING)
+        found: List[Tuple[bool, int]] = []
+        for row in array.tolist():
+            pick = ready.get(row)
+            if pick is None:
+                return None
+            found.append(pick)
+        return found
+
     def _keep_whole(self, plan: "_rows.GeneratorPlan", memo: _Finals) -> bool:
         """Make every row of *plan* in one slice and keep them; ``False`` leaves *memo* as it was.
 
@@ -1862,10 +2067,13 @@ class RelationReader:
         are the rows a slice of one row each would have made. A refusal on a row nothing has read
         is left to the one-row path, which raises it only for a row that is read; so is any other
         failure of the whole pass (a recursion limit, say), which the one-row path may not meet.
+        A memo mismatch is neither: it stops the run.
         """
         memo.filling = True
         try:
             whole = _rows.generate_row_slice(plan, 0, plan.rows, root=self.root)
+        except MemoKeyMismatch:
+            raise  # a defect of the engine, not a refusal a row nobody reads may meet
         except Exception:
             memo.singles = -(1 << 62)  # do not try again
             return False
@@ -1917,6 +2125,9 @@ class RelationReader:
         """
         if not rows:
             return []
+        table = self._view_table(view, column)
+        if table is not None and 0 <= min(rows) and max(rows) < len(table):
+            return list(map(table.__getitem__, rows))
         memo = self._views.setdefault((view.sim_id, view.expose_id, column), {})
         got: Dict[int, Any] = {}
         todo: List[int] = []
@@ -1937,6 +2148,73 @@ class RelationReader:
             if len(todo) < _CACHE_LIMIT:
                 memo.update(zip(todo, values, strict=True))
         return list(map(got.__getitem__, rows))
+
+    def _view_table(self, view: ParentView, column: str) -> Optional[Tuple[Any, ...]]:
+        """The values of *column* at every row of *view*'s expose, when this process holds them.
+
+        The table is the process's own (:meth:`warm_view`) or the one it was handed, and it is never
+        worked out here, so a process that holds none reads the rows it is asked for, as it always
+        did.
+        """
+        # A process that never loaded the hand-over was handed nothing, and loading it here would
+        # put a module on the path of every plain run.
+        handover = sys.modules.get("flux_engine.generator.handover")
+        if handover is None and not _VIEW_TABLES:
+            return None
+        key = self._view_key(view, column)
+        found = _VIEW_TABLES.get(key)
+        if found is None and handover is not None:
+            found = handover.handed("view values", key)
+        return found
+
+    def _view_key(self, view: ParentView, column: str) -> Tuple[Any, ...]:
+        root = self.root
+        return (
+            root.digest,
+            root.seed_tree_version,
+            view.sim_id,
+            view.expose_id,
+            view.seam_digest,
+            view.rows,
+            column,
+        )
+
+    def warm_view(self, view: ParentView, column: str) -> None:
+        """Work out the values of *column* at every row of *view*'s expose, once for this process.
+
+        A pool's process calls it, so that its workers are handed the table instead of each working
+        out the parent rows its own slice names (:mod:`flux_engine.generator.handover`). A parent
+        over :data:`MOST_VIEW_TABLE_ROWS` rows, or one whose values cannot be worked out for every
+        row, has no table and is read by the rows asked for.
+        """
+        if not 0 < view.rows <= MOST_VIEW_TABLE_ROWS:
+            return
+        from flux_engine.generator import handover  # loaded on the first table, not at start-up
+
+        def build() -> Tuple[Any, ...]:
+            try:
+                with localcontext(_rows._KERNEL_CONTEXT):
+                    rows = np.arange(view.rows, dtype=np.int64)
+                    # As a slice's pass reads the parent rows it names: the draws of a column
+                    # that has a way to make them a slice at a time are made so.
+                    self._prefetch_view(view, column, rows)
+                    return tuple(self._view_batch(view, column, rows.tolist()))
+            except MemoKeyMismatch:
+                raise  # a defect of the engine, not a row nobody reads that refuses
+            except Exception as error:  # a row nobody reads may refuse: that is no reason to stop
+                raise _NoViewTable from error
+
+        try:
+            handover.table(
+                "view values",
+                _VIEW_TABLES,
+                _VIEW_TABLES_KEPT,
+                self._view_key(view, column),
+                build,
+                once_for=(self, view),
+            )
+        except _NoViewTable:
+            return
 
     def _view_batch(self, view: ParentView, column: str, rows: List[int]) -> List[Any]:
         """:meth:`_view_value` of each of *rows*, a column at a time where the driver has a way."""
@@ -2242,6 +2520,25 @@ _WEIGHT_CHUNK = 4096
 #: The thresholds of each weighted pick this process has worked out, and how many it keeps.
 _THRESHOLDS: Dict[Tuple[Any, ...], Tuple[int, ...]] = {}
 _THRESHOLDS_KEPT = 16
+
+#: The values of one column at every row of a parent, by the run and the view
+#: (:meth:`RelationReader.warm_view`).
+_VIEW_TABLES: Dict[Tuple[Any, ...], Tuple[Any, ...]] = {}
+_VIEW_TABLES_KEPT = 4
+
+#: The most rows of a parent a table of one of its columns is worked out over. A parent above it is
+#: read by the rows its children name, as it always was.
+MOST_VIEW_TABLE_ROWS = 1 << 18
+
+
+class _NoViewTable(Exception):
+    """A parent column that cannot be worked out for every row has no table."""
+
+
+#: The picks whose parent rows are spread over the whole parent: a slice of children names parent
+#: rows all over it, so every worker that reads its own slice works out most of the parent's rows.
+_SPREAD_PICKS = ("uniform", "distinct", "weighted", "history")
+
 #: The counted layouts this process has worked out, and how many it keeps (each holds two arrays
 #: over the parent's rows).
 _LAYOUTS: Dict[Tuple[Any, ...], CountedLayout] = {}
@@ -2249,14 +2546,13 @@ _LAYOUTS_KEPT = 4
 
 
 def clear_layouts() -> None:
-    """Forget the counted layouts this process worked out; a run calls it when it ends."""
+    """Forget the counted layouts, weighted-pick thresholds and parent column tables this process worked out.
+
+    A run calls it when it ends.
+    """
     _LAYOUTS.clear()
-
-
-def _remember(key: Tuple[Any, ...], thresholds: Tuple[int, ...]) -> None:
-    if len(_THRESHOLDS) >= _THRESHOLDS_KEPT:
-        _THRESHOLDS.clear()
-    _THRESHOLDS[key] = thresholds
+    _THRESHOLDS.clear()
+    _VIEW_TABLES.clear()
 
 
 def _expected_of(value: Any, row: int) -> Fraction:
@@ -2308,6 +2604,44 @@ def weight_thresholds(values: Sequence[Any], where: str) -> Tuple[int, ...]:
     return tuple(thresholds)
 
 
+def _parent_thresholds(
+    parent: "_rows.GeneratorPlan", weight: str, root: SeedTreeRoot
+) -> Tuple[int, ...]:
+    """The thresholds of a weighted pick over the cells *parent*'s own pass writes in *weight*.
+
+    Read a chunk at a time (:func:`generate_row_slice` over the plan the child reads).
+    """
+    position = [column_plan.column.name for column_plan in parent.columns].index(weight)
+    weights: List[Any] = []
+    for start in range(0, parent.rows, _WEIGHT_CHUNK):
+        stop = min(start + _WEIGHT_CHUNK, parent.rows)
+        weights.extend(
+            row[position] for row in _rows.generate_row_slice(parent, start, stop, root=root)
+        )
+    return weight_thresholds(weights, f"column {weight!r} of {parent.expose.expose_id!r}")
+
+
+def ordered_keys(driver: ForeignKey) -> Optional[Tuple[Any, Any]]:
+    """The first and last key of *driver*'s parent, when it is an ordered key with every value between them.
+
+    The parent's one-column key is laid out in ascending order over bins of grid points
+    (KERNEL-SPEC section 8.2). It holds every value from its first to its last, one row each, when
+    each bin takes all of its grid points and the next bin starts where the last ends. ``None``
+    for an identifier, a key with gaps or one that is not laid out at all.
+    """
+    grid = driver.parent.driver(driver.to_columns[0])
+    if not isinstance(grid, KeyGrid) or not grid.firsts:
+        return None
+    for index, (first, width, count) in enumerate(
+        zip(grid.firsts, grid.widths, grid.counts, strict=True)
+    ):
+        if count != width:
+            return None
+        if index and first != grid.firsts[index - 1] + grid.widths[index - 1]:
+            return None
+    return grid.value_at(0), grid.value_at(grid.rows - 1)
+
+
 def _foreign_driver(plan: "_rows.GeneratorPlan", relationship: str) -> Optional[ForeignKey]:
     """The :class:`ForeignKey` of *relationship* in *plan*'s relations, if it has one."""
     if plan.relations is not None:
@@ -2315,6 +2649,92 @@ def _foreign_driver(plan: "_rows.GeneratorPlan", relationship: str) -> Optional[
             if isinstance(driver, ForeignKey) and driver.relationship == relationship:
                 return driver
     return None
+
+
+#: The fewest rows a pass has its parent rows made ahead for: a shorter one reads each by itself.
+_AHEAD_FLOOR = 32
+
+
+def read_ahead(
+    context: Any, rows: Sequence[Tuple[Any, ...]], start: int
+) -> Iterable[Tuple[Any, ...]]:
+    """*rows*, rows *start* onward of a pass, with the parent rows their links reach made ahead.
+
+    A rule that follows a link reads the parent's final row (:meth:`RelationReader.final_row`),
+    and a row made by itself pays a column pass of one row. A pass of :data:`_AHEAD_FLOOR` rows
+    or more has the parent rows of each next :data:`_FINALS_KEPT` of its rows made together and
+    kept (:func:`make_parents_ahead`) before it reaches them, so each read finds its row kept.
+    *context* is the pass (``flux_engine.generator.rules._Pass``), whose reader the reads go
+    through.
+    """
+    plan = context.plan
+    if len(rows) < _AHEAD_FLOOR or context.root is None or not followed_relationships(plan):
+        return rows
+    return _reading_ahead(context, rows, start)
+
+
+def _reading_ahead(
+    context: Any, rows: Sequence[Tuple[Any, ...]], start: int
+) -> Iterator[Tuple[Any, ...]]:
+    step = _FINALS_KEPT
+    for first in range(0, len(rows), step):
+        stop = min(len(rows), first + step)
+        make_parents_ahead(context.plan, range(start + first, start + stop), context.reader())
+        yield from rows[first:stop]
+
+
+def make_parents_ahead(
+    plan: "_rows.GeneratorPlan", rows: Sequence[int], reader: "RelationReader"
+) -> None:
+    """Make the final rows *plan*'s links reach from its rows *rows*, together, and keep them.
+
+    For each relationship a rule follows (:func:`followed_relationships`), the parent rows its
+    foreign key's own draws pick (:meth:`RelationReader.parents_ahead`) are made in one pass
+    (:meth:`RelationReader.final_rows`). A read ahead raises nothing but a memo mismatch, which
+    stops the run: anything else it meets is met again, at the row and in the order it always
+    was, when the row reads its parent.
+    """
+    for relationship in followed_relationships(plan):
+        try:
+            parents = reader.parents_ahead(plan, relationship, rows)
+            if parents:
+                reader.final_rows(_reached_plan(plan, relationship), parents)
+        except MemoKeyMismatch:
+            raise  # a defect of the engine, not an error the row meets again where it reads
+        except Exception:
+            continue  # the row's own read raises what it always raised, where it always did
+
+
+def followed_relationships(plan: "_rows.GeneratorPlan") -> Tuple[str, ...]:
+    """The relationships a rule of *plan* follows first from the row, to read a parent's final row.
+
+    Those of a ``within`` entry, and the first of each path a rule's text reads through a link. A
+    rule that reads the previous version is left out (a path it lists may start from that version),
+    and so is a relationship with an as-of entry, whose row is the version valid on the row's date.
+    """
+    rules = plan.rules
+    if rules is None or not plan.counter_based:
+        return ()
+    found: Dict[str, None] = {}
+    for rule in rules.rules:
+        if rule.within is not None and rule.within.relationship:
+            found.setdefault(rule.within.relationship[0])
+        if not rule.previous:
+            for path in rule.paths:
+                if path:
+                    found.setdefault(path[0])
+    return tuple(name for name in found if rules.asof_date(name) is None)
+
+
+def _reached_plan(plan: "_rows.GeneratorPlan", relationship: str) -> "_rows.GeneratorPlan":
+    """The plan of the expose *relationship* of *plan*'s expose reaches, as *plan* reads it."""
+    rules = plan.rules
+    assert rules is not None
+    target = rules.model.exposes[nfc(plan.expose.expose_id)].links[relationship].target
+    found = next((reached for expose_id, reached in plan.reads if expose_id == target), None)
+    if found is None:
+        raise KeyError(target)
+    return found
 
 
 def _bound_driver(plan: Optional["_rows.GeneratorPlan"], pick: HistoryPick) -> ForeignKey:
@@ -2718,7 +3138,9 @@ def relate_plans(
     shapes = _paired_shapes(shapes, keys, associations, (hooked, histories))
     related = _with_drivers(plans, _Resolver(shapes))
     _check_asof_reads(related, keys)
-    return _attach_sums(_attach_reads(_link_givens(related, keys), keys))
+    linked = _link_givens(related, keys)
+    _check_foreign_rules(linked, keys)
+    return _attach_sums(_attach_reads(linked, keys))
 
 
 def _refuse_copies_into_histories(
@@ -2962,6 +3384,124 @@ def _check_asof_reads(related: Mapping[str, "_rows.GeneratorPlan"], keys: Contra
             _check_path_read(expose_id, path, read_expose, column, related, keys)
         for entry in plan.rules.asof:
             _check_asof_required(plan, entry, related, keys)
+
+
+def _check_foreign_rules(related: Mapping[str, "_rows.GeneratorPlan"], keys: ContractKeys) -> None:
+    """Refuse a rule that determines a foreign key where the row its link names would no longer be the pick's.
+
+    A rule writes a key the parent holds (EXPR-SPEC-2 section 6, "A foreign key a rule determines"),
+    but the pick that named the parent row is not moved, so nothing may read the row through the
+    link: another rule's path (``FLX-6208`` in the emit itself, a cycle; ``FLX-6210`` from another),
+    or a column drawn given the linked row. The pick must be one the key can be written over, a
+    ``uniform`` or a ``declared`` one, and a bounds form needs the parent's ordered key laid out
+    with every value between its first and its last.
+    """
+    # one entry per rule, not per column: several ``derive`` rules on one column are one source
+    # (EXPR-SPEC-2 section 6), and each of them is checked
+    determined = sorted(
+        (
+            (expose_id, rule.column, rule)
+            for expose_id, plan in related.items()
+            if plan.rules is not None
+            for rule in plan.rules.rules
+            if rule.foreign and rule.column is not None
+        ),
+        key=lambda found: (found[0], found[1], found[2].id),
+    )
+    if not determined:
+        return
+    held: Dict[Tuple[str, str], str] = {}
+    for expose_id, column, rule in determined:
+        plan = related[expose_id]
+        driver = None if plan.relations is None else plan.relations.driver(column)
+        if (
+            not isinstance(driver, ForeignKey)
+            or driver.pick not in ("uniform", "declared")
+            or len(driver.from_columns) != 1
+        ):
+            picked = (
+                "no foreign key"
+                if not isinstance(driver, ForeignKey)
+                else f"{driver.pick} over {len(driver.from_columns)} column(s)"
+            )
+            raise Expr2Error(
+                FLX_6210,
+                f"rule {rule.id!r} of {expose_id!r} determines {column!r}, a foreign key whose pick "
+                f"is {picked!r}; this version generates a rule over a one-column foreign key "
+                "picked 'uniform' or 'declared' (not distinct, weighted, counted, copied or a "
+                "history's, and not a column that a composite foreign key also sets)",
+            )
+        if rule.bounds and ordered_keys(driver) is None:
+            raise Expr2Error(
+                FLX_6210,
+                f"rule {rule.id!r} of {expose_id!r} generates {column!r}, a foreign key to "
+                f"{driver.parent.expose_id!r}, whose key {driver.to_columns[0]!r} is not laid out in "
+                "ascending order with every value between its first and its last; this version "
+                "generates a bounds form over a foreign key to such a key",
+            )
+        _refuse_null_into_required(rule, expose_id, plan, related, keys)
+        held[(expose_id, driver.relationship)] = rule.id
+        for given in () if plan.relations is None else plan.relations.givens:
+            if given.relationship == driver.relationship:
+                raise Expr2Error(
+                    FLX_6210,
+                    f"rule {rule.id!r} of {expose_id!r} determines {column!r}, and column "
+                    f"{given.column!r} is drawn given {given.relationship}.{given.parent_column}; "
+                    "the linked row would no longer be the one the pick named",
+                )
+    for expose_id, plan in sorted(related.items()):
+        if plan.rules is None:
+            continue
+        # every path a rule's texts read, a sibling window's included (a window's read through a
+        # link is a path of the row's), which ``link_paths`` leaves out
+        for path in sorted({path for rule in plan.rules.rules for path in rule.paths}):
+            source = expose_id
+            for name in path:
+                found = held.get((source, name))
+                if found is not None:
+                    raise Expr2Error(
+                        FLX_6208 if source == expose_id else FLX_6210,
+                        f"a rule of {expose_id!r} reads through {'.'.join(path)}, and rule "
+                        f"{found!r} of {source!r} determines the foreign key of {name!r}; the "
+                        "row it names would no longer be the pick's, so this version does not "
+                        "read through a link a rule sets",
+                    )
+                hop = next((r for r in keys.expose(source).relationships if r.name == name), None)
+                if hop is None:  # pragma: no cover - the rule's text was checked against the keys
+                    break
+                source = hop.target
+
+
+def _refuse_null_into_required(
+    rule: Any,
+    expose_id: str,
+    plan: "_rows.GeneratorPlan",
+    related: Mapping[str, "_rows.GeneratorPlan"],
+    keys: ContractKeys,
+) -> None:
+    """Refuse a copy that can write NULL into a column the contract requires, before any row exists.
+
+    The copy writes NULL where the link reaches no row or the source key is NULL. It is safe only
+    when the column is not required, or when the link's columns and the source column are.
+    """
+    if rule.copied_from is None or not plan.column_plan(rule.column).column.required:
+        return
+    name, source_column = rule.copied_from
+    link = next((r for r in keys.expose(expose_id).relationships if r.name == name), None)
+    reached = None if link is None else related.get(link.target)
+    safe = (
+        link is not None
+        and reached is not None
+        and all(plan.column_plan(c).column.required for c in link.from_columns)
+        and reached.column_plan(source_column).column.required
+    )
+    if not safe:
+        raise Expr2Error(
+            FLX_6210,
+            f"rule {rule.id!r} of {expose_id!r} copies a foreign key into {rule.column!r}, which "
+            f"the contract requires, from a link or a column that can be NULL ({name}."
+            f"{source_column}); this version writes NULL for a copy where the link reaches no row",
+        )
 
 
 def _check_path_read(
@@ -5976,8 +6516,10 @@ class _Resolver:
         before any row, rather than when its first row is drawn.
         """
         expose_id = shape.plan.expose.expose_id
-        # A column that a derive without `when` sets on every row is produced by its rule.
-        ruled = frozenset() if shape.plan.rules is None else shape.plan.rules.covers_every_row
+        # A column that a derive without `when` sets on every row, or a bounds form draws, is
+        # produced by its rule.
+        rules = shape.plan.rules
+        ruled = frozenset() if rules is None else rules.covers_every_row | rules.bounded
         # A column a generator plugin generates is produced by the plugin (ADR 0032 section 5).
         made = frozenset() if shape.plan.plugin is None else frozenset(shape.plan.plugin.names)
         projected = _projected_columns(shape.plan)

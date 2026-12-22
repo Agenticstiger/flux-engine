@@ -33,8 +33,9 @@ CPython's link-safe ``shutil.rmtree`` (bpo-4489). Anything else that is inside s
 directory is reported kept, with what is left. If the staged name turns out to hold another
 directory than the one checked (the name was swapped in between), that directory is renamed back and
 nothing is removed. A staged directory a cut sweep left behind is finished by the next sweep of its
-folder, the same way, while it still holds ``clone.json``, ``leaves.ndjson`` or ``segments``; one
-that holds none of them is not shown to have been a clone and is kept.
+folder, or by a sweep that names it, the same way, while it still holds ``clone.json``,
+``leaves.ndjson`` or ``segments``; one that holds none of them is not shown to have been a clone and
+is kept.
 
 The sweep reads the clock only to compare it with an expiry. It runs only where a directory can be
 addressed by descriptor (POSIX).
@@ -51,9 +52,22 @@ import stat
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Pattern, Sequence, Set, Tuple, Union
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Pattern,
+    Sequence,
+    Set,
+    Tuple,
+    Union,
+)
 
 from flux_engine.api.accuracy import IDENTIFIER_PATTERN
+from flux_engine.clone.calls import OUTCOMES_DIR, OUTCOMES_INDEX
 from flux_engine.clone.directory import (
     CONTROL_FILES,
     MAX_FILE_BYTES,
@@ -84,8 +98,19 @@ def _names(*names: str) -> Pattern[str]:
 #: leaves (``.<hex>.tmp``) are the layout's too, at every level.
 _LEVELS: Dict[str, Tuple[Pattern[str], _Rules]] = {
     "root": (
-        _names("source.json", "clone.json", "leaves.ndjson", "checkpoints.json", *CONTROL_FILES),
-        ((_names("segments"), "segments"), (_names("checkpoints"), "store")),
+        _names(
+            "source.json",
+            "clone.json",
+            "leaves.ndjson",
+            "entries.ndjson",
+            OUTCOMES_INDEX,
+            "checkpoints.json",
+            *CONTROL_FILES,
+        ),
+        (
+            (_names("segments"), "segments"),
+            (_names("checkpoints", OUTCOMES_DIR), "store"),
+        ),
     ),
     "segments": (re.compile(r"\A[0-9]{12}\.manifest\.json\Z"), ((_names("streams"), "streams"),)),
     "streams": (re.compile(r"\A(?!x)x"), ((IDENTIFIER_PATTERN, "stream"),)),
@@ -407,19 +432,29 @@ class _Sweep:
         if not stat.S_ISDIR(info.st_mode):
             self.kept.append(GcEntry(str(path), reason="it is not a directory"))
             return
-        if os.path.lexists(path / "clone.json"):
+        if _STAGED.fullmatch(path.name):
+            self._leftover(path)
+        elif os.path.lexists(path / "clone.json"):
             self._one(path)
         else:
             self._folder(path)
 
-    def _one(self, path: Path) -> None:
+    def _in_its_folder(self, path: Path, act: Callable[[int, str, str], None]) -> None:
+        """Run *act* on the entry *path* names, through a descriptor of the folder that holds it."""
         folder = self._open_folder(path.parent, str(path), follow=True)
         if folder is None:
             return
         try:
-            self._consider(folder, path.name, str(path))
+            act(folder, path.name, str(path))
         finally:
             os.close(folder)
+
+    def _leftover(self, path: Path) -> None:
+        """A staged directory named by itself: finished as a sweep of its folder finishes it."""
+        self._in_its_folder(path, self._staged)
+
+    def _one(self, path: Path) -> None:
+        self._in_its_folder(path, self._consider)
 
     def _folder(self, path: Path) -> None:
         folder = self._open_folder(path, str(path), follow=False)

@@ -5,6 +5,8 @@ description: "Declare how many children each parent has with a counts entry, so 
 
 # Give every parent its children
 
+> **In short.** Declare how many children each parent has with a `counts` entry. Without one, a foreign key picks its parent one child at a time, and some parents get no child. With one, every parent gets its stated number of children, the histogram of children per parent is met, and a parent's summary holds.
+
 Use this page when the tables you generate are related and a parent should hold a stated number of children. A foreign key that picks its parent one child at a time leaves some parents with no child at all. With 1,000 invoices and 3,000 lines, about 50 invoices receive none. A total written on the invoice cannot hold, because no row knows every line that names it. A `counts` entry lays the children out parent by parent instead. It needs kernel 0.2.0, which a new plan takes, and the tables must be generated from statistics, as [Use the FLUID seam](./use-the-fluid-seam.md) describes.
 
 ## Declare the layout
@@ -204,6 +206,34 @@ Five things hold, whatever the seed:
 - **The total is exact.** The counts add up to the child table's rows, 500 here, whatever the shape says. The spare children, those above the minimum, are shared out in proportion to what each parent's class asks for.
 - **No eligible parent is below its minimum.** Every invoice that is not void has at least one line.
 - **No child under a parent outside the condition.** A void invoice has no line.
+
+## Read one invoice and its lines
+
+`fluxsim story` shows what a run holds about one row: the row itself, the rows that link to it and the rows it links to. It checks each table it reads against the run's receipt first, and it writes nothing. Tell the story of invoice 7. The `tr` turns the tabs that separate the fields into spaces, so that the lines read well here:
+
+```console
+$ RUN=$(ls .flux/runs)
+$ fluxsim story --run-id $RUN --emit invoice --key 7 | tr '\t' ' '
+1 row of invoice matched invoice_id=7
+- invoice 7 0 - invoice_id=7 status=open total=668.26 line_count=2
+- invoice_line 20 1 invoice line_id=20 invoice_id=7 amount=297.18
+- invoice_line 21 1 invoice line_id=21 invoice_id=7 amount=371.08
+```
+
+The first line says how many rows matched the key. Each line after it is one row. Its fields are the row's date, its table, its key, how many links away from the invoice it is, the relationship that led to it, and its columns. The date is `-` here because neither table has a date column. The invoice is 0 links away and has `-` for a relationship. Its two lines are 1 link away.
+
+The lines add up to what the invoice says. The amounts 297.18 and 371.08 make the `total` of 668.26, and there are two of them, the `line_count`.
+
+Start from a line and the story runs the other way. With `--depth 1` it stops at the invoice:
+
+```console
+$ fluxsim story --run-id $RUN --emit invoice_line --key 1 --depth 1 | tr '\t' ' '
+1 row of invoice_line matched line_id=1
+- invoice_line 1 0 - line_id=1 invoice_id=1 amount=213.76
+- invoice 1 1 invoice invoice_id=1 status=paid total=788.00 line_count=3
+```
+
+Without `--depth`, the story goes two links out, so it also lists the other lines of that invoice. `--limit` keeps at most that many rows, nearest the row first, and says when it cut. `--json` prints one JSON object per row for a program to read.
 
 ## The `counts` key
 
@@ -621,3 +651,8 @@ assert all(max(held) - min(held) == len(held) - 1 for held in keys.values())
 ```
 
 Both are the same rows in the same order; only the key values differ. Code that needs a parent's children can read the rows by their foreign key and does not depend on the key's order.
+
+## Read next
+
+- [Give an entity a history](./give-an-entity-a-history.md): give each entity a chain of versions.
+- [Keep dates inside their parent's lifetime](./keep-dates-inside-their-parents-lifetime.md): keep a child's dates inside its parent's life.

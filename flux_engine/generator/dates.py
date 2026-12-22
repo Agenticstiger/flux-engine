@@ -70,7 +70,7 @@ from datetime import date
 from decimal import Decimal, localcontext
 from fractions import Fraction
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Protocol, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
 
 import numpy as np
 
@@ -92,6 +92,7 @@ __all__ = [
     "TIMESTAMP_MIN_MS",
     "OUTCOMES",
     "RATES_OUTCOMES",
+    "RULE_OUTCOMES",
     "CutTable",
     "DatesTally",
     "Duration",
@@ -758,6 +759,10 @@ OUTCOMES = ("held", "drawn", "infeasible", "notViolated", "offsetFallbacks")
 RATES_OUTCOMES = OUTCOMES + ("ratesFallbacks",)
 
 
+#: What a row of a rule that generates a share of violations came to (EXPR-SPEC-2 section 7).
+RULE_OUTCOMES = ("held", "drawn", "infeasible", "notViolated")
+
+
 class DatesTally:
     """Per fact id, how many rows held, were violated on purpose, or fell back (ADR 0024 section 7).
 
@@ -768,27 +773,72 @@ class DatesTally:
     draw. A plan with seasonal rates (``rates=True``) also counts ``ratesFallbacks``: rows whose value
     is the one a thinning fell back to after every proposal was rejected (ADR 0025 section 2). A tally
     adds up across slices of rows, so processes count apart and merge.
+
+    The same tally counts the rows of the rules that generate (EXPR-SPEC-2 section 7), per rule id,
+    in ``rule_counts``: ``held`` (the row holds the rule), ``drawn`` (a candidate violates it),
+    ``infeasible`` (the row cannot hold, as its interval is empty) and ``notViolated`` (no value
+    violates it, so the row holds). ``dated`` says whether the tally counts date facts: a tally
+    made for rules alone leaves the receipt's ``dates`` key out.
     """
 
-    __slots__ = ("counts", "outcomes")
+    __slots__ = ("counts", "outcomes", "rule_counts", "dated")
 
-    def __init__(self, facts: Sequence[str] = (), *, rates: bool = False) -> None:
+    def __init__(
+        self,
+        facts: Sequence[str] = (),
+        *,
+        rates: bool = False,
+        rules: Sequence[str] = (),
+        dated: bool = True,
+    ) -> None:
         self.outcomes: Tuple[str, ...] = RATES_OUTCOMES if rates else OUTCOMES
         self.counts: Dict[str, Dict[str, int]] = {
             fact: dict.fromkeys(self.outcomes, 0) for fact in facts
         }
+        self.rule_counts: Dict[str, Dict[str, int]] = {
+            rule: dict.fromkeys(RULE_OUTCOMES, 0) for rule in rules
+        }
+        self.dated = dated
 
     def add(self, fact: str, outcome: str) -> None:
         """Count one row of *fact* as *outcome*."""
         self.counts.setdefault(fact, dict.fromkeys(self.outcomes, 0))[outcome] += 1
 
+    def add_many(self, fact: str, outcome: str, count: int) -> None:
+        """Count *count* rows of *fact* as *outcome*; a *count* of 0 counts nothing and adds no fact."""
+        if count:
+            self.counts.setdefault(fact, dict.fromkeys(self.outcomes, 0))[outcome] += count
+
+    def add_rule(self, rule: str, outcome: str) -> None:
+        """Count one row of the rule *rule* as *outcome* (one of :data:`RULE_OUTCOMES`)."""
+        self.rule_counts.setdefault(rule, dict.fromkeys(RULE_OUTCOMES, 0))[outcome] += 1
+
     def merge(self, other: "DatesTally") -> None:
         """Add *other*'s counts to these."""
-        for fact, found in other.counts.items():
-            mine = self.counts.setdefault(fact, dict.fromkeys(found, 0))
-            for outcome, count in found.items():
-                mine[outcome] = mine.get(outcome, 0) + count
+        _add_counts(self.counts, other.counts)
+        _add_counts(self.rule_counts, other.rule_counts)
+        self.dated = self.dated or other.dated
+
+    @classmethod
+    def merged(cls, tallies: Sequence["DatesTally"]) -> "DatesTally":
+        """The tally of a whole emit: the counts of its slices' *tallies*, added up."""
+        total = cls(dated=False)
+        for tally in tallies:
+            total.merge(tally)
+        return total
 
     def as_document(self) -> Dict[str, Dict[str, int]]:
         """The counts as the receipt's ``dates`` member holds them: per fact id, every outcome."""
         return {fact: dict(found) for fact, found in sorted(self.counts.items())}
+
+    def rules_document(self) -> Dict[str, Dict[str, int]]:
+        """The counts as the receipt's ``rules`` member holds them: per rule id, every outcome."""
+        return {rule: dict(found) for rule, found in sorted(self.rule_counts.items())}
+
+
+def _add_counts(into: Dict[str, Dict[str, int]], counts: Mapping[str, Mapping[str, int]]) -> None:
+    """Add each id's outcome *counts* to *into*'s, an id or outcome *into* lacks starting at zero."""
+    for key, found in counts.items():
+        mine = into.setdefault(key, dict.fromkeys(found, 0))
+        for outcome, count in found.items():
+            mine[outcome] = mine.get(outcome, 0) + count

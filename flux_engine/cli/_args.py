@@ -192,6 +192,31 @@ def _kv_pairs(items: Optional[Sequence[str]]) -> Dict[str, str]:
     return result
 
 
+def _slice_bound_type(value: str) -> int:
+    """``argparse`` ``type=`` callable for ``--max-slice-bytes``: a whole number of at least 1."""
+    if not (value.isascii() and value.isdecimal()):
+        raise argparse.ArgumentTypeError(f"expected a whole number of bytes, got {value!r}")
+    bound = int(value, 10)
+    if bound < 1:
+        raise argparse.ArgumentTypeError(f"expected at least 1 byte, got {value!r}")
+    return bound
+
+
+def _add_max_slice_bytes(parser: argparse.ArgumentParser) -> None:
+    """``--max-slice-bytes``: how much of each committed slice is read (the slice reader's default)."""
+    parser.add_argument(
+        "--max-slice-bytes",
+        type=_slice_bound_type,
+        default=None,
+        metavar="N",
+        help=(
+            "read at most N bytes of a committed slice and refuse a larger file (default: 67108864). "
+            "The file is held whole and parsed, which takes about ten times its size in memory "
+            "for typical records and up to about fifty for lines of many small containers"
+        ),
+    )
+
+
 def _add_state_dir(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--state-dir", default=None, help="run-state directory (default: ./.flux)")
 
@@ -502,14 +527,32 @@ def _add_allow_generator(parser: argparse.ArgumentParser, *, when: str) -> None:
             "no environment variable and no bundle key sets it"
         ),
     )
+    parser.add_argument(
+        "--generator-store",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help=(
+            "the artefact store a generator plugin's model is read from, laid out as an OCI image "
+            "layout (oci-layout, index.json, blobs/sha256/), when the bundle declares the model by "
+            "its digest, size and mediaType: when the command generates the rows, the engine reads it "
+            "by its size and then its digest before any plugin code runs (a missing or changed "
+            "model is refused, FLX-3801) and hands the bytes to the plugin in its worker, which "
+            "never opens the store; without it such a bundle is refused (FLX-3128), and so is a "
+            "store inside the state directory; apply, which commits what plan staged, reads no model; read from this flag alone, never from a bundle, a "
+            "profile or an environment variable"
+        ),
+    )
 
 
 def _allowed_generators(args: argparse.Namespace) -> Any:
-    """What ``--allow-generator`` and ``--generator-sandbox`` say, as the stages take it."""
+    """What ``--allow-generator``, ``--generator-sandbox`` and ``--generator-store`` say, as the stages take it."""
     from flux_engine.generators.sandbox import AllowedGenerators
 
     return AllowedGenerators(
-        args.allow_generator or (), sandbox=getattr(args, "generator_sandbox", None)
+        args.allow_generator or (),
+        sandbox=getattr(args, "generator_sandbox", None),
+        store=getattr(args, "generator_store", None),
     )
 
 
@@ -644,7 +687,9 @@ _ZONE_HELP = "declared run zone, for sovereignty checks"
 
 _SLICE_HELP = (
     "the committed real-data slice one expose's fidelity check is measured "
-    "against, as EXPOSE_ID=file://PATH; repeatable, once per expose; " + _SLICE_FORMAT_HELP
+    "against, as EXPOSE_ID=file://PATH; repeatable, once per expose; the file is opened as a "
+    "regular file only (a link at its own name, a pipe, a device and a directory are refused) and read up to "
+    "--max-slice-bytes; " + _SLICE_FORMAT_HELP
 )
 
 

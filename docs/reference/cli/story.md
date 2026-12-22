@@ -33,7 +33,7 @@ fluxsim story --run-id de72fa4b22711c52 --emit store_returns \
 |---|---|---|
 | `--run-id` | `RUN_ID` | the run id to act on (as reported by `fluxsim plan`/`fluxsim run`) **(required)** |
 | `--emit` | `EXPOSE` | the expose whose row is the entity, by its exposeId **(required)** |
-| `--key` | `VALUE|COLUMN=VALUE` | the entity's key, compared as the canonical text of the column's value: one VALUE for the expose's one-column key, or COLUMN=VALUE once per column of a composite key **(required)** |
+| `--key` | `VALUE\|COLUMN=VALUE` | the entity's key, compared as the canonical text of the column's value: one VALUE for the expose's one-column key, or COLUMN=VALUE once per column of a composite key **(required)** |
 | `--depth` | `N` | how many links away from the entity the story reaches (default: 2) |
 | `--limit` | `N` | the most rows the story keeps, nearest the entity first; says when it cut (default: 200) |
 | `--state-dir` | `STATE_DIR` | run-state directory (default: ./.flux) |

@@ -56,13 +56,25 @@ The package version is the set of strings below, and only that set.
      ([ADR 0009](adr/0009-flux-stats-distribution.md), amended). The guard
      refuses a requirement that is not a plain range, one with no floor or no
      ceiling, and one that does not admit flux-stats's version, on a pull
-     request and at a tag. A pre-release tag needs the pre-release in the floor
+     request and at a tag. It does not check that the floor is high enough:
+     the floor is the first release that has what the engine imports
+     ([ADR 0009](adr/0009-flux-stats-distribution.md), point 2), so a bump
+     that moves only the ceiling passes the guard and can install a pair
+     that cannot import. A pre-release tag needs the pre-release in the floor
      (`flux-stats>=X.Y.ZrcN,<X.Z`), because `>=X.Y` sorts above `X.Y.ZrcN`.
    - `uv.lock`: the `flux-sim-engine` and `flux-stats` entries record the two
      projects' own versions, and `uv lock --check` fails while either differs
      from its `pyproject.toml`.
-   - `CHANGELOG.md`, turning the `## Unreleased` section into a
-     `## X.Y.Z - YYYY-MM-DD` section.
+   - `CHANGELOG.md` and `changes/`: run `python scripts/changelog_fragments.py fold X.Y.Z`
+     (add `--draft` to read the section first, and `--date YYYY-MM-DD` to name a day other than
+     today's). It moves what `## Unreleased` holds and every fragment under `changes/`, oldest first,
+     into a `## X.Y.Z - YYYY-MM-DD` section, and deletes the fragments. Run it in a full clone, so
+     the fragments come in the order they merged. If the release has an opening paragraph, write it
+     under `## Unreleased` before the fold: the fold puts it first in the section. Read the section
+     once. This pull request needs no fragment and no `skip-changelog` label: the check passes a
+     pull request that adds a release section to `CHANGELOG.md`. `scripts/release_guard.py` refuses
+     a tag with no such section, and a fragment left in `changes/` at the tag ships its change
+     without its notes.
    - `CITATION.cff`: `version` to `X.Y.Z`, and `date-released` to the date in
      that changelog heading. A test compares both.
    - `packages/flux-engine-agentic/`: `[project] version` in its `pyproject.toml` and the fallback literal in
@@ -102,7 +114,7 @@ The package version is the set of strings below, and only that set.
    `CI gate`.
 4. **Tag the merge commit and push the tag** (see "Tags and attestations"):
 
-   ```
+   ```text
    git tag -a --no-sign vX.Y.Z -m "flux-sim-engine and flux-stats X.Y.Z" <the merge commit>
    git push origin vX.Y.Z
    ```
@@ -178,7 +190,7 @@ attests the build provenance of the four distribution files, and the
 attestation names the workflow, the repository and the commit that produced
 them. Check a downloaded file against it:
 
-```
+```text
 gh attestation verify <file> --repo Agenticstiger/flux-engine
 ```
 
@@ -273,7 +285,7 @@ artifact is kept.
 
 Nothing has been published at that point, so the fix is to move the tag:
 
-```
+```text
 git push origin :refs/tags/vX.Y.Z
 git tag -d vX.Y.Z
 # fix the pull request, merge it, then tag again

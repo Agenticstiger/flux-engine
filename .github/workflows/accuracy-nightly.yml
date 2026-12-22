@@ -233,6 +233,16 @@ jobs:
         run: |
           echo "a first-pass failure was not cleared at the confirmation seed" >&2
           exit 1
+      # The disclosure oracles of flux-stats (relationship tables and edge-count
+      # units) at their full draw counts. A pull request runs a slice that fits
+      # its 10-minute flux-stats job; the nightly tier runs the rest, marked
+      # `nightly` and skipped unless FLUX_STATS_NIGHTLY is set.
+      - name: flux-stats disclosure oracles, full draw counts
+        if: always()
+        working-directory: flux-engine/packages/flux-stats
+        env:
+          FLUX_STATS_NIGHTLY: "1"
+        run: pytest -m nightly -n auto -p no:cacheprovider
       - name: Benchmarks (serial; pytest-benchmark refuses xdist)
         if: always()
         env:

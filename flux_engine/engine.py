@@ -34,7 +34,7 @@ ran the command.
 
 The clone callables (``clone_try``, ``clone_up``, ``clone_status``, ``clone_pause``,
 ``clone_resume``, ``clone_speed``, ``clone_stop``, ``clone_export``, ``clone_fork``,
-``clone_gc``) are the one way a surface reaches a living clone
+``clone_entry_add``, ``clone_gc``) are the one way a surface reaches a living clone
 (ADR 0045); their results are named ``clone-<verb>``.
 
 Kernel packages (``core``, ``world``, ``runtime``, ``expr``, ``seam``) may
@@ -69,6 +69,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "apply",
+    "clone_entry_add",
     "clone_export",
     "clone_fork",
     "clone_gc",
@@ -167,7 +168,9 @@ async def plan(
 ) -> StageResult:
     """``fluxsim plan``, off the event loop.
 
-    *allow_generators* names the generator plugins the person allows to be imported (``--allow-generator``).
+    *allow_generators* names the generator plugins the person allows to be imported (``--allow-generator``);
+    to name the store a declared model is read from (``--generator-store``) pass a
+    :class:`flux_engine.generators.sandbox.AllowedGenerators` built with ``store=``.
     *max_rows* is the rows each periodic emit may be estimated to derive (``--max-rows``).
 
     *on_event* is called with each progress event, in order, from the stage's own thread
@@ -220,7 +223,9 @@ async def apply(
 ) -> StageResult:
     """``fluxsim apply``, off the event loop.
 
-    *allow_generators* names the generator plugins the person allows to be imported (``--allow-generator``).
+    *allow_generators* names the generator plugins the person allows to be imported (``--allow-generator``);
+    to name the store a declared model is read from (``--generator-store``) pass a
+    :class:`flux_engine.generators.sandbox.AllowedGenerators` built with ``store=``.
 
     *on_event* is called with each progress event, in order, from the stage's own thread
     (:mod:`flux_engine.stages.progress`); an exception it raises fails the stage.
@@ -261,6 +266,7 @@ async def run(
     ship: bool = False,
     out_dir: Union[str, Path, None] = None,
     committed_slice: Optional[Dict[str, str]] = None,
+    max_slice_bytes: Optional[int] = None,
     update_golden: bool = False,
     reason: Optional[str] = None,
     allow_declared_baseline_drift: bool = False,
@@ -283,7 +289,9 @@ async def run(
 ) -> StageResult:
     """``fluxsim run`` (``plan`` + ``apply``, with ``--verify``/``--sink``/``--ship`` sugar), off the event loop.
 
-    *allow_generators* names the generator plugins the person allows to be imported (``--allow-generator``).
+    *allow_generators* names the generator plugins the person allows to be imported (``--allow-generator``);
+    to name the store a declared model is read from (``--generator-store``) pass a
+    :class:`flux_engine.generators.sandbox.AllowedGenerators` built with ``store=``.
     *most_rows* bounds the rows the plans hold before any is drawn; a plan above it raises
     ``PlannedRowsAboveCeiling``, which is not a ``FluxError`` and so is not turned into a result.
 
@@ -302,6 +310,7 @@ async def run(
         ship=ship,
         out_dir=out_dir,
         committed_slice=committed_slice,
+        max_slice_bytes=max_slice_bytes,
         update_golden=update_golden,
         reason=reason,
         allow_declared_baseline_drift=allow_declared_baseline_drift,
@@ -331,6 +340,7 @@ async def verify(
     update_golden: bool = False,
     reason: Optional[str] = None,
     committed_slice: Optional[Dict[str, str]] = None,
+    max_slice_bytes: Optional[int] = None,
     vectors_path: Union[str, Path, None] = None,
     allow_declared_baseline_drift: bool = False,
     signing_key: Optional[bytes] = None,
@@ -363,6 +373,7 @@ async def verify(
         update_golden=update_golden,
         reason=reason,
         committed_slice=committed_slice,
+        max_slice_bytes=max_slice_bytes,
         vectors_path=vectors_path,
         allow_declared_baseline_drift=allow_declared_baseline_drift,
         signing_key=signing_key,
@@ -386,6 +397,7 @@ async def ship(
     out_dir: Union[str, Path],
     state_dir: Union[str, Path, None] = None,
     committed_slice: Optional[Dict[str, str]] = None,
+    max_slice_bytes: Optional[int] = None,
     signing_key: Optional[bytes] = None,
     trust_key: Optional[bytes] = None,
     committed_at: Optional[str] = None,
@@ -409,6 +421,7 @@ async def ship(
         out_dir=out_dir,
         state_dir=state_dir,
         committed_slice=committed_slice,
+        max_slice_bytes=max_slice_bytes,
         signing_key=signing_key,
         trust_key=trust_key,
         committed_at=committed_at,
@@ -435,7 +448,9 @@ async def replay(
 ) -> StageResult:
     """``fluxsim replay --assert-digest``, off the event loop.
 
-    *allow_generators* names the generator plugins the person allows to be imported (``--allow-generator``).
+    *allow_generators* names the generator plugins the person allows to be imported (``--allow-generator``);
+    to name the store a declared model is read from (``--generator-store``) pass a
+    :class:`flux_engine.generators.sandbox.AllowedGenerators` built with ``store=``.
 
     *on_event* is called with each progress event, in order, from the stage's own thread
     (:mod:`flux_engine.stages.progress`); an exception it raises fails the stage.
@@ -521,14 +536,17 @@ async def clone_try(
     tick: Optional[str] = None,
     timeout: Optional[float] = None,
     profile: Union[str, Path, None] = None,
+    scale: Union[str, int, float, None] = None,
 ) -> StageResult:
     """``fluxsim clone try``, off the event loop: a clone's first ticks, then gone.
 
     With no *bundle*, the built-in demo world. *ticks* is how many ticks to run, *rows* how many
     rows of each stream and tick the result holds, and *tick* a tick length such as ``PT6H``.
     *profile* is the profile document the bundle's Simulation pins, when it pins one, as ``run``
-    takes it. The result's ``artifacts["ticks"]`` holds one :class:`~flux_engine.api.clone.CloneTick`
-    per tick.
+    takes it. *scale* sizes the genesis as ``run`` takes it (``--scale``): every emit's rows and
+    every key column's span together; a try still refuses a genesis of more than a million rows.
+    The result's ``artifacts["ticks"]`` holds one :class:`~flux_engine.api.clone.CloneTick` per
+    tick.
     """
     return await _clone_call(
         "try_stage",
@@ -539,6 +557,7 @@ async def clone_try(
         rows=rows,
         tick=tick,
         profile=profile,
+        scale=scale,
     )
 
 
@@ -555,11 +574,14 @@ async def clone_up(
     state_dir: Union[str, Path, None] = None,
     timeout: Optional[float] = None,
     profile: Union[str, Path, None] = None,
+    scale: Union[str, int, float, None] = None,
 ) -> StageResult:
     """``fluxsim clone up``, off the event loop: run *bundle*'s genesis and start a clone of it.
 
     With no *bundle*, the built-in demo world, written under *state_dir*. *profile* is the profile
-    document the bundle's Simulation pins, when it pins one, as ``run`` takes it.
+    document the bundle's Simulation pins, when it pins one, as ``run`` takes it. *scale* sizes the
+    genesis run as ``run`` takes it (``--scale``): every emit's rows and every key column's span
+    together.
 
     A clone that runs on outlives a call (a facade call runs in a worker thread, its *timeout*
     only stops the waiting, and no signal handler can be set there), so without *detach* one of
@@ -584,6 +606,7 @@ async def clone_up(
         detach=detach,
         state_dir=state_dir,
         profile=profile,
+        scale=scale,
     )
 
 
@@ -751,6 +774,37 @@ async def clone_fork(
         clone_dir_new=clone_dir_new,
         at=at,
         ttl=ttl,
+        bundle_dir=bundle_dir,
+        state_dir=state_dir,
+    )
+
+
+async def clone_entry_add(
+    clone_dir: Union[str, Path],
+    *,
+    parameter: str,
+    group: Optional[Mapping[str, str]] = None,
+    value: Any,
+    bundle_dir: Union[str, Path, None] = None,
+    state_dir: Union[str, Path, None] = None,
+    timeout: Optional[float] = None,
+) -> StageResult:
+    """``fluxsim clone entry add``: give a clone no process runs an entry, from its next tick.
+
+    *parameter* is a key of the Simulation's ``spec.clone.open``, *group* a level for each column
+    of its ``by``, and *value* a multiplier in thousandths or a transition row in millionths. The
+    kernel checks it against its bounds and writes it, pulled back when a row is past its cap.
+    ``artifacts`` is the report's document: ``status``, ``reason``, ``entry``, ``divergence``,
+    ``from``. A refused entry writes nothing and is exit code 1.
+    """
+    return await _clone_call(
+        "entry_stage",
+        "entry-add",
+        timeout,
+        clone_dir=clone_dir,
+        parameter=parameter,
+        group=group,
+        value=value,
         bundle_dir=bundle_dir,
         state_dir=state_dir,
     )

@@ -6,7 +6,7 @@
 
 """Generate the reference pages that have one source of truth in the code.
 
-Three sets of pages under ``docs/reference/`` are never written by hand:
+These pages under ``docs/`` are never written by hand:
 
 * ``cli/``: one page per command, and an index, from the argparse tree that
   ``fluxsim --help`` prints. The pages are built from the parser's *structure*
@@ -24,6 +24,9 @@ Three sets of pages under ``docs/reference/`` are never written by hand:
   that ``fluxsim explain`` reads. The pattern is Ruff's rule pages and the Rust
   error index: the text lives where the code is registered, and the site gets
   the same text, one stable address per code.
+* ``../research/references.md`` and ``../research/by-decision.md``: every source the
+  engine builds on, from ``docs/research/references.bib`` (``scripts/research_refs.py``
+  reads and checks the file).
 
 Run with no arguments to rewrite the pages. ``--check`` changes nothing and
 exits 1 when any page is missing, differs from what the code would generate, or
@@ -40,10 +43,12 @@ says where to change the text.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -54,6 +59,8 @@ GENERATED_DIRECTORIES: Tuple[str, ...] = ("reference/cli", "reference/errors")
 
 #: Files under ``docs/`` matched by these globs are generated too, and so are checked for strays.
 GENERATED_GLOBS: Tuple[str, ...] = (
+    "research/references.md",
+    "research/by-decision.md",
     "spec/result-*.schema.json",
     "spec/progress-event-*.schema.json",
 )
@@ -270,7 +277,8 @@ def _command_section(parser: argparse.ArgumentParser, level: int, *, whole_page:
         lines += [f"{mark} Options", "", "| Option | Value | Description |", "|---|---|---|"]
         for o in options:
             required = " **(required)**" if o.required else ""
-            value = f"`{o.value}`" if o.value else ""
+            # A pipe inside a code span still ends a table cell, so it is escaped (GFM).
+            value = "`" + o.value.replace("|", "\\|") + "`" if o.value else ""
             lines.append(f"| `{o.flags}` | {value} | {_cell(o.help)}{required} |")
         lines.append("")
     return lines
@@ -675,6 +683,36 @@ def result_schema_copies(source: Path = RESULT_SCHEMAS) -> Dict[str, str]:
 # --------------------------------------------------------------------------- driver
 
 
+_RESEARCH_REFS: Optional[ModuleType] = None
+
+
+def _research_refs() -> ModuleType:
+    """``scripts/research_refs.py``, loaded by path once: this file is run as a script and loaded by path too."""
+    global _RESEARCH_REFS
+    if _RESEARCH_REFS is None:
+        path = Path(__file__).resolve().parent / "research_refs.py"
+        spec = importlib.util.spec_from_file_location("research_refs", path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            sys.modules.pop(spec.name, None)
+            raise
+        _RESEARCH_REFS = module
+    return _RESEARCH_REFS
+
+
+def research_pages() -> Dict[str, str]:
+    """``research/references.md`` and ``research/by-decision.md``, from ``references.bib``."""
+    try:
+        pages: Dict[str, str] = _research_refs().research_pages(DOCS_ROOT)
+    except ValueError as error:
+        raise GenerationError(str(error)) from None
+    return pages
+
+
 def generate() -> Dict[str, str]:
     """Every generated page, keyed by its path under ``docs/``."""
     pages: Dict[str, str] = {}
@@ -682,6 +720,7 @@ def generate() -> Dict[str, str]:
     pages.update(error_pages())
     pages.update(schemas_page())
     pages.update(result_schema_copies())
+    pages.update(research_pages())
     return pages
 
 

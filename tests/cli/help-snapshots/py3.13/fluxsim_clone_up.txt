@@ -1,4 +1,5 @@
-usage: fluxsim clone up [-h] [--profile FILE] [--to TARGET]
+usage: fluxsim clone up [-h] [--profile FILE] [--scale F] [--to TARGET]
+                        [--local] [--yes] [--to-opt KEY=VALUE]
                         [--clone-dir CLONE_DIR] [--tick DURATION]
                         [--pace PACE] [--behind {wait,fail}] [--ticks N |
                         --until T] [--state-dir STATE_DIR] [-j]
@@ -8,10 +9,13 @@ Run the bundle's genesis itself (the built-in demo world when there is no
 bundle), record its run in the clone, start the clone and keep it running
 until `fluxsim clone stop`, a signal, --ticks or --until; with neither of the
 last two it needs a --pace other than max. A target (--to) receives each tick
-only after the tick is committed in the clone directory, one JSON line per
-row, naming its stream, tick and columns; a file ends with a progress line
-naming its last tick and the head through it, and `clone resume --to FILE`
-refuses a file the clone's leaves do not match.
+only after the tick is committed in the clone directory: standard output and a
+file get one JSON line per row, naming its stream, tick and columns, and a
+file ends with a progress line naming its last tick and the head through it;
+`kafka:HOST:PORT` (with --to-opt) gets one transaction a tick that holds the
+rows and the clone's progress; --local starts a Kafka broker in Docker for the
+run and removes it afterwards. `clone resume --to` refuses a file or a
+progress record that the clone's leaves do not match.
 
 examples:
   # run the genesis, then keep a clone going: one world hour per wall second
@@ -23,6 +27,10 @@ examples:
   # the same into a file, which ends in a line naming the last tick and its head
   fluxsim clone up ./library --clone-dir ./clone --ticks 30 --to ./rows.ndjson
 
+  # the same into a Kafka broker that Docker runs for this run and removes after it
+  fluxsim clone up ./bundle --profile profile.yaml --ticks 30 --local \
+      --to-opt audience=internal
+
 arguments:
   bundle                a bundle directory with a continuation block (default:
                         the built-in demo world)
@@ -32,11 +40,50 @@ options:
   --profile FILE        the profile document the bundle's Simulation pins, as
                         fluxsim run --profile takes it: a bundle that fluxsim
                         init wrote from a profile needs it
+  --scale F             the size of the genesis run, as fluxsim run --scale F:
+                        F multiplies every emit's rows and the span of every
+                        integer or decimal key column that declares a range,
+                        together (above 0, at most 1000000; 1 changes nothing)
   --to TARGET           where rows go besides the clone directory: - for
-                        standard output or a file path; each tick is relayed
-                        once it is committed, one JSON line per row naming its
-                        stream, tick and columns (a Kafka target is not built
-                        yet)
+                        standard output, a file path, or kafka:HOST:PORT; each
+                        tick is relayed once it is committed. A file or
+                        standard output gets one JSON line per row naming its
+                        stream, tick and columns. Kafka gets one transaction a
+                        tick, holding the rows of every stream and the clone's
+                        progress on its own compacted topic. It needs --to-opt
+                        audience=internal or audience=external, and a bundle
+                        whose Simulation pins a profile: a run that pins none,
+                        such as the built-in demo world, has no privacy grade
+                        and is refused with FLX-3512
+  --local               start one Apache Kafka broker in Docker for this run,
+                        in place of --to kafka:HOST:PORT, and remove it when
+                        the run ends. It publishes one port on 127.0.0.1
+                        (Docker picks the host port), runs a pinned image on a
+                        network of its own, mounts nothing, takes plaintext
+                        with no login (a container on another network can
+                        still connect to the published port by the broker's
+                        container address), and is started only after the
+                        commands are shown and you agree (or --yes).
+                        Everything --to kafka: needs still applies: --to-opt
+                        audience=, and a bundle whose Simulation pins a
+                        profile with --profile FILE (the built-in demo world
+                        is refused). Settings for a login, TLS, a registry or
+                        more than one replica are refused. Needs Docker on a
+                        local unix socket (Linux or macOS) and the [kafka]
+                        extra; the broker is gone when the run ends, so the
+                        clone cannot be resumed against it
+  --yes                 agree to the commands --local shows, and do not ask
+                        (needed where there is no terminal)
+  --to-opt KEY=VALUE    a setting of a Kafka --to target, repeatable, as
+                        --sink-opt of fluxsim run takes them (audience=,
+                        topic-prefix=, key.EXPOSE=, timestamp.EXPOSE=,
+                        retention=, replication-factor=, sasl-username-
+                        env=VAR); commit-every is read and ignored, since a
+                        tick is one transaction; also progress-topic=NAME
+                        (default: one made from the clone's id) and
+                        profile=FILE (the profile an external audience is held
+                        to). Never a password: pass the name of an environment
+                        variable
   --clone-dir CLONE_DIR
                         the new directory the clone lives in (default:
                         clones/<simulation name> in the state directory)

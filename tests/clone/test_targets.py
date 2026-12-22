@@ -221,9 +221,12 @@ def test_a_new_run_refuses_a_file_that_already_holds_rows(
         open_target(str(out))
 
 
-def test_a_kafka_target_is_not_built_yet(tmp_path: Path) -> None:
-    with pytest.raises(CloneUsageError, match="kafka: is not built yet"):
+def test_a_kafka_target_is_checked_before_anything_is_contacted(tmp_path: Path) -> None:
+    from flux_engine.core.errors import FluxError
+
+    with pytest.raises(FluxError) as caught:
         open_target("kafka:localhost:9092")
+    assert caught.value.code.code == "FLX-3504" and "audience" in str(caught.value)
     with pytest.raises(CloneUsageError, match="empty"):
         open_target("")
 
@@ -294,10 +297,8 @@ def test_a_dangling_link_is_not_made_into_a_file(tmp_path: Path) -> None:
 # -- what counts as a target that is not built --------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "spec", ["kafka:localhost:9092", "http://example.org/x", "s3://bucket/key"]
-)
-def test_only_a_kafka_or_a_scheme_form_is_a_target_that_is_not_built(spec: str) -> None:
+@pytest.mark.parametrize("spec", ["http://example.org/x", "s3://bucket/key"])
+def test_only_a_scheme_form_is_a_target_that_is_not_built(spec: str) -> None:
     with pytest.raises(TargetRefused, match="is not built yet"):
         open_target(spec)
 

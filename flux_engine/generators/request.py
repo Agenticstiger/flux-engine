@@ -4,11 +4,18 @@
 
 """What a generator plugin is handed: the request, and the statement it must give back (ADR 0032).
 
-A plugin is a plain object with two methods::
+A plugin is a plain object with two methods, and a third when its bundle declares its model by a
+full descriptor::
 
     class Generator:
         def statement(self, request) -> Mapping[str, Any]: ...
         def generate(self, request, start, stop) -> Sequence[Sequence[Any]]: ...
+        def load_model(self, data: bytes) -> None: ...
+
+``load_model`` is called once, after the statement is checked and before any ``generate``, with
+the model's bytes as the engine read them from the store the command names (ADR 0042 section 4
+step 3). It reads the model from memory, as ``safetensors.torch.load(data)`` or
+``onnxruntime.InferenceSession(data)`` do: the plugin never opens a file in its sandbox.
 
 ``statement`` says, before any row is drawn, what the run rests on. It returns a mapping shaped
 as the bundle declares it::

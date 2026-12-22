@@ -34,6 +34,7 @@ __all__ = [
     "read_header",
     "write_frame",
     "write_header",
+    "write_payload",
 ]
 
 #: The most bytes of a JSON header the parent sends to the child: a request holds one canonical text
@@ -112,6 +113,19 @@ def write_frame(stream: IO[bytes], data: bytes, limit: int) -> None:
     if len(data) > limit:
         raise FrameError(f"a frame holds {len(data)} bytes; the bound is {limit}")
     stream.write(_LENGTH.pack(len(data)) + data)
+    stream.flush()
+
+
+def write_payload(stream: IO[bytes], data: bytes, limit: int) -> None:
+    """Write one frame of raw bytes of at most *limit*, its length and its bytes apart, and flush.
+
+    The same frame as :func:`write_frame`, written in two calls so a large body is never copied to
+    put its length in front of it.
+    """
+    if len(data) > limit:
+        raise FrameError(f"a frame holds {len(data)} bytes; the bound is {limit}")
+    stream.write(_LENGTH.pack(len(data)))
+    stream.write(data)
     stream.flush()
 
 

@@ -71,12 +71,21 @@ from flux_engine.cli.commands.accuracy import (
 )
 from flux_engine.cli.commands.accuracy import _require_rfc3339 as _require_rfc3339
 from flux_engine.cli.commands.apply import _cmd_apply
+from flux_engine.cli.commands.boundary import (
+    _cmd_boundary_commit,
+    _cmd_boundary_count,
+    check_boundary_commit_options,
+    check_boundary_count_options,
+)
 from flux_engine.cli.commands.calibrate import _cmd_calibrate, check_fit_options
 from flux_engine.cli.commands.clone import (
+    _cmd_clone_entry,
     _cmd_clone_export,
     _cmd_clone_fork,
     _cmd_clone_gc,
+    _cmd_clone_head,
     _cmd_clone_pause,
+    _cmd_clone_prove,
     _cmd_clone_replay,
     _cmd_clone_resume,
     _cmd_clone_speed,
@@ -281,6 +290,10 @@ def _check_options(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
         check_statement_options(args, _children(parser)["verify"])
     if args.command == "validate":
         check_validate_options(args, _children(parser)["validate"])
+    if args.command == "boundary" and args.boundary_command == "commit":
+        check_boundary_commit_options(args, _children(_children(parser)["boundary"])["commit"])
+    if args.command == "boundary" and args.boundary_command == "count":
+        check_boundary_count_options(args, _children(_children(parser)["boundary"])["count"])
     if args.command == "calibrate":
         check_fit_options(args, _children(parser)["calibrate"])
 
@@ -371,6 +384,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "resume": _cmd_clone_resume,
             "status": _cmd_clone_status,
             "replay": _cmd_clone_replay,
+            "entry": _cmd_clone_entry,
             "verify": _cmd_clone_verify,
             "export": _cmd_clone_export,
             "fork": _cmd_clone_fork,
@@ -381,12 +395,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "speed": _cmd_clone_speed,
             "stop": _cmd_clone_stop,
             "tui": _cmd_clone_tui,
+            "prove": _cmd_clone_prove,
+            "head": _cmd_clone_head,
         }
+        if args.clone_command == "entry" and getattr(args, "entry_command", None) != "add":
+            _children(_children(parser)["clone"])["entry"].error(
+                "clone entry requires a subcommand: add"
+            )
         if args.clone_command in clone_dispatch:
             return _run_command(clone_dispatch[args.clone_command], args)
         _children(parser)["clone"].error(
-            "clone requires a subcommand: start, step, resume, status, replay, verify, export, "
-            "fork, gc, try, up, pause, speed, stop, tui"
+            "clone requires a subcommand: start, step, resume, status, replay, entry, verify, "
+            "export, fork, gc, try, up, pause, speed, stop, tui, prove, head"
         )
 
     if args.command == "accuracy":
@@ -403,6 +423,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if args.command == "forecast":
         return _run_forecast(args, parser)
+
+    if args.command == "boundary":
+        if args.boundary_command == "commit":
+            _check_options(args, parser)
+            return _run_command(_cmd_boundary_commit, args)
+        if args.boundary_command == "count":
+            _check_options(args, parser)
+            return _run_command(_cmd_boundary_count, args)
+        _children(parser)["boundary"].error("boundary requires a subcommand: commit, count")
 
     if args.command == "gate":
         if args.gate_command == "conform":

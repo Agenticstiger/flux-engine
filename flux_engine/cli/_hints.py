@@ -51,8 +51,9 @@ def _carried(args: argparse.Namespace, *names: str) -> List[str]:
     ``plan --simulation-id X`` names the Simulation; ``apply`` re-executes the
     pipeline and refuses a bundle of several Simulations without it, so a hint that
     dropped the flag was a command that fails. A committed slice goes the same way
-    from ``verify`` to ``ship``. Keys do not: argparse has already read them into
-    bytes, and a record signed without one says so.
+    from ``verify`` to ``ship``, with the bound it was read under, since a slice
+    that needed a raised ``--max-slice-bytes`` is refused without it. Keys do not:
+    argparse has already read them into bytes, and a record signed without one says so.
     """
     carried: List[str] = []
     for name in names:
@@ -60,6 +61,8 @@ def _carried(args: argparse.Namespace, *names: str) -> List[str]:
         flag = "--" + name.replace("_", "-")
         if isinstance(value, str) and value:
             carried += [flag, shlex.quote(value)]
+        elif isinstance(value, int) and not isinstance(value, bool):
+            carried += [flag, str(value)]
         elif isinstance(value, (list, tuple)):
             for item in value:
                 carried += [flag, shlex.quote(str(item))]
@@ -80,7 +83,7 @@ def next_steps(stage: str, args: argparse.Namespace, artifacts: Mapping[str, Any
     state = ["--state-dir", shlex.quote(state_dir)] if state_dir else []
     raw_id = _run_id(stage, args, artifacts)
     run_id = shlex.quote(raw_id) if raw_id else None
-    slices = _carried(args, "committed_slice")
+    slices = _carried(args, "committed_slice", "max_slice_bytes")
     ship = [
         _command("ship", where, "--run-id", run_id or "<runId>", *state, "-o", _OUT, *slices),
     ]

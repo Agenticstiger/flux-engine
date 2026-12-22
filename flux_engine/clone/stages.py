@@ -18,6 +18,7 @@ signal), so ``up`` runs to a stop condition inside a call or, detached, as a chi
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -27,7 +28,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Union
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Union
 
 from flux_engine.api.clone import (
     CloneReach,
@@ -47,7 +48,9 @@ __all__ = [
     "Glance",
     "Reading",
     "UpOptions",
+    "check_ttl",
     "control_stage",
+    "entry_stage",
     "export_stage",
     "fork_stage",
     "gc_stage",
@@ -57,6 +60,7 @@ __all__ = [
     "parse_pace",
     "peek_stage",
     "reading_of",
+    "recorded_state_dir",
     "resume_stage",
     "status_artifacts",
     "status_stage",
@@ -75,6 +79,9 @@ _DEMO_NAME = "demo-world"
 #: a running clone may wait (:data:`~flux_engine.clone.control.MAX_WAIT_SECONDS`), since the child
 #: runs the genesis before it says anything.
 _DETACH_WAIT_SECONDS = MAX_WAIT_SECONDS
+#: What a detached ``--local`` start adds to that wait: the child may pull the image (600 s), run
+#: four docker calls (60 s each) and wait for the broker (90 s) before it acknowledges.
+_LOCAL_BROKER_WAIT_SECONDS = 600.0 + 4 * 60.0 + 90.0
 _NAME = re.compile(r"[^A-Za-z0-9._-]+")
 #: The longest default clone directory name, well inside every file system's limit for one part.
 _NAME_LENGTH = 64
@@ -105,11 +112,12 @@ def try_stage(
     rows: int = 3,
     tick: Optional[str] = None,
     profile: Union[str, Path, None] = None,
+    scale: Any = None,
 ) -> StageResult:
     """``clone try``: *ticks* ticks of *bundle* (the built-in demo world when ``None``), then gone.
 
     *profile* is the profile document the bundle's Simulation pins, when it pins one, as ``run``
-    takes it; the demo world pins none.
+    takes it; the demo world pins none. *scale* sizes the genesis as ``run`` takes it (``--scale``).
     """
 
     def work() -> StageResult:
@@ -119,7 +127,12 @@ def try_stage(
         if profile is not None and bundle is None:
             raise CloneUsageError(_NO_PROFILE_FOR_DEMO)
         report = try_clone(
-            bundle, ticks=ticks, rows=rows, tick_ms=parse_tick(tick), profile=profile
+            bundle,
+            ticks=ticks,
+            rows=rows,
+            tick_ms=parse_tick(tick),
+            profile=profile,
+            scale=scale,
         )
         document = report.as_document()
         document["ticks"] = tuple(
@@ -171,7 +184,7 @@ def reading_of(clone_dir: Union[str, Path]) -> Reading:
     from flux_engine.clone.control import observed_liveness, read_live
     from flux_engine.clone.run import clone_status
 
-    # One full open of the directory: the status. The badge reads only what the source names.
+    # One full open of the directory: the status. The badge reads the run's files the source names.
     held = clone_status(clone_dir)
     state, note = observed_liveness(clone_dir)
     recorded = read_live(clone_dir)
@@ -352,6 +365,44 @@ def fork_stage(
     return _guarded("clone-fork", work)
 
 
+def entry_stage(
+    clone_dir: Union[str, Path],
+    *,
+    parameter: str,
+    group: Optional[Mapping[str, str]] = None,
+    value: Any,
+    bundle_dir: Union[str, Path, None] = None,
+    state_dir: Union[str, Path, None] = None,
+) -> StageResult:
+    """``clone entry add``: give a clone no process runs an entry, from its next tick.
+
+    ``artifacts`` is the :meth:`~flux_engine.clone.run.EntryReport.as_document` of the report. A
+    refused entry, which writes nothing, is exit code 1 with the kernel's reason.
+    """
+
+    def work() -> StageResult:
+        from flux_engine.clone.run import add_entry
+
+        report = add_entry(
+            clone_dir,
+            parameter,
+            {} if group is None else group,
+            value,
+            bundle_dir=bundle_dir,
+            state_dir=state_dir,
+        )
+        if report.verdict.entry is None:
+            return StageResult(
+                stage="clone-entry-add",
+                exit_code=1,
+                _artifacts=report.as_document(),
+                stderr=f"clone: refused: {report.verdict.reason}",
+            )
+        return StageResult(stage="clone-entry-add", exit_code=0, _artifacts=report.as_document())
+
+    return _guarded("clone-entry-add", work)
+
+
 def gc_stage(paths: Sequence[Union[str, Path]], *, dry_run: bool = False) -> StageResult:
     """``clone gc``: remove the forks under *paths* whose expiry has passed.
 
@@ -365,6 +416,24 @@ def gc_stage(paths: Sequence[Union[str, Path]], *, dry_run: bool = False) -> Sta
         return StageResult(stage="clone-gc", exit_code=0, _artifacts=report.as_document())
 
     return _guarded("clone-gc", work)
+
+
+def check_ttl(ttl: Optional[str]) -> None:
+    """Refuse, as a :class:`CloneUsageError`, a fork *ttl* that ``clone fork`` would refuse."""
+    from flux_engine.clone.fork import check_ttl as check
+
+    check(ttl)
+
+
+def recorded_state_dir(clone_dir: Union[str, Path]) -> Optional[str]:
+    """The state directory the clone's ``source.json`` names for its recorded run, as written; ``None`` for none.
+
+    It reads that one file, through the directory's size cap and without following a link.
+    """
+    from flux_engine.clone.directory import read_source_file
+
+    named = read_source_file(clone_dir).get("stateDir")
+    return None if named is None else str(named)
 
 
 def list_stage(
@@ -512,6 +581,7 @@ def resume_stage(
     state_dir: Union[str, Path, None] = None,
     to: Optional[str] = None,
     foreground: bool = False,
+    to_options: Optional[Mapping[str, str]] = None,
 ) -> StageResult:
     """``clone resume``, told apart by the directory's writer lock.
 
@@ -520,8 +590,9 @@ def resume_stage(
     from genesis) and stepped to *ticks* or *until*, one of which it needs: a clone that runs on
     is started with ``up``, detached.
 
-    *bundle*, *state_dir* and *to* (where rows go besides the clone directory: ``-`` or a file) are
-    for a clone no process runs, and *foreground* lets that run go on with no stop condition. It is
+    *bundle*, *state_dir* and *to* (where rows go besides the clone directory: ``-``, a file or
+    ``kafka:HOST:PORT``, with *to_options* for the last) are for a clone no process runs, and
+    *foreground* lets that run go on with no stop condition. It is
     for ``fluxsim clone resume`` itself, a process that takes the signals and the control file, and
     is not a facade keyword.
     """
@@ -537,6 +608,7 @@ def resume_stage(
                 name
                 for name, given in (
                     ("to", to is not None),
+                    ("to_options", bool(to_options)),
                     ("bundle", bundle is not None),
                     ("behind", behind is not None),
                     ("state_dir", state_dir is not None),
@@ -558,7 +630,13 @@ def resume_stage(
                 "clone_up(detach=True), because a clone that runs on is never run inside a call"
             )
         stop_at = None if until is None else parse_instant(until)
-        sink = None if to is None else _open_resume_target(to, clone_dir, state_dir)
+        if to_options and to is None:
+            raise CloneUsageError("--to-opt is for a target: give --to kafka:HOST:PORT")
+        sink = (
+            None
+            if to is None
+            else _open_resume_target(to, clone_dir, state_dir, to_options, bundle)
+        )
         try:
             report = resume_clone(
                 clone_dir,
@@ -580,7 +658,11 @@ def resume_stage(
 
 
 def _open_resume_target(
-    to: str, clone_dir: Union[str, Path], state_dir: Union[str, Path, None]
+    to: str,
+    clone_dir: Union[str, Path],
+    state_dir: Union[str, Path, None],
+    to_options: Optional[Mapping[str, str]] = None,
+    bundle: Union[str, Path, None] = None,
 ) -> Any:
     """The target *to* for a resumed clone, naming columns from the clone's recorded run."""
     from flux_engine.clone.directory import CloneDirectory
@@ -596,6 +678,9 @@ def _open_resume_target(
         to,
         clone_dir=clone_dir,
         columns_of=lambda stream: stream_columns(state, str(run_id), stream),
+        options=to_options,
+        bundle=bundle,
+        state_dir=state_dir,
     )
 
 
@@ -681,16 +766,21 @@ def _demo_clone_name() -> str:
     return (_safe_name(named[0]) if len(named) == 1 else "") or _DEMO_NAME
 
 
-def _genesis_run(bundle: Path, state: Path, profile: Union[str, Path, None] = None) -> str:
+def _genesis_run(
+    bundle: Path,
+    state: Path,
+    profile: Union[str, Path, None] = None,
+    scale: Any = None,
+) -> str:
     """Plan and apply *bundle* into *state*; the run's id, or its refusal raised.
 
     *profile* is the profile document the Simulation pins, when it pins one, as ``fluxsim run
-    --profile`` takes it.
+    --profile`` takes it. *scale* sizes the run as ``fluxsim run --scale`` does.
     """
     from flux_engine.core.errors import get
     from flux_engine.stages.run import run
 
-    result = run(bundle, state_dir=state, profile=profile)
+    result = run(bundle, state_dir=state, profile=profile, scale=scale)
     if not result.success:
         if result.error_code:
             code = get(result.error_code)
@@ -909,6 +999,14 @@ class _UpRequest:
     to: Optional[str]
     profile: Union[str, Path, None]
     foreground: bool
+    #: The size of the genesis run (``--scale``): text, a number or ``None``; ``_check_up`` reads it once.
+    scale: Any = None
+    #: The ``--to-opt`` pairs of a Kafka target.
+    to_options: Optional[Mapping[str, str]] = None
+    #: ``--local``: a Kafka broker in Docker for this run, in place of ``--to``.
+    local: bool = False
+    #: Asked with the text of what ``--local`` will start; ``True`` to go on. ``None`` refuses.
+    confirm_local: Optional[Callable[[str], bool]] = None
 
 
 @dataclass(frozen=True)
@@ -919,6 +1017,8 @@ class _UpPlan:
     stop_at: Optional[int]
     state: Path
     target: Path
+    #: The genesis run's size as the plan records it (plain text), or ``None`` when it was given none.
+    scale: Optional[str] = None
 
 
 def _require_a_stop(request: _UpRequest) -> None:
@@ -948,8 +1048,9 @@ def _require_a_stop(request: _UpRequest) -> None:
 def _check_up(request: _UpRequest) -> _UpPlan:
     """Everything about *request* that can be refused before the genesis run, refused.
 
-    The stop condition's form, the pace, the tick, the profile, an ``until`` at or before the demo
-    world's G, and the clone directory (new or empty, and its owner and mode).
+    The stop condition's form, the pace, the tick, the profile, the size of the genesis (``FLX-3405``
+    for one that is no size), an ``until`` at or before the demo world's G, and the clone directory
+    (new or empty, and its owner and mode).
     """
     from flux_engine.clone.demo import DEMO_G_MS
     from flux_engine.clone.directory import check_start_directory
@@ -968,6 +1069,36 @@ def _check_up(request: _UpRequest) -> _UpPlan:
         raise CloneUsageError(f"behind is wait or fail, not {request.behind!r}")
     if request.profile is not None and request.bundle is None:
         raise CloneUsageError(_NO_PROFILE_FOR_DEMO)
+    if request.local and request.to is not None:
+        raise CloneUsageError(
+            "--local and --to are two ways to name the target; give one (--local starts a "
+            "broker of its own)"
+        )
+    if request.local and request.confirm_local is None:
+        raise CloneUsageError(
+            "--local starts a Docker container, and nothing was given to ask whether that is "
+            "wanted: use the command line, which asks, or --yes"
+        )
+    if request.local and request.bundle is None:
+        raise CloneUsageError(
+            "--local sends a clone's rows to a Kafka broker, and the built-in demo world has no "
+            "privacy grade, so the audience gate would refuse it (FLX-3512): give a bundle whose "
+            "Simulation pins a profile, and --profile FILE"
+        )
+    if request.local:
+        for name, value in sorted((request.to_options or {}).items()):
+            if _local_broker_cannot_take(name, value):
+                raise CloneUsageError(
+                    f"--to-opt {name} is for a broker of your own: --local starts one node that "
+                    "takes plaintext with no login"
+                )
+    if request.to_options and request.to is None and not request.local:
+        raise CloneUsageError("--to-opt is for a target: give --to kafka:HOST:PORT (or --local)")
+    sized = None
+    if request.scale is not None:
+        from flux_engine.core.sizing import parse_scale, scale_text
+
+        sized = scale_text(parse_scale(request.scale))
     stop_at = None if request.until is None else parse_instant(request.until)
     if stop_at is not None and request.bundle is None:
         check_until_after_g(stop_at, DEMO_G_MS)
@@ -976,7 +1107,7 @@ def _check_up(request: _UpRequest) -> _UpPlan:
     target = Path(request.clone_dir) if request.clone_dir is not None else state / "clones" / named
     _require_new_directory(target)
     check_start_directory(target)
-    return _UpPlan(tick_ms=tick_ms, stop_at=stop_at, state=state, target=target)
+    return _UpPlan(tick_ms=tick_ms, stop_at=stop_at, state=state, target=target, scale=sized)
 
 
 def up_stage(
@@ -993,6 +1124,10 @@ def up_stage(
     to: Optional[str] = None,
     profile: Union[str, Path, None] = None,
     foreground: bool = False,
+    scale: Any = None,
+    to_options: Optional[Mapping[str, str]] = None,
+    local: bool = False,
+    confirm_local: Optional[Callable[[str], bool]] = None,
 ) -> StageResult:
     """``clone up``: run *bundle*'s genesis, then start a clone of that run.
 
@@ -1001,15 +1136,24 @@ def up_stage(
     *detach* it is started as a child process (``fluxsim clone up``) and the call returns once the
     child has acknowledged its first request slot; from then on the clone is steered through its
     control file. A clone with neither *ticks* nor *until* needs a pace other than ``max``.
-    *profile* is the profile document the bundle's Simulation pins, when it pins one.
+    *profile* is the profile document the bundle's Simulation pins, when it pins one. *scale* sizes
+    the genesis run as ``fluxsim run --scale`` does: every emit's rows and every key column's span
+    move together, so the clone is made of the larger world and reaches the same key checks.
 
     Everything that can be checked before the genesis run is: the stop condition's form, the pace,
-    the tick, the profile, an ``until`` at or before the demo world's G, the target, and that the
-    clone directory is new or empty and its user's.
+    the tick, the profile, the scale, an ``until`` at or before the demo world's G, the target, and
+    that the clone directory is new or empty and its user's.
 
-    *to* names where rows go besides the clone directory (``-`` for standard output, or a file),
+    *to* names where rows go besides the clone directory (``-`` for standard output, a file, or
+    ``kafka:HOST:PORT`` with *to_options*, the target's ``--to-opt`` pairs),
     and *foreground* lets the clone run with no stop condition: it is for ``fluxsim clone up``
     itself, a process that takes the signals and the control file, and is not a facade keyword.
+
+    *local* starts one Kafka broker in Docker for the run, in place of *to*, and removes it when the
+    run ends (:mod:`flux_engine.clone._local_broker`); *to_options* are the Kafka target's. Nothing
+    is started until *confirm_local* has been shown what will run and answers ``True``, and a call
+    with no *confirm_local* is refused. Like *to*, it is for the command line and Python, and no
+    facade or MCP call takes it.
     """
     request = _UpRequest(
         bundle,
@@ -1024,6 +1168,10 @@ def up_stage(
         to,
         profile,
         foreground,
+        scale,
+        to_options,
+        local,
+        confirm_local,
     )
     return _guarded("clone-up", lambda: _up(request))
 
@@ -1036,31 +1184,148 @@ def _up(request: _UpRequest) -> StageResult:
     plan = _check_up(request)
     if request.detach:
         return _detached(request, plan)
-    # Opened before the genesis run: a target that cannot be used refuses before any work.
-    sink = None if request.to is None else open_target(request.to)
+    # Opened before the genesis run: a target that cannot be used refuses before any work. A local
+    # broker has no address yet, so its target is opened for the options and the gate, and again
+    # when the broker is up.
+    sink = _first_target(request, open_target)
+    broker: Any = None
+    signals = contextlib.ExitStack()
     try:
         source = _demo_bundle(plan.state) if request.bundle is None else Path(request.bundle)
-        run_id = _genesis_run(source, plan.state, request.profile)
+        run_id = _genesis_run(source, plan.state, request.profile, plan.scale)
+        if sink is not None:
+            # A target that reaches another system refuses a run it may not carry before the
+            # clone is made, so the refusal leaves the run and no clone directory.
+            preflight = getattr(sink, "preflight", None)
+            if callable(preflight):
+                preflight(source, plan.state, run_id)
+        if request.local:
+            # After the gate: a run the target would refuse starts no container.
+            from flux_engine.clone._local_broker import terminate_as_exit
+
+            signals.enter_context(terminate_as_exit())
+            # Assigned before it starts, so the finally below removes it whenever it is cut short.
+            broker, broker_plan = _confirmed_local_broker(request)
+            broker.start(broker_plan)
+            sink.close()
+            sink = open_target(f"kafka:{broker.address}", options=request.to_options)
         if sink is not None:
             sink.columns_of = lambda stream: stream_columns(plan.state, run_id, stream)
-        report = start_clone(
-            source,
-            run_id=run_id,
-            state_dir=plan.state,
-            clone_dir=plan.target,
-            tick_ms=plan.tick_ms,
-            pace=request.pace or "max",
-            ticks=request.ticks,
-            to=plan.stop_at,
-            behind=request.behind or "wait",
-            relay=sink,
-        )
+        try:
+            report = start_clone(
+                source,
+                run_id=run_id,
+                state_dir=plan.state,
+                clone_dir=plan.target,
+                tick_ms=plan.tick_ms,
+                pace=request.pace or "max",
+                ticks=request.ticks,
+                to=plan.stop_at,
+                behind=request.behind or "wait",
+                relay=sink,
+            )
+        except (FluxError, CloneError) as error:
+            # Only a target that binds to the clone (the Kafka target) refuses after the clone is made.
+            if (
+                sink is None
+                or not callable(getattr(sink, "bind", None))
+                or not plan.target.exists()
+            ):
+                raise
+            raise _where_the_clone_is(error, plan.target, request) from None
     finally:
-        if sink is not None:
-            sink.close()
+        try:
+            if sink is not None:
+                sink.close()
+        finally:
+            try:
+                if broker is not None:
+                    # After the target is closed, so the producer is not left talking to a broker that
+                    # is gone; and whatever the close did, the broker is removed.
+                    broker.remove()
+            finally:
+                signals.close()
     document = report.as_document()
     document.update({"cloneDir": str(plan.target), "runId": run_id})
+    if plan.scale is not None:
+        # Present only for a sized start, so the document of an unsized one is what it was.
+        document["scale"] = plan.scale
     return StageResult(stage="clone-up", exit_code=0, _artifacts=document)
+
+
+_LOCAL_FIRST_ADDRESS = "kafka:127.0.0.1:9092"
+
+
+def _local_broker_cannot_take(name: str, value: str) -> bool:
+    """Whether the ``--to-opt`` *name* asks for something the local broker does not have.
+
+    A login, TLS, a registry, and more replicas than its one node.
+    """
+    if name == "replication-factor":
+        return value.strip() != "1"
+    return (
+        name == "security-protocol"
+        or name.startswith(("sasl-", "mtls-", "oauth-", "ssl-"))
+        or name == "registry"
+        or name.startswith("registry-")
+    )
+
+
+def _first_target(request: "_UpRequest", open_target: Callable[..., Any]) -> Any:
+    """The target a request names, opened and checked, with nothing contacted; ``None`` for none.
+
+    For ``--local`` it is the Kafka target at a stand-in address: the options and the audience
+    gate are checked with it, before any broker is started.
+    """
+    if request.local:
+        return open_target(_LOCAL_FIRST_ADDRESS, options=request.to_options)
+    if request.to is None:
+        return None
+    return open_target(request.to, options=request.to_options)
+
+
+def _confirmed_local_broker(request: "_UpRequest", *, detached: bool = False) -> Any:
+    """The broker of ``--local`` and what it will do, once Docker is there and it is agreed.
+
+    Nothing is started. A detached start asks here, in the process the person is at, and the child
+    that runs the clone starts the broker, with a name of its own: the text shows ``<run>`` where
+    that name will be.
+    """
+    from flux_engine.clone._local_broker import LocalBroker
+
+    if request.confirm_local is None:
+        raise CloneUsageError(
+            "--local starts a Docker container, and nothing was given to ask whether that is "
+            "wanted: use the command line, which asks, or --yes"
+        )
+    broker = LocalBroker()
+    plan = broker.prepare()
+    text = plan.text.replace(broker.run, "<run>") if detached else plan.text
+    if not request.confirm_local(text):
+        raise CloneUsageError(
+            "not started: the local broker was declined, and no container was started"
+        )
+    return broker, plan
+
+
+def _where_the_clone_is(error: Exception, target: Path, request: "_UpRequest") -> Exception:
+    """*error* with where the clone is and how to go on, when a target refused it after the clone was made.
+
+    The clone is valid and resumable (a refusal at the target leaves it at the tick it had), and
+    running ``up`` into the same directory again would be refused as not empty.
+    """
+    if request.local:
+        # The broker was removed with the run, and a resume with --local is refused.
+        again = (
+            f"fluxsim clone resume {target} --ticks N --to kafka:HOST:PORT (and the same --to-opt) "
+            "on a broker of your own; the local broker is gone"
+        )
+    else:
+        again = f"fluxsim clone resume {target} --ticks N --to {request.to} (and the same --to-opt)"
+    said = f"the clone was made at {target} and holds what it had; after the cause is dealt with: {again}"
+    if isinstance(error, FluxError):
+        return FluxError(error.code, f"{error.detail}; {said}" if error.detail else said)
+    return type(error)(f"{error}; {said}")
 
 
 def _bundle_facts(bundle: Union[str, Path, None], profile: Union[str, Path, None]) -> Any:
@@ -1115,6 +1380,7 @@ class UpOptions:
     pace: Optional[str] = None
     state_dir: Union[str, Path, None] = None
     profile: Union[str, Path, None] = None
+    scale: Any = None
 
 
 def up_plan_stage(
@@ -1128,7 +1394,12 @@ def up_plan_stage(
     is possible here), and that *bundle* opens or is the demo world. The artifacts name the clone
     directory and state directory, the tick length, the world (``demo`` or ``bundle``), the digest
     of what the clone would be made of (``bundleDigest``), its ``badge`` and the digest of the
-    profile it is made with (``profileDigest``, ``None`` when the bundle pins none). A surface
+    profile it is made with (``profileDigest``, ``None`` when the bundle pins none) and the size of
+    its genesis (``scale``, plain text, ``None`` when it is given none) and the rows its emits
+    declare at that size (``declaredRows``; the genesis holds more, since the tables derived from a
+    history are not declared). The bundle is resolved and scaled to take that, so a size the world
+    cannot hold (a key column left fewer than two values, a layout left too small) is refused here
+    with the code the genesis would refuse it with, and nothing is planned or written. A surface
     that shows a plan before it starts one calls this.
     """
     chosen = options or UpOptions()
@@ -1147,11 +1418,13 @@ def up_plan_stage(
             None,
             chosen.profile,
             False,
+            chosen.scale,
         )
         plan = _check_up(request)
         _require_detach_possible()
         _fluxsim()
         digest, badge, profile_digest = _bundle_facts(bundle, chosen.profile)
+        declared = _declared_rows(bundle, plan.scale)
         return StageResult(
             stage="clone-up-plan",
             exit_code=0,
@@ -1163,10 +1436,33 @@ def up_plan_stage(
                 "bundleDigest": digest,
                 "badge": badge,
                 "profileDigest": profile_digest,
+                "scale": plan.scale,
+                "declaredRows": declared,
             },
         )
 
     return _guarded("clone-up-plan", work)
+
+
+def _declared_rows(bundle: Union[str, Path, None], scale: Optional[str]) -> int:
+    """The rows the emits of *bundle* (the demo world when ``None``) declare at *scale*.
+
+    Nothing is planned, drawn or kept: the bundle is resolved and scaled, so a size the world cannot
+    hold is refused here with the code the genesis would refuse it with. The genesis holds more than
+    this, since the tables derived from a history are not declared (about twice as many for the
+    demo world), and a history can hold fewer than it declares.
+    """
+    import tempfile
+
+    from flux_engine.stages.pipeline import declared_rows_at
+
+    if bundle is not None:
+        return declared_rows_at(bundle, scale)
+    from flux_engine.clone.demo import save_demo
+
+    with tempfile.TemporaryDirectory(prefix="fluxsim-size-") as held:
+        save_demo(Path(held) / "bundle")
+        return declared_rows_at(Path(held) / "bundle", scale)
 
 
 def _require_new_directory(target: Path) -> None:
@@ -1203,13 +1499,21 @@ def _detached_argv(request: _UpRequest, plan: _UpPlan) -> List[str]:
         ("--profile", None if request.profile is None else str(request.profile)),
         ("--ticks", None if request.ticks is None else str(request.ticks)),
         ("--until", request.until),
+        ("--scale", plan.scale),
     ):
         if value is not None:
             argv.append(f"{flag}={value}")
+    if request.local:
+        # The person was asked in this process; the child has no terminal, and it starts the
+        # broker, owns it while the clone runs and removes it when it ends.
+        argv += ["--local", "--yes"]
     if request.to is not None:
         if request.to == "-":
             raise CloneUsageError("a detached clone has no standard output to relay rows to")
         argv.append(f"--to={request.to}")
+    if request.to is not None or request.local:
+        for name, value in sorted((request.to_options or {}).items()):
+            argv.append(f"--to-opt={name}={value}")
     if request.bundle is not None:
         # After `--`, so a bundle named like a flag is a path, never a flag.
         argv += ["--", str(request.bundle)]
@@ -1233,11 +1537,29 @@ def _detached(request: _UpRequest, plan: _UpPlan) -> StageResult:
     import tempfile
 
     _require_detach_possible()
+    if request.to is not None and request.to.startswith("kafka:"):
+        # The options are checked here, so a password given by mistake is refused and never
+        # reaches the child's argument list, which the process table shows.
+        from flux_engine.clone.targets import open_target
+
+        open_target(request.to, options=request.to_options).close()
+    if request.local:
+        # Checked and agreed here, where the person is; nothing is started in this process.
+        from flux_engine.clone.targets import open_target
+
+        _first_target(request, open_target).close()
+        _confirmed_local_broker(request, detached=True)
     argv = _detached_argv(request, plan)
     with tempfile.TemporaryFile() as log:
         spawned = time.time_ns()
         process = _spawn_clone_up(argv, log)
-        _await_first_ack(plan.target, process, _DETACH_WAIT_SECONDS, log, spawned)
+        _await_first_ack(
+            plan.target,
+            process,
+            _DETACH_WAIT_SECONDS + (_LOCAL_BROKER_WAIT_SECONDS if request.local else 0.0),
+            log,
+            spawned,
+        )
     return StageResult(
         stage="clone-up",
         exit_code=0,

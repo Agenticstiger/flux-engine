@@ -1,0 +1,3150 @@
+{
+  "description": "Pinned draws for EXPR-SPEC-2 section 6's one-uniform draw over a distribution relative to a parent value. Every threshold, count and value below is computed by tests/generator/relative_draw_reference.py, never typed. Every integer is a decimal string: units are ordinal days for a date and the value divided by 10**exponent for a number; 'p' is a fraction of units; a null value is a row that cannot hold.",
+  "regenerate": "python -m tests.generator.test_relative_draw_vectors",
+  "vectors": [
+    {
+      "name": "difference, bins closed below, every edge holds a value",
+      "covers": [
+        "difference",
+        "lower",
+        "edges-lower"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "0",
+            "5",
+            "10",
+            "15"
+          ],
+          "binWeights": [
+            "1",
+            "2",
+            "3"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "100",
+        "interval": [
+          "90",
+          "130"
+        ]
+      },
+      "thresholds": [
+        "1501199875790165",
+        "4503599627370496",
+        "9007199254740992"
+      ],
+      "counts": [
+        "5",
+        "5",
+        "6"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "100"
+        },
+        {
+          "u": "1",
+          "value": "100"
+        },
+        {
+          "u": "1501199875790164",
+          "value": "104"
+        },
+        {
+          "u": "1501199875790165",
+          "value": "105"
+        },
+        {
+          "u": "4503599627370495",
+          "value": "109"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "110"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "115"
+        }
+      ]
+    },
+    {
+      "name": "difference, bins closed above, every edge holds a value",
+      "covers": [
+        "difference",
+        "upper",
+        "edges-upper"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "0",
+            "5",
+            "10",
+            "15"
+          ],
+          "binWeights": [
+            "1",
+            "2",
+            "3"
+          ],
+          "closed": "upper"
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "100",
+        "interval": [
+          "90",
+          "130"
+        ]
+      },
+      "thresholds": [
+        "1501199875790165",
+        "4503599627370496",
+        "9007199254740992"
+      ],
+      "counts": [
+        "6",
+        "5",
+        "5"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "100"
+        },
+        {
+          "u": "1",
+          "value": "100"
+        },
+        {
+          "u": "1501199875790164",
+          "value": "105"
+        },
+        {
+          "u": "1501199875790165",
+          "value": "106"
+        },
+        {
+          "u": "4503599627370495",
+          "value": "110"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "111"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "115"
+        }
+      ]
+    },
+    {
+      "name": "difference, an explicit lower closure equals the default",
+      "covers": [
+        "difference",
+        "lower"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "0",
+            "5",
+            "10",
+            "15"
+          ],
+          "binWeights": [
+            "1",
+            "2",
+            "3"
+          ],
+          "closed": "lower"
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "100",
+        "interval": [
+          "90",
+          "130"
+        ]
+      },
+      "thresholds": [
+        "1501199875790165",
+        "4503599627370496",
+        "9007199254740992"
+      ],
+      "counts": [
+        "5",
+        "5",
+        "6"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "100"
+        },
+        {
+          "u": "1",
+          "value": "100"
+        },
+        {
+          "u": "1501199875790164",
+          "value": "104"
+        },
+        {
+          "u": "1501199875790165",
+          "value": "105"
+        },
+        {
+          "u": "4503599627370495",
+          "value": "109"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "110"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "115"
+        }
+      ]
+    },
+    {
+      "name": "a bin of weight zero drops out",
+      "covers": [
+        "zero-weight"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "0",
+            "5",
+            "10",
+            "15"
+          ],
+          "binWeights": [
+            "1",
+            "0",
+            "3"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "100",
+        "interval": [
+          "90",
+          "130"
+        ]
+      },
+      "thresholds": [
+        "2251799813685248",
+        "9007199254740992"
+      ],
+      "counts": [
+        "5",
+        "6"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "100"
+        },
+        {
+          "u": "1",
+          "value": "100"
+        },
+        {
+          "u": "2251799813685247",
+          "value": "104"
+        },
+        {
+          "u": "2251799813685248",
+          "value": "110"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "112"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "115"
+        }
+      ]
+    },
+    {
+      "name": "a bin with no value inside the interval drops out",
+      "covers": [
+        "no-value-inside"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "0",
+            "5",
+            "10",
+            "15"
+          ],
+          "binWeights": [
+            "1",
+            "2",
+            "3"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "100",
+        "interval": [
+          "100",
+          "104"
+        ]
+      },
+      "thresholds": [
+        "9007199254740992"
+      ],
+      "counts": [
+        "5"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "100"
+        },
+        {
+          "u": "1",
+          "value": "100"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "102"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "104"
+        }
+      ]
+    },
+    {
+      "name": "bins partly inside the interval keep a scaled weight",
+      "covers": [
+        "partly-inside"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "0",
+            "5",
+            "10",
+            "15"
+          ],
+          "binWeights": [
+            "1",
+            "2",
+            "3"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "100",
+        "interval": [
+          "102",
+          "107"
+        ]
+      },
+      "thresholds": [
+        "3002399751580330",
+        "9007199254740992"
+      ],
+      "counts": [
+        "3",
+        "3"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "102"
+        },
+        {
+          "u": "1",
+          "value": "102"
+        },
+        {
+          "u": "3002399751580329",
+          "value": "104"
+        },
+        {
+          "u": "3002399751580330",
+          "value": "105"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "105"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "107"
+        }
+      ]
+    },
+    {
+      "name": "an interval inside one bin",
+      "covers": [
+        "inside-one-bin"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "0",
+            "5",
+            "10",
+            "15"
+          ],
+          "binWeights": [
+            "1",
+            "2",
+            "3"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "100",
+        "interval": [
+          "106",
+          "108"
+        ]
+      },
+      "thresholds": [
+        "9007199254740992"
+      ],
+      "counts": [
+        "3"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "106"
+        },
+        {
+          "u": "1",
+          "value": "106"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "107"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "108"
+        }
+      ]
+    },
+    {
+      "name": "an interval of one value",
+      "covers": [
+        "inside-one-bin"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "0",
+            "5",
+            "10",
+            "15"
+          ],
+          "binWeights": [
+            "1",
+            "2",
+            "3"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "100",
+        "interval": [
+          "110",
+          "110"
+        ]
+      },
+      "thresholds": [
+        "9007199254740992"
+      ],
+      "counts": [
+        "1"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "110"
+        },
+        {
+          "u": "1",
+          "value": "110"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "110"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "110"
+        }
+      ]
+    },
+    {
+      "name": "no bin left: the interval is past every bin",
+      "covers": [
+        "no-bin-left"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "0",
+            "5",
+            "10",
+            "15"
+          ],
+          "binWeights": [
+            "1",
+            "2",
+            "3"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "100",
+        "interval": [
+          "200",
+          "300"
+        ]
+      },
+      "thresholds": [],
+      "counts": [],
+      "draws": [
+        {
+          "u": "0",
+          "value": null
+        },
+        {
+          "u": "1",
+          "value": null
+        },
+        {
+          "u": "4503599627370496",
+          "value": null
+        },
+        {
+          "u": "9007199254740991",
+          "value": null
+        }
+      ]
+    },
+    {
+      "name": "no bin left: the interval is empty",
+      "covers": [
+        "no-bin-left"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "0",
+            "5",
+            "10",
+            "15"
+          ],
+          "binWeights": [
+            "1",
+            "2",
+            "3"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "100",
+        "interval": [
+          "130",
+          "90"
+        ]
+      },
+      "thresholds": [],
+      "counts": [],
+      "draws": [
+        {
+          "u": "0",
+          "value": null
+        },
+        {
+          "u": "1",
+          "value": null
+        },
+        {
+          "u": "4503599627370496",
+          "value": null
+        },
+        {
+          "u": "9007199254740991",
+          "value": null
+        }
+      ]
+    },
+    {
+      "name": "no bin left: the only bin with a value inside has weight zero",
+      "covers": [
+        "no-bin-left",
+        "zero-weight"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "0",
+            "5",
+            "10",
+            "15"
+          ],
+          "binWeights": [
+            "0",
+            "0",
+            "3"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "100",
+        "interval": [
+          "100",
+          "109"
+        ]
+      },
+      "thresholds": [],
+      "counts": [],
+      "draws": [
+        {
+          "u": "0",
+          "value": null
+        },
+        {
+          "u": "1",
+          "value": null
+        },
+        {
+          "u": "4503599627370496",
+          "value": null
+        },
+        {
+          "u": "9007199254740991",
+          "value": null
+        }
+      ]
+    },
+    {
+      "name": "a NULL parent value",
+      "covers": [
+        "null-p"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "0",
+            "5",
+            "10",
+            "15"
+          ],
+          "binWeights": [
+            "1",
+            "2",
+            "3"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": null,
+        "interval": [
+          "90",
+          "130"
+        ]
+      },
+      "thresholds": [],
+      "counts": [],
+      "draws": [
+        {
+          "u": "0",
+          "value": null
+        },
+        {
+          "u": "1",
+          "value": null
+        },
+        {
+          "u": "4503599627370496",
+          "value": null
+        },
+        {
+          "u": "9007199254740991",
+          "value": null
+        }
+      ]
+    },
+    {
+      "name": "negative edges, bins closed below",
+      "covers": [
+        "difference",
+        "lower",
+        "edges-lower"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "-10",
+            "-5",
+            "0",
+            "5"
+          ],
+          "binWeights": [
+            "3",
+            "1",
+            "1"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "20",
+        "interval": [
+          "5",
+          "30"
+        ]
+      },
+      "thresholds": [
+        "5404319552844595",
+        "7205759403792793",
+        "9007199254740992"
+      ],
+      "counts": [
+        "5",
+        "5",
+        "6"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "10"
+        },
+        {
+          "u": "1",
+          "value": "10"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "14"
+        },
+        {
+          "u": "5404319552844594",
+          "value": "14"
+        },
+        {
+          "u": "5404319552844595",
+          "value": "15"
+        },
+        {
+          "u": "7205759403792792",
+          "value": "19"
+        },
+        {
+          "u": "7205759403792793",
+          "value": "20"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "25"
+        }
+      ]
+    },
+    {
+      "name": "a bin that is one value wide",
+      "covers": [
+        "difference",
+        "lower"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "0",
+            "1",
+            "2"
+          ],
+          "binWeights": [
+            "1",
+            "1"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "7",
+        "interval": [
+          "0",
+          "20"
+        ]
+      },
+      "thresholds": [
+        "4503599627370496",
+        "9007199254740992"
+      ],
+      "counts": [
+        "1",
+        "2"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "7"
+        },
+        {
+          "u": "1",
+          "value": "7"
+        },
+        {
+          "u": "4503599627370495",
+          "value": "7"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "8"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "9"
+        }
+      ]
+    },
+    {
+      "name": "edges and weights written as integers, with trailing zeros and an exponent",
+      "covers": [
+        "difference",
+        "lower",
+        "decimal-grammar"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "0",
+            5,
+            "1E+1",
+            "1.50E+1"
+          ],
+          "binWeights": [
+            1,
+            "2.0",
+            "3E0"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "100",
+        "interval": [
+          "90",
+          "130"
+        ]
+      },
+      "thresholds": [
+        "1501199875790165",
+        "4503599627370496",
+        "9007199254740992"
+      ],
+      "counts": [
+        "5",
+        "5",
+        "6"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "100"
+        },
+        {
+          "u": "1",
+          "value": "100"
+        },
+        {
+          "u": "1501199875790164",
+          "value": "104"
+        },
+        {
+          "u": "1501199875790165",
+          "value": "105"
+        },
+        {
+          "u": "4503599627370495",
+          "value": "109"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "110"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "115"
+        }
+      ]
+    },
+    {
+      "name": "ratio, bins closed below, every edge holds a value",
+      "covers": [
+        "ratio",
+        "lower",
+        "edges-lower"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c / p",
+          "bins": [
+            "0.5",
+            "1",
+            "2",
+            "4"
+          ],
+          "binWeights": [
+            "1",
+            "2",
+            "1"
+          ]
+        },
+        "form": "c / p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "10",
+        "interval": [
+          "1",
+          "60"
+        ]
+      },
+      "thresholds": [
+        "2251799813685248",
+        "6755399441055744",
+        "9007199254740992"
+      ],
+      "counts": [
+        "5",
+        "10",
+        "21"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "5"
+        },
+        {
+          "u": "1",
+          "value": "5"
+        },
+        {
+          "u": "2251799813685247",
+          "value": "9"
+        },
+        {
+          "u": "2251799813685248",
+          "value": "10"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "15"
+        },
+        {
+          "u": "6755399441055743",
+          "value": "19"
+        },
+        {
+          "u": "6755399441055744",
+          "value": "20"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "40"
+        }
+      ]
+    },
+    {
+      "name": "ratio, bins closed above, every edge holds a value",
+      "covers": [
+        "ratio",
+        "upper",
+        "edges-upper"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c / p",
+          "bins": [
+            "0.5",
+            "1",
+            "2",
+            "4"
+          ],
+          "binWeights": [
+            "1",
+            "2",
+            "1"
+          ],
+          "closed": "upper"
+        },
+        "form": "c / p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "10",
+        "interval": [
+          "1",
+          "60"
+        ]
+      },
+      "thresholds": [
+        "2251799813685248",
+        "6755399441055744",
+        "9007199254740992"
+      ],
+      "counts": [
+        "6",
+        "10",
+        "20"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "5"
+        },
+        {
+          "u": "1",
+          "value": "5"
+        },
+        {
+          "u": "2251799813685247",
+          "value": "10"
+        },
+        {
+          "u": "2251799813685248",
+          "value": "11"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "16"
+        },
+        {
+          "u": "6755399441055743",
+          "value": "20"
+        },
+        {
+          "u": "6755399441055744",
+          "value": "21"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "40"
+        }
+      ]
+    },
+    {
+      "name": "ratio with a parent value off the grid",
+      "covers": [
+        "ratio"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c / p",
+          "bins": [
+            "0.5",
+            "1",
+            "2",
+            "4"
+          ],
+          "binWeights": [
+            "1",
+            "2",
+            "1"
+          ]
+        },
+        "form": "c / p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "7/2",
+        "interval": [
+          "0",
+          "30"
+        ]
+      },
+      "thresholds": [
+        "2251799813685248",
+        "6755399441055744",
+        "9007199254740992"
+      ],
+      "counts": [
+        "2",
+        "3",
+        "8"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "2"
+        },
+        {
+          "u": "1",
+          "value": "2"
+        },
+        {
+          "u": "2251799813685247",
+          "value": "3"
+        },
+        {
+          "u": "2251799813685248",
+          "value": "4"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "5"
+        },
+        {
+          "u": "6755399441055743",
+          "value": "6"
+        },
+        {
+          "u": "6755399441055744",
+          "value": "7"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "14"
+        }
+      ]
+    },
+    {
+      "name": "ratio with negative edges",
+      "covers": [
+        "ratio"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c / p",
+          "bins": [
+            "-2",
+            "0",
+            "2"
+          ],
+          "binWeights": [
+            "1",
+            "3"
+          ]
+        },
+        "form": "c / p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "4",
+        "interval": [
+          "-20",
+          "20"
+        ]
+      },
+      "thresholds": [
+        "2251799813685248",
+        "9007199254740992"
+      ],
+      "counts": [
+        "8",
+        "9"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "-8"
+        },
+        {
+          "u": "1",
+          "value": "-8"
+        },
+        {
+          "u": "2251799813685247",
+          "value": "-1"
+        },
+        {
+          "u": "2251799813685248",
+          "value": "0"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "3"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "8"
+        }
+      ]
+    },
+    {
+      "name": "ratio with a parent value of zero",
+      "covers": [
+        "ratio-p-zero"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c / p",
+          "bins": [
+            "0.5",
+            "1",
+            "2",
+            "4"
+          ],
+          "binWeights": [
+            "1",
+            "2",
+            "1"
+          ]
+        },
+        "form": "c / p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "0",
+        "interval": [
+          "1",
+          "60"
+        ]
+      },
+      "thresholds": [],
+      "counts": [],
+      "draws": [
+        {
+          "u": "0",
+          "value": null
+        },
+        {
+          "u": "1",
+          "value": null
+        },
+        {
+          "u": "4503599627370496",
+          "value": null
+        },
+        {
+          "u": "9007199254740991",
+          "value": null
+        }
+      ]
+    },
+    {
+      "name": "ratio with a negative parent value",
+      "covers": [
+        "ratio-p-negative"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c / p",
+          "bins": [
+            "0.5",
+            "1",
+            "2",
+            "4"
+          ],
+          "binWeights": [
+            "1",
+            "2",
+            "1"
+          ]
+        },
+        "form": "c / p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "-10",
+        "interval": [
+          "-60",
+          "60"
+        ]
+      },
+      "thresholds": [],
+      "counts": [],
+      "draws": [
+        {
+          "u": "0",
+          "value": null
+        },
+        {
+          "u": "1",
+          "value": null
+        },
+        {
+          "u": "4503599627370496",
+          "value": null
+        },
+        {
+          "u": "9007199254740991",
+          "value": null
+        }
+      ]
+    },
+    {
+      "name": "difference with a parent value of zero holds",
+      "covers": [
+        "difference"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "-2",
+            "0",
+            "2"
+          ],
+          "binWeights": [
+            "1",
+            "1"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "0",
+        "interval": [
+          "-5",
+          "5"
+        ]
+      },
+      "thresholds": [
+        "4503599627370496",
+        "9007199254740992"
+      ],
+      "counts": [
+        "2",
+        "3"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "-2"
+        },
+        {
+          "u": "1",
+          "value": "-2"
+        },
+        {
+          "u": "4503599627370495",
+          "value": "-1"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "0"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "2"
+        }
+      ]
+    },
+    {
+      "name": "decimal at exponent -2, a parent value off the grid",
+      "covers": [
+        "decimal",
+        "off-grid"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "-0.05",
+            "0.05",
+            "0.1"
+          ],
+          "binWeights": [
+            "2",
+            "5"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": -2
+        },
+        "p": "5/2",
+        "interval": [
+          "-10",
+          "20"
+        ]
+      },
+      "thresholds": [
+        "2573485501354569",
+        "9007199254740992"
+      ],
+      "counts": [
+        "10",
+        "5"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "-2"
+        },
+        {
+          "u": "1",
+          "value": "-2"
+        },
+        {
+          "u": "2573485501354568",
+          "value": "7"
+        },
+        {
+          "u": "2573485501354569",
+          "value": "8"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "9"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "12"
+        }
+      ]
+    },
+    {
+      "name": "decimal at exponent -2, edges on the grid, both closures",
+      "covers": [
+        "decimal",
+        "edges-lower"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "-0.02",
+            "0.02",
+            "0.05"
+          ],
+          "binWeights": [
+            "1",
+            "1"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": -2
+        },
+        "p": "3",
+        "interval": [
+          "-10",
+          "20"
+        ]
+      },
+      "thresholds": [
+        "4503599627370496",
+        "9007199254740992"
+      ],
+      "counts": [
+        "4",
+        "4"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "1"
+        },
+        {
+          "u": "1",
+          "value": "1"
+        },
+        {
+          "u": "4503599627370495",
+          "value": "4"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "5"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "8"
+        }
+      ]
+    },
+    {
+      "name": "decimal at exponent -2, bins closed above",
+      "covers": [
+        "decimal",
+        "edges-upper"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "-0.02",
+            "0.02",
+            "0.05"
+          ],
+          "binWeights": [
+            "1",
+            "1"
+          ],
+          "closed": "upper"
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": -2
+        },
+        "p": "3",
+        "interval": [
+          "-10",
+          "20"
+        ]
+      },
+      "thresholds": [
+        "4503599627370496",
+        "9007199254740992"
+      ],
+      "counts": [
+        "5",
+        "3"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "1"
+        },
+        {
+          "u": "1",
+          "value": "1"
+        },
+        {
+          "u": "4503599627370495",
+          "value": "5"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "6"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "8"
+        }
+      ]
+    },
+    {
+      "name": "decimal at a positive exponent",
+      "covers": [
+        "decimal"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "0",
+            "100",
+            "1000"
+          ],
+          "binWeights": [
+            "1",
+            "1"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 2
+        },
+        "p": "5",
+        "interval": [
+          "0",
+          "50"
+        ]
+      },
+      "thresholds": [
+        "4503599627370496",
+        "9007199254740992"
+      ],
+      "counts": [
+        "1",
+        "10"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "5"
+        },
+        {
+          "u": "1",
+          "value": "5"
+        },
+        {
+          "u": "4503599627370495",
+          "value": "5"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "6"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "15"
+        }
+      ]
+    },
+    {
+      "name": "a column's domain counts in the values a bin holds",
+      "covers": [
+        "partly-inside",
+        "domain"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "-10",
+            "0",
+            "10"
+          ],
+          "binWeights": [
+            "1",
+            "1"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0,
+          "domain": [
+            "0",
+            "1000"
+          ]
+        },
+        "p": "5",
+        "interval": [
+          "2",
+          "100"
+        ]
+      },
+      "thresholds": [
+        "3377699720527872",
+        "9007199254740992"
+      ],
+      "counts": [
+        "3",
+        "11"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "2"
+        },
+        {
+          "u": "1",
+          "value": "2"
+        },
+        {
+          "u": "3377699720527871",
+          "value": "4"
+        },
+        {
+          "u": "3377699720527872",
+          "value": "5"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "7"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "15"
+        }
+      ]
+    },
+    {
+      "name": "date across 29 February, bins closed below",
+      "covers": [
+        "date",
+        "lower",
+        "leap-day",
+        "edges-lower"
+      ],
+      "case": {
+        "distribution": {
+          "of": "DAYS_BETWEEN(p, c)",
+          "bins": [
+            "0",
+            "4",
+            "5",
+            "12"
+          ],
+          "binWeights": [
+            "2",
+            "1",
+            "3"
+          ]
+        },
+        "form": "DAYS_BETWEEN(p, c)",
+        "space": {
+          "kind": "date"
+        },
+        "p": "738941",
+        "interval": [
+          "738936",
+          "738955"
+        ]
+      },
+      "thresholds": [
+        "3002399751580330",
+        "4503599627370496",
+        "9007199254740992"
+      ],
+      "counts": [
+        "4",
+        "1",
+        "8"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "738941"
+        },
+        {
+          "u": "1",
+          "value": "738941"
+        },
+        {
+          "u": "3002399751580329",
+          "value": "738944"
+        },
+        {
+          "u": "3002399751580330",
+          "value": "738945"
+        },
+        {
+          "u": "4503599627370495",
+          "value": "738945"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "738946"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "738953"
+        }
+      ]
+    },
+    {
+      "name": "date across 29 February, bins closed above",
+      "covers": [
+        "date",
+        "upper",
+        "leap-day",
+        "edges-upper"
+      ],
+      "case": {
+        "distribution": {
+          "of": "DAYS_BETWEEN(p, c)",
+          "bins": [
+            "0",
+            "4",
+            "5",
+            "12"
+          ],
+          "binWeights": [
+            "2",
+            "1",
+            "3"
+          ],
+          "closed": "upper"
+        },
+        "form": "DAYS_BETWEEN(p, c)",
+        "space": {
+          "kind": "date"
+        },
+        "p": "738941",
+        "interval": [
+          "738936",
+          "738955"
+        ]
+      },
+      "thresholds": [
+        "3002399751580330",
+        "4503599627370496",
+        "9007199254740992"
+      ],
+      "counts": [
+        "5",
+        "1",
+        "7"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "738941"
+        },
+        {
+          "u": "1",
+          "value": "738941"
+        },
+        {
+          "u": "3002399751580329",
+          "value": "738945"
+        },
+        {
+          "u": "3002399751580330",
+          "value": "738946"
+        },
+        {
+          "u": "4503599627370495",
+          "value": "738946"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "738947"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "738953"
+        }
+      ]
+    },
+    {
+      "name": "date, an interval cutting the leap day's bins",
+      "covers": [
+        "date",
+        "leap-day",
+        "partly-inside"
+      ],
+      "case": {
+        "distribution": {
+          "of": "DAYS_BETWEEN(p, c)",
+          "bins": [
+            "0",
+            "4",
+            "5",
+            "12"
+          ],
+          "binWeights": [
+            "2",
+            "1",
+            "3"
+          ]
+        },
+        "form": "DAYS_BETWEEN(p, c)",
+        "space": {
+          "kind": "date"
+        },
+        "p": "738941",
+        "interval": [
+          "738943",
+          "738947"
+        ]
+      },
+      "thresholds": [
+        "3275345183542178",
+        "6550690367084357",
+        "9007199254740992"
+      ],
+      "counts": [
+        "2",
+        "1",
+        "2"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "738943"
+        },
+        {
+          "u": "1",
+          "value": "738943"
+        },
+        {
+          "u": "3275345183542177",
+          "value": "738944"
+        },
+        {
+          "u": "3275345183542178",
+          "value": "738945"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "738945"
+        },
+        {
+          "u": "6550690367084356",
+          "value": "738945"
+        },
+        {
+          "u": "6550690367084357",
+          "value": "738946"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "738947"
+        }
+      ]
+    },
+    {
+      "name": "date in a year without a leap day",
+      "covers": [
+        "date"
+      ],
+      "case": {
+        "distribution": {
+          "of": "DAYS_BETWEEN(p, c)",
+          "bins": [
+            "0",
+            "4",
+            "5",
+            "12"
+          ],
+          "binWeights": [
+            "2",
+            "1",
+            "3"
+          ]
+        },
+        "form": "DAYS_BETWEEN(p, c)",
+        "space": {
+          "kind": "date"
+        },
+        "p": "738576",
+        "interval": [
+          "738571",
+          "738589"
+        ]
+      },
+      "thresholds": [
+        "3002399751580330",
+        "4503599627370496",
+        "9007199254740992"
+      ],
+      "counts": [
+        "4",
+        "1",
+        "8"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "738576"
+        },
+        {
+          "u": "1",
+          "value": "738576"
+        },
+        {
+          "u": "3002399751580329",
+          "value": "738579"
+        },
+        {
+          "u": "3002399751580330",
+          "value": "738580"
+        },
+        {
+          "u": "4503599627370495",
+          "value": "738580"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "738581"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "738588"
+        }
+      ]
+    },
+    {
+      "name": "date at the first day a date holds",
+      "covers": [
+        "date",
+        "domain"
+      ],
+      "case": {
+        "distribution": {
+          "of": "DAYS_BETWEEN(p, c)",
+          "bins": [
+            "-10",
+            "10"
+          ],
+          "binWeights": [
+            "1"
+          ]
+        },
+        "form": "DAYS_BETWEEN(p, c)",
+        "space": {
+          "kind": "date"
+        },
+        "p": "3",
+        "interval": [
+          "1",
+          "20"
+        ]
+      },
+      "thresholds": [
+        "9007199254740992"
+      ],
+      "counts": [
+        "13"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "1"
+        },
+        {
+          "u": "1",
+          "value": "1"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "7"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "13"
+        }
+      ]
+    },
+    {
+      "name": "date at the last day a date holds",
+      "covers": [
+        "date",
+        "domain"
+      ],
+      "case": {
+        "distribution": {
+          "of": "DAYS_BETWEEN(p, c)",
+          "bins": [
+            "-10",
+            "0",
+            "10"
+          ],
+          "binWeights": [
+            "1",
+            "1"
+          ]
+        },
+        "form": "DAYS_BETWEEN(p, c)",
+        "space": {
+          "kind": "date"
+        },
+        "p": "3652057",
+        "interval": [
+          "3652053",
+          "3652059"
+        ]
+      },
+      "thresholds": [
+        "2573485501354569",
+        "9007199254740992"
+      ],
+      "counts": [
+        "4",
+        "3"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "3652053"
+        },
+        {
+          "u": "1",
+          "value": "3652053"
+        },
+        {
+          "u": "2573485501354568",
+          "value": "3652056"
+        },
+        {
+          "u": "2573485501354569",
+          "value": "3652057"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "3652057"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "3652059"
+        }
+      ]
+    },
+    {
+      "name": "date with a NULL parent value",
+      "covers": [
+        "date",
+        "null-p"
+      ],
+      "case": {
+        "distribution": {
+          "of": "DAYS_BETWEEN(p, c)",
+          "bins": [
+            "0",
+            "4"
+          ],
+          "binWeights": [
+            "1"
+          ]
+        },
+        "form": "DAYS_BETWEEN(p, c)",
+        "space": {
+          "kind": "date"
+        },
+        "p": null,
+        "interval": [
+          "1",
+          "100"
+        ]
+      },
+      "thresholds": [],
+      "counts": [],
+      "draws": [
+        {
+          "u": "0",
+          "value": null
+        },
+        {
+          "u": "1",
+          "value": null
+        },
+        {
+          "u": "4503599627370496",
+          "value": null
+        },
+        {
+          "u": "9007199254740991",
+          "value": null
+        }
+      ]
+    },
+    {
+      "name": "a sparse key space, difference, bins closed below",
+      "covers": [
+        "keys",
+        "sparse",
+        "edges-lower"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "0",
+            "7",
+            "8",
+            "37",
+            "98"
+          ],
+          "binWeights": [
+            "1",
+            "2",
+            "3",
+            "4"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0,
+          "keys": [
+            "3",
+            "4",
+            "10",
+            "11",
+            "12",
+            "40",
+            "41",
+            "100"
+          ]
+        },
+        "p": "3",
+        "interval": [
+          "4",
+          "100"
+        ]
+      },
+      "thresholds": [
+        "474063118670578",
+        "2370315593352892",
+        "5214694305376363",
+        "9007199254740992"
+      ],
+      "counts": [
+        "1",
+        "1",
+        "2",
+        "3"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "4"
+        },
+        {
+          "u": "1",
+          "value": "4"
+        },
+        {
+          "u": "474063118670577",
+          "value": "4"
+        },
+        {
+          "u": "474063118670578",
+          "value": "10"
+        },
+        {
+          "u": "2370315593352891",
+          "value": "10"
+        },
+        {
+          "u": "2370315593352892",
+          "value": "11"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "12"
+        },
+        {
+          "u": "5214694305376362",
+          "value": "12"
+        },
+        {
+          "u": "5214694305376363",
+          "value": "40"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "100"
+        }
+      ]
+    },
+    {
+      "name": "a sparse key space, difference, bins closed above",
+      "covers": [
+        "keys",
+        "sparse",
+        "edges-upper"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "0",
+            "7",
+            "8",
+            "37",
+            "98"
+          ],
+          "binWeights": [
+            "1",
+            "2",
+            "3",
+            "4"
+          ],
+          "closed": "upper"
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0,
+          "keys": [
+            "3",
+            "4",
+            "10",
+            "11",
+            "12",
+            "40",
+            "41",
+            "100"
+          ]
+        },
+        "p": "3",
+        "interval": [
+          "4",
+          "100"
+        ]
+      },
+      "thresholds": [
+        "621186155499378",
+        "2484744621997515",
+        "5280082321744719",
+        "9007199254740992"
+      ],
+      "counts": [
+        "2",
+        "1",
+        "2",
+        "2"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "4"
+        },
+        {
+          "u": "1",
+          "value": "4"
+        },
+        {
+          "u": "621186155499377",
+          "value": "10"
+        },
+        {
+          "u": "621186155499378",
+          "value": "11"
+        },
+        {
+          "u": "2484744621997514",
+          "value": "11"
+        },
+        {
+          "u": "2484744621997515",
+          "value": "12"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "40"
+        },
+        {
+          "u": "5280082321744718",
+          "value": "40"
+        },
+        {
+          "u": "5280082321744719",
+          "value": "41"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "100"
+        }
+      ]
+    },
+    {
+      "name": "a sparse key space, the interval inside a gap",
+      "covers": [
+        "keys",
+        "sparse",
+        "no-bin-left"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "0",
+            "7",
+            "8",
+            "37",
+            "98"
+          ],
+          "binWeights": [
+            "1",
+            "2",
+            "3",
+            "4"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0,
+          "keys": [
+            "3",
+            "4",
+            "10",
+            "11",
+            "12",
+            "40",
+            "41",
+            "100"
+          ]
+        },
+        "p": "3",
+        "interval": [
+          "13",
+          "39"
+        ]
+      },
+      "thresholds": [],
+      "counts": [],
+      "draws": [
+        {
+          "u": "0",
+          "value": null
+        },
+        {
+          "u": "1",
+          "value": null
+        },
+        {
+          "u": "4503599627370496",
+          "value": null
+        },
+        {
+          "u": "9007199254740991",
+          "value": null
+        }
+      ]
+    },
+    {
+      "name": "a sparse key space, ratio",
+      "covers": [
+        "keys",
+        "sparse",
+        "ratio"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c / p",
+          "bins": [
+            "1",
+            "2",
+            "5",
+            "20"
+          ],
+          "binWeights": [
+            "1",
+            "1",
+            "2"
+          ]
+        },
+        "form": "c / p",
+        "space": {
+          "kind": "number",
+          "exponent": 0,
+          "keys": [
+            "2",
+            "3",
+            "5",
+            "6",
+            "12",
+            "13",
+            "50",
+            "51",
+            "400"
+          ]
+        },
+        "p": "5/2",
+        "interval": [
+          "0",
+          "1000"
+        ]
+      },
+      "thresholds": [
+        "2251799813685248",
+        "4503599627370496",
+        "9007199254740992"
+      ],
+      "counts": [
+        "1",
+        "3",
+        "2"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "3"
+        },
+        {
+          "u": "1",
+          "value": "3"
+        },
+        {
+          "u": "2251799813685247",
+          "value": "3"
+        },
+        {
+          "u": "2251799813685248",
+          "value": "5"
+        },
+        {
+          "u": "4503599627370495",
+          "value": "12"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "13"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "50"
+        }
+      ]
+    },
+    {
+      "name": "date keys",
+      "covers": [
+        "keys",
+        "date"
+      ],
+      "case": {
+        "distribution": {
+          "of": "DAYS_BETWEEN(p, c)",
+          "bins": [
+            "0",
+            "10",
+            "40"
+          ],
+          "binWeights": [
+            "1",
+            "2"
+          ]
+        },
+        "form": "DAYS_BETWEEN(p, c)",
+        "space": {
+          "kind": "date",
+          "keys": [
+            "738917",
+            "738919",
+            "738926",
+            "738927",
+            "738937",
+            "738946",
+            "738957",
+            "738958",
+            "738959"
+          ]
+        },
+        "p": "738917",
+        "interval": [
+          "738921",
+          "738965"
+        ]
+      },
+      "thresholds": [
+        "1286742750677284",
+        "9007199254740992"
+      ],
+      "counts": [
+        "1",
+        "4"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "738926"
+        },
+        {
+          "u": "1",
+          "value": "738926"
+        },
+        {
+          "u": "1286742750677283",
+          "value": "738926"
+        },
+        {
+          "u": "1286742750677284",
+          "value": "738927"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "738937"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "738957"
+        }
+      ]
+    },
+    {
+      "name": "a key space with a NULL parent value",
+      "covers": [
+        "keys",
+        "null-p"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "0",
+            "10"
+          ],
+          "binWeights": [
+            "1"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0,
+          "keys": [
+            "1",
+            "2",
+            "3"
+          ]
+        },
+        "p": null,
+        "interval": [
+          "0",
+          "100"
+        ]
+      },
+      "thresholds": [],
+      "counts": [],
+      "draws": [
+        {
+          "u": "0",
+          "value": null
+        },
+        {
+          "u": "1",
+          "value": null
+        },
+        {
+          "u": "4503599627370496",
+          "value": null
+        },
+        {
+          "u": "9007199254740991",
+          "value": null
+        }
+      ]
+    },
+    {
+      "name": "units near 2**62, difference, bins closed below",
+      "covers": [
+        "near-2-62",
+        "difference",
+        "edges-lower"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "-3",
+            "0",
+            "3"
+          ],
+          "binWeights": [
+            "1",
+            "3"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "4611686018427387904",
+        "interval": [
+          "4611686018427387901",
+          "4611686018427387906"
+        ]
+      },
+      "thresholds": [
+        "2771445924535689",
+        "9007199254740992"
+      ],
+      "counts": [
+        "3",
+        "3"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "4611686018427387901"
+        },
+        {
+          "u": "1",
+          "value": "4611686018427387901"
+        },
+        {
+          "u": "2771445924535688",
+          "value": "4611686018427387903"
+        },
+        {
+          "u": "2771445924535689",
+          "value": "4611686018427387904"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "4611686018427387904"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "4611686018427387906"
+        }
+      ]
+    },
+    {
+      "name": "units near 2**62, difference, bins closed above",
+      "covers": [
+        "near-2-62",
+        "difference",
+        "edges-upper"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "-3",
+            "0",
+            "3"
+          ],
+          "binWeights": [
+            "1",
+            "3"
+          ],
+          "closed": "upper"
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "4611686018427387904",
+        "interval": [
+          "4611686018427387901",
+          "4611686018427387906"
+        ]
+      },
+      "thresholds": [
+        "3002399751580330",
+        "9007199254740992"
+      ],
+      "counts": [
+        "4",
+        "2"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "4611686018427387901"
+        },
+        {
+          "u": "1",
+          "value": "4611686018427387901"
+        },
+        {
+          "u": "3002399751580329",
+          "value": "4611686018427387904"
+        },
+        {
+          "u": "3002399751580330",
+          "value": "4611686018427387905"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "4611686018427387905"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "4611686018427387906"
+        }
+      ]
+    },
+    {
+      "name": "units near 2**62, ratio",
+      "covers": [
+        "near-2-62",
+        "ratio"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c / p",
+          "bins": [
+            "0.999999999999999998",
+            "1",
+            "1.000000000000000002"
+          ],
+          "binWeights": [
+            "1",
+            "1"
+          ]
+        },
+        "form": "c / p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "4611686018427387904",
+        "interval": [
+          "4611686018427387898",
+          "4611686018427387910"
+        ]
+      },
+      "thresholds": [
+        "4393755734019996",
+        "9007199254740992"
+      ],
+      "counts": [
+        "6",
+        "7"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "4611686018427387898"
+        },
+        {
+          "u": "1",
+          "value": "4611686018427387898"
+        },
+        {
+          "u": "4393755734019995",
+          "value": "4611686018427387903"
+        },
+        {
+          "u": "4393755734019996",
+          "value": "4611686018427387904"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "4611686018427387904"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "4611686018427387910"
+        }
+      ]
+    },
+    {
+      "name": "units near 2**62, a sparse key space",
+      "covers": [
+        "near-2-62",
+        "keys",
+        "sparse"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "-10",
+            "0",
+            "10"
+          ],
+          "binWeights": [
+            "1",
+            "2"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0,
+          "keys": [
+            "4611686018427387892",
+            "4611686018427387895",
+            "4611686018427387903",
+            "4611686018427387904",
+            "4611686018427387909",
+            "4611686018427387913",
+            "4611686018427387944"
+          ]
+        },
+        "p": "4611686018427387904",
+        "interval": [
+          "4611686018427387895",
+          "4611686018427387913"
+        ]
+      },
+      "thresholds": [
+        "3002399751580330",
+        "9007199254740992"
+      ],
+      "counts": [
+        "2",
+        "3"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "4611686018427387895"
+        },
+        {
+          "u": "1",
+          "value": "4611686018427387895"
+        },
+        {
+          "u": "3002399751580329",
+          "value": "4611686018427387903"
+        },
+        {
+          "u": "3002399751580330",
+          "value": "4611686018427387904"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "4611686018427387904"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "4611686018427387913"
+        }
+      ]
+    },
+    {
+      "name": "a bin far wider than the interval",
+      "covers": [
+        "wide-bin",
+        "partly-inside"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "-50000",
+            "0",
+            "50000"
+          ],
+          "binWeights": [
+            "1",
+            "1"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "1000",
+        "interval": [
+          "997",
+          "1003"
+        ]
+      },
+      "thresholds": [
+        "3860272368548021",
+        "9007199254740992"
+      ],
+      "counts": [
+        "3",
+        "4"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "997"
+        },
+        {
+          "u": "1",
+          "value": "997"
+        },
+        {
+          "u": "3860272368548020",
+          "value": "999"
+        },
+        {
+          "u": "3860272368548021",
+          "value": "1000"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "1000"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "1003"
+        }
+      ]
+    },
+    {
+      "name": "a bin with too little share to hold a draw of its own",
+      "covers": [
+        "tiny-share"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "0",
+            "1",
+            "2",
+            "3"
+          ],
+          "binWeights": [
+            "0.00000000000000000001",
+            "1",
+            "1"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "10",
+        "interval": [
+          "0",
+          "20"
+        ]
+      },
+      "thresholds": [
+        "0",
+        "4503599627370496",
+        "9007199254740992"
+      ],
+      "counts": [
+        "1",
+        "1",
+        "2"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "11"
+        },
+        {
+          "u": "1",
+          "value": "11"
+        },
+        {
+          "u": "4503599627370495",
+          "value": "11"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "12"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "13"
+        }
+      ]
+    },
+    {
+      "name": "weights of one in three",
+      "covers": [
+        "difference",
+        "lower"
+      ],
+      "case": {
+        "distribution": {
+          "of": "c - p",
+          "bins": [
+            "0",
+            "1",
+            "2",
+            "3"
+          ],
+          "binWeights": [
+            "1",
+            "1",
+            "1"
+          ]
+        },
+        "form": "c - p",
+        "space": {
+          "kind": "number",
+          "exponent": 0
+        },
+        "p": "0",
+        "interval": [
+          "0",
+          "2"
+        ]
+      },
+      "thresholds": [
+        "3602879701896396",
+        "7205759403792793",
+        "9007199254740992"
+      ],
+      "counts": [
+        "1",
+        "1",
+        "1"
+      ],
+      "draws": [
+        {
+          "u": "0",
+          "value": "0"
+        },
+        {
+          "u": "1",
+          "value": "0"
+        },
+        {
+          "u": "3602879701896395",
+          "value": "0"
+        },
+        {
+          "u": "3602879701896396",
+          "value": "1"
+        },
+        {
+          "u": "4503599627370496",
+          "value": "1"
+        },
+        {
+          "u": "7205759403792792",
+          "value": "1"
+        },
+        {
+          "u": "7205759403792793",
+          "value": "2"
+        },
+        {
+          "u": "9007199254740991",
+          "value": "2"
+        }
+      ]
+    }
+  ]
+}

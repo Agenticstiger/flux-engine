@@ -267,3 +267,8 @@ A group of [`conditions`](./fix-values-and-seed-rows.md) that fixes `market` cha
 ## Links between more columns
 
 The suggestion of links from two-way tables, `flux_engine.calibrate.structure`, still draws a histogram column as a leaf of the forest it builds, so it does not name a number column as a parent. Declare such a link by hand as this page does.
+
+## Read next
+
+- [Draw a column given another](./draw-a-column-given-another.md): the same idea for a column drawn given a category.
+- [Draw number columns together](./draw-number-columns-together.md): draw two number columns together, with a stated rank correlation.

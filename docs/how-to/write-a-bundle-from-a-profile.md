@@ -212,7 +212,9 @@ row is drawn, and writes nothing either refuses.
 
 The `profile:` line is the command's ledger ([ADR 0014](../adr/0014-init-reads-every-statistic-a-profile-publishes.md)). It lists every statistic and metric of the profile, by its JSON Pointer, in one of three states. A statistic is used when a number of the bundle rests on it, a rule read it, a property is scored against it, or the bundle was checked against it. It is unused when none of these holds. It is withheld when the profile published no value. Each unused one is named with the reason no rule reads it. The Simulation lists them under `unused` beside the register. `plan`, `verify` and `ship` count them, and `ship` names each one under "What Was Not Proven" in `EVIDENCE.md`. In `--json`, `ledger.statistics` names
 each statistic on its own, with its state, and `ledger.unused` is the Simulation's list: what an
-owner can leave out of the profile. The profile reader sometimes needs one of an entry's statistics: a calendar entry holds at least one of its three histograms. Then `ledger.unused` names the whole entry when none of it is read, so a profile with exactly those pointers dropped is one the reader accepts. Drop that list, not every statistic marked unused.
+owner can leave out of the profile. The profile reader sometimes needs one of an entry's statistics: a calendar entry holds at least one of its three histograms. Then `ledger.unused` names the whole entry when none of it is read, so a profile with exactly those pointers dropped is one the reader accepts. Drop that list, not every statistic marked unused. A profile with a `confidentiality` block can be cut only where its `sensitiveStatistics` pointers still reach their statistics: the entries name statistics by JSON Pointer, so a cut that drops one, or drops an earlier statistic of the same list so that one moves up, leaves a pointer reaching nothing, and `init` refuses the cut profile with [FLX-5036](../reference/errors/FLX-5036.md). A cut that drops only statistics the block does not name, none of them ahead of one it names, is accepted.
+
+A profile of format 1-7-0 can state that its release was coarsened, or that its owner transformed columns or perturbed statistics before releasing them ([PROFILE-SPEC section 5c](../spec/PROFILE-SPEC.md)). When its tier is not `full`, `init` names it in one line ahead of the `profile:` line, for example `profile tier: coarse, distorted (sensitive columns held to 4 bins and 3 levels, shares in steps of 0.05; 3 columns transformed by scale, shift, permute; 1 statistic perturbed)`, and `--json` holds the same statement under `confidentiality`. A profile of the `full` tier, and one that holds no such block, gets neither. The numbers a transformed column publishes are the profile's own and are not the source's, so `init` assumes nothing about that column's absolute values, calendar or level names. The line names no column and no statistic; `confidentiality.transforms` and `confidentiality.perturbed` in `--json` do.
 
 A profile cut by dropping the `ledger.unused` list can leave an entry in part. Examples are a date pair with its `order` and no statistic, an exposure with one of its counts, or a history with some of its members. From 0.13.0 the engine reads each member that is left, checks it as in a whole
 entry, and `init` and `plan` accept the profile. `init` then writes the bundle it wrote from the
@@ -458,3 +460,9 @@ refuses it ([FLX-3403](../reference/errors/FLX-3403.md)), and nothing is written
 profile has no table for the expose it references, profile that table too. If the command
 left that expose out for another reason, such as a JSON column, the relationship cannot be
 generated as the contract declares it.
+
+## Read next
+
+- [Write a bundle from a private release](./write-a-bundle-from-a-private-release.md): when the profile was released under differential privacy.
+- [Score a run against a profile, in full or sampled](./score-a-run-against-a-profile.md): score a run against a data owner's profile.
+- [How init reads a profile](../reference/how-init-reads-a-profile.md): the rules init applies to each statistic.

@@ -565,6 +565,63 @@ def _privacy_lines(overstated: Optional[Dict[str, Any]]) -> List[str]:
     ]
 
 
+def _tier_report(profile: str) -> Optional[Dict[str, Any]]:
+    """What the profile states of its release, when its tier is not ``full``; else ``None``.
+
+    The block is the owner's statement, read and checked by the profile reader (PROFILE-SPEC
+    section 5c), and the report is the one ``verify`` makes of it
+    (:func:`flux_engine.stages._confidentiality.verify_report`) with the limits a coarse release
+    kept. Names, classes, pointers and limits only. ``None`` for a profile with no block, for one
+    whose tier is ``full``, and for a file the reader refuses (``author_bundle`` has reported that).
+    """
+    from flux_engine.core.errors import FluxError
+    from flux_engine.seam.profile import load_profile
+    from flux_engine.stages._confidentiality import verify_report
+
+    try:
+        parsed = load_profile(Path(profile)).profile
+    except (FluxError, OSError, ValueError):
+        return None
+    report = verify_report(parsed)
+    block = parsed.confidentiality
+    if report is None or block is None or report["tier"] == ["full"]:
+        return None
+    if block.coarsening is not None:
+        report["coarsening"] = {
+            "maxBins": block.coarsening.max_bins,
+            "maxLevels": block.coarsening.max_levels,
+            "shareStep": f"{block.coarsening.share_step:f}",
+        }
+    return report
+
+
+def _tier_lines(report: Optional[Dict[str, Any]]) -> List[str]:
+    """One line naming the profile's tier and what its release did to the numbers; none for ``full``."""
+    from flux_stats.confidentiality import KIND_DOMAIN
+
+    if report is None:
+        return []
+    parts: List[str] = []
+    limits = report.get("coarsening")
+    if limits is not None:
+        parts.append(
+            f"sensitive columns held to {limits['maxBins']} bins and {limits['maxLevels']} "
+            f"levels, shares in steps of {limits['shareStep']}"
+        )
+    kinds = {item["kind"] for item in report["transforms"]}
+    if kinds:
+        moved = len(report["transforms"])
+        parts.append(
+            f"{moved} column{'s' if moved != 1 else ''} transformed by "
+            f"{', '.join(kind for kind in KIND_DOMAIN if kind in kinds)}"
+        )
+    if report["perturbed"]:
+        noisy = len(report["perturbed"])
+        parts.append(f"{noisy} statistic{'s' if noisy != 1 else ''} perturbed")
+    named = ", ".join(report["tier"])
+    return [f"profile tier: {named} ({'; '.join(parts)})" if parts else f"profile tier: {named}"]
+
+
 def _parameters_line(counts: Dict[str, int]) -> str:
     """The register's shares, worded as ``plan`` words them."""
     declared = sum(counts.values())
@@ -1342,7 +1399,8 @@ def _described(
             }
         )
     assumptions += list(bundle.notes)
-    lines += [""] + _ledger_lines(bundle, request)
+    tier = _tier_report(profile)
+    lines += [""] + _tier_lines(tier) + _ledger_lines(bundle, request)
     lines += [_parameters_line(dict(bundle.counts))]
     lines += _dates_pointer(bundle)
     lines += _consumer_report_lines(bundle)
@@ -1419,6 +1477,7 @@ def _described(
                 ],
             },
             **({"privacyLoss": overstated} if overstated is not None else {}),
+            **({"confidentiality": tier} if tier is not None else {}),
             "simulationId": bundle.simulation_id,
             "profileDigest": bundle.profile_digest,
             **({"historyFile": bundle.history_file} if bundle.history_file is not None else {}),

@@ -7,7 +7,7 @@ title: "ADR 0040: an artefact store read by size, then digest"
 ## Status
 
 Accepted 2026-11-29. Built with the clique-table type as its first media type: a large clique table is kept in
-the bundle's store, and a generator's model is read from one later. Builds on [ADR 0006](./0006-input-digest-is-a-closed-set.md)
+the bundle's store. The model type, for a generator's model, was built 2026-12-17 (the last amendment). Builds on [ADR 0006](./0006-input-digest-is-a-closed-set.md)
 (the closed set of inputs), [ADR 0021](./0021-clique-marginals-are-drawn-through-a-junction-tree.md) and
 [ADR 0036](./0036-binned-number-columns-join-clique-marginals.md) (clique marginals), and
 [ADR 0032](./0032-a-generator-plugin-is-declared-graded-and-stored.md) (a model pinned by its digest). The worker that
@@ -15,6 +15,10 @@ is handed a model's bytes is [ADR 0042](./0042-generator-plugins-run-in-a-sandbo
 
 **Amended 2026-11-29:** a living clone's checkpoints are the one store read from an unbound record and the one
 store the engine prunes (see the last amendment).
+
+**Amended 2026-12-17:** the status says what is built and what is not.
+
+**Built:** the layout, the descriptor, the one reader and the one writer, and five media types: the clique table, the markdown text, the record, the compressed NDJSON that a clone's checkpoints use, and the model of a generator, which the engine reads from a store the command names and hands to the plugin's worker. **Not built:** nothing of this record's own is outstanding.
 
 ## Context
 
@@ -118,7 +122,7 @@ reader. Adding one is a change to that table, which brings its parser and that p
 |---|---|---|---|
 | `application/vnd.agentics.flux.clique-table.v1+npy`: NumPy `.npy` version 1.0, dtype `<i8`, C order | 32 MiB | the engine, which compares the header with the one the bound shape gives and never parses it | the first change that stores clique tables |
 | `text/markdown`, UTF-8 | 1 MiB | the engine, as NFC text with no control character but line ends and tabs | the store itself |
-| a model file type | 1 GiB | nobody in the engine: its bytes go to the sandboxed worker only (ADR 0042) | the first plugin that reads a model |
+| `application/vnd.cncf.model.weight.v1.raw`: one uncompressed weights file | 1 GiB | nobody in the engine: its bytes go to the sandboxed worker only (ADR 0042) | the generator model store (amendment of 2026-12-17) |
 | `application/vnd.agentics.flux.record.v1+json` | 16 MiB | the caller that named the descriptor, as bytes it parses with the standard library's `json` under its own bounds | the store itself, for records of later decisions |
 | `application/vnd.agentics.flux.ndjson.v1+gzip` | 1 GiB | the caller, which inflates at most the plain size its own bound record states and checks the plain bytes' digest before it parses a line | the store itself, for records of later decisions |
 
@@ -245,3 +249,29 @@ allowed more than a gigabyte and a half for one citation alone. In the Simulatio
 table}`, where `table` is the blob's descriptor. Rejected: safetensors, whose JSON header is one more thing to parse
 for a single array; Arrow IPC and Parquet, which this ADR bars; and keeping the weights in YAML, which outgrows the
 bundle file bound.
+
+## Amendment of 2026-12-17: the model type
+
+The model row of section 5 is built, as the first plugin that reads a model needs it.
+
+- **The media type** is `application/vnd.cncf.model.weight.v1.raw`, the name the ModelPack model specification
+  (v0.0.7, Apache-2.0) gives one unarchived, uncompressed file of model weights, so the standard tools that copy a store
+  to and from a registry name the blob as they name weights. Its cap is 1 GiB. Its reader in the closed table refuses
+  (`FLX-3803`): nothing in the engine parses a model, and its bytes go to [ADR 0042](./0042-generator-plugins-run-in-a-sandboxed-worker.md)'s worker only.
+- **The descriptor** is the generator's declaration's `model`, with `size` and `mediaType` beside `digest` (ADR 0032
+  section 2, amended). The declaration is in the bundle, so `inputDigest` and the expose's `H` bind it. A `model` with
+  the digest alone names no blob, and the engine reads none for it.
+- **The store** is the directory `--generator-store DIR` names on the command line of `plan`, `run`, `apply` and
+  `replay`, never a path from a bundle, a profile or an environment variable. A declared model with no store named is
+  refused (`FLX-3128`) before anything is looked up beyond the permission.
+- **The read** is section 4's, before any plugin code runs: a model that is missing, truncated, longer or changed by
+  one byte refuses the command (`FLX-3801`) with nothing of the plugin imported, naming the expose, the store, the
+  digest and the check.
+- **What a run records** (section 7): the plan's `generators` entry of the expose holds the model's descriptor as
+  `model`, beside `modelDigest`, only when one was read, so every other plan keeps its bytes. `apply`, `replay` and
+  `ship` refuse a plan whose `model` differs from the declaration (`FLX-3123`). `EVIDENCE.md` names the model's media
+  type, digest and size as the bytes the engine handed the plugin, and never the store's path.
+- **What the store holds.** The engine reads a blob by its digest, size and the media type the declaration states, and
+  does not read `index.json` to learn what a blob is (section 1). A bundle that names the digest of another blob in the
+  store that `--generator-store` names would hand that blob to the plugin, so the person names a store that holds
+  models only, as they name a plugin directory that holds the plugins they allow.

@@ -49,6 +49,18 @@ worker still costs something to start, so an emit smaller than
 A worker starts with the current directory off its import path, and it ends when
 the process that started it ends, even one that was killed.
 
+**Two phases for a chain of dated tables.** A table whose dates fall within its parent's lifetime
+reads two columns of each parent row it links to, and the slices of such a table would each make
+those parent rows for themselves. When the parent is in the pool too, its slices hand back the
+two columns they made (:func:`~flux_engine.generator.lifetimes.columns_of`, 18 bytes a row), this
+process puts them together in slice order (:func:`~flux_engine.generator.lifetimes.assemble`) and
+writes them into a private directory (:mod:`flux_engine.stages._scratch`), and the child's slices are
+cut only then, each carrying where the files are. A worker maps them read-only and its slices make
+no parent row. Whatever stops that (a parent that refused, a table over the bound, a directory
+that cannot be made, a file that fails its check) leaves the child as it was: it makes the parent
+rows itself, and the bytes are the same. The directory is removed when the pool is shut down,
+however the run ended.
+
 Refusals keep their order. One process generates every row of an emit
 before it renders any, so a generation refusal anywhere comes before a
 rendering refusal anywhere, and within each kind the lowest row comes
@@ -62,10 +74,23 @@ import os
 import pickle
 import sys
 import threading
-from contextlib import AbstractContextManager, contextmanager
+import time
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass
 from decimal import setcontext
-from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Mapping,
+    NamedTuple,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 from flux_engine.core import kernel2
 from flux_engine.core.errors import ErrorCode, FluxError, is_registered
@@ -76,8 +101,9 @@ from flux_engine.generator import memo_check
 from flux_engine.generator.associations import pairings_of, seed_pairings
 from flux_engine.generator.dates import DatesTally
 from flux_engine.generator.history import hand_chains, seed_chains
-from flux_engine.generator.projections import chain_of
-from flux_engine.generator.relations import history_pick_of
+from flux_engine.generator.periods import PeriodLayout, warm_history_rows
+from flux_engine.generator.projections import chain_of, sources_of
+from flux_engine.generator.relations import RelationReader, history_pick_of
 from flux_engine.generator.rows import GeneratorPlan, generate_row_slice, written_rows
 from flux_engine.generator.rules import new_tally
 from flux_engine.seam.contract import CompiledExpose
@@ -90,6 +116,12 @@ from flux_engine.stages._prewarm import (
     pool_context,
 )
 from flux_stats.integers import is_int_at_least
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from flux_engine.generator.handover import Tables
+    from flux_engine.generator.lifetimes import Columns, Need
 
 __all__ = [
     "MIN_ROWS_PER_JOB",
@@ -114,6 +146,10 @@ MIN_ROWS_PER_JOB = 4096
 #: Slices per worker. More than one, so that one slow slice does not leave
 #: the other workers idle at the end of the run.
 _SLICES_PER_WORKER = 4
+
+#: How long a worker of a failed run gets to end when asked to, and again when killed, before
+#: the run stops waiting for it (:meth:`FramedPool._end_workers`).
+_GRACE_S = 5.0
 
 #: ``ProcessPoolExecutor`` refuses more workers than this on Windows.
 _WINDOWS_MAX_WORKERS = 61
@@ -247,10 +283,28 @@ class _SliceOutcome:
     #: How many lines *block* holds: the slice's rows.
     count: int = 0
     #: What the slice's rows came to for the facts of ``lifetimes`` and ``within`` that carry a
-    #: target, when the emit has one (ADR 0024 section 7); the join adds the slices' counts.
+    #: target, and for the rules that generate a share of violations, when the emit has either
+    #: (ADR 0024 section 7, EXPR-SPEC-2 section 7); the join adds the slices' counts.
     dates: Optional[DatesTally] = None
+    #: The columns of the needs the slice was asked for, one entry a need and ``None`` where none
+    #: can be handed back (:func:`~flux_engine.generator.lifetimes.columns_of`); for the emits whose
+    #: children read their parent's lifetimes (ADR 0024).
+    columns: Tuple[Optional["Columns"], ...] = ()
     generation_refusal: Optional[Tuple[ErrorCode, str]] = None
     framing_refusal: Optional[Tuple[ErrorCode, str]] = None
+
+
+class _SliceTask(NamedTuple):
+    """What a worker is handed for one slice."""
+
+    expose_id: str
+    start: int
+    stop: int
+    keep_rows: bool
+    #: The needs (columns of this emit) whose values the slice hands back.
+    columns: Tuple["Need", ...] = ()
+    #: The tables of this emit's parents the slice reads: ``(parent exposeId, need, directory)``.
+    tables: Tuple[Tuple[str, "Need", str], ...] = ()
 
 
 def _first_refusal(outcomes: Sequence[_SliceOutcome]) -> Optional[Tuple[ErrorCode, str]]:
@@ -306,13 +360,17 @@ def _take_run() -> None:
         if data is None:
             _WORKER["closed"] = True
             return
-        emits, root, pairings, chains = pickle.loads(data)
+        emits, root, pairings, chains, tables = pickle.loads(data)
         # An association that holds each pair once is worked out once, by the process that
         # starts the pool, and every worker holds it as that process does (ADR 0039).
         seed_pairings(pairings)
         # A history's version layout reads every entity, so it too is worked out once, there,
         # and a worker holds it as that process does (ADR 0017, the amendment of 2026-11-28).
         seed_chains(chains)
+        # The rest of the tables a run reads over a whole parent are worked out there once too.
+        from flux_engine.generator import handover
+
+        handover.seed(tables)
     except BaseException as error:
         _WORKER["failure"] = error
         raise
@@ -344,19 +402,48 @@ def _exit_with_parent() -> None:
     threading.Thread(target=watch, name="flux-parent-watch", daemon=True).start()
 
 
-def _run_slice(task: Tuple[str, int, int, bool]) -> _SliceOutcome:
+def _adopt_tables(tables: Sequence[Tuple[str, "Need", str]]) -> None:
+    """Map the tables of the parents this slice reads, each once in this worker's life.
+
+    A table that cannot be mapped (:func:`~flux_engine.generator.lifetimes.adopt` says why) is left
+    out, and the slice makes the parent rows it needs for itself; one that failed is not tried again.
+    """
+    if not tables:
+        return
+    from flux_engine.generator import lifetime_files
+
+    adopted = _WORKER.setdefault("adopted", set())
+    for parent, need, directory in tables:
+        key = (parent, need, directory)
+        if key in adopted:
+            continue
+        adopted.add(key)
+        lifetime_files.adopt(_WORKER["emits"][parent][0], _WORKER["root"], need, directory)
+
+
+def _run_slice(task: Tuple[Any, ...]) -> _SliceOutcome:
     """Generate, render and frame rows ``start`` to ``stop - 1`` of one emit, in a worker."""
-    expose_id, start, stop, keep_rows = task
+    expose_id, start, stop, keep_rows, columns, tables = _SliceTask(*task)
     _take_run()  # a worker started late takes the plans on its first slice
     plan, expose = _WORKER["emits"][expose_id]
+    handed: Tuple[Optional["Columns"], ...] = ()
     try:
         if plan.counter_based:
             # This process computes kernel 0.2.0's binary64 draws too (FLX-5050).
             kernel2.require_subnormals()
+        _adopt_tables(tables)
         tally = new_tally(plan)
-        rows = written_rows(
-            plan, generate_row_slice(plan, start, stop, root=_WORKER["root"], tally=tally)
-        )
+        made = generate_row_slice(plan, start, stop, root=_WORKER["root"], tally=tally)
+        if columns:
+            from flux_engine.generator import lifetimes
+
+            try:
+                handed = lifetimes.columns_of(plan, made, columns)
+            except (
+                Exception
+            ):  # noqa: BLE001 - a table is only a way to be quicker: no columns, no table
+                handed = ()
+        rows = written_rows(plan, made)
     except FluxError as error:
         return _SliceOutcome(generation_refusal=(error.code, error.detail))
     try:
@@ -365,32 +452,112 @@ def _run_slice(task: Tuple[str, int, int, bool]) -> _SliceOutcome:
         block, count = frame_block(rows, expose, first_row=start)
     except FluxError as error:
         return _SliceOutcome(framing_refusal=(error.code, error.detail))
-    return _SliceOutcome(rows=rows if keep_rows else (), block=block, count=count, dates=tally)
+    return _SliceOutcome(
+        rows=rows if keep_rows else (), block=block, count=count, dates=tally, columns=handed
+    )
 
 
 def _pairings(emits: Mapping[str, _EmitJob], root: SeedTreeRoot) -> Dict[Any, Any]:
-    """The distinct association pairings the emits read, worked out in this process (ADR 0039)."""
-    return pairings_of([plan for plan, _ in emits.values()], root)
+    """The distinct association pairings the emits read, worked out in this process (ADR 0039).
+
+    A pairing that does not fit in the budget of what the workers are handed
+    (:func:`~flux_engine.generator.handover.afford`) is left out, and each worker works it out
+    itself, as it did before they were handed.
+    """
+    from flux_engine.generator import handover
+
+    found = pairings_of([plan for plan, _ in emits.values()], root)
+    return {key: pairing for key, pairing in found.items() if handover.afford(pairing)}
 
 
 def _chains(emits: Mapping[str, _EmitJob], root: SeedTreeRoot) -> Dict[Any, Any]:
     """The version layout of every history the emits read, worked out in this process, one build each.
 
     Each is the layout its own plan's history returned, so a layout this process holds for another
-    run, or for another key, is never handed over.
+    run, or for another key, is never handed over. One that does not fit in the budget of what the
+    workers are handed (:func:`~flux_engine.generator.handover.afford`) is left out, and each
+    worker works it out itself.
     """
+    from flux_engine.generator import handover
+
     layouts = []
     for plan, _ in emits.values():
         histories = [plan] if plan.projection is None else [plan, plan.projection.history]
         for history in histories:
             if history_pick_of(history) is not None:
                 layouts.append(chain_of(history, root))
-    return hand_chains(layouts)
+    handed = hand_chains(layouts)
+    return {key: layout for key, layout in handed.items() if handover.afford(layout)}
+
+
+def _prime(plan: GeneratorPlan, root: SeedTreeRoot) -> None:
+    """Work out, in this process, the tables the slices of *plan* read over a whole parent."""
+    if plan.counter_based:
+        kernel2.require_subnormals()
+    reader = RelationReader(root)
+    if plan.projection is not None:
+        if plan.rows:
+            found = sources_of(plan, root)
+            if isinstance(found, PeriodLayout):
+                warm_history_rows(plan, found, root)
+        reader.prime(plan.projection.history)
+        reader.prime_views(plan)
+    else:
+        reader.prime(plan)
 
 
 def _context() -> Any:
     """The multiprocessing context workers start from (see :func:`~flux_engine.stages._prewarm.pool_context`)."""
     return pool_context()
+
+
+def _payload(emits: Mapping[str, _EmitJob], root: SeedTreeRoot) -> bytes:
+    """What every worker is handed once: the plans, the run root and the tables worked out here.
+
+    The tables travel in the one pickle with the plans, so a key that holds an object of a plan
+    (a hook, a declaration) finds that very object in the worker. A table that cannot be pickled
+    is left out (:func:`_picklable`), and each worker works it out as it always did.
+    """
+    from flux_engine.generator import handover
+
+    with handover.recording() as tables:
+        pairings = _pairings(emits, root)
+        chains = _chains(emits, root)
+        # A table a worker would work out for itself on its first slice (a counted layout, the
+        # entities per parent, a period or event layout, the sources of a projection, the
+        # thresholds of a weighted pick, a version view) is worked out here, as the first row
+        # that reads it would. A refusal is left to the slice that meets it, which raises it in
+        # the order one process gives them.
+        for plan, _ in emits.values():
+            try:
+                _prime(plan, root)
+            except FluxError:
+                continue
+    try:
+        return pickle.dumps(
+            (emits, root, pairings, chains, tables), protocol=pickle.HIGHEST_PROTOCOL
+        )
+    except _UNPICKLABLE:
+        return pickle.dumps(
+            (emits, root, pairings, chains, _picklable(tables)), protocol=pickle.HIGHEST_PROTOCOL
+        )
+
+
+#: What :func:`pickle.dumps` raises for an object it cannot pickle, such as a local function.
+_UNPICKLABLE = (pickle.PicklingError, TypeError, AttributeError)
+
+
+def _picklable(tables: Tables) -> Tables:
+    """*tables* without each table that cannot be pickled, which its workers then work out."""
+    kept: Tables = {}
+    for memo, found in tables.items():
+        for key, table in found.items():
+            try:
+                pickle.dumps((key, table), protocol=pickle.HIGHEST_PROTOCOL)
+            except _UNPICKLABLE:
+                continue
+            kept.setdefault(memo, {})[key] = table
+    return kept
 
 
 @dataclass(frozen=True)
@@ -399,8 +566,11 @@ class FramedEmit:
 
     expose_id: str
     _pending: Any
-    #: The slices' counts added up, set by :meth:`join`; ``None`` for an emit with no date target.
+    #: The slices' counts added up, set by :meth:`join`; ``None`` for an emit with no date target
+    #: and no rule that generates violations.
     dates: Optional[DatesTally] = None
+    #: The needs the emit's slices hand back the columns of, for the children that read them.
+    columns: Tuple["Need", ...] = ()
 
     def join(self) -> Tuple[Rows, List[bytes], int]:
         """The emit's rows (when asked for), framed blocks in row order and line count; a refusal is raised again."""
@@ -417,12 +587,126 @@ class FramedEmit:
         rows = tuple(row for outcome in outcomes for row in outcome.rows)
         counted = [outcome.dates for outcome in outcomes if outcome.dates is not None]
         if counted:
-            total = DatesTally()
-            for tally in counted:
-                total.merge(tally)
-            object.__setattr__(self, "dates", total)
+            object.__setattr__(self, "dates", DatesTally.merged(counted))
         blocks = [outcome.block for outcome in outcomes if outcome.block]
         return rows, blocks, sum(outcome.count for outcome in outcomes)
+
+
+class _Slices:
+    """The slices of one emit in a pool: their futures, in slice order.
+
+    Read in that order whichever slice a worker finishes first, so what is joined is what one
+    process makes. :meth:`settled` looks without waiting and without raising: it is how a pool reads
+    the columns of a parent emit, leaving a refusal or a stopped worker to the join, which raises
+    them in declared order.
+    """
+
+    def __init__(self, futures: Sequence[Any]) -> None:
+        self.futures = list(futures)
+
+    def __iter__(self) -> Iterator[_SliceOutcome]:
+        for future in self.futures:
+            yield future.result()
+
+    def reach(self, *, block: bool) -> Optional["_Slices"]:
+        """These slices once every one is done (waiting for them when *block*); ``None`` if not yet."""
+        if block:
+            from concurrent.futures import wait
+
+            wait(self.futures)
+        elif not all(future.done() for future in self.futures):
+            return None
+        return self
+
+    def settled(self) -> Optional[List[_SliceOutcome]]:
+        """Every slice's outcome, when all are done and none stopped or refused; otherwise ``None``."""
+        outcomes: List[_SliceOutcome] = []
+        for future in self.futures:
+            if not future.done() or future.cancelled() or future.exception() is not None:
+                return None
+            outcome = future.result()
+            if outcome.generation_refusal is not None or outcome.framing_refusal is not None:
+                return None
+            outcomes.append(outcome)
+        return outcomes
+
+
+class _Later:
+    """An emit whose slices are cut once the emits it reads the lifetimes of are done.
+
+    The pool starts it the first time it is asked (by :meth:`FramedPool.advance`, which never
+    waits, or by the join, which does), and not before every parent's slices are in: the tables the
+    slices read are made from them. A parent that is not in yet when the join asks is waited for.
+    """
+
+    def __init__(
+        self,
+        pool: "FramedPool",
+        expose_id: str,
+        rows: Tuple[int, int],
+        keep_rows: bool,
+        columns: Tuple["Need", ...],
+        after: Tuple[Tuple[FramedEmit, Tuple["Need", ...]], ...],
+    ) -> None:
+        self._pool = pool
+        self._expose_id = expose_id
+        self._rows = rows
+        self._keep_rows = keep_rows
+        self._columns = columns
+        self._after = after
+        self._slices: Optional[_Slices] = None
+        self._error: Optional[BaseException] = None
+
+    @property
+    def started(self) -> bool:
+        return self._slices is not None or self._error is not None
+
+    def reach(self, *, block: bool) -> Optional[_Slices]:
+        """The slices once they are started and done, starting them if every parent is in."""
+        if not self.started:
+            if not all(_reached(parent, block) for parent, _ in self._after):
+                return None
+            self._start()
+        if self._slices is None:
+            return None
+        return self._slices.reach(block=block)
+
+    def _start(self) -> None:
+        from concurrent.futures.process import BrokenProcessPool
+
+        tables = self._pool._tables(self._after)
+        try:
+            self._slices = self._pool._cut(
+                self._expose_id, self._rows, self._keep_rows, self._columns, tables
+            )
+        except BrokenProcessPool as error:  # a worker died: the join says so, in its turn
+            stopped = _worker_stopped(self._expose_id)
+            stopped.__cause__ = error
+            self._error = stopped
+        except (
+            Exception
+        ) as error:  # noqa: BLE001 - raised by the join of this emit, in declared order
+            self._error = error
+
+    def __iter__(self) -> Iterator[_SliceOutcome]:
+        slices = self.reach(block=True)
+        if self._error is not None:
+            raise self._error
+        assert slices is not None  # a blocking read always starts the slices or fails
+        yield from slices
+
+
+def _reached(parent: FramedEmit, block: bool) -> bool:
+    """Whether *parent*'s slices are in (waiting for them when *block*); a parent that never will be counts as in."""
+    pending = parent._pending
+    if isinstance(pending, (_Slices, _Later)):
+        return pending.reach(block=block) is not None or (block or _failed(pending))
+    return True
+
+
+def _failed(pending: Any) -> bool:
+    """Whether *pending* can never be in: its worker stopped before its slices were cut."""
+    return isinstance(pending, _Later) and pending._error is not None
 
 
 def _worker_stopped(expose_id: str) -> RuntimeError:
@@ -433,6 +717,28 @@ def _worker_stopped(expose_id: str) -> RuntimeError:
         "each worker imports the script again. jobs=1 generates the rows in this "
         "process."
     )
+
+
+def _signal_process(process: Any, how: str) -> None:
+    """``process.terminate()`` or ``process.kill()``, for a process that may be gone already."""
+    try:
+        getattr(process, how)()
+    except Exception:  # noqa: BLE001 - closed, or ended and reaped between the check and the signal
+        pass
+
+
+def _wait_for(processes: Sequence[Any], seconds: float) -> List[Any]:
+    """Wait up to *seconds* in all for *processes* to end; the ones still running."""
+    deadline = time.monotonic() + seconds
+    running: List[Any] = []
+    for process in processes:
+        try:
+            process.join(max(0.0, deadline - time.monotonic()))
+            if process.is_alive():
+                running.append(process)
+        except Exception:  # noqa: BLE001 - a process already closed has ended
+            pass
+    return running
 
 
 class FramedPool:
@@ -468,6 +774,18 @@ class FramedPool:
         self._started = False
         self._bound = False
         self._start_error: Optional[BaseException] = None
+        self._root: Optional[SeedTreeRoot] = None
+        # The emits that wait for their parents' tables, in the order they were submitted.
+        self._waiting: List[_Later] = []
+        # The tables made for children, by (parent exposeId, need): the directory each is in, or
+        # ``None`` where there is none; and what they hold, so that one run writes no more than a
+        # run keeps (:data:`~flux_engine.generator.lifetimes.MOST_BYTES`).
+        self._tables_made: Dict[Tuple[str, "Need"], Optional[str]] = {}
+        self._table_bytes = 0
+        # The private directory the tables are written in, made when the first is.
+        self._scratch: Optional[ExitStack] = None
+        self._scratch_path: Optional["Path"] = None
+        self._scratch_failed = False
         # Given to each worker as it starts, as the pool's own queues are. The parent never
         # waits for it to be read: copies a worker that died did not take stay behind.
         self._handover = context.Queue()
@@ -538,12 +856,10 @@ class FramedPool:
         if self._start_error is not None:
             raise self._start_error
         self._emits = dict(emits)
+        self._root = root
         if workers is not None:
             self._slices_for = min(self.workers, workers)
-        payload = pickle.dumps(
-            (self._emits, root, _pairings(self._emits, root), _chains(self._emits, root)),
-            protocol=pickle.HIGHEST_PROTOCOL,
-        )
+        payload = _payload(self._emits, root)
         # One copy a worker: each takes one, the first time it needs the plans.
         for _ in range(self.workers):
             self._handover.put(payload)
@@ -555,16 +871,44 @@ class FramedPool:
         *,
         keep_rows: bool = False,
         rows: Optional[Tuple[int, int]] = None,
+        columns: Sequence["Need"] = (),
+        after: Sequence[Tuple[FramedEmit, Sequence["Need"]]] = (),
     ) -> FramedEmit:
         """Start generating *expose_id*'s rows; returns what joins them.
 
         The workers keep the rows themselves unless *keep_rows* asks for them back.
         *rows* is the ``[start, stop)`` range to make, all of the emit's when ``None``.
+        *columns* are the needs whose columns each slice hands back, for the children that read them.
+        *after* are the emits this one reads the lifetimes of, each with the needs it reads: this
+        emit's slices are then cut once theirs are in, each reading the tables their columns make
+        (see the module's notes), and this call returns at once. Both are for a run whose emits are
+        all submitted together, parents first.
         """
         from concurrent.futures.process import BrokenProcessPool
 
         plan, _ = self._emits[expose_id]
         first, last = (0, plan.rows) if rows is None else rows
+        needs = tuple(columns)
+        if after:
+            later = _Later(
+                self,
+                expose_id,
+                (first, last),
+                keep_rows,
+                needs,
+                tuple((parent, tuple(wanted)) for parent, wanted in after),
+            )
+            self._waiting.append(later)
+            return FramedEmit(expose_id, later, columns=needs)
+        if needs:
+            try:
+                return FramedEmit(
+                    expose_id,
+                    self._cut(expose_id, (first, last), keep_rows, needs, ()),
+                    columns=needs,
+                )
+            except BrokenProcessPool as error:
+                raise _worker_stopped(expose_id) from error
         slices = [
             (first + start, first + stop)
             for start, stop in _slices(last - first, self._slices_for * _SLICES_PER_WORKER)
@@ -578,11 +922,132 @@ class FramedPool:
             raise _worker_stopped(expose_id) from error
         return FramedEmit(expose_id, pending)
 
+    def advance(self) -> None:
+        """Start the emits that wait for their parents, the ones whose parents are all in; never waits."""
+        if self._closing:
+            return
+        for later in self._waiting:
+            later.reach(block=False)
+        self._waiting = [later for later in self._waiting if not later.started]
+
+    def _cut(
+        self,
+        expose_id: str,
+        rows: Tuple[int, int],
+        keep_rows: bool,
+        columns: Tuple["Need", ...],
+        tables: Tuple[Tuple[str, "Need", str], ...],
+    ) -> _Slices:
+        """Hand the pool the slices of rows ``[start, stop)`` of *expose_id*, one future each."""
+        first, last = rows
+        with children_without_the_working_directory():
+            return _Slices(
+                [
+                    self._pool.submit(
+                        _run_slice,
+                        _SliceTask(
+                            expose_id, first + start, first + stop, keep_rows, columns, tables
+                        ),
+                    )
+                    for start, stop in _slices(last - first, self._slices_for * _SLICES_PER_WORKER)
+                ]
+            )
+
+    def _tables(
+        self, after: Sequence[Tuple[FramedEmit, Sequence["Need"]]]
+    ) -> Tuple[Tuple[str, "Need", str], ...]:
+        """The tables a child reads, as ``(parent exposeId, need, directory)``: the ones that could be made.
+
+        A parent whose slices did not all come back whole (one stopped, or refused) has no table: its
+        children make the parent rows, and its refusal is raised by its own join.
+        """
+        found: List[Tuple[str, "Need", str]] = []
+        for parent, needs in after:
+            pending = parent._pending
+            slices = pending.reach(block=False) if isinstance(pending, (_Slices, _Later)) else None
+            outcomes = None if slices is None else slices.settled()
+            if outcomes is None:
+                continue
+            for need in needs:
+                if need not in parent.columns:
+                    continue
+                directory = self._table(
+                    parent.expose_id, need, outcomes, parent.columns.index(need)
+                )
+                if directory is not None:
+                    found.append((parent.expose_id, need, directory))
+            if all((parent.expose_id, need) in self._tables_made for need in parent.columns):
+                # Every table of this parent is made, or will never be: its columns are held in the
+                # table and in its files now, and the slices keep them no longer.
+                for outcome in outcomes:
+                    object.__setattr__(outcome, "columns", ())
+        return tuple(found)
+
+    def _table(
+        self, parent: str, need: "Need", outcomes: Sequence[_SliceOutcome], at: int
+    ) -> Optional[str]:
+        """The directory of *parent*'s table of *need*, written once; ``None`` where there is no table.
+
+        *at* is where the need's columns are in each slice's outcome. Whatever stops a table (a parent
+        over the bound, no room in the run's budget of files, a directory that cannot be made, memory,
+        a failed write) leaves the child as it was: it makes the parent rows, and a table is never a
+        reason to stop a run.
+        """
+        key = (parent, need)
+        if key in self._tables_made:
+            return self._tables_made[key]
+        self._tables_made[key] = None  # until it is written: any way out below leaves no table
+        if self._closing:
+            return None
+        from flux_engine.generator import lifetime_files, lifetimes
+
+        assert self._root is not None  # bound before any slice is cut
+        plan = self._emits[parent][0]
+        if self._table_bytes + plan.rows * (9 if need[1] is None else 18) > lifetimes.MOST_BYTES:
+            return None  # checked before the table is made: making it keeps it in this process too
+        try:
+            parts = [
+                outcome.columns[at] if at < len(outcome.columns) else None for outcome in outcomes
+            ]
+            table = lifetimes.assemble(plan, self._root, need, parts)
+            scratch = self._scratch_directory() if table is not None else None
+            if table is None or scratch is None:
+                return None
+            directory = scratch / f"t{len(self._tables_made)}"
+            if not lifetime_files.export(table, directory):
+                return None
+        except (
+            Exception
+        ):  # noqa: BLE001 - see above: no table, and the join raises what is the run's own
+            return None
+        self._table_bytes += table.nbytes
+        self._tables_made[key] = str(directory)
+        return str(directory)
+
+    def _scratch_directory(self) -> Optional["Path"]:
+        """The private directory the tables are written in, made on first use; ``None`` if it cannot be."""
+        if self._scratch_path is None and not self._scratch_failed:
+            from flux_engine.stages import _scratch as scratch
+
+            stack = ExitStack()
+            self._scratch = stack  # so that a run stopped while it is made still removes it
+            try:
+                self._scratch_path = stack.enter_context(
+                    scratch.scratch_directory(prefix=scratch.POOL_PREFIX)
+                )
+            except (
+                Exception
+            ):  # noqa: BLE001 - no directory, no tables: the children make the parent rows
+                self._scratch_failed = True
+                return None
+        return self._scratch_path
+
     def close(self, *, failed: bool = False) -> None:
         """Shut the pool down, waiting for the slices a worker is running.
 
         After a failure the slices not yet started are cancelled and the workers
-        still running one finish it (or die with it) before this returns: the
+        still running one get :data:`_GRACE_S` to finish it, then are terminated and
+        killed (:meth:`_end_workers`), before this returns: the
         caller then gives their share of the budget back
         (:func:`reserve_workers`), and a worker still busy must not be counted
         as free. A pool whose workers are still being started is shut down by
@@ -609,15 +1074,60 @@ class FramedPool:
 
     def _shut_down(self) -> None:
         try:
-            self._pool.shutdown(wait=True, cancel_futures=self._failed)
+            if self._failed:
+                self._end_workers()
+            else:
+                self._pool.shutdown(wait=True)
         finally:
             try:
                 if self._bound:
                     self._take_back_copies()
             finally:
                 self._handover.close()
-                if self._on_closed is not None:
-                    self._on_closed()
+                try:
+                    # Every worker is gone, or was killed and is being reaped: a file of a
+                    # table that one still maps is removed all the same, and stays until it ends.
+                    if self._scratch is not None:
+                        self._scratch.close()
+                finally:
+                    if self._on_closed is not None:
+                        self._on_closed()
+
+    def _end_workers(self) -> None:
+        """End the workers of a failed run without waiting on any of them for ever.
+
+        ``shutdown(wait=True)`` joins every worker, and so does the executor's own thread once
+        a worker has died, holding the executor's lock and with no limit: a worker that does
+        not end when asked (one that ignores SIGTERM, or is stuck where a signal does not
+        reach it) would hold the run open for as long as it lives. So the executor is told to
+        shut down from a thread this one does not depend on, the workers get :data:`_GRACE_S`
+        to end as they do when a run is refused (a slice under way finishes, and a worker
+        takes its copy of the plans in), and those that have not are terminated and then
+        killed, each wait bounded the same. This is the order of CPython 3.14's
+        ``terminate_workers`` and ``kill_workers``, which also copy the workers first and
+        shut down without waiting.
+        """
+        held = getattr(self._pool, "_processes", None)
+        if not isinstance(held, dict):
+            # No list of workers to end on this runtime: wait for them as a clean run does.
+            self._pool.shutdown(wait=True, cancel_futures=True)
+            return
+        processes = list(held.copy().values())
+        shutdown = threading.Thread(
+            target=self._pool.shutdown,
+            kwargs={"wait": False, "cancel_futures": True},
+            name="flux-pool-shutdown",
+            daemon=True,
+        )
+        shutdown.start()
+        running = _wait_for(processes, _GRACE_S)
+        for process in running:
+            _signal_process(process, "terminate")
+        running = _wait_for(running, _GRACE_S)
+        for process in running:
+            _signal_process(process, "kill")
+        _wait_for(running, _GRACE_S)
+        shutdown.join(_GRACE_S)
 
     def _take_back_copies(self) -> None:
         """Read back the copies of the plans that no worker took, once every worker is gone.

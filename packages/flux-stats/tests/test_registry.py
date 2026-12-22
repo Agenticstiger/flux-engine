@@ -85,6 +85,7 @@ ALLOWED_IMPORTS: FrozenSet[str] = frozenset(
         "flux_stats.definitions",
         "flux_stats.errors",
         "flux_stats.exact_yaml",
+        "flux_stats.expressions",
         "flux_stats.fidelity",
         "flux_stats.fixedpoint",
         "flux_stats.integers",
@@ -108,6 +109,7 @@ STATS_CLOSURE: FrozenSet[str] = frozenset(
         "flux_stats.definitions",
         "flux_stats.errors",
         "flux_stats.exact_yaml",
+        "flux_stats.expressions",
         "flux_stats.fidelity",
         "flux_stats.fixedpoint",
         "flux_stats.rank_correlation",
@@ -124,6 +126,7 @@ SPELLED: Dict[str, Set[str]] = {
     "mean/1": {"Sx"},
     "marginalHistogram/1": {"binCounts"},
     "levelHistogram/1": {"levelCounts"},
+    "daysBetween/1": {"binCounts"},
     "support/1": {"support"},
     "correlation/1": {"Sx", "Sy", "Sxx", "Sxy", "Syy"},
     "quantile/1": {"quantileWitness", "quantileBelow", "quantileAtOrBelow"},
@@ -195,7 +198,8 @@ def test_an_unknown_identifier_or_kind_names_what_is_registered() -> None:
     )
     with pytest.raises(KeyError) as unserved:
         definition_for_kind("median")
-    served = ["correlation", "levelHistogram", "marginalHistogram", "mean", "quantile"]
+    served = ["correlation", "daysBetween", "levelHistogram", "marginalHistogram", "mean"]
+    served += ["quantile"]
     served += ["quantile (bins)", "support"]
     assert unserved.value.args == (f"no statistic serves kind 'median'; registered: {served}",)
 

@@ -3,7 +3,7 @@
 A refusal carries an `FLX-nnnn` code. The thousands digit says which part of the engine raised it. For any
 code: run `fluxsim explain FLX-nnnn` (offline, the same text as the page), then, if needed, open
 its page, which `fluxsim explain` prints as the last line, or the index of
-[all error codes](https://github.com/Agenticstiger/flux-engine/blob/v0.16.0/docs/reference/errors/README.md). `fluxsim explain --list`
+[all error codes](https://github.com/Agenticstiger/flux-engine/blob/v0.19.0/docs/reference/errors/README.md). `fluxsim explain --list`
 lists every code in the installed engine. Apply the remedy it prints, then run the same step again, except where a remedy asks for the person's own decision (see "Handling a refusal"). Never
 weaken a check, never edit a recorded plan or digest, never record past a refusal.
 
@@ -32,6 +32,7 @@ Finding a page for a code, a guide or a specification belongs to the `flux-docs-
    (a grade, a label, a baseline, a key, a profile, a generator plugin), ask the user. For a plugin, a code such as
    `FLX-3119` has a remedy that adds a flag to allow it. Never pass `--allow-generator` on your own judgement: only the person running `fluxsim` decides that, so stop and ask them, naming the plugin.
    `FLX-3126` means no sandbox can be applied here. Never add `--generator-sandbox none` yourself: it runs the plugin's code with the person's rights, and only the person may choose it.
+   `FLX-3128` asks for `--generator-store DIR`. The store decides which blobs a bundle can hand to a plugin's code, so only the person running `fluxsim` names it: never choose a directory yourself, ask them which holds the model.
    `FLX-3127` means the worker failed. Read the quoted tail of its error output, and do not retry with `--generator-sandbox none`.
 4. Run the step again. If it refuses with another code, repeat from the top; do not loop on the same code
    without a change.

@@ -37,6 +37,8 @@ from flux_engine.expr2.evaluate import decoder
 from flux_engine.generator.coverage import coverage_of_plan
 from flux_engine.generator.relations import relate_plans, related_columns
 from flux_engine.generator.rows import (
+    GENERATOR_VERSION,
+    GENERATOR_VERSION_2,
     GeneratorPlan,
     build_plan,
     generate_column,
@@ -193,6 +195,7 @@ def plan_of(
     mapping: Optional[Mapping[str, Any]] = None,
     fidelity_extra: Optional[Mapping[str, Any]] = None,
     flux_rules: Any = None,
+    counter_based: bool = False,
 ) -> GeneratorPlan:
     keys = compile_keys(contract)
     expose_keys = None if keys is None else keys.expose(expose_id)
@@ -207,6 +210,7 @@ def plan_of(
         has_fidelity=has_fidelity,
         strict=strict,
         flux_rules=flux_rules,
+        counter_based=counter_based,
     )
     fidelity = {"columns": dict(statistics), **dict(fidelity_extra or {})}
     return build_plan(
@@ -218,6 +222,7 @@ def plan_of(
         time_bounds=time_bounds,
         related=related,
         rules=rules,
+        generator_version=GENERATOR_VERSION_2 if counter_based else GENERATOR_VERSION,
     )
 
 
@@ -881,20 +886,29 @@ def test_a_month_or_year_difference_that_generates_is_refused(unit: str) -> None
     plan_of(contract, "t", {name: BASE_STATISTICS[name] for name in ("a", "d", "e")})
 
 
-def test_a_bounds_form_that_generates_is_refused() -> None:
+def test_a_bounds_form_that_generates_is_planned_on_kernel_0_2_0_only() -> None:
     contract = one({"id": "r", "check": "d >= e AND d <= DATE '2030-01-01'"})
-    assert "bounds" in refused("FLX-6210", contract, settings={"r": {"generates": "d"}})
+    settings = {"r": {"generates": "d"}}
+    plan = plan_of(contract, "t", BASE_STATISTICS, settings=settings, counter_based=True)
+    assert plan.rules is not None and plan.rules.order == ("d",)
+    (rule,) = plan.rules.rules
+    assert rule.bounds == ((">=", "e"), ("<=", "DATE '2030-01-01'"))
+    message = refused("FLX-6210", contract, settings=settings)
+    assert "bounds" in message and "Kernel 0.2.0 generates" in message
 
 
-def test_a_percent_band_of_positive_width_is_refused() -> None:
+def test_a_percent_band_of_positive_width_is_generated_on_kernel_0_2_0_only() -> None:
     derive = {"id": "r", "derive": "b", "expr": "a + 1"}
-    for band in (
-        {"mustBeBetween": [1, 2], "unit": "percent"},
-        {"mustBeLessOrEqualTo": 0.5, "unit": "percent"},
-        {"mustBeGreaterThan": 90, "unit": "percent"},
+    for band, middle in (
+        ({"mustBeBetween": [1, 2], "unit": "percent"}, "1.5"),
+        ({"mustBeLessOrEqualTo": 0.5, "unit": "percent"}, "0.25"),
+        ({"mustBeGreaterThan": 90, "unit": "percent"}, "95"),
     ):
-        refused("FLX-6210", one({**derive, **band}))
-    # A zero-width percent band, any rows band and no band all generate no violation.
+        message = refused("FLX-6210", one({**derive, **band}))
+        assert "Kernel 0.2.0 generates" in message
+        plan = plan_of(one({**derive, **band}), "t", BASE_STATISTICS, counter_based=True)
+        assert plan.rules is not None and plan.rules.rules[0].target == middle
+    # A zero-width percent band, any rows band and no band generate no violation.
     for band in (
         {"mustBe": 2, "unit": "percent"},
         {"mustBeLessOrEqualTo": 0, "unit": "percent"},
@@ -904,6 +918,7 @@ def test_a_percent_band_of_positive_width_is_refused() -> None:
     ):
         plan = plan_of(one({**derive, **band}), "t", BASE_STATISTICS)
         assert plan.rules is not None and plan.rules.order == ("b",)
+        assert plan.rules.rules[0].target is None
 
 
 def test_a_strict_run_refuses_a_band_that_zero_violations_fail() -> None:
@@ -1155,7 +1170,7 @@ def test_a_generates_setting_that_cannot_generate_is_refused() -> None:
 def test_the_settings_are_checked_against_the_contracts_rules() -> None:
     contract = one({"id": "r", "check": "a = DAYS_BETWEEN(DATE '2026-01-01', d)"})
     refused("FLX-3105", contract, settings={"nope": {"generates": "d"}})
-    refused("FLX-3105", contract, settings={"r": {"generates": "d", "target": "1"}})
+    refused("FLX-3105", contract, settings={"r": {"generates": "d", "spread": "1"}})
     refused("FLX-3105", contract, settings={"r": "d"})
     refused("FLX-3105", contract, settings=["r"])
     refused("FLX-3105", contract, settings={"r": {"generates": 3}})

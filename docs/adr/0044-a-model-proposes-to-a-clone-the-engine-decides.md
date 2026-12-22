@@ -6,7 +6,7 @@ title: "ADR 0044: a model proposes to a clone; the engine decides"
 
 ## Status
 
-Accepted 2026-11-29. Not built yet. It amends [ADR 0004](./0004-concordia-tinytroupe-adapt-the-pattern.md) for clones:
+Accepted 2026-11-29. Partly built: the client for a model server on a loopback address and the check a server passes before a clone starts (see the amendment of 2026-12-17), and the skill runner and the outcome store (see the amendment of 2026-12-22); the skills are not. It amends [ADR 0004](./0004-concordia-tinytroupe-adapt-the-pattern.md) for clones:
 the kernel still plays Concordia's game master, and TinyTroupe's replay cache becomes an outcome store written ahead
 of use. This is the model-assisted mode, `fidelity: agentic`, on top of the deterministic clone of
 [ADR 0043](./0043-a-living-clone-runs-a-world-forward-on-a-clock.md); every rule of that record holds here. The
@@ -238,3 +238,149 @@ its description and is reviewed against this table before it merges.
 - A server that promises equal answers for equal requests: a live rerun could then keep its clone's identity.
 - Hosted endpoints: an allowlist with pinned certificates, in an amendment.
 - An agent per entity for small worlds: a cost bound and a replay design of their own.
+
+## Amendment of 2026-12-17: the client, and the check a server passes before a clone starts
+
+- **What is built.** The client of section 7, in `flux-engine-agentic` (`flux_engine_agentic.client` and
+  `flux_engine_agentic.chat`), and the conformance check below. The skill runner, the outcome store and the skills are
+  not built, so `fidelity: agentic` stays refused and nothing calls the client yet.
+- **A schema on every call.** A request cannot be built without one. It is RFC 8785 canonical JSON: the two messages,
+  `response_format` of type `json_schema` with the schema and `strict` set, `max_tokens`, `temperature` 0, a seed and
+  `stream` false. `strict` is never relied on. A small instruction-tuned model asked for JSON without a schema wraps it
+  in a code fence, so none of its answers parse, while with one its answers parse and pass the engine's checks:
+  constrained decoding is what makes the mode work at all, not only a way to lower the refusal rate.
+- **The vocabulary of section 2, as a check.** Every node has a `type` of `object`, `string` or `integer`. An object
+  lists its `properties`, sets `additionalProperties` to `false` and may name `required` properties it lists. A string
+  or an integer may have an `enum` of distinct values of its type, and an integer may have whole-number `minimum` and
+  `maximum` in order, which its enum values keep within: a server that drops a range only raises the refusal rate,
+  since the engine checks ranges itself. Integers are whole numbers within 2^53. `title` and `description`, text of at
+  most 1000 characters, may annotate any node. Anything else, an array, `$ref`, `oneOf`, `pattern` or `format` among
+  them, and any schema no answer could satisfy, is refused (`FLX-4118`).
+- **The prompt digest.** Section 4's prompt digest is taken over the request's bytes, which carry the state's
+  canonical JSON as the user's message together with the template, the schema, the model name, the token budget and
+  the seed, so a change to any of them is a different key. It is a `raw-bytes` digest, and the client refuses to send
+  bytes that do not hash to the digest the call names.
+- **The check at start.** Servers differ, and one that takes `response_format` and ignores it fails without a word.
+  Before a clone asks a server anything, `check_conformance` sends it two fixed requests, each with a schema and a
+  prompt that asks for prose and names none of the values the schema allows: one string enum, and two required fields,
+  an enum of strings and an enum of integers. A server that holds the model to the schema can only answer with a
+  document that matches it. A server is refused (`FLX-4117`) when a request gets no answer, when a reply is not one
+  readable chat completion, when an answer is prose, sits in a code fence or is not one whole JSON document, when it is
+  JSON that breaks the schema, or when the two answers name different models. The message names the case and quotes
+  nothing the server said. The two requests are fixed bytes, pinned by digest in the tests.
+- **What a pass shows.** That the server constrains the model to a schema's types, enums and required fields; not that
+  it honours every keyword, which is one more reason the engine checks ranges, sums, scope and unknown members itself.
+  The check is of an honest server, not a defence: a process that holds the port can tell the fixed requests apart and
+  pass, which is section 7's loopback trust assumption, and every later answer still passes the engine's checks or
+  changes nothing. The identity it reports is the model name the server put in its answers, the server's own claim; it
+  is not compared with the name the request asked for, since servers report names in their own ways.
+- **Outcomes of a call.** A call returns the server's bytes exactly as received, or a typed non-answer of two kinds.
+  `timeout` has the reason `deadline`. `transportError` has one of `connectFailed`, `connectionLost`,
+  `incompleteResponse`, `malformedResponse`, `redirect`, `responseTooLarge`, or `http` and the status when it is not 200.
+  The record is RFC 8785 canonical JSON of the kind and the reason alone, and holds no message the server sent, no
+  address and no time. A reply must say where its body ends, with one `Content-Length` or plain `chunked` coding, so a
+  body cut short is never taken for a whole one; an unframed reply, two framings, two lengths and a content coding are a
+  `malformedResponse`. A server that answers an error before it has read the request may be recorded as
+  `connectionLost` rather than by its status; either way it is a non-answer. A model's own refusal, a failed check and
+  a budget refusal are the runner's records, made from the stored bytes or before the call.
+- **Reading an answer.** Live or on replay, by the same function, under bounds of its own: at most 16 MiB; at most
+  65,536 values, counted in one pass before anything is parsed (every string, comma and opening bracket or brace
+  counts, and the walk stops at a string that does not close), since a parsed value costs far more memory than its
+  bytes, and a count that rescanned the text could be made to run for hours; one JSON
+  object with exactly one choice and a printable model name; no repeated key, `NaN`, `Infinity`, number too large for a
+  double or lone surrogate; nesting no deeper than 32. An answer's message is one JSON document and nothing else.
+- **Budget and deadline.** A call's token budget is its `max_tokens`, from 1 to 65536, which caps what the model writes.
+  An answer cut at the budget (`finish_reason` `length`) is not one whole document, fails the checks and changes
+  nothing. The runner refuses a call whose window budget is spent before it builds a request; `FLX-4118` is for a
+  request that could never be sent. The deadline covers the whole exchange, connecting and sending and reading, and
+  defaults to 30 seconds, with 120 seconds for each request of the check, which may wait for a server to load its
+  model. A runner gives a call the time its cadence has left.
+- **The address and the key.** An `Endpoint` checks the loopback rule itself, and the client checks it again, so a
+  record built without `parse_endpoint` cannot carry a name or another address. `ModelClient.from_environment` reads
+  the key section 7 sends from `FLUX_MODEL_API_KEY`; it goes in the `Authorization` header and nowhere else, not in a
+  record, a message or a representation. A key with a space or a character that is not printable ASCII is refused
+  unquoted.
+- **Threat model rows this builds.** In part, M5: the key never reaches a record, a representation or an error, and
+  the reported identity is kept; the outcome store and `EVIDENCE.md` parts come with them. M6 in full: literal
+  addresses, no redirect, no environment proxy, no name resolved. In part, M7: the response cap, the value bound, the
+  one deadline and the timeout record; `--behind fail` and the window budget come with the runner. M8: the package's
+  own import test, which reads every module and allows the standard library, the engine, flux-stats and the package
+  alone, stands in for the forbidden import contract the row names, and is stricter. The tests are in
+  `packages/flux-engine-agentic/tests`: `test_client.py`, `test_chat.py`, `test_conformance.py`, `test_endpoint.py`
+  and `test_no_network_but_loopback.py`.
+
+## Amendment of 2026-12-22: the skill runner and the outcome store
+
+- **What is built.** The outcome store of section 5 (`flux_engine_agentic.outcomes`), the skill runner
+  (`flux_engine_agentic.runner`) and the driver that asks it for each tick's calls
+  (`flux_engine_agentic.driver`), with the clone's side of section 4: a model-assisted clone's leaves
+  bind its calls, its checkpoints count its outcomes, and a replay, a resume and a regeneration read
+  the stored outcomes and never ask a model. The core holds one hook, `flux_engine.clone.calls.CadenceDriver`,
+  which the library functions `start_clone`, `step_clone`, `resume_clone` and `replay_clone` take as
+  `agentic`; the core never imports the package. The skills of section 1 and the acceptance of their
+  proposals into the entries log are not built, no command line passes a driver, and `fidelity: agentic`
+  stays refused there.
+- **Not the reserved port.** `flux_engine.api` is unchanged, and its `SkillRunner` port stays reserved: its
+  `run` returns a text `SkillProposal`, which cannot carry the bytes a server returned or the typed record
+  of a call that got no answer. A port of the right shape is a later change of that API.
+- **The key and the index.** A call's key is section 4's: its seed path, the model pin, the prompt
+  digest (of the chat request's bytes, as the amendment of 2026-12-17 fixes it) and the policy digest, which is
+  the one the policy gate states in its decision. Its identity is the SHA-256 of its canonical JSON, so a key
+  never becomes a path. Each line of `outcomes.ndjson` is the canonical JSON of the key, that digest, the
+  outcome's kind, its descriptor, the model identity the server reported (for an answer only) and the
+  tokens requested and used. The index is read under caps of 64 MiB and 8 KiB a line, each line held to its
+  closed members and to its canonical form; a key that appears twice is refused, since nothing is asked
+  twice (`FLX-4119`).
+- **Write ahead.** The outcome's blob is written and synced, then its line is appended and synced through
+  the drive's cache, the directory too when the index is new, and only then does the runner return. An index
+  line exists only when its blob does. A part of a line a crash left is cut when a writer opens the index; a
+  last line that reads whole but lacks its line feed is refused, as the entries log refuses one.
+- **Outcomes.** An outcome is one of four kinds: `answer`, the server's bytes as received; `timeout` and
+  `transportError`, the client's typed records; and `budgetRefusal`, the runner's record of a call the
+  budget refused, which holds the gate's reason code. A reply with status 200 that is not one readable chat
+  completion is recorded as `transportError` with the reason `malformedResponse` rather than as its bytes:
+  no model identity can be read from it, and the evidence states that identity for every answer.
+- **The verdict.** A call that got no answer, or that the budget refused, is `fallback`. An answer that is a
+  model's refusal, is cut at its budget, is not one JSON document or breaks its schema is `refused`. Every
+  other answer goes, as plain data, to the judge the skill names, which says `accepted`, `pulledBack` or
+  `refused` and gives the bytes of what the call produced, whose digest the leaf binds. Live and on replay the
+  stored bytes are read by the same functions.
+- **Budget.** The runner passes the tokens the window has spent to `flux_spec.enforce.decide`, which holds the
+  window check, and charges each call its requested tokens in canonical order. A window's spend is read from
+  the index, so a resumed clone starts a window where it stood. A budget denial is an outcome; any other
+  denial (a model, a use case or a purpose the policy does not allow) refuses the bundle with `FLX-4002` and
+  stores nothing. The per-window sum at `plan` comes with the skills.
+- **The leaf.** Every tick leaf of a model-assisted clone holds `calls` and `decisions`; a tick no call is due
+  at has `calls: []` and `decisions: null`, and every other clone's leaves keep their bytes. A tick's
+  `decisions` is the SHA-256 of the canonical JSON of each call's decision, in canonical order, each followed
+  by a line feed. A driver that gives anything else for a tick is refused, so every tick leaf of such a clone
+  binds its calls by construction. The decisions are computed again on replay from the stored outcomes, so no `decisions.ndjson`
+  is written for a clone. The segment manifest of a tick holds the same members, since a leaf is rebuilt from it.
+- **Resume and replay.** A resume refuses (`FLX-4120`) unless the index holds exactly as many outcomes for
+  calls due at or before the committed tick as the clone's skills make there, a count and not a match of each
+  call. That is stricter than the least sink cursor of section 4, and holds whatever target the clone has. A
+  replay makes the same check through the tick it replays, then reads the stored outcomes and holds no way to
+  ask a model, whatever client its driver was built with; a call with no stored outcome is refused naming its
+  tick and skill. A checkpoint states how many outcomes the index held for calls due by its tick, and a
+  resume refuses an index that holds fewer. `clone resume --from genesis` keeps only the outcomes the
+  committed leaves bind, each matched by its call's key and its outcome's digest, and refuses a leaf whose
+  call the index does not hold as bound. So an outcome written ahead of a tick that never committed, one a
+  changed key left behind, or a planted one, is never reused; its blob stays. A checkpoint is a cache, so the
+  outcomes of ticks before the one a resume restores are trusted as it is. A regeneration of committed ticks
+  sends no request even when a server is up.
+- **The deadline.** Each call has one deadline, 30 seconds unless the caller gives another; giving a call the
+  time its cadence has left comes with the skills.
+- **The seed.** A call's seed is drawn from its seed path by a function the driver is given; by default it is
+  the first four bytes of the SHA-256 of the path's canonical JSON, modulo 2^31.
+- **What does not read an outcome yet.** `clone verify`, `clone export` and `clone fork` refuse a
+  model-assisted clone (`FLX-4122`): one whose directory holds the outcome store or its index, or whose tick
+  first tick leaf holds `calls`, which every tick leaf of such a clone does by construction. Every other clone
+  is checked as before.
+- **Threat model rows this builds.** M4: outcomes written ahead and bound into leaves, resume and regeneration
+  never call a model, and a crash after the write-ahead resumes to the same head. M9: a changed outcome is refused by the store's
+  read when its tick is replayed, and a deleted one is refused before the replay steps, by the count of outcomes
+  the index holds against what the skills make. M13: a planted outcome for an unbound cadence is cut by
+  `resume --from genesis`. M7, in part: the window budget as a recorded refusal. M5, in part: a key set on the
+  client never reaches the outcome store. An outcome reused on a regenerated tick must state the token budget
+  its call asks for. The tests are in `packages/flux-engine-agentic/tests`
+  (`test_outcomes.py`, `test_runner.py`, `test_driver.py`) and `tests/agentic/test_skill_runner_clone.py`.

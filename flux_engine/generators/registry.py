@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Which generator plugins are installed, which one a bundle means, and loading it.
+"""Which generator plugins are installed, which one a bundle means, and whether what loaded is it.
 
 A third-party generator registers under an entry-point group, without touching
 the engine::
@@ -29,27 +29,22 @@ Four things are kept apart, in the order the engine needs them:
   ``sitecustomize`` or ``usercustomize`` module, and no path that is absolute, holds ``..`` or
   leaves the directory, the plugin's top-level module is listed in its own, and no top-level name
   of the plugin is one the engine can already import.
-* :func:`load` lets the plugin, and only the plugin and the distributions it requires that the
-  directory holds, import from the directory, imports the entry point and then checks that what
-  loaded is the code :func:`resolve` checked.
+* :func:`check_origin` checks that the module file a plugin's worker reports, once it has loaded the
+  entry point, is the code :func:`resolve` checked. The engine never imports a plugin in its own
+  process: only the plugin's sandboxed worker does (ADR 0042, :mod:`flux_engine.generators.sandbox`).
 * Nothing here reads a bundle, a state directory or a module path: the only source is the
   entry points of the group, and a name is never a module path.
 
 Why the checks: ``importlib.metadata`` finds a ``.dist-info`` directory anywhere it is told to
 look, so one beside a bundle advertises an entry point, and ``python -m`` puts the current
 directory first on ``sys.path``, so a package there shadows an installed one. The directory is
-read with ``importlib.metadata.distributions(path=[DIR])`` and is reached by imports only through
-a ``sys.meta_path`` finder (:class:`flux_engine.generators._finder.PluginFinder`) placed after the engine's own finders. It
+read here with ``importlib.metadata.distributions(path=[DIR])``, which imports nothing. In the
+worker, and only there, it is reached by imports through a ``sys.meta_path`` finder
+(:class:`flux_engine.generators._finder.PluginFinder`) placed after the standard library's own. It
 answers a top-level import of a name the plugin or its declared dependency closure provides, and
 nothing else, and it has no ``find_distributions``, so the directory's metadata never reaches
 ``importlib.metadata.entry_points()`` or ``distributions()``. A module of the same name that the
-engine's environment provides wins the import, and the check after it catches that for the plugin.
-
-The trust model while a plugin still loads in the engine's process: the person trusts the plugin
-they allow and the distributions it declares, as they trust a plugin installed beside the engine.
-An import the engine itself makes, of a name from that closure that its environment lacks, can
-still reach the closure; the checks in :func:`resolve` keep the names of the engine's own
-dependencies out of it.
+worker's path provides wins the import, and :func:`check_origin` catches that for the plugin.
 
 Every name, version and path a refusal quotes comes from an environment, a
 bundle or a distribution, so each goes through :func:`printable` first.
@@ -69,13 +64,11 @@ import sysconfig
 from dataclasses import dataclass, field
 from importlib import machinery, metadata
 from pathlib import Path
-from types import ModuleType
 from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
 from flux_engine.core.credentials import MASK, dsn_secret_values
 from flux_engine.core.errors import FluxError
-from flux_engine.generators import _finder
-from flux_engine.generators.errors import FLX_3114, FLX_3115, FLX_3116, FLX_3117, FLX_3118, FLX_3124
+from flux_engine.generators.errors import FLX_3114, FLX_3115, FLX_3116, FLX_3117, FLX_3118
 from flux_engine.seam.coverage import printable
 from flux_engine.sinks._secrets import scrub
 
@@ -86,7 +79,6 @@ __all__ = [
     "available",
     "check_origin",
     "entry_target",
-    "load",
     "missing_module_text",
     "normalize_distribution",
     "resolve",
@@ -170,7 +162,7 @@ class GeneratorInfo:
 
 @dataclass(frozen=True)
 class ResolvedGenerator:
-    """An entry point that passed :func:`resolve`; :func:`load` imports it."""
+    """An entry point that passed :func:`resolve`; only its sandboxed worker imports it."""
 
     name: str
     value: str
@@ -1045,21 +1037,6 @@ def plugin_label(resolved: ResolvedGenerator, expose_id: Optional[str]) -> str:
     )
 
 
-def _module_file(loaded: Any) -> Optional[Path]:
-    module: Optional[ModuleType]
-    if isinstance(loaded, ModuleType):
-        module = loaded
-    else:
-        module = sys.modules.get(str(getattr(loaded, "__module__", "")))
-    file = getattr(module, "__file__", None)
-    if not isinstance(file, str):
-        return None
-    try:
-        return Path(file).resolve()
-    except (OSError, RuntimeError):
-        return None
-
-
 _FIRST_LINE = 200
 
 
@@ -1103,46 +1080,12 @@ def missing_module_text(resolved: ResolvedGenerator, error: ModuleNotFoundError)
     )
 
 
-def _admit(resolved: ResolvedGenerator) -> None:
-    """Let *resolved*, and the distributions it requires, import from its plugin directory."""
-    _finder.admit(
-        resolved.install_root, normalize_distribution(resolved.distribution), resolved.import_names
-    )
-
-
-def load(resolved: ResolvedGenerator, *, expose_id: Optional[str] = None) -> Any:
-    """Import the entry point of *resolved*, then check that the checked code is what loaded.
-
-    The plugin directory is not put on ``sys.path``. A finder after the engine's own serves the
-    names of the plugin and of its declared dependencies from it (:class:`~flux_engine.generators._finder.PluginFinder`), so a
-    module of the same name that the engine's environment provides wins the import, and the check
-    after it catches that: the loaded object's module file must lie inside the top-level package
-    that :func:`resolve` checked and be listed in its ``RECORD``. Anything else is ``FLX-3118``.
-    An exception raised while importing is ``FLX-3124``, naming *expose_id* when it is given.
-    """
-    _admit(resolved)
-    try:
-        loaded = resolved.entry_point.load()
-    except Exception as error:  # noqa: BLE001 (a plugin's own failure is its refusal, by name)
-        extra = (
-            missing_module_text(resolved, error) if isinstance(error, ModuleNotFoundError) else ""
-        )
-        raise FluxError(
-            FLX_3124,
-            f"{plugin_label(resolved, expose_id)}: importing the module "
-            f"{printable(resolved.value)} failed ({failure_text(error)}){extra}",
-        ) from error
-    check_origin(resolved, _module_file(loaded))
-    return loaded
-
-
 def check_origin(resolved: ResolvedGenerator, file: Optional[Path]) -> None:
     """Refuse (``FLX-3118``) a loaded module *file* that is not code :func:`resolve` checked.
 
     *file* is the module file of the object the entry point loaded, resolved, or ``None`` when it
     has none. It must lie inside the top-level package that :func:`resolve` checked and be listed in
-    its ``RECORD``. :func:`load` calls it in this process, and the engine calls it with the file a
-    sandboxed worker reports.
+    its ``RECORD``. The engine calls it with the file the plugin's sandboxed worker reports.
     """
     found = f"{printable(resolved.distribution)} {printable(resolved.version)}"
     expected = resolved.package_root

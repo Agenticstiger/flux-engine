@@ -46,10 +46,11 @@ from flux_engine.concordance.boundary.statistic import (
     require_record_count,
 )
 from flux_engine.concordance.compiler import CompiledFidelity, CompiledProperty, render_exact
-from flux_engine.concordance.errors import FLX_5011, FLX_5037
+from flux_engine.concordance.errors import FLX_5011, FLX_5037, FLX_5039
 from flux_engine.concordance.predicate import (
     ColumnDeclaration,
     ColumnKind,
+    FidelityBlock,
     PropertyDeclaration,
     PropertyKind,
     ValueDomain,
@@ -61,6 +62,7 @@ from flux_engine.core.digest import DigestRef, digest_of_stream
 from flux_engine.core.errors import FluxError
 from flux_stats import Check, StatisticDefinition, definition_for_property
 from flux_stats.cliques import edge_text
+from flux_stats.definitions import MARGINAL_HISTOGRAM
 from flux_stats.fidelity import BinsGrouping
 from flux_stats.fixedpoint import FLX_5005, require_sample
 from flux_stats.noise import sampling_widening, widening
@@ -86,8 +88,12 @@ __all__ = [
     "NoProofSystem",
     "Outcome",
     "PropertyOutcome",
+    "RELATIONSHIP_NOT_COMPARED",
     "Refusal",
     "emit_stream_digest",
+    "relationship_outcomes",
+    "relationship_statistic_ids",
+    "slice_refusal",
 ]
 
 #: The two words §6's ``properties[].outcome`` takes. A closed pair: there
@@ -225,9 +231,15 @@ class PropertyOutcome:
     group_by: Optional[str]
     tolerance: Mapping[str, str]
     margin: Optional[str]
-    epsilon: str
+    #: ``None`` for a relationship statistic, which has no compiled margin to be tighter than.
+    epsilon: Optional[str]
     outcome: Outcome
     groups: Tuple[GroupOutcome, ...] = ()
+    #: What a relationship statistic measures, as a person reads it; ``None`` for a column's
+    #: property, which :attr:`described` spells from its kind and columns.
+    subject: Optional[str] = None
+    #: Why the outcome is what it is, for a statistic that was not compared; ``None`` otherwise.
+    reason: Optional[str] = None
     #: The variance of each cell of the profile statistic this property was compared with, when
     #: that statistic is noisy (format 1-2-0); ``None`` for an exact one.
     cell_variance: Optional[Fraction] = None
@@ -256,6 +268,13 @@ class PropertyOutcome:
     def within(self) -> bool:
         """Whether every group of this property landed inside the margin."""
         return self.outcome == WITHIN
+
+    @property
+    def described(self) -> str:
+        """``mean of amount``: what this property measures, as a failure line names it."""
+        if self.subject is not None:
+            return self.subject
+        return f"{self.kind.value} of {', '.join(self.columns)}"
 
     @property
     def censored(self) -> bool:
@@ -367,6 +386,90 @@ class FidelityEvaluation:
     def censored(self) -> Tuple[PropertyOutcome, ...]:
         """The properties the profile left nothing to score for."""
         return tuple(entry for entry in self.outcomes if entry.censored)
+
+
+# ---------------------------------------------------------------------------
+# Statistics over a relationship
+# ---------------------------------------------------------------------------
+
+#: Why a relationship statistic is outside (ADR 0011, amendment of 2026-11-18, point 9): it
+#: counts joined rows, and a joined row needs the parent's row beside the child's.
+RELATIONSHIP_NOT_COMPARED = (
+    "needs the parent's synthetic rows, which FLUX does not generate across relationships yet"
+)
+
+
+def relationship_outcomes(block: FidelityBlock) -> Tuple[PropertyOutcome, ...]:
+    """One row, outside, for each statistic *block* declares over a relationship.
+
+    A relationship's statistics count the child rows that join a parent row, each with that
+    parent row, and the verifier compares a property from one emit's synthetic rows. Until FLUX
+    generates across relationships there is nothing to compare, and a declaration the run
+    silently skipped is one its owner believes was checked, so each is its own row, outside,
+    never within and never left out. A rule's id is ``relationship:<name>:rule:<rule>`` and an
+    expression's ``relationship:<name>:expression:<index>``, its index in the entry's
+    ``expressions``; neither moves when another entry is added or removed.
+    """
+    rows: List[PropertyOutcome] = []
+    for entry in block.relationships:
+        for rule in entry.rules:
+            rows.append(
+                PropertyOutcome(
+                    property_id=f"relationship:{entry.relationship}:rule:{rule.rule}",
+                    kind=PropertyKind.LEVEL_HISTOGRAM,
+                    columns=(),
+                    group_by=None,
+                    tolerance=rule.tolerance.declared,
+                    margin=None,
+                    epsilon=None,
+                    outcome=OUTSIDE,
+                    subject=f"relationship {entry.relationship}, rule {rule.rule}",
+                    reason=RELATIONSHIP_NOT_COMPARED,
+                )
+            )
+        for index, expression in enumerate(entry.expressions):
+            rows.append(
+                PropertyOutcome(
+                    property_id=f"relationship:{entry.relationship}:expression:{index}",
+                    kind=PropertyKind.MARGINAL_HISTOGRAM,
+                    columns=(expression.column, expression.parent),
+                    group_by=None,
+                    tolerance=expression.tolerance.declared,
+                    margin=None,
+                    epsilon=None,
+                    outcome=OUTSIDE,
+                    subject=(
+                        f"relationship {entry.relationship}, {expression.form} of "
+                        f"{expression.column} and {expression.parent}"
+                    ),
+                    reason=RELATIONSHIP_NOT_COMPARED,
+                )
+            )
+    return tuple(rows)
+
+
+def relationship_statistic_ids(block: FidelityBlock) -> Tuple[str, ...]:
+    """The ids :func:`relationship_outcomes` gives *block*'s relationship statistics, in order."""
+    return tuple(row.property_id for row in relationship_outcomes(block))
+
+
+def slice_refusal(block: FidelityBlock) -> Optional[Refusal]:
+    """``FLX-5039`` when *block* declares statistics over a relationship, else ``None``.
+
+    A committed slice holds one table, and a relationship's statistics are over two. The check
+    against a slice refuses the block, before it reads or commits anything, so no statistic the
+    owner believes was checked goes unchecked.
+    """
+    if not block.relationships:
+        return None
+    names = ", ".join(entry.relationship for entry in block.relationships)
+    return Refusal(
+        code=FLX_5039.code,
+        reason=(
+            f"the fidelity block declares statistics over the relationships {names}; a committed "
+            "slice holds one table, so it cannot answer a relationship's statistics"
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -522,6 +625,14 @@ class ClearStatistic:
         instead of only the first.
         """
         refusals: List[Refusal] = []
+        declared = slice_refusal(self.compiled.block)
+        if declared is not None:
+            return FidelityEvaluation(
+                expose_id=self.compiled.block.expose_id,
+                outcomes=(),
+                refusals=(declared,),
+                synthetic_rows=len(self.synthetic_rows),
+            )
         if self.committed.g != self.compiled.g.value:
             refusals.append(
                 Refusal(
@@ -893,7 +1004,7 @@ def _cell_labels(kind: PropertyKind, reference: StatisticEntry) -> Tuple[str, ..
     """
     if kind is PropertyKind.LEVEL_HISTOGRAM:
         return tuple(reference.levels)
-    if kind is PropertyKind.MARGINAL_HISTOGRAM:
+    if kind in (PropertyKind.MARGINAL_HISTOGRAM, PropertyKind.DAYS_BETWEEN):
         return tuple(
             f"{render_exact(low)} to {render_exact(high)}"
             for low, high in zip(reference.bins, reference.bins[1:], strict=False)
@@ -976,6 +1087,10 @@ class ClearProfile:
     ``records.min``, values outside the declared range (when the profile
     publishes the column's ``min`` and ``max``). A profile that holds no
     statistic of the property's shape is ``FLX-5037``.
+
+    A statistic the block declares over a relationship is not compared, and is
+    one more outcome, outside, each with its reason
+    (:func:`relationship_outcomes`).
     """
 
     compiled: CompiledFidelity
@@ -1019,6 +1134,7 @@ class ClearProfile:
             outcome, property_refusals = self._evaluate_property(entry, table)
             outcomes.append(outcome)
             refusals.extend(property_refusals)
+        outcomes.extend(relationship_outcomes(block))
         return FidelityEvaluation(
             expose_id=block.expose_id,
             outcomes=tuple(outcomes),
@@ -1086,6 +1202,8 @@ class ClearProfile:
             )
         if declaration.kind is PropertyKind.RANK_CORRELATION:
             return self._rank_reference(entry)
+        if declaration.kind is PropertyKind.DAYS_BETWEEN:
+            return self._days_between_reference(entry)
         levels: Tuple[str, ...] = ()
         if declaration.kind is PropertyKind.LEVEL_HISTOGRAM:
             levels = level_cells(block.columns[declaration.columns[0]])
@@ -1175,6 +1293,57 @@ class ClearProfile:
             raise FluxError(
                 FLX_5037,
                 f"the profile holds {statistic.identifier} over this property's columns, but "
+                f"not with this property's {_listed(nearest)}",
+            )
+        raise FluxError(
+            FLX_5037,
+            f"the profile holds no {statistic.identifier} statistic over this property's columns",
+        )
+
+    def _days_between_reference(self, entry: CompiledProperty) -> StatisticEntry:
+        """The profile's histogram of the days between the property's two columns, or refuse (``FLX-5037``).
+
+        It is the ``marginalHistogram/1`` of a table's ``datePairs`` entry for the same start and end, in
+        that order, over the same bin edges (already whole days) and the same ``groupBy`` (ADR 0046). The
+        profile format is unchanged: a profile with no such entry refuses the property.
+        """
+        declaration = entry.declaration
+        statistic = definition_for_property(declaration)
+        expose_id = self.compiled.block.expose_id
+        if declaration.group_by in self.link_groupings:
+            raise FluxError(
+                FLX_5037,
+                "a daysBetween property is not grouped by a column of a linked row",
+            )
+        candidates = [
+            candidate
+            for candidate in self.profile.date_pair_statistics(expose_id, declaration.columns)
+            if candidate.identifier == MARGINAL_HISTOGRAM.identifier
+        ]
+        nearest: Optional[List[str]] = None
+        for candidate in candidates:
+            differs = [
+                name
+                for name, same in (
+                    (
+                        "groupBy",
+                        candidate.group_by == declaration.group_by
+                        and candidate.group_by_link is None
+                        and candidate.group_by_bins is None
+                        and not candidate.per,
+                    ),
+                    ("bins", candidate.bins == declaration.bins),
+                )
+                if not same
+            ]
+            if not differs:
+                return candidate
+            if nearest is None or len(differs) < len(nearest):
+                nearest = differs
+        if nearest:
+            raise FluxError(
+                FLX_5037,
+                "the profile holds a histogram of the days between this property's columns, but "
                 f"not with this property's {_listed(nearest)}",
             )
         raise FluxError(
@@ -1273,6 +1442,8 @@ class ClearProfile:
         """
         if reference.noise is None or reference.derived or reference.group_by_link is not None:
             return None
+        if entry.declaration.kind is PropertyKind.DAYS_BETWEEN:
+            return None  # a gap is read from no one column, so no column's clique answers it
         column = table.columns.get(entry.declaration.columns[0])
         if column is None:
             return None

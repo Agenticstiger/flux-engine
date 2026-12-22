@@ -119,7 +119,7 @@ from flux_engine.api.verdict import Reproducibility
 from flux_engine.concordance.errors import FLX_8001, FLX_8003
 from flux_engine.concordance.gate import GateAction, GateCheck, GateDecision, run_gate
 from flux_engine.core import kernel2
-from flux_engine.core.canonical import sha256_hex_chunks
+from flux_engine.core.canonical import sha256_hex, sha256_hex_chunks
 from flux_engine.core.digest import (
     DigestRef,
     digest_of_bytes,
@@ -481,6 +481,7 @@ def _decide_emit(
     committed_at: Optional[str] = None,
     now_ms: Optional[int] = None,
     pinned: Optional["PinnedProfile"] = None,
+    max_slice_bytes: Optional[int] = None,
 ) -> EmitOutcome:
     """Decide one emit: its committed slice's gate, its pinned profile's, or both.
 
@@ -601,6 +602,7 @@ def _decide_emit(
         trust_key=trust_key,
         committed_at=committed_at,
         now_ms=now_ms,
+        max_slice_bytes=max_slice_bytes,
     )
 
 
@@ -618,6 +620,7 @@ def _decide_against_slice(
     trust_key: Optional[bytes],
     committed_at: Optional[str],
     now_ms: Optional[int],
+    max_slice_bytes: Optional[int] = None,
 ) -> EmitOutcome:
     """An emit with a committed slice: SEAM-FIDELITY-SPEC §7's gate, which earns a signed record.
 
@@ -627,9 +630,34 @@ def _decide_against_slice(
     from flux_engine.concordance.boundary.slice import read_slice
     from flux_engine.concordance.boundary.store import BoundaryStore
     from flux_engine.concordance.record import Ed25519Signer, SyntheticReference, build_record
-    from flux_engine.concordance.verifier import ClearStatistic
+    from flux_engine.concordance.verifier import ClearStatistic, slice_refusal
 
-    rows, reference = read_slice(slice_uri, maximum=compiled.block.records.maximum)
+    # Before the slice is read and a state committed from it: a committed slice holds one table,
+    # and a relationship's statistics are over two (ADR 0011, step 3), so the emit is withheld
+    # rather than shipped with a statistic nobody checked.
+    declared = slice_refusal(compiled.block)
+    if declared is not None:
+        return EmitOutcome(
+            decision=GateDecision(
+                action=GateAction.WITHHOLD,
+                expose_id=expose_id,
+                checks=(
+                    *binding,
+                    GateCheck(
+                        "fidelity.relationships", False, f"{declared.code}: {declared.reason}"
+                    ),
+                ),
+                code=FLX_8001.code,
+            ),
+            scored=_not_compared(scored, f"{declared.code}: {declared.reason}"),
+        )
+
+    rows, reference = read_slice(
+        slice_uri,
+        maximum=compiled.block.records.maximum,
+        expose_id=expose_id,
+        max_bytes=max_slice_bytes,
+    )
     # The blinding value, the stateOrdinal and the commitment time all
     # belong to the committed state, not to this invocation: the store
     # draws them once, the first time these records are committed, keeps
@@ -1377,8 +1405,16 @@ def _withheld_summary(
                     # nor the columns nor the margin it landed outside of,
                     # so the reader had to open the bundle's fidelity
                     # block to learn what had just been refused.
-                    columns = ", ".join(outcome.columns)
                     declared = ", ".join(f"{k}={v}" for k, v in sorted(outcome.tolerance.items()))
+                    if outcome.reason is not None:
+                        # A statistic over a relationship has no margin to be outside of: the run
+                        # did not compare it, and the reason says why.
+                        lines.append(
+                            f"  - property {outcome.property_id} ({outcome.described}): "
+                            f"{outcome.outcome}, not compared: it {outcome.reason} "
+                            f"(declared {declared})"
+                        )
+                        continue
                     verdict = (
                         f"refused, not compared ({refused[outcome.property_id]}; "
                         f"declared {declared})"
@@ -1387,8 +1423,7 @@ def _withheld_summary(
                         f"(declared {declared})"
                     )
                     lines.append(
-                        f"  - property {outcome.property_id} ({outcome.kind.value} of "
-                        f"{columns}): {verdict}"
+                        f"  - property {outcome.property_id} ({outcome.described}): {verdict}"
                     )
             for refusal in evaluation.refusals:
                 lines.append(f"  - {refusal.code}: {refusal.reason}")
@@ -1489,31 +1524,51 @@ def _scorecard_summary_text(
 
 
 def _injected_violations_text(receipt: Mapping[str, Any]) -> str:
-    """The violations a run injected on purpose into its date facts, one line per fact (ADR 0024 section 7).
+    """The violations a run injected on purpose, one line per date fact and per rule (ADR 0024 section 7).
 
     Read from each emit's ``dates`` counts in the receipt, which only an emit with a target above
     zero holds: ``drawn`` rows took a value outside their fact's interval, ``infeasible`` rows lay
-    outside the outer entry of a chain whose levels did not meet. Empty when no emit counts any.
+    outside the outer entry of a chain whose levels did not meet. An emit with a rule that
+    generates a share of violations or a bounds form (EXPR-SPEC-2 section 7) also holds ``rules``
+    counts: ``drawn`` rows took a value the rule does not hold for, ``infeasible`` rows could not
+    hold it, and ``notViolated`` rows found no value that violates it. Empty when no emit counts any.
+    """
+    facts = _injected_lines(receipt, "dates", "fact", "with no value outside", every=True)
+    ruled = _injected_lines(receipt, "rules", "rule", "with no value that violates it", every=False)
+    text = ""
+    if facts:
+        text += "\n\nViolations injected on purpose into date facts:\n\n" + "\n".join(facts)
+    if ruled:
+        text += "\n\nViolations injected on purpose into rules:\n\n" + "\n".join(ruled)
+    return text
+
+
+def _injected_lines(
+    receipt: Mapping[str, Any], key: str, noun: str, unmet: str, *, every: bool
+) -> List[str]:
+    """One line per entry of each emit's *key* counts, in emit and entry order.
+
+    *unmet* says what a ``notViolated`` row found. An entry that injected nothing is listed only
+    when *every* is set: each date fact counted, but only the rules that drew a violation.
     """
     lines: List[str] = []
     for expose_id, entry in sorted(receipt.get("emits", {}).items()):
-        counts = entry.get("dates") if isinstance(entry, Mapping) else None
+        counts = entry.get(key) if isinstance(entry, Mapping) else None
         if not isinstance(counts, Mapping):
             continue
-        for fact, found in sorted(counts.items()):
+        for name, found in sorted(counts.items()):
             if not isinstance(found, Mapping):
                 continue
             drawn, infeasible = int(found.get("drawn", 0)), int(found.get("infeasible", 0))
             missed = int(found.get("notViolated", 0))
+            if not (every or drawn or infeasible or missed):
+                continue
             covered = int(found.get("held", 0)) + drawn + infeasible + missed
             lines.append(
-                f"- fact `{expose_id}.{fact}`: {drawn} drawn and {infeasible} infeasible "
-                f"of {covered} covered rows"
-                + (f", {missed} with no value outside" if missed else "")
+                f"- {noun} `{expose_id}.{name}`: {drawn} drawn and {infeasible} infeasible "
+                f"of {covered} covered rows" + (f", {missed} {unmet}" if missed else "")
             )
-    if not lines:
-        return ""
-    return "\n\nViolations injected on purpose into date facts:\n\n" + "\n".join(lines)
+    return lines
 
 
 def _overlay_clause(scorecard: "Scorecard") -> str:
@@ -2001,7 +2056,28 @@ def _sha256_of(path: Path) -> str:
         return sha256_hex_chunks(iter(lambda: handle.read(1 << 20), b""))
 
 
-def _refuse_packed_records(slices: Mapping[str, str], bundle_dir: Path, layout: RunLayout) -> None:
+def _slice_sha256(path: Path, bound: int) -> Optional[str]:
+    """The digest of the slice at *path* as the slice reader would read it, else ``None``.
+
+    Opened as the reader opens it (no link at the name, no pipe or device, the type checked on
+    the descriptor) and read up to *bound*; anything the reader would refuse is ``None``, and
+    the reader refuses it with ``FLX-5035`` before anything is packed.
+    """
+    try:
+        data = read_bytes_nofollow(path, limit=bound + 1)
+    except OSError:
+        return None
+    if not data or len(data) > bound:
+        return None
+    return sha256_hex(data)
+
+
+def _refuse_packed_records(
+    slices: Mapping[str, str],
+    bundle_dir: Path,
+    layout: RunLayout,
+    max_slice_bytes: Optional[int] = None,
+) -> None:
     """Refuse (``FLX-8003``) a pack that would carry a committed slice's records.
 
     The slice is the owner's real records; the pack is made to be shared. A slice inside the bundle
@@ -2028,6 +2104,9 @@ def _refuse_packed_records(slices: Mapping[str, str], bundle_dir: Path, layout: 
         )
     if not slices:
         return
+    from flux_engine.concordance.boundary.slice import DEFAULT_MAX_SLICE_BYTES
+
+    bound = DEFAULT_MAX_SLICE_BYTES if max_slice_bytes is None else max_slice_bytes
 
     def packed(path: Path) -> bool:
         if is_inside(path, run):
@@ -2049,13 +2128,13 @@ def _refuse_packed_records(slices: Mapping[str, str], bundle_dir: Path, layout: 
         if packed(resolved):
             raise FluxError(
                 FLX_8003,
-                f"the committed slice of {printable(expose_id)} is at {resolved}, which ship "
+                f"the committed slice of {printable(expose_id)} is at {printable(str(resolved))}, which ship "
                 "packs; keep the slice outside the bundle and the run directory",
             )
-        size = resolved.stat().st_size
-        if size == 0:
-            continue  # an empty slice holds no records (the slice reader refuses it, FLX-5035)
-        sizes.setdefault(size, []).append((expose_id, _sha256_of(resolved)))
+        digest = _slice_sha256(path, bound)
+        if digest is None:
+            continue
+        sizes.setdefault(resolved.stat().st_size, []).append((expose_id, digest))
     if not sizes:
         return
     for root in (bundle, run):
@@ -2078,7 +2157,7 @@ def _refuse_packed_records(slices: Mapping[str, str], bundle_dir: Path, layout: 
                     if digest == held_digest:
                         raise FluxError(
                             FLX_8003,
-                            f"{candidate} has the bytes of the committed slice of "
+                            f"{printable(str(candidate))} has the bytes of the committed slice of "
                             f"{printable(expose_id)}, and ship would pack it; remove the copy",
                         )
 
@@ -2097,6 +2176,7 @@ def ship(
     held_out: Union[str, Path, None] = None,
     max_query_seconds: Optional[int] = None,
     max_query_memory: Optional[int] = None,
+    max_slice_bytes: Optional[int] = None,
 ) -> StageResult:
     """Gate, then pack. Writes nothing to *out_dir* when the gate withholds.
 
@@ -2115,6 +2195,12 @@ def ship(
     measured against the host clock and can refuse; without one, ship
     stamps the commitment itself and the age check reports that it was not
     checked.
+
+    Each committed slice is opened as a regular file only, never a link, a
+    pipe, a device or a directory, and no more than *max_slice_bytes* of it
+    are read (64 MiB when ``None``); a line that names a key twice is
+    refused (``FLX-5035``,
+    :func:`~flux_engine.concordance.boundary.slice.read_slice`).
 
     *profile* is the profile document the run's plan pins
     (docs/spec/PROFILE-SPEC.md), paired with the pin as ``plan`` pairs it: a
@@ -2162,7 +2248,7 @@ def ship(
     # Before the gate commits a slice to the boundary store and before anything is packed: a
     # pack that would carry the owner's records is refused while nothing has been written.
     try:
-        _refuse_packed_records(slices, directory, layout)
+        _refuse_packed_records(slices, directory, layout, max_slice_bytes)
     except FluxError as error:
         return StageResult(
             stage="ship",
@@ -2323,6 +2409,7 @@ def ship(
                 committed_at=committed_at,
                 now_ms=now_ms,
                 pinned=paired,
+                max_slice_bytes=max_slice_bytes,
             )
             for expose_id, entry in sorted(receipt.get("emits", {}).items())
         }

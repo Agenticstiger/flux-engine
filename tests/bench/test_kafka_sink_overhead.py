@@ -72,6 +72,17 @@ class NullTxn:
         self.broker.records += 1
         self.broker.value_bytes += 0 if value is None else len(value)
 
+    def produce_many(
+        self,
+        topic: str,
+        keys: Sequence[bytes],
+        values: Sequence[Optional[bytes]],
+        timestamps: Sequence[int],
+        headers: Sequence[Sequence[Tuple[str, bytes]]],
+    ) -> None:
+        self.broker.records += len(keys)
+        self.broker.value_bytes += sum(len(value) for value in values if value is not None)
+
     def commit(self, *, topic: str, records: int, metadata: str) -> None:
         pass
 
@@ -114,6 +125,9 @@ class NullBroker:
         return {}
 
     def cluster_id(self) -> Optional[str]:
+        return None
+
+    def brokers(self) -> Optional[int]:
         return None
 
     def close(self) -> None:

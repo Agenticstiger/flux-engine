@@ -38,8 +38,10 @@ PAGES = tested_pages(REPO_ROOT)
 #: is the number there are today, not a margin: a block that cannot run in CI (it
 #: needs the network, or only exists to show a command a reader runs on their own
 #: machine) is a decision, so adding one means raising this number in the same change
-#: and saying why.
-MAX_SKIPPED_BLOCKS = 2
+#: and saying why. The third is the ``clone up --local`` example in the Kafka how-to: it
+#: needs Docker and a bundle that pins a profile, and
+#: ``tests/clone/test_local_broker_live.py`` runs it against a real container.
+MAX_SKIPPED_BLOCKS = 3
 
 pytestmark = pytest.mark.unit
 

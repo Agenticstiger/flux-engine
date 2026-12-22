@@ -17,11 +17,11 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.core.errors import FluxError
-from flux_engine.sinks._kafka_broker import TopicInfo, TxnProducer
+from flux_engine.sinks._kafka_broker import ConfluentBroker, Credentials, TopicInfo, TxnProducer
 from flux_engine.sinks._kafka_serdes import RegistryAccess, ValueSerializer, compact_json
 from flux_engine.sinks._kafka_shape import StreamShape
 from flux_engine.sinks.errors import FLX_3505
-from flux_engine.sinks.kafka import Clock
+from flux_engine.sinks.kafka import Clock, KafkaSettings
 
 DEFAULT_CONFIGS: Mapping[str, str] = {
     "cleanup.policy": "delete",
@@ -159,6 +159,17 @@ class FakeTxn:
         self.produced += 1
         self.pending.append((topic, key, value, timestamp_ms, tuple(headers)))
 
+    def produce_many(
+        self,
+        topic: str,
+        keys: Sequence[bytes],
+        values: Sequence[Optional[bytes]],
+        timestamps: Sequence[int],
+        headers: Sequence[Sequence[Tuple[str, bytes]]],
+    ) -> None:
+        for record in zip(keys, values, timestamps, headers, strict=True):
+            self.produce(topic, *record)
+
     def commit(self, *, topic: str, records: int, metadata: str) -> None:
         self._alive()
         if self.failure is not None and self.failure.kind == "commit":
@@ -170,6 +181,19 @@ class FakeTxn:
             self.broker.logs[name].append(Stored(partition, key, value, stamp, headers))
         self.pending = []
         self.broker.committed[(self.group, topic)] = metadata
+        self.open = False
+        self.commits += 1
+
+    def commit_records(self) -> None:
+        self._alive()
+        if self.failure is not None and self.failure.kind == "commit":
+            raise FluxError(FLX_3505, "kafka: could not commit the transaction")
+        self.broker.calls.append(("commit_records", self.transactional_id))
+        for name, key, value, stamp, headers in self.pending:
+            info = self.broker.topics[name]
+            partition = java_partition(key, info.partitions)
+            self.broker.logs[name].append(Stored(partition, key, value, stamp, headers))
+        self.pending = []
         self.open = False
         self.commits += 1
 
@@ -204,14 +228,27 @@ class FakeBroker:
         #: A fault for the producer of one topic's stream, taken before ``failures``.
         self.failing_topics: Dict[str, Failure] = {}
         self.closes = 0
+        #: The client names the sink gave, in order (not in ``calls``: it contacts nothing).
+        self.identified: List[str] = []
         self.cluster: Optional[str] = "fake-cluster"
+        #: How many brokers the metadata names; ``None`` as an adapter that read none.
+        self.broker_count: Optional[int] = 1
         self._open: Dict[str, FakeTxn] = {}
 
-    def add_topic(self, topic: str, *, partitions: Optional[int] = None, **configs: str) -> None:
+    def add_topic(
+        self,
+        topic: str,
+        *,
+        partitions: Optional[int] = None,
+        replicas: Optional[int] = None,
+        **configs: str,
+    ) -> None:
         """Create *topic* ahead of a delivery; ``configs`` use ``_`` for ``.`` in a name."""
         named = {key.replace("_", "."): value for key, value in configs.items()}
         self.topics[topic] = TopicInfo(
-            partitions=partitions or self.default_partitions, configs={**DEFAULT_CONFIGS, **named}
+            partitions=partitions or self.default_partitions,
+            configs={**DEFAULT_CONFIGS, **named},
+            replication_factor=replicas,
         )
         self.logs.setdefault(topic, [])
 
@@ -231,6 +268,7 @@ class FakeBroker:
         self.topics[topic] = TopicInfo(
             partitions=partitions or self.default_partitions,
             configs={**DEFAULT_CONFIGS, **configs},
+            replication_factor=replication_factor,
         )
         self.logs.setdefault(topic, [])
         return self.topics[topic]
@@ -238,6 +276,14 @@ class FakeBroker:
     def progress(self, group: str, topic: str) -> Optional[str]:
         self.calls.append(("progress", group, topic))
         return self.committed.get((group, topic))
+
+    def read_last(self, topic: str, key: bytes) -> Optional[bytes]:
+        self.calls.append(("read_last", topic))
+        found: Optional[bytes] = None
+        for record in self.logs.get(topic, []):
+            if record.key == key:
+                found = b"" if record.value is None else record.value
+        return found
 
     def transactional_producer(
         self, transactional_id: str, group: str, *, compression: str = "none", paced: bool = False
@@ -257,11 +303,17 @@ class FakeBroker:
         self.producers.append(producer)
         return producer
 
+    def identify(self, name: str) -> None:
+        self.identified.append(name)
+
     def versions(self) -> Mapping[str, str]:
         return {}
 
     def cluster_id(self) -> Optional[str]:
         return self.cluster
+
+    def brokers(self) -> Optional[int]:
+        return self.broker_count
 
     def close(self) -> None:
         self.closes += 1
@@ -308,3 +360,9 @@ class _Labelled:
 
     def __call__(self, value: Mapping[str, Any], *, topic: str) -> bytes:
         return compact_json(dict(value))
+
+
+def plain_broker(bootstrap: str, timeout: str = "20") -> ConfluentBroker:
+    """A real client over *bootstrap*: an internal audience, no credentials, nothing to scrub."""
+    settings = KafkaSettings.parse(bootstrap, {"audience": "internal", "timeout": timeout})
+    return ConfluentBroker(settings.client(), lambda: Credentials(), lambda: [])

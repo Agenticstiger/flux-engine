@@ -1,4 +1,6 @@
-# Scorecard: normative specification (format 1-6-0)
+# Scorecard: normative specification (format 1-7-0)
+
+> **In short.** A scorecard says how close a run is to the profile its Simulation pins, as exact scores per property, per table, per fidelity dimension and for the whole run. `verify` and `ship` form it, and a Simulation can declare thresholds that make `ship` withhold a run.
 
 A scorecard says how close a run is to the profile its Simulation pins
 (PROFILE-SPEC.md), as exact scores per property, per table, per fidelity
@@ -12,10 +14,11 @@ forms as `scorecard.json` in the run directory (§5).
 
 Normative files beside this page:
 
-- [`scorecard-1-6.schema.json`](scorecard-1-6.schema.json): the JSON Schema,
+- [`scorecard-1-7.schema.json`](scorecard-1-7.schema.json): the JSON Schema,
   whose `$id` is
-  `https://agenticstiger.github.io/flux/engine/spec/scorecard/1-6-0/FluxScorecard.json`.
+  `https://agenticstiger.github.io/flux/engine/spec/scorecard/1-7-0/FluxScorecard.json`.
   The schema checks the shape; this page says how every number is formed.
+  [`scorecard-1-6.schema.json`](scorecard-1-6.schema.json),
   [`scorecard-1-5.schema.json`](scorecard-1-5.schema.json),
   [`scorecard-1-4.schema.json`](scorecard-1-4.schema.json),
   [`scorecard-1-3.schema.json`](scorecard-1-3.schema.json),
@@ -48,7 +51,7 @@ so one run and one profile give the same bytes everywhere.
 | Key | Holds |
 |---|---|
 | `_producer` | A URI naming the tool that wrote the scorecard. |
-| `_schemaURL` | The schema's `$id`. The format version is part of it. A scorecard names `1-6-0` only when it holds the `reference` member or a `skipped` query row (§3a); otherwise it names `1-5-0` only when it holds a `rankCorrelation` row or a property row with `groupByBins` (§3), or a children-per-parent row grouped by a parent column; otherwise it names `1-4-0` only when it holds a children-per-parent row or a calendar row (§3), a property row that carries the `sampling` member of its `widening` (§9a), or the `queries` member of the `queries` dimension (§3a), or the top-level `overlay` member; otherwise it names `1-3-0` when it holds a fact or a relationship row (§3) or a property compared with a noisy statistic (§9), and every other scorecard names `1-2-0`, each keeping the bytes that format wrote. |
+| `_schemaURL` | The schema's `$id`. The format version is part of it. A scorecard names `1-7-0` only when it holds a `daysBetween` row (§3); otherwise it names `1-6-0` only when it holds the `reference` member or a `skipped` query row (§3a); otherwise it names `1-5-0` only when it holds a `rankCorrelation` row or a property row with `groupByBins` (§3), or a children-per-parent row grouped by a parent column; otherwise it names `1-4-0` only when it holds a children-per-parent row or a calendar row (§3), a property row that carries the `sampling` member of its `widening` (§9a), or the `queries` member of the `queries` dimension (§3a), or the top-level `overlay` member; otherwise it names `1-3-0` when it holds a fact or a relationship row (§3) or a property compared with a noisy statistic (§9), and every other scorecard names `1-2-0`, each keeping the bytes that format wrote. |
 | `run` | `runId`, `planDigest` and `runDigest` of the run scored. |
 | `profile` | `digest`, the pinned profile's `jcs-document` digest. A scorecard holds exactly one of `profile` and `reference`. |
 | `reference` | Format `1-6-0`, for a run that pins no profile: `{ "kind": "declarations" }`. The properties are scored against what the run's bundle declares (§5a), and the scorecard holds no `profile`. |
@@ -137,8 +140,8 @@ refusals, each a code and a reason that names columns, rows and counts.
 | `structure` | `support`, grouped or not: whether every value is one the data holds |
 | `marginals` | `mean`, `quantile`, `marginalHistogram` and `levelHistogram` with no `groupBy` |
 | `joint` | `correlation`, `rankCorrelation` (format `1-5-0`), and those four kinds with a `groupBy` or a `groupByBins`: two columns of one table together |
-| `crossTable` | referential integrity of every declared relationship (format `1-3-0`, below) and children per parent (format `1-4-0`, below); later, multi-table fidelity properties |
-| `temporal` | each histogram of a date column's published calendar (format `1-4-0`, below); later, periods and series and checks across periods |
+| `crossTable` | referential integrity of every declared relationship (format `1-3-0`, below) and children per parent (format `1-4-0`, below); later, multi-table fidelity properties. A fidelity block's `relationships` statistics are recorded as outside by `verify` and not listed here (SEAM-FIDELITY-SPEC section 2) |
+| `temporal` | each histogram of a date column's published calendar (format `1-4-0`, below) and each `daysBetween` property, grouped or not (format `1-7-0`, below); later, periods and series and checks across periods |
 | `invariants` | each fact scored against the share the profile measured (format `1-3-0`, below) |
 | `queries` | the consumers' queries as counted on the run, when the bundle declares `consumers` (format `1-4-0`, §3a) |
 | `defects` | nothing yet (defect rates, declared defects) |
@@ -268,6 +271,16 @@ its line gates the run: a line gates, and an outside row then makes the scorecar
 - **A property grouped by bins** (`groupByBins`, `joint`) reads as a `groupBy` row, with the groups keyed by the
   lower edge of each bin and named by ordinal in the order of the bins. The row holds `groupByBins`, `{column,
   bins}`, in place of `groupBy`. A noisy reference is widened group by group (§9).
+
+**Days between two dates (format `1-7-0`).** One more kind of row sits among a table's properties.
+
+- **A days-between row** (`"property": "daysBetween"`, `temporal`, whether the property is grouped or not: the rule
+  that sends grouped kinds to `joint` does not apply) compares the run's count of records in each bin of whole days
+  from one DATE column to another with the `datePairs` histogram of the profile (PROFILE-SPEC.md section 7), group
+  by group, as a histogram is compared. It reports what a property row reports: `property`, `columns: [start, end]`,
+  `groupBy`, the tolerance, the margin, the outcome and the score. A group the profile withheld is
+  `censored`, and a withheld cell is censored and never counted as zero. Under `reference: declarations` the row is
+  `censored`, as every row that only a profile can answer is.
 
 A relationship is scored whenever its parent and child are both emitted by the
 run, whatever the profile holds. A fact is a row for every rule of an emit's contract
@@ -798,7 +811,7 @@ column.
 The format grows by minor versions, as the profile format does
 (PROFILE-SPEC.md §8): a minor version adds an optional key, a status value or
 a dimension's first property kind, and never changes what a key of format
-`1-0-0` means. Format `1-6-0` adds the top-level `reference` member (§1, §5a), which a run that pins no profile holds in
+`1-0-0` means. Format `1-7-0` adds the `daysBetween` row (§3), the `temporal` dimension's second scored kind. A scorecard names `1-7-0` only when it holds such a row. Every other scorecard names the format it named before, byte for byte what that format wrote, as for the `rankCorrelation` row of `1-5-0`. The engine reads scorecards of formats `1-0-0` to `1-7-0`. Format `1-6-0` adds the top-level `reference` member (§1, §5a), which a run that pins no profile holds in
 place of `profile`. A scorecard that holds it names `1-6-0`, and one of a run that pins a profile holds no `reference`
 and names the format it named before, byte for byte what that format wrote. Format `1-5-0` adds the `rankCorrelation` row and a property row's `groupByBins` member (§3), the `joint`
 dimension's second scored kind, and the widening of §9b. Format `1-4-0` adds the children-per-parent row and the calendar row (§3), the dimension `temporal` its first scored rows, the `queries` member of the `queries` dimension (§3a), the `sampling` member of a property row's
@@ -839,7 +852,7 @@ For a group of `m` cells, each with a count of variance `v`, whose noisy values 
 exact estimated number of records) and whose point estimate is spelled as whole counts over `K`
 records (PROFILE-SPEC.md §3a):
 
-```
+```text
 w = sqrt(m) * ( sqrt(m * v) + sqrt(10 * v) ) / T  +  m / (2 * K)
 ```
 
@@ -916,7 +929,7 @@ the same bound as §9 with the sampling variance in place of noise. For a group 
 the run's rows in the group and `p` the largest share of the reference, each cell's count has a variance of
 at most `v = n * p`, because the counts of one multinomial draw have a covariance of at most `n * diag(share)`:
 
-```
+```text
 w = sqrt(m) * ( sqrt(m * v) + sqrt(10 * v) ) / n  +  m / (2 * n)
 ```
 

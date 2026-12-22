@@ -1,6 +1,6 @@
 ---
 title: "fluxsim clone"
-description: "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, start, step, replay, verify, export, fork, gc, try, tui"
+description: "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, start, step, replay, entry, verify, export, fork, gc, prove, head, try, tui"
 editLink: false
 ---
 
@@ -25,10 +25,13 @@ A living clone runs the world of a recorded run on past the end of its history, 
 | [`fluxsim clone stop`](#fluxsim-clone-stop) | ask a running clone to stop |
 | [`fluxsim clone tui`](#fluxsim-clone-tui) | a terminal view of the clones under a directory |
 | [`fluxsim clone replay`](#fluxsim-clone-replay) | recompute a clone's head from the bundle and the run alone |
+| [`fluxsim clone entry`](#fluxsim-clone-entry) | change what a clone's law allows, from its next tick: entry add |
 | [`fluxsim clone verify`](#fluxsim-clone-verify) | read a clone back and check its record, its row order and its windows |
 | [`fluxsim clone export`](#fluxsim-clone-export) | write a clone, as of a tick, as a run that fluxsim verify takes |
 | [`fluxsim clone fork`](#fluxsim-clone-fork) | make a new clone that holds a clone's first ticks and carries on from them |
 | [`fluxsim clone gc`](#fluxsim-clone-gc) | remove the forks whose expiry has passed |
+| [`fluxsim clone prove`](#fluxsim-clone-prove) | give a proof about a clone's tree head, or check one |
+| [`fluxsim clone head`](#fluxsim-clone-head) | print a clone's tree head, signed as a checkpoint, or check a signed one |
 
 ## `fluxsim clone start`
 
@@ -65,6 +68,7 @@ fluxsim clone start ./bundle --run-id de72fa4b22711c52 --clone-dir ./clone --tic
 | `--ticks` | `N` | stop after N more ticks |
 | `--until` | `T` | stop at the last tick that ends by T, an ISO 8601 date or UTC instant |
 | `--simulation-id` | `SIMULATION_ID` | the Simulation to clone |
+| `--scale` | `F` | refused: the run records the size it was made at; give --scale to fluxsim run |
 | `--state-dir` | `STATE_DIR` | run-state directory (default: ./.flux) |
 | `-j, --json` |  | emit machine-readable JSON |
 
@@ -142,7 +146,9 @@ fluxsim clone resume ./clone --from genesis --ticks 0
 | `--behind` | `BEHIND` | when a paced run falls a whole tick behind: wait (catch up, the default) or fail (stop with a refusal); a tick is never skipped or reordered |
 | `--ticks` | `N` | stop after N more ticks |
 | `--until` | `T` | stop at the last tick that ends by T, an ISO 8601 date or UTC instant |
-| `--to` | `TARGET` | where rows go besides the clone directory: - for standard output or a file path; each tick is relayed once it is committed, one JSON line per row naming its stream, tick and columns (a Kafka target is not built yet) |
+| `--to` | `TARGET` | where rows go besides the clone directory: - for standard output, a file path, or kafka:HOST:PORT; each tick is relayed once it is committed. A file or standard output gets one JSON line per row naming its stream, tick and columns. Kafka gets one transaction a tick, holding the rows of every stream and the clone's progress on its own compacted topic. It needs --to-opt audience=internal or audience=external, and a bundle whose Simulation pins a profile: a run that pins none, such as the built-in demo world, has no privacy grade and is refused with FLX-3512 |
+| `--local` |  | refused: the broker of clone up --local is removed when the run ends, so a resume has none to come back to; give --to kafka:HOST:PORT on a broker of your own |
+| `--to-opt` | `KEY=VALUE` | a setting of a Kafka --to target, repeatable, as --sink-opt of fluxsim run takes them (audience=, topic-prefix=, key.EXPOSE=, timestamp.EXPOSE=, retention=, replication-factor=, sasl-username-env=VAR); commit-every is read and ignored, since a tick is one transaction; also progress-topic=NAME (default: one made from the clone's id) and profile=FILE (the profile an external audience is held to). Never a password: pass the name of an environment variable |
 | `--wait` | `SECONDS` | how long to wait for the running clone to acknowledge the request: above 0 and at most 600 (default 5) |
 | `--state-dir` | `STATE_DIR` | run-state directory (default: ./.flux) |
 | `-j, --json` |  | emit machine-readable JSON |
@@ -184,6 +190,7 @@ fluxsim clone try ./library --watch
 | `--rows` | `N` | how many rows of each stream to print per tick (default 3) |
 | `--tick` | `DURATION` | the length of a tick: whole days, hours, minutes or seconds (default P1D) |
 | `--profile` | `FILE` | the profile document the bundle's Simulation pins, as fluxsim run --profile takes it: a bundle that fluxsim init wrote from a profile needs it |
+| `--scale` | `F` | the size of the genesis run, as fluxsim run --scale F: F multiplies every emit's rows and the span of every integer or decimal key column that declares a range, together (above 0, at most 1000000; 1 changes nothing); a try refuses a genesis of more than 1000000 rows, and the larger worlds are run with clone up |
 | `--watch` |  | try the bundle again each time one of its .flux.yml or .fluid.yml documents (or .yaml) or its flux.lock changes, until interrupted |
 | `--save` | `DIR` | write the demo world's bundle into DIR, a new or empty directory, and run nothing |
 | `-j, --json` |  | emit machine-readable JSON |
@@ -223,7 +230,7 @@ fluxsim clone status ./clone --watch
 
 ## `fluxsim clone up`
 
-Run the bundle's genesis itself (the built-in demo world when there is no bundle), record its run in the clone, start the clone and keep it running until `fluxsim clone stop`, a signal, --ticks or --until; with neither of the last two it needs a --pace other than max. A target (--to) receives each tick only after the tick is committed in the clone directory, one JSON line per row, naming its stream, tick and columns; a file ends with a progress line naming its last tick and the head through it, and `clone resume --to FILE` refuses a file the clone's leaves do not match.
+Run the bundle's genesis itself (the built-in demo world when there is no bundle), record its run in the clone, start the clone and keep it running until `fluxsim clone stop`, a signal, --ticks or --until; with neither of the last two it needs a --pace other than max. A target (--to) receives each tick only after the tick is committed in the clone directory: standard output and a file get one JSON line per row, naming its stream, tick and columns, and a file ends with a progress line naming its last tick and the head through it; `kafka:HOST:PORT` (with --to-opt) gets one transaction a tick that holds the rows and the clone's progress; --local starts a Kafka broker in Docker for the run and removes it afterwards. `clone resume --to` refuses a file or a progress record that the clone's leaves do not match.
 
 ### Synopsis
 
@@ -242,6 +249,10 @@ fluxsim clone up ./library --clone-dir ./clone --ticks 30 --to -
 
 # the same into a file, which ends in a line naming the last tick and its head
 fluxsim clone up ./library --clone-dir ./clone --ticks 30 --to ./rows.ndjson
+
+# the same into a Kafka broker that Docker runs for this run and removes after it
+fluxsim clone up ./bundle --profile profile.yaml --ticks 30 --local \
+    --to-opt audience=internal
 ```
 
 ### Arguments
@@ -255,7 +266,11 @@ fluxsim clone up ./library --clone-dir ./clone --ticks 30 --to ./rows.ndjson
 | Option | Value | Description |
 |---|---|---|
 | `--profile` | `FILE` | the profile document the bundle's Simulation pins, as fluxsim run --profile takes it: a bundle that fluxsim init wrote from a profile needs it |
-| `--to` | `TARGET` | where rows go besides the clone directory: - for standard output or a file path; each tick is relayed once it is committed, one JSON line per row naming its stream, tick and columns (a Kafka target is not built yet) |
+| `--scale` | `F` | the size of the genesis run, as fluxsim run --scale F: F multiplies every emit's rows and the span of every integer or decimal key column that declares a range, together (above 0, at most 1000000; 1 changes nothing) |
+| `--to` | `TARGET` | where rows go besides the clone directory: - for standard output, a file path, or kafka:HOST:PORT; each tick is relayed once it is committed. A file or standard output gets one JSON line per row naming its stream, tick and columns. Kafka gets one transaction a tick, holding the rows of every stream and the clone's progress on its own compacted topic. It needs --to-opt audience=internal or audience=external, and a bundle whose Simulation pins a profile: a run that pins none, such as the built-in demo world, has no privacy grade and is refused with FLX-3512 |
+| `--local` |  | start one Apache Kafka broker in Docker for this run, in place of --to kafka:HOST:PORT, and remove it when the run ends. It publishes one port on 127.0.0.1 (Docker picks the host port), runs a pinned image on a network of its own, mounts nothing, takes plaintext with no login (a container on another network can still connect to the published port by the broker's container address), and is started only after the commands are shown and you agree (or --yes). Everything --to kafka: needs still applies: --to-opt audience=, and a bundle whose Simulation pins a profile with --profile FILE (the built-in demo world is refused). Settings for a login, TLS, a registry or more than one replica are refused. Needs Docker on a local unix socket (Linux or macOS) and the [kafka] extra; the broker is gone when the run ends, so the clone cannot be resumed against it |
+| `--yes` |  | agree to the commands --local shows, and do not ask (needed where there is no terminal) |
+| `--to-opt` | `KEY=VALUE` | a setting of a Kafka --to target, repeatable, as --sink-opt of fluxsim run takes them (audience=, topic-prefix=, key.EXPOSE=, timestamp.EXPOSE=, retention=, replication-factor=, sasl-username-env=VAR); commit-every is read and ignored, since a tick is one transaction; also progress-topic=NAME (default: one made from the clone's id) and profile=FILE (the profile an external audience is held to). Never a password: pass the name of an environment variable |
 | `--clone-dir` | `CLONE_DIR` | the new directory the clone lives in (default: clones/&lt;simulation name&gt; in the state directory) |
 | `--tick` | `DURATION` | the length of a tick: whole days, hours, minutes or seconds (default P1D) |
 | `--pace` | `PACE` | how world time maps to wall time, outside every digest: max (no wait), realtime, xN (N world seconds per wall second) or live (catch up, then follow the wall clock) |
@@ -361,7 +376,7 @@ fluxsim clone stop ./clone
 
 ## `fluxsim clone tui`
 
-A terminal view of the clones under a root: each one's state, tick, ticks per second, rows per stream, lag and privacy badge, refreshed every second, and a detail for the one you open (enter). Press : for a command line (pause, resume, speed PACE, stop), which asks the running clone through its control file as the tui surface, and ? for the keys. It needs the [tui] extra: pip install 'flux-sim-engine[tui]'. On Windows it runs read-only.
+A terminal view of the clones under a root: each one's state, tick, ticks per second, rows per stream, lag and privacy badge, refreshed every second, and a detail for the one you open (enter). Press : for a command line that acts on the selected clone as the tui surface: pause, resume, speed PACE and stop ask the running clone through its control file; fork NAME [AT] [TTL] makes a fork of it (a bare name goes under .flux/clones in the root, a path is taken under the root); export DIR [THROUGH] writes it as a run under DIR; collect [dry-run] removes it when it is a fork whose expiry has passed. Press ? for the keys. It needs the [tui] extra: pip install 'flux-sim-engine[tui]'. On Windows it runs read-only.
 
 ### Synopsis
 
@@ -419,12 +434,30 @@ fluxsim clone replay ./bundle --run-id de72fa4b22711c52 --through 30 \
 | `--assert-head` | `sha256:HEX` | the head the replay must reproduce, as sha256:&lt;64 hex chars&gt; **(required)** |
 | `--tick` | `DURATION` | the length of a tick (default P1D) |
 | `--simulation-id` | `SIMULATION_ID` | the Simulation to clone |
+| `--entries` | `FILE` | the entries log the head was made under, a clone's entries.ndjson (default: none, for a clone no entry changed) |
 | `--state-dir` | `STATE_DIR` | run-state directory (default: ./.flux) |
 | `-j, --json` |  | emit machine-readable JSON |
 
+## `fluxsim clone entry`
+
+An entry is the only way to change a running clone's law. The Simulation's spec.clone.open names each parameter that may change and its bounds. fluxsim clone entry add CLONE FILE gives a clone no process runs an entry from its next tick: FILE is a JSON object of parameter, group and value, the kernel sets the author, the entry's place in the log and its tick, and checks it against its bounds before it writes the entry to the clone's entries.ndjson. See fluxsim clone entry add --help.
+
+### Synopsis
+
+```text
+fluxsim clone entry <command>
+```
+
+### Examples
+
+```bash
+# give a stopped clone the entry in entry.json, from its next tick
+fluxsim clone entry add ./clone ./entry.json
+```
+
 ## `fluxsim clone verify`
 
-Read a clone directory without writing to it and check it. The record: every stored stream file is digested again, the head is rebuilt, and the world is regenerated from the bundle and the recorded run, so each tick's stored bytes and leaf must equal what the bundle gives, and the head the report prints is the bundle's; when a tick is not, the report prints the stored head and says it is not the bundle's. The report gives the tick length, which the head depends on. The order: the stored rows of a tick are in record order and record times do not go back. Each window of seven days from G: the history's lines (ADR 0017 section 14) and the events' lines (ADR 0027 section 10) on the versions table as the continuation made it, one violating entity failing the line. The directory's own check also covers every committed tick's stored file, its manifest and the head, whatever --through says, and a directory that does not hold is refused (FLX-3408); the regeneration, the order and the windows run through --through. When a tick is not what the bundle gives, later ticks are not checked, and the report names them. The report names the bundle and the state directory it used, each with where it came from, and the run id, the input digest and the run digest it checked; a failing entity is named by its ordinal, never by its key. The privacy receipt (none recorded: never a pass), the entries and the statistical lines are not yet checked. Exit 0 when the record, the order and every window hold; exit 1 when one does not, and for a directory that does not hold (FLX-3408), a recorded run that does not generate again (FLX-3407) or whose files do not give its run digest (FLX-2110); exit 2 for a --through outside the committed ticks, a bundle that is not a directory and a clone with no committed tick.
+Read a clone directory without writing to it and check it. The record: every stored stream file is digested again, the head is rebuilt, and the world is regenerated from the bundle and the recorded run, so each tick's stored bytes and leaf must equal what the bundle gives, and the head the report prints is the bundle's; when a tick is not, the report prints the stored head and says it is not the bundle's. The report gives the tick length, which the head depends on. The order: the stored rows of a tick are in record order and record times do not go back. Each window of seven days from G: the history's lines (ADR 0017 section 14) and the events' lines (ADR 0027 section 10) on the versions table as the continuation made it, one violating entity failing the line. The directory's own check also covers every committed tick's stored file, its manifest and the head, whatever --through says, and a directory that does not hold is refused (FLX-3408); the regeneration, the order and the windows run through --through. When a tick is not what the bundle gives, later ticks are not checked, and the report names them. The report names the bundle and the state directory it used, each with where it came from, and the run id, the input digest and the run digest it checked; a failing entity is named by its ordinal, never by its key. The entries log is read into the regeneration and replayed under the rules that accepted it, each entry in force is named by the digest of its line, and in a window where a parameter that declares klPerWindow has an entry in force its groups are held to that cap. The privacy receipt is checked through the run the genesis leaf cites: the run's digest file is the genesis, its plan is the one it names, and the receipt the plan names is the one beside it; it is a pass only for a run that records a receipt whose links all hold, a failure for a link that does not, and no fault for a run that records none. The report ends with the badge it supports, which reads verified only for a full check that passed with a receipt that holds, and names what it did not check. Exit 0 when the record, the order, the entries log and every window hold and the receipt does not fail (a receipt that cannot be read is no fault); exit 1 when one does not, and for a directory that does not hold (FLX-3408), a recorded run that does not generate again (FLX-3407) or whose files do not give its run digest (FLX-2110); exit 2 for a --through outside the committed ticks, a bundle that is not a directory and a clone with no committed tick. With --from-checkpoint the latest kept checkpoint before --through is restored, and only the ticks after it are digested, regenerated and compared, so the time follows the tail and not the clone's age. The ticks up to the checkpoint stand on its receipt and tree edge, which must give the recorded head (FLX-3409), as a resume trusts them, and the ticks after it are regenerated from the checkpoint's state, which no leaf binds; the window lines are not run. The report says what was not checked, and the command does not say the clone holds. With no checkpoint after genesis it checks in full.
 
 ### Synopsis
 
@@ -440,6 +473,9 @@ fluxsim clone verify ./clone
 
 # the same through tick 14, as JSON
 fluxsim clone verify ./clone --through 14 --json
+
+# check only the ticks after the latest checkpoint, so the time follows the tail
+fluxsim clone verify ./clone --from-checkpoint
 ```
 
 ### Arguments
@@ -455,6 +491,7 @@ fluxsim clone verify ./clone --through 14 --json
 | `--through` | `N` | the last tick to check, from 1 to the committed tick (default: the committed tick) |
 | `--bundle` | `BUNDLE` | the bundle (default: the one it started from, an absolute path in its source.json) |
 | `--state-dir` | `STATE_DIR` | the run-state directory of the recorded run (default: the one the clone started from, an absolute path in its source.json) |
+| `--from-checkpoint` |  | restore the latest kept checkpoint before --through and check only the ticks after it; the window lines are not run |
 | `-j, --json` |  | emit machine-readable JSON |
 
 ## `fluxsim clone export`
@@ -552,6 +589,85 @@ fluxsim clone gc ./forks --dry-run
 | Option | Value | Description |
 |---|---|---|
 | `--dry-run` |  | list what would be removed and remove nothing |
+| `-j, --json` |  | emit machine-readable JSON |
+
+## `fluxsim clone prove`
+
+Prove something about a clone's tree head, in a document that anyone can check without the clone, or check such a document. --leaf TICK gives an inclusion proof: the leaf of that tick is in the tree over the clone's committed leaves (tick 0 is genesis). --consistent-from TICK gives a consistency proof: the head at that tick is a prefix of the clone's head now, so a clone that has gone on has kept every tick it had. Both print the document, canonical JSON, and read the clone without writing to it. --check FILE checks a document. A check says whether the document agrees with itself, and the report says which of its facts a trusted source settled: the head it reaches, the head a consistency proof starts from, and the tick it ends at (a path does not fix that tick, so it is the document's claim until a source gives it). The sources are the clone (whose id the document must carry), --head and --old-head, and --checkpoint, a signed head from clone head, with the --trust-key that signed it and the origin the document's clone has, or --origin. Every source given is checked, and none replaces another; --head and --checkpoint are two ways to name the head, so they are not given together. Exit 0 when the document holds and reaches each source given; exit 1 when it does not, when FILE is a link or too big, and for a clone directory that does not hold or is missing (FLX-3408); exit 2 for a tick the clone does not have, a FILE that is missing and a mix of arguments that has no meaning.
+
+### Synopsis
+
+```text
+fluxsim clone prove [options] [<clone>]
+```
+
+### Examples
+
+```bash
+# print the proof that the leaf of tick 14 is in the clone's tree head
+fluxsim clone prove ./clone --leaf 14
+
+# print the proof that the head at tick 10 is a prefix of the head now
+fluxsim clone prove ./clone --consistent-from 10
+
+# check a saved proof, and that its head is the clone's
+fluxsim clone prove ./clone --check leaf-14.json
+```
+
+### Arguments
+
+| Argument | Description |
+|---|---|
+| `clone` (optional) | the clone directory (needed to give a proof; with --check, it anchors the document) |
+
+### Options
+
+| Option | Value | Description |
+|---|---|---|
+| `--leaf` | `TICK` | give the proof that the leaf of this tick is in the clone's tree head |
+| `--consistent-from` | `TICK` | give the proof that the head at this tick is a prefix of the clone's head now |
+| `--check` | `FILE` | check the proof document in FILE |
+| `--head` | `SHA256` | the head the document must reach (an inclusion proof's head, a consistency proof's new head) |
+| `--old-head` | `SHA256` | the head a consistency proof must start from |
+| `--checkpoint` | `FILE` | a signed head (clone head --signing-key) that gives the head and the tick the document must reach; needs --trust-key |
+| `--origin` | `NAME` | the origin and key name --checkpoint must carry (default: the one the document's clone has) |
+| `--trust-key` | `FILE` | file holding the 32-byte ed25519 public key (raw or hex) that signed --checkpoint |
+| `-j, --json` |  | emit machine-readable JSON |
+
+## `fluxsim clone head`
+
+Print the clone's tree head and the tick it is through. With --signing-key, print it as a signed checkpoint in the C2SP formats (tlog-checkpoint inside a signed-note, Ed25519): the origin line names the clone, then the number of leaves (the committed tick plus one) and the root. The origin is also the name of the key: flux-clone/ and the clone's id unless --origin gives another. The note is printed as it is, so it can be saved and given to a reader; with --json it comes with the verifier key text and the public key, which a reader gives back as --trust-key. --check FILE checks a signed head against --trust-key, the public key a reader trusts, and prints the checkpoint it holds. Given the clone, it also checks that the origin is the clone's (or --origin) and that the clone has the head the note signed at that size; without the clone the origin is the note's own and is not compared with anything. Exit 0 when the head was printed or the note checks; exit 1 when a note does not, or does not match the clone, and for a clone directory that does not hold or is missing (FLX-3408); exit 2 for arguments that have no meaning, such as --check without --trust-key.
+
+### Synopsis
+
+```text
+fluxsim clone head [options] [<clone>]
+```
+
+### Examples
+
+```bash
+# the tree head, and the tick it is through
+fluxsim clone head ./clone
+
+# the same, as JSON: with --signing-key it also carries the signed note
+fluxsim clone head ./clone --json
+```
+
+### Arguments
+
+| Argument | Description |
+|---|---|
+| `clone` (optional) | the clone directory (needed to print a head; with --check, it is compared with the note) |
+
+### Options
+
+| Option | Value | Description |
+|---|---|---|
+| `--signing-key` | `FILE` | file holding the 32-byte ed25519 seed (raw or hex) to sign the head with |
+| `--origin` | `NAME` | the origin line and key name to sign under, or the one --check must find (default: the clone's) |
+| `--check` | `FILE` | check the signed head in FILE |
+| `--trust-key` | `FILE` | file holding the 32-byte ed25519 public key (raw or hex) the note must be signed with |
 | `-j, --json` |  | emit machine-readable JSON |
 
 [All commands](./README.md)

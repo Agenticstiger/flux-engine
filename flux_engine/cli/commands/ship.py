@@ -16,6 +16,7 @@ from flux_engine.cli._args import (
     _SLICE_HELP,
     _TRUST_KEY_HELP,
     _add_json_flag,
+    _add_max_slice_bytes,
     _add_profile,
     _add_query_flags,
     _add_state_dir,
@@ -69,6 +70,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         metavar="EXPOSE_ID=file://PATH",
         help=_SLICE_HELP,
     )
+    _add_max_slice_bytes(ship_p)
     _add_profile(ship_p, scores=True)
     ship_p.add_argument(
         "--signing-key",
@@ -103,6 +105,7 @@ def _cmd_ship(args: argparse.Namespace) -> int:
             out_dir=args.out_dir,
             state_dir=args.state_dir,
             committed_slice=_kv_pairs(args.committed_slice),
+            max_slice_bytes=args.max_slice_bytes,
             signing_key=_read_signing_key(args),
             trust_key=_read_trust_key(args),
             profile=args.profile,

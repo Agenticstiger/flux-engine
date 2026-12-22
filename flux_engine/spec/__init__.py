@@ -56,15 +56,18 @@ __all__ = [
     "flux_schema_path",
 ]
 
-_MIN_SPEC_VERSION: Tuple[int, int, int] = (0, 6, 0)
+_MIN_SPEC_VERSION: Tuple[int, int, int] = (0, 6, 1)
 _MAX_SPEC_VERSION_EXCLUSIVE: Tuple[int, int, int] = (0, 7, 0)
 
-#: The ``flux_spec`` versions this engine is pinned against. The floor is 0.6.0. 0.5.5 was the first
-#: release whose FLUID 0.7.7 preview declares a versioned table's open end and version chain
+#: The ``flux_spec`` versions this engine is pinned against. The floor is 0.6.1, the first release whose
+#: FLUID 0.7.7 preview is the one forge-cli 0.50 writes for: it accepts a contract's ``contributorKey``, the
+#: masking strategies ``scale``, ``shift`` and ``permute``, a consumer's ``audience`` and ``clearance``,
+#: ``sensitiveSums``, ``perturbation``, ``condition`` rules and an expose's ``producer``, which 0.6.0 refuses.
+#: 0.5.5 was the first release whose FLUID 0.7.7 preview declares a versioned table's open end and version chain
 #: (``validityParams.openEnd`` and ``chain``), which ``fluxsim init`` reads into a history. 0.5.4
 #: was the first that reads a bundle's files as UTF-8 whatever the locale, as the engine's own
 #: pre-reads of them do (:mod:`flux_engine.seam.resolve`, :mod:`flux_engine.evidence.pack`).
-SUPPORTED_SPEC_VERSION_RANGE = ">=0.6.0,<0.7"
+SUPPORTED_SPEC_VERSION_RANGE = ">=0.6.1,<0.7"
 
 if importlib.util.find_spec("flux_spec") is None:
     raise ModuleNotFoundError(

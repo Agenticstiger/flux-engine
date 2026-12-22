@@ -95,3 +95,8 @@ are assumed, for the reason "declared by --history", and cite nothing of the pro
 `init` refuses a file that cannot be read, holds more than one document, or holds a key not in the table. It also refuses an open end spelled as the year 9999 in `until`, a `start` bin or the `timeBounds` end. The message names the file and the position. When `plan` still refuses the
 bundle, `init` says so, names the file and writes nothing. `init --json` carries the file's base name
 as `historyFile`, with no directory.
+
+## Read next
+
+- [How init reads a profile](../reference/how-init-reads-a-profile.md): the rules init applies to each statistic.
+- [Score a run against a profile, in full or sampled](./score-a-run-against-a-profile.md): score a run against a data owner's profile.

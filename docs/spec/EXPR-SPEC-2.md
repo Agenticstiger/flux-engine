@@ -1,5 +1,7 @@
 # flux-expr/2: normative specification (v0.1)
 
+> **In short.** flux-expr/2 is the expression language for the rules about valid data that a FLUID contract declares, and for the FLUX-side rules that only a generator needs. The status paragraph below lists what the engine generates from such rules today and what is still to come.
+
 **Status: accepted 2026-11-16 ([ADR 0008](../adr/0008-flux-expr-2-derived-columns-and-rules.md)). The engine
 implements the language (`flux_engine.expr2`: §2 to §5, §11 and the language's codes of §12). It also generates
 from the `derive` rules of a contract that read the row's own columns, and from difference forms over days (§6). The
@@ -283,33 +285,43 @@ child's own pass writes them. A `filter` reads the child's own columns, and one 
 A summary that does not fit its column is `FLX-6112` when the row is made. An aggregate over a relationship with no
 `counts` entry, and a FLUX-side `derive` whose value holds one, stay `FLX-6210`, and the message names the `counts` key;
 so does every aggregate on kernel 0.1.0. A child that reads, through a link, a column a summary sets, or one a rule
-computes from it, is `FLX-6208`. The year, month and week forms of the difference, a bounds form and a rule that reads
-another row all determine a column in a way the engine does not generate yet, and the plan refuses each with `FLX-6210`. So does a
+computes from it, is `FLX-6208`. On kernel 0.2.0 a bounds form generates (below); on kernel 0.1.0 it is `FLX-6210`, and
+the message says that kernel 0.2.0 generates it. The year, month and week forms of the difference, and a rule that reads
+another row in a way the paragraphs below do not name, determine a column in a way the engine does not generate yet, and the
+plan refuses each with `FLX-6210`. So does a
 determined column that is a key or a foreign key, a relationship's `toColumns` in the expose, or the `given` of
-another column's draw, and an emit that declares no `fidelity` block. A dependency (§8) is the one rule that may
+another column's draw, and an emit that declares no `fidelity` block. A dependency (§8), and on kernel 0.2.0 the two forms of §6's "A foreign key a rule
+determines" (a copy of a foreign key, and a bounds form over an ordered key), are the rules that may
 determine a foreign key, and only a single-column one.
 A `check` with no `generates` generates nothing and is only recorded in the plan. Several `derive` rules on one
 column are one source, and a `derive` together with a `generates` on the same column, like two `generates`, is
 `FLX-6203`. The determined columns are generated in the order their rules read each other, ties in declared column
-order, after the row's own cells are drawn; a cycle is `FLX-6208`. A band is met by generating no violation: with no
-band, a `rows` band or a zero-width `percent` band the rule is generated as it stands, and a `percent` band of
-positive width, which needs a target (§7), is `FLX-6210`. Under a strict run (`FLX-3304`), a band that no violation
-would meet is `FLX-6204`.
+order, after the row's own cells are drawn; a cycle is `FLX-6208`. With no band, a `rows` band or a zero-width `percent`
+band the rule is generated as it stands, with no violation. A `percent` band of positive width is met at a target (§7):
+on kernel 0.2.0 a `derive` with `expr`, a difference form and a bounds form generate it, while a dependency (§8), a
+summary over children, a window over siblings, and every rule on kernel 0.1.0 keep `FLX-6210`. Under a strict run
+(`FLX-3304`), a band that no violation would meet is `FLX-6204`.
 
 A bounds or difference value takes the value positions of the rule's stream (§7). With declared statistics for `c`, it is
 their inverse CDF over the interval for a continuous family (one uniform, as KERNEL-SPEC §4's truncated draws do), or
 their levels or bins inside it for a categorical or a histogram. Without them, it is uniform over the interval at the
 column's grain (a day for a date, a millisecond for a timestamp, the column's scale for a number), which needs both
-ends; an interval open on one side with nothing declared is `FLX-6205`. A FLUX setting that names a column for a
+ends; an interval open on one side with nothing declared is `FLX-6205`. Only a column that may be NULL may declare
+nothing: a row the rule leaves (its `when` not TRUE, or its interval empty) keeps the column's own value, so a required
+column declares its own draw (`FLX-3402` otherwise). This version draws a bounds value from bins,
+levels, a declared range, a normal family (its inverse CDF truncated to the interval), a `distribution` (below), or
+uniformly at the grain. A column drawn through a copula, an exact allocation or `given` another column is `FLX-6210`
+for a bounds form or a target, since a rule that overwrote it would break that joint draw; a column drawn from any
+other family, a rate family included, is `FLX-6210` for a bounds form without a `distribution`; and a number column with
+no declared scale, like a column that is not a number, a date or a timestamp, is `FLX-6202`. A FLUX setting that names a column for a
 rule that is not a `check`, or for any other form of `check`, is `FLX-6202`, and so is one whose value side or `when`
 reads `c`. Rules and dependencies that
 reach their own columns through each other form a cycle (`FLX-6208`). When a row's interval is empty, because a bound
 is NULL or the bounds cross, or `c`'s statistics put no weight in it, the row cannot hold: it is generated as a
-violation (§7) and traced as infeasible. Until violations are generated, a row whose interval is empty keeps the
-value that `c`'s own source gives it, and traced violations come with §7. In this version an interval is empty when
-what the difference reads is NULL (or `k` is not a whole number, or the date is out of range), or when `c`'s
-declared statistics give the date no weight: outside a declared range, not a declared level, or outside every bin
-that has weight.
+violation (§7) and traced as infeasible: it keeps the value that `c`'s own source gives it. An interval is empty when
+what the difference or a bound reads is NULL (or `k` is not a whole number, or the date is out of range), when the
+bounds cross, or when `c`'s declared statistics give it no weight: outside a declared range, not a declared level, or
+outside every bin that has weight.
 
 Each relation below is one rule. The first four are contract invariants; the last three are FLUX-side, because each
 needs an extension (a sum of an expression, not of a column, is one no contract `aggregate` writes):
@@ -330,9 +342,11 @@ This subsection is the design that step 3 of [ADR 0011](../adr/0011-rows-follow-
 follows, and [ADR 0022](../adr/0022-rows-read-their-linked-rows.md) implements the first part of it. **On kernel
 0.2.0 the engine generates** a `derive` with `expr` over a link (a contract's one hop, `<relationship>.<column>`, or a
 FLUX-side chain of to-one relationships), a difference form in days whose `k` and `x` read a link, and the `when` of
-either, as the paragraphs below say. **Still `FLX-6210`** are a bounds form over a link, a share of violating rows
-below 100 % for any rule that generates (a `percent` band of positive width), a rule that determines a key or a foreign
-key (a copy of a foreign key waits), and every rule over a link on kernel 0.1.0, whose message says that kernel 0.2.0
+either, and a bounds form whose bounds read the row and its links, with or without a `distribution`, and the share of
+violating rows below 100 % of each of these (§7), as the paragraphs below say. **Still `FLX-6210`** are a rule that
+determines a key, and one that determines a foreign key in any way but the two forms below (a copy of a foreign key,
+and a bounds form over an ordered key), and every rule
+over a link, every bounds form and every share below 100 % on kernel 0.1.0, whose message says that kernel 0.2.0
 generates it. The rest of this subsection states the whole design, so a form not named here as generating is one a later
 step brings.
 
@@ -429,6 +443,20 @@ when what it writes is a key the parent holds:
   any other form writes its value only when it is one of them. A row whose value is no key, or whose interval holds
   none, keeps the key its foreign key drew, the pick being drawn either way, and is traced as infeasible (§7).
 
+**What kernel 0.2.0 generates.** A `derive` whose whole value is `<relationship>.<column>`, one hop, where the column is
+itself a one-column foreign key of the reached expose to the same target and the same keys as the foreign key it sets;
+and a bounds form (with or without a `distribution`) over a foreign key to an ordered key laid out with every value
+between its first and its last, so that the keys inside any interval are the values inside it. The foreign key is a
+single column of a many-to-one, left-joined relationship, picked `uniform` or `declared`, of an emit that has no history.
+The pick that named the parent row is not moved, so no rule, and no other emit, reads through the link the foreign key
+belongs to: a rule of the emit itself that does is `FLX-6208`, and one of another emit `FLX-6210`, as is a column drawn
+`given` the linked row, and a column that a composite foreign key also sets is `FLX-6210`, since the row its key names is
+then no single pick's. So is a copy into a column the contract requires, unless the link's columns and the source
+column are required too, since the copy writes NULL where the link reaches no row. A row whose interval holds no key keeps the key its foreign key drew and is traced as
+infeasible (§7); a copy of a NULL source writes NULL. A band that asks for a share of violating rows, a foreign key to
+an identifier or to a key with gaps, and a copy of a column that is not a foreign key to the same keys are `FLX-6210`.
+The plan lists `foreignKey: true` on such a rule, and only on such a rule, so every plan that had no such rule keeps its bytes.
+
 A rule that determines a key, a column of a several-column foreign key, the foreign key of a one-to-one relationship,
 or a foreign key to an identifier key or a several-column key other than by a copy, is `FLX-6210`. The values a rule
 writes are not moved to the nearest key: the value is the relation itself, so a moved value would break it, where a
@@ -439,7 +467,8 @@ taking the nearest key keeps their distribution.
 inside the interval, or uniform over it at the column's grain, where the values of a foreign key are the parent's keys
 inside the interval. On a foreign key the draw is from levels, from bins, from a `distribution`, or uniform over those
 keys. A continuous family on a foreign key to an ordered key laid out sparsely is `FLX-6210`; over one laid out
-densely, its value at the key's grain is a key. The rule's FLUX setting may instead declare the draw's **distribution relative to a parent value**,
+densely, its value at the key's grain is a key. This version generates a bounds form over a densely laid out key only,
+and refuses a key with gaps before any row is drawn. The rule's FLUX setting may instead declare the draw's **distribution relative to a parent value**,
 the histogram that `fluid profile` publishes over the joined rows of a relationship:
 
 ```yaml
@@ -503,7 +532,10 @@ cents.
 
 ## 7. Shares below 100 %
 
-Until a later step generates violations, the engine generates none (§6), and the rest of this section is the design that step follows. A rule whose band allows violating rows is generated at a **target** inside the band: the share of covered rows that
+On kernel 0.2.0 the engine generates this section for a `derive` with `expr`, a difference form and a bounds form (§6);
+a dependency keeps its refusal (§8), and so do a summary over children, a window over siblings, a rule that determines a
+foreign key, and every rule on kernel 0.1.0 (`FLX-6210`). Kernel 0.1.0 reads no `target` and no `distribution`
+setting: under it a rule's FLUX setting carries `generates` alone (`FLX-3105`). A rule whose band allows violating rows is generated at a **target** inside the band: the share of covered rows that
 violate it in expectation. The target is the FLUX setting for that rule, which may come from a profile, or the middle
 of the band when the bundle sets none; it must lie strictly inside a `percent` band (`FLX-6204` otherwise). Three bands
 cannot be met in expectation: a zero-width `percent` band above 0, a `rows` band other than zero violations, and a
@@ -552,9 +584,14 @@ it, and under a strict run it refuses one that zero violations would fail (`FLX-
   the column's declared draw and then the parent's nearest key (KERNEL-SPEC §8.2). The fixed order is the parent's
   keys in key order. Each candidate takes the positions one pick takes, where the stream's bullet above places
   candidates.
-- **Tracing.** Every violating row is traced with the rule, the row, the value the rule would have given, the value
-  written, and why (`drawn` or `infeasible`). The evidence pack counts the violations per rule as violations injected
-  on purpose.
+- **Tracing.** Every covered row whose own value is not NULL, of a bounds form or of a rule generated at a target, is
+  traced by what it came to: `held`, `drawn` (it took a value the rule does not hold for), `infeasible` (its interval
+  was empty, so it could not hold) or `notViolated` (no candidate and no value of the fixed order breaks the rule). A
+  row whose own NULL comes first (§6) draws nothing and is not counted. The counts are written per rule in the run's
+  receipt under `rules`, only for an emit that has such a rule, so every other run keeps its receipt, and the evidence
+  pack counts each rule's `drawn` and `infeasible` rows as violations injected on purpose. An emit made whole for a
+  window over siblings (§6) is not counted, since every process that writes a slice of it makes all of its rows; a
+  target on such an emit is `FLX-6210`.
 - **Paths and the kernel's table.** Rule streams extend a row's path, and dependency streams (§8) are keyed by their
   `from` value. Like the generator's own row path, these shapes are not in KERNEL-SPEC §3's canonical table, so they
   are derived the way `flux_engine/generator/paths.py` derives the generator's streams, from the run's root with the

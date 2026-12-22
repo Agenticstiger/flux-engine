@@ -4,6 +4,8 @@ Describe your customers and what they do in YAML, and this engine turns that int
 
 Documentation: <https://agenticstiger.github.io/flux/engine/>
 
+New to FLUX, or do not write code? Read [FLUX in plain words](docs/explanation/in-plain-words.md) first.
+
 The pages in this repository describe the `main` branch, and the latest release on PyPI can lag behind it. The documentation site above holds a copy of them taken at a pinned engine version, so it can be older still. A feature that `main` has and the latest release lacks is marked where a page first mentions it, with the release it came after, for example *(added after 0.6.0)*. To run exactly what the pages describe, install the engine from `main`:
 
 ```text
@@ -65,8 +67,8 @@ Open `.flux/runs/<runId>/EVIDENCE.md` first: its last section, "What Was Not Pro
 
 ## Roadmap
 
-- **Faster on many cores.** The 0.11.0 changelog names the causes. 0.15.0 starts the worker pool right after the load, hands a slice back as one block and imports only the stages a run calls, and the rest are still open. No work on them shipped in 0.16.0. The target, with no date, is about 8 times faster at 16 jobs, with every run still byte for byte the same.
-- **A living clone (in progress).** The contract's world kept running on a clock and replayable to the byte. Built in 0.15.0, and unchanged in 0.16.0: `fluxsim clone try` on a built-in demo world, `clone up`, `pause`, `resume`, `speed` and `stop` while it runs, `status`, `step`, `replay` and `verify`, with checkpoints, `export`, `fork` and `gc`, a terminal view (`clone tui`), an MCP server (`fluxsim mcp`) and a Python API ([ADR 0045](docs/adr/0045-a-living-clone-is-reached-through-one-api.md)). Next: a Kafka target, scenarios on a running clone, and the model-assisted mode.
+- **Faster on many cores.** The 0.11.0 changelog names the causes. 0.15.0 starts the worker pool right after the load, hands a slice back as one block and imports only the stages a run calls. 0.17.1 works each per-run table out once, in the process that starts the workers, and hands it to them, where each worker used to work it out again (its changelog entry counts the tables saved and gives no wall-clock figure). The rest are still open. No work on them shipped in 0.16.0, 0.16.1 or 0.17.0. 0.18.0 makes one generation path faster: a child reads the parent rows its rules reach in batches, not one at a time (one job of the chain bundle at scale 30 takes about a fifth of the time, with the same bytes). 0.19.0 makes more paths faster, with the same bytes: a date within a linked row's lifetime is set a slice at a time (one job of the chain bundle at scale 100 takes about a quarter of the time), a run with workers makes each history row and a random pick's parent column once, and a run does less work before its first row. The target, with no date, is about 8 times faster at 16 jobs, with every run still byte for byte the same.
+- **A living clone (in progress).** The contract's world kept running on a clock and replayable to the byte. Built in 0.15.0, unchanged in 0.16.0, 0.16.1 and 0.17.0, and in 0.17.1 changed only in how it commits (on macOS it flushes the drive cache at each commit point) and how it keeps time (a live clone follows a clock that steps of the wall clock do not move). 0.18.0 adds entries that change what a clone's law allows from its next tick (`clone entry add`), proofs about its tree head and the head signed as a checkpoint (`clone prove`, `clone head`), `clone verify --from-checkpoint`, forks made as file clones where the filesystem has them, and fork, export and collect through the MCP server and the terminal view: `fluxsim clone try` on a built-in demo world, `clone up`, `pause`, `resume`, `speed` and `stop` while it runs, `status`, `step`, `replay` and `verify`, with checkpoints, `export`, `fork` and `gc`, a terminal view (`clone tui`), an MCP server (`fluxsim mcp`) and a Python API ([ADR 0045](docs/adr/0045-a-living-clone-is-reached-through-one-api.md)). 0.19.0 sends a clone's ticks to Kafka (`--to kafka:HOST:PORT` for `clone up` and `clone resume`, one transaction a tick with the clone's progress in it), starts a broker in Docker for the run with `clone up --local`, and sizes a clone's genesis with `--scale`. Next: scenarios on a running clone, and the model-assisted mode.
 - **Learned generators (designed, build deferred).** `flux-learned`, a separate plugin that trains inside the data owner's own environment under differential privacy.
 
 [Where FLUX fits](docs/explanation/compared.md) says what FLUX is good at, where it is not, how it compares with other synthetic data tools, and gives the details of this roadmap.
@@ -77,10 +79,12 @@ FLUX makes rows from the numbers a bundle declares, never by fitting a model to 
 
 ## Where to go next
 
+- [FLUX in plain words](docs/explanation/in-plain-words.md): what FLUX makes, what you get and what it does not claim, with no code. The [glossary](docs/reference/glossary.md) defines each term.
 - [Tutorial](docs/tutorial/README.md): your first evidence pack in five minutes.
 - [How-to guides](docs/how-to/README.md): [model your customers](docs/how-to/model-customers.md), [add a journey](docs/how-to/add-a-journey.md), [use the FLUID seam](docs/how-to/use-the-fluid-seam.md), [calibrate from aggregates](docs/how-to/calibrate-from-aggregates.md), [draw a column given another](docs/how-to/draw-a-column-given-another.md), [ship with evidence](docs/how-to/ship-with-evidence.md), [score a run against a profile](docs/how-to/score-a-run-against-a-profile.md), [seal and score a prediction](docs/how-to/seal-and-score-a-prediction.md), [load a simulation into a database](docs/how-to/load-a-simulation-into-a-database.md).
 - [Explanation](docs/explanation/README.md): how the parts fit together, the six-step loop, determinism and the seed tree, the seam, and what an evidence pack does not claim, and [how it runs offline](docs/explanation/offline.md).
 - [Reference](docs/reference/README.md): every command, every error code, the Python API and the schemas.
+- [Research](docs/research/README.md): the published work the engine builds on, how it compares with other tools, measured results with the commands to repeat them, and how to cite it.
 - The FLUX specification: [Agenticstiger/flux](https://github.com/Agenticstiger/flux).
 
 ## Develop

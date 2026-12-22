@@ -204,7 +204,7 @@ more: fluxsim explain FLX-8001  https://agenticstiger.github.io/flux/engine/refe
 
 ## Write a slice
 
-A slice is the committed real-data sample the check is measured against. The file holds one JSON object per line. The keys are the contract's column names. Decimals are strings, such as `"42.5000"`, because a JSON float is refused. The array-per-line form of the run's own `emits/*.ndjson` is refused too. Keep the file outside the bundle directory, since the loader refuses unknown files in it.
+A slice is the committed real-data sample the check is measured against. The file holds one JSON object per line. The keys are the contract's column names. Decimals are strings, such as `"42.5000"`, because a JSON float is refused. The array-per-line form of the run's own `emits/*.ndjson` is refused too. Keep the file outside the bundle directory, since the loader refuses unknown files in it. The slice must be a regular file, not a link, and `verify`, `ship` and `run` read at most `--max-slice-bytes` of it (64 MiB unless you raise it). A line that names a key twice is refused.
 
 Start with four lines that are well formed but do not match the generated rows.
 
@@ -249,6 +249,34 @@ $ tar xzOf ../out-a/demo.flux.tgz demo/run/EVIDENCE.md | grep 'fidelity checked'
 ```
 
 The pass means the generated rows sit inside the declared margins against this slice. It says nothing about rows the slice does not hold.
+
+## Write what leaves, without the slice
+
+`ship` reads the slice itself. When the records must stay with the people who hold them, those people run `fluxsim boundary commit` on their side. It reads the bundle for the table's declarations and the slice for the records, and writes one JSON document of what may leave: the derived statistic, the commitment to the statistic, the state ordinal, the record count and the commitment time ([SEAM-FIDELITY-SPEC.md](../spec/SEAM-FIDELITY-SPEC.md) section 4). The document holds no record and no blinding value. The blinding value stays in the state directory, `.flux` here, which `ship` and `verify` use too, so one slice has one ordinal and one commitment whichever command forms it.
+
+```console
+$ fluxsim boundary commit . --committed-slice payment_recovery_moment=file://$(dirname "$PWD")/slice.ndjson -o ../state.json
+wrote ../state.json
+state 2 of payment_recovery_moment: 4 records, committed ...
+C2 sha256:...
+$ grep -E '^    "(recordCount|stateOrdinal)"' ../state.json
+    "recordCount": 4,
+    "stateOrdinal": 2
+```
+
+This is state 2 because the directory had already formed state 1 for the first slice above. A changed record set takes the next ordinal, and the same slice written again is the same state, with the same commitment.
+
+The document names its format in `_schemaURL`, and a reader refuses a format or a version it does not know. Read the [boundary state schema](../spec/boundary-state-1-0.schema.json) and [an example](../spec/boundary-state-1-0-example.json). Writing the document asks nothing of the check budget, so it can be written as often as needed, to a new name each time. A name that exists is never replaced.
+
+```console
+$ fluxsim boundary commit . --committed-slice payment_recovery_moment=file://$(dirname "$PWD")/slice.ndjson -o ../state.json   # exit 1
+FLX-5044: a boundary document cannot be written or read -- the output ../state.json is taken, and the document is written to a new name only
+more: fluxsim explain FLX-5044  https://agenticstiger.github.io/flux/engine/reference/errors/FLX-5044.html
+```
+
+Know what the document carries before it leaves. Some of `S` is values of the data: the levels of a categorical column (the command refuses a level the bundle's declared support does not name), the keys of a grouped statistic, the exact sums and a quantile that has no bins. The slice reference is a path on the owner's machine. `C2` commits to `S` only, and the document is not signed. It is a statement the owner made, and `ship` and `verify` do not read it yet.
+
+The command opens the slice as a regular file only, so a link, a pipe, a device and a directory are refused, and it reads at most `--max-slice-bytes` of it (64 MiB unless you raise it; the file is held whole and parsed, which takes about ten times its size in memory for typical records).
 
 ## Sign the record
 
@@ -364,3 +392,9 @@ $ grep -E '"(ok|exitCode)"' ../report.json
 ```
 
 See the [`ship` reference](../reference/cli/ship.md), [`FLX-8001`](../reference/errors/FLX-8001.md) and [the evidence pack](../explanation/the-evidence-pack.md).
+
+## Read next
+
+- [The evidence pack, and what it does not claim](../explanation/the-evidence-pack.md): what a recipient can check, and what the pack leaves unsaid.
+- [Score a run against a profile, in full or sampled](./score-a-run-against-a-profile.md): add the scores of a run to what you ship.
+- [fluxsim ship](../reference/cli/ship.md): every argument and option.

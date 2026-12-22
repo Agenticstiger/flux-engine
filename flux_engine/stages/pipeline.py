@@ -56,6 +56,7 @@ from flux_engine.concordance.compiler import (
     compile_fidelity,
     may_declare_no_column,
     names_a_snapshot,
+    relations_if_declared,
 )
 from flux_engine.concordance.predicate import (
     DeclaredExpose,
@@ -189,6 +190,7 @@ from flux_engine.generators.loading import (
     check_statement,
     closes_workers,
     forbidden_roots,
+    hand_model,
     load_declared,
 )
 from flux_engine.governance.audit import DecisionAuditLog
@@ -314,6 +316,7 @@ from flux_engine.stages._grades import require_declared_grade
 from flux_engine.stages._parallel import (
     EarlyPool,
     FramedEmit,
+    FramedPool,
     early_pool,
     require_jobs,
     run_pool,
@@ -439,7 +442,9 @@ class EmitOutcome:
     not_generated: Tuple[NotGenerated, ...] = ()
     #: What each row of a fact of ``lifetimes`` or ``within`` came to (ADR 0024 section 7), per
     #: fact id; ``None`` unless a fact of the emit carries a target above zero. ``apply`` records
-    #: it in the receipt's emit entry under ``dates``.
+    #: it in the receipt's emit entry under ``dates``. The same tally counts the rows of each rule
+    #: that generates a share of violations or draws a bounds form (EXPR-SPEC-2 section 7), which
+    #: ``apply`` records under ``rules``.
     dates: Optional[DatesTally] = None
 
     @property
@@ -1961,10 +1966,13 @@ def parse_declared_fidelity(resolved: ResolvedEmit) -> Optional[FidelityBlock]:
 
 def _parsed_fidelity(resolved: ResolvedEmit) -> FidelityBlock:
     """*resolved*'s declared fidelity block, parsed; a snapshot's may declare no column."""
+    contract, expose = _declared_contract(resolved)
+    written = canonicalise(resolved.written_fidelity)
     return parse_fidelity_block(
-        canonicalise(resolved.written_fidelity),
-        expose=_declared_contract(resolved)[1],
+        written,
+        expose=expose,
         allow_no_columns=may_declare_no_column(resolved.extension),
+        relations=relations_if_declared(written, contract, resolved.expose_id),
     )
 
 
@@ -2205,7 +2213,10 @@ def execute(
 
     *most_rows* bounds the rows the plans of every emit hold together, derived and hidden emits
     included. When their sum is above it, :class:`PlannedRowsAboveCeiling` is raised after the
-    plans are made and before any row is drawn. ``None`` sets no bound and changes nothing.
+    plans are made and before any row is drawn. A scaled run is looked at sooner: when the rows its
+    emits declare, leaving out histories, are above it already, the error is raised before any
+    emit is planned, with ``at_least`` set, since the plans hold at least that many.
+    ``None`` sets no bound and changes nothing.
 
     *allow_generators* names the generator plugins the person allows to load (``--allow-generator``,
     ADR 0032 section 3): a plugin the bundle declares and this does not name is refused
@@ -2322,6 +2333,7 @@ def execute(
         declared_emits = resolved_emits
         if scale is not None and scale != 1:
             resolved_emits = scale_emits(resolved_emits, scale, era.scale_floors)
+            _require_declared_rows_within(resolved_emits, most_rows)
         # The pool's workers start now, sized from the rows the emits declare, and wait for
         # the plans while this process compiles, simulates and plans (stages._parallel).
         early_workers.start(_declared_pool_rows(resolved_emits, shard), jobs)
@@ -2366,6 +2378,7 @@ def execute(
             allow_generators,
             generator_path=generator_path,
             forbidden_roots=forbidden_roots(directory, Path(state_dir) if state_dir else None),
+            state_directory=Path(state_dir) if state_dir else None,
         )
         plugins = plugin_exposes(resolved_emits, declared_plugins)
         published = _published_rows(
@@ -2802,10 +2815,14 @@ class PlannedRowsAboveCeiling(Exception):
     not a refusal of the bundle, so no stage turns it into a result.
     """
 
-    def __init__(self, rows: int, ceiling: int) -> None:
+    def __init__(self, rows: int, ceiling: int, *, at_least: bool = False) -> None:
         self.rows = rows
         self.ceiling = ceiling
-        super().__init__(f"the plans hold {rows} rows, more than the ceiling of {ceiling}")
+        #: True when *rows* is what the scaled emits declare alone, taken before the plans are made:
+        #: the plans hold at least that many, and more once their derived emits are counted.
+        self.at_least = at_least
+        said = "at least " if at_least else ""
+        super().__init__(f"the plans hold {said}{rows} rows, more than the ceiling of {ceiling}")
 
 
 def _require_rows_within(planned_emits: Sequence[Any], most_rows: Optional[int]) -> None:
@@ -2815,6 +2832,71 @@ def _require_rows_within(planned_emits: Sequence[Any], most_rows: Optional[int])
     rows = sum(planned.plan.rows for planned in planned_emits if planned.plan is not None)
     if rows > most_rows:
         raise PlannedRowsAboveCeiling(rows, most_rows)
+
+
+def _require_declared_rows_within(resolved_emits: Sequence[Any], most_rows: Optional[int]) -> None:
+    """Raise :class:`PlannedRowsAboveCeiling` when the rows the scaled emits declare are above *most_rows*.
+
+    A scaled run is looked at before its emits are planned, because planning a world of a hundred
+    million rows takes minutes and the answer is already known: an emit that declares its rows and
+    has a fidelity block or a plugin is planned at exactly those rows, so their sum is a floor of
+    what :func:`_require_rows_within` will count, and a floor above the ceiling is a refusal. A
+    history is left out: it is laid out from its chain, and one that keeps to its parent's lifetime
+    or validity range is planned again at the rows its layout holds, which can be fewer than it
+    declares (:func:`_settled_histories`). The other emits it leaves out (derived ones, and an
+    emit with neither) only add to the plans. Nothing changes for a run that is not scaled or has
+    no ceiling.
+    """
+    if most_rows is None:
+        return
+    rows = declared_rows_floor(resolved_emits)
+    if rows > most_rows:
+        raise PlannedRowsAboveCeiling(rows, most_rows, at_least=True)
+
+
+def declared_rows_floor(resolved_emits: Sequence[Any], *, histories: bool = False) -> int:
+    """The rows *resolved_emits* declare and are planned at exactly: a floor of the rows of the plans.
+
+    A history is left out (it is laid out from its chain and can hold fewer rows than it declares),
+    and so is every emit that is derived, a reference, or has neither a fidelity block nor a plugin.
+    With *histories* the rows a history declares are counted too: that is no floor but a size to
+    show and to bound, since a history can hold fewer than it declares.
+    """
+    return sum(
+        emit.declared_row_count
+        for emit in resolved_emits
+        if emit.declared_row_count is not None
+        and not emit.is_reference
+        and (histories or emit.expose_id not in emit.history_emits)
+        and (emit.fidelity is not None or emit.generated_by_plugin)
+    )
+
+
+def declared_rows_at(
+    bundle_directory: Union[str, Path],
+    scale: Any = None,
+    *,
+    simulation_id: Optional[str] = None,
+) -> int:
+    """The rows the emits of the bundle declare at *scale*, histories included, with nothing planned.
+
+    Derived tables (the events and snapshots of a history) are not declared, so the genesis holds
+    more: about twice as many for the demo world. It is the size a caller shows and bounds, and
+    nothing is planned, drawn or written to take it.
+
+    The bundle is resolved and scaled as :func:`execute` does for a fresh plan, so a size the world
+    cannot hold is refused here with the code the run would refuse it with (``FLX-3405``,
+    ``FLX-3403``). A caller that shows what a start would make, or bounds it, asks this first.
+    """
+    from flux_engine.core.sizing import optional_scale
+
+    loaded = load_bundle(Path(bundle_directory))
+    cast = resolve_cast(loaded.flux_documents, simulation_id=simulation_id)
+    emits = resolve_all_emits(loaded, simulation_id=cast.simulation_id)
+    size = optional_scale(scale)
+    if size != 1:
+        emits = scale_emits(emits, size, {})
+    return declared_rows_floor(emits, histories=True)
 
 
 def _require_coverage(planned_emits: Sequence[Any], asked_by: Sequence[str]) -> None:
@@ -2910,10 +2992,12 @@ def _check_statements(
     *,
     sim_id: str,
 ) -> None:
-    """Read each loaded plugin's statement and refuse one that differs from its declaration.
+    """Read each loaded plugin's statement, refuse one that differs from its declaration, then hand
+    each plugin whose declaration names its model by a full descriptor the model's bytes.
 
     The request is the one ``generate`` will be given for the whole expose: the columns the plugin
-    generates, the expose's row count, the plugin's seed and the declared options.
+    generates, the expose's row count, the plugin's seed and the declared options. The model crosses
+    only after the statement holds, so a plugin that states another model is never handed one.
     """
     for planned in planned_emits:
         expose_id = planned.expose.expose_id
@@ -2932,6 +3016,7 @@ def _check_statements(
                 options=copy.deepcopy(dict(found.declaration.options)),
             ),
         )
+        hand_model(found)
 
 
 def _hidden_plan(planned: "_PlannedEmit") -> GeneratorPlan:
@@ -4419,39 +4504,126 @@ def _generate_emits(
         planned_emits[index].expose.expose_id: (plan, planned_emits[index].expose)
         for index, plan in parallel.items()
     }
+    # The columns each parent's children read through a date set a slice at a time: an emit made
+    # whole in this process keeps them for its children (``lifetimes.offer``). A run whose plans
+    # set no column by a rule asks nothing, and loads nothing for it.
+    needs: Mapping[str, Sequence[Tuple[str, Optional[str], str]]] = {}
+    if any(
+        planned.plan is not None and planned.plan.rules is not None and planned.plan.rules.order
+        for planned in planned_emits
+    ):
+        from flux_engine.generator import lifetimes
+
+        needs = lifetimes.wanted(
+            planned.plan for planned in planned_emits if planned.plan is not None
+        )
     with run_pool(
         pooled, root=root, workers=workers_for(total, jobs) if parallel else 1, early=early
     ) as (pool, processes):
         started: Dict[int, FramedEmit] = {}
         if pool is not None:
-            started = {
-                index: pool.submit(planned_emits[index].expose.expose_id, rows=share(plan))
-                for index, plan in parallel.items()
-            }
-        return tuple(
-            _generate_emit(
-                resolved,
-                digests,
-                root,
-                scenario,
-                planned,
-                compiled,
-                framed=started.get(index),
-                processes=processes if index in started else 1,
-                shard=shard,
-                generator=(generators or {}).get(resolved.expose_id),
-                defer_plugin=defer_plugins,
+            started = _submit_emits(pool, planned_emits, parallel, share, linked=shard is None)
+        outcomes: List[EmitOutcome] = []
+        for index, (resolved, digests, planned, compiled) in enumerate(
+            zip(
+                resolved_emits,
+                per_emit_digests,
+                planned_emits,
+                compiled_blocks,
+                strict=True,
             )
-            for index, (resolved, digests, planned, compiled) in enumerate(
-                zip(
-                    resolved_emits,
-                    per_emit_digests,
-                    planned_emits,
-                    compiled_blocks,
-                    strict=True,
+        ):
+            if pool is not None:
+                pool.advance()  # an emit whose parents' slices came in while this process was busy
+            outcomes.append(
+                _generate_emit(
+                    resolved,
+                    digests,
+                    root,
+                    scenario,
+                    planned,
+                    compiled,
+                    framed=started.get(index),
+                    processes=processes if index in started else 1,
+                    shard=shard,
+                    generator=(generators or {}).get(resolved.expose_id),
+                    defer_plugin=defer_plugins,
+                    needs=(
+                        needs.get(planned.plan.expose.expose_id, ())
+                        if planned.plan is not None
+                        else ()
+                    ),
                 )
             )
-        )
+        return tuple(outcomes)
+
+
+def _fitting(plan: GeneratorPlan, needs: Sequence[Any]) -> Tuple[Any, ...]:
+    """The *needs* the run can keep a table of *plan*'s rows for: no slice hands columns back for one it cannot."""
+    from flux_engine.generator import lifetimes
+
+    return tuple(
+        need for need in needs if plan.rows * (9 if need[1] is None else 18) <= lifetimes.MOST_BYTES
+    )
+
+
+def _submit_emits(
+    pool: FramedPool,
+    planned_emits: Sequence[_PlannedEmit],
+    parallel: Mapping[int, GeneratorPlan],
+    share: Callable[[GeneratorPlan], Tuple[int, int]],
+    *,
+    linked: bool,
+) -> Dict[int, FramedEmit]:
+    """Hand the pool the slices of every emit in *parallel*, by the index of the emit.
+
+    An emit whose date columns fall within the lifetime of a parent that is in the pool too is
+    submitted after that parent: the parent's slices hand back the columns its children read, and
+    the child's slices are cut once they are in, each reading a table made from them instead of
+    making the parent rows (ADR 0024). A run of one shard has no such links: it makes a range of
+    every emit, and a table over a range stands for no parent.
+    """
+    from flux_engine.generator import lifetimes
+
+    ids = {planned_emits[index].expose.expose_id: index for index in parallel}
+    links: Dict[str, Dict[str, Tuple[lifetimes.Need, ...]]] = {}
+    if linked:
+        for child, parents in lifetimes.edges(parallel.values()).items():
+            reads = {
+                parent: fits
+                for parent, needs in parents.items()
+                if parent in ids and (fits := _fitting(parallel[ids[parent]], needs))
+            }
+            if child in ids and reads:
+                links[child] = reads
+    handed: Dict[str, Dict[lifetimes.Need, None]] = {}
+    for reads in links.values():
+        for parent, needs in reads.items():
+            handed.setdefault(parent, {}).update(dict.fromkeys(needs))
+    started: Dict[int, FramedEmit] = {}
+    waiting = list(parallel)
+    while waiting:
+        # Parents first, in declared order among the emits whose parents are all submitted; a
+        # round that submits none (links in a ring) submits the rest without links.
+        ready = [
+            index
+            for index in waiting
+            if all(
+                ids[parent] in started
+                for parent in links.get(planned_emits[index].expose.expose_id, {})
+            )
+        ]
+        for index in ready or waiting:
+            expose_id = planned_emits[index].expose.expose_id
+            reads = links.get(expose_id, {}) if ready else {}
+            started[index] = pool.submit(
+                expose_id,
+                rows=share(parallel[index]),
+                columns=tuple(handed.get(expose_id, ())) if ready else (),
+                after=[(started[ids[parent]], needs) for parent, needs in reads.items()],
+            )
+        waiting = [index for index in waiting if index not in started]
+    return started
 
 
 def _generate_emit(
@@ -4467,11 +4639,15 @@ def _generate_emit(
     shard: Optional[Tuple[int, int]] = None,
     generator: Optional[LoadedGenerator] = None,
     defer_plugin: bool = False,
+    needs: Sequence[Tuple[str, Optional[str], str]] = (),
 ) -> EmitOutcome:
     """Produce one planned emit's rows, from declared statistics or from the run.
 
     *framed* is the emit's slices in the run's pool, when the pool has them; the
     rows and framed lines are then joined from it. Without it the rows are made here.
+    *needs* are the columns of this emit that its children read through a date set a slice at a
+    time: an emit made whole here keeps them for those children
+    (:func:`~flux_engine.generator.lifetimes.offer`).
     """
     expose, plan, mapping = planned.expose, planned.plan, planned.mapping
     rows: Tuple[Tuple[Any, ...], ...] = ()
@@ -4514,7 +4690,12 @@ def _generate_emit(
         else:
             dates = new_tally(plan)
             with span(f"emit {name}"):
-                rows = written_rows(plan, generate_rows(plan, root=root, tally=dates))
+                made = generate_rows(plan, root=root, tally=dates)
+                if needs:
+                    from flux_engine.generator import lifetimes
+
+                    lifetimes.offer(plan, made, root, needs)
+                rows = written_rows(plan, made)
     else:
         assert mapping is not None  # `_plan_emit` yields a plan or a mapping, never neither
         with span(f"emit {name}"):

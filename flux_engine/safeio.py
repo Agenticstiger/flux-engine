@@ -11,12 +11,15 @@ that name, by anything with write access to the directory, must not turn the
 engine's write into a write somewhere else, and must not turn a read that feeds
 a digest or a report into a read of some other file.
 
-Three rules, held in one place so a call site cannot get them subtly wrong:
+Four rules, held in one place so a call site cannot get them subtly wrong:
 
 * **Replace, never write through.** :func:`write_text_atomic` and
   :func:`write_bytes_atomic` stage the bytes in the target's own directory and
   ``os.replace`` them over the name. A link at the name is replaced, not
   followed, and a reader never sees a half-written file.
+* **Create only a name nobody holds.** :func:`write_text_new` stages the text and
+  gives it the name with a hard link, which fails when the name is taken by a file,
+  a directory or a link, so an owner's output never replaces anything.
 * **Append only to a regular file.** :func:`open_append` and
   :func:`append_text` open with ``O_NOFOLLOW`` and check the descriptor, after
   the open, is a regular file (``FLX-2117``).
@@ -48,9 +51,11 @@ not. The kernel's writers take the writing function as an argument instead.
 
 from __future__ import annotations
 
+import errno
 import os
 import secrets
 import stat
+import sys
 from pathlib import Path
 from typing import IO, Any, BinaryIO, List, Optional, Sequence, Tuple, Union
 
@@ -69,9 +74,11 @@ __all__ = [
     "read_text_nofollow",
     "refuse_links_within",
     "require_real_directory",
+    "sync_file",
     "write_blocks_atomic",
     "write_bytes_atomic",
     "write_text_atomic",
+    "write_text_new",
 ]
 
 FLX_2117: ErrorCode = register(
@@ -105,6 +112,14 @@ FLX_2118: ErrorCode = register(
 
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+#: How much one read of :func:`read_bytes_nofollow` asks for when a limit is given.
+_READ_PIECE = 1 << 20
+
+#: ``fcntl`` command that makes the drive write out its own cache (51 in ``<sys/fcntl.h>``); macOS only, where ``os.fsync`` does not.
+_F_FULLFSYNC: Optional[int] = 51 if sys.platform == "darwin" else None
+
+#: What a filesystem that cannot do ``F_FULLFSYNC`` (a network mount, say) answers with.
+_NO_FULL_FSYNC = frozenset({errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOTTY, errno.EINVAL})
 
 
 class UnsafeFileError(FluxError, OSError):
@@ -131,7 +146,35 @@ def _lstat_is_link(path: Path) -> bool:
         return False
 
 
-def _fsync_directory(directory: Path) -> None:
+def sync_file(descriptor: int, *, to_drive: bool = False) -> None:
+    """Flush the file behind *descriptor*; with *to_drive*, the drive's own write cache too.
+
+    ``os.fsync`` is enough on Linux, where it asks the drive to flush. On macOS it hands the
+    bytes to the drive and returns, and the drive may still hold them in a cache that a power
+    cut empties: ``fcntl(F_FULLFSYNC)`` is what asks it to write them out, and it costs
+    milliseconds where ``os.fsync`` costs microseconds. So the commit points of a clone ask
+    for it (*to_drive*), and the rest of the engine's writes do not. A filesystem that has
+    no ``F_FULLFSYNC`` answers ``ENOTSUP``, ``ENOTTY`` or ``EINVAL``, and gets ``os.fsync``
+    instead; any other error, ``EIO`` or ``ENOSPC`` for one, is the caller's. Where the drive
+    cache is flushed by ``os.fsync`` already, *to_drive* is the same call.
+    """
+    if to_drive and _F_FULLFSYNC is not None:
+        import fcntl
+
+        while True:
+            try:
+                fcntl.fcntl(descriptor, _F_FULLFSYNC)
+                return
+            except InterruptedError:  # pragma: no cover - a signal; flush again
+                continue
+            except OSError as error:
+                if error.errno not in _NO_FULL_FSYNC:
+                    raise
+                break
+    os.fsync(descriptor)
+
+
+def _fsync_directory(directory: Path, *, to_drive: bool = False) -> None:
     """Make a rename durable, where the platform can; best effort, as a staged write is."""
     if os.name != "posix":
         return
@@ -140,26 +183,37 @@ def _fsync_directory(directory: Path) -> None:
     except OSError:
         return
     try:
-        os.fsync(descriptor)
+        sync_file(descriptor, to_drive=to_drive)
     except OSError:
         pass
     finally:
         os.close(descriptor)
 
 
+def _short(name: str) -> str:
+    """The first 100 bytes of *name*, for a staged name, as a name (a cut character is dropped)."""
+    cut = os.fsencode(name)[:100]
+    return os.fsdecode(cut) if name.isascii() else cut.decode("utf-8", errors="ignore")
+
+
 def _create_staged(target: Path) -> Tuple[int, str]:
     """A new, exclusive, hidden staged file beside *target*: its descriptor and name."""
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | _NOFOLLOW
     for _ in range(100):
-        staged = target.parent / f".{target.name}-{secrets.token_hex(8)}.tmp"
+        # The target's name is shortened: a staged name is longer than the name it stages, and a
+        # name near the file system's limit must still be writable.
+        staged = target.parent / f".{_short(target.name)}-{secrets.token_hex(8)}.tmp"
         try:
             return os.open(staged, flags, 0o666), str(staged)
         except FileExistsError:
             continue
-    raise FileExistsError(f"no unused staged name beside {target}")  # pragma: no cover
+    # Not a FileExistsError: callers read that as "the name is taken", and it is not.
+    raise OSError(errno.EBUSY, f"no unused staged name beside {target}")
 
 
-def _write_atomic(path: PathLike, data: Union[bytes, str, Sequence[bytes]]) -> Path:
+def _write_atomic(
+    path: PathLike, data: Union[bytes, str, Sequence[bytes]], *, to_drive: bool = False
+) -> Path:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     # Created here, not by mkstemp, with the mode a plain open would ask for: the
@@ -177,24 +231,26 @@ def _write_atomic(path: PathLike, data: Union[bytes, str, Sequence[bytes]]) -> P
             for piece in pieces:
                 stream.write(piece)
             stream.flush()
-            os.fsync(stream.fileno())
+            sync_file(stream.fileno(), to_drive=to_drive)
         os.replace(staged, target)
-        _fsync_directory(target.parent)
+        _fsync_directory(target.parent, to_drive=to_drive)
     except BaseException:
         Path(staged).unlink(missing_ok=True)
         raise
     return target
 
 
-def write_bytes_atomic(path: PathLike, data: bytes) -> Path:
+def write_bytes_atomic(path: PathLike, data: bytes, *, to_drive: bool = False) -> Path:
     """Write *data* to *path* through a staged file and one ``os.replace``.
 
     The staged file sits in the target's own directory, is synced, and takes the
     target's name in one rename: the name either is not there or holds the whole
     document, and a link at the name is replaced, not written through. Parent
-    directories are created. Returns *path*.
+    directories are created. With *to_drive* the file and the rename are flushed
+    through the drive's write cache too (:func:`sync_file`), for a commit point.
+    Returns *path*.
     """
-    return _write_atomic(path, data)
+    return _write_atomic(path, data, to_drive=to_drive)
 
 
 def write_blocks_atomic(path: PathLike, blocks: Sequence[bytes]) -> Path:
@@ -209,6 +265,91 @@ def write_blocks_atomic(path: PathLike, blocks: Sequence[bytes]) -> Path:
 def write_text_atomic(path: PathLike, text: str) -> Path:
     """:func:`write_bytes_atomic` of *text* as UTF-8, with no newline translation."""
     return _write_atomic(path, text)
+
+
+#: What ``os.link`` fails with where the file system has no hard links, or where the name may not be
+#: given one: the write is refused, since the only other way to make the name is to replace one.
+_NO_HARD_LINKS = frozenset(
+    code
+    for code in (
+        getattr(errno, "ENOTSUP", None),
+        getattr(errno, "EOPNOTSUPP", None),
+        getattr(errno, "EPERM", None),
+        getattr(errno, "EMLINK", None),
+    )
+    if code is not None
+)
+
+
+def write_text_new(path: PathLike, text: str, *, mode: Optional[int] = None) -> Path:
+    """Write *text* (UTF-8) to *path*, which must not exist, in one step.
+
+    The text is staged in the target's own directory and synced, then given the target's
+    name with a hard link, which fails when the name is taken by anything at all: a file, a
+    directory or a link, even a dangling one. So an existing name is never replaced and a
+    link is never written through, and the name either is not there or holds the whole text.
+    The directory is not created and is resolved by path, as it is for every write here. With
+    *mode* the new file has that mode, whatever the umask. ``FileExistsError`` when the name is
+    taken, :class:`UnsafeFileError` (``FLX-2117``) when the file system has no hard links; the
+    staged file is removed either way.
+    """
+    target = Path(path)
+    handle, staged = _create_staged(target)
+    try:
+        try:
+            stream = os.fdopen(handle, "w", encoding="utf-8", newline="")
+        except BaseException:
+            os.close(handle)
+            raise
+        with stream:
+            if mode is not None and hasattr(os, "fchmod"):
+                os.fchmod(stream.fileno(), mode)
+            stream.write(text)
+            stream.flush()
+            sync_file(stream.fileno())
+            written = os.fstat(stream.fileno())
+        try:
+            os.link(staged, target, follow_symlinks=False)
+        except NotImplementedError as error:
+            raise _refusal(target, _NO_LINKS) from error
+        except OSError as error:
+            if error.errno in _NO_HARD_LINKS and not isinstance(error, FileExistsError):
+                raise _refusal(target, _NO_LINKS) from error
+            raise
+        mismatch: Optional[str] = None
+        try:
+            found = os.lstat(target)
+        except OSError:
+            mismatch = "could not be inspected after it was written"
+        else:
+            if not stat.S_ISREG(found.st_mode) or (found.st_dev, found.st_ino) != (
+                written.st_dev,
+                written.st_ino,
+            ):
+                mismatch = "was replaced by something else while it was written"
+        if mismatch is not None:
+            # What was linked is not what was written (the staged name was swapped before the
+            # link). It is taken off the name again, and the write has failed whatever happens to
+            # that cleanup.
+            try:
+                Path(target).unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise _refusal(target, mismatch)
+        _fsync_directory(target.parent)
+    finally:
+        try:
+            Path(staged).unlink(missing_ok=True)
+        except OSError:
+            # Best effort: a staged file that cannot be removed is a leftover, and it must not
+            # replace the error that brought us here, nor fail a write that is already committed.
+            pass
+    return target
+
+
+_NO_LINKS = (
+    "cannot be created: this file system may not support hard links, and a name is never replaced"
+)
 
 
 def _refusal(path: Path, why: str) -> UnsafeFileError:
@@ -264,7 +405,8 @@ def read_bytes_nofollow(path: PathLike, limit: Optional[int] = None) -> bytes:
     after the open, and the open does not block, so a name that is swapped for a
     pipe between a check and a read cannot hang the stage, and a link to
     ``/dev/zero`` cannot be read without end. With *limit*, at most that many bytes are read,
-    so a file that grows after its size was checked is not read whole.
+    so a file that grows after its size was checked is not read whole; they are read in pieces,
+    so a large *limit* reserves no memory the file does not fill.
     """
     target = Path(path)
     if not _NOFOLLOW and _lstat_is_link(target):
@@ -282,7 +424,17 @@ def read_bytes_nofollow(path: PathLike, limit: Optional[int] = None) -> bytes:
         os.close(descriptor)
         raise
     with os.fdopen(descriptor, "rb") as stream:
-        return stream.read() if limit is None else stream.read(limit)
+        if limit is None:
+            return stream.read()
+        pieces: List[bytes] = []
+        remaining = limit
+        while remaining > 0:
+            piece = stream.read(min(remaining, _READ_PIECE))
+            if not piece:
+                break
+            pieces.append(piece)
+            remaining -= len(piece)
+        return b"".join(pieces)
 
 
 def read_text_nofollow(path: PathLike) -> str:

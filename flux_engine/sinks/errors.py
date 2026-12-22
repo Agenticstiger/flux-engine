@@ -92,7 +92,9 @@ FLX_3504: ErrorCode = register(
     "--sink-opt uri-env=NAME. The object store tuning options (request-timeout, "
     "connect-timeout, max-retries, retry-timeout) must be whole numbers in their range, and "
     "are refused for a local directory. The message names the target or the "
-    "option and says what it expects. Nothing was written, and no run was started.",
+    "option and says what it expects. Nothing was written, and no run was started. A Kafka "
+    "sink checks its replication-factor against the cluster when it creates a stream's "
+    "topic, so streams delivered before then are kept.",
 )
 
 FLX_3505: ErrorCode = register(
@@ -126,6 +128,12 @@ FLX_3505: ErrorCode = register(
     "instance metadata service (169.254.169.254 and its siblings) for one; to use the "
     "credentials of the machine or workload the run is on (an instance role, a pod or "
     "managed identity), pass --sink-opt instance-identity=true. "
+    "A Kafka sink's message names what the client said of a transaction error. When it was "
+    "retriable the sink called again, three times in all, before it failed; when it "
+    "required an abort the transaction was aborted, so none of its records is visible and "
+    "a new delivery resumes after the last commit; when it was fatal the producer cannot "
+    "be used again, and a new delivery reads the stream's committed progress and sends only "
+    "what is missing. "
     "Whatever the target, the run directory and its outputDigest are unaffected and the "
     "run is kept: after the cause is fixed, publish it again with fluxsim apply "
     "BUNDLE --run-id RUN_ID --sink TARGET (the command prints it, with --state-dir when "
@@ -248,9 +256,15 @@ FLX_3514: ErrorCode = register(
     "a topic. A topic whose message.timestamp.type is LogAppendTime would replace event time "
     "with the time of the write, a snapshot's topic must be compacted, and a timestamp outside "
     "the topic's message.timestamp.before.max.ms or after.max.ms, or at or below zero (the brokers "
-    "refuse a negative timestamp and a producer reads 0 as the current time), is refused. An "
-    "unpaced stream without commit-every is one transaction, and one that cannot finish within "
-    "transaction-timeout is aborted. A stream the run's own sink-receipts.json says reached "
+    "refuse a negative timestamp and a producer reads 0 as the current time), is refused. The "
+    "brokers delete a record once its time is older than the topic's retention.ms, so a record "
+    "with less than an hour of it left is refused before it is sent, and a topic with a "
+    "retention.bytes limit (which drops a partition's oldest records) before anything is sent; "
+    "a topic the sink creates keeps every record unless the retention option says otherwise. On a "
+    "cluster of three brokers or more, a topic that keeps fewer than three replicas of a "
+    "partition, or whose min.insync.replicas is below two, is refused before anything is sent. An "
+    "unpaced stream commits every commit-every seconds (20 by default), and one held to a single "
+    "transaction by commit-every=never that cannot finish within transaction-timeout is aborted. A stream the run's own sink-receipts.json says reached "
     "the topic of the same cluster, whole or in part (each commit keeps a receipt of the stream "
     "so far there), is refused when its topic is still there and the brokers no longer hold "
     "its progress (a consumer "
@@ -261,7 +275,8 @@ FLX_3514: ErrorCode = register(
     "A topic the delivery has to create holds nothing to duplicate, so it is delivered to. "
     "The message names the "
     "topic and the limit. Configure the "
-    "topic for the backfill (CreateTime, compaction, wider timestamp limits), choose another "
+    "topic for the backfill (CreateTime, compaction, wider timestamp limits, retention.ms=-1 and "
+    "retention.bytes=-1, three replicas and min.insync.replicas=2), choose another "
     "topic with --sink-opt topic.EXPOSE=NAME, run a window nearer the present, or for a stream "
     "that is too long for one transaction raise transaction-timeout (and the brokers' "
     "transaction.max.timeout.ms) or pass commit-every=SECONDS to commit it as it goes.",

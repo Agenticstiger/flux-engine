@@ -408,3 +408,42 @@ until 32 are left. The counts that hold the most parents stay apart, and no pare
   the entry of the minimum alone. So does an emit projected from a history, whose foreign key the history sets: its
   history's parent takes the minimum alone, as before, and the key's statistics are not used for it.
 - A contract with no `minChildren` gives the bundle it gave before; the shape is written only where a minimum is.
+
+## Amendment of 2026-12-17: a run with workers works each per-run table out once
+
+The sections above say each process that reads a counted relationship works the layout out over every parent row, "once per
+process". With workers that cost was paid once per worker as well: a run at 16 jobs worked out the same counted layout in
+every worker that read it, and drew the same Philox blocks in each. A layout is a pure function of the run root and the
+plan's declarations, so the process that starts the pool now works it out once and hands it to the workers.
+
+- The same holds for each table of this kind: a counted layout, the entities per parent a history's version counts read, a
+  period or event layout, the source row of each projected row, a version view, and the thresholds of a weighted pick
+  (ADR 0023 section 4). Each is kept in its own memo under the key its build reads, as before.
+- The pool's process works the tables out before it starts its workers, as the first row that reads each would, and sends
+  them in the same pickle as the plans, so a key that holds an object of a plan finds that very object in the worker. A
+  worker looks a table up in the memo under the same key, finds the one it was handed, and keeps it for the process's life.
+  A refusal a table's build raises (`FLX-3403`) is left to the slice that meets it, which raises it in the order one process
+  gives refusals.
+- A table that cannot be pickled is left out of what is handed, and a worker works it out itself. Nothing in a table, a key
+  or an order of draws changes, so every output byte, fingerprint and digest is the same at `--jobs 1`, `--jobs 4` and
+  `--shard`.
+- "Once per process" above reads as: once per run for a run with workers, and once per process for a run without.
+  The same reading holds for the statements of ADR 0017 (the chains and lifetimes a history's slices read) and ADR 0023
+  (a weighted pick's thresholds) that a cost is paid once per process.
+  `FLUX_CHECK_MEMOS` builds a table that was handed again and compares it, as it does for one a process kept itself.
+
+## Amendment of 2026-12-20: the parent columns a random pick names, and the child rows a summary reads
+
+Two more costs grew with the number of workers, and neither changes a byte.
+
+- A foreign key that picks its parent rows at random (`uniform`, `distinct`, `weighted` or a history's pick) names parent
+  rows all over the parent, so every worker that read its own slice of children worked most of the parent's column out for
+  itself. The process that starts the pool now works the column out once, for every row of the parent, and hands it over with
+  the tables above. It does so when the parent has at most 262,144 rows and no more rows than the children that name it, and
+  the column's values take their share of the bound on what the workers are sent. A column that does not qualify, or whose
+  values cannot be worked out for every row, is read by the rows it is asked for, as before; so is every column in a run
+  with one job.
+- A summary reads its children a chunk of rows at a time, and a chunk ran to a multiple of the chunk size however few of its
+  rows the call's parents named. A chunk now stops where the children of the call's own parents stop, and a pass keeps the
+  last two chunks of each child expose, so a parent whose children run across the end of a chunk reads both again for each
+  of its summaries without making either again. The rows are the rows the child's own pass writes, so the sums are the same.

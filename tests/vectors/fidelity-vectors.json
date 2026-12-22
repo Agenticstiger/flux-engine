@@ -1,5 +1,5 @@
 {
-  "vectorsVersion": 3,
+  "vectorsVersion": 4,
   "note": "SEAM-FIDELITY-SPEC 2-8 vectors: one small contract, one committed slice, the digests and margins the compiler takes from them, per-property outcomes for four synthetic datasets, tolerance-rounding direction cases, and one case per fail-closed condition and per offline refusal. Numbers are exact decimal strings, or numerator/denominator where the value does not terminate in decimal.",
   "contract": {
     "fluidVersion": "0.7.5",
@@ -1296,6 +1296,1210 @@
     }
   ],
   "kinds": {
+    "daysBetween": {
+      "since": 4,
+      "note": "daysBetween, added in vectorsVersion 4 (ADR 0046): the whole days from one DATE column to another, counted on declared bins of whole days, ungrouped and grouped by a support column. One contract, one committed slice, the digests, plan fragment, counts and commitment they produce, then one case per outcome and per fail-closed condition of the kind. The first edge belongs to the first bin, a lower edge to its own bin and the last edge to the last bin; a gap is negative when the end is before the start; a record with a null start or end is dropped. A gap outside the first and last edge is refused. Counts are integers; margins are exact decimal strings.",
+      "contract": {
+        "fluidVersion": "0.7.5",
+        "kind": "DataProduct",
+        "id": "example.gold.delivery_moment",
+        "exposes": [
+          {
+            "exposeId": "delivery_moment",
+            "kind": "stream",
+            "contract": {
+              "schema": [
+                {
+                  "name": "ordered_on",
+                  "type": "DATE"
+                },
+                {
+                  "name": "delivered_on",
+                  "type": "DATE"
+                },
+                {
+                  "name": "market",
+                  "type": "STRING",
+                  "required": true
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "emit": {
+        "productRef": "example.gold.delivery_moment",
+        "exposeId": "delivery_moment",
+        "fluidVersion": "^0.7.3"
+      },
+      "extension": {
+        "rows": 17,
+        "fidelity": {
+          "encoding": {
+            "fractionalBits": 4,
+            "rounding": "floor"
+          },
+          "records": {
+            "min": 2,
+            "max": 64
+          },
+          "columns": {
+            "ordered_on": {
+              "range": {
+                "min": "2026-01-01",
+                "max": "2026-12-31"
+              },
+              "null": "exclude"
+            },
+            "delivered_on": {
+              "range": {
+                "min": "2026-01-01",
+                "max": "2027-06-30"
+              },
+              "null": "exclude"
+            },
+            "market": {
+              "support": {
+                "values": [
+                  "uk",
+                  "ie"
+                ]
+              },
+              "maxCardinality": 4,
+              "null": "fail"
+            }
+          },
+          "properties": [
+            {
+              "property": "daysBetween",
+              "columns": [
+                "ordered_on",
+                "delivered_on"
+              ],
+              "bins": [
+                "-1",
+                "2",
+                "5",
+                "10",
+                "30",
+                "120"
+              ],
+              "tolerance": {
+                "type": "distance",
+                "measure": "totalVariation",
+                "max": "0.25"
+              }
+            },
+            {
+              "property": "daysBetween",
+              "columns": [
+                "ordered_on",
+                "delivered_on"
+              ],
+              "groupBy": "market",
+              "bins": [
+                "-1",
+                "2",
+                "5",
+                "10",
+                "30",
+                "120"
+              ],
+              "tolerance": {
+                "type": "distance",
+                "measure": "totalVariation",
+                "max": "0.5"
+              }
+            }
+          ],
+          "budget": {
+            "maxChecksPerState": 3,
+            "maxStateAge": "P30D"
+          },
+          "failureAction": "withholdBundle"
+        }
+      },
+      "expose": {
+        "exposeId": "delivery_moment",
+        "columns": [
+          "ordered_on",
+          "delivered_on",
+          "market"
+        ]
+      },
+      "committedSlice": [
+        {
+          "ordered_on": "2026-03-01",
+          "delivered_on": "2026-02-28",
+          "market": "ie"
+        },
+        {
+          "ordered_on": "2026-03-02",
+          "delivered_on": "2026-03-02",
+          "market": "ie"
+        },
+        {
+          "ordered_on": "2026-03-03",
+          "delivered_on": "2026-03-04",
+          "market": "ie"
+        },
+        {
+          "ordered_on": "2026-03-04",
+          "delivered_on": "2026-03-06",
+          "market": "ie"
+        },
+        {
+          "ordered_on": "2026-03-05",
+          "delivered_on": "2026-03-08",
+          "market": "ie"
+        },
+        {
+          "ordered_on": "2026-03-01",
+          "delivered_on": "2026-03-06",
+          "market": "ie"
+        },
+        {
+          "ordered_on": "2026-03-02",
+          "delivered_on": "2026-03-08",
+          "market": "ie"
+        },
+        {
+          "ordered_on": "2026-03-03",
+          "delivered_on": "2026-03-13",
+          "market": "ie"
+        },
+        {
+          "ordered_on": "2026-03-01",
+          "delivered_on": "2026-03-05",
+          "market": "uk"
+        },
+        {
+          "ordered_on": "2026-03-02",
+          "delivered_on": "2026-03-09",
+          "market": "uk"
+        },
+        {
+          "ordered_on": "2026-03-03",
+          "delivered_on": "2026-03-12",
+          "market": "uk"
+        },
+        {
+          "ordered_on": "2026-03-04",
+          "delivered_on": "2026-04-02",
+          "market": "uk"
+        },
+        {
+          "ordered_on": "2026-03-05",
+          "delivered_on": "2026-04-04",
+          "market": "uk"
+        },
+        {
+          "ordered_on": "2026-03-01",
+          "delivered_on": "2026-06-28",
+          "market": "uk"
+        },
+        {
+          "ordered_on": "2026-03-02",
+          "delivered_on": "2026-06-30",
+          "market": "uk"
+        },
+        {
+          "ordered_on": "2026-03-03",
+          "delivered_on": "2026-03-05",
+          "market": "uk"
+        },
+        {
+          "ordered_on": "2026-03-04",
+          "delivered_on": null,
+          "market": "uk"
+        }
+      ],
+      "blindingHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "committedAt": "2026-09-01T00:00:00.000Z",
+      "stateOrdinal": 1,
+      "expect": {
+        "H": "sha256:a0bff9cbad84cdf232d16ae181e32971d9062b25e6e4698e6304277d2536e2be",
+        "G": "sha256:7731d6842bcd66797f623888dec79c82de6c89ff688dd6aac09251050e314426",
+        "plan": {
+          "exposeId": "delivery_moment",
+          "H": "sha256:a0bff9cbad84cdf232d16ae181e32971d9062b25e6e4698e6304277d2536e2be",
+          "G": "sha256:7731d6842bcd66797f623888dec79c82de6c89ff688dd6aac09251050e314426",
+          "encoding": {
+            "fractionalBits": 4,
+            "rounding": "floor"
+          },
+          "fieldCapacityBits": 253,
+          "properties": [
+            {
+              "propertyId": "000:daysBetween:ordered_on+delivered_on",
+              "property": "daysBetween",
+              "columns": [
+                "ordered_on",
+                "delivered_on"
+              ],
+              "epsilon": "0",
+              "margin": "0.25",
+              "maxNonMembers": null,
+              "magnitudeBits": {
+                "totalVariationComparison": 16
+              }
+            },
+            {
+              "propertyId": "001:daysBetween:ordered_on+delivered_on@market",
+              "property": "daysBetween",
+              "columns": [
+                "ordered_on",
+                "delivered_on"
+              ],
+              "groupBy": "market",
+              "epsilon": "0",
+              "margin": "0.5",
+              "maxNonMembers": null,
+              "magnitudeBits": {
+                "totalVariationComparison": 15
+              }
+            }
+          ]
+        },
+        "statistic": {
+          "exposeId": "delivery_moment",
+          "recordCount": 17,
+          "properties": [
+            {
+              "propertyId": "000:daysBetween:ordered_on+delivered_on",
+              "property": "daysBetween",
+              "n": 17,
+              "groups": [
+                {
+                  "group": "",
+                  "k": 16,
+                  "binCounts": [
+                    3,
+                    4,
+                    4,
+                    2,
+                    3
+                  ]
+                }
+              ]
+            },
+            {
+              "propertyId": "001:daysBetween:ordered_on+delivered_on@market",
+              "property": "daysBetween",
+              "n": 17,
+              "groups": [
+                {
+                  "group": "ie",
+                  "k": 8,
+                  "binCounts": [
+                    3,
+                    2,
+                    2,
+                    1,
+                    0
+                  ]
+                },
+                {
+                  "group": "uk",
+                  "k": 8,
+                  "binCounts": [
+                    0,
+                    2,
+                    2,
+                    1,
+                    3
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "C2": "sha256:12aea25618f50d7bb9984436115fa697bc07f4f3508cd943b3520b9a91e4c907"
+      },
+      "evaluations": [
+        {
+          "id": "identical",
+          "note": "the synthetic dataset is the committed record set; both properties are within",
+          "syntheticRows": [
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-02-28",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-02",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-04",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": "2026-03-06",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-05",
+              "delivered_on": "2026-03-08",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-03-06",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-08",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-13",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-03-05",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-09",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-12",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": "2026-04-02",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-05",
+              "delivered_on": "2026-04-04",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-06-28",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-06-30",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-05",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": null,
+              "market": "uk"
+            }
+          ],
+          "expect": {
+            "within": true,
+            "refused": false,
+            "refusalCodes": [],
+            "outcomes": {
+              "000:daysBetween:ordered_on+delivered_on": "within",
+              "001:daysBetween:ordered_on+delivered_on@market": "within"
+            }
+          }
+        },
+        {
+          "id": "whole-days-not-dates",
+          "note": "every start and end moved one day, so every gap is the same; both properties are within",
+          "syntheticRows": [
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-01",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-03",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": "2026-03-05",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-05",
+              "delivered_on": "2026-03-07",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-06",
+              "delivered_on": "2026-03-09",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-07",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-09",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": "2026-03-14",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-06",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-10",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": "2026-03-13",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-05",
+              "delivered_on": "2026-04-03",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-06",
+              "delivered_on": "2026-04-05",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-06-29",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-07-01",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": "2026-03-06",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-05",
+              "delivered_on": null,
+              "market": "uk"
+            }
+          ],
+          "expect": {
+            "within": true,
+            "refused": false,
+            "refusalCodes": [],
+            "outcomes": {
+              "000:daysBetween:ordered_on+delivered_on": "within",
+              "001:daysBetween:ordered_on+delivered_on@market": "within"
+            }
+          }
+        },
+        {
+          "id": "null-half-excluded",
+          "note": "records with a null end or a null start are dropped, so extra ones change no count; both properties are within",
+          "syntheticRows": [
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-02-28",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-02",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-04",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": "2026-03-06",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-05",
+              "delivered_on": "2026-03-08",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-03-06",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-08",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-13",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-03-05",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-09",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-12",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": "2026-04-02",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-05",
+              "delivered_on": "2026-04-04",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-06-28",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-06-30",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-05",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": null,
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": null,
+              "market": "ie"
+            },
+            {
+              "ordered_on": null,
+              "delivered_on": "2026-03-09",
+              "market": "uk"
+            }
+          ],
+          "expect": {
+            "within": true,
+            "refused": false,
+            "refusalCodes": [],
+            "outcomes": {
+              "000:daysBetween:ordered_on+delivered_on": "within",
+              "001:daysBetween:ordered_on+delivered_on@market": "within"
+            }
+          }
+        },
+        {
+          "id": "on-the-margin",
+          "note": "four of sixteen records leave their bins: the total variation is exactly the ungrouped margin, 0.25, which is within",
+          "syntheticRows": [
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-02-28",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-02",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-04",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": "2026-03-06",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-05",
+              "delivered_on": "2026-03-08",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-03-06",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-08",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-06",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-03-05",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-09",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-12",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": "2026-04-02",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-05",
+              "delivered_on": "2026-03-08",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-03-04",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-05",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-05",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": null,
+              "market": "uk"
+            }
+          ],
+          "expect": {
+            "within": true,
+            "refused": false,
+            "refusalCodes": [],
+            "outcomes": {
+              "000:daysBetween:ordered_on+delivered_on": "within",
+              "001:daysBetween:ordered_on+delivered_on@market": "within"
+            }
+          }
+        },
+        {
+          "id": "one-record-past-the-margin",
+          "note": "a fifth record leaves its bin: the ungrouped total variation is 5/16, past 0.25",
+          "syntheticRows": [
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-02-28",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-02",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-04",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": "2026-03-06",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-05",
+              "delivered_on": "2026-03-08",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-03-06",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-08",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-06",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-03-05",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-09",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-12",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": "2026-03-07",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-05",
+              "delivered_on": "2026-03-08",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-03-04",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-05",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-05",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": null,
+              "market": "uk"
+            }
+          ],
+          "expect": {
+            "within": false,
+            "refused": false,
+            "refusalCodes": [],
+            "outcomes": {
+              "000:daysBetween:ordered_on+delivered_on": "outside",
+              "001:daysBetween:ordered_on+delivered_on@market": "within"
+            }
+          }
+        },
+        {
+          "id": "edge-days-cross-their-bins",
+          "note": "the records at the lower edges 2, 5, 10 and 30 move one day lower, into the bin below: a lower edge belongs to its own bin",
+          "syntheticRows": [
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-02-28",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-02",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-04",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": "2026-03-05",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-05",
+              "delivered_on": "2026-03-08",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-03-05",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-08",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-12",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-03-05",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-09",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-12",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": "2026-04-02",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-05",
+              "delivered_on": "2026-04-03",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-06-28",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-06-30",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-05",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": null,
+              "market": "uk"
+            }
+          ],
+          "expect": {
+            "within": true,
+            "refused": false,
+            "refusalCodes": [],
+            "outcomes": {
+              "000:daysBetween:ordered_on+delivered_on": "within",
+              "001:daysBetween:ordered_on+delivered_on@market": "within"
+            }
+          }
+        },
+        {
+          "id": "gap-below-the-first-edge",
+          "note": "one record's end is two days before its start, below the first edge -1: refused",
+          "syntheticRows": [
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-02-27",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-02",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-04",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": "2026-03-06",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-05",
+              "delivered_on": "2026-03-08",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-03-06",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-08",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-13",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-03-05",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-09",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-12",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": "2026-04-02",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-05",
+              "delivered_on": "2026-04-04",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-06-28",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-06-30",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-05",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": null,
+              "market": "uk"
+            }
+          ],
+          "expect": {
+            "within": false,
+            "refused": true,
+            "refusalCodes": [
+              "FLX-5005"
+            ],
+            "outcomes": {
+              "000:daysBetween:ordered_on+delivered_on": "outside",
+              "001:daysBetween:ordered_on+delivered_on@market": "outside"
+            }
+          }
+        },
+        {
+          "id": "gap-above-the-last-edge",
+          "note": "one record's gap is 121 days, above the last edge 120: refused",
+          "syntheticRows": [
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-02-28",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-02",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-04",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": "2026-03-06",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-05",
+              "delivered_on": "2026-03-08",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-03-06",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-08",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-13",
+              "market": "ie"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-03-05",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-09",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-12",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": "2026-04-02",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-05",
+              "delivered_on": "2026-04-04",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-06-28",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-07-01",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-05",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": null,
+              "market": "uk"
+            }
+          ],
+          "expect": {
+            "within": false,
+            "refused": true,
+            "refusalCodes": [
+              "FLX-5005"
+            ],
+            "outcomes": {
+              "000:daysBetween:ordered_on+delivered_on": "outside",
+              "001:daysBetween:ordered_on+delivered_on@market": "outside"
+            }
+          }
+        },
+        {
+          "id": "group-below-records-min",
+          "note": "one record is left of the market ie, below records.min 2: the grouped property is refused",
+          "syntheticRows": [
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-03-05",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-03-09",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-12",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": "2026-04-02",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-05",
+              "delivered_on": "2026-04-04",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-06-28",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-02",
+              "delivered_on": "2026-06-30",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-03",
+              "delivered_on": "2026-03-05",
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-04",
+              "delivered_on": null,
+              "market": "uk"
+            },
+            {
+              "ordered_on": "2026-03-01",
+              "delivered_on": "2026-02-28",
+              "market": "ie"
+            }
+          ],
+          "expect": {
+            "within": false,
+            "refused": true,
+            "refusalCodes": [
+              "FLX-5005"
+            ],
+            "outcomes": {
+              "000:daysBetween:ordered_on+delivered_on": "within",
+              "001:daysBetween:ordered_on+delivered_on@market": "outside"
+            }
+          }
+        }
+      ]
+    },
     "levelHistogram": {
       "since": 2,
       "note": "levelHistogram, added in vectorsVersion 2: a support column's records counted per declared level, ungrouped and grouped by a second support column. One contract, one committed slice, the digests, plan fragment, counts and commitment they produce, then one case per outcome and per fail-closed condition of the kind. Declared levels are listed out of order on purpose: cells are taken sorted. Counts are integers; margins are exact decimal strings.",

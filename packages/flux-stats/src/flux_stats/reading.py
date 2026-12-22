@@ -61,6 +61,7 @@ __all__ = [
     "parse_date_days",
     "parse_rfc3339_ms",
     "read_column",
+    "read_day_gaps",
     "read_exact",
     "read_pairs",
 ]
@@ -603,3 +604,59 @@ def read_pairs(
         y = encode_value(right, second, grid, row_index=index)
         pairs.append((x, y))
     return pairs
+
+
+def read_day_gaps(
+    rows: Sequence[Row],
+    indices: Sequence[int],
+    start: Column,
+    end: Column,
+    low: int,
+    high: int,
+) -> List[int]:
+    """Read a ``daysBetween`` property's two DATE columns over *indices*: the whole days from start to end, in row order.
+
+    A record missing either half is dropped under ``exclude`` and refused under ``fail``, and both
+    columns' policies are consulted as :func:`read_pairs` consults them. Each date is checked against its
+    column's declared range, and a gap that is not a whole number of days (a DATE cell written as a
+    fraction) or that lies outside ``[low, high]``, the first and the last edge of the bins, is refused
+    (``FLX-5005``). A refusal names the column and the row, never a value.
+    """
+    gaps: List[int] = []
+    for index in indices:
+        left = cell(rows[index], start, row_index=index)
+        right = cell(rows[index], end, row_index=index)
+        if left is None or right is None:
+            for missing, half in ((start, left), (end, right)):
+                if half is None and missing.null_policy is NullPolicy.FAIL:
+                    raise FluxError(
+                        FLX_5005, f"column {missing.name!r} row {index}: null is refused"
+                    )
+            continue
+        first = read_exact(left, start, row_index=index)
+        second = read_exact(right, end, row_index=index)
+        for column, found in ((start, first), (end, second)):
+            if not column.interval.contains(found):
+                raise FluxError(
+                    FLX_5005,
+                    f"column {column.name!r} row {index}: value outside the declared range",
+                )
+        if first.denominator != 1 or second.denominator != 1:
+            raise FluxError(
+                FLX_5005,
+                f"columns {start.name!r} and {end.name!r} row {index}: a date is not a whole day",
+            )
+        gap = second - first
+        if gap.denominator != 1:
+            raise FluxError(
+                FLX_5005,
+                f"columns {start.name!r} and {end.name!r} row {index}: the days between them are not whole",
+            )
+        if not low <= gap <= high:
+            raise FluxError(
+                FLX_5005,
+                f"columns {start.name!r} and {end.name!r} row {index}: the days between them "
+                "are outside the declared bins",
+            )
+        gaps.append(int(gap))
+    return gaps

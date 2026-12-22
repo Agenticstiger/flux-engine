@@ -256,7 +256,7 @@ clone directory and the sinks; checkpoints out and back in on resume. Trust boun
 | C8 | Information disclosure | Sink credentials in a file, a log or a digest; a stream sent to an audience its grade does not meet | ADR 0038's secret handling and audience gate, unchanged for clones | the Kafka nightly; the audience tests run on a clone |
 | C9 | Elevation of privilege | A link or a FIFO planted in the clone directory, read or written through | the directory written with `safeio`'s no-follow opens; checkpoints and outcomes read only through ADR 0040's reader; segments and logs opened without following links | link and FIFO tests on every file the clone reads |
 | C10 | Denial of service | Crash between a tick's rows and its commit; a crash while genesis regenerates the recorded run leaves its scratch directory in the temporary directory | the segment manifest last; resume from the least cursor; leaves checked on regeneration; the scratch directory held by a `flock` on itself while its owner lives and marked; before it makes its own, the next command removes each scratch directory whose lock it takes: a name `mkdtemp` makes, a real directory of mode `0700` the user owns, never a link, marked by this host, or else a day old, from a temporary directory no other user can rename entries in, at most 256 names a command | 100 `kill -9` trials: a `read_committed` consumer sees each record once and the head holds; a `kill -9` during genesis: the next command removes the directory, and a living owner's is kept |
-| C11 | Tampering | A forged, replayed or stale cursor makes resume skip or resend ticks, or mixes two worlds after a restore | the producer fenced before progress is read; every cursor carries the head; resume refuses a head or settings fingerprint that differs from its own; the directory lock | a forged lower tick, a forged higher tick and a wrong head on the progress record and on an ADBC cursor row are each refused; a directory restored from an older backup is refused; two concurrent resumes: the second is refused; a cursor whose settings fingerprint differs is refused, on each sink; in the Kafka integration workflow, a stale producer's commit after a new resume has read progress fails as fenced |
+| C11 | Tampering | A forged, replayed or stale cursor makes resume skip or resend ticks, or mixes two worlds after a restore | the producer fenced before progress is read; every cursor carries the head; resume refuses a head or settings fingerprint that differs from its own; the directory lock | a forged higher tick and a wrong head on the progress record and on an ADBC cursor row are each refused (a genuine older record written again is true of the clone at its tick, so it is not refused: the defence is the cluster's Write rights, as ADR 0045's amendment of 2026-12-21 says); a directory restored from an older backup is refused; two concurrent resumes: the second is refused; a cursor whose settings fingerprint differs is refused, on each sink; in the Kafka integration workflow, a stale producer's commit after a new resume has read progress fails as fenced |
 
 What stays outside: a person who can write both the bundle and the clone directory can make any clone they like; the
 head, taken from a trusted channel, is what binds a clone to its bytes.
@@ -393,7 +393,7 @@ are in no leaf, manifest, checkpoint or receipt.
   windows left unchecked (the window holding the failing tick among them). A stored tick is parsed only when its bytes
   equal the regenerated ones, and a file larger than the regenerated tick is a record failure that is not read. Entities a window did not touch are not read again, and
   stored rows are read one tick at a time with only the current window's kept.
-- **Not yet checked.** The privacy receipt: a `flux-clone-leaf/1` genesis leaf carries no receipt digest, so the line
+- **Not yet checked.** (The amendment of 2026-12-22 replaces what this says of the privacy receipt.) The privacy receipt: a `flux-clone-leaf/1` genesis leaf carries no receipt digest, so the line
   says "none recorded" and is never a pass; it lands with the genesis gate that adds the digest and compares it with
   the bundle's signed statement. The entries and the divergence line: no entries log exists, so the line says "no
   entries". The statistical lines of this section. None of the three decides the exit code yet.
@@ -443,7 +443,9 @@ are in no leaf, manifest, checkpoint or receipt.
   verifies the clone through `K` first (default the committed tick), and a clone that does not hold is not forked. The
   new clone has a new clone id and the parent's history, genesis, input digest, kernel, tick size and recorded run, so
   it has the same privacy receipt and the same budget; nothing is refreshed. Its leaves and stream files for ticks 1
-  to `K` are copies of the parent's, checked equal, so its head through `K` is the parent's. It holds a checkpoint at
+  to `K` are copies of the parent's, so its head through `K` is the parent's: a stream file is a file clone where the
+  filesystem has them, made only of the file the fork's check saw, and otherwise a copy checked against the digest the
+  parent's segment manifest names. It carries the entries in force by `K` in its own log. It holds a checkpoint at
   `K`, written from the regenerated world, and its genesis checkpoint: a parent's checkpoint binds the parent's clone
   id, so none is copied. `clone.json` gains an optional `fork` member: `parent` (the parent's clone id), `tick`,
   `head` and `expires`. `clone resume NEW` carries it on from `K`. `--ttl` is a fixed ISO 8601 duration above zero of
@@ -474,3 +476,179 @@ are in no leaf, manifest, checkpoint or receipt.
 - `clone start` and `clone fork` make the folders above the clone's directory that are missing
   for the owner alone (`0700`, whatever the umask), as the export does, and on a failure remove only the folders they
   made themselves.
+
+## Amendment of 2026-12-17: the entries log
+
+- **Status.** Section 6's entries log is built: `entries.ndjson` in the clone directory,
+  `fluxsim clone entry add CLONE FILE` (`add_entry` in `flux_engine.clone.run`, the facade callable
+  `clone_entry_add`), `fluxsim clone replay --entries FILE`, the entries line and the
+  `divergence:klPerWindow` window line of `clone verify`, and a fork that carries the entries in force
+  by its tick. The Simulation's `spec.clone.open` is read as flux-spec 0.6.0's schema states it; the tick
+  still comes from `--tick` and the window is still `P7D`, as the amendments above say.
+- **What an entry can change.** An `open` key is `<exposeId>.<path>`, and this engine names three paths
+  under a continued history's emit: `end.hazardPerYear` (a multiplier on the hazard of ending),
+  `dwell.rate` (a multiplier on the rate at which an exponential dwell ends a version, so 2 halves the
+  dwell) and `transitions.<column>` (a row of a tracked column's `transitions`). A group is a level of
+  each column `by` names, and version 1 groups by tracked columns only; a row's `by` holds its own
+  column, whose level is the state the row leaves. A histogram dwell and the history's own `length` are
+  not re-timed in version 1, so `dwell.rate` is open only when every dwell a version can draw is
+  exponential. An `open` key this engine does not change is not refused when the clone starts: it takes
+  no entry, and `entry add` says why. A multiplier is refused outside `times`, past `klPerWindow` over its
+  parameter's groups, and, when its parameter declares `klPerDecision`, when its own divergence
+  `m ln m - m + 1` passes that cap; a multiplier is refused, never pulled back.
+- **When an entry takes effect.** `from` is the first tick not yet generated. A stream takes steps past
+  the end of a tick to find the events recorded in it (a `dayBefore` end, or a TIMESTAMP chain whose
+  records are dates), so the law an entry sets holds from one past the latest step start the tick before
+  could take, at the first instant of the chain's unit after it. Every step a clone has taken, written or
+  waiting on its lag, starts before that instant and stays as it was. A version open across it is
+  re-timed on its one recorded quantile, by the change of time of section 6, and so is a version a
+  multiplier of 0 kept from changing, which a later entry with a multiplier above 0 ends. The arithmetic
+  is the kernel's binary64, piece by piece, and a multiplier of 1 on every piece gives the kernel's draw
+  bit for bit.
+- **The leaf.** A tick's `entries` is the SHA-256 of the lines of the entries that take effect at it, in
+  the order the log holds them, each followed by a line feed, as a stream's tick digest is taken; it is
+  `null` for a tick no entry takes effect at, so a clone with no entry keeps every byte.
+- **A clone no process runs.** `entry add` takes the directory's lock, so a clone that is running or
+  paused refuses it; version 1 has no entry over the control file of ADR 0045. The bundle and the
+  recorded run are read as a resume reads them, to know the parameters and their law. A writer that
+  opens the clone cuts a part of a line a crash left at the end of the log; a last line that reads as a
+  whole entry but lacks its line feed, and a log above its size cap, are refused rather than cut.
+  `clone replay --entries FILE` refuses a FILE that does not exist.
+- **A row nothing fits.** When no value of the tilt path is within the cap, the proposal is refused and
+  nothing is written, rather than an entry of the bundle's row: a row of the grid is rarely the bundle's
+  row exactly. An entry whose row is the bundle's row returns its group to the bundle's law.
+- **Verify.** The log is read into the regenerated world, so a deleted, changed or reordered entry fails
+  the record line at its tick, and a resume refuses it. The log is also replayed under the rules that
+  accepted it (shape, `seq` and `from`, each multiplier's range, the groups of a parameter and the caps),
+  and an entry whose `from` is past the tick after the last committed one does not hold either; a log
+  that does not hold fails the entries line, which now decides the exit code, and every entry in force is
+  named by the digest of its line. An entry the law can apply is applied even when it breaks a bound, so
+  the regenerated world and the window lines are the log's as written; one it cannot apply (a parameter
+  that is not open, or a group or a value of another shape) is left out of the law, and its line stays in
+  its tick's digest. A window in which a parameter that declares `klPerWindow` has an entry
+  in force gets a `divergence:klPerWindow` line: each such parameter's groups are summed at the window's
+  end and held to that parameter's own cap, and the line fails when one passes it. The window's
+  divergence along entity paths, which section 8 reports beside it, is not reported yet. This replaces
+  what the amendment on verify says of the entries and the divergence line.
+- **Checkpoints.** A header's `entries` is the count of entries in force by its tick, and a resume
+  refuses a checkpoint whose count is not the log's: a log that lost an entry is refused, never resumed
+  past. `arrivalCursor` and `outcomes` stay 0. This replaces that part of the amendment on checkpoints
+  and resume.
+- **Threat rows.** C3: a proposal outside its bounds, past its caps or ranked by its author is refused or
+  pulled back, and `from`, `author` and `seq` are the kernel's (`tests/clone/test_law.py`,
+  `tests/clone/test_entries.py`). C5: deleting an entry fails `verify` at its tick, a resume refuses the
+  clone, and a replay through that tick gives another head and is refused (`tests/clone/test_entries.py`). C11: a checkpoint whose entries count is not the log's is refused.
+
+## Amendment of 2026-12-17: verify from a checkpoint
+
+- **Status.** `fluxsim clone verify CLONE --from-checkpoint` (`verify_clone(..., from_checkpoint=True)`) is built.
+  Without the flag verify is what the amendment on verify says: the whole clone is digested and regenerated from
+  genesis, so its time grows with the clone's age. With it the time follows the tail. The mode is opt-in and is never
+  a full verify (below).
+- **What it does.** It restores the latest kept checkpoint before `--through` that holds (genesis is never restored,
+  and a checkpoint at `--through` would leave no tick to check), digests the stored files and manifests of the ticks
+  after it, regenerates those ticks from the restored world and compares each stream's bytes and each leaf with the
+  stored ones, checks the order of their rows, and reads and replays the entries log. A clone with no checkpoint
+  after genesis, and a `--through` at or before the first one, is checked in full, and the report's
+  `fromCheckpoint` is null. A receipt entry past the last tick the reader loaded (a live writer has committed since) is passed over.
+- **What the ticks up to the checkpoint rest on.** The restore is the one a resume makes, except that the checkpoint's
+  row counts are not compared with the segments of every earlier tick. The receipt's head must be the head of the
+  recorded leaves through its tick, the header's tree edge must give that head, its entries count must be the log's,
+  and its clone id, plan digest and kernel must be the clone's (`FLX-3409` otherwise). Each entry of the log in
+  force by the checkpoint must also be the one its own leaf binds: the leaf of the tick it takes effect at must carry
+  the digest of the log's entries there, so an entry whose line was changed after it was bound is refused. The stream
+  files, manifests and leaf lines of the ticks up to the checkpoint are not read again, so they bind nobody who
+  can write the directory: a prefix tick changed together with its manifest and leaf, with the checkpoint's header
+  and the receipt rewritten to match, passes. Only an edge and a head the writer left alone catch a change, and the
+  full check is the answer. For that reason the document of a check from a checkpoint gives `head` as null, with the
+  stored one in `storedHead`.
+- **What the ticks after it rest on.** The checkpoint's state: its body (each entity's cursor and the events that
+  wait) and its row counts. No leaf binds them; the receipt names the header by descriptor and the header names the
+  body, and the store's reader checks the stored size and then the digest of each blob before a byte is parsed, so one
+  changed byte of a kept checkpoint is refused (`FLX-3409`; `tests/clone/test_verify_from_checkpoint.py`). Whoever
+  can write the directory can write a header, a body and the descriptors that name them, which leave the head and
+  the edge as they were, and a tail regenerated from that state; that is the forgery section 4 states as the trust
+  assumption, and the full check is the answer to it. A row count that is not the stream's moves the keys of every
+  later row of a stream that keys by its row number, which the tail regenerates and compares, so it shows as a tail
+  that does not hold (the report then says the checkpoint may not hold, and a resume would refuse it as `FLX-3409`);
+  a stream with no row in the tail does not read it. The entries log commits to entries, not to checkpoints.
+- **It is never a full verify.** The report's `scope` is `from-checkpoint` (`full` otherwise), `fromCheckpoint` names
+  the checkpoint's tick and head, `record.verifiedFrom` and the order line give the ticks that were checked, and
+  `skipped` lists in words what was not done: the ticks up to the checkpoint, the window lines, the checkpoint's
+  state and its row counts. The command ends with "this is not a full verify" in place of "the clone holds", and its
+  exit code reads the ticks after the checkpoint, so a pass is a pass of those. A pass does not mean the next resume
+  accepts the checkpoint, which still compares its row counts.
+- **What it does not run.** The window lines. The versions table they read is made by every step the continuation
+  took from genesis, and a checkpoint holds no row, so the lines of a window cannot be run from one without
+  regenerating the ticks before it. The windows are laid out from the first tick checked, the first of them is
+  partial when it starts inside a week, and the `divergence:klPerWindow` line, which reads the entries and not the
+  table, still runs. `clone export` and `clone fork` regenerate the whole clone and never use the mode.
+- **What is left that grows with age.** Opening the directory lists its segments and reads the leaf lines, the
+  directory's check lists its layout and recomputes the head over the leaves, and a restore recomputes the head of
+  the leaves through the checkpoint. Each is small beside a digest and a regeneration of every tick: a clone of 6,400
+  ticks spends about 0.4 seconds on them, where the full check spends a digest and a regeneration on every tick, on
+  the order of a millisecond each.
+
+## Amendment of 2026-12-18: proofs and a signed head
+
+Section 3's tree could prove inclusion and consistency, and nothing asked it to. `fluxsim clone prove` and `fluxsim
+clone head` ask it (`flux_engine/clone/prove.py`).
+
+- **Inclusion.** `clone prove CLONE --leaf TICK` writes a document: the leaf of that tick, as text, the audit path
+  (RFC 9162 section 2.1.3) and the head of the tree through the clone's last committed tick. Leaf `k` is the leaf of
+  tick `k`, and leaf 0 is genesis. The document is canonical JSON, `format: flux-clone-inclusion-proof/1`, and its
+  members are closed.
+- **Consistency.** `clone prove CLONE --consistent-from TICK` writes the proof (section 2.1.4) that the head at that
+  tick is a prefix of the head now, as `flux-clone-consistency-proof/1`.
+- **Checking.** `clone prove --check FILE` needs no clone. The leaf must be a clone leaf of the tick the document says,
+  and the path must reach the head. That says the document agrees with itself, and the report says what no trusted
+  source settled: the head it reaches, the head a consistency proof starts from, and the tick it ends at. A path does
+  not fix the size of the tree it reaches into: a leaf in a left subtree checks the same under a root whatever the
+  right side holds, so the tick a proof ends at is the document's claim until the clone or a signed head gives it.
+  The sources are the clone (whose id the document must carry), `--head` and `--old-head`, and a signed head given
+  with `--checkpoint` and the public key that signed it as `--trust-key`, under the origin of the document's clone or
+  `--origin`. Each source given is checked, and none replaces another.
+- **The signed head.** `clone head CLONE --signing-key FILE` prints the head as a C2SP `tlog-checkpoint` inside a C2SP
+  `signed-note`, signed with Ed25519: the origin line, the number of leaves (the committed tick plus one) and the
+  root in base64, then a blank line and one signature line. The origin is `flux-clone/` and the clone's id, and is
+  the name of the key; `--origin` names another. The key id is the first four bytes of the SHA-256 of the name, a
+  newline, the type byte `0x01` and the public key, as the specification has it, and `--json` prints the verifier
+  key text a signed-note reader takes. A reader checks the note against the public key it trusts, never against a
+  key the note names. `clone head --check FILE --trust-key KEY` does it, and with the clone also checks that the clone
+  has the signed head at that size. Signing keys are read as `--signing-key` is read elsewhere, as a 32-byte seed in
+  a file, raw or hex.
+- **What checks it.** The proofs are checked in the tests by a verifier written from the RFC's definitions that shares
+  no code with `tree.py`, for every leaf and every old size of trees up to 17 leaves, and a changed leaf, node, head
+  or tick fails both, as does a size that changes the shape of the path; a size that does not is the claim above, and
+  a test pins that an anchor catches it. The signature of the signed-note specification's own example note is checked
+  with `cryptography` alone, and the note this writes is read back by a second parser written in the test.
+- **Not changed.** No tick, leaf, head or digest. No new error code: a document or note that does not hold is a result
+  of the command (exit 1), not a refusal.
+
+## Amendment of 2026-12-22: the privacy receipt line of verify
+
+This replaces what the amendment on verify says of the privacy receipt.
+
+- **The chain.** A `flux-clone-leaf/1` genesis leaf carries no receipt digest, and its format does not change.
+  `clone verify` binds the receipt through the run the leaf cites, one link at a time, from the files the clone's
+  `source.json` names: the run's `run-digest.json` hashes to the clone's genesis digest; `plan.json` hashes to its own
+  `planDigest`, which that file names; and, for a plan that pins a profile and names a receipt (`privacyReceipt`, ADR
+  0041), the run digest names the same digest and `privacy-receipt.json` hashes to it. Every file is read through a cap
+  of 16 MiB with no link followed, since a clone directory only names the state directory it is read from. The chain
+  recomputes no ledger: `plan` made it, and a receipt swapped or edited afterwards breaks a link.
+- **The line.** `pass`, with the receipt's digest, only for a run that records a receipt whose links all hold. `fail`
+  for a link that does not, which fails the report (exit 1). `none recorded` for a plan that pins a profile and names
+  no receipt, `not applicable` for one that pins no profile, and `not checked` for a file that cannot be read (missing,
+  a link, above the cap, not JSON). The last three fail nothing and are never a pass. In the JSON report
+  `privacyReceipt` keeps its `status` and `detail`, takes the statuses `not-applicable` and `not-checked`, and gives
+  the `digest` on a pass.
+- **The badge of the report.** The report gains a `badge` (`text`, `reason`, `receiptDigest`), made by the function
+  every surface uses (ADR 0045 section 7). It reads `verified` only for a full check, not one from a checkpoint, that
+  passed with a receipt line of `pass`. Otherwise it names what the receipt chain gave.
+- **Not yet checked.** The report ends with a line that names what it does not check, and `notYetChecked` lists the
+  same in the JSON report: the statistical lines, arrivals and the population against its expected path, divergence
+  along entity paths, and entries on dwell and on length rates. The line stays while it names anything.
+- **Export and fork.** Both check the clone as `verify` does and refuse one that does not hold, so a receipt line that
+  fails now refuses them too (`FLX-3407`), with the message naming the receipt.
+- **Not changed.** No tick, leaf, head, plan or run digest, and no error code. `verify` still takes no lock and writes
+  no file.

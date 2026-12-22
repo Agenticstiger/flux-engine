@@ -10,7 +10,8 @@ import argparse
 import dataclasses
 import os
 import shlex
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+import sys
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.cli._args import (
     _BUNDLE_HELP,
@@ -18,6 +19,10 @@ from flux_engine.cli._args import (
     _add_json_flag,
     _add_state_dir,
     _digest_type,
+    _kv_pairs,
+    _scale_type,
+    _signing_key_type,
+    _trust_key_type,
 )
 from flux_engine.cli._output import _print_result
 from flux_engine.cli._parser import Example
@@ -47,10 +52,32 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
             "fluxsim clone up ./library --clone-dir ./clone --ticks 30 --to ./rows.ndjson",
             "the same into a file, which ends in a line naming the last tick and its head",
         ),
+        Example(
+            "fluxsim clone up ./bundle --profile profile.yaml --ticks 30 --local \\\n"
+            "    --to-opt audience=internal",
+            "the same into a Kafka broker that Docker runs for this run and removes after it",
+        ),
     ),
     "clone tui": (
         Example("fluxsim clone tui", "list the clones under the working directory"),
         Example("fluxsim clone tui --root ./clones --read-only", "look, and change nothing"),
+    ),
+    "clone entry": (
+        Example(
+            "fluxsim clone entry add ./clone ./entry.json",
+            "give a stopped clone the entry in entry.json, from its next tick",
+        ),
+    ),
+    "clone entry add": (
+        Example(
+            "fluxsim clone entry add ./clone ./entry.json",
+            'entry.json is {"parameter": "membership_version.end.hazardPerYear", '
+            '"group": {"plan": "basic"}, "value": 1500}: 1.5 times the hazard',
+        ),
+        Example(
+            "fluxsim clone entry add ./clone ./entry.json --json",
+            "the kernel's verdict (accepted, pulledBack or refused) and the entry as written",
+        ),
     ),
     "clone pause": (
         Example("fluxsim clone pause ./clone", "stop after the tick in hand, checkpoint and wait"),
@@ -99,6 +126,10 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
             "fluxsim clone verify ./clone --through 14 --json",
             "the same through tick 14, as JSON",
         ),
+        Example(
+            "fluxsim clone verify ./clone --from-checkpoint",
+            "check only the ticks after the latest checkpoint, so the time follows the tail",
+        ),
     ),
     "clone try": (
         Example("fluxsim clone try", "ten days of the built-in demo world, in seconds"),
@@ -120,6 +151,27 @@ EXAMPLES: Dict[str, Tuple[Example, ...]] = {
             "a new clone from tick 14, marked to expire in seven days",
         ),
     ),
+    "clone prove": (
+        Example(
+            "fluxsim clone prove ./clone --leaf 14",
+            "print the proof that the leaf of tick 14 is in the clone's tree head",
+        ),
+        Example(
+            "fluxsim clone prove ./clone --consistent-from 10",
+            "print the proof that the head at tick 10 is a prefix of the head now",
+        ),
+        Example(
+            "fluxsim clone prove ./clone --check leaf-14.json",
+            "check a saved proof, and that its head is the clone's",
+        ),
+    ),
+    "clone head": (
+        Example("fluxsim clone head ./clone", "the tree head, and the tick it is through"),
+        Example(
+            "fluxsim clone head ./clone --json",
+            "the same, as JSON: with --signing-key it also carries the signed note",
+        ),
+    ),
     "clone gc": (
         Example("fluxsim clone gc ./forks --dry-run", "list the forks whose expiry has passed"),
     ),
@@ -137,9 +189,36 @@ _PACE_HELP = (
     "(N world seconds per wall second) or live (catch up, then follow the wall clock)"
 )
 _TO_HELP = (
-    "where rows go besides the clone directory: - for standard output or a file path; each "
-    "tick is relayed once it is committed, one JSON line per row naming its stream, tick and "
-    "columns (a Kafka target is not built yet)"
+    "where rows go besides the clone directory: - for standard output, a file path, or "
+    "kafka:HOST:PORT; each tick is relayed once it is committed. A file or standard output "
+    "gets one JSON line per row naming its stream, tick and columns. Kafka gets one "
+    "transaction a tick, holding the rows of every stream and the clone's progress on its own "
+    "compacted topic. It needs --to-opt audience=internal or audience=external, and a bundle "
+    "whose Simulation pins a profile: a run that pins none, such as the built-in demo world, has "
+    "no privacy grade and is refused with FLX-3512"
+)
+_LOCAL_HELP = (
+    "start one Apache Kafka broker in Docker for this run, in place of --to kafka:HOST:PORT, and "
+    "remove it when the run ends. It publishes one port on 127.0.0.1 (Docker picks the host "
+    "port), runs a pinned image on a network of its own, mounts nothing, takes plaintext with no "
+    "login (a container on another network can still connect to the published port by the "
+    "broker's container address), and is started only after the commands are shown and you "
+    "agree (or --yes). Everything --to kafka: needs still applies: --to-opt "
+    "audience=, and a bundle whose Simulation pins a profile with --profile FILE (the built-in "
+    "demo world is refused). Settings for a login, TLS, a registry or more than one replica are "
+    "refused. Needs Docker on a local unix socket (Linux or macOS) and the [kafka] extra; the "
+    "broker is gone when the run ends, so the clone cannot be resumed against it"
+)
+_YES_HELP = (
+    "agree to the commands --local shows, and do not ask (needed where there is no terminal)"
+)
+_TO_OPT_HELP = (
+    "a setting of a Kafka --to target, repeatable, as --sink-opt of fluxsim run takes them "
+    "(audience=, topic-prefix=, key.EXPOSE=, timestamp.EXPOSE=, retention=, replication-factor=, "
+    "sasl-username-env=VAR); commit-every is read and ignored, since a tick is one transaction; "
+    "also progress-topic=NAME (default: one made from the clone's id) "
+    "and profile=FILE (the profile an external audience is held to). Never a password: pass "
+    "the name of an environment variable"
 )
 _PROFILE_HELP = (
     "the profile document the bundle's Simulation pins, as fluxsim run --profile takes it: a "
@@ -149,6 +228,36 @@ _BEHIND_HELP = (
     "when a paced run falls a whole tick behind: wait (catch up, the default) or fail "
     "(stop with a refusal); a tick is never skipped or reordered"
 )
+
+
+_SCALE_COMMON = (
+    "the size of the genesis run, as fluxsim run --scale F: F multiplies every emit's rows and the "
+    "span of every integer or decimal key column that declares a range, together (above 0, at "
+    "most 1000000; 1 changes nothing)"
+)
+_SCALE_TRY_NOTE = (
+    "; a try refuses a genesis of more than 1000000 rows, and the larger worlds are run with "
+    "clone up"
+)
+#: Why ``clone start`` refuses ``--scale``: the run it takes was made at a size.
+_SCALE_START_REFUSAL = (
+    "--scale sizes a genesis run, and clone start takes a run that was made: the run records its "
+    "size, so give --scale to fluxsim run (or use clone up, which runs the genesis itself)"
+)
+
+
+def _to_opt_type(item: str) -> str:
+    """``argparse`` ``type=`` callable for ``--to-opt``: the ``KEY=VALUE`` shape, and only that."""
+    key, separator, _value = item.partition("=")
+    if not separator or not key.strip():
+        raise argparse.ArgumentTypeError("expected KEY=VALUE, as audience=internal")
+    return item
+
+
+def _add_genesis_scale(parser: argparse.ArgumentParser, note: str = "") -> None:
+    parser.add_argument(
+        "--scale", default=None, type=_scale_type, metavar="F", help=_SCALE_COMMON + note
+    )
 
 
 def _add_stop(parser: argparse.ArgumentParser) -> None:
@@ -226,6 +335,13 @@ def _add_start_parser(
     _add_pace(start_p)
     _add_stop(start_p)
     start_p.add_argument("--simulation-id", default=None, help="the Simulation to clone")
+    start_p.add_argument(
+        "--scale",
+        default=None,
+        type=_scale_type,
+        metavar="F",
+        help="refused: the run records the size it was made at; give --scale to fluxsim run",
+    )
     _add_state_dir(start_p)
     _add_json_flag(start_p)
     start_p.set_defaults(stage_name="clone-start")
@@ -287,6 +403,17 @@ def _add_resume_parser(
     _add_pace(resume_p, default=None)
     _add_stop(resume_p)
     resume_p.add_argument("--to", default=None, metavar="TARGET", help=_TO_HELP)
+    resume_p.add_argument(
+        "--local",
+        action="store_true",
+        help=(
+            "refused: the broker of clone up --local is removed when the run ends, so a resume "
+            "has none to come back to; give --to kafka:HOST:PORT on a broker of your own"
+        ),
+    )
+    resume_p.add_argument(
+        "--to-opt", action="append", type=_to_opt_type, metavar="KEY=VALUE", help=_TO_OPT_HELP
+    )
     _add_wait(resume_p)
     _add_state_dir(resume_p)
     _add_json_flag(resume_p)
@@ -335,6 +462,7 @@ def _add_try_parser(
         metavar="FILE",
         help=_PROFILE_HELP,
     )
+    _add_genesis_scale(try_p, _SCALE_TRY_NOTE)
     try_p.add_argument(
         "--watch",
         action="store_true",
@@ -387,10 +515,13 @@ def _add_tui_parser(
         description=(
             "A terminal view of the clones under a root: each one's state, tick, ticks per second, "
             "rows per stream, lag and privacy badge, refreshed every second, and a detail for the "
-            "one you open (enter). Press : for a command line (pause, resume, speed PACE, stop), "
-            "which asks the running clone through its control file as the tui surface, and ? for "
-            "the keys. It needs the [tui] extra: pip install 'flux-sim-engine[tui]'. On Windows it "
-            "runs read-only."
+            "one you open (enter). Press : for a command line that acts on the selected clone as "
+            "the tui surface: pause, resume, speed PACE and stop ask the running clone through its "
+            "control file; fork NAME [AT] [TTL] makes a fork of it (a bare name goes under "
+            ".flux/clones in the root, a path is taken under the root); export DIR [THROUGH] "
+            "writes it as a run under DIR; collect [dry-run] removes it when it is a fork whose "
+            "expiry has passed. Press ? for the keys. It needs the [tui] extra: pip install "
+            "'flux-sim-engine[tui]'. On Windows it runs read-only."
         ),
     )
     tui_p.add_argument(
@@ -421,11 +552,13 @@ def _add_up_parser(
             "record its run in the clone, start the clone and "
             "keep it running until `fluxsim clone stop`, a signal, --ticks or --until; with "
             "neither of the last two it needs a --pace other than max. A target "
-            "(--to) receives each tick only after the tick is committed in the clone directory, "
-            "one JSON line per row, naming its stream, tick and columns; a file ends with a progress "
-            "line naming its last tick and the "
-            "head through it, and `clone resume --to FILE` refuses a file the clone's leaves do "
-            "not match."
+            "(--to) receives each tick only after the tick is committed in the clone directory: "
+            "standard output and a file get one JSON line per row, naming its stream, tick and "
+            "columns, and a file ends with a progress line naming its last tick and the head "
+            "through it; `kafka:HOST:PORT` (with --to-opt) gets one transaction a tick that holds "
+            "the rows and the clone's progress; --local starts a Kafka broker in Docker for the "
+            "run and removes it afterwards. `clone resume --to` refuses a file or a progress "
+            "record that the clone's leaves do not match."
         ),
     )
     up_p.add_argument(
@@ -440,7 +573,13 @@ def _add_up_parser(
         metavar="FILE",
         help=_PROFILE_HELP,
     )
+    _add_genesis_scale(up_p)
     up_p.add_argument("--to", default=None, metavar="TARGET", help=_TO_HELP)
+    up_p.add_argument("--local", action="store_true", help=_LOCAL_HELP)
+    up_p.add_argument("--yes", action="store_true", help=_YES_HELP)
+    up_p.add_argument(
+        "--to-opt", action="append", type=_to_opt_type, metavar="KEY=VALUE", help=_TO_OPT_HELP
+    )
     up_p.add_argument(
         "--clone-dir",
         default=None,
@@ -545,9 +684,72 @@ def _add_replay_parser(
         "--tick", default="P1D", metavar="DURATION", help="the length of a tick (default P1D)"
     )
     replay_p.add_argument("--simulation-id", default=None, help="the Simulation to clone")
+    replay_p.add_argument(
+        "--entries",
+        default=None,
+        metavar="FILE",
+        help=(
+            "the entries log the head was made under, a clone's entries.ndjson "
+            "(default: none, for a clone no entry changed)"
+        ),
+    )
     _add_state_dir(replay_p)
     _add_json_flag(replay_p)
     replay_p.set_defaults(stage_name="clone-replay")
+
+
+def _add_entry_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone entry add`` to *clone_sub*."""
+    entry_p = clone_sub.add_parser(
+        "entry",
+        help="change what a clone's law allows, from its next tick: entry add",
+        description=(
+            "An entry is the only way to change a running clone's law. The Simulation's "
+            "spec.clone.open names each parameter that may change and its bounds. fluxsim clone "
+            "entry add CLONE FILE gives a clone no process runs an entry from its next tick: FILE "
+            "is a JSON object of parameter, group and value, the kernel sets the author, the "
+            "entry's place in the log and its tick, and checks it against its bounds before it "
+            "writes the entry to the clone's entries.ndjson. See fluxsim clone entry add --help."
+        ),
+    )
+    entry_sub = entry_p.add_subparsers(dest="entry_command", title="commands", metavar="<command>")
+    add_p = entry_sub.add_parser(
+        "add",
+        help="give a clone an entry, checked and written before the next tick is drawn",
+        description=(
+            "Give the clone an entry from FILE, a JSON object with parameter, group and value: "
+            "the parameter as spec.clone.open keys it, a level for each column of its by, and a "
+            "multiplier in thousandths (1500 is 1.5 times the bundle's rate) or a transition row "
+            "from each state the bundle allows to a weight in millionths that totals 1000000. "
+            "The kernel sets the author, the entry's place in the log and the tick it takes "
+            "effect from, the first one not yet generated, and checks the entry against its "
+            "bounds: a multiplier outside times, or past klPerDecision or klPerWindow, is refused, "
+            "and a row past "
+            "klPerDecision or what klPerWindow leaves is pulled back towards the bundle's row. The "
+            "clone must be one no process runs. Exit 0 when the entry is written, accepted or "
+            "pulled back; exit 1 when the kernel refuses it or the clone directory does not hold; "
+            "exit 2 for a FILE that is not such an object."
+        ),
+    )
+    add_p.add_argument("clone", help="the clone directory")
+    add_p.add_argument("file", metavar="FILE", help="a JSON object: parameter, group and value")
+    add_p.add_argument(
+        "--bundle",
+        default=None,
+        help="the bundle (default: the one the clone started from, in its source.json)",
+    )
+    add_p.add_argument(
+        "--state-dir",
+        default=None,
+        help=(
+            "the run-state directory of the recorded run "
+            "(default: the one the clone started from, in its source.json)"
+        ),
+    )
+    _add_json_flag(add_p)
+    add_p.set_defaults(stage_name="clone-entry-add")
 
 
 def _add_verify_parser(
@@ -573,12 +775,28 @@ def _add_verify_parser(
             "When a tick is not what the bundle gives, later ticks are not checked, and the report "
             "names them. The report names the bundle and the state directory it used, each with where "
             "it came from, and the run id, the input digest and the run digest it checked; a "
-            "failing entity is named by its ordinal, never by its key. The privacy receipt (none recorded: never a pass), the entries and the "
-            "statistical lines are not yet checked. Exit 0 when the record, the order and every "
-            "window hold; exit 1 when one does not, and for a directory that does not hold "
+            "failing entity is named by its ordinal, never by its key. The entries log is read into "
+            "the regeneration and replayed under the rules that accepted it, each entry in force is "
+            "named by the digest of its line, and in a window where a parameter that declares "
+            "klPerWindow has an entry in force its groups are held to that cap. The privacy "
+            "receipt is checked through the run the genesis leaf cites: the run's digest file is "
+            "the genesis, its plan is the one it names, and the receipt the plan names is the one "
+            "beside it; it is a pass only for a run that records a receipt whose links all hold, "
+            "a failure for a link that does not, and no fault for a run that records none. The "
+            "report ends with the badge it supports, which reads verified only for a full check "
+            "that passed with a receipt that holds, and names what it did not check. Exit 0 "
+            "when the record, the order, the entries log and every window hold and the receipt does not "
+            "fail (a receipt that cannot be read is no fault); exit 1 when one does not, and for a directory that does not hold "
             "(FLX-3408), a recorded run that does not generate again (FLX-3407) or whose files do "
             "not give its run digest (FLX-2110); exit 2 for a --through outside the committed ticks, "
-            "a bundle that is not a directory and a clone with no committed tick."
+            "a bundle that is not a directory and a clone with no committed tick. With "
+            "--from-checkpoint the latest kept checkpoint before --through is restored, and only "
+            "the ticks after it are digested, regenerated and compared, so the time follows the "
+            "tail and not the clone's age. The ticks up to the checkpoint stand on its receipt and "
+            "tree edge, which must give the recorded head (FLX-3409), as a resume trusts them, and "
+            "the ticks after it are regenerated from the checkpoint's state, which no leaf binds; "
+            "the window lines are not run. The report says what was not checked, and the command "
+            "does not say the clone holds. With no checkpoint after genesis it checks in full."
         ),
     )
     verify_p.add_argument("clone", help="the clone directory")
@@ -602,6 +820,14 @@ def _add_verify_parser(
             "(default: the one the clone started from, an absolute path in its source.json)"
         ),
     )
+    verify_p.add_argument(
+        "--from-checkpoint",
+        action="store_true",
+        help=(
+            "restore the latest kept checkpoint before --through and check only the ticks after "
+            "it; the window lines are not run"
+        ),
+    )
     _add_json_flag(verify_p)
     verify_p.set_defaults(stage_name="clone-verify")
 
@@ -612,7 +838,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         "clone",
         help=(
             "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, "
-            "start, step, replay, verify, export, fork, gc, try, tui"
+            "start, step, replay, entry, verify, export, fork, gc, prove, head, try, tui"
         ),
         description=(
             "A living clone runs the world of a recorded run on past the end of its history, "
@@ -634,10 +860,13 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     _add_stop_parser(clone_sub)
     _add_tui_parser(clone_sub)
     _add_replay_parser(clone_sub)
+    _add_entry_parser(clone_sub)
     _add_verify_parser(clone_sub)
     _add_export_parser(clone_sub)
     _add_fork_parser(clone_sub)
     _add_gc_parser(clone_sub)
+    _add_prove_parser(clone_sub)
+    _add_head_parser(clone_sub)
 
 
 def _head_type(value: str) -> str:
@@ -763,6 +992,9 @@ def _guarded(
 
 
 def _cmd_clone_start(args: argparse.Namespace) -> int:
+    if args.scale is not None:
+        return _usage("clone-start", _SCALE_START_REFUSAL, as_json=args.json)
+
     def work() -> Tuple[Dict[str, Any], str]:
         from flux_engine.clone.run import parse_instant, start_clone
         from flux_engine.clone.ticks import parse_tick
@@ -810,7 +1042,15 @@ def _checkpoints_text(held: Any) -> str:
     return ", ".join(str(tick) for tick in held.checkpoints) or "none"
 
 
+_RESUME_LOCAL_REFUSAL = (
+    "--local is for clone up: its broker is removed when the run ends, so a resume has none to "
+    "come back to. Resume with --to kafka:HOST:PORT on a broker of your own"
+)
+
+
 def _cmd_clone_resume(args: argparse.Namespace) -> int:
+    if args.local:
+        return _usage("clone-resume", _RESUME_LOCAL_REFUSAL, as_json=args.json)
     if args.to == "-" and args.json:
         return _usage("clone-resume", _TO_JSON_REFUSAL)
     from flux_engine.clone.control import liveness
@@ -835,6 +1075,7 @@ def _cmd_clone_resume(args: argparse.Namespace) -> int:
             state_dir=args.state_dir,
             to=args.to,
             foreground=True,
+            to_options=_kv_pairs(args.to_opt),
         ),
     )
     hints: List[str] = []
@@ -971,9 +1212,46 @@ def _cmd_clone_stop(args: argparse.Namespace) -> int:
 _TO_JSON_REFUSAL = "--to - and --json cannot be used together: both write standard output"
 
 
+def _has_terminal() -> bool:
+    """Whether standard input is a terminal that can be asked (it is ``None`` when it is closed)."""
+    return sys.stdin is not None and sys.stdin.isatty()
+
+
+def _local_confirm(yes: bool) -> Callable[[str], bool]:
+    """Show what ``--local`` will run, on standard error, and say whether to go on.
+
+    ``--yes`` agrees. Without it a terminal is asked, and without a terminal nothing is started: a
+    pipe or a job with no one to answer is never taken for a yes.
+    """
+    from flux_engine.clone.run import CloneUsageError
+
+    def confirm(text: str) -> bool:
+        print(text, file=sys.stderr)
+        if yes:
+            return True
+        if not _has_terminal():
+            raise CloneUsageError(
+                "--local asks before it starts a container, and there is no terminal to ask at: "
+                "add --yes to agree to the commands above"
+            )
+        sys.stderr.write("Start it? [y/N] ")
+        sys.stderr.flush()
+        return sys.stdin.readline().strip().lower() in ("y", "yes")
+
+    return confirm
+
+
 def _cmd_clone_up(args: argparse.Namespace) -> int:
     if args.to == "-" and args.json:
         return _usage("clone-up", _TO_JSON_REFUSAL)
+    if args.yes and not args.local:
+        return _usage("clone-up", "--yes agrees to what --local starts: give --local with it")
+    if args.local and not args.yes and not _has_terminal():
+        return _usage(
+            "clone-up",
+            "--local asks before it starts a container, and there is no terminal to ask at: "
+            "add --yes to agree to the commands it will show",
+        )
     result = _stage_call("clone-up", args.clone_dir, lambda: _up(args))
     return _print_result(result, as_json=args.json, next_steps=_up_hints(args, result))
 
@@ -993,6 +1271,10 @@ def _up(args: argparse.Namespace) -> Any:
         to=args.to,
         profile=args.profile,
         foreground=True,
+        scale=args.scale,
+        to_options=_kv_pairs(args.to_opt),
+        local=args.local,
+        confirm_local=_local_confirm(args.yes) if args.local else None,
     )
     if not result.success:
         return result
@@ -1150,6 +1432,7 @@ def _cmd_clone_replay(args: argparse.Namespace) -> int:
             assert_head=args.assert_head,
             tick_ms=parse_tick(args.tick),
             simulation_id=args.simulation_id,
+            entries=args.entries,
         )
         return (
             {"head": found, "through": args.through},
@@ -1157,6 +1440,76 @@ def _cmd_clone_replay(args: argparse.Namespace) -> int:
         )
 
     return _guarded(args, "clone-replay", work)
+
+
+#: The most bytes of an entry file read.
+_ENTRY_FILE_BYTES = 1024 * 1024
+
+
+def _entry_document(path: str) -> Dict[str, Any]:
+    """The author's entry in *path*: a JSON object of parameter, group (optional) and value."""
+    import json
+
+    from flux_engine.clone.run import CloneUsageError
+    from flux_engine.safeio import read_bytes_nofollow
+
+    try:
+        data = read_bytes_nofollow(path, _ENTRY_FILE_BYTES + 1)
+    except OSError as error:
+        raise CloneUsageError(f"the entry file cannot be read: {error.strerror or error}") from None
+    if len(data) > _ENTRY_FILE_BYTES:
+        raise CloneUsageError(f"the entry file is above {_ENTRY_FILE_BYTES} bytes")
+    try:
+        document = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        raise CloneUsageError("the entry file is not JSON") from None
+    if not isinstance(document, dict) or not {"parameter", "value"} <= set(document) <= {
+        "parameter",
+        "group",
+        "value",
+    }:
+        raise CloneUsageError(
+            "an entry file is a JSON object of parameter, group and value; the kernel sets the "
+            "author, seq and from"
+        )
+    group = document.get("group", {})
+    if not isinstance(document["parameter"], str) or not isinstance(group, dict):
+        raise CloneUsageError("parameter is text and group an object from each column to a level")
+    return {"parameter": document["parameter"], "group": group, "value": document["value"]}
+
+
+def _entry_text(report: Any) -> str:
+    verdict = report.verdict
+    if verdict.entry is None:
+        return f"refused: {verdict.reason}"
+    said = "pulled back" if verdict.status == "pulledBack" else "accepted"
+    text = (
+        f"entry {verdict.entry.seq} {said}: {verdict.entry.parameter} takes effect from tick "
+        f"{report.from_tick}"
+    )
+    if verdict.status == "pulledBack":
+        text += f"\n{verdict.reason}"
+    return text
+
+
+def _cmd_clone_entry(args: argparse.Namespace) -> int:
+    def work() -> Tuple[Any, ...]:
+        from flux_engine.clone.run import add_entry
+
+        held = _entry_document(args.file)
+        report = add_entry(
+            args.clone,
+            held["parameter"],
+            held["group"],
+            held["value"],
+            bundle_dir=args.bundle,
+            state_dir=args.state_dir,
+        )
+        if report.verdict.entry is None:
+            return report.as_document(), "", 1, f"clone: refused: {report.verdict.reason}"
+        return report.as_document(), _entry_text(report)
+
+    return _guarded(args, "clone-entry-add", work, args.clone)
 
 
 def _range_text(noun: str, first: int, last: int) -> str:
@@ -1178,6 +1531,10 @@ def _sources_lines(report: Any) -> List[str]:
 
     if report.bundle_head is None:
         head = f"stored head {report.head}, not the bundle's: the record does not hold"
+    elif report.from_checkpoint is not None:
+        head = (
+            f"head {report.bundle_head} (regenerated after tick {report.from_checkpoint[0]} only)"
+        )
     else:
         head = f"head {report.bundle_head}"
     return [
@@ -1194,11 +1551,20 @@ def _record_line(report: Any) -> str:
     from flux_engine.seam.coverage import printable
 
     record = report.record
+    tail = record.verified_from > 1
     if record.failing is None:
-        return f"record: pass, {_ticks(record.verified_through)} equal to the bundle's"
+        span = (
+            _range_text("tick", record.verified_from, record.verified_through)
+            if tail
+            else _ticks(record.verified_through)
+        )
+        return f"record: pass, {span} equal to the bundle's"
     tick, stream = record.failing
     what = "the leaf" if stream is None else f"stream {printable(stream)}"
-    return f"record: FAIL, tick {tick}, {what}, is not what the bundle gives"
+    text = f"record: FAIL, tick {tick}, {what}, is not what the bundle gives"
+    if tail and tick == record.verified_from:
+        text += " (or the checkpoint does not hold: run the full check)"
+    return text
 
 
 def _order_line(report: Any) -> str:
@@ -1207,7 +1573,11 @@ def _order_line(report: Any) -> str:
     failing = report.order.failing
     if failing is None:
         through = report.checked_through
-        return f"order: pass through tick {through}" if through else "order: no tick checked"
+        if report.order.status != "pass":
+            return "order: no tick checked"
+        if report.order.checked_after:
+            return f"order: pass, {_range_text('tick', report.order.checked_after + 1, through)}"
+        return f"order: pass through tick {through}"
     tick, stream, row = failing
     where = "" if row is None else f", row {row}"
     return f"order: FAIL, tick {tick} of stream {printable(stream)}{where}"
@@ -1217,6 +1587,8 @@ def _line_text(name: str, line: Any) -> str:
     """One enforced line of a window: its status, its entities and, if it fails, the first that does."""
     from flux_engine.seam.coverage import printable
 
+    if name == "divergence:klPerWindow":
+        return f"  {name}: {line.status}"
     text = f"  {name}: {line.status}, {line.entities} entities"
     if line.failing is not None:
         entity = "" if line.failing.entity is None else f"entity {line.failing.entity} "
@@ -1226,12 +1598,24 @@ def _line_text(name: str, line: Any) -> str:
     return text
 
 
-def _window_lines(window: Any) -> List[str]:
-    """A window's own line and one line for each of its enforced lines."""
+def _window_lines(window: Any, *, lines_run: bool = True) -> List[str]:
+    """A window's own line and one line for each of its enforced lines.
+
+    A window of a check from a checkpoint ran no line of the history or the events, so it does not say pass.
+    """
     cut = ", partial" if window.partial else ""
-    verdict = "pass" if window.ok else "FAIL"
+    if not window.ok:
+        verdict = "FAIL"
+    else:
+        verdict = "pass" if lines_run else "window lines not run"
     lines = [f"window {window.window} (ticks {window.first}-{window.last}{cut}): {verdict}"]
     lines.extend(_line_text(name, line) for name, line in window.lines.items())
+    from decimal import Decimal
+
+    for held in window.divergence:
+        cap = "no cap" if held["cap"] is None else f"cap {held['cap']}"
+        nats = f"{Decimal(held['nats']):.6g}"
+        lines.append(f"  {held['parameter']}: {nats} nats from the bundle's law ({cap})")
     return lines
 
 
@@ -1243,17 +1627,53 @@ def _not_checked_line(skipped: Any) -> str:
     )
 
 
+def _receipt_line(held: Mapping[str, str]) -> str:
+    """The privacy receipt line: a pass or a failure says so, the rest is the sentence the check gave."""
+    status = held["status"]
+    if status == "pass":
+        return f"privacy receipt: pass: {held['detail']}"
+    if status == "fail":
+        return f"privacy receipt: FAIL: {held['detail']}"
+    if status == "not-checked":
+        return f"privacy receipt: not checked: {held['detail']}"
+    return f"privacy receipt: {held['detail']}"
+
+
 def _verify_text(report: Any) -> str:
     lines = _sources_lines(report)
+    if report.from_checkpoint is not None:
+        tick = report.from_checkpoint[0]
+        lines.append(
+            f"from the checkpoint at tick {tick}: ticks 1-{tick} stand on its receipt and tree edge "
+            "and were not regenerated; window lines: not checked"
+        )
     lines.append(_record_line(report))
     lines.append(_order_line(report))
     for window in report.windows:
-        lines.extend(_window_lines(window))
+        lines.extend(_window_lines(window, lines_run=report.full))
     if report.not_checked is not None:
         lines.append(_not_checked_line(report.not_checked))
-    lines.append(f"privacy receipt: {report.privacy_receipt['detail']}")
-    lines.append(f"entries: {report.entries['detail']}")
-    lines.append("the clone holds" if report.ok else "the clone does not hold")
+    lines.append(_receipt_line(report.privacy_receipt))
+    entries = report.entries
+    if entries["status"] == "none":
+        lines.append(f"entries: {entries['detail']}")
+    else:
+        verdict = "pass" if entries["status"] == "pass" else "FAIL"
+        lines.append(f"entries: {verdict}: {entries['detail']}")
+    from flux_engine.clone.verify import NOT_YET_CHECKED
+
+    lines.append("not yet checked: " + "; ".join(NOT_YET_CHECKED))
+    badge = report.badge
+    lines.append(f"badge: {badge.text} ({badge.reason})")
+    if report.full:
+        lines.append("the clone holds" if report.ok else "the clone does not hold")
+    else:
+        lines.extend(f"not checked: {item}" for item in report.skipped)
+        lines.append(
+            "the ticks after the checkpoint hold; this is not a full verify"
+            if report.ok
+            else "the ticks after the checkpoint do not hold"
+        )
     return "\n".join(lines)
 
 
@@ -1266,6 +1686,7 @@ def _cmd_clone_verify(args: argparse.Namespace) -> int:
             through=args.through,
             bundle_dir=args.bundle,
             state_dir=args.state_dir,
+            from_checkpoint=args.from_checkpoint,
         )
         if report.ok:
             return report.as_document(), _verify_text(report), 0, ""
@@ -1288,7 +1709,8 @@ def _try_text(report: Any) -> str:
         if report.bundle is None
         else f"bundle {printable(report.bundle)}"
     )
-    lines = [f"{world}; genesis {report.genesis}, G {report.g}"]
+    sized = "" if report.scale is None else f", --scale {report.scale}"
+    lines = [f"{world}; genesis {report.genesis}, G {report.g}{sized}"]
     for tick in report.ticks:
         counts = "  ".join(f"{printable(name)} +{count}" for name, count in tick.counts.items())
         midnight = "T00:00:00Z"
@@ -1324,11 +1746,14 @@ def _try_usage(args: argparse.Namespace) -> Optional[str]:
     if args.save is not None and args.watch:
         return "--save writes the demo world and runs nothing; watch the saved bundle afterwards"
     if args.save is not None and (
-        args.ticks is not None or args.rows is not None or args.tick is not None
+        args.ticks is not None
+        or args.rows is not None
+        or args.tick is not None
+        or args.scale is not None
     ):
         return (
-            "--save writes the demo world and runs nothing, so --ticks, --rows and --tick do "
-            "not apply to it"
+            "--save writes the demo world and runs nothing, so --ticks, --rows, --tick and "
+            "--scale do not apply to it"
         )
     if args.watch and args.bundle is None:
         return "--watch needs a bundle to watch; write the demo out first with --save DIR"
@@ -1364,6 +1789,7 @@ def _cmd_clone_try(args: argparse.Namespace) -> int:
             rows=_TRY_ROWS if args.rows is None else args.rows,
             tick_ms=parse_tick(_TRY_TICK if args.tick is None else args.tick),
             profile=args.profile,
+            scale=args.scale,
         )
         return report.as_document(), _try_text(report)
 
@@ -1427,6 +1853,7 @@ def _watch(args: argparse.Namespace) -> int:
             rows=_TRY_ROWS if args.rows is None else args.rows,
             tick_ms=tick_ms,
             profile=args.profile,
+            scale=args.scale,
             show=show,
             refused=refused,
         )
@@ -1716,3 +2143,473 @@ def _cmd_clone_gc(args: argparse.Namespace) -> int:
         return report.as_document(), _gc_text(report)
 
     return _guarded(args, "clone-gc", work)
+
+
+def _add_prove_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone prove`` to *clone_sub*."""
+    prove_p = clone_sub.add_parser(
+        "prove",
+        help="give a proof about a clone's tree head, or check one",
+        description=(
+            "Prove something about a clone's tree head, in a document that anyone can check "
+            "without the clone, or check such a document. --leaf TICK gives an inclusion proof: "
+            "the leaf of that tick is in the tree over the clone's committed leaves (tick 0 is "
+            "genesis). --consistent-from TICK gives a consistency proof: the head at that tick is "
+            "a prefix of the clone's head now, so a clone that has gone on has kept every tick it "
+            "had. Both print the document, canonical JSON, and read the clone without writing to "
+            "it. --check FILE checks a document. A check says whether the document agrees with "
+            "itself, and the report says which of its facts a trusted source settled: the head it "
+            "reaches, the head a consistency proof starts from, and the tick it ends at (a path "
+            "does not fix that tick, so it is the document's claim until a source gives it). The "
+            "sources are the clone (whose id the document must carry), --head and --old-head, and "
+            "--checkpoint, a signed head from clone head, with the --trust-key that signed it and "
+            "the origin the document's clone has, or --origin. Every source given is checked, "
+            "and none replaces another; --head and --checkpoint are two ways to name the head, "
+            "so they are not given together. Exit 0 when the document holds and reaches each source "
+            "given; exit 1 when it does not, when FILE is a link or too big, and for a clone "
+            "directory that does not hold or is missing (FLX-3408); exit 2 for a tick the clone "
+            "does not have, a FILE that is missing and a mix of arguments that has no meaning."
+        ),
+    )
+    prove_p.add_argument(
+        "clone",
+        nargs="?",
+        help="the clone directory (needed to give a proof; with --check, it anchors the document)",
+    )
+    mode = prove_p.add_mutually_exclusive_group(required=True)
+    mode.add_argument(
+        "--leaf",
+        type=int,
+        default=None,
+        metavar="TICK",
+        help="give the proof that the leaf of this tick is in the clone's tree head",
+    )
+    mode.add_argument(
+        "--consistent-from",
+        type=int,
+        default=None,
+        metavar="TICK",
+        help="give the proof that the head at this tick is a prefix of the clone's head now",
+    )
+    mode.add_argument(
+        "--check",
+        default=None,
+        metavar="FILE",
+        help="check the proof document in FILE",
+    )
+    prove_p.add_argument(
+        "--head",
+        type=_proof_head_type,
+        default=None,
+        metavar="SHA256",
+        help="the head the document must reach (an inclusion proof's head, a consistency proof's new head)",
+    )
+    prove_p.add_argument(
+        "--old-head",
+        type=_proof_head_type,
+        default=None,
+        metavar="SHA256",
+        help="the head a consistency proof must start from",
+    )
+    prove_p.add_argument(
+        "--checkpoint",
+        default=None,
+        metavar="FILE",
+        help="a signed head (clone head --signing-key) that gives the head and the tick the document must reach; needs --trust-key",
+    )
+    prove_p.add_argument(
+        "--origin",
+        default=None,
+        metavar="NAME",
+        help="the origin and key name --checkpoint must carry (default: the one the document's clone has)",
+    )
+    prove_p.add_argument(
+        "--trust-key",
+        type=_trust_key_type,
+        default=None,
+        metavar="FILE",
+        help="file holding the 32-byte ed25519 public key (raw or hex) that signed --checkpoint",
+    )
+    _add_json_flag(prove_p)
+    prove_p.set_defaults(stage_name="clone-prove")
+
+
+def _add_head_parser(
+    clone_sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
+) -> None:
+    """Add ``fluxsim clone head`` to *clone_sub*."""
+    head_p = clone_sub.add_parser(
+        "head",
+        help="print a clone's tree head, signed as a checkpoint, or check a signed one",
+        description=(
+            "Print the clone's tree head and the tick it is through. With --signing-key, print it "
+            "as a signed checkpoint in the C2SP formats (tlog-checkpoint inside a signed-note, "
+            "Ed25519): the origin line names the clone, then the number of leaves (the committed "
+            "tick plus one) and the root. The origin is also the name of the key: "
+            "flux-clone/ and the clone's id unless --origin gives another. The note is printed as "
+            "it is, so it can be saved and given to a reader; with --json it comes with the "
+            "verifier key text and the public key, which a reader gives back as --trust-key. "
+            "--check FILE checks a signed head against --trust-key, the public key a reader trusts, "
+            "and prints the checkpoint it holds. Given the clone, it also checks that the origin "
+            "is the clone's (or --origin) and that the clone has the head the note signed at that "
+            "size; without the clone the origin is the note's own and is not compared with "
+            "anything. Exit 0 when the head was printed or the note checks; exit 1 when a note "
+            "does not, or does not match the clone, and for a clone directory that does not hold "
+            "or is missing (FLX-3408); exit 2 for arguments that have no meaning, such as --check "
+            "without --trust-key."
+        ),
+    )
+    head_p.add_argument(
+        "clone",
+        nargs="?",
+        help="the clone directory (needed to print a head; with --check, it is compared with the note)",
+    )
+    head_p.add_argument(
+        "--signing-key",
+        type=_signing_key_type,
+        default=None,
+        metavar="FILE",
+        help="file holding the 32-byte ed25519 seed (raw or hex) to sign the head with",
+    )
+    head_p.add_argument(
+        "--origin",
+        default=None,
+        metavar="NAME",
+        help="the origin line and key name to sign under, or the one --check must find (default: the clone's)",
+    )
+    head_p.add_argument(
+        "--check",
+        default=None,
+        metavar="FILE",
+        help="check the signed head in FILE",
+    )
+    head_p.add_argument(
+        "--trust-key",
+        type=_trust_key_type,
+        default=None,
+        metavar="FILE",
+        help="file holding the 32-byte ed25519 public key (raw or hex) the note must be signed with",
+    )
+    _add_json_flag(head_p)
+    head_p.set_defaults(stage_name="clone-head")
+
+
+def _prove_usage(message: str) -> Exception:
+    from flux_engine.clone.run import CloneUsageError
+
+    return CloneUsageError(message)
+
+
+def _proof_head_type(value: str) -> str:
+    """:func:`_digest_type` for the head flags of ``clone prove``: its refusal names a head, not a digest."""
+    try:
+        return _digest_type(value)
+    except argparse.ArgumentTypeError as error:
+        raise argparse.ArgumentTypeError(str(error).replace("--assert-digest", "a head")) from None
+
+
+def _read_proof_file(path: str) -> bytes:
+    """The bytes of a document or a note: a regular file, read from the file that was opened, bounded."""
+    from flux_engine import safeio
+    from flux_engine.clone import prove
+    from flux_engine.core.errors import FluxError
+
+    try:
+        data = safeio.read_bytes_nofollow(path, prove.MAX_BYTES + 1)
+    except FluxError:
+        raise
+    except OSError as error:
+        raise _prove_usage(f"{path}: {error.strerror or error}") from error
+    if len(data) > prove.MAX_BYTES:
+        raise prove.ProofError(f"{path} is more than {prove.MAX_BYTES} bytes")
+    return data
+
+
+def _open_leaves(path: str) -> Tuple[List[bytes], str]:
+    """The committed leaves and the id of the clone at *path*, read without taking the writer lock."""
+    from flux_engine.clone.directory import CloneDirectory
+
+    with CloneDirectory.open(path) as directory:
+        return directory.leaves(), directory.clone_id
+
+
+def _clone_head_at(leaves: Sequence[bytes], tick: Any) -> str:
+    from flux_engine.clone import leaf as leaf_mod
+    from flux_engine.clone import prove
+
+    if isinstance(tick, bool) or not isinstance(tick, int) or not 0 <= tick < len(leaves):
+        raise prove.ProofError(f"the clone has not reached tick {tick}")
+    return leaf_mod.head(leaves[: tick + 1])
+
+
+def _cmd_clone_prove(args: argparse.Namespace) -> int:
+    def work() -> Tuple[Dict[str, Any], str, int, str]:
+        from flux_engine.clone import prove
+
+        checking = args.check is not None
+        if not checking and (
+            args.head is not None
+            or args.old_head is not None
+            or args.checkpoint is not None
+            or args.trust_key is not None
+            or args.origin is not None
+        ):
+            raise _prove_usage(
+                "--head, --old-head, --checkpoint, --trust-key and --origin anchor a document; "
+                "they go with --check"
+            )
+        if args.clone is None and not checking:
+            raise _prove_usage("giving a proof needs the clone directory")
+        if (args.checkpoint is None) != (args.trust_key is None):
+            raise _prove_usage("--checkpoint and --trust-key go together")
+        if args.origin is not None and args.checkpoint is None:
+            raise _prove_usage("--origin names the origin of --checkpoint; it goes with it")
+        if args.head is not None and args.checkpoint is not None:
+            raise _prove_usage("give one anchor for the head: --head or --checkpoint")
+
+        if not checking:
+            leaves, made_of = _open_leaves(args.clone)
+            tick = args.leaf if args.leaf is not None else args.consistent_from
+            try:
+                document = (
+                    prove.inclusion_document(leaves, made_of, tick)
+                    if args.leaf is not None
+                    else prove.consistency_document(leaves, made_of, tick)
+                )
+            except prove.ProofUsageError as error:
+                raise _prove_usage(str(error)) from error
+            return document, prove.document_text(document), 0, ""
+
+        try:
+            document = prove.read_document(_read_proof_file(args.check))
+            kind = prove.kind_of(document)
+            if kind == "inclusion" and args.old_head is not None:
+                raise _prove_usage(
+                    "--old-head is the start of a consistency proof; this is an inclusion proof"
+                )
+            held: Optional[List[bytes]] = None
+            clone_id: Optional[str] = None
+            if args.clone is not None:
+                held, clone_id = _open_leaves(args.clone)
+            checkpoint = None
+            if args.checkpoint is not None:
+                try:
+                    name = (
+                        args.origin if args.origin is not None else prove.document_origin(document)
+                    )
+                    note = _read_proof_file(args.checkpoint)
+                    checkpoint = prove.verify_signed_head(note, args.trust_key, name=name)
+                except prove.ProofError as error:
+                    return (
+                        {"ok": False, "reason": str(error)},
+                        "",
+                        1,
+                        f"the checkpoint does not hold: {error}",
+                    )
+            return _check_proof(document, kind, args, checkpoint, held, clone_id)
+        except prove.ProofError as error:
+            return {"ok": False, "reason": str(error)}, "", 1, f"the proof does not hold: {error}"
+
+    return _guarded(args, "clone-prove", work, args.clone)
+
+
+def _check_proof(
+    document: Dict[str, Any],
+    kind: str,
+    args: argparse.Namespace,
+    checkpoint: Any,
+    leaves: Optional[List[bytes]],
+    clone_id: Optional[str],
+) -> Tuple[Dict[str, Any], str, int, str]:
+    """Check *document* alone, then against every anchor given: each one is checked, none replaces another."""
+    from flux_engine.clone import prove
+
+    inclusion = kind == "inclusion"
+    check = prove.verify_inclusion_document if inclusion else prove.verify_consistency_document
+    end = "throughTick" if inclusion else "newTick"
+    end_key = "through" if inclusion else "new_tick"
+    head = check(document).head
+    head_by: List[str] = []
+    ticks_by: List[str] = []
+    old_by: List[str] = []
+
+    def against(label: str, **facts: Any) -> None:
+        try:
+            got = check(document, **facts)
+        except prove.ProofError as error:
+            raise prove.ProofError(f"{label}: {error}") from error
+        for found, settled in (
+            (head_by, got.anchored),
+            (ticks_by, got.ticks_fixed),
+            (old_by, got.old_anchored),
+        ):
+            if settled:
+                found.append(label)
+
+    if leaves is not None:
+        if document["cloneId"] != clone_id:
+            raise prove.ProofError(
+                f"the document is of clone {document['cloneId']}, and this clone is {clone_id}"
+            )
+        reached = document[end]
+        facts: Dict[str, Any] = {
+            "head" if inclusion else "new_head": _clone_head_at(leaves, reached),
+            end_key: reached,
+        }
+        if not inclusion:
+            facts.update(
+                old_head=_clone_head_at(leaves, document["oldTick"]), old_tick=document["oldTick"]
+            )
+        against("the clone", **facts)
+    if args.head is not None or args.old_head is not None:
+        facts = {"head" if inclusion else "new_head": args.head}
+        if not inclusion:
+            facts["old_head"] = args.old_head
+        against("--head" if args.head is not None else "--old-head", **facts)
+    if checkpoint is not None:
+        against(
+            "the checkpoint",
+            **{"head" if inclusion else "new_head": checkpoint.head, end_key: checkpoint.tick},
+        )
+
+    tick = document["tick"] if inclusion else document["oldTick"]
+    artifacts: Dict[str, Any] = {
+        "ok": True,
+        "kind": kind,
+        "head": head,
+        "anchored": bool(head_by),
+        "ticksConfirmed": bool(ticks_by),
+        "anchors": sorted(set(head_by + ticks_by + old_by)),
+    }
+    if inclusion:
+        said = f"the leaf of tick {tick} is in the tree through tick {document[end]}"
+    else:
+        artifacts["oldAnchored"] = bool(old_by)
+        said = f"the head at tick {tick} is a prefix of the head at tick {document[end]}"
+    lines = [f"the {kind} proof holds: {said}, head {head}"]
+    lines.append(
+        "head: "
+        + (
+            f"matched against {_and(head_by)}"
+            if head_by
+            else "the document's own; nothing trusted was given"
+        )
+    )
+    if not inclusion:
+        lines.append(
+            "old head: "
+            + (
+                f"matched against {_and(old_by)}"
+                if old_by
+                else "the document's own; nothing trusted was given"
+            )
+        )
+    lines.append(
+        f"tick {document[end]}: "
+        + (
+            f"confirmed by {_and(ticks_by)}"
+            if ticks_by
+            else "the document's claim; a path does not fix it, and only the clone or a signed head does"
+        )
+    )
+    return artifacts, "\n".join(lines), 0, ""
+
+
+def _and(labels: Sequence[str]) -> str:
+    return " and ".join(labels)
+
+
+def _cmd_clone_head(args: argparse.Namespace) -> int:
+    def work() -> Tuple[Dict[str, Any], str, int, str]:
+        from flux_engine.clone import prove
+
+        if args.check is None and args.trust_key is not None:
+            raise _prove_usage("--trust-key checks a signed head; it goes with --check")
+        if args.check is not None:
+            if args.signing_key is not None:
+                raise _prove_usage("--check reads a signed head, and --signing-key makes one")
+            if args.trust_key is None:
+                raise _prove_usage(
+                    "--check needs --trust-key, the public key the note must verify with"
+                )
+        elif args.clone is None:
+            raise _prove_usage("printing a head needs the clone directory")
+        elif args.origin is not None and args.signing_key is None:
+            raise _prove_usage(
+                "--origin names the key a head is signed under; it goes with --signing-key"
+            )
+
+        if args.check is not None:
+            try:
+                held: Optional[List[bytes]] = None
+                clone_id: Optional[str] = None
+                if args.clone is not None:
+                    held, clone_id = _open_leaves(args.clone)
+                name = args.origin
+                if name is None and clone_id is not None:
+                    name = prove.origin_of(clone_id)
+                note = _read_proof_file(args.check)
+                checkpoint = prove.verify_signed_head(note, args.trust_key, name=name)
+                if held is not None and _clone_head_at(held, checkpoint.tick) != checkpoint.head:
+                    raise prove.ProofError(
+                        f"the clone's head at tick {checkpoint.tick} is not the head the note signed"
+                    )
+            except prove.ProofError as error:
+                return (
+                    {"ok": False, "reason": str(error)},
+                    "",
+                    1,
+                    f"the signed head does not hold: {error}",
+                )
+            artifacts: Dict[str, Any] = {
+                "ok": True,
+                "origin": checkpoint.origin,
+                "tick": checkpoint.tick,
+                "size": checkpoint.size,
+                "head": checkpoint.head,
+                "matchesClone": held is not None,
+            }
+            text = (
+                f"signed head: {checkpoint.origin}, through tick {checkpoint.tick} "
+                f"({checkpoint.size} leaves), head {checkpoint.head}"
+            )
+            text += (
+                f"\nthe clone has this head at that tick, and the origin is {checkpoint.origin}"
+                if held is not None
+                else "\nnot compared with a clone: give the clone directory to check the origin and the head"
+            )
+            return artifacts, text, 0, ""
+
+        leaves, clone_id = _open_leaves(args.clone)
+        from flux_engine.clone import leaf as leaf_mod
+
+        head = leaf_mod.head(leaves)
+        facts: Dict[str, Any] = {
+            "cloneId": clone_id,
+            "tick": len(leaves) - 1,
+            "size": len(leaves),
+            "head": head,
+        }
+        if args.signing_key is None:
+            facts["origin"] = prove.origin_of(clone_id)
+            return (
+                facts,
+                f"head {head} through tick {facts['tick']} ({facts['size']} leaves)",
+                0,
+                "",
+            )
+        try:
+            signed = prove.signed_head(leaves, clone_id, args.signing_key, origin=args.origin)
+        except prove.ProofUsageError as error:
+            raise _prove_usage(str(error)) from error
+        facts.update(
+            origin=signed.origin,
+            note=signed.note.decode("utf-8"),
+            verifierKey=signed.verifier_key,
+            publicKey=signed.public_key.hex(),
+        )
+        return facts, signed.note.decode("utf-8").removesuffix("\n"), 0, ""
+
+    return _guarded(args, "clone-head", work, args.clone)

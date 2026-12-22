@@ -20,7 +20,7 @@ name = "flux-stats"
 # one's files at the tag's version. scripts/release_guard.py refuses a tag that
 # this version disagrees with, and a tree whose engine requirement does not
 # admit this version.
-version = "0.16.0"
+version = "0.19.0"
 description = "FLUX statistics: one definition per statistic, the record reader, the fixed-point grid they are compared on, and the profile document reader, on the Python standard library alone."
 readme = "README.md"
 # One release below the engine's floor, on purpose: the profiler that imports
@@ -94,6 +94,8 @@ addopts = "-q --strict-markers"
 markers = [
   "unit: Unit tests (fast, no I/O)",
   "property: Property-based tests (hypothesis)",
+  "slow: Tests that take significant time (>5s)",
+  "nightly: The oracles at their full draw counts, run by the nightly tier (FLUX_STATS_NIGHTLY=1)",
 ]
 
 # The weekly mutation run of this package's numeric modules, driven from this

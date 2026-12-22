@@ -22,6 +22,7 @@ from flux_engine.cli._args import (
     _add_jobs,
     _add_json_flag,
     _add_max_rows,
+    _add_max_slice_bytes,
     _add_profile,
     _add_scale,
     _add_sink,
@@ -106,6 +107,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         metavar="EXPOSE_ID=file://PATH",
         help=_SLICE_HELP,
     )
+    _add_max_slice_bytes(run_p)
     run_p.add_argument(
         "--update-golden",
         action="store_true",
@@ -170,6 +172,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 ship=args.ship,
                 out_dir=args.out_dir,
                 committed_slice=_kv_pairs(args.committed_slice),
+                max_slice_bytes=args.max_slice_bytes,
                 update_golden=args.update_golden,
                 reason=args.reason,
                 allow_declared_baseline_drift=args.allow_declared_baseline_drift,

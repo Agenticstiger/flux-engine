@@ -5,8 +5,10 @@ type: software
 authors:
   - name: "The FLUX Project authors"
 repository-code: "https://github.com/Agenticstiger/flux-engine"
-version: "0.16.0"
-date-released: "2026-12-07"
+repository-artifact: "https://pypi.org/project/flux-sim-engine/"
+url: "https://agenticstiger.github.io/flux/engine/"
+version: "0.19.0"
+date-released: "2026-12-21"
 license: Apache-2.0
 abstract: "The runtime for FLUX bundles: deterministic, governed simulation under a referenced FLUID contract."
 keywords:

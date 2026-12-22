@@ -158,8 +158,14 @@ The engine does not own the FLUID schema or the FLUX schema. It depends on the p
 
 The engine publishes to no platform by itself, and to a Kafka topic only when you pass `--sink kafka:...`. It writes NDJSON files in a run directory and an evidence pack, and it delivers rows to the sinks you name with `--sink`: Parquet, Arrow IPC, ADBC databases, Iceberg, Delta, object stores and Kafka. Nothing leaves the machine unless you name a target; see [offline](./offline.md).
 
-The contract's `binding` block is read for one thing: the first value of `binding.location` names the output dataset in `lineage.ndjson`. Here that is `billing.payment-recovery.v1`. The `platform` value is not read.
+The contract's `binding` block is read for one thing: the first value of `binding.location` names the output dataset in `lineage.ndjson`, without the user information or credential it carries (a location that holds one the name cannot drop names the expose by its id instead). Here that is `billing.payment-recovery.v1`. The `platform` value is not read.
 
 From FLUID 0.7.7 on, the engine reads a contract's primary and foreign keys from the contract, refuses one that does not resolve, and refuses a Simulation that restates one. The emits a Simulation generates from statistics (those with a `fidelity` block) are generated together: every key is laid out from the row index, so none repeats, and every foreign key takes a key its parent's rows hold ([KERNEL-SPEC.md](../spec/KERNEL-SPEC.md) §8.2). A relationship whose target is not generated from statistics in the same Simulation is refused ([FLX-3403](../reference/errors/FLX-3403.md)). An emit without a `fidelity` block still takes its rows from the run's moments. [Using the seam](../how-to/use-the-fluid-seam.md#keys-from-the-contract) shows a contract with keys.
 
 For more, see [using the seam](../how-to/use-the-fluid-seam.md) and [the evidence pack](./the-evidence-pack.md).
+
+## Read next
+
+- [Use the FLUID seam](../how-to/use-the-fluid-seam.md): change a contract and keep the pinned digest honest.
+- [Sample a contract](../how-to/sample-a-contract.md): make a few thousand rows in the shape of a contract, from the contract alone.
+- [Architecture and patterns](./architecture.md): how the seam fits with the other parts.

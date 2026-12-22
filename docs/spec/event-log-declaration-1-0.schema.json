@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agenticstiger.github.io/flux/engine/spec/event-log-declaration/1-0-0/FluxEventLogDeclaration.json",
+  "title": "FLUX event log declaration, format 1-0-0",
+  "description": "The question the owner asks of an event log: per object type, the pairs of activities whose direct succession on one object is counted (ADR 0050). It holds text only: a number anywhere in it is refused by the reader. The reader also refuses an object type twice, an edge twice, and two spellings of one name that differ only in Unicode form, which a schema cannot say.",
+  "type": "object",
+  "required": [
+    "_schemaURL",
+    "objectTypes"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "_schemaURL": {
+      "const": "https://agenticstiger.github.io/flux/engine/spec/event-log-declaration/1-0-0/FluxEventLogDeclaration.json"
+    },
+    "objectTypes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "edges"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "An object type of the log."
+          },
+          "edges": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "items": {
+              "type": "object",
+              "required": [
+                "from",
+                "to"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256,
+                  "description": "The activity that comes first."
+                },
+                "to": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256,
+                  "description": "The activity that comes straight after it."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

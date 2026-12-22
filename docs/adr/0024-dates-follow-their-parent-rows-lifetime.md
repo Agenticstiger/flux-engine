@@ -301,9 +301,13 @@ below the bar with the share it holds on.
 - A bundle that declares none of the four keys keeps every byte and every digest under both kernels. A
   golden pins a bundle with two date columns and a relationship, its digests computed with the code of
   origin/main, and the same bundle with the keys, whose rows move.
-- A date set here is drawn row by row after the row's cells, as every rule over a link is, so the column
-  path of kernel `0.2.0` keeps drawing the cells and its rows are the per-row path's, which a test
-  compares for each construct.
+- A date set here is drawn after the row's cells, as every rule over a link is. The column path of
+  kernel `0.2.0` draws the cells. A date within the lifetime of one link, with no offset, rates or
+  target, is then set for the whole slice at once; any other is set row by row. A slice set at once
+  reads its parents' lifetimes from the parent emit when the run made that emit whole in the same
+  process, or when the pool made it in slices (the amendment of 2026-12-21), and makes the parent rows
+  it reaches otherwise. Its rows are the per-row path's either way,
+  which a test compares for each construct.
 - A child of a parent whose lifetime lies before the window is dated inside that lifetime, so outside
   the window. Picking such a parent at all is a matter of how many children a parent has, which the
   record on temporal rates takes up.
@@ -416,7 +420,7 @@ whose contract declares a range are counted against it (NULL is never outside; n
 rule has it (`>= 2001-01-01 and < 2006-01-01`, or `>= 2024-01-01` alone), while the `plan` note names the
 inclusive ends drawn (2001-01-01 to 2005-12-31):
 
-```
+```text
   ranges: <expose>.<column>: <n> of <rows> rows are outside the declared range (<range>)
 ```
 
@@ -471,7 +475,6 @@ entities of a parent that closed before that day had no room, which `plan` refus
   one version, `FLX-3403` names the range's first day beside the parents' lifetimes and says to widen the range.
 - **What moves.** A bundle whose only range on a history was such an entry's no longer records `rangeSetters`, and
   its versions keep the first starts they had before the amendment above. No released version held such a range.
-
 
 ## Amendment of 2026-11-26: a snapshot whose history sets both dates takes no lifetime
 
@@ -577,8 +580,6 @@ plan reads the first and last edges as its range (`declared_bounds`). The wideni
   a bins-only date is not widened past it, or past the days a derive over the column keeps in range, and its entry is
   left out as for a declared range.
 - **What does not move.** A bins-only column no entry asks to widen declares no `range`, and keeps its bytes.
-
-
 
 ## Amendment of 2026-11-26: `init` declares the contract's range on an order lifetime's end
 
@@ -689,3 +690,41 @@ check's lifetime where it carried none; a pair with a readable order keeps its b
 
 A pair that gives no usable duration writes a lifetime with its start only, and its order named that start, so the
 order is read and is not listed as unused.
+
+## Amendment of 2026-12-21: a pool's children read their parents' lifetimes from files
+
+### Context
+
+A run with workers cuts each emit into slices that go to one pool together. The slices of a child whose
+dates fall within a parent's lifetime each made the parent rows their picks reach, a second time and a
+third for a chain, because no process held the parent emit's rows: the workers hold slices, and the
+amendment above keeps a table only where one process made the whole emit. On the chain of four related
+tables with dates, about two thirds of a worker's time was spent making parent rows.
+
+### Decision
+
+- **Two phases.** When a parent emit and a child that reads its lifetimes are both worth workers, the
+  parent's slices hand back, with their framed lines, the two columns each child reads (18 bytes a row).
+  The run's own process puts them together in slice order, so that the order in which workers finish
+  changes nothing, and the child's slices are cut only then. A chain is cut level by level: the run starts
+  an emit whose parents are all in each time it next looks, which is between emits and when the join of
+  that emit asks, never while it waits on the join of an earlier one, so a child can wait for the emit
+  the run is on. The join still reads each emit in declared order, so a refusal is the one a single process
+  gives, and a parent that refused or whose worker stopped gives its child no table.
+- **The table travels as files.** The table is written as `.npy` files (`flux_engine/generator/lifetime_files.py`)
+  into a directory made for the pool (`flux-pool-*`, mode `0700`, its files `0600`), held by the same lock and
+  swept by the same sweep as a clone's scratch directory (`flux_engine/stages/_scratch.py`, which the clone's
+  scratch module now uses too), and removed when the pool shuts down, however the run ended. A worker maps
+  the files read-only, checks that each holds `int64` or `bool` values, one for each row of the parent
+  plan, and keeps the mapping where the amendment above keeps a table. A mapped table is shared by the
+  file system, costs the worker no memory of its own and counts nothing against the 64 MiB the run
+  keeps. The paths a worker reads are those in the slice it was handed, made by the process that started
+  the pool.
+- **What does not change.** The rows, the bytes and the digests are those of one job. Wherever a table
+  cannot be made or mapped (a `--shard` run, which makes a range of every emit, a parent the rows' path
+  makes, a table over the bound, a directory that cannot be made, a file that fails its check) the child
+  makes the parent rows as before. A parent made whole in the run's own process while its child is in the
+  pool is not given to the workers, and its children make those parent rows.
+- **Limits.** A child is cut when the run next looks, between emits and when the join of that emit asks, so
+  it can wait for the emit the run is on, and a chain is cut level by level. A parent small enough to be made
+  whole in the run's own process is not given to the workers: its children's slices make those parent rows.

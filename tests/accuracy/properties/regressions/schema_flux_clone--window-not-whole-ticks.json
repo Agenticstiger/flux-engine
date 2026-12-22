@@ -1,0 +1,19 @@
+{
+  "baseSeed": 0,
+  "input": {
+    "clock": {
+      "tick": "P1DT12H"
+    },
+    "clone": {
+      "streams": [
+        "payment_recovery_moment"
+      ]
+    },
+    "expect": {
+      "refused": "is not a whole number of ticks"
+    }
+  },
+  "note": "no window means P7D, which a tick of a day and a half does not divide",
+  "property": "schema_flux_clone",
+  "tier": "hand-written"
+}

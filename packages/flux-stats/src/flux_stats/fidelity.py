@@ -31,6 +31,13 @@ histogram's follow (ADR 0012): it is then formed and compared as the bin that
 holds its order statistic, by ``quantile/2``, and
 :func:`definition_for_property` is where a property's definition is picked.
 
+A block may also declare statistics over a **relationship** of its expose
+(``relationships``, ADR 0011 step 3, SEAM-FIDELITY-SPEC section 2). Those cannot be
+checked from the expose alone: they name a FLUID relationship, an invariant of
+the contract and a column of the parent expose. The caller hands those facts
+in as ``relations`` (:class:`RelationsSchema`), and a block that declares a
+relationship without them is refused.
+
 Nothing here computes a digest, a margin or a statistic: those are
 the engine's fidelity compiler and its boundary's statistic module. This
 module answers one
@@ -69,10 +76,29 @@ from enum import Enum
 from fractions import Fraction
 from functools import partial
 from types import MappingProxyType
-from typing import Any, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple, runtime_checkable
+from typing import (
+    Any,
+    Dict,
+    FrozenSet,
+    List,
+    Mapping,
+    Optional,
+    Protocol,
+    Sequence,
+    Tuple,
+    runtime_checkable,
+)
 
 from flux_stats.definitions import bin_index
 from flux_stats.errors import ErrorCode, FluxError, register
+from flux_stats.expressions import (
+    DIFFERENCE,
+    EXPRESSION_FORMS,
+    RATIO,
+    encoded_edges,
+    expression_bin,
+    expression_value,
+)
 from flux_stats.fixedpoint import DEFAULT_FRACTIONAL_BITS, FLX_5005, Grid, Interval
 from flux_stats.rank_correlation import KENDALL_TAU, SPEARMAN_RHO
 from flux_stats.reading import (
@@ -89,6 +115,7 @@ from flux_stats.reading import (
     parse_date_days,
     parse_rfc3339_ms,
     read_column,
+    read_day_gaps,
     read_pairs,
 )
 from flux_stats.registry import (
@@ -113,22 +140,34 @@ __all__ = [
     "Budget",
     "ColumnDeclaration",
     "ColumnKind",
+    "DIFFERENCE",
     "DeclaredExpose",
+    "EXPRESSION_FORMS",
     "Encoding",
     "ExposeSchema",
+    "ExpressionDeclaration",
     "FidelityBlock",
     "FailureAction",
     "NullPolicy",
     "PropertyDeclaration",
     "PropertyKind",
     "RANK_MEASURES",
+    "RATIO",
     "RecordsRange",
+    "RelationsSchema",
+    "RelationshipDeclaration",
+    "RelationshipSchema",
+    "RuleDeclaration",
     "Tolerance",
     "ToleranceKind",
     "ValueDomain",
     "declared_enum_values",
+    "declared_value_domain",
     "definition_for_property",
+    "encoded_edges",
     "expose_from_contract",
+    "expression_bin",
+    "expression_value",
     "is_date_type",
     "bin_group_keys",
     "is_link_key",
@@ -437,6 +476,40 @@ class ExposeSchema(Protocol):
         """
 
 
+@runtime_checkable
+class RelationshipSchema(Protocol):
+    """One FLUID relationship of the child expose, as a ``relationships`` entry needs it.
+
+    Structural, as :class:`ExposeSchema` is: the seam's compiled contract can
+    supply it, and a test supplies a two-line stand-in.
+    """
+
+    @property
+    def to(self) -> str:
+        """The id of the parent expose the relationship points at."""
+
+    @property
+    def parent_column_types(self) -> Mapping[str, str]:
+        """The parent expose's column name -> the contract's own type spelling."""
+
+
+@runtime_checkable
+class RelationsSchema(Protocol):
+    """What a contract says about a child expose beyond its own columns.
+
+    The facts a ``relationships`` entry is checked against that
+    :class:`ExposeSchema` does not carry: the expose's FLUID relationships and
+    the ids of its contract's invariants (EXPR-SPEC-2 section 1).
+    """
+
+    def relationship(self, name: str) -> Optional[RelationshipSchema]:
+        """The expose's relationship named *name*, or ``None`` when it declares none."""
+
+    @property
+    def invariant_ids(self) -> FrozenSet[str]:
+        """The ids of the child expose's contract invariants."""
+
+
 @dataclass(frozen=True)
 class DeclaredExpose:
     """An expose read straight from a parsed FLUID contract document.
@@ -632,6 +705,7 @@ class PropertyKind(str, Enum):
     QUANTILE = "quantile"
     LEVEL_HISTOGRAM = "levelHistogram"
     RANK_CORRELATION = "rankCorrelation"
+    DAYS_BETWEEN = "daysBetween"
 
 
 class ToleranceKind(str, Enum):
@@ -679,6 +753,7 @@ _TOLERANCE_KINDS: Mapping[PropertyKind, Tuple[ToleranceKind, ...]] = MappingProx
         PropertyKind.QUANTILE: (ToleranceKind.ABSOLUTE,),
         PropertyKind.LEVEL_HISTOGRAM: (ToleranceKind.DISTANCE,),
         PropertyKind.RANK_CORRELATION: (ToleranceKind.ABSOLUTE,),
+        PropertyKind.DAYS_BETWEEN: (ToleranceKind.DISTANCE,),
     }
 )
 
@@ -695,6 +770,7 @@ _COLUMN_KINDS: Mapping[PropertyKind, ColumnKind] = MappingProxyType(
         PropertyKind.QUANTILE: ColumnKind.RANGE,
         PropertyKind.LEVEL_HISTOGRAM: ColumnKind.SUPPORT,
         PropertyKind.RANK_CORRELATION: ColumnKind.RANGE,
+        PropertyKind.DAYS_BETWEEN: ColumnKind.RANGE,
     }
 )
 
@@ -1089,6 +1165,46 @@ class PropertyDeclaration:
 
 
 @dataclass(frozen=True)
+class RuleDeclaration:
+    """One ``rules`` entry of a relationship: an invariant's share, and how close it must be."""
+
+    #: An invariant id of the child expose's contract.
+    rule: str
+    #: Parsed as a ``levelHistogram``'s tolerance.
+    tolerance: Tolerance
+
+
+@dataclass(frozen=True)
+class ExpressionDeclaration:
+    """One ``expressions`` entry of a relationship: a column less, or over, a parent column."""
+
+    #: ``"difference"`` or ``"ratio"``.
+    form: str
+    #: A column of the child expose.
+    column: str
+    #: A column of the parent expose.
+    parent: str
+    #: The edges, held as a ``marginalHistogram`` property holds its own.
+    bins: Tuple[Fraction, ...]
+    #: Parsed as a ``marginalHistogram``'s tolerance.
+    tolerance: Tolerance
+
+    def edges(self, grid: Grid) -> Tuple[int, ...]:
+        """The edges on *grid*, as :func:`expression_bin` reads them."""
+        return encoded_edges(self.bins, grid)
+
+
+@dataclass(frozen=True)
+class RelationshipDeclaration:
+    """One ``relationships`` entry: the statistics a block declares over one relationship."""
+
+    #: ``semantics.relationships[].name`` of the child expose.
+    relationship: str
+    rules: Tuple[RuleDeclaration, ...]
+    expressions: Tuple[ExpressionDeclaration, ...]
+
+
+@dataclass(frozen=True)
 class Budget:
     """``budget: { maxChecksPerState: 20, maxStateAge: P30D }`` (§2)."""
 
@@ -1115,6 +1231,8 @@ class FidelityBlock:
     properties: Tuple[PropertyDeclaration, ...]
     budget: Budget
     failure_action: FailureAction
+    #: The relationships the block declares statistics over, in declaration order.
+    relationships: Tuple[RelationshipDeclaration, ...] = ()
 
     @property
     def grid(self) -> Grid:
@@ -1145,7 +1263,15 @@ class FidelityBlock:
 # The parser
 # ---------------------------------------------------------------------------
 
-_BLOCK_KEYS = ("encoding", "records", "columns", "properties", "budget", "failureAction")
+_BLOCK_KEYS = (
+    "encoding",
+    "records",
+    "columns",
+    "properties",
+    "budget",
+    "failureAction",
+    "relationships",
+)
 _ENCODING_KEYS = ("fractionalBits", "rounding")
 _RECORDS_KEYS = ("min", "max")
 
@@ -1212,6 +1338,10 @@ _PROPERTY_KEYS = (
     "groupByBins",
 )
 _TOLERANCE_KEYS = ("type", "value", "max", "measure", "sampling")
+_RELATIONSHIP_KEYS = ("relationship", "rules", "expressions")
+_RULE_KEYS = ("rule", "tolerance")
+_EXPRESSION_KEYS = ("expression", "bins", "tolerance")
+_EXPRESSION_OPERAND_KEYS = ("column", "parent")
 
 
 def _parse_encoding(raw: Any) -> Encoding:
@@ -1609,6 +1739,13 @@ def _property_columns(raw: Mapping[str, Any], kind: PropertyKind, subject: str) 
             raise FluxError(FLX_5033, f"{subject}: {noun} declares two columns, got {len(names)}")
         if names[0] == names[1]:
             raise FluxError(FLX_5033, f"{subject}: {noun} needs two distinct columns")
+    elif kind is PropertyKind.DAYS_BETWEEN:
+        # The start, then the end: the order is part of the property, as a correlation's pair is.
+        if len(names) != 2 or names[0] == names[1]:
+            raise FluxError(
+                FLX_5030,
+                f"{subject}: a daysBetween property names two distinct columns, start then end",
+            )
     elif len(names) != 1:
         raise FluxError(FLX_5030, f"{subject}: a {kind.value} property names one column")
     return names
@@ -1642,23 +1779,7 @@ def _parse_bins(
     (KERNEL-SPEC §12) -- which is checked by the compiler when it computes
     that epsilon.
     """
-    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
-        raise FluxError(FLX_5030, f"{subject}.bins must be a list")
-    if len(raw) < 2:
-        raise FluxError(FLX_5032, f"{subject}.bins needs at least two edges")
-    edges: List[Fraction] = []
-    for index, value in enumerate(raw):
-        edge, domain = _read_bound(
-            value, f"{subject}.bins[{index}]", date=column.domain is ValueDomain.DATE
-        )
-        if domain is not column.domain:
-            raise FluxError(
-                FLX_5032,
-                f"{subject}.bins[{index}] is not in the same domain as the column's range",
-            )
-        if edges and edge <= edges[-1]:
-            raise FluxError(FLX_5032, f"{subject}.bins[{index}] does not increase")
-        edges.append(edge)
+    edges = _read_edges(raw, column.domain, subject)
     interval = column.interval
     if edges[0] != interval.lo or edges[-1] != interval.hi:
         raise FluxError(
@@ -1669,6 +1790,52 @@ def _parse_bins(
     if not grid.is_on_grid(edges[0]) or not grid.is_on_grid(edges[-1]):  # pragma: no cover
         raise FluxError(FLX_5032, f"{subject}.bins do not land on the declared grid")
     return tuple(edges)
+
+
+def _parse_day_bins(raw: Any, subject: str) -> Tuple[Fraction, ...]:
+    """Read the edges of a ``daysBetween`` property: at least two strictly increasing whole numbers of days.
+
+    The first and the last edge bound the values counted (ADR 0046); they need not equal a range derived
+    from the two columns', because the gaps a profile bins are the ones it observed. A gap outside them
+    is refused when the records are read.
+    """
+    try:
+        edges = _read_edges(raw, ValueDomain.NUMBER, subject)
+    except FluxError as error:
+        if error.code.code != "FLX-5022":
+            raise
+        # A date or an instant is no number of days: the reader of a number refuses its spelling.
+        raise FluxError(FLX_5032, f"{subject}.bins are whole numbers of days") from None
+    for index, edge in enumerate(edges):
+        if edge.denominator != 1:
+            raise FluxError(FLX_5032, f"{subject}.bins[{index}] is not a whole number of days")
+    return tuple(edges)
+
+
+def _read_edges(raw: Any, domain: ValueDomain, subject: str) -> List[Fraction]:
+    """Read bin edges: a list of at least two exact numbers, strictly increasing, in *domain*.
+
+    The rules a ``marginalHistogram`` and an expression share. Partitioning a declared range is the
+    histogram's own (:func:`_parse_bins`).
+    """
+    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
+        raise FluxError(FLX_5030, f"{subject}.bins must be a list")
+    if len(raw) < 2:
+        raise FluxError(FLX_5032, f"{subject}.bins needs at least two edges")
+    edges: List[Fraction] = []
+    for index, value in enumerate(raw):
+        edge, edge_domain = _read_bound(
+            value, f"{subject}.bins[{index}]", date=domain is ValueDomain.DATE
+        )
+        if edge_domain is not domain:
+            raise FluxError(
+                FLX_5032,
+                f"{subject}.bins[{index}] is not in the same domain as the column's range",
+            )
+        if edges and edge <= edges[-1]:
+            raise FluxError(FLX_5032, f"{subject}.bins[{index}] does not increase")
+        edges.append(edge)
+    return edges
 
 
 def _parse_group_by_bins(
@@ -1788,6 +1955,7 @@ def _parse_property(
     raw: Any,
     columns: Mapping[str, ColumnDeclaration],
     grid: Grid,
+    own_columns: FrozenSet[str] = frozenset(),
 ) -> PropertyDeclaration:
     subject = f"fidelity.properties[{index}]"
     mapping = _require_mapping(raw, subject)
@@ -1802,6 +1970,11 @@ def _parse_property(
 
     if kind is PropertyKind.RANK_CORRELATION and ("groupBy" in mapping or "groupByBins" in mapping):
         raise FluxError(FLX_5030, f"{subject}: a rank correlation is ungrouped")
+    if kind is PropertyKind.DAYS_BETWEEN and "groupByBins" in mapping:
+        raise FluxError(
+            FLX_5030,
+            f"{subject}: a daysBetween property is grouped by a support column or not at all",
+        )
     names = _property_columns(mapping, kind, subject)
     wanted_kind = _COLUMN_KINDS[kind]
     for name in names:
@@ -1820,6 +1993,16 @@ def _parse_property(
                 f"{subject}: a {kind.value} comparison needs a {wanted_kind.value} column, "
                 f"and {name!r} declares a {columns[name].kind.value}",
             )
+
+    if kind is PropertyKind.DAYS_BETWEEN:
+        for name in names:
+            if columns[name].domain is not ValueDomain.DATE:
+                # How a timestamp's gap rounds is stated by no format, so no kind states one (ADR 0046).
+                raise FluxError(
+                    FLX_5030,
+                    f"{subject}: a daysBetween property reads two DATE columns with a range written in "
+                    f"days, and {name!r} is not one",
+                )
 
     group_by: Optional[str] = None
     if "groupBy" in mapping:
@@ -1840,6 +2023,12 @@ def _parse_property(
             )
         if group_by in names:
             raise FluxError(FLX_5030, f"{subject}: groupBy repeats the property's own column")
+        if kind is PropertyKind.DAYS_BETWEEN and group_by not in own_columns:
+            raise FluxError(
+                FLX_5030,
+                f"{subject}: a daysBetween property is grouped by a column of its own expose, "
+                f"not of a linked row ({group_by!r})",
+            )
 
     group_by_bins = _parse_group_by_bins(mapping, names, columns, grid, subject, group_by)
     if "tolerance" not in mapping and kind is PropertyKind.RANK_CORRELATION:
@@ -1857,6 +2046,10 @@ def _parse_property(
         # A quantile may carry bins, under a histogram's rules (ADR 0012): it
         # is then formed and compared as the bin that holds it, ``quantile/2``.
         bins = _parse_bins(mapping["bins"], columns[names[0]], grid, subject)
+    elif kind is PropertyKind.DAYS_BETWEEN:
+        if "bins" not in mapping:
+            raise FluxError(FLX_5034, f"{subject} needs bins")
+        bins = _parse_day_bins(mapping["bins"], subject)
     elif "bins" in mapping:
         if kind is PropertyKind.LEVEL_HISTOGRAM:
             # The column's declared support is the cell set; a second
@@ -1914,6 +2107,327 @@ def _parse_property(
     )
 
 
+# ---------------------------------------------------------------------------
+# Relationships
+# ---------------------------------------------------------------------------
+
+#: The type names a column's value is a number under. They are the names
+#: ``flux_engine.seam.contract.TYPE_ALIASES`` maps onto ``INT`` and ``DECIMAL``
+#: (KERNEL-SPEC section 9), spelled as that table spells them: lowercase, internal
+#: white space collapsed. flux-stats imports no engine code, so the names are
+#: repeated here and ``tests/test_relationships.py`` compares them with the
+#: engine's table whenever the engine is installed.
+_NUMBER_TYPE_NAMES: FrozenSet[str] = frozenset(
+    {
+        # INT
+        "int",
+        "integer",
+        "int2",
+        "int4",
+        "int8",
+        "int16",
+        "int32",
+        "int64",
+        "tinyint",
+        "smallint",
+        "mediumint",
+        "bigint",
+        "long",
+        "longint",
+        "serial",
+        "bigserial",
+        "year",
+        # DECIMAL
+        "decimal",
+        "dec",
+        "numeric",
+        "number",
+        "bignumeric",
+        "money",
+    }
+)
+
+#: The type names a column's value is an instant under: ``TIMESTAMP``'s. A
+#: ``DATE`` is not one, because the check reads an instant as an RFC 3339
+#: date-time (:func:`flux_stats.reading.parse_rfc3339_ms`).
+_TIMESTAMP_TYPE_NAMES: FrozenSet[str] = frozenset(
+    {
+        "timestamp",
+        "timestamptz",
+        "timestamp_tz",
+        "timestamp_ntz",
+        "timestamp_ltz",
+        "timestampntz",
+        "timestamp with time zone",
+        "timestamp without time zone",
+        "datetime",
+        "datetime2",
+        "smalldatetime",
+    }
+)
+
+
+def declared_value_domain(declared: Any) -> Optional[ValueDomain]:
+    """How values of a column declared as *declared* are read: a number, an instant, or neither.
+
+    A column's FLUID type name is read as the seam reads it: case-insensitively,
+    internal white space collapsed, a parameter list cut off by
+    :func:`split_type_params`. An integer or decimal type is a
+    :attr:`ValueDomain.NUMBER` and a timestamp type a :attr:`ValueDomain.TIMESTAMP`.
+    Anything else (a string, a date, a boolean) is ``None``: the check reads no
+    value of it as a number.
+    """
+    if not isinstance(declared, str):
+        return None
+    name, _ = split_type_params(" ".join(nfc(declared).strip().lower().split()))
+    name = " ".join(name.split())
+    if name in _NUMBER_TYPE_NAMES:
+        return ValueDomain.NUMBER
+    if name in _TIMESTAMP_TYPE_NAMES:
+        return ValueDomain.TIMESTAMP
+    return None
+
+
+def _require_list(value: Any, subject: str) -> Sequence[Any]:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
+        raise FluxError(FLX_5030, f"{subject} must be a list")
+    return value
+
+
+def _require_name(value: Any, subject: str) -> str:
+    if not isinstance(value, str):
+        raise FluxError(FLX_5030, f"{subject} must be a name, got {type(value).__name__}")
+    name = nfc(value)
+    if not name:
+        raise FluxError(FLX_5030, f"{subject} must not be empty")
+    return name
+
+
+def _parse_rule(
+    raw: Any, index: int, subject: str, invariant_ids: FrozenSet[str], seen: List[str]
+) -> RuleDeclaration:
+    where = f"{subject}.rules[{index}]"
+    mapping = _require_mapping(raw, where)
+    _known_keys(mapping, _RULE_KEYS, where)
+    for required in _RULE_KEYS:
+        if required not in mapping:
+            raise FluxError(FLX_5034, f"{where} needs its {required}")
+    rule = _require_name(mapping["rule"], f"{where}.rule")
+    if rule not in invariant_ids:
+        raise FluxError(
+            FLX_5034,
+            f"{where}.rule {rule!r} is not an invariant of the expose's contract",
+        )
+    if rule in seen:
+        raise FluxError(
+            FLX_5030,
+            f"{where}.rule {rule!r} is declared twice: a rule is counted under one "
+            "relationship of the block",
+        )
+    seen.append(rule)
+    tolerance = _parse_tolerance(
+        mapping["tolerance"], PropertyKind.LEVEL_HISTOGRAM, f"{where}.tolerance"
+    )
+    return RuleDeclaration(rule=rule, tolerance=tolerance)
+
+
+def _expression_operands(raw: Any, where: str) -> Tuple[str, str, str]:
+    """Read ``{ difference|ratio: { column, parent } }`` into ``(form, column, parent)``."""
+    mapping = _require_mapping(raw, f"{where}.expression")
+    _known_keys(mapping, EXPRESSION_FORMS, f"{where}.expression")
+    if len(mapping) != 1:
+        raise FluxError(
+            FLX_5034,
+            f"{where}.expression is exactly one of {' and '.join(EXPRESSION_FORMS)}, "
+            f"got {len(mapping)}",
+        )
+    form = nfc(str(next(iter(mapping))))
+    inner = f"{where}.expression.{form}"
+    operands = _require_mapping(mapping[next(iter(mapping))], inner)
+    _known_keys(operands, _EXPRESSION_OPERAND_KEYS, inner)
+    for required in _EXPRESSION_OPERAND_KEYS:
+        if required not in operands:
+            raise FluxError(FLX_5034, f"{inner} needs a {required}")
+    return (
+        form,
+        _require_name(operands["column"], f"{inner}.column"),
+        _require_name(operands["parent"], f"{inner}.parent"),
+    )
+
+
+def _expression_domains(
+    form: str,
+    column: str,
+    parent: str,
+    child_types: Mapping[str, str],
+    parent_types: Mapping[str, str],
+    where: str,
+) -> None:
+    """Refuse an expression whose operands have no difference or no ratio.
+
+    A difference is of two numbers or of two timestamps, a ratio of two numbers.
+    Each operand's domain is its declared type's (:func:`declared_value_domain`).
+    """
+    domains: List[ValueDomain] = []
+    for side, name, types in (("column", column, child_types), ("parent", parent, parent_types)):
+        declared = types.get(name)
+        if declared is None:
+            raise FluxError(
+                FLX_5034, f"{where}.{form}.{side}: column {name!r} has no declared type"
+            )
+        domain = declared_value_domain(declared)
+        if domain is None:
+            raise FluxError(
+                FLX_5030,
+                f"{where}.{form}.{side}: column {name!r} is declared {declared!r}, "
+                "which is neither a number nor a timestamp",
+            )
+        domains.append(domain)
+    if form == RATIO and domains != [ValueDomain.NUMBER, ValueDomain.NUMBER]:
+        raise FluxError(
+            FLX_5030,
+            f"{where}.{form}: a ratio reads two numbers, and {column!r} and {parent!r} are "
+            f"a {domains[0].value} and a {domains[1].value}",
+        )
+    if form == DIFFERENCE and domains[0] is not domains[1]:
+        raise FluxError(
+            FLX_5030,
+            f"{where}.{form}: a difference reads two numbers or two timestamps, and "
+            f"{column!r} and {parent!r} are a {domains[0].value} and a {domains[1].value}",
+        )
+
+
+def _parse_expression(
+    raw: Any,
+    index: int,
+    subject: str,
+    expose_columns: Tuple[str, ...],
+    child_types: Mapping[str, str],
+    parent_types: Mapping[str, str],
+    grid: Grid,
+    seen: List[Tuple[str, str, str]],
+) -> ExpressionDeclaration:
+    where = f"{subject}.expressions[{index}]"
+    mapping = _require_mapping(raw, where)
+    _known_keys(mapping, _EXPRESSION_KEYS, where)
+    for required in _EXPRESSION_KEYS:
+        if required not in mapping:
+            raise FluxError(FLX_5034, f"{where} needs its {required}")
+    form, column, parent = _expression_operands(mapping["expression"], where)
+    if column not in expose_columns:
+        raise FluxError(
+            FLX_5031, f"{where}.expression.{form}.column {column!r} is not a member of the expose"
+        )
+    if parent not in parent_types:
+        raise FluxError(
+            FLX_5031,
+            f"{where}.expression.{form}.parent {parent!r} is not a member of the parent expose",
+        )
+    _expression_domains(form, column, parent, child_types, parent_types, f"{where}.expression")
+    key = (form, column, parent)
+    if key in seen:
+        raise FluxError(
+            FLX_5030, f"{where}.expression repeats a {form} of {column!r} and {parent!r}"
+        )
+    seen.append(key)
+    # An expression has no declared range for the edges to partition: the first
+    # and last bins bound the values counted. Its value is a number whatever its
+    # operands are (a timestamp difference is in milliseconds), so its edges are
+    # numbers, and every one of them lies on the grid (KERNEL-SPEC section 12).
+    edges = _read_edges(mapping["bins"], ValueDomain.NUMBER, where)
+    for edge_index, edge in enumerate(edges):
+        if not grid.is_on_grid(edge):
+            raise FluxError(FLX_5032, f"{where}.bins[{edge_index}] does not land on the grid")
+    tolerance = _parse_tolerance(
+        mapping["tolerance"], PropertyKind.MARGINAL_HISTOGRAM, f"{where}.tolerance"
+    )
+    return ExpressionDeclaration(
+        form=form, column=column, parent=parent, bins=tuple(edges), tolerance=tolerance
+    )
+
+
+def _parse_relationship(
+    raw: Any,
+    index: int,
+    expose: ExposeSchema,
+    relations: RelationsSchema,
+    grid: Grid,
+    seen: List[str],
+    seen_rules: List[str],
+) -> RelationshipDeclaration:
+    subject = f"fidelity.relationships[{index}]"
+    mapping = _require_mapping(raw, subject)
+    _known_keys(mapping, _RELATIONSHIP_KEYS, subject)
+    if "relationship" not in mapping:
+        raise FluxError(FLX_5034, f"{subject} needs a relationship")
+    raw_rules = _require_list(mapping.get("rules", []), f"{subject}.rules")
+    raw_expressions = _require_list(mapping.get("expressions", []), f"{subject}.expressions")
+    if not raw_rules and not raw_expressions:
+        raise FluxError(FLX_5034, f"{subject} declares no rule and no expression")
+
+    name = _require_name(mapping["relationship"], f"{subject}.relationship")
+    if name in seen:
+        raise FluxError(FLX_5030, f"{subject}.relationship {name!r} is declared twice")
+    seen.append(name)
+    found = relations.relationship(name)
+    if found is None:
+        raise FluxError(
+            FLX_5034, f"{subject}.relationship {name!r} is not a relationship of the expose"
+        )
+
+    expose_columns = tuple(nfc(column) for column in expose.column_names)
+    invariant_ids = frozenset(nfc(identifier) for identifier in relations.invariant_ids)
+    rules = tuple(
+        _parse_rule(entry, position, subject, invariant_ids, seen_rules)
+        for position, entry in enumerate(raw_rules)
+    )
+    child_types = {
+        nfc(str(column)): str(spelling)
+        for column, spelling in getattr(expose, "column_types", {}).items()
+    }
+    parent_types = {
+        nfc(str(column)): str(spelling) for column, spelling in found.parent_column_types.items()
+    }
+    seen_expressions: List[Tuple[str, str, str]] = []
+    expressions = tuple(
+        _parse_expression(
+            entry,
+            position,
+            subject,
+            expose_columns,
+            child_types,
+            parent_types,
+            grid,
+            seen_expressions,
+        )
+        for position, entry in enumerate(raw_expressions)
+    )
+    return RelationshipDeclaration(relationship=name, rules=rules, expressions=expressions)
+
+
+def _parse_relationships(
+    raw: Any, expose: ExposeSchema, relations: Optional[RelationsSchema], grid: Grid
+) -> Tuple[RelationshipDeclaration, ...]:
+    entries = _require_list(raw, "fidelity.relationships")
+    if not entries:
+        return ()
+    if relations is None:
+        raise FluxError(
+            FLX_5034,
+            "fidelity.relationships cannot be checked without the contract's relationships "
+            "and invariants, and none were given",
+        )
+    seen: List[str] = []
+    # A rule is counted under one relationship of the block: listed under two, the
+    # two tables of its rows would differ by the rows one relationship joins and
+    # the other does not (ADR 0011, amendment of 2026-11-18, point 10).
+    seen_rules: List[str] = []
+    return tuple(
+        _parse_relationship(entry, index, expose, relations, grid, seen, seen_rules)
+        for index, entry in enumerate(entries)
+    )
+
+
 def _parse_budget(raw: Any) -> Budget:
     mapping = _require_mapping(raw, "fidelity.budget")
     _known_keys(mapping, _BUDGET_KEYS, "fidelity.budget")
@@ -1935,15 +2449,25 @@ def _parse_budget(raw: Any) -> Budget:
 
 
 def parse_fidelity_block(
-    raw: Any, *, expose: ExposeSchema, allow_no_columns: bool = False
+    raw: Any,
+    *,
+    expose: ExposeSchema,
+    allow_no_columns: bool = False,
+    relations: Optional[RelationsSchema] = None,
 ) -> FidelityBlock:
     """Parse and validate one ``emits[].fidelity`` block against *expose*.
 
     Implements every offline rule of SEAM-FIDELITY-SPEC §2, in the order
     that makes each refusal name the smallest thing that is wrong: shape
-    first, then column membership, then per-property parameters. The
-    result is fully immutable and ordered, and no statistic, digest or
-    margin has been computed -- that is the compiler's work.
+    first, then column membership, then per-property parameters, then the
+    relationships. The result is fully immutable and ordered, and no
+    statistic, digest or margin has been computed -- that is the compiler's work.
+
+    *relations* carries what the contract says beyond the expose's own columns
+    (:class:`RelationsSchema`): its relationships, and the ids of its
+    invariants. A block that declares ``relationships`` needs it, and is refused
+    (``FLX-5034``) when it is ``None``, since a relationship statistic cannot be
+    checked without them.
 
     ``fidelity.columns`` must declare a column (``FLX-5034``) unless
     *allow_no_columns* is set, which the caller does for an emit whose rows
@@ -1994,7 +2518,7 @@ def parse_fidelity_block(
     # profile gives only order statistics): it is legal, and `verify` reports it
     # as not scored rather than as verified.
     properties = tuple(
-        _parse_property(index, entry, parsed_columns, encoding.grid)
+        _parse_property(index, entry, parsed_columns, encoding.grid, frozenset(expose_columns))
         for index, entry in enumerate(raw_properties)
     )
 
@@ -2008,6 +2532,12 @@ def parse_fidelity_block(
             FLX_5030, f"fidelity.failureAction {action_text!r} is not a failure action"
         ) from None
 
+    joined = (
+        _parse_relationships(mapping["relationships"], expose, relations, encoding.grid)
+        if "relationships" in mapping
+        else ()
+    )
+
     return FidelityBlock(
         expose_id=nfc(expose.expose_id),
         encoding=encoding,
@@ -2016,6 +2546,7 @@ def parse_fidelity_block(
         properties=properties,
         budget=budget,
         failure_action=action,
+        relationships=joined,
     )
 
 
@@ -2111,6 +2642,18 @@ def measure_group(
             grid,
         )
         return statistic.measure(key, pairs, Parameters())
+
+    if kind is PropertyKind.DAYS_BETWEEN:
+        edges = tuple(int(edge) for edge in declaration.bins)
+        gaps = read_day_gaps(
+            rows,
+            indices,
+            columns[declaration.columns[0]],
+            columns[declaration.columns[1]],
+            edges[0],
+            edges[-1],
+        )
+        return statistic.measure(key, gaps, Parameters(edges=edges))
 
     column = columns[declaration.columns[0]]
     values = read_column(rows, indices, column, partial(encode_value, column=column, grid=grid))

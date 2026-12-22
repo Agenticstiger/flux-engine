@@ -20,28 +20,649 @@ a release.
 
 Headings follow `## X.Y.Z - YYYY-MM-DD`.
 
+A change that is not released yet is a file under `changes/` (see `changes/README.md`), and
+`## Unreleased` holds what was written here before that. The release pull request folds both into the
+new release's section.
+
 ## Unreleased
+
+## 0.19.0 - 2026-12-21
+
+A minor release. A living clone can send its ticks to Kafka: `fluxsim clone up` and `clone resume` take
+`--to kafka:HOST:PORT`, one transaction a tick that also holds the clone's progress, and `clone up --local` starts a
+broker in Docker for the run and removes it after. `clone try` and `clone up` take `--scale`. The Kafka sink logs in
+with a token from an identity provider, presents a client certificate, gives the registry a token or a certificate,
+and names each client for its run and slice. `fluxsim boundary commit` writes what a verifier of the statistic needs
+from the owner's side for one table. The boundary can read an OCEL 2.0 event log and let only directly-follows counts
+leave it; no command uses the reader yet. The per-column commitment `C1` now hides the column's values. Several
+generation paths are faster: a date within a linked row's lifetime is set a slice at a time, history rows are made
+once per process, and workers read fewer parent rows. A delivery reads a stream's rows about three times faster, and
+the Kafka sink writes Avro values and queues records with less work. A run made with `FLUX_CHECK_MEMOS` stops on a
+memo mismatch on the column paths too. Upgrading: the `C1` entries of the fidelity record that `ship` writes take the
+leaf function `sha256-keyed/2`, and their roots change the next time a state is checked; a registry URL with a control
+character, and a login that must stay on this machine to a name that resolves anywhere else, are refused with
+`FLX-3504`. No recorded plan, plan digest or run digest moves.
+
+### Added
+
+- The Kafka sink's clients carry a name, `flux-sink.<run id>.<slice>`, as their `client.id`, so a broker's logs, request
+  metrics and `client-id` quotas tell one stream of a delivery from another. The producer of an unpaced stream
+  reports its statistics every 10 seconds, and the sink keeps the counts and times of the last report (records, requests, retries, errors,
+  timeouts, and the 99th percentile of the round trip and the throttle) and never a broker's address or a topic. A
+  failure that follows retries, errors or timeouts says how many the client counted. Nothing in a record, a key or a
+  digest changes.
+- Two tutorials for the living clone, `docs/tutorial/a-living-clone.md` and
+  `docs/tutorial/prove-and-fork-a-living-clone.md`. They start a clone of the built-in lending library, step it,
+  check its record, prove that one day is in its head, fork it and replay it, and the documentation tests run
+  every command in them. `fluxsim clone try`, `up`, `status`, `step`, `resume`, `verify`, `head`, `prove`, `fork`
+  and `replay`, and `fluxsim explain`, now have a run example, so the list of commands with no example is down
+  from 31 to 20. The `models` and `offline-kit` entries on that list now say that the commands are planned and
+  in no release.
+- Three explanation pages: what a profile publishes and what a run can claim (the privacy grades, the floors,
+  the budget and the ledger, with the code and the test that hold each claim), how dependence is drawn and where
+  it stops, and how time works in a run, from lifetimes and histories to the living clone.
+- Eleven glossary terms: clique, Gaussian copula, genesis, head, junction tree, leaf, lifetime, living clone,
+  privacy ledger, rank correlation and tick.
+- The boundary can read an OCEL 2.0 JSON event log from a `file://` URL and count how often one activity directly follows another on the same object, per declared object type and edge. Only those integer counts leave the boundary: no id, time or attribute. An event of an activity that no declared edge names is not counted but still separates its neighbours. The reader opens the file without following a link, bounds its size, containers, events, objects, relationships, nesting and string length before it counts, and refuses `NaN`, the infinities and a repeated key. Counts are keyed in Unicode normal form C, and a declaration whose names collide in that form is refused. A log it cannot read is refused with the new `FLX-5043`, which names the file and the place in it, never a value. Nothing in a run, a plan or a digest changes, and no command or property kind uses the reader yet.
+- Three how-to pages and a section that run five more commands. "Decide an AI call against a policy" runs
+  `fluxsim gate decide` and `fluxsim gate conform`. "Ask an installation what it can do" runs
+  `fluxsim describe --self`. "See which names a rule can use" runs `fluxsim expr model`. A new section of
+  "Give every parent its children" runs `fluxsim story` on an invoice and its lines. The documentation tests
+  run every command in them, so the list of commands with no example is down from 20 to 15.
+- `fluxsim clone try` and `fluxsim clone up` take `--scale F`, which sizes the genesis run as `fluxsim run --scale` does:
+  every emit's rows and the span of every integer or decimal key column move together, so `clone up --scale 100 --ticks 30` makes
+  the demo world's 1,000 members 100,000 and runs 30 daily ticks of it. The facade callables `clone_try` and `clone_up` take
+  `scale`, and so do the server tools `clone_try`, `clone_up_prepare` and `clone_up_complete`; the prepared plan names the
+  size and the rows its emits declare, its token is bound to both, and a start that declares more than a million rows is
+  refused, so a client of the server cannot start a clone of any size. The result of a sized `clone up` names its `scale`. A try still refuses a genesis of more than a million rows and now says the size it
+  was asked for and that `clone up` has no such ceiling. `clone start` takes a recorded run, which records its size, so it
+  refuses `--scale` and says so.
+- The Kafka sink logs in to brokers with a token from an identity provider. `--sink-opt sasl-mechanism=OAUTHBEARER`
+  with `oauth-client-id-env`, `oauth-client-secret-env` and `oauth-endpoint` (an `https` URL), and optionally
+  `oauth-scope` and `oauth-ca-location`, uses the client library's OIDC login: it asks the endpoint for a token with the
+  client credentials grant and asks again before the token expires. The protocol is `SASL_SSL`, on this machine too,
+  because anyone who sees a bearer token can replay it. The sink never reads or logs the token.
+- The Kafka sink presents a client certificate (mutual TLS): `mtls-certificate-location` and `mtls-key-location`
+  (PEM files), and `mtls-key-password-env` for an encrypted key. The protocol is `SSL` when no SASL option is given.
+- The registry takes a bearer token (`registry-token-env`) and a client certificate (`registry-certificate-location`,
+  `registry-key-location`, `registry-key-password-env`). Each needs every registry URL to be `https`, and the token and
+  `registry-auth-env` are not given together.
+- Every secret is the value of an environment variable that an option names, and is scrubbed from every error and log
+  line (a secret of three characters or more). A certificate file that is missing, and a private key that cannot be opened (no passphrase, a wrong one, or
+  not a PEM key), is `FLX-3504` naming its option, before a client is built. A scope is names of letters, digits and
+  `. _ : / -`, because the client library puts it into the token request as it is given.
+- `fluxsim boundary commit` runs on the owner's side of the fidelity check and writes what a verifier of the statistic needs from the owner's side for one table as one JSON document: the derived statistic, the commitment to the statistic, the state ordinal, the record count and the commitment time (SEAM-FIDELITY-SPEC section 4). It reads the bundle for the table's declarations and a `file://` slice for the records, and forms the same state `verify` and `ship` form over the same slice and state directory, so one record set has one ordinal and one commitment; writing the document asks nothing of the check budget. The document is in an OpenLineage envelope that names its format and version, with a published schema and example, and each member inside it is what the engine formed before. It is written, mode 0600, to a name that does not exist: a taken name, a link and a directory are refused, and a file system without hard links refuses rather than replacing a name. The slice is opened as a regular file only, so a link, a pipe, a device and a directory are refused, and at most `--max-slice-bytes` (64 MiB unless raised) is read. `--json` reports the path, format, table, ordinal, record count, time, `g` and `c2`. A document that cannot be written or read is refused with the new `FLX-5044`, which names the file and the place in it, never a value. Read what the document carries before it leaves: parts of the statistic are values of the data, the slice reference is a path and the document is not signed. Nothing consumes the document yet, and `verify` and `ship` read a slice as they did.
+- `fluxsim clone up` and `fluxsim clone resume` take `--to kafka:HOST:PORT`, with `--to-opt KEY=VALUE` for its
+  settings. Each tick goes to the clone's topics, one topic a stream named from the clone's id unless `topic-prefix` says another, as one transaction that also holds the clone's
+  progress on a compacted topic of its own, once the tick is committed in the clone directory. A resume fences an earlier
+  writer, reads the progress, refuses a record that is another clone's, was made with other settings or does not match the
+  clone's leaves, and sends only the ticks Kafka lacks. The audience gate is the Kafka sink's: a clone of a bundle whose
+  Simulation pins no profile, the built-in demo world included, is refused with `FLX-3512` before a topic is made.
+  A topic the clone makes keeps every record, and an existing topic whose retention would delete the stream is refused
+  before anything is sent. Values are plain JSON; a registry is not built for a clone yet.
+- Three how-to pages that run the seven living-clone commands that had no example. "Start a clone from a
+  recorded run and steer it" runs `fluxsim clone start` and `fluxsim clone entry add`. "Run a clone in the
+  background and control it" runs `fluxsim clone speed`, `pause` and `stop`. "Export a clone and clear away
+  old forks" runs `fluxsim clone export` and `fluxsim clone gc`. The documentation tests run every command in
+  them, so the list of commands with no example is down from 15 to 8. What is left on it is the terminal view,
+  the MCP server and the commands that are planned and in no release.
+- `fluxsim clone up --local` starts one Apache Kafka broker in Docker for the run, sends the clone's ticks to it as
+  `--to kafka:HOST:PORT` does, and removes it when the run ends. It checks that Docker answers, shows the commands and
+  asks first (`--yes` agrees, and with no terminal and no `--yes` nothing starts). The broker publishes one port on
+  `127.0.0.1`, runs an image pinned by digest on a network made for the run (removed with it), mounts nothing and may not
+  gain privileges; it takes plaintext with no login, and Docker lets a container on another network connect to the
+  published port by the broker's container address. The audience gate
+  is the Kafka target's: with no bundle, the built-in demo world is a usage error that names `FLX-3512`, and a saved copy
+  of it is refused with `FLX-3512`, before any container starts, so a bundle whose Simulation pins a profile is
+  needed. `--local` and `--to` together are a usage error, and `clone resume --local`
+  is refused because the broker is gone with the run.
 
 ### Changed
 
-- The fidelity bench page quotes the CI run's figures for all three CRC excerpts at epsilon 1, 5 and 10, and the
-  two `national2019` known gaps read 101 and 110 points below the AIM rows. A known gap reports the size of what it
-  misses: k-marginal points below AIM, unique-exact-match points above it, or both, in the row, the `known gaps:`
-  summary line and the JSON `gap` field (now a string).
+- A run does less work before and around its first row. The FLUX schema that a bundle is validated against, which the
+  pinned specification ships, is no longer checked against its own metaschema on every run (about 80 ms); a test checks
+  it once. The canonical bytes of a document of plain strings, integers within the JCS range, booleans, nulls, lists and
+  dicts with string keys, whose text is ASCII, are written by the standard library's JSON encoder, which writes what
+  RFC 8785 does for such a document, in place of the pure Python writer; any other document, and a contract's number
+  form, is still written by `rfc8785`. A run's seed path ledger works each path's canonical line out once, for its
+  sorted view and for its file together, in place of twice. One job of the related-star fixture at scale 1 takes about
+  0.13 s less of about 1.0 s. No run, plan or digest changes.
+- A periodic emit reads its history's rows from one table a process holds, where each slice of periods made again
+  nearly every row it read (a slice holds pairs of versions all over the history). The process that starts the workers
+  makes the table and hands it over with the other per-run tables, and a history over two million cells is read a
+  slice at a time, as before. In the history world at scale 30 and 4 jobs the run made 77,712 history rows where one job
+  makes 12,959; it now makes 12,959. It draws 1.15 times one job's Philox blocks, where it drew 1.38 times, and reads
+  2.1 times one job's parent rows, where it read 2.7 times. The time is the same to within 2% (1.78 s and 1.81 s at one
+  job, 1.38 s and 1.35 s at four) and the process that starts the workers holds the table, a few MiB more at peak.
+  Bytes are unchanged at every job count and across shards.
+- What a run with workers hands to them is bounded to 16 MiB of pickled size in all: the per-run tables, the pairings
+  of its associations and the layouts of its histories. Each memo keeps only a few tables at once, but the hand-over
+  noted every one the process that starts the workers returned, and each worker held what it was sent until the run
+  ended, so a bundle with many large relations or histories held all of them in that process and in every worker. An
+  item that would pass the bound is not handed: the process keeps it as its memo allows and each worker works it out
+  itself, as before the hand-over. In a trial of 16 tables of 4 MiB each at 4 workers, the processes peaked at
+  3,982 MiB together and now peak at 1,320 MiB. The invoice world at scale 300 and the history world at scale 100
+  hand 6.9 and 4.0 MiB, so they hand what they did. Bytes are unchanged at every job count and across shards,
+  whatever is handed.
+- The index of the decision records, `docs/adr/README.md`, is rewritten in short sentences. Each entry now
+  says what the record decided, in the words of the record's own heading, and its status, such as accepted,
+  built or partly built. The index read at Flesch-Kincaid grade 13.7 and now reads at grade 6.5. ADR 0047
+  is also listed under a topic.
+- `make docs-prose` and the `Docs` workflow now warn when a page reads above Flesch-Kincaid grade 10. The
+  warning covers the pages a newcomer reads first (the top-level README, the landing page, the index of each
+  section and the glossary) and the tutorials, the how-to pages and the explanations. Shorter sentences and
+  plainer words bring a page down. It is a warning, so it never fails a run, and `make docs-guards` shows that
+  it speaks on a hard page at a path of each kind `.vale.ini` names, and stays silent at a path of each kind
+  it leaves out.
+- A date within a linked row's lifetime is set for a whole slice of rows at a time, in place of one row at a time.
+  The parent rows a slice reaches are made together, their lifetimes are read as arrays, the lifetimes of the
+  entries that cover each row are intersected, cut at the run's window and at the column's range, and the
+  date is drawn with each row's own bound on the same stream position as before. A slice with an entry that
+  has an `offset`, a `target` above zero or seasonal `rates`, that reads through more than one link or an as-of
+  link, or whose key a rule sets is still set row by row. At `--jobs 1`, a run of the chain of four
+  related tables with dates takes about half the time at scale 30 and about a quarter at scale 100. No run,
+  plan or digest changes: the bytes are those of the row by row path at `--jobs 1`, `--jobs 4` and `--shard`.
+- The Kafka sink writes Avro values faster. A writer built once for each schema now turns a rendered row into
+  Avro bytes in one pass, with the same checks and the same refusals as before, and the same bytes fastavro writes.
+  A schema with a type, a logical type or a default the writer does not cover is written as before. On the change
+  events of the devices bundle the step that serializes a record fell from about 20 to about 5.5 microseconds, and
+  on plain rows from about 10.5 to about 3.9.
+- The parent rows that a date within a linked row's lifetime reads are made 16384 at a time, and only their two
+  date columns are kept, in place of every distinct parent of a slice at once. A large slice holds one block of
+  parents, not all that it reaches: in one slice, the payment table of the chain of four related tables with
+  dates at scale 100 peaks at 66 MB where it peaked at 84 MB. A whole run of that chain at scale 100 and one job
+  peaks at about 210 MiB. No run, plan or digest changes.
+- A registry URL that holds a character that cannot be printed (a control character) is refused with `FLX-3504`; it
+  was accepted before.
+- The Kafka sink queues a stream's records with less work for each record. It hands its producer a chunk of records
+  at a time, and the producer calls the client with positional arguments, which the client parses faster than
+  keywords. A delivery that fails still stops the stream and the commit at the same record, the client is still
+  polled after every 1,000th record, and no record's key, value, timestamp, headers or partition changes. On
+  librdkafka's mock cluster the whole sink used 12 to 18% less processor time for each record; against a real broker
+  the plain JSON change events of the devices bundle ran 3 to 9% faster in two runs, which is within the spread
+  between runs. The Kafka how-to guide has the current figures.
+- A summary over children reads each chunk of child rows only as far as the children of the rows its call sets, where
+  a chunk ran to a multiple of 4,096 rows however few of its rows the call's parents named, and it kept one chunk, so
+  a parent whose children ran across the end of a chunk made both again for each of its summaries. A pass now keeps
+  the last two chunks. In the invoice world at 4 jobs the run drew 1.10 times one job's Philox blocks and read 1.17
+  times its parent rows; it draws and reads as many as one job does, and one job draws 919,158 Philox blocks where it
+  drew 1,210,870. Bytes are unchanged at every job count and across shards.
+- A foreign key that picks its parents at random names parent rows all over the parent, so every worker worked most
+  of that parent's column out for itself. The process that starts the workers now works the column out once, for every
+  row of the parent, and hands it over with the other per-run tables. It does so when the parent has at most 262,144
+  rows and no more rows than the children that name it, and a column that does not qualify, or any column in a run with
+  one job, is read as before. At 4 jobs the history world reads 0.21 times one job's parent rows where it read 2.86
+  times, the chain world 0.34 times where it read 1.14, and the temporal world 0.71 times where it read 1.25. The
+  process that starts the workers draws the ids of every parent row once, so the temporal world draws 1.12 times one
+  job's Philox blocks where it drew 1.07 times. Bytes are unchanged at every job count and across shards.
+- The per-column commitment `C1` now hides the column's values and binds them: every leaf that holds a record is hashed with a mask of the state, the column and its own position, derived from the state's blinding value and never leaving it, under the new function `sha256-keyed/2`. A committed state takes the new commitment the next time it is checked, so the `C1` roots and the `leafFunction` of the fidelity record `ship` writes change; `C2`, the statistic, every plan and every run digest do not, and the vault keeps its format. A vector of the commitment is published in `tests/vectors/column-commitment-vectors.json`.
+- A delivery reads the rows of an emitted stream about three times faster. It decoded each line with a call
+  that built a new JSON decoder for every line; it now builds one decoder for a stream and gives each line to
+  it, and a line that is not exactly one clean value goes to the call it used before, so every row, refusal
+  and error is the one it was. Every sink gains: on the scaled devices bundle reading a row fell from about
+  2.1 to 2.8 microseconds to about 0.6 to 0.95.
+- A parent emit made whole in the run's own process (at `--jobs 1`, or an emit too small to be worth workers)
+  keeps the two lifetime columns its children read through a date within a linked row's lifetime, and each
+  child's slice reads them in place of making the parent rows again. A kept table holds 18 bytes a parent row,
+  and one run keeps at most 64 MiB of them (about 3.7 million parent rows), dropped when the run ends. Workers
+  and `--shard` runs keep none, and their children make the parent rows as before. At `--jobs 1` the chain of
+  four related tables with dates takes about a third less time at scale 100. No run, plan or digest changes.
 
 ### Fixed
 
-- An events projection that maps the history's natural entity under `before:` (with `on` keeping `c`)
-  or `after:` (keeping `d`) is refused with FLX-3403. Every version holds its natural key and the
-  event takes it from its version; mapped, it was NULL on every create (delete), and `--verify` then
-  refused every run, so no rows were written (#164).
+- The first delivery to a Kafka cluster that has just started no longer fails with `FLX-3505` and `NOT_COORDINATOR`.
+  The brokers build their offsets topic when the first group asks for it, and until a coordinator is elected the read
+  of a stream's progress is answered `COORDINATOR_LOAD_IN_PROGRESS`, `COORDINATOR_NOT_AVAILABLE` or `NOT_COORDINATOR`.
+  The sink now waits for it, up to `timeout`, as it already waited out a topic whose leader was not yet elected.
+- A file clone on Linux (`clone fork`) asks the kernel with the `FICLONE` request number of the machine's architecture:
+  `0x40049409` on x86, arm, s390x and riscv, and `0x80049409` on powerpc, mips, alpha and sparc, where the direction
+  bits sit elsewhere. A machine whose number is not known gets a plain copy. Before, every machine was sent the first
+  number. No byte of a fork changes.
+- A Kafka login that must stay on this machine (a password over `SASL_PLAINTEXT`) is now given, by each client when it is
+  built, the loopback addresses its target's names resolve to. Before, the client library resolved the names again when
+  it connected, so a name that answered differently the second time took the login to another address; a name that
+  resolves anywhere else is now refused (`FLX-3504`). The check of the brokers a cluster advertises is unchanged: it
+  reads the cluster's metadata when a client opens, after the client library has begun to log in to the brokers that
+  metadata names, so it stops the run and cannot stop the first exchange with a broker it refuses, and it does not look
+  again at brokers the cluster names later. Its message and the how-to now say so, and name `SASL_SSL` for a cluster
+  you do not run yourself.
+- A registry subject whose schema nests records more than 64 levels deep, or refers to a record that refers back to
+  itself, is refused with `FLX-3515` naming the field. It used to end in a recursion error.
+- A run made with `FLUX_CHECK_MEMOS` set stops on a memo whose key misses an input where rules are set on arrays,
+  rows are made together, a column pass runs, parent rows are read ahead or made whole, and a parent's values
+  are tabled. Those places took the mismatch for an error that sends the slice to the rows' path, so the run went
+  on with the memo's value. A run made without the variable is unchanged.
 
-- The fidelity bench's unique exact matches gate on the grid sits above the measured run-to-run spread of the
-  release's noise, by route: AIM plus 0.86 points for an MST release (the 0.5 margin plus three standard deviations
-  of 0.12) and plus 0.56 for an AIM release (three of 0.02), where the old bar of 0.5 sat at the mean of one MST cell
-  and turned a run red on noise alone. A route label the bench does not make is refused. A memorising self-test row
-  (2% of the real rows copied in) must fail it; a 0.5% copy on tx2019 is below the MST bar (the gate catches 1% or
-  more there). The k-marginal bar and the two known gaps are unchanged. No run, plan or digest changes.
+## 0.18.0 - 2026-12-19
+
+A minor release. `fluxsim mcp` returns every tool's document under `result` with the `mcp` 2.4 SDK, as it does with
+2.3: 0.17.1 on a fresh install, which resolves `mcp` 2.4.0, returns the document's own keys at the top level. A fidelity
+property can state the days between two DATE columns (`daysBetween`), and a scorecard that holds one names format
+`1-7-0`; every other scorecard keeps its format and bytes. A rule may determine a foreign key. A living clone takes
+entries, gives proofs about its tree head and prints the head signed, verifies from its latest checkpoint, and is
+forked, exported and collected through the MCP server and the terminal view. A generator plugin can be handed its model from the artefact
+store. Upgrading a Kafka delivery: on a cluster of three brokers or more a topic the sink creates keeps three replicas,
+and an existing topic with fewer is refused; an unpaced stream now commits every `commit-every` seconds (20 at the
+default `transaction-timeout`, now 60 seconds) where it was one transaction, so a read-committed consumer sees a long
+stream in parts, and `--sink-opt commit-every=never` restores one transaction. Two paths are faster: a child reads the
+parent rows its rules reach in batches, and the Kafka sink builds its records a column at a time and asks the client
+for failed delivery reports only. No recorded plan, golden or digest moves.
+
+### Added
+
+- `fluxsim mcp --allow-writes` serves fork, export and collect for living clones, each as a prepare tool and a complete
+  tool: `clone_fork_prepare` and `clone_fork_complete`, `clone_export_prepare` and `clone_export_complete`, and
+  `clone_collect_prepare` and `clone_collect_complete`. A fork and an export are planned at a tick and bound to the
+  clone's head through it; a collect's plan is a dry run of the sweep, bound to the forks it would remove, and the
+  complete step refuses when that set changed. They keep the refusals of `fluxsim clone fork`, `clone export` and
+  `clone gc`, read the recorded run only from inside the root, and return no path outside it.
+  `clone_collect_complete` is annotated destructive.
+- The `:` palette of `fluxsim clone tui` takes `fork NAME [AT] [TTL]`, `export DIR [THROUGH]` and `collect [dry-run]`
+  for the selected clone. A fork named by a bare name goes under `.flux/clones` and joins the list; a place that is a
+  clone or lies inside one is refused, and `--read-only` and Windows refuse all three, as they refuse every action.
+- A living clone takes entries: `fluxsim clone entry add CLONE FILE` (and the Python API's `clone_entry_add`) changes what the
+  Simulation's `spec.clone.open` lets change, from the clone's next tick. An entry is a multiplier on a continued
+  history's hazard of ending (`<emit>.end.hazardPerYear`) or on the rate of its exponential dwell (`<emit>.dwell.rate`),
+  or a row of a tracked column's transitions (`<emit>.transitions.<column>`), for a group of levels. The kernel checks
+  it against its bounds: a multiplier outside `times`, or past `klPerDecision` or `klPerWindow`, is refused, and a row
+  past `klPerDecision` or what `klPerWindow` leaves is pulled back along the tilt path towards the bundle's row, or
+  refused when no row on that path fits. It is written to the clone's `entries.ndjson` and synced before the first row
+  it shapes, and the leaf of the tick it takes effect at binds its digest, so `clone replay --entries FILE` gives the
+  head again and a deleted entry fails `clone verify` and refuses a resume. `clone verify` reads the log, names each
+  entry in force by its digest and holds each window to `klPerWindow`; a fork carries the entries in force by its tick
+  and diverges by the ones it is given next. `clone verify --json` gains an `entries` line, `none` with a count of 0 for
+  a clone with no entry. An entry is flushed through the drive's cache before the command returns. A clone with no
+  entry keeps every byte, and the clone must be one no process runs.
+- A rule may determine a foreign key. On kernel 0.2.0 a `derive` whose whole value is a foreign key read through one
+  link to the same keys (a return that keeps its sale's customer) copies it, and a bounds form over a foreign key to an
+  ordered key laid out densely (a return dated four to a hundred and eighty days after its sale) draws a key the parent
+  holds inside its interval, with or without a `distribution`. Both were `FLX-6210`. A rule that reads through a link
+  such a rule sets is `FLX-6208` in its own emit and `FLX-6210` from another, a band that asks for a share of
+  violating rows, a key with gaps and an identifier key stay `FLX-6210`, and the plan lists `foreignKey` on such a
+  rule only, so no existing plan, golden or digest moves (EXPR-SPEC-2 section 6, ADR 0022 amendment of 2026-12-17).
+- flux-engine-agentic: a client for a model server on a loopback address, in no release (ADR 0044 section 7). It sends one
+  `POST` to the chat route with the standard library, and every request carries a JSON Schema in `response_format`: a
+  request cannot be built without one, and its schema may use only objects, strings, integers, enums and required fields.
+  The request is canonical JSON whose sha256 is the call's prompt digest, which the client checks before it sends a
+  byte. A call has one deadline for the whole exchange and a token budget, follows no redirect, ignores proxy settings,
+  stops reading at 16 MiB, takes only a reply that says where its body ends, and reads at most 65,536 values. An API key
+  is sent only when `ModelClient.from_environment` reads one from `FLUX_MODEL_API_KEY`, and only in the `Authorization`
+  header. A call returns the bytes the server sent as received, or a typed record of a timeout or a transport error that
+  holds a kind and a reason and no time. `check_conformance` sends a server two fixed requests before a clone starts and
+  refuses it (`FLX-4117`) when it answers in prose or in a code fence, ignores the schema, or rejects it; a refused call
+  is `FLX-4118`. Nothing runs it yet: `fidelity: agentic` is still refused.
+- A generator plugin can be handed its model. A declaration that names the model by its `digest`, `size` and
+  `mediaType` (`application/vnd.cncf.model.weight.v1.raw`, the ModelPack model specification's name for one
+  uncompressed weights file) has the engine read it from the artefact store the command names with the new
+  `--generator-store DIR` option of `plan`, `run`, `apply` and `replay`, by its size and then its digest, before any
+  plugin code runs: a model that is missing, truncated, longer or changed by one byte is refused with FLX-3801. Once
+  the plugin's statement is checked, the bytes cross to its sandboxed worker in one frame and the plugin's
+  `load_model(data)` takes them there; the plugin never opens the store. New codes: FLX-3128 (a model to hand over
+  and no `--generator-store`) and FLX-3129 (a plugin with no `load_model`, or one that raised). `plan.json` records
+  the model's descriptor under the plugin's `generators` entry, and `EVIDENCE.md` names the bytes the engine handed
+  the plugin. A declaration with the digest alone is handed nothing and keeps every byte, and so does every bundle
+  without a model. The artefact store's closed table of media types gains the model type, at 1 GiB, which no reader
+  in the engine parses (ADR 0040, ADR 0042 section 4 step 3).
+- `fluxsim clone verify CLONE --from-checkpoint` (and `verify_clone(..., from_checkpoint=True)`) restores the latest
+  kept checkpoint before `--through` and digests, regenerates and compares only the ticks after it, so the time follows
+  the tail and not the clone's age. The ticks up to the checkpoint stand on its receipt and tree edge, which must give
+  the recorded head, as a resume trusts them, and the ticks after it are regenerated from the checkpoint's own state.
+  The window lines are not run, and the report says what was not checked (`scope`, `skipped` and `fromCheckpoint` in
+  `--json`); the command does not say the clone holds. Without the flag verify checks the whole clone as before, and a
+  clone with no checkpoint after genesis is checked in full. With or without the flag, `clone verify --json` also
+  gains `windowLines` (`checked` or `not-checked`), `order.checkedAfter`, `record.verifiedFrom` and `entries.count`,
+  and keeps every key it had.
+- A fidelity property can state the days between two DATE columns: `daysBetween` declares `columns: [start, end]`,
+  `bins` of whole days, an optional `groupBy` (a support column) and a total-variation tolerance, and counts the days
+  `end - start` per bin, group by group (SEAM-FIDELITY-SPEC section 2, ADR 0046). It reads DATE columns only: a
+  TIMESTAMP column is refused with `FLX-5030`. The profile format does not change, and every `1-8-0` profile stays
+  valid: the property reads the table's `datePairs` histogram for the same two columns, and a profile without that entry
+  refuses it with `FLX-5037`. The scorecard gains a `daysBetween` row in the `temporal` dimension, and a scorecard names
+  format `1-7-0` only when it holds one; every other scorecard keeps the format it named before, byte for byte. A bundle
+  that does not declare the kind keeps its digests and plans. flux-stats gains a registered statistic, `daysBetween/1`,
+  so its next release is a minor version (ADR 0009). The how-to
+  [check transition counts and day gaps](docs/how-to/check-transition-counts-and-day-gaps.md) also shows how a
+  `levelHistogram` grouped by the state a record moves from states a transition count table, which needed no new kind.
+- The documentation has a research section, `docs/research/`: the published work the engine builds on and where it
+  departs from it, the nearest other tools, benchmark results with the commands and digests that repeat them, and how
+  to cite the engine. Its 168 sources are one BibTeX file, `docs/research/references.bib`, from which `make docs-gen`
+  writes a references page and a page of sources by decision record. `scripts/research_refs.py --check` holds the
+  file to a strict subset and `--online` compares each DOI and arXiv identifier with its source's record.
+  `CITATION.cff` also names the package on PyPI and the documentation.
+- `fluxsim clone prove` gives and checks proofs about a clone's tree head, and `fluxsim clone head` prints the head
+  signed. `clone prove CLONE --leaf TICK` writes a document that shows the leaf of a tick is in the tree, and
+  `--consistent-from TICK` one that shows the head at that tick is a prefix of the head now (RFC 9162). `clone prove
+  --check FILE` checks a document without the clone, and says whether the head it reaches is anchored: by the clone,
+  by `--head`, or by a signed head given with `--checkpoint` and `--trust-key`. `clone head CLONE --signing-key FILE`
+  prints the head as a C2SP checkpoint in a signed note, Ed25519, under an origin that names the clone, and
+  `clone head --check FILE --trust-key KEY` checks one. The proofs were in the engine and nothing called them. No
+  tick, leaf, head or digest changes.
+- The documentation is checked on every pull request by a new `Docs` workflow, and on a laptop by `make docs-lint`,
+  which runs the same pinned tools: Vale for prose (no em or en dashes, FLUX and FLUID in capitals, no Latin
+  abbreviations), markdownlint-cli2 for structure, lychee for every link that stays in the repository and its anchor,
+  and `scripts/check_citation.py` with cffconvert for `CITATION.cff`, which has to name the version in `pyproject.toml`
+  and the date of the newest changelog section, may not trail a newer release tag, and has to be valid Citation File
+  Format. `make docs-guards` shows each check refusing a page written to fail it. Every Monday the workflow also checks
+  the links to other sites and the sources in `docs/research/references.bib` against their records. The checks found
+  markup that the site drew wrongly, now fixed: a pipe inside a code span ended a table cell, so the generated options
+  table of `fluxsim story` escapes it.
+- The documentation is easier to find your way through, for readers who write code and readers who do not. The landing
+  page opens with what you want to do, one linked page for each goal. A new page, [FLUX in plain
+  words](docs/explanation/in-plain-words.md), says what FLUX makes and does not claim with no code, and a
+  [glossary](docs/reference/glossary.md) gives 40 terms a short definition and a link to the page that explains each.
+  Every tutorial, how-to and explanation page ends with a `## Read next` section, the eight long hand-written pages
+  open with a short summary, the how-to index is grouped by job, and the decision-record index gains a guide by topic.
+  `tests/docs/test_navigation.py` holds these rules.
+- Every `fluxsim` command is now held to the documentation. A command has to be run by a `console` or `bash`
+  block of a page that the documentation tests run, or be listed in `tests/docs/cli_coverage.py` with the
+  reason no page runs it yet, and the list may only get shorter: 31 of the 48 commands are on it today, among
+  them the `clone`, `models` and `offline-kit` commands. A pull request that adds a command adds a block that
+  runs it, or a list entry with the reason. `make docs-check` runs the check, `python -m
+  tests.docs.cli_coverage --list` shows where each command runs, and `tests/docs/test_cli_coverage.py` holds it
+  on every pull request.
+
+### Changed
+
+- `clone fork` makes a fork's stream files as file clones where the filesystem has them (APFS, and btrfs or XFS with
+  reflinks), through `fclonefileat(2)` on macOS and `ioctl(FICLONE)` on Linux, so the copy time stays about the same
+  as the clone grows: 20 ticks of 21 MB took 51 ms and 20 ticks of 336 MB took 67 ms, against 97 ms and 1153 ms by
+  plain copy on APFS, on a loaded machine. A filesystem or a pair of folders that cannot clone gets a plain copy, as
+  before, and the files are the same bytes either way. A clone is made only of a stream file that is the file the fork
+  checked: one that was written after the check is refused. The fork still verifies its parent through the tick first,
+  so that time is unchanged; a fork now flushes the drive's cache once at its end, not once a tick.
+- A child's pass over its rows reads the parent rows its `within` and `lifetimes` rules reach in batches, in place of
+  one parent row at a time. Where a parent is too large to keep whole, every read made it again as a one-row slice (about
+  214,000 slices for 181,000 rows of the chain bundle at scale 100); the rows a chunk of the child reaches are now made
+  together, through a new `column_rows_at` and `generate_rows_at`, and kept for the pass. One job of that bundle at
+  scale 30 takes about a fifth of the time it took. The text a dates rule is written from is kept per column name.
+  No run, plan or digest changes: the bytes are those of the one-row path at `--jobs 1`, `--jobs 4` and `--shard`.
+  The rows kept for the pass cost memory: one job of the chain bundle at scale 30 peaks about 5% higher.
+- The Kafka sink builds a stream's records up to 4,096 rows at a time (fewer when the rows are wide), a column at a
+  time, the way the file sinks render their lines: each column's keys, event times and JSON text are worked out once
+  for the batch, through a lookup table where a column repeats its values, and each value's JSON is its column texts
+  put into a template made once for the stream. Keys, values, headers and timestamps are the same bytes as before.
+  Without a registry, building and queueing a change event takes about a third of the processor time it did. A
+  refused row now stops the stream when the batch that holds it is built, at the latest when the stream ends, rather
+  than when the row arrives; the refusal, its code and its message, and the records sent before it, are as before. With
+  `commit-every`, the last part committed before a refusal can end up to one interval earlier, and a resume sends the
+  difference again.
+- A pull request records its change as a file under `changes/`, not as lines in `CHANGELOG.md`.
+  The release pull request folds every file into the release's section with
+  `python scripts/changelog_fragments.py fold <version>`, so pull requests waiting to merge no
+  longer conflict over `CHANGELOG.md`. A new `Changelog` check fails a pull request that changes
+  `flux_engine/` or the source of `flux-stats` or `flux-engine-agentic` without a fragment, unless
+  it carries the `skip-changelog` label, and refuses new lines under `## Unreleased`.
+  `CHANGELOG.md` stays the release record, in the same form as before, and what it holds under
+  `## Unreleased` is folded first at the next release.
+- The Kafka sink's transactions are shorter and its errors are acted on by class. `transaction-timeout` is now 60
+  seconds, not 900, so a producer that is killed holds back a read-committed consumer for at most that, plus the
+  brokers' sweep, where it held it back for up to 15 minutes. An unpaced stream now commits every `commit-every`
+  seconds as it goes, by default a third of `transaction-timeout` and at most 30 (20 at the default timeout), each
+  commit recording the stream's progress, so resume and exactly once hold; a stream that finishes sooner is one
+  transaction, as before. `commit-every=never` keeps an unpaced stream in one transaction, which is refused at 90% of
+  `transaction-timeout`, as before, when it does not fit. A stream that runs past the interval is now visible in parts
+  while it is sent, and a refusal part-way leaves the parts committed, which a resume skips. The errors of a
+  transaction are sorted as the client sorts them: a retriable error is answered by calling again (three calls in
+  all), an error that requires abort aborts the transaction at once, and a fatal error ends the producer, which is not
+  asked to abort. The `FLX-3505` message says which class it was and what a new delivery does. No record's bytes, keys
+  or timestamps change, and no digest moves.
+
+  Upgrading: a consumer that reads with `isolation.level=read_committed` used to see an unpaced stream whole or not at
+  all, and now sees it in parts, each part visible once it is committed, when the stream takes longer than the
+  interval. An explicit `commit-every` above a third of `transaction-timeout` (20 seconds at the new default) is now
+  refused with `FLX-3504`, as one above a third of 900 seconds was before: raise `transaction-timeout` with it. To get
+  the old behaviour back, pass `--sink-opt commit-every=never` (and raise `transaction-timeout`,
+  with the brokers' `transaction.max.timeout.ms`, for a stream that needs longer than 54 seconds). A delivery that
+  stops part-way and is run again resumes from the last committed part, not from the start: the records of that part
+  are not sent again, and the rest are. A topic written before this holds one whole stream, which a resume skips. A delivery that stopped after its first part can be run again only unpaced, as it began: with a `pace` it is refused with `FLX-3504`. The producer also gives up on a record the brokers have not acknowledged within about the transaction timeout, so a stall of the brokers longer than 60 seconds now ends the stream, which a new delivery resumes.
+- The Kafka sink spends less CPU on each record it sends. The producer now asks the client for a delivery report only
+  when a record fails, so an acknowledged record no longer runs a callback in Python, and the call that queues a record
+  is bound once for a delivery instead of once per record. A mixed batch of operations also gathers its tokens for
+  each operation in one call. A record that fails still stops the commit, and a delivery's receipt still counts only
+  what a `read_committed` reader finds on the topic. No record's bytes, keys or timestamps change, and no digest
+  moves. Against a single-node broker, a delivery of plain JSON change events ran about 10% faster in records per
+  second and used 8 to 14% less CPU; the Kafka how-to guide has the current figures.
+
+### Removed
+
+- `flux_engine.generators.registry.load`, which imported a generator plugin in the engine's own process, is removed:
+  only the plugin's sandboxed worker imports one (ADR 0042).
+
+### Fixed
+
+- `fluxsim clone gc PATH`, where `PATH` is a directory a cut sweep left half removed (`.flux-gc-` and 16 hex digits),
+  finishes the removal, as a sweep of its folder does. It was read as a clone, or as a folder once its `clone.json`
+  was gone, and was not finished.
+- The Kafka sink no longer leaves a committed stream on one broker's disk of a larger cluster. A topic it created took
+  the brokers' default replication (one replica unless the cluster says otherwise), and it read neither the replication
+  nor `min.insync.replicas` of an existing topic. On a cluster of three brokers or more, a topic the sink creates now
+  keeps three replicas and needs two in sync (`min.insync.replicas=2`), a `replication-factor` below 3 is refused with
+  `FLX-3504` before the topic is created, and an existing topic with fewer than three replicas or a
+  `min.insync.replicas` below 2 is refused with `FLX-3514` before anything is sent. A cluster of one or two brokers is
+  unchanged.
+- `fluxsim mcp` returns each tool's document under `result` with `mcp` 2.4 too, as it does with 2.3. The SDK's 2.4
+  release stopped wrapping a dictionary result, so a client got the document's own keys at the top level and a tool's
+  output schema changed with the installed SDK. The server now declares the wrapper itself; with 2.3 the tool list and
+  every result are unchanged. The `title` members of a tool's schemas follow the installed SDK: 2.4 leaves them out.
+- The `fork` and `export` commands of the `fluxsim clone tui` palette refuse a place whose path
+  crosses a link or a file, as the MCP tools refuse such a path, so a link under the root cannot
+  lead a fork or an export out of it. A bare fork name goes under `.flux/clones`, so a link there
+  refuses it too, and the message names that place. A place through folders alone is taken as
+  before.
+
+## 0.17.1 - 2026-12-18
+
+A patch release. A topic that the Kafka sink creates keeps every record it is sent, so a history with old event
+times is no longer deleted by the brokers' retention check, and an existing topic whose retention would delete such
+a history now refuses it with `FLX-3514`: set `retention.ms=-1` on that topic, or deliver to another one. A living
+clone writes its commit points through the drive cache on macOS and follows a clock that steps of the wall clock do
+not move. A run with several jobs works each per-run table out once, in the process that starts its workers, and a
+key laid out on a grid works out the grid point of a drawn date or decimal faster. Every run, plan and digest is as
+it was.
+
+### Changed
+
+- A key laid out on a grid works out the grid point of a drawn date or decimal against the kind names held as module
+  constants, as the inverse function already did, in place of two enum lookups for every value. The function takes
+  about a tenth of the time it took for a date or an integer. No run, plan or digest changes.
+- A run with several jobs works each per-run table out once, in the process that starts its workers, and hands it to
+  them with the plans: a counted layout, a history's entities per parent and largest count, a period or event layout,
+  the source rows of a projection, the thresholds of a weighted pick and a version view. Each worker used to work out
+  every table its slices read, drawing and reading the same parent rows again: at 16 jobs the invoice world built 32
+  counted layouts where one job builds 2, and the history world 26 counted layouts, 12 period layouts and 13
+  projection sources where one job builds 4, 1 and 3. Each now builds what one job builds, and the invoice world draws
+  1.35 times one job's Philox blocks at 4 jobs, where it drew 2.2 times. A period layout pickles without its compiled
+  `when`, which a worker compiles again. Bytes are unchanged at every job count and across shards. The tables travel
+  in the pickle that carries the plans, once for each worker (about 0.7 MB for the invoice world at scale 30), and a
+  worker keeps them until its run ends. The process that starts the workers works them out, one after another,
+  before it hands them the plans: for the invoice world at scale 420 (504,000 parents) that is about 1 s of its CPU
+  time and about 120 MB more resident memory (270 MB against 150 MB at 4 jobs), while the resident memory of all the
+  processes together peaks at 1.2 GB where it peaked at 1.9 GB at 8 jobs. No world measured, at 1, 4 and 8 jobs, is
+  slower by more than its own spread.
+
+### Fixed
+
+- On macOS a living clone now asks the drive to write out its own cache at each commit point: a tick's segment
+  manifest, the checkpoint receipt and the cut of `leaves.ndjson` at repair (`fcntl(F_FULLFSYNC)`). The flush of a
+  manifest takes the tick's stream files before it along. There `os.fsync` hands the bytes to the drive, which can
+  still hold them in a volatile cache that a power cut empties. A filesystem without the call (a network mount) gets
+  `os.fsync`, as before. Each such flush costs 4 to 7 ms on the Apple SSDs it was measured on, against 0.1 ms or less
+  for `os.fsync`, and a tick makes two, one for its manifest and one for the directory that holds the rename, so a
+  tick takes about 8 to 14 ms longer there; a checkpoint makes two as well, for its receipt and its directory. Other
+  writes, and other systems, are unchanged.
+- A `live` clone reads the time of day once at each start and resume, then follows it on a clock that is never stepped
+  and goes on counting while the machine sleeps (`CLOCK_BOOTTIME` on Linux, `CLOCK_MONOTONIC` on macOS). A step of the
+  wall clock (a time sync, a manual change) no longer moves its ticks: a step forward made every later tick late,
+  which `--behind fail` refused, and a step back made the clone wait the step out. After the machine sleeps the clone
+  catches up, as before. No tick, row or digest changes.
+- The Kafka sink no longer delivers a history that the brokers delete right after. A topic it creates kept the
+  brokers' default retention of seven days, and brokers delete by record time, so a stream whose event times were
+  older (a history from 2024, say) was committed in full and gone at the next retention check: 1,000 records to 0. A
+  topic the sink creates now keeps every record (`retention.ms=-1`, `retention.bytes=-1`); the new option
+  `retention=SECONDS` (at least 7200) sets a limit instead. An existing topic with a `retention.bytes` limit is refused
+  with `FLX-3514` before a producer opens, and one with a `retention.ms` limit before the first record with less than
+  an hour of it left is sent (a paced stream before its first wait). A topic that the sink created before this release
+  holds the brokers' default retention, so a history older than that is now refused there, where 0.17.0 delivered it
+  and the brokers then deleted it: set `retention.ms=-1` (and `retention.bytes=-1`) on the topic to keep it, or deliver
+  to another topic. A compacted topic without `delete` is not held to either, and a topic that reports neither value is
+  logged and not refused. The sink's clients no longer ask the brokers to create a topic they are asked about, so on a
+  broker with auto-creation on the sink, not the broker, creates the topic. No record's bytes and no digest change.
+
+## 0.17.0 - 2026-12-17
+
+A minor release. Profile format `1-8-0` carries a relationship's statistics over its joined rows, and kernel 0.2.0
+generates two more forms of rule from them: a `check` of bounds that the Simulation names a column for, and a `percent`
+band on a `derive`, a difference form or a bounds form. `fluxsim init` writes rule settings from such a profile and
+names the tier of a profile that is not `full`. The engine requires flux-spec 0.6.1 or later in the 0.6 line, so that a
+contract forge-cli 0.50 writes is accepted. No performance work shipped in this release.
+
+### Changed
+
+- The engine requires flux-spec 0.6.1 or later in the 0.6 line (`flux-spec>=0.6.1,<0.7`, which was `>=0.6.0,<0.7`).
+  The FLUID 0.7.7 preview that flux-spec 0.6.0 carries refuses a contract that forge-cli 0.50 writes: a consumer's
+  `audience` and `clearance`, a `contributorKey` under `policy.privacy`, and the masking strategies `scale`, `shift` and
+  `permute` (with flux-spec 0.6.0 installed, `fluxsim init` exited 1 with FLX-3105). flux-spec 0.6.1 accepts them, so
+  `init` writes a bundle from such a contract and a profile of any tier, and `plan`, `run --verify` and `replay` accept
+  it. flux-spec 0.6.0 is refused at import, like any release outside the range. No run, plan or digest changes.
+
+### Added
+
+- Profile format `1-8-0`: a relationship's statistics over its joined rows, the statistics side of step 3 of
+  ADR 0011. A relationship entry may hold `name`, `rules` (a rule's share over the rows of the child that join a
+  parent, a `levelHistogram/1` over `["false", "true"]`) and `expressions` (a child column less a parent column, or
+  divided by one, counted on declared bins), and a table entry a `unit`, the column whose distinct values its output
+  checks count. The tables are counts released without noise, so they leave the owner only by the owner's explicit
+  choice, which the document states as `withoutNoise: ["joinedRows"]`: the reader refuses them without it, a document
+  with a `privacy` block that names it states `covers: partial`, and a run that pins such a profile is graded `P1`,
+  with the choice and the place of each table among the reasons its evidence prints. The schema is
+  `docs/spec/profile-1-8.schema.json`, and every earlier format reads as before. A document whose confidentiality
+  tier is not `full` may not hold them, since a tier's limits are not checked against joined-row statistics (the
+  reader refuses it), and a document holds at most 1024 relationships.
+- flux-stats: `flux_stats.relationship_tables.check_relationships`, the rule a profiler applies to every joined-row
+  table of one child table at once before any of them leaves (PROFILE-SPEC section 3). Every cell, every class of the
+  tables that read a common column, every class across the tables and every class of the parent rows holds at least
+  `minimumCell` rows and units; where zeros are disclosive, a class of no rows whose published margins each hold rows
+  withholds every table, unless the declarations rule it out; and a margin no count publishes is walked over its whole
+  domain, so the decision itself tells nothing of which values hold rows. It takes each relationship's join, and
+  refuses a call over several relationships without them: the joins link the tables that read one parent column
+  through two relationships to that parent, whichever key each matches on. It withholds every table unless the caller
+  states the owner's choice to release them without noise. `flux_stats.expressions` forms an expression exactly on the
+  grid, and finds the declared bin that holds it.
+- A fidelity block's `relationships` entry declares rules and expressions over one of the expose's relationships
+  (SEAM-FIDELITY-SPEC section 2), read against the contract's relationships and invariants. `verify` records each one
+  as outside, not compared, until FLUX generates across relationships, which fails the fidelity leg (`verify` exits 1
+  and `ship` withholds the pack), and a check against a committed slice refuses the block (`FLX-5039`), since a slice
+  holds one table.
+- Kernel 0.2.0 generates a `check` of bounds form that the Simulation names a column for (EXPR-SPEC-2 section 6):
+  the column is drawn inside the interval its comparisons leave on each row, over the row's own columns and the rows
+  its relationships reach, from the column's bins, levels, declared range or normal family, uniformly at its grain, or
+  from the rule's new `distribution` setting, a histogram relative to a parent value drawn with one 53-bit uniform on
+  exact rationals. A row whose interval is empty keeps its own value and is counted as infeasible.
+- Kernel 0.2.0 generates a `percent` band of positive width on a `derive`, a difference form or a bounds form
+  (EXPR-SPEC-2 section 7): each covered row holds the rule or breaks it at the rule's new `target` setting, or the
+  middle of its band, on the rule's own stream, so the rows are the same for any `--jobs` or slicing. A breaking row
+  takes the first of 16 candidates from the column's statistics that breaks the rule. The run's receipt counts each
+  rule's rows as held, drawn, infeasible or not violated under `rules`, and the evidence pack counts the violations as
+  injected on purpose. Kernel 0.1.0 keeps `FLX-6210` for both, before it reads the column's type, and so do a
+  dependency, a summary, a window and a rule that determines a key or a foreign key; under it a rule's setting still
+  carries `generates` alone, so `target` and `distribution` are unknown keys (`FLX-3105`). No existing plan, run or
+  bundle changes a byte.
+- `fluxsim init --contract --profile` writes rule settings from a profile's joined-row statistics when the document
+  names `joinedRows` in `withoutNoise`: a rule's published share becomes its `target` where its percent band holds it
+  strictly inside, and a published expression becomes the `generates` and `distribution` of the one bounds form that
+  bounds its column by its parent column. A statistic it cannot place is listed as unused, so `--strict` names it.
+  The parameter register labels each number it writes as resting on the statistic it came from.
+- `fluxsim init` names the tier of the profile it writes a bundle from when the tier is not `full`. A profile of format
+  1-7-0 can state that its release was coarsened, that columns were transformed, or that statistics were perturbed; the
+  output was the same for all of those, for a `full` profile and for a profile with no `confidentiality` block. It now
+  holds one line ahead of the `profile:` line, for example `profile tier: distorted (3 columns transformed by scale,
+  shift, permute; 1 statistic perturbed)`, and `--json` holds the same facts under `confidentiality`, with the table,
+  column, kind and family of each transform. A profile of the `full` tier, and one with no block, gets neither, and no
+  file of a bundle changes. The line names no column and no statistic.
+- flux-stats: public names for units and for relationships. flux-stats now reads profile format `1-8-0` and the
+  `relationships` of a fidelity block, and a release that adds a format or a reader is a new minor line below 1.0
+  (ADR 0009, amendment of 2026-11-21, point 1).
+  `flux_stats.edge_counts.check_edge_counts` takes `units`, which a profiler passes where the table names a unit
+  column: a mapping from each row the check reasons about (`("", "")` for the whole column, `(groupBy, group key)` for
+  a group) to a `RowUnits`, so that every threshold counts distinct non-null units as well as records. A row missing
+  from it, or a count that cannot be true, is refused with `ValueError`; without `units` the check counts records, as
+  before. `RowUnits` holds one row's units in all (`size`), in each partition cell (`cells`) and outside the partition
+  (`below`, `above`); `edge_partition` names that partition, so the profiler counts units in the cells it names, in
+  order. `EdgeStatistic.witness_units` holds, for a `quantile/1`, each group's units below its witness, holding it and
+  above it, and a `quantile/1` given `units` without it is refused. `flux_stats.fidelity.parse_fidelity_block` takes
+  `relations`, an object with the `RelationsSchema` shape (the expose's `relationship(name)`, each answering with a
+  `RelationshipSchema` that names its parent expose and the parent's column types, and the contract's
+  `invariant_ids`); a block that declares a relationship without it is refused. The block it returns holds
+  `relationships`, a tuple of `RelationshipDeclaration` with its `RuleDeclaration` and `ExpressionDeclaration`
+  entries. `declared_value_domain` says whether a declared column type is read as a number, an instant or neither.
+
+## 0.16.1 - 2026-12-15
+
+A patch release. A binding location that carries a credential no longer puts it in a run's lineage or in its provenance
+record, and the check that finds one reads a long location in linear time. `fluxsim sample --view protected` accepts
+the three FLUID 0.7.7 `policy.privacy` keys that say how a profile releases the sums of sensitive columns. Schema-driven
+properties of `spec.clock` and `spec.clone` join the accuracy tests. No performance work shipped in this release.
+
+### Added
+
+- Schema-driven properties of `spec.clock` and `spec.clone` (FLUX 0.6.0, RFC-11). A `clock` and a `clone` that
+  `hypothesis-jsonschema` generates from the published schema never make the reference validator's clone check raise;
+  a block built from the Simulation's own emit, columns and skill is accepted; and a block that breaks one of eight
+  rules (a stream that is no emit, a window that is not a whole number of ticks, an open key that names no emit, a
+  `times` range that does not hold 1, a `by` that names no column, a zero tick, an `agentic` skill that is not in
+  `skills[]`, or an `agentic` budget window that schedules more calls than the policy's tokens allow) is refused with
+  a message that names it. Three committed regression cases replay on every pull request. Tests only: no run, plan or
+  digest changes.
+
+### Fixed
+
+- `fluxsim sample --view protected` no longer refuses a contract that carries the FLUID 0.7.7 `policy.privacy` keys
+  `contributorKey`, `sensitiveSums` and `perturbation` (FLX-3415, "has key ..., which FLUID's policy does not
+  define"). They say how a profile releases the sums of sensitive columns and how a distortion draws its factors, so
+  they change no value a row shows, and the view reads none of them. A misspelt key beside them is still refused, and
+  so is a masking strategy `scale`, `shift` or `permute`. No run, plan or digest changes.
+- The scan that finds a `scheme://` URL in a text, which refuses a credential in a generator plugin's option and in a
+  binding location, took time quadratic in the length of a run of letters, digits and signs: about a second for 40,000
+  characters, and four times as long for each doubling. It starts where a run starts and finds the same URLs, in
+  linear time. A GitLab personal access token (`glpat-...`) now counts as a pasted key there, as a GitHub or Slack
+  token does: a plugin option that holds one is refused, and a path that holds one is named by its id.
+
+### Security
+
+- A binding location that carries a credential no longer puts it in a run's lineage or in its provenance record. The
+  dataset an expose is written to was named as `scheme://user:password@host:port`, in every OpenLineage event `apply`
+  writes (`lineage.ndjson`, and any receiver) and in `column-provenance.json`. The user information of a URL, a user
+  name alone included (`hdfs://hive@namenode:8020/lake/loans`), is now left out of the namespace, as OpenLineage's
+  naming leaves it out (`postgresql://host:5432`), and so is the workspace of a OneLake URL, which nothing in the URL
+  tells from a pasted key. An Azure storage URL keeps its container
+  (`abfss://{container}@{account}.dfs.core.windows.net`) on an account's own host (`dfs` or `blob` under
+  `core.windows.net`, `core.chinacloudapi.cn` or `core.usgovcloudapi.net`) when the name is a container's (3 to 63
+  lower-case letters, digits and hyphens, or `$root` or `$web`) and not a known pasted-key shape (an access key id, a
+  GitLab or Slack token); otherwise, and on any other host (a `-secondary` endpoint, a DNS-zone host, a private
+  endpoint such as `account.privatelink.dfs.core.windows.net`), the container is left out like user information. A
+  query and a fragment were never part of the name. A location that holds a credential the name cannot drop names the
+  expose by its id under the `flux` namespace, as an expose with no location is named: an `@` past a URL's host, an
+  `@` in a location that is no URL (a JDBC URL's user information, `//user:password@host`, Oracle's
+  `user/password@db`), and a credential-named value or a pasted key (`password=`, the `;password=` of a SQL Server
+  URL, an access key id, a GitHub, GitLab or Slack token) in the host or path a name would keep, or anywhere in a
+  location that is no URL. A name that ends in `key` counts as a credential's, in a path as in a connection string. So
+  is a location given as a mapping or a list, or keyed by a credential's name, which no FLUID binding declares. A plan
+  in which a dataset is named by its id, or without the user information, workspace or container its location carries,
+  says so with `lineageNames: "withoutCredentials"`, which its digest covers, so its plan digest and run id differ
+  from 0.16.0's. A plan whose locations hold none of these keeps its bytes.
+  `flux_engine.lineage.emitter.dataset_ref_for_binding` returns `None` for a location it cannot name without a
+  credential, where it returned a reference; the engine names the expose by its id then.
+  The check fails closed, so a location that only looks like a credential is named by its id too, and its plan digest
+  and run id differ from 0.16.0's: an `@` in a directory name (`./out/snapshots@2026/loans`,
+  `s3://bucket/reports/q1@v2/loans`), a Snowflake stage reference (`@stage/path`), a folder named `license_key=...`,
+  `store_key=42` or `date_key=2026Q4`. One shape that resembles a credential keeps its name and its digests: a
+  Hive-style partition folder whose name is time and partition words joined by `_` and ending in `_key`, and whose
+  value is a number or a date (`date_key=20260101`, `load_date_key=2026-12-14`).
+  A plan recorded before replays as it was made, so its `column-provenance.json` still names the dataset with the
+  credential: plan again to drop it, which gives a new plan digest and run id. The lineage events of every run, from
+  an old plan or a new one, leave the credential out. A bundle with a `fidelity` block still copies the contract, its
+  binding location included, into `fidelity-input-*.json` in the run directory; that file is not part of this change.
+  No golden moves.
 
 ## 0.16.0 - 2026-12-07
 
@@ -186,6 +807,12 @@ worlds. No performance work shipped in this release.
   eighteen digits once leading zeros go, or whose parameter is longer than thirty-two characters, leading zeros
   included, with `FLX-3001` rather than an uncoded error. Nothing that planned before moves:
   recorded plans and goldens keep their bytes.
+- The fidelity bench's unique exact matches gate on the grid sits above the measured run-to-run spread of the
+  release's noise, by route: AIM plus 0.86 points for an MST release (the 0.5 margin plus three standard deviations
+  of 0.12) and plus 0.56 for an AIM release (three of 0.02), where the old bar of 0.5 sat at the mean of one MST cell
+  and turned a run red on noise alone. A route label the bench does not make is refused. A memorising self-test row
+  (2% of the real rows copied in) must fail it; a 0.5% copy on tx2019 is below the MST bar (the gate catches 1% or
+  more there). The k-marginal bar and the two known gaps are unchanged. No run, plan or digest changes.
 
 ### Changed
 - The vendored FLUID SQL/1 conformance vectors are the forge-cli file at its latest commit, vectors 1.2.0 with 327
@@ -228,6 +855,10 @@ worlds. No performance work shipped in this release.
   declared property misses now fails `verify` (exit 1) and withholds `ship`, as do the lines that fail the run (a
   rule, calendar or exposure line), the last also making `met` false; a bundle that declares a floor and verified
   green on 0.15.0 can now fail.
+- The fidelity bench page quotes the CI run's figures for all three CRC excerpts at epsilon 1, 5 and 10, and the
+  two `national2019` known gaps read 101 and 110 points below the AIM rows. A known gap reports the size of what it
+  misses: k-marginal points below AIM, unique-exact-match points above it, or both, in the row, the `known gaps:`
+  summary line and the JSON `gap` field (now a string).
 
 ## 0.15.0 - 2026-12-07
 

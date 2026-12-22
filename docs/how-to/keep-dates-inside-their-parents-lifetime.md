@@ -521,3 +521,8 @@ The plan lists `trial_ends` apart from the written columns, and the rows hold on
 - `FLX-6208`: a dwell family whose `given` column is the end or depends on it.
 
 [ADR 0024](../adr/0024-dates-follow-their-parent-rows-lifetime.md) and [ADR 0025](../adr/0025-dates-follow-seasonal-rates-dwell-times-and-exposure.md) give the rules each draw follows, and the dates paragraphs of the [seam and fidelity spec](../spec/SEAM-FIDELITY-SPEC.md) give the keys.
+
+## Read next
+
+- [Give every parent its children](./give-every-parent-its-children.md): declare how many children each parent has.
+- [Check transition counts and day gaps](./check-transition-counts-and-day-gaps.md): check the days between two date columns.

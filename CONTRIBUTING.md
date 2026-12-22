@@ -70,15 +70,52 @@ the lineage, publishing and Kafka sink tests against the real libraries, so
 install those extras first: `uv sync --extra dev --extra lineage --extra
 publish --extra kafka`, then `uv pip install "sqlalchemy>=2.0.18,<3"`.
 
-The tests that start a Kafka broker and a schema registry in Docker are not
-part of `make ci-local`. The `Kafka integration` workflow runs them daily and on
-demand, and `make kafka-integration` runs them where Docker is running.
+The tests that start Kafka brokers and a schema registry in Docker are not
+part of `make ci-local`. CI runs a few of them on every pull request
+(`make kafka-smoke`), and the `Kafka integration` workflow runs all of them
+daily and on demand. Where Docker is running, `make kafka-integration` and
+`make kafka-failures` run them too.
 
 Two benchmarks run by hand and on no CI. `make bench` runs
 `tests/bench/test_kafka_sink_overhead.py` and the other sink benchmarks; it
 needs pytest-benchmark (`uv sync --extra dev --group accuracy`) and, for the
 Kafka sink, the `kafka` extra. `python -m tests.bench.kafka_real_broker` times
 the Kafka sink against a real broker and registry and needs Docker.
+
+If you change a page under `docs/`, run the documentation checks too:
+
+```bash
+make docs-tools
+make docs-lint
+```
+
+`make docs-tools` installs Vale, lychee and markdownlint-cli2 at the versions the repository
+pins into `.tools/` and `tools/docs/node_modules/` (it needs Node 22 or later, and `make docs-lint`
+needs [uv](https://docs.astral.sh/uv/) for the citation check). `make docs-lint` then runs the `Docs`
+workflow's checks on your files, with the same configuration:
+
+- `make docs-prose` is Vale, with the rules of `.vale/styles/Flux`: no em or en dashes, FLUX and FLUID
+  in capitals, no Latin abbreviations (write "for example"), and a warning for hedging words. It also
+  warns when a page reads above Flesch-Kincaid grade 10. That holds the pages a newcomer reads first, the
+  tutorials, the how-to pages and the explanations; `.vale.ini` names them. Shorter sentences and plainer
+  words bring a page down;
+- `make docs-markdown` is markdownlint-cli2, as `.markdownlint-cli2.yaml` sets it;
+- `make docs-links` is lychee, offline: every link that stays in the repository, and its anchor;
+- `make citation-check` holds `CITATION.cff` to the version and date of the release it names and to
+  the Citation File Format schema;
+- `make docs-guards` runs each of those on pages in `tools/docs/selftest` that it must refuse and one
+  it must accept. For the reading grade it shows that the warning appears on a hard page at a path of each kind
+  `.vale.ini` names, and not at a path of each kind it leaves out.
+
+`make docs-check` also holds every `fluxsim` command to the pages. Each command is run by a `console` or
+`bash` block of a tested page, or it is listed in `NO_EXAMPLE_YET` in `tests/docs/cli_coverage.py` with
+the reason no page runs it yet. The list only gets shorter. A pull request that adds a command adds a
+block that runs it. When no page can run it, the pull request adds the list entry, raises
+`COMMANDS_WITHOUT_AN_EXAMPLE` in `tests/docs/test_cli_coverage.py` by one, and says why in its
+description. A pull request that makes a page run a listed command deletes the entry and lowers the
+count. `python -m tests.docs.cli_coverage --list` shows where each command runs.
+
+The `Docs` workflow also checks the links to other sites each week (`make docs-links-external`).
 
 No CI job runs [the end-to-end harness](e2e/aws/README.md) under `e2e/aws/`.
 It is a uv project of its own that checks FLUX the way a data owner would use
@@ -91,6 +128,16 @@ generates a truth, profiles it with `fluid profile`, writes a bundle back
 from the profile with `fluxsim init`, runs it, and judges the copy against the
 truth. It is a uv project of its own too, is run by hand, and keeps its score
 history in `history.jsonl`.
+
+## Record the change
+
+A pull request that changes `flux_engine/`, or the source of `packages/flux-stats` or
+`packages/flux-engine-agentic`, adds a changelog fragment: one file under `changes/`, named after
+the branch, that holds the lines the release will say. `changes/README.md` shows the format. Do not
+edit `CHANGELOG.md`: the release pull request folds every fragment into it, so two pull requests
+never conflict over its lines. The `Changelog` check fails a pull request that has no fragment, and
+one that adds lines under `## Unreleased`. Label the pull request `skip-changelog` when nothing a
+user sees changes, such as a refactor, a comment or a test.
 
 ## What a good change looks like
 
@@ -112,6 +159,18 @@ history in `history.jsonl`.
 - **Wording.** CI runs a vocabulary lint over the README, the docs, command
   help text and docstrings. When it flags a word, its message names the file
   and line. Reword and push again.
+- **Pages a reader can find their way through.** A tutorial, how-to or
+  explanation page ends with a `## Read next` section of links. A page of more
+  than 600 lines opens, within its first 40 lines, with a blockquote that
+  starts `**In short.**` and runs to at most five lines. A new term goes in
+  `docs/reference/glossary.md`, in alphabetical order, as a definition of at
+  most 40 words and a `See` line that links the page that explains it.
+  `tests/docs/test_navigation.py` holds the shape of all three.
+- **A new command comes with an example that runs.** Every `fluxsim` command is run by a `console` or
+  `bash` block of a page that `tests/docs` tests, or is listed in `tests/docs/cli_coverage.py` with the
+  reason it has none yet. Add the block to the page that fits the command. If no page can run it, add
+  the list entry, raise the count in `tests/docs/test_cli_coverage.py` by one, and say why in the pull
+  request. `tests/docs/test_cli_coverage.py` holds it.
 - **No proof-system backends here.** The engine ships the `ProofSystem` port
   and `NoProofSystem`, the no-op that fills it. Real proof-system backends are
   out of scope for this repository and live in a separate commercial plugin,
@@ -165,7 +224,7 @@ Every file also states its licence and copyright holder, in the format of the
 `make check`) fails on a file that does not. A new Python file, script or
 workflow starts with this header, which `reuse annotate` writes:
 
-```
+```text
 # Copyright 2026 Agentics Transformation Limited
 #
 # SPDX-License-Identifier: Apache-2.0

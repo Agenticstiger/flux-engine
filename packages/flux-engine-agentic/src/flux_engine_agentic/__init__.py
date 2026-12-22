@@ -17,6 +17,10 @@ What it holds so far:
   a model server.
 * :mod:`flux_engine_agentic.probe`: ``GET /v1/models`` to the ports of a probe list on
   ``127.0.0.1``, and what each server reported.
+* :mod:`flux_engine_agentic.chat`, :mod:`flux_engine_agentic.client` and
+  :mod:`flux_engine_agentic.conformance`: the model client (a schema on every call, one deadline,
+  a token budget, typed records of what did not answer) and the check a server passes before a
+  clone would start.
 * :mod:`flux_engine_agentic.cli`: ``fluxsim models``.
 
 It imports the Python standard library and the engine, nothing else. It contacts a loopback
@@ -41,7 +45,7 @@ def __getattr__(name: str) -> Any:
         try:
             __version__ = metadata.version("flux-engine-agentic")
         except metadata.PackageNotFoundError:  # pragma: no cover - a source tree
-            __version__ = "0.16.0"
+            __version__ = "0.19.0"
         globals()["__version__"] = __version__
         return __version__
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

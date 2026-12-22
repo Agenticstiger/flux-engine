@@ -12,6 +12,10 @@ version's final values as [ADR 0022](./0022-rows-read-their-linked-rows.md) sect
 a lag inside an interval as EXPR-SPEC-2 section 6 draws a value there. Its module facts live under [ADR 0018](./0018-module-facts-live-in-the-flux-bundle.md)'s namespace.
 Everything below generates under kernel `0.2.0` only.
 
+**Amended 2026-12-17:** the status says what is built and what is not.
+
+**Built:** the snapshot, the change events and the periodic rows, their row counts derived at plan time, and a longer window that appends periods, on kernel 0.2.0. **Not built:** a history that reads a projection of itself, which is refused with `FLX-3403` for a new plan until a derivation that follows the dependencies of each column is designed.
+
 ## Context
 
 A history (ADR 0017) is one table: every version of every entity. The tables a warehouse derives from such a
@@ -86,7 +90,6 @@ of its entry's `of`, which names an emit that a `history` entry declares.
   or an events emit, whose row count is known at plan time and does not change with the window. A relationship
   whose parent is a periodic emit is `FLX-3403` in this version, since that parent's rows grow with the window
   and every pick over them would move.
-
 
 ### 3. Snapshots
 

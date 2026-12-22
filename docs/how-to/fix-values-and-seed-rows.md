@@ -292,3 +292,8 @@ grade is read from the profile a run pins, and a declaration never enters it.
   aggregates.
 - For a world that follows given rates and not given values, declare consumer queries and
   [calibrate to them](./check-consumer-queries.md) instead.
+
+## Read next
+
+- [Draw a column given another](./draw-a-column-given-another.md): draw the rest of a row given one of its columns.
+- [How-to guides](./README.md): all the guides, one job each.

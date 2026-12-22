@@ -102,6 +102,15 @@ def test_citation_file_names_this_release() -> None:
 
 
 @pytest.mark.unit
+def test_citation_file_points_where_the_project_does() -> None:
+    data = yaml.safe_load(_read("CITATION.cff"))
+    project = tomllib.loads(_read("pyproject.toml"))["project"]
+    assert data["repository-code"] == project["urls"]["Repository"]
+    assert data["url"] == DOCS_URL
+    assert data["repository-artifact"] == f"https://pypi.org/project/{project['name']}/"
+
+
+@pytest.mark.unit
 def test_project_urls_name_the_published_docs_and_the_issue_tracker() -> None:
     urls = tomllib.loads(_read("pyproject.toml"))["project"]["urls"]
     assert urls["Documentation"] == DOCS_URL

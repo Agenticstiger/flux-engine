@@ -194,6 +194,10 @@ _OUTERS: Dict[Tuple[Any, ...], CountedLayout] = {}
 _HANDED: Dict[Tuple[Any, ...], "HistoryPlan"] = {}
 #: How many times this process has worked out a history's layout (:func:`_chain`).
 _BUILDS = 0
+#: ``c`` for each entities, rows and shape this process worked out (:func:`largest_count`), and how
+#: many it keeps. A pool's workers are handed it, since a history plan's document reads it.
+_LARGEST: Dict[Tuple[Any, ...], int] = {}
+_LARGEST_KEPT = 1024
 
 
 def _code() -> Any:
@@ -608,7 +612,6 @@ def _count_multiset(entities: int, rows: int, versions: Optional[ChildShape]) ->
     return layout.counts
 
 
-@lru_cache(maxsize=1024)
 def largest_count(entities: int, rows: int, versions: Optional[ChildShape]) -> int:
     """``c``: the largest number of versions an entity takes, from declared values alone.
 
@@ -621,7 +624,17 @@ def largest_count(entities: int, rows: int, versions: Optional[ChildShape]) -> i
         return 0
     if versions is None:
         return -(-rows // entities)
-    return int(_count_multiset(entities, rows, versions).max())
+    from flux_engine.generator import handover  # loaded on the first table, not at start-up
+
+    return int(
+        handover.table(
+            "largest counts",
+            _LARGEST,
+            _LARGEST_KEPT,
+            (entities, rows, versions),
+            lambda: int(_count_multiset(entities, rows, versions).max()),
+        )
+    )
 
 
 @dataclass(frozen=True)
@@ -1614,15 +1627,9 @@ def _outer_layout(
             expected=outer.expected,
         )
 
-    per_parent = _OUTERS.get(outer_held)
-    if per_parent is not None:
-        memo_check.check_hit("entity layouts", per_parent, build)
-    else:
-        per_parent = build()
-        if len(_OUTERS) >= _PLANS_KEPT:
-            _OUTERS.clear()
-        _OUTERS[outer_held] = per_parent
-    return per_parent
+    from flux_engine.generator import handover  # loaded on the first table, not at start-up
+
+    return handover.table("entity layouts", _OUTERS, _PLANS_KEPT, outer_held, build)
 
 
 def _chain(

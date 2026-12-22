@@ -187,6 +187,10 @@ def _why(report: VerifyReport) -> str:
     elif report.order.failing is not None:
         tick, stream, _ = report.order.failing
         found = f"the order fails at tick {tick}: the stored rows of {printable(stream)} are not in record order"
+    elif report.entries.get("status") == "fail":
+        found = "the entries log does not hold"
+    elif report.privacy_receipt.get("status") == "fail":
+        found = "the privacy receipt does not hold"
     else:
         found = "a window does not hold"
         for window in report.windows:

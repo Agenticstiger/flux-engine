@@ -389,6 +389,31 @@ def test_a_refused_policy_key_is_named_safely_and_briefly(sample: Any) -> None:
     assert "‮" not in message and "k" * 100 not in message
 
 
+_RELEASE_KEYS = {
+    "contributorKey": ["id"],
+    "sensitiveSums": "perturb",
+    "perturbation": {"groupBy": ["id"], "secretEnv": "FLUID_DISTORTION_SAMPLE"},
+}
+
+
+def test_the_keys_that_steer_a_profile_release_change_no_value_a_row_shows(sample: Any) -> None:
+    masked = {"privacy": {"masking": [{"column": "t", "strategy": "hash"}]}}
+    steered = {"privacy": {**masked["privacy"], **_RELEASE_KEYS}}
+    plain = sample(_policy_contract(_TEXT, masked), rows=40, view="protected")
+    kept = sample(_policy_contract(_TEXT, steered), rows=40, view="protected")
+    assert rows_of(kept) == rows_of(plain)
+    assert all(row["t"] is None or len(row["t"]) == 64 for row in rows_of(kept))
+
+
+@pytest.mark.parametrize("key", sorted(_RELEASE_KEYS))
+def test_a_release_key_beside_a_misspelt_privacy_key_still_refuses_the_misspelling(
+    sample: Any, key: str
+) -> None:
+    policy = {"privacy": {key: _RELEASE_KEYS[key], "maskings": []}}
+    message = _refused(sample, _policy_contract(_TEXT, policy))
+    assert "policy.privacy" in message and repr("maskings") in message
+
+
 def test_the_policy_keys_the_view_accepts_are_the_keys_fluid_defines() -> None:
     import glob
     import os

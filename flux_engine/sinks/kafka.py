@@ -16,8 +16,14 @@ declarations are read and before anything is contacted.
 
 **Where it goes.** A stream's topic is ``topic-prefix`` (``sim.``, never empty) plus the contract's
 topic for the expose, else the expose id; ``topic.EXPOSE=NAME`` names another. A missing topic is
-created (``partitions``, ``replication-factor``; a snapshot's topic is compacted); an existing one
-must keep event time (not ``LogAppendTime``) and, for a snapshot, be compacted. Only the
+created (``partitions``, ``replication-factor``; a snapshot's topic is compacted) and keeps what it
+holds without limit (``retention.ms`` and ``retention.bytes`` of -1), unless ``retention`` gives
+the seconds it keeps a record; an existing one must keep event time (not ``LogAppendTime``), for a
+snapshot be compacted, and not delete the stream: a topic with a ``retention.bytes`` limit is
+refused before anything is sent, and one with a ``retention.ms`` limit stops the stream before the
+first record with less than an hour of it left (``FLX-3514``). On a cluster of three brokers or
+more, a topic must keep three replicas of each partition and need two in sync for a commit
+(``min.insync.replicas``), and a topic the sink creates there is made so. Only the
 bootstrap servers and the ``registry`` named here are contacted: a topic, host or registry the
 contract writes is never used.
 
@@ -39,11 +45,11 @@ registered under the topic's ``-value`` subject. Without it a value is compact J
 stream's column order.
 
 **Exactly once.** One idempotent transactional producer per stream and run, under a stable
-``transactional.id``. An unpaced stream is one transaction, the whole stream, unless
-``commit-every`` is given; then it also commits every that many seconds. A transaction may stay
-open for ``transaction-timeout`` seconds (900 by default, as the brokers allow; at least 1, the
-producer's minimum), and an unpaced
-stream that cannot finish inside it is refused rather than left to the brokers' timeout. Each
+``transactional.id``. An unpaced stream commits every ``commit-every`` seconds (20 by default, a
+third of ``transaction-timeout``, at most 30), so a stream that finishes sooner is one transaction;
+``commit-every=never`` keeps it in one. A transaction may stay open for ``transaction-timeout``
+seconds (60 by default; at least 1, the producer's minimum), and an unpaced stream held to one
+transaction that cannot finish inside it is refused rather than left to the brokers' timeout. Each
 transaction also commits the stream's progress as an offset of a consumer group of the same name,
 so a retried delivery resumes after its last committed record and a second delivery of a finished
 stream sends nothing. The producer is opened (which fences an earlier one) before the progress is
@@ -63,12 +69,15 @@ duplicates.
 time (divided by N), in event-time order within each key's order, and commits at least every
 ``commit-every`` seconds (1 by default). Keys, values, timestamps and headers are the same at every pace.
 
-**Credentials.** Never an option: ``sasl-username-env``, ``sasl-password-env`` and
-``registry-auth-env`` name environment variables, read when a stream starts. A credential goes
-only over TLS (``SASL_SSL``, an ``https`` registry), except a SASL credential to brokers that are
-all on this machine; the registry's credential never goes in clear, since its client follows the
-environment's proxies. Errors are scrubbed of every credential, and librdkafka logs to the
-``flux_engine.sinks.kafka`` logger.
+**Credentials.** Never an option: ``sasl-username-env``, ``sasl-password-env``,
+``oauth-client-id-env``, ``oauth-client-secret-env``, ``mtls-key-password-env``,
+``registry-auth-env``, ``registry-token-env`` and ``registry-key-password-env`` name environment
+variables, read when a stream starts. A credential goes only over TLS (``SASL_SSL``, ``SSL``, an
+``https`` registry), except a SASL password to brokers that are all on this machine; a bearer token
+has no such exception, and the registry's credential never goes in clear, since its client
+follows the environment's proxies. ``sasl-mechanism=OAUTHBEARER`` is the client library's own OIDC
+login against ``oauth-endpoint``. Errors are scrubbed of every credential, and librdkafka logs to
+the ``flux_engine.sinks.kafka`` logger.
 """
 
 from __future__ import annotations
@@ -79,9 +88,9 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
+from decimal import Decimal
 from fractions import Fraction
 from typing import Any, Callable, ClassVar, Dict, List, Mapping, Optional, Sequence, Tuple
-from urllib.parse import urlsplit
 
 from flux_engine.api.emit import EmitHeader
 from flux_engine.core.canonical import canonical_bytes, sha256_hex
@@ -89,10 +98,22 @@ from flux_engine.core.errors import FluxError
 from flux_engine.core.grades import Pattern, weakest
 from flux_engine.core.target_label import target_label
 from flux_engine.seam.emit import FLX_3301
+from flux_engine.sinks._kafka_auth import (
+    AUTH_OPTIONS,
+    ClientCertificate,
+    OAuth,
+    bearer_token,
+    check_private_key,
+    clean_url,
+    parse_connection,
+    parse_registry_auth,
+    require_files,
+)
 from flux_engine.sinks._kafka_broker import (
     COMPRESSIONS,
     DEFAULT_COMPRESSION,
     LOGGER,
+    UNLIMITED,
     Broker,
     ClientSettings,
     ConfluentBroker,
@@ -103,7 +124,14 @@ from flux_engine.sinks._kafka_broker import (
 )
 from flux_engine.sinks._kafka_gate import parse_audience, require_grade
 from flux_engine.sinks._kafka_pace import Pace, Pacer, parse_pace, scheduled_times, time_order
-from flux_engine.sinks._kafka_records import KafkaRecord, RecordBuilder
+from flux_engine.sinks._kafka_records import (
+    BATCH_ROWS,
+    KafkaRecord,
+    RecordBatch,
+    RecordBuilder,
+    lineage_headers,
+    rows_per_batch,
+)
 from flux_engine.sinks._kafka_serdes import (
     ConfluentSerdes,
     RegistryAccess,
@@ -120,7 +148,7 @@ from flux_engine.sinks._kafka_shape import (
     stream_shapes,
 )
 from flux_engine.sinks._optional import require
-from flux_engine.sinks._options import int_option, require_known, text_option
+from flux_engine.sinks._options import bool_option, int_option, require_known, text_option
 from flux_engine.sinks._secrets import Known
 from flux_engine.sinks.errors import FLX_3504, FLX_3514, FLX_3515
 from flux_engine.sinks.receipts import SinkReceipt, StreamContext
@@ -135,19 +163,22 @@ __all__ = [
     "target",
 ]
 
-#: The options with a fixed name; ``topic.EXPOSE``, ``key.EXPOSE`` and ``timestamp.EXPOSE`` are
-#: the three families (ADR 0038 section 12).
+#: The options with a fixed name; ``topic.EXPOSE``, ``key.EXPOSE``, ``timestamp.EXPOSE`` and
+#: ``compact.EXPOSE`` are the four families (ADR 0038 section 12 and its amendment of 2026-12-22).
 OPTIONS: Tuple[str, ...] = (
+    *AUTH_OPTIONS,
     "audience",
     "commit-every",
     "compression",
     "key-format",
+    "lineage-headers",
     "pace",
     "partitions",
     "registry",
     "registry-auth-env",
     "registry-ca-location",
     "replication-factor",
+    "retention",
     "sasl-mechanism",
     "sasl-password-env",
     "sasl-username-env",
@@ -158,10 +189,11 @@ OPTIONS: Tuple[str, ...] = (
     "transaction-timeout",
     "value-format",
 )
-FAMILIES: Tuple[str, ...] = ("topic.", "key.", "timestamp.")
+FAMILIES: Tuple[str, ...] = ("topic.", "key.", "timestamp.", "compact.")
 
-#: How many unpaced records are sent for each read of the wall clock for the timestamp limits.
-_CLOCK_EVERY = 1024
+#: Rows between looks at a batch's width, less one (a mask: 16 rows).
+_WIDTH_EVERY = 15
+
 #: How many unpaced records are sent between two checks of the age of the open transaction.
 _AGE_EVERY = 1024
 #: The share of ``transaction-timeout`` an unpaced stream's single transaction may use up.
@@ -171,9 +203,6 @@ _TRANSACTION_SHARE = 0.9
 MAX_TRANSACTION_TIMEOUT = 2147483
 #: The shortest ``transaction-timeout`` the producer takes, in seconds: 1000 milliseconds.
 MIN_TRANSACTION_TIMEOUT = 1
-SCRAM_MECHANISMS: Tuple[str, ...] = ("SCRAM-SHA-256", "SCRAM-SHA-512")
-SECURITY_PROTOCOLS: Tuple[str, ...] = ("PLAINTEXT", "SSL", "SASL_PLAINTEXT", "SASL_SSL")
-SASL_MECHANISMS: Tuple[str, ...] = ("PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512")
 VALUE_FORMATS: Tuple[str, ...] = ("avro", "json")
 PROGRESS_VERSION = 1
 
@@ -181,13 +210,40 @@ PROGRESS_VERSION = 1
 #: an int16, ``commit-every`` is at least a tenth of a second and ``timeout`` at most an hour.
 MAX_PARTITIONS = 2147483647
 MAX_REPLICATION_FACTOR = 32767
+#: How long a record must still have of its topic's ``retention.ms`` when it is sent: the brokers
+#: check retention every 5 minutes by default, and their clocks and this machine's may differ.
+RETENTION_MARGIN_MS = 3_600_000
+#: On a cluster of this many brokers or more, a topic keeps this many replicas of each partition
+#: and needs this many of them in sync before a commit is acknowledged.
+DURABLE_BROKERS = 3
+DURABLE_REPLICATION = 3
+DURABLE_MIN_INSYNC = 2
+#: ``retention`` is at least two hours, so a record sent at once still has the margin, and at most
+#: the milliseconds a double holds exactly, in seconds.
+MIN_RETENTION = 7200
+MAX_RETENTION = 9_007_199_254_740
 MIN_COMMIT_EVERY = 0.1
+#: The seconds a transaction may stay open unless ``transaction-timeout`` says otherwise: the
+#: longest a killed producer can hold back a read committed consumer, which waits for its
+#: transaction to be settled.
+DEFAULT_TRANSACTION_TIMEOUT = 60.0
+#: The seconds between the commits of an unpaced stream unless ``commit-every`` says otherwise, at
+#: most; a third of the transaction timeout when that is less (the commit keeps two thirds of it).
+DEFAULT_COMMIT_EVERY = 30.0
 MAX_TIMEOUT = 3600
 #: The most a paced stream may hold in memory, as serialized keys and values, before it is sent.
 MAX_PACED_BUFFER = 1 << 30
+#: A stream of this many rows or more on a topic of one partition is logged as a warning. A
+#: partition is read by one consumer of a group at a time, so such a topic gives a large stream no
+#: parallel readers; Confluent's guidance has many users settle on 12 to 24 partitions a topic,
+#: and names no fixed throughput of one. The warning is a log line: it refuses nothing and
+#: changes no byte the sink writes.
+LARGE_STREAM_ROWS = 1_000_000
 
 _LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", re.ASCII)
 _SECONDS = re.compile(r"[0-9]+(?:\.[0-9]+)?", re.ASCII)
+#: A topic configuration value that is a Java long: at most 19 digits, maybe negative.
+_LONG = re.compile(r"-?[0-9]{1,19}", re.ASCII)
 
 
 # -- the clock ---------------------------------------------------------------------
@@ -272,6 +328,25 @@ def _bounded(options: Mapping[str, str], key: str, *, most: int) -> Optional[int
     return value
 
 
+def _retention_ms(options: Mapping[str, str]) -> int:
+    """``retention`` as the milliseconds a created topic keeps a record; -1 for ``forever``."""
+    raw = options.get("retention")
+    if raw is None:
+        return UNLIMITED
+    text = raw.strip()
+    if text == "forever":
+        return UNLIMITED
+    shape = "retention is forever, or a number of seconds"
+    if _SECONDS.fullmatch(text) is None or len(text) > 32:
+        raise FluxError(FLX_3504, f"{shape}, at least {MIN_RETENTION}")
+    seconds = Fraction(text)
+    if seconds < MIN_RETENTION:
+        raise FluxError(FLX_3504, f"{shape}, at least {MIN_RETENTION}")
+    if seconds > MAX_RETENTION:
+        raise FluxError(FLX_3504, f"retention is at most {MAX_RETENTION} seconds")
+    return int(seconds * 1000)
+
+
 def _family(options: Mapping[str, str], prefix: str) -> Dict[str, str]:
     found: Dict[str, str] = {}
     for key, value in options.items():
@@ -283,37 +358,41 @@ def _family(options: Mapping[str, str], prefix: str) -> Dict[str, str]:
     return found
 
 
+def _compact_family(options: Mapping[str, str]) -> Dict[str, bool]:
+    """``compact.EXPOSE``, by expose, as true or false; ``FLX-3504`` for any other value."""
+    return {
+        expose_id: bool_option({f"compact.{expose_id}": value}, f"compact.{expose_id}", False)
+        for expose_id, value in _family(options, "compact.").items()
+    }
+
+
+def _lineage_headers(fixed: Mapping[str, str], audience: str) -> bool:
+    """``lineage-headers``; ``FLX-3504`` for an external audience, which may not see the dataset."""
+    lineage = bool_option(fixed, "lineage-headers", False)
+    if lineage and audience == "external":
+        raise FluxError(
+            FLX_3504,
+            "the option lineage-headers is for an internal audience: the dataset it names is the "
+            "contract's own binding, its real host and topic, which an external audience may not "
+            "be shown",
+        )
+    return lineage
+
+
 def _registry_urls(value: str) -> List[str]:
     """The URLs of ``registry``: one, or several separated by commas (the client fails over)."""
     return [_registry_url(part) for part in value.split(",")]
 
 
 def _registry_url(value: str) -> str:
-    problem = FluxError(
+    if clean_url(value, ("http", "https")):
+        return value.rstrip("/")
+    raise FluxError(
         FLX_3504,
         "the option registry is an http or https URL (or several, separated by commas), each "
         "with no user information, query or fragment: the registry's credentials come from "
         "registry-auth-env",
     )
-    try:
-        parts = urlsplit(value)
-        port = parts.port
-    except ValueError:
-        raise problem from None
-    if (
-        parts.scheme not in ("http", "https")
-        or not parts.hostname
-        or parts.username is not None
-        or parts.password is not None
-        or parts.query
-        or parts.fragment
-        or "?" in value
-        or "#" in value
-        or any(char.isspace() for char in value)
-        or (port is not None and not 1 <= port <= 65535)
-    ):
-        raise problem
-    return value.rstrip("/")
 
 
 @dataclass(frozen=True)
@@ -329,20 +408,31 @@ class KafkaSettings:
     registry_ca_location: Optional[str] = None
     value_format: str = "avro"
     pace: Pace = field(default_factory=lambda: parse_pace(None))
+    #: Seconds between the commits of an unpaced stream; ``None`` keeps it in one transaction.
     commit_every: Optional[float] = None
-    transaction_timeout: float = 900.0
+    transaction_timeout: float = DEFAULT_TRANSACTION_TIMEOUT
     compression: str = DEFAULT_COMPRESSION
     partitions: Optional[int] = None
     replication_factor: Optional[int] = None
+    #: ``retention.ms`` of a topic the sink creates, in milliseconds; -1 keeps every record.
+    retention_ms: int = UNLIMITED
+    #: ``lineage-headers=true``: each record also names the run's OpenLineage job and dataset.
+    lineage_headers: bool = False
     timeout: float = 30.0
     security_protocol: str = "PLAINTEXT"
     sasl_mechanism: Optional[str] = None
     sasl_username_env: Optional[str] = None
     sasl_password_env: Optional[str] = None
     ssl_ca_location: Optional[str] = None
+    #: OAUTHBEARER's issuer, and the brokers' and the registry's client certificates.
+    oauth: Optional[OAuth] = None
+    mtls: Optional[ClientCertificate] = None
+    registry_token_env: Optional[str] = None
+    registry_certificate: Optional[ClientCertificate] = None
 
     @property
     def uses_sasl(self) -> bool:
+        """Whether a user and a password log in: the credential that must not travel in clear."""
         return self.sasl_username_env is not None
 
     @property
@@ -358,6 +448,8 @@ class KafkaSettings:
             security_protocol=self.security_protocol,
             sasl_mechanism=self.sasl_mechanism,
             ssl_ca_location=self.ssl_ca_location,
+            oauth=self.oauth,
+            mtls=self.mtls,
             transaction_timeout=self.transaction_timeout,
             loopback_only=self.uses_sasl and self.security_protocol == "SASL_PLAINTEXT",
         )
@@ -369,6 +461,7 @@ class KafkaSettings:
         fixed = {k: v for k, v in options.items() if not k.startswith(FAMILIES)}
         require_known("kafka", fixed, (*OPTIONS, *(f"{p}EXPOSE" for p in FAMILIES)))
         audience = parse_audience(text_option(fixed, "audience"))
+        lineage = _lineage_headers(fixed, audience)
         prefix = text_option(fixed, "topic-prefix", "sim.")
         key_format = text_option(fixed, "key-format", "string") or "string"
         if key_format not in KEY_FORMATS:
@@ -389,6 +482,7 @@ class KafkaSettings:
             keys=keys,
             timestamps=_family(options, "timestamp."),
             key_format=key_format,
+            compact=_compact_family(options),
         )
         check_settings(shape)
         registry = text_option(fixed, "registry")
@@ -418,6 +512,7 @@ class KafkaSettings:
                 )
             if ca is not None and not secure:
                 raise FluxError(FLX_3504, "registry-ca-location needs an https registry")
+        registry_auth = parse_registry_auth(fixed, registry_urls, has_basic=auth_env is not None)
         if value_format is not None and value_format not in VALUE_FORMATS:
             raise FluxError(
                 FLX_3504,
@@ -431,61 +526,21 @@ class KafkaSettings:
                 f"the option compression takes one of {', '.join(COMPRESSIONS)}, "
                 f"not {compression!r}",
             )
-        user_env = text_option(fixed, "sasl-username-env")
-        password_env = text_option(fixed, "sasl-password-env")
-        if (user_env is None) != (password_env is None):
-            raise FluxError(
-                FLX_3504, "sasl-username-env and sasl-password-env are given together or not at all"
-            )
-        protocol = text_option(fixed, "security-protocol")
-        mechanism = text_option(fixed, "sasl-mechanism")
-        ssl_ca = text_option(fixed, "ssl-ca-location")
-        if protocol is not None and protocol not in SECURITY_PROTOCOLS:
-            raise FluxError(
-                FLX_3504,
-                f"the option security-protocol takes one of {', '.join(SECURITY_PROTOCOLS)}",
-            )
-        sasl = user_env is not None
-        if protocol is None:
-            protocol = "SASL_SSL" if sasl else "PLAINTEXT"
-        if sasl and not protocol.startswith("SASL_"):
-            raise FluxError(
-                FLX_3504,
-                "sasl credentials need security-protocol SASL_SSL (or SASL_PLAINTEXT on this machine)",
-            )
-        if not sasl and protocol.startswith("SASL_"):
-            raise FluxError(
-                FLX_3504,
-                f"security-protocol {protocol} needs sasl-username-env and sasl-password-env",
-            )
-        if sasl and protocol != "SASL_SSL" and not all(is_loopback(host) for host in hosts):
-            raise FluxError(
-                FLX_3504,
-                "a credential goes only over TLS: use security-protocol SASL_SSL, or point the "
-                "target at this machine",
-            )
-        if sasl and protocol == "SASL_PLAINTEXT" and (mechanism or "PLAIN") not in SCRAM_MECHANISMS:
-            raise FluxError(
-                FLX_3504,
-                "PLAIN sends the password itself, so over SASL_PLAINTEXT use "
-                "sasl-mechanism=SCRAM-SHA-256 or SCRAM-SHA-512, or security-protocol=SASL_SSL",
-            )
-        if mechanism is not None and not sasl:
-            raise FluxError(FLX_3504, "the option sasl-mechanism needs the sasl-*-env options")
-        if mechanism is not None and mechanism not in SASL_MECHANISMS:
-            raise FluxError(
-                FLX_3504,
-                f"the option sasl-mechanism takes one of {', '.join(SASL_MECHANISMS)}",
-            )
-        if ssl_ca is not None and protocol not in ("SSL", "SASL_SSL"):
-            raise FluxError(FLX_3504, "the option ssl-ca-location needs a TLS security-protocol")
+        connection = parse_connection(fixed, hosts, is_loopback=is_loopback)
         pace = parse_pace(text_option(fixed, "pace"))
+        never = fixed.get("commit-every", "").strip().lower() == "never"
+        if never and pace.paced:
+            raise FluxError(
+                FLX_3504,
+                "the option commit-every=never is for an unpaced stream: a paced stream commits "
+                "at least every commit-every seconds",
+            )
         commit_every = (
             _seconds(fixed, "commit-every", 1.0, least=MIN_COMMIT_EVERY)
-            if "commit-every" in fixed
+            if "commit-every" in fixed and not never
             else None
         )
-        transaction_timeout = _seconds(fixed, "transaction-timeout", 900.0)
+        transaction_timeout = _seconds(fixed, "transaction-timeout", DEFAULT_TRANSACTION_TIMEOUT)
         if transaction_timeout < MIN_TRANSACTION_TIMEOUT:
             raise FluxError(
                 FLX_3504,
@@ -498,6 +553,8 @@ class KafkaSettings:
                 f"the option transaction-timeout is at most {MAX_TRANSACTION_TIMEOUT} seconds "
                 f"({MAX_TRANSACTION_TIMEOUT * 1000} ms, within the producer's limit of 2147483647 ms)",
             )
+        if "commit-every" not in fixed and not pace.paced:
+            commit_every = min(DEFAULT_COMMIT_EVERY, transaction_timeout / 3)
         interval = commit_every if commit_every is not None else (1.0 if pace.paced else None)
         if interval is not None and interval > transaction_timeout / 3:
             raise FluxError(
@@ -521,12 +578,18 @@ class KafkaSettings:
             compression=compression,
             partitions=_bounded(fixed, "partitions", most=MAX_PARTITIONS),
             replication_factor=_bounded(fixed, "replication-factor", most=MAX_REPLICATION_FACTOR),
+            retention_ms=_retention_ms(fixed),
+            lineage_headers=lineage,
             timeout=_seconds(fixed, "timeout", 30.0, most=MAX_TIMEOUT),
-            security_protocol=protocol,
-            sasl_mechanism=(mechanism or "PLAIN") if sasl else None,
-            sasl_username_env=user_env,
-            sasl_password_env=password_env,
-            ssl_ca_location=ssl_ca,
+            security_protocol=connection.security_protocol,
+            sasl_mechanism=connection.sasl_mechanism,
+            sasl_username_env=connection.sasl_username_env,
+            sasl_password_env=connection.sasl_password_env,
+            ssl_ca_location=connection.ssl_ca_location,
+            oauth=connection.oauth,
+            mtls=connection.mtls,
+            registry_token_env=registry_auth.token_env,
+            registry_certificate=registry_auth.certificate,
         )
 
 
@@ -537,21 +600,64 @@ def _environment(name: str) -> str:
     return value
 
 
+def _secret_variables(settings: KafkaSettings) -> Dict[str, Optional[str]]:
+    """The environment variable each secret of the settings comes from, by what it is."""
+    oauth, mtls, certificate = settings.oauth, settings.mtls, settings.registry_certificate
+    return {
+        "sasl_username": settings.sasl_username_env,
+        "sasl_password": settings.sasl_password_env,
+        "registry_auth": settings.registry_auth_env,
+        "oauth_client_id": oauth.client_id_env if oauth else None,
+        "oauth_client_secret": oauth.client_secret_env if oauth else None,
+        "mtls_key_password": mtls.key_password_env if mtls else None,
+        "registry_token": settings.registry_token_env,
+        "registry_key_password": certificate.key_password_env if certificate else None,
+    }
+
+
 def read_credentials(settings: KafkaSettings) -> Credentials:
-    """The credentials the ``-env`` options name, read now; ``FLX-3504`` naming a missing variable."""
-    user = password = auth = None
-    if settings.sasl_username_env is not None and settings.sasl_password_env is not None:
-        user = _environment(settings.sasl_username_env)
-        password = _environment(settings.sasl_password_env)
-    if settings.registry_auth_env is not None:
-        auth = _environment(settings.registry_auth_env)
-        if ":" not in auth:
-            raise FluxError(
-                FLX_3504,
-                f"the environment variable {settings.registry_auth_env} holds USER:PASSWORD, "
-                "and this one has no colon",
-            )
-    return Credentials(sasl_username=user, sasl_password=password, registry_auth=auth)
+    """The credentials the ``-env`` options name, read now; ``FLX-3504`` naming a missing variable.
+
+    The variables are read first, then the files the certificate options name: a missing one is
+    refused here, naming its option, before a client is built.
+    """
+    values = {
+        field_name: None if name is None else _environment(name)
+        for field_name, name in _secret_variables(settings).items()
+    }
+    oauth, mtls, certificate = settings.oauth, settings.mtls, settings.registry_certificate
+    require_files(
+        {
+            "oauth-ca-location": oauth.ca_location if oauth else None,
+            "mtls-certificate-location": mtls.certificate if mtls else None,
+            "mtls-key-location": mtls.key if mtls else None,
+            "registry-certificate-location": certificate.certificate if certificate else None,
+            "registry-key-location": certificate.key if certificate else None,
+        },
+        directories=("oauth-ca-location",),
+    )
+    auth = values["registry_auth"]
+    if auth is not None and ":" not in auth:
+        raise FluxError(
+            FLX_3504,
+            f"the environment variable {settings.registry_auth_env} holds USER:PASSWORD, "
+            "and this one has no colon",
+        )
+    if mtls:
+        check_private_key(
+            "mtls-key-location", mtls.key, values["mtls_key_password"], "mtls-key-password-env"
+        )
+    if certificate:
+        check_private_key(
+            "registry-key-location",
+            certificate.key,
+            values["registry_key_password"],
+            "registry-key-password-env",
+        )
+    token = values["registry_token"]
+    if token is not None:
+        bearer_token(token, variable=str(settings.registry_token_env))
+    return Credentials(**values)
 
 
 def known_strings_of(settings: KafkaSettings) -> List[Known]:
@@ -559,11 +665,7 @@ def known_strings_of(settings: KafkaSettings) -> List[Known]:
     known: List[Known] = [settings.target]
     if settings.registry:
         known.append(settings.registry)
-    for name in (
-        settings.sasl_username_env,
-        settings.sasl_password_env,
-        settings.registry_auth_env,
-    ):
+    for name in _secret_variables(settings).values():
         value = os.environ.get(name) if name else None
         if value:
             known.append((value, f"${name}"))
@@ -574,6 +676,199 @@ def known_strings_of(settings: KafkaSettings) -> List[Known]:
 
 
 # -- the target --------------------------------------------------------------------
+
+
+class TimeGuard:
+    """The time checks of one topic: what its limits and its retention refuse of a record's time.
+
+    The sink checks each batch of a stream with it, and a clone's target checks each tick's
+    records: a record the topic would refuse, or one its retention would delete within the hour of
+    the commit, is ``FLX-3514`` before anything is sent.
+    """
+
+    def __init__(self, topic: str, info: Optional[TopicInfo], clock: "Clock") -> None:
+        self.topic = topic
+        #: Both are empty for a topic not read yet (*info* ``None``): nothing is refused for it.
+        self.retention = None if info is None else _time_limit(info)
+        self.limits = () if info is None else self._limits_of(info)
+        self._clock = clock
+
+    @staticmethod
+    def _limits_of(info: TopicInfo) -> Tuple[Tuple[str, int, bool], ...]:
+        """The topic's timestamp limits that are numbers: ``(name, limit, how late is refused)``."""
+        found = []
+        for name, late in (
+            ("message.timestamp.before.max.ms", True),
+            ("message.timestamp.after.max.ms", False),
+        ):
+            limit = info.configs.get(name)
+            if limit is not None and limit.lstrip("-").isdigit():
+                found.append((name, int(limit), late))
+        return tuple(found)
+
+    def wall_ms(self) -> int:
+        """The wall clock when a time limit or the topic's retention needs it, else 0."""
+        if self.limits or self.retention is not None:
+            return self._clock.wall_ms()
+        return 0
+
+    def check(self, stamps: Sequence[int], rows: Sequence[int]) -> None:
+        """``FLX-3514`` for the first of a batch's records the topic would refuse.
+
+        The wall clock is read once for the batch, which takes milliseconds to send against
+        limits that are hours; the records are looked at one by one only when the batch's
+        earliest or latest time is out of bounds, to name the first that is.
+        """
+        if not stamps:
+            return
+        if not self.limits and self.retention is None and min(stamps) > 0:
+            return
+        low, high = min(stamps), max(stamps)
+        now = self.wall_ms()
+        if low > 0 and not any(
+            (now - low > limit) if late else (high - now > limit) for _, limit, late in self.limits
+        ):
+            if self.retention is None or now - low <= self.retention - RETENTION_MARGIN_MS:
+                return
+        for stamp, row in zip(stamps, rows, strict=True):
+            self.check_one(stamp, row, now)
+
+    def check_one(self, stamp: int, row: int, now: int) -> None:
+        """``FLX-3514`` when a record at *stamp* would be refused, or misread, at wall time *now*."""
+        if stamp <= 0:
+            raise FluxError(
+                FLX_3514,
+                f"topic {self.topic!r}: the record of row {row} is at or before "
+                "1970-01-01T00:00:00Z; brokers refuse a negative timestamp and a producer reads "
+                "0 as the current time; run a window that starts after it",
+            )
+        _refuse_expired(self.topic, self.retention, row, stamp, now)
+        for name, limit, late in self.limits:
+            if (now - stamp > limit) if late else (stamp - now > limit):
+                raise FluxError(
+                    FLX_3514,
+                    f"topic {self.topic!r}: the record of row {row} is outside "
+                    f"{name}={limit}; configure the topic for a backfill (a larger limit) or run "
+                    "a window nearer the present",
+                )
+
+
+def checked_topic(
+    broker: Broker, settings: "KafkaSettings", shape: StreamShape
+) -> Tuple[TopicInfo, bool]:
+    """*shape*'s topic as the brokers hold it, made when it is missing, and whether this call made it.
+
+    A topic is made with ``retention.ms`` as the settings say (``-1``, no limit, by default) and no
+    size limit; a compacted one keeps ``retention.ms=-1`` whatever ``retention`` says, since a
+    compact-only topic ignores it, and the log names it (:func:`retention_of`). One that was
+    there is refused (``FLX-3514``) when it would drop the records it is given: a size limit, or
+    a ``LogAppendTime`` that replaces each record's event time, or too weak a durability, a
+    compacted stream on a topic that is not compacted, and a stream compaction would shorten (an
+    event history, or a table not keyed by its whole primary entity) on a topic that is.
+    """
+    info = broker.describe(shape.topic)
+    created = info is None
+    # The metadata `describe` read names the brokers, so this is the cluster the topic is on.
+    brokers = broker.brokers()
+    if info is None:
+        info = broker.create(
+            shape.topic,
+            partitions=settings.partitions,
+            replication_factor=_replication_factor(
+                shape.topic, settings.replication_factor, brokers
+            ),
+            configs={
+                "retention.ms": str(retention_of(shape, settings)),
+                "retention.bytes": str(UNLIMITED),
+                **({"min.insync.replicas": str(DURABLE_MIN_INSYNC)} if _durable(brokers) else {}),
+                **({"cleanup.policy": "compact"} if shape.compacted else {}),
+            },
+        )
+    if info.configs.get("message.timestamp.type") == "LogAppendTime":
+        raise FluxError(
+            FLX_3514,
+            f"topic {shape.topic!r} has message.timestamp.type=LogAppendTime, which would "
+            "replace each record's event time with the time of the write; set it to "
+            "CreateTime, or choose another topic with --sink-opt topic.EXPOSE=NAME",
+        )
+    if shape.compaction_shortens is not None and _compacts(info):
+        raise FluxError(
+            FLX_3514,
+            f"topic {shape.topic!r} is compacted "
+            f"(cleanup.policy={info.configs.get('cleanup.policy')}), and expose "
+            f"{shape.expose_id!r} {shape.compaction_shortens}; set cleanup.policy=delete with "
+            "retention.ms=-1, or choose another topic with --sink-opt topic.EXPOSE=NAME",
+        )
+    if shape.compacted and not _compacts(info):
+        held = "a snapshot" if shape.role == "snapshot" else f"the compact.{shape.expose_id} stream"
+        raise FluxError(
+            FLX_3514,
+            f"topic {shape.topic!r} holds {held} and is not compacted "
+            f"(cleanup.policy={info.configs.get('cleanup.policy', 'delete')}); set "
+            "cleanup.policy=compact, or choose another topic with --sink-opt topic.EXPOSE=NAME",
+        )
+    _refuse_size_limit(shape.topic, info)
+    _refuse_weak_durability(shape.topic, info, brokers)
+    _warn_unreported(shape.topic, info)
+    return info, created
+
+
+def retention_of(shape: StreamShape, settings: "KafkaSettings") -> int:
+    """The ``retention.ms`` a topic the sink creates for *shape* is given.
+
+    ``retention`` applies to a topic that deletes. A compacted topic (a snapshot's, or one
+    ``compact.EXPOSE`` names) keeps each key's latest value and, compacting alone, ignores
+    ``retention.ms``: it is made with ``-1``, and a warning names it when ``retention`` was given,
+    so the option is never silently dropped (ADR 0038, amendment of 2026-12-22).
+    """
+    if not shape.compacted:
+        return settings.retention_ms
+    if settings.retention_ms != UNLIMITED:
+        LOGGER.warning(
+            "topic %r is compacted, so retention=%s s was not applied to it: it keeps each key's "
+            "latest value with retention.ms=-1",
+            shape.topic,
+            str(Decimal(settings.retention_ms) / 1000),
+        )
+    return UNLIMITED
+
+
+def _compacts(info: TopicInfo) -> bool:
+    """Whether the topic's cleanup policy compacts (``compact``, alone or with ``delete``)."""
+    return "compact" in _policies(info)
+
+
+def _policies(info: TopicInfo) -> List[str]:
+    """The topic's cleanup policies, as Kafka reads ``cleanup.policy``: a list, without case."""
+    return [
+        part.strip().lower() for part in info.configs.get("cleanup.policy", "delete").split(",")
+    ]
+
+
+def settings_fingerprint(shape: StreamShape, settings: "KafkaSettings") -> str:
+    """The first 16 hex digits of a digest of what decides a record's bytes besides its row.
+
+    The key columns and format, and the value form: plain JSON, or the registry's value format
+    and subject (never the schema's id, which a registry hands out by its own count).
+    """
+    value: Any
+    if settings.registry is None:
+        value = "json"
+    elif shape.subject is not None:
+        value = [shape.subject.value_format.lower(), shape.subject.subject]
+    else:
+        value = [settings.value_format, f"{shape.topic}-value"]
+    document = {
+        "key": list(shape.key_columns),
+        "keyFormat": shape.key_format,
+        "value": value,
+        "timestamp": [shape.timestamp_column, shape.timestamp_default],
+        "pinnedVersion": shape.subject.version if shape.subject is not None else None,
+    }
+    if settings.lineage_headers:
+        # Present only when set, so a stream without lineage headers keeps its fingerprint.
+        document["lineageHeaders"] = True
+    return sha256_hex(canonical_bytes(document))[:16]
 
 
 class KafkaTarget:
@@ -694,6 +989,189 @@ def _read_progress(text: Optional[str], digest: str) -> Optional[_Progress]:
     )
 
 
+# -- retention ---------------------------------------------------------------------
+
+
+def _deletes(info: TopicInfo) -> bool:
+    """Whether the topic's cleanup policy deletes records (``delete``, the default) at all."""
+    return "delete" in _policies(info)
+
+
+def _limit(info: TopicInfo, name: str) -> Optional[int]:
+    """The topic's *name* as a number when it is a limit (not -1) and the topic deletes, else
+    ``None``. A topic that reports no value, or one that is not a number, is not held to it."""
+    value = info.configs.get(name, "").strip()
+    if not _deletes(info) or _LONG.fullmatch(value) is None or int(value) < 0:
+        return None
+    return int(value)
+
+
+def _time_limit(info: TopicInfo) -> Optional[int]:
+    """The topic's ``retention.ms`` when it deletes records by their time, else ``None``."""
+    return _limit(info, "retention.ms")
+
+
+def _refuse_size_limit(topic: str, info: TopicInfo) -> None:
+    """``FLX-3514`` when the topic deletes by size, checked before anything is sent.
+
+    ``retention.bytes`` caps each partition's log and drops its oldest records past the cap. A
+    stream is read row by row, so its size is not known before it is sent, and a stream that
+    outgrew the cap would lose its first records after it was committed.
+    """
+    limit = _limit(info, "retention.bytes")
+    if limit is None:
+        return
+    raise FluxError(
+        FLX_3514,
+        f"topic {topic!r} has retention.bytes={limit}, which deletes a partition's oldest records "
+        "once its log is larger, and the stream's size is not known before it is sent; set "
+        "retention.bytes=-1, or choose another topic with --sink-opt topic.EXPOSE=NAME",
+    )
+
+
+def _refuse_expired(topic: str, retention: Optional[int], row: int, stamp: int, now: int) -> None:
+    """``FLX-3514`` when a record's event time *stamp* leaves it less than
+    :data:`RETENTION_MARGIN_MS` of the topic's *retention*.
+
+    The brokers delete a record once its time (for a log segment, the latest time in it) is older
+    than ``retention.ms``, at their next check, so a stream that sent it would be committed and
+    then lost within the hour.
+    """
+    if retention is not None and now - stamp > retention - RETENTION_MARGIN_MS:
+        raise FluxError(
+            FLX_3514,
+            f"topic {topic!r}: the record of row {row} has less than an hour left of the topic's "
+            f"retention.ms={retention}, so the brokers would delete it within the hour of the "
+            "commit; set retention.ms=-1 on the topic, or choose another topic with "
+            "--sink-opt topic.EXPOSE=NAME, or run a window nearer the present",
+        )
+
+
+def _warn_unreported(topic: str, info: TopicInfo) -> None:
+    """Log a deleting topic that reports no retention value the sink can read: it is not held to
+    one, so a cluster that hides them is shown and not refused."""
+    names = ("retention.ms", "retention.bytes")
+    missing = [n for n in names if _LONG.fullmatch(info.configs.get(n, "").strip()) is None]
+    if missing and _deletes(info):
+        LOGGER.warning(
+            "topic %r reports no %s the sink can read, so it cannot check that the topic keeps "
+            "the stream",
+            topic,
+            " or ".join(missing),
+        )
+
+
+def _option_receipt(
+    shape: StreamShape, settings: "KafkaSettings", info: Optional[TopicInfo]
+) -> Dict[str, Any]:
+    """What a receipt says of the stream options, each only when its option is given.
+
+    ``retention`` is the retention the topic holds the stream to, and whether it is the option's:
+    a topic that deletes and keeps what the option sets (a resumed delivery may have made it).
+    """
+    configs = info.configs if info is not None else {}
+    found: Dict[str, Any] = {}
+    if settings.shape.compact.get(shape.expose_id, False):
+        found["cleanupPolicy"] = configs.get("cleanup.policy", "compact")
+    if settings.lineage_headers:
+        found["lineageHeaders"] = True
+    if settings.retention_ms != UNLIMITED:
+        topic_ms = configs.get("retention.ms")
+        found["retention"] = {
+            "option": settings.retention_ms,
+            "topicMs": topic_ms,
+            "applied": not shape.compacted and topic_ms == str(settings.retention_ms),
+        }
+    return found
+
+
+def _warn_one_partition(topic: str, info: Optional[TopicInfo], rows: int) -> None:
+    """Log a stream of :data:`LARGE_STREAM_ROWS` rows or more sent to a topic of one partition."""
+    if info is None or info.partitions != 1 or rows < LARGE_STREAM_ROWS:
+        return
+    LOGGER.warning(
+        "topic %r has 1 partition for a stream of %d rows, so one consumer of a group reads "
+        "all of it; a topic the sink creates takes --sink-opt partitions=N, and adding "
+        "partitions to an existing topic moves keys to other partitions",
+        topic,
+        rows,
+    )
+
+
+# -- durability --------------------------------------------------------------------
+
+
+def _durable(brokers: Optional[int]) -> bool:
+    """Whether a cluster of *brokers* holds its topics to :data:`DURABLE_REPLICATION`."""
+    return brokers is not None and brokers >= DURABLE_BROKERS
+
+
+def _replication_factor(topic: str, wanted: Optional[int], brokers: Optional[int]) -> Optional[int]:
+    """The replication factor to create *topic* with: ``replication-factor``, else three on a
+    cluster of three brokers or more and the brokers' default on a smaller one.
+
+    ``FLX-3504`` for a ``replication-factor`` below three on such a cluster, before the topic is
+    created.
+    """
+    if not _durable(brokers):
+        return wanted
+    if wanted is None:
+        return DURABLE_REPLICATION
+    if wanted < DURABLE_REPLICATION:
+        raise FluxError(
+            FLX_3504,
+            f"topic {topic!r}: replication-factor={wanted} on a cluster of {brokers} brokers keeps "
+            f"fewer than {DURABLE_REPLICATION} copies of each record, so one failed broker can "
+            f"lose a committed record; give at least {DURABLE_REPLICATION}, or leave the option "
+            "out",
+        )
+    return wanted
+
+
+def _refuse_weak_durability(topic: str, info: TopicInfo, brokers: Optional[int]) -> None:
+    """``FLX-3514`` before anything is sent when a cluster of three brokers or more keeps the topic
+    in fewer than three replicas, or acknowledges a commit with fewer than two in sync.
+
+    Both are what the brokers report for the topic; one that reports neither is not held to them,
+    and a cluster that hides them is logged and not refused.
+    """
+    if not _durable(brokers):
+        return
+    replicas = info.replication_factor
+    value = info.configs.get("min.insync.replicas", "").strip()
+    unread = [
+        name
+        for name, known in (
+            ("replication", replicas is not None),
+            ("min.insync.replicas", _LONG.fullmatch(value) is not None),
+        )
+        if not known
+    ]
+    if unread:
+        LOGGER.warning(
+            "topic %r reports no %s the sink can read, so it cannot check that the topic keeps "
+            "its records on three replicas",
+            topic,
+            " or ".join(unread),
+        )
+    if replicas is not None and replicas < DURABLE_REPLICATION:
+        raise FluxError(
+            FLX_3514,
+            f"topic {topic!r} keeps {replicas} replica{'' if replicas == 1 else 's'} of a "
+            f"partition on a cluster of {brokers} brokers, so one failed broker can lose a "
+            f"committed record; reassign its partitions to {DURABLE_REPLICATION} replicas, or "
+            "choose another topic with --sink-opt topic.EXPOSE=NAME",
+        )
+    if _LONG.fullmatch(value) is not None and int(value) < DURABLE_MIN_INSYNC:
+        raise FluxError(
+            FLX_3514,
+            f"topic {topic!r} has min.insync.replicas={int(value)} on a cluster of {brokers} "
+            "brokers, so a commit can be acknowledged by one replica and lost with it; set "
+            f"min.insync.replicas={DURABLE_MIN_INSYNC} on the topic, or choose another topic with "
+            "--sink-opt topic.EXPOSE=NAME",
+        )
+
+
 class KafkaSink:
     """Writes one stream to one topic, exactly once.
 
@@ -737,12 +1215,13 @@ class KafkaSink:
         self._since_age = 0
         self._fingerprint = ""
         self._info: Optional[TopicInfo] = None
-        self._limits: Tuple[Tuple[str, int, bool], ...] = ()
-        self._now = 0
-        self._since_clock = 0
+        self._times = TimeGuard(shape.topic, None, owner.clock)
         self._serialize: Optional[ValueSerializer] = None
+        self._text = False
         self._producer: Optional[TxnProducer] = None
         self._builder: Optional[RecordBuilder] = None
+        self._pending: List[Sequence[object]] = []
+        self._batch_rows = BATCH_ROWS
         self._buffer: List[Tuple[KafkaRecord, Optional[bytes]]] = []
         self._buffered = 0
 
@@ -752,6 +1231,11 @@ class KafkaSink:
     def transactional_id(self) -> str:
         """The producer's identity and the progress group: stable for the run, stream and topic."""
         return f"flux-sink.{self.context.run_id}.{self.context.slice_key}.{self.shape.topic}"
+
+    @property
+    def client_name(self) -> str:
+        """What the clients of this run and slice call themselves to the brokers (``client.id``)."""
+        return f"flux-sink.{self.context.run_id}.{self.context.slice_key}"
 
     # -- the EmitSink protocol --------------------------------------------------
 
@@ -797,11 +1281,20 @@ class KafkaSink:
             run_id=self.context.run_id,
             output_digest=self.context.output_digest.value,
             engine_version=_engine_version(),
+            extra_headers=lineage_headers(shape) if self._settings.lineage_headers else (),
         )
         broker = self._owner.broker
+        # A broker that can name its clients is told before it makes one (the fakes of the tests
+        # and the benchmarks do not take a name).
+        identify = getattr(broker, "identify", None)
+        if callable(identify):
+            identify(self.client_name)
         self._info, created = self._topic(broker)
-        self._limits = self._limits_of(self._info)
+        _warn_one_partition(shape.topic, self._info, self.context.rows)
+        self._times = TimeGuard(shape.topic, self._info, self._owner.clock)
         self._serialize = self._serializer()
+        # Without a registry a value is its compact JSON, which the builder writes itself.
+        self._text = self._settings.registry is None
         self._fingerprint = self._settings_fingerprint()
         # The producer first: opening it fences an earlier producer of this id, so nothing it
         # commits can land after the progress below is read.
@@ -904,47 +1397,133 @@ class KafkaSink:
         return sum(n for n in counts if isinstance(n, int) and not isinstance(n, bool) and n > 0)
 
     def write(self, row: Sequence[object]) -> None:
-        """Take one rendered row: send its records now (unpaced) or keep them for ``close``."""
+        """Take one rendered row. Its records are built with the rows around it, a batch at a
+        time (:func:`rows_per_batch` of the batch's first row), and sent (unpaced) or kept for
+        ``close`` (paced)."""
         if self._builder is None:
             raise FluxError(FLX_3301, "sink written to before open")
         if self._closed:
             raise FluxError(FLX_3301, f"expose {self.context.expose_id!r}: sink is closed")
-        index = self._rows
         self._rows += 1
         if self._complete:
             return
+        pending = self._pending
+        if not pending:
+            self._batch_rows = rows_per_batch(row)
+        elif not len(pending) & _WIDTH_EVERY:
+            # A stream can widen after its first row: look again, so a batch of what follows
+            # stays within the bytes a batch is meant to hold.
+            self._batch_rows = min(self._batch_rows, rows_per_batch(row))
+        pending.append(row)
+        if len(pending) >= self._batch_rows:
+            self._take_pending()
+
+    def _take_pending(self) -> None:
+        """Build the records of the rows held since the last batch, then send or keep them.
+
+        Nothing of a batch is sent before all of it is built, serialized and checked against the
+        topic's time limits. When any of that refuses a row, the batch goes again a row at a
+        time, as rows went before they were batched: the stream stops on the first refusal in
+        row order, whichever check makes it, and the records before it are sent as they were.
+        """
+        rows, self._pending = self._pending, []
+        if not rows:
+            return
+        first = self._rows - len(rows)
         try:
-            records = self._builder.records(row, index, last=index == self.context.rows - 1)
-            serialize, topic = self._serialize, self.shape.topic
-            assert serialize is not None
-            for record in records:
-                body = record.value
-                value = None if body is None else serialize(body, topic=topic)
-                if self._paced:
-                    self._buffered += len(record.key) + (0 if value is None else len(value))
-                    if self._buffered > MAX_PACED_BUFFER:
-                        raise FluxError(
-                            FLX_3504,
-                            f"expose {self.shape.expose_id!r}: a paced stream is held in memory "
-                            f"until its last row and this one is past {MAX_PACED_BUFFER} bytes of "
-                            "keys and values; deliver it with pace=max",
-                        )
-                    # The bytes are kept; the dict they came from is not.
-                    self._buffer.append((record._replace(value=None), value))
-                    continue
-                position = self._seq
-                self._seq += 1
-                if position < self._done:
-                    self._skipped += 1
-                    continue
-                self._since_age += 1
-                if self._since_age >= _AGE_EVERY:
-                    self._since_age = 0
-                    self._roll(position)
-                self._send(record, value)
+            try:
+                ready = self._ready(rows, first)
+            except Exception:  # noqa: BLE001 - a row at a time finds the refusal that comes first
+                for offset, row in enumerate(rows):
+                    self._dispatch(*self._ready([row], first + offset))
+                return
+            self._dispatch(*ready)
         except BaseException:
             self._failed = True
             raise
+
+    def _ready(
+        self, rows: Sequence[Sequence[object]], first: int
+    ) -> Tuple[RecordBatch, List[Optional[bytes]], int]:
+        """A batch's records, their values' bytes, and how many of them an earlier delivery
+        committed; an unpaced batch's other records are checked against the topic's time limits.
+        Nothing is sent."""
+        builder, serialize = self._builder, self._serialize
+        assert builder is not None and serialize is not None
+        batch = builder.batch(rows, first, last=self.context.rows - 1, text=self._text)
+        values: List[Optional[bytes]]
+        if self._text:
+            values = batch.values
+        else:
+            topic = self.shape.topic
+            values = [
+                None if body is None else serialize(body, topic=topic) for body in batch.values
+            ]
+        done = 0
+        if not self._paced:
+            done = min(max(self._done - self._seq, 0), len(values))
+            self._times.check(batch.timestamps[done:], batch.rows[done:])
+        return batch, values, done
+
+    def _dispatch(self, batch: RecordBatch, values: List[Optional[bytes]], done: int) -> None:
+        if self._paced:
+            self._keep(batch, values)
+        else:
+            self._send_batch(batch, values, done)
+
+    def _keep(self, batch: RecordBatch, values: Sequence[Optional[bytes]]) -> None:
+        """Hold a paced stream's records until ``close``: their bytes, not the objects they came from."""
+        for key, value, stamp, headers, row in zip(
+            batch.keys, values, batch.timestamps, batch.headers, batch.rows, strict=True
+        ):
+            self._buffered += len(key) + (0 if value is None else len(value))
+            if self._buffered > MAX_PACED_BUFFER:
+                raise FluxError(
+                    FLX_3504,
+                    f"expose {self.shape.expose_id!r}: a paced stream is held in memory "
+                    f"until its last row and this one is past {MAX_PACED_BUFFER} bytes of "
+                    "keys and values; deliver it with pace=max",
+                )
+            self._buffer.append((KafkaRecord(key, None, stamp, headers, row, key), value))
+
+    def _send_batch(self, batch: RecordBatch, values: Sequence[Optional[bytes]], done: int) -> None:
+        """Send an unpaced batch but its first *done* records, which an earlier delivery committed.
+
+        As record by record, the open transaction's age is checked (and it is committed when
+        ``commit-every`` is due) before every ``_AGE_EVERY``-th record; the records between
+        two checks are queued with one call.
+        """
+        count = len(values)
+        at = done
+        self._seq += at
+        self._skipped += at
+        if at == count:
+            return
+        keys, stamps, headers = batch.keys, batch.timestamps, batch.headers
+        producer = self._producer
+        assert producer is not None
+        produce_many, topic = producer.produce_many, self.shape.topic
+        while at < count:
+            due = at + _AGE_EVERY - 1 - self._since_age
+            stop = min(due, count)
+            if stop > at:
+                if not self._txn_open:
+                    self._begin()
+                produce_many(
+                    topic, keys[at:stop], values[at:stop], stamps[at:stop], headers[at:stop]
+                )
+                sent = stop - at
+                self._seq += sent
+                self._sent += sent
+                self._since_age += sent
+                at = stop
+            if at == due and at < count:
+                position = self._seq
+                self._seq += 1
+                self._since_age = 0
+                self._roll(position)
+                self._send(keys[at], values[at], stamps[at], headers[at])
+                at += 1
 
     def close(self) -> None:
         """Commit when the whole stream arrived and was acknowledged; abort otherwise."""
@@ -959,6 +1538,7 @@ class KafkaSink:
                 return
             try:
                 if not self._complete:
+                    self._take_pending()
                     if self._paced:
                         self._send_paced()
                     self._finish()
@@ -973,31 +1553,7 @@ class KafkaSink:
 
     def _topic(self, broker: Broker) -> Tuple[TopicInfo, bool]:
         """The stream's topic, checked, and whether this delivery created it."""
-        shape, settings = self.shape, self._settings
-        info = broker.describe(shape.topic)
-        created = info is None
-        if info is None:
-            info = broker.create(
-                shape.topic,
-                partitions=settings.partitions,
-                replication_factor=settings.replication_factor,
-                configs={"cleanup.policy": "compact"} if shape.compacted else {},
-            )
-        if info.configs.get("message.timestamp.type") == "LogAppendTime":
-            raise FluxError(
-                FLX_3514,
-                f"topic {shape.topic!r} has message.timestamp.type=LogAppendTime, which would "
-                "replace each record's event time with the time of the write; set it to "
-                "CreateTime, or choose another topic with --sink-opt topic.EXPOSE=NAME",
-            )
-        if shape.compacted and "compact" not in info.configs.get("cleanup.policy", ""):
-            raise FluxError(
-                FLX_3514,
-                f"topic {shape.topic!r} holds a snapshot and is not compacted "
-                f"(cleanup.policy={info.configs.get('cleanup.policy', 'delete')}); set "
-                "cleanup.policy=compact, or choose another topic with --sink-opt topic.EXPOSE=NAME",
-            )
-        return info, created
+        return checked_topic(broker, self._settings, self.shape)
 
     def _serializer(self) -> ValueSerializer:
         settings = self._settings
@@ -1007,6 +1563,12 @@ class KafkaSink:
             url=settings.registry,
             auth=self._credentials.registry_auth,
             ca_location=settings.registry_ca_location,
+            token=self._credentials.registry_token,
+            certificate=(
+                settings.registry_certificate.certificate if settings.registry_certificate else None
+            ),
+            key=settings.registry_certificate.key if settings.registry_certificate else None,
+            key_password=self._credentials.registry_key_password,
             timeout=settings.timeout,
         )
         return self._owner.serdes.serializer(
@@ -1015,46 +1577,6 @@ class KafkaSink:
 
     # -- sending -----------------------------------------------------------------
 
-    def _limits_of(self, info: TopicInfo) -> Tuple[Tuple[str, int, bool], ...]:
-        """The topic's timestamp limits that are numbers: ``(name, limit, how late is refused)``."""
-        found = []
-        for name, late in (
-            ("message.timestamp.before.max.ms", True),
-            ("message.timestamp.after.max.ms", False),
-        ):
-            limit = info.configs.get(name)
-            if limit is not None and limit.lstrip("-").isdigit():
-                found.append((name, int(limit), late))
-        return tuple(found)
-
-    def _check_time(self, record: KafkaRecord) -> None:
-        stamp = record.timestamp_ms
-        if stamp <= 0:
-            raise FluxError(
-                FLX_3514,
-                f"topic {self.shape.topic!r}: the record of row {record.row} is at or before "
-                "1970-01-01T00:00:00Z; brokers refuse a negative timestamp and a producer reads "
-                "0 as the current time; run a window that starts after it",
-            )
-        if not self._limits:
-            return
-        # A paced stream reads the wall clock for each record, since it waits between them. An
-        # unpaced one reads it once for every `_CLOCK_EVERY` records, which take a few
-        # milliseconds to send against limits that are hours.
-        if self._paced or self._since_clock <= 0:
-            self._now = self._owner.clock.wall_ms()
-            self._since_clock = _CLOCK_EVERY
-        self._since_clock -= 1
-        now = self._now
-        for name, limit, late in self._limits:
-            if (now - stamp > limit) if late else (stamp - now > limit):
-                raise FluxError(
-                    FLX_3514,
-                    f"topic {self.shape.topic!r}: the record of row {record.row} is outside "
-                    f"{name}={limit}; configure the topic for a backfill (a larger limit) or run "
-                    "a window nearer the present",
-                )
-
     def _begin(self) -> None:
         assert self._producer is not None
         if not self._txn_open:
@@ -1062,13 +1584,18 @@ class KafkaSink:
             self._txn_open = True
             self._txn_since = self._owner.clock.monotonic()
 
-    def _send(self, record: KafkaRecord, value: Optional[bytes]) -> None:
+    def _send(
+        self,
+        key: bytes,
+        value: Optional[bytes],
+        stamp: int,
+        headers: Sequence[Tuple[str, bytes]],
+    ) -> None:
         producer = self._producer
         assert producer is not None
-        self._check_time(record)
         if not self._txn_open:
             self._begin()
-        producer.produce(self.shape.topic, record.key, value, record.timestamp_ms, record.headers)
+        producer.produce(self.shape.topic, key, value, stamp, headers)
         self._sent += 1
 
     def _roll(self, position: int) -> None:
@@ -1145,6 +1672,9 @@ class KafkaSink:
         self._skipped += min(self._done, len(order))
         if not remaining:
             return
+        # Every record is held already: refuse the oldest one before the first wait, not after it.
+        oldest = min((records[index] for index in remaining), key=lambda r: r.timestamp_ms)
+        self._times.check_one(oldest.timestamp_ms, oldest.row, self._times.wall_ms())
         pacer = Pacer(self._settings.pace, monotonic=clock.monotonic, sleep=clock.sleep)
         pacer.start(scheduled[remaining[0]])
         every = self._settings.commit_interval
@@ -1156,7 +1686,9 @@ class KafkaSink:
             if self._txn_open and (delay > every or clock.monotonic() - self._txn_since >= every):
                 self._commit(position, complete=False)
             pacer.wait(due)
-            self._send(record, value)
+            # A paced stream reads the wall clock for each record, since it waits between them.
+            self._times.check_one(record.timestamp_ms, record.row, self._times.wall_ms())
+            self._send(record.key, value, record.timestamp_ms, record.headers)
             position += 1
 
     def _finish(self) -> None:
@@ -1186,29 +1718,11 @@ class KafkaSink:
                 self._owner.serdes.close()
         self._buffer = []
         self._buffered = 0
+        self._pending = []
 
     def _settings_fingerprint(self) -> str:
-        """The first 16 hex digits of a digest of what decides a record's bytes besides its row.
-
-        The key columns and format, and the value form: plain JSON, or the registry's value format
-        and subject (never the schema's id, which a registry hands out by its own count).
-        """
-        shape, settings = self.shape, self._settings
-        value: Any
-        if settings.registry is None:
-            value = "json"
-        elif shape.subject is not None:
-            value = [shape.subject.value_format.lower(), shape.subject.subject]
-        else:
-            value = [settings.value_format, f"{shape.topic}-value"]
-        document = {
-            "key": list(shape.key_columns),
-            "keyFormat": shape.key_format,
-            "value": value,
-            "timestamp": [shape.timestamp_column, shape.timestamp_default],
-            "pinnedVersion": shape.subject.version if shape.subject is not None else None,
-        }
-        return sha256_hex(canonical_bytes(document))[:16]
+        """See :func:`settings_fingerprint`."""
+        return settings_fingerprint(self.shape, self._settings)
 
     # -- the receipt -------------------------------------------------------------
 
@@ -1255,6 +1769,7 @@ class KafkaSink:
             "gradeSource": self._grade_source(),
             "partitioner": "murmur2_random",
         }
+        writer.update(_option_receipt(shape, settings, self._info))
         cluster = self._owner.broker.cluster_id()
         if cluster is not None:
             writer["clusterId"] = cluster

@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Mapping, Sequence, Tuple
 import rfc8785
 import yaml
 
-from flux_e2e import rules, tpcds
+from flux_e2e import link_rules, rules, tpcds
 
 #: The output check a level must pass before the contract names it, the same
 #: minimum cell ``fluid profile`` applies to an order statistic (ACRO's default).
@@ -179,12 +179,19 @@ def _expose(
 
 
 def write_contract(
-    database: Path, tables: Sequence[str], out: Path, *, region: str
+    database: Path,
+    tables: Sequence[str],
+    out: Path,
+    *,
+    region: str,
+    with_link_rules: bool = False,
 ) -> Dict[str, Any]:
     """Write the FLUID 0.7.7 contract: one expose per table, with its keys and rules.
 
     The calendar and the clock carry the rules of :mod:`flux_e2e.rules`, each with the
-    band this source needs.
+    band this source needs. With ``with_link_rules``, a table that follows a parent row also
+    carries the rules of :mod:`flux_e2e.link_rules`, which an engine from before step 3 of ADR 0011
+    refuses (``FLX-6210``), so it is a switch of the run.
 
     The binding names a logical Glue database, the same for every run: the
     contract is part of what FLUX hashes, so a run-specific name would change
@@ -193,6 +200,7 @@ def write_contract(
     import duckdb
 
     exposes: List[Dict[str, Any]] = []
+    schemas: Dict[str, List[Dict[str, Any]]] = {}
     enums: Dict[str, List[str]] = {}
     invariants: Dict[str, List[Dict[str, Any]]] = {}
     with duckdb.connect(str(database), read_only=True) as con:
@@ -204,12 +212,19 @@ def write_contract(
             ).fetchall()
         }
         for table in tables:
-            schema, enums[table] = _schema(con, table)
+            schemas[table], enums[table] = _schema(con, table)
+        for table in tables:
             invariants[table] = rules.contract_invariants(
-                con, table, schema, minimum_cell=MINIMUM_CELL
+                con, table, schemas[table], minimum_cell=MINIMUM_CELL
             )
+            if with_link_rules:
+                invariants[table] += link_rules.contract_link_invariants(
+                    con, table, schemas, minimum_cell=MINIMUM_CELL
+                )
             exposes.append(
-                _expose(table, schema, invariants[table], primary.get(table, []), tables, region)
+                _expose(
+                    table, schemas[table], invariants[table], primary.get(table, []), tables, region
+                )
             )
     contract = {
         "fluidVersion": "0.7.7",
@@ -306,7 +321,12 @@ def merge_profiles(documents: Sequence[Path], out: Path) -> str:
             if table in merged["tables"]:
                 raise ValueError(f"{path.name}: table {table!r} is profiled twice")
             merged["tables"][table] = entry
-    canonical = rfc8785.dumps(merged)
+    return write_profile(merged, out)
+
+
+def write_profile(document: Mapping[str, Any], out: Path) -> str:
+    """Write *document* as RFC 8785 canonical JSON, readable by the owner alone, and give its digest."""
+    canonical = rfc8785.dumps(document)
     out.write_bytes(canonical)
     out.chmod(0o600)
     return "sha256:" + hashlib.sha256(canonical).hexdigest()

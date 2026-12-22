@@ -169,7 +169,12 @@ def test_the_bundle_names_the_column_a_difference_form_generates():
     expose["contract"]["schema"].pop()
     assert bundle.invariant_settings(expose) == {}
     # bundle.py runs alone in the sandbox, so its table must match the owner's rules.
-    assert bundle.GENERATES == {rule.id: rule.generates for rule in rules.RULES if rule.generates}
+    from flux_e2e import link_rules
+
+    assert bundle.GENERATES == {
+        **{rule.id: rule.generates for rule in rules.RULES if rule.generates},
+        **{rule.id: rule.generates for rule in link_rules.LINK_RULES if rule.generates},
+    }
 
 
 def test_a_column_a_difference_form_generates_declares_no_draw():
@@ -356,6 +361,56 @@ def test_the_generator_environment_must_hold_the_checkouts_code(tmp_path):
     assert generator.python_sources(checkout) == generator.python_sources(installed)
     (installed / "a.py").write_text("x = 0\n")
     assert generator.python_sources(checkout) != generator.python_sources(installed)
+
+
+def _joined(status: str, bins=None):
+    statistic = {"definition": "marginalHistogram/1" if bins else "levelHistogram/1"}
+    statistic["groups"] = [{"status": status}]
+    if bins:
+        statistic["bins"] = bins
+    return [statistic]
+
+
+def test_the_bundle_declares_only_the_joined_row_statistics_the_profile_publishes():
+    from flux_e2e import link_rules
+
+    sale = link_rules.SALE
+    expose = {
+        "exposeId": "store_returns",
+        "semantics": {"relationships": [{"name": sale}]},
+        "contract": {
+            "invariants": [{"id": "return_customer_of_sale"}, {"id": "return_date_after_sale"}]
+        },
+    }
+    lag = {"difference": {"column": "sr_returned_date_sk", "parent": "ss_sold_date_sk"}}
+    published = [
+        {
+            "name": sale,
+            "child": {"table": "store_returns", "columns": ["sr_item_sk", "sr_ticket_number"]},
+            "parent": {"table": "store_sales", "columns": ["ss_item_sk", "ss_ticket_number"]},
+            "statistics": [],
+            "rules": [
+                {"rule": "return_customer_of_sale", "statistics": _joined("F")},
+                {"rule": "return_date_after_sale", "statistics": _joined("C")},
+                {"rule": "a_rule_the_contract_lacks", "statistics": _joined("F")},
+            ],
+            "expressions": [
+                {"expression": lag, "statistics": _joined("F", bins=["4", "60", "120", "181"])}
+            ],
+        }
+    ]
+    (declared,) = bundle.relationship_fidelity(expose, published)
+    assert declared["relationship"] == sale
+    # A withheld table, and a rule the contract does not carry, are not declared.
+    assert [entry["rule"] for entry in declared["rules"]] == ["return_customer_of_sale"]
+    (expression,) = declared["expressions"]
+    assert expression["expression"] == lag and expression["bins"] == ["4", "60", "120", "181"]
+    # A profile that publishes no joined-row statistic changes nothing.
+    assert bundle.relationship_fidelity(expose, []) == []
+    assert (
+        bundle.relationship_fidelity(expose, [{**published[0], "rules": [], "expressions": []}])
+        == []
+    )
 
 
 def test_the_contract_refuses_a_float_before_the_run_profiles_it():

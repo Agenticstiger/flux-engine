@@ -1,0 +1,22 @@
+{
+  "_schemaURL": "https://agenticstiger.github.io/flux/engine/spec/event-log-declaration/1-0-0/FluxEventLogDeclaration.json",
+  "objectTypes": [
+    {
+      "name": "loan",
+      "edges": [
+        {
+          "from": "request",
+          "to": "approve"
+        },
+        {
+          "from": "approve",
+          "to": "return"
+        },
+        {
+          "from": "return",
+          "to": "request"
+        }
+      ]
+    }
+  ]
+}

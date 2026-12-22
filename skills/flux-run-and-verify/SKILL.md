@@ -112,7 +112,7 @@ Rules for a refusal:
 - A golden mismatch is a refusal with its own code (find it in the list above). It means the run's digest
   moved from the recorded baseline. Find what changed (`verify` names the component that moved, or says the
   inputs moved) and report it to the user. Never record a new baseline unless the user asks for one.
-- Apply a refusal's remedy except when it would authorise a generator plugin. A generator plugin runs in a sandboxed worker (Seatbelt on macOS; on Linux bubblewrap, else Landlock and seccomp; `--generator-sandbox none` runs an unconfined worker with the user's privileges); allow only plugins you trust. Never pass `--allow-generator` on your own judgement: only the person running `fluxsim` decides that, so stop and ask them, naming the plugin.
+- Apply a refusal's remedy except when it would authorise a generator plugin. A generator plugin runs in a sandboxed worker (Seatbelt on macOS; on Linux bubblewrap, else Landlock and seccomp; `--generator-sandbox none` runs an unconfined worker with the user's privileges); allow only plugins you trust. Never pass `--allow-generator` on your own judgement: only the person running `fluxsim` decides that, so stop and ask them, naming the plugin. The same holds for `--generator-store`: it decides which blobs a bundle can hand to a plugin, so only that person names the directory.
 - Do not lower a privacy grade or change a column's sensitivity label. Those are the contract owner's
   decisions.
 - A refusal that names a missing file, key or profile is for the user to supply. Do not create, copy or read a
@@ -130,7 +130,7 @@ the bundle folder (`FLX-3106`). Do not open, sample, print or summarise the real
 - [Reading results](references/reading-results.md): the five legs, the scorecard, fidelity, EVIDENCE.md, and `fluxsim story` for one entity's history.
 - [Refusals](references/refusals.md): the code families and the next step for each.
 - Help of the installed fluxsim first (`fluxsim <command> --help`), then the pages at
-  [the command reference](https://github.com/Agenticstiger/flux-engine/blob/v0.16.0/docs/reference/cli/README.md) and
-  [the error codes](https://github.com/Agenticstiger/flux-engine/blob/v0.16.0/docs/reference/errors/README.md).
+  [the command reference](https://github.com/Agenticstiger/flux-engine/blob/v0.19.0/docs/reference/cli/README.md) and
+  [the error codes](https://github.com/Agenticstiger/flux-engine/blob/v0.19.0/docs/reference/errors/README.md).
 - Shipping an evidence pack, `--scale`, `--shard` and sinks belong to the `flux-scale-and-ship` skill. Finding
   a page belongs to the `flux-docs-lookup` skill.

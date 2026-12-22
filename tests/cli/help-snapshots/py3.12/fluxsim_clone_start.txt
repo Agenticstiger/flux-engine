@@ -1,7 +1,7 @@
 usage: fluxsim clone start [-h] --run-id RUN_ID --clone-dir CLONE_DIR
                            [--tick DURATION] [--pace PACE]
                            [--behind {wait,fail}] [--ticks N | --until T]
-                           [--simulation-id SIMULATION_ID]
+                           [--simulation-id SIMULATION_ID] [--scale F]
                            [--state-dir STATE_DIR] [-j]
                            bundle
 
@@ -35,6 +35,8 @@ options:
                         or UTC instant
   --simulation-id SIMULATION_ID
                         the Simulation to clone
+  --scale F             refused: the run records the size it was made at; give
+                        --scale to fluxsim run
   --state-dir STATE_DIR
                         run-state directory (default: ./.flux)
   -j, --json            emit machine-readable JSON

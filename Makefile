@@ -48,8 +48,9 @@
         test test-fast test-fast-cov test-fast-shard test-fast-cov-shard coverage-combine fast-partition \
         fast-durations test-vectors test-digests test-memo-check test-memo-check-shard memo-partition test-determinism \
         test-slow test-slow-acceptance test-slow-rest test-slow-rest-shard slow-durations slow-partition \
-        describe gate-conform packaging-smoke test-stats-alone test-agentic lineage-extra publish-extra kafka-extra kafka-integration \
-        third-party-licenses release-guard first-run docs-gen docs-check docs-test help-snapshots check bench
+        describe gate-conform packaging-smoke test-stats-alone test-agentic lineage-extra publish-extra kafka-extra kafka-integration kafka-failures kafka-smoke \
+        third-party-licenses release-guard first-run docs-gen docs-check docs-test help-snapshots check bench \
+        docs-tools docs-prose docs-markdown docs-links docs-links-external citation-check docs-guards docs-lint
 
 # Local runs use the repository virtualenv. CI installs into the runner's own
 # interpreter and sets BIN= (empty) in the workflow env, so every tool below
@@ -567,7 +568,7 @@ test-stats-alone:
 # `python -m pytest`, because the suite's conftest imports the `tests` package from the current
 # directory: the tests' own process then holds the engine's source tree, while every `fluxsim`
 # they start, and the distribution they check, are the installed wheels. The wheels
-# are named on the install line, so the 0.16 line of the engine and flux-stats that the
+# are named on the install line, so the 0.19 line of the engine and flux-stats that the
 # package requires resolves from them and not from an index. The package goes in with its
 # `model-signing` extra, the library that checks a model's signature bundle, and the package's
 # tests run under FLUX_MODEL_SIGNING_REQUIRED=1, which turns a signature test's skip into a
@@ -588,7 +589,7 @@ test-agentic:
 	AGENTIC_WHEEL=$$(ls $(AGENTIC_SCRATCH)/dist/flux_engine_agentic-*.whl) && $(AGENTIC_SCRATCH)/venv/bin/pip install --quiet $(AGENTIC_SCRATCH)/dist/flux_sim_engine-*.whl $(AGENTIC_SCRATCH)/dist/flux_stats-*.whl "$$AGENTIC_WHEEL[model-signing]" --group $(AGENTIC_DIR)/pyproject.toml:test "hypothesis>=6.100" "pytest-timeout>=2.3"
 	$(AGENTIC_SCRATCH)/venv/bin/python -I -c "import importlib.metadata as m, importlib.util as u, json; d = m.distribution('flux-engine-agentic'); editable = json.loads(d.read_text('direct_url.json') or '{}').get('dir_info', {}).get('editable'); assert not editable, 'an editable install'; origin = u.find_spec('flux_engine_agentic').origin; assert 'site-packages' in origin, origin; print('flux-engine-agentic', d.version, 'is installed, not editable, at', origin)"
 	cd $(AGENTIC_DIR) && FLUX_MODEL_SIGNING_REQUIRED=1 "$(CURDIR)/$(AGENTIC_SCRATCH)/venv/bin/pytest" -p no:cacheprovider
-	FLUX_AGENTIC_INSTALLED=1 $(AGENTIC_SCRATCH)/venv/bin/python -m pytest -p no:cacheprovider tests/api/test_agentic_loading.py tests/cli/test_models_command.py tests/cli/test_offline_kit_command.py tests/cli/test_agentic_fidelity_stays_refused.py
+	FLUX_AGENTIC_INSTALLED=1 $(AGENTIC_SCRATCH)/venv/bin/python -m pytest -p no:cacheprovider tests/api/test_agentic_loading.py tests/cli/test_models_command.py tests/cli/test_offline_kit_command.py tests/cli/test_agentic_fidelity_stays_refused.py tests/agentic
 
 # ------------------------------------------------------------ Lineage extra
 # Mirrors the `Lineage extra` job. Every other target runs without the
@@ -633,14 +634,37 @@ kafka-extra:
 # ------------------------------------------------------ Kafka integration
 # Mirrors the `Kafka integration` workflow, .github/workflows/kafka-integration.yml.
 # The sink against a real Apache Kafka broker and a Karapace registry that the
-# tests start in Docker. Not part of `make ci-local`: it needs Docker and the
-# `kafka` extra. The suite skips itself when Docker is not running, so this
+# tests start in Docker, and a broker that wants a token or a client certificate
+# (tests/sinks/test_kafka_auth_integration.py). Not part of `make ci-local`: it
+# needs Docker and the `kafka` extra. The suite skips itself when Docker is not running, so this
 # fails when any test skips or when none ran, and a run without Docker cannot
 # pass.
 kafka-integration:
 	@mkdir -p $(CI_SCRATCH)
-	$(BIN)pytest $(OFFLINE) -m slow -rs tests/sinks/test_kafka_integration.py --junitxml=$(CI_SCRATCH)/kafka-integration.xml
-	$(BIN)python -c "import sys, xml.etree.ElementTree as E; t = list(E.parse('$(CI_SCRATCH)/kafka-integration.xml').iter('testcase')); s = [c.get('name') for c in t if c.find('skipped') is not None]; sys.exit('kafka-integration: tests skipped: ' + ', '.join(s)) if s else sys.exit('kafka-integration: no test ran') if not t else print('kafka-integration: %d tests ran, none skipped' % len(t))"
+	$(BIN)pytest $(OFFLINE) -m slow -rs tests/sinks/test_kafka_integration.py tests/sinks/test_kafka_auth_integration.py --junitxml=$(CI_SCRATCH)/kafka-integration.xml
+	$(BIN)python scripts/require_ran.py $(CI_SCRATCH)/kafka-integration.xml kafka-integration
+
+# The sink when the cluster fails under it: a three-node cluster behind Toxiproxy, with a node
+# killed, the network broken, and a TLS and SCRAM listener (tests/sinks/test_kafka_failures.py).
+# It also needs Docker, and fails in the same way when a test skips.
+kafka-failures:
+	@mkdir -p $(CI_SCRATCH)
+	$(BIN)pytest $(OFFLINE) -m slow -rs tests/sinks/test_kafka_failures.py --junitxml=$(CI_SCRATCH)/kafka-failures.xml
+	$(BIN)python scripts/require_ran.py $(CI_SCRATCH)/kafka-failures.xml kafka-failures
+
+# The part of both suites that CI's `Kafka smoke` job runs on every event: a delivery read back in
+# order, a producer that dies and one that aborts leaving nothing, a node killed in the middle of a
+# stream, and a delivery over TLS with SCRAM. The tests are named one by one, so a renamed test
+# fails the target instead of dropping out of it. It needs Docker, and fails when a test skips.
+KAFKA_SMOKE_TESTS = \
+	tests/sinks/test_kafka_integration.py::test_a_delivery_reads_back_in_order_on_javas_partitions_with_event_time \
+	tests/sinks/test_kafka_integration.py::test_a_dead_producer_and_an_aborted_one_leave_nothing_and_a_clean_delivery_leaves_each_record_once \
+	'tests/sinks/test_kafka_failures.py::test_a_node_killed_in_the_middle_of_a_stream_leaves_each_record_once[1]' \
+	tests/sinks/test_kafka_failures.py::test_a_delivery_over_tls_with_scram_reads_back_whole
+kafka-smoke:
+	@mkdir -p $(CI_SCRATCH)
+	$(BIN)pytest $(OFFLINE) -m slow -rs --junitxml=$(CI_SCRATCH)/kafka-smoke.xml $(KAFKA_SMOKE_TESTS)
+	$(BIN)python scripts/require_ran.py $(CI_SCRATCH)/kafka-smoke.xml kafka-smoke
 
 # ------------------------------------------------------------ First run
 # Mirrors the `First run` workflow, .github/workflows/first-run.yml. It is its
@@ -661,12 +685,72 @@ first-run:
 # page is missing, differs from what the code would generate, or is left over
 # from a command or code that is gone. It is not a separate CI step:
 # tests/docs/test_generated_docs.py runs the same check inside the suite, on
-# every cell, which is what turns drift into a red run.
+# every cell, which is what turns drift into a red run. It also holds each
+# command to the pages: every `fluxsim` command is run by a console or bash
+# block of a tested page, or is listed in tests/docs/cli_coverage.py with the
+# reason it has none yet, and that list may only get shorter
+# (tests/docs/test_cli_coverage.py holds it in the suite, as above).
+# `python -m tests.docs.cli_coverage --list` shows where each command runs.
 docs-gen:
 	$(BIN)python scripts/gen_docs.py
 
 docs-check:
 	$(BIN)python scripts/gen_docs.py --check
+	$(BIN)python -m tests.docs.cli_coverage
+
+# The prose, structure, link and citation checks of the documentation, in the
+# `Docs` workflow (.github/workflows/docs.yml) and here, as the same programs
+# reading the same files: .vale.ini and .vale/styles/Flux for prose,
+# .markdownlint-cli2.yaml for Markdown structure, lychee.toml for links, and
+# scripts/check_citation.py with cffconvert for CITATION.cff. They are not part of
+# `ci-local`, which mirrors ci.yml: they fetch their pinned tools once
+# (scripts/docs_tools.sh, into .tools/), and a download that fails should show as
+# a red check of its own and not hold up an unrelated merge.
+DOCS_FILES := README.md CONTRIBUTING.md docs
+VALE := .tools/bin/vale
+LYCHEE := .tools/bin/lychee
+MARKDOWNLINT := tools/docs/node_modules/.bin/markdownlint-cli2
+
+# Installs Vale, lychee and markdownlint-cli2 at the versions the repository pins.
+docs-tools:
+	scripts/docs_tools.sh
+
+# Prose: dashes, the names FLUX and FLUID, Latin abbreviations, hedging words, the
+# reading grade of the pages a newcomer reads (.vale.ini names them), and Vale's
+# own rules for repeated words. A finding at level error fails; a warning is shown.
+docs-prose:
+	$(VALE) $(DOCS_FILES)
+
+# Markdown structure: headings, lists, fences and tables as VuePress and GitHub
+# draw them. The rules turned off are named in .markdownlint-cli2.yaml, each with
+# its reason.
+docs-markdown:
+	$(MARKDOWNLINT)
+
+# Every link that stays in this repository, with its anchor. Offline, so it runs
+# on every change and never waits on another site.
+docs-links:
+	$(LYCHEE) --offline --no-progress --config lychee.toml $(DOCS_FILES)
+
+# Links to other sites, which move or vanish without a change here: run by the
+# `Docs` workflow every week, not on a pull request.
+docs-links-external:
+	$(LYCHEE) --no-progress --config lychee.toml --cache --max-cache-age 1d $(DOCS_FILES)
+
+# CITATION.cff names the release a reader can install, and is valid Citation File
+# Format. cffconvert runs through uvx at its pinned version, and its own dependencies are
+# resolved as of the date below, so a release of one of them made after that date is not
+# picked up. Move the date when the pin moves.
+citation-check:
+	$(BIN)python scripts/check_citation.py
+	uvx --python 3.12 --exclude-newer 2026-12-18 --from cffconvert==2.0.0 cffconvert --validate -i CITATION.cff
+
+# Each check above fails once on purpose before it is trusted: tools/docs/selftest
+# holds a file that every check must refuse and one that every check must accept.
+docs-guards:
+	PYTHON=$(BIN)python scripts/docs_guards.sh
+
+docs-lint: docs-prose docs-markdown docs-links citation-check docs-guards
 
 # Runs every Markdown page as a test (tests/docs, harness.py says what a block
 # means): the commands run, the output is compared with the page, the files the

@@ -182,8 +182,9 @@ estimates found. `artifacts["sample"]` holds the request
 (`fraction`, `blockRecords`, `seed`) and, per emit, `status`,
 `blocks: {read, of}`, `records: {read, of}`, `properties` (each with
 `propertyId`, `columns`, `outcome` and, per group by ordinal, `outcome`,
-`estimate`, `interval`, `level`, `blocks` and `records`), `notEstimated` and
-`refusals`. A property that is not a mean also names its `kind` (`histogram` or
+`estimate`, `interval`, `level`, `blocks` and `records`), `notEstimated` (every
+property that is not a mean, and every statistic a block's `relationships`
+declare, by its id) and `refusals`. A property that is not a mean also names its `kind` (`histogram` or
 `quantile`). A histogram group reports `shares`, one `estimate` and `interval`
 per bin in bin order, and `distance`, the `[lower, upper]` bounds of §4, in place
 of a single estimate; a quantile group reports `ranks`, the `estimate` and

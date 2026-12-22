@@ -208,8 +208,7 @@ and in no release.
 | `hashes` | one `SHA-256` entry per file, in file order, holding its sha256 |
 | `licenses` | `{"license": {"id": spdx}}` when `spdx` is given, with `url` added for custom terms; otherwise `{"license": {"name": name, "url": uri}}` |
 | `externalReferences` | `distribution` with `source.uri`; for a model, `model-card` with `trainingData.uri` when it is given |
-| `modelCard.properties` | `flux:digest` (the lock's digest), `flux:trainingDataDisclosure`, `flux:trainedOnRecords` (`false`, the owner's declaration), `flux:format`, and `flux:signed` (`true` when the lock names a signature bundle; whether one was verified is the
-report of the command that checked it, never the BOM's) |
+| `modelCard.properties` | `flux:digest` (the lock's digest), `flux:trainingDataDisclosure`, `flux:trainedOnRecords` (`false`, the owner's declaration), `flux:format`, and `flux:signed` (`true` when the lock names a signature bundle; whether one was verified is the report of the command that checked it, never the BOM's) |
 
 The BOM holds no prompt, no answer, no token count, no record and no model id a server reported (that is the
 server's claim, which `EVIDENCE.md` states, ADR 0044 section 7). Components are in code point order of `bom-ref`,

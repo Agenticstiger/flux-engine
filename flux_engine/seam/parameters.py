@@ -327,6 +327,17 @@ ENGINE_BLOCK_NUMBERS: Tuple[Tuple[str, ...], ...] = (
     ("emits", "*", "fidelity", "properties", "#", "bins", "#"),
     ("emits", "*", "fidelity", "properties", "#", "level"),
     ("emits", "*", "fidelity", "properties", "#", "minVariance"),
+    ("emits", "*", "fidelity", "relationships", "#", "rules", "#", "tolerance", "value"),
+    ("emits", "*", "fidelity", "relationships", "#", "rules", "#", "tolerance", "max"),
+    ("emits", "*", "fidelity", "relationships", "#", "expressions", "#", "bins", "#"),
+    ("emits", "*", "fidelity", "relationships", "#", "expressions", "#", "tolerance", "value"),
+    ("emits", "*", "fidelity", "relationships", "#", "expressions", "#", "tolerance", "max"),
+    ("emits", "*", "invariants", "*", "target"),
+    ("emits", "*", "invariants", "*", "distribution", "bins", "#"),
+    ("emits", "*", "invariants", "*", "distribution", "binWeights", "#"),
+    ("emits", "*", "rules", "#", "target"),
+    ("emits", "*", "rules", "#", "distribution", "bins", "#"),
+    ("emits", "*", "rules", "#", "distribution", "binWeights", "#"),
     ("emits", "*", "rules", "#", "mustBe"),
     ("emits", "*", "rules", "#", "mustBeLessThan"),
     ("emits", "*", "rules", "#", "mustBeLessOrEqualTo"),
@@ -723,7 +734,12 @@ class UnusedStatistic:
 def _registered_identifiers() -> FrozenSet[str]:
     """Every statistic and metric definition a profile can hold: a clique marginal's, a rank correlation's and a noisy null count's too."""
     return (
-        frozenset(entry.identifier for entry in _stats_registry.definitions())
+        # daysBetween/1 is a property of a fidelity block only: no profile holds it (ADR 0046).
+        frozenset(
+            entry.identifier
+            for entry in _stats_registry.definitions()
+            if entry.kind != "daysBetween"
+        )
         | frozenset(metric.identifier for metric in _stats_registry.metrics())
         | frozenset({CLIQUE_DEFINITION, CLIQUE_DEFINITION_2, NULL_COUNT_2})
         | RANK_IDENTIFIERS

@@ -54,9 +54,20 @@ from flux_stats.fidelity import declared_enum_values
 #: The extension namespace FLUX reads its emit blocks and profile pin from.
 NAMESPACE = "com.agentics.flux/1"
 #: The column FLUX generates from each contract ``check`` that the owner writes as a
-#: difference form (EXPR-SPEC-2, sections 1 and 6), by the invariant's id. The owner's
-#: rules are ``flux_e2e.rules``; this file runs alone, so it names the one it needs.
-GENERATES = {"date_of_key": "d_date"}
+#: difference form or, over the return's sale, a bounds form (EXPR-SPEC-2, sections 1 and 6),
+#: by the invariant's id. The owner's rules are ``flux_e2e.rules`` and ``flux_e2e.link_rules``;
+#: this file runs alone, so it names the ones it needs. A setting is written only for a rule
+#: the contract carries, so a run without ``--link-rules`` writes none of the last. The date of
+#: a return is a foreign key to the calendar, and its rule is a bounds form over an ordered key.
+GENERATES = {
+    "date_of_key": "d_date",
+    "return_date_after_sale": "sr_returned_date_sk",
+    "return_quantity_within_sale": "sr_return_quantity",
+}
+#: The tolerances the bundle declares for a joined-row statistic the profile publishes
+#: (SEAM-FIDELITY-SPEC section 2): a rule's share, and an expression's histogram.
+RULE_TOLERANCE = {"type": "distance", "measure": "totalVariation", "max": "0.02"}
+EXPRESSION_TOLERANCE = {"type": "distance", "measure": "totalVariation", "max": "0.05"}
 #: The FLUX-side rules (EXPR-SPEC-2, section 1) FLUX generates, by table: the columns of the
 #: calendar that need a date part, date arithmetic or a concatenation, which FLUID SQL/1
 #: leaves out. Each is written under its emit's ``rules``, when the expose has the columns
@@ -540,6 +551,72 @@ def flux_side_rules(expose: Mapping[str, Any]) -> List[Dict[str, Any]]:
     ]
 
 
+def _published_statistic(statistics: Any) -> Optional[Mapping[str, Any]]:
+    """The first statistic of a list, when every group of it is published (status ``F``)."""
+    if not isinstance(statistics, list) or not statistics or not isinstance(statistics[0], dict):
+        return None
+    groups = statistics[0].get("groups") or []
+    if not groups or any(not isinstance(g, dict) or g.get("status") != "F" for g in groups):
+        return None
+    return statistics[0]
+
+
+def relationship_fidelity(
+    expose: Mapping[str, Any], published: Sequence[Mapping[str, Any]]
+) -> List[Dict[str, Any]]:
+    """The joined-row statistics the expose's block declares: those the profile publishes.
+
+    One entry per relationship of the expose that the profile publishes rules or expressions
+    for, over the joined rows (SEAM-FIDELITY-SPEC section 2, PROFILE-SPEC section 5). A rule is
+    declared only when the contract carries it and the profile published its table; an
+    expression only when its histogram is published, with the profile's own bins. A profile
+    that publishes none of them, as every one does before ``fluid profile`` counts joined
+    rows, leaves the block as it was.
+    """
+    names = {r.get("name") for r in (expose.get("semantics") or {}).get("relationships", ()) or ()}
+    rules = {
+        entry.get("id")
+        for entry in (expose.get("contract") or {}).get("invariants") or ()
+        if isinstance(entry, dict)
+    }
+    declared: List[Dict[str, Any]] = []
+    for entry in published:
+        if not isinstance(entry, dict) or entry.get("name") not in names:
+            continue
+        child = entry.get("child")
+        if not isinstance(child, dict) or child.get("table") != expose.get("exposeId"):
+            continue
+        block: Dict[str, Any] = {"relationship": entry["name"]}
+        kept_rules = [
+            {"rule": item["rule"], "tolerance": dict(RULE_TOLERANCE)}
+            for item in entry.get("rules") or ()
+            if isinstance(item, dict)
+            and item.get("rule") in rules
+            and _published_statistic(item.get("statistics")) is not None
+        ]
+        kept_expressions = []
+        for item in entry.get("expressions") or ():
+            statistic = (
+                _published_statistic(item.get("statistics")) if isinstance(item, dict) else None
+            )
+            if statistic is None or "bins" not in statistic:
+                continue
+            kept_expressions.append(
+                {
+                    "expression": item["expression"],
+                    "bins": [str(edge) for edge in statistic["bins"]],
+                    "tolerance": dict(EXPRESSION_TOLERANCE),
+                }
+            )
+        if kept_rules:
+            block["rules"] = kept_rules
+        if kept_expressions:
+            block["expressions"] = kept_expressions
+        if kept_rules or kept_expressions:
+            declared.append(block)
+    return declared
+
+
 def simulation(
     contract: Mapping[str, Any],
     contract_digest: str,
@@ -548,6 +625,7 @@ def simulation(
     *,
     seed: int,
     starter: Mapping[str, Any],
+    relationships: Sequence[Mapping[str, Any]] = (),
 ) -> Dict[str, Any]:
     """The Simulation document: the starter's world, and one generator emit per plan."""
     exposes = {expose["exposeId"]: expose for expose in contract.get("exposes", ())}
@@ -564,6 +642,9 @@ def simulation(
                 "failureAction": "withholdBundle",
             },
         }
+        joined = relationship_fidelity(exposes.get(plan.expose_id, {}), relationships)
+        if joined:
+            emits[plan.expose_id]["fidelity"]["relationships"] = joined
         settings = invariant_settings(exposes.get(plan.expose_id, {}))
         if settings:
             emits[plan.expose_id]["invariants"] = settings
@@ -632,6 +713,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         plans,
         seed=args.seed,
         starter=starter,
+        relationships=profile_document.get("relationships") or (),
     )
     starter_path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
     report = {

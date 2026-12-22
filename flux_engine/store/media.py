@@ -27,6 +27,7 @@ from flux_engine.store.errors import FLX_3803
 __all__ = [
     "CLIQUE_TABLE",
     "MEDIA_TYPES",
+    "MODEL_WEIGHTS",
     "NDJSON_GZIP",
     "NDJSON_PLAIN_CAP",
     "RECORD_JSON",
@@ -44,6 +45,11 @@ CLIQUE_TABLE = "application/vnd.agentics.flux.clique-table.v1+npy"
 TEXT_MARKDOWN = "text/markdown"
 RECORD_JSON = "application/vnd.agentics.flux.record.v1+json"
 NDJSON_GZIP = "application/vnd.agentics.flux.ndjson.v1+gzip"
+#: A generator plugin's model: one uncompressed file whose bytes only the plugin reads, in its
+#: sandboxed worker (ADR 0042 section 4 step 3). The name is the one the ModelPack model
+#: specification (v0.0.7, Apache-2.0) gives an unarchived, uncompressed weights layer, so the
+#: standard tools that copy a store to a registry name the blob as they name model weights.
+MODEL_WEIGHTS = "application/vnd.cncf.model.weight.v1.raw"
 
 #: The most plain bytes a compressed record may state.
 NDJSON_PLAIN_CAP = GIB
@@ -73,6 +79,11 @@ def read_markdown(data: bytes) -> str:
         if character not in _ALLOWED_CONTROLS and unicodedata.category(character) == "Cc":
             raise _refuse("the text holds a control character")
     return text
+
+
+def _for_the_plugin_only(data: bytes) -> bytes:
+    """Refuse: no reader in the engine parses a model; its bytes go to the plugin's worker only."""
+    raise _refuse("a model is read by its plugin in a sandboxed worker, never by the engine")
 
 
 def _passthrough(data: bytes) -> bytes:
@@ -148,6 +159,9 @@ def _table() -> Mapping[str, MediaType]:
         # A compressed body is inflated by its caller through inflate_ndjson, which needs the
         # plain size and digest that caller's own bound record states.
         MediaType(NDJSON_GZIP, 1 * GIB, _passthrough),
+        # The engine reads a model by its size and then its digest (read_blob) and hands the
+        # bytes to the plugin's worker; nothing in the engine parses them (ADR 0040 section 5).
+        MediaType(MODEL_WEIGHTS, 1 * GIB, _for_the_plugin_only),
     )
     return MappingProxyType({row.media_type: row for row in rows})
 

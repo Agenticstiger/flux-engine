@@ -26,13 +26,20 @@ import pytest
 pytest.importorskip("confluent_kafka")
 
 from confluent_kafka import Consumer, Producer, TopicPartition  # noqa: E402
+from confluent_kafka.admin import AdminClient  # noqa: E402
 
 from flux_engine.core.errors import FluxError  # noqa: E402
 from flux_engine.sinks._kafka_broker import ConfluentBroker, Credentials, TopicInfo  # noqa: E402
 from flux_engine.sinks.kafka import KafkaSettings, KafkaTarget  # noqa: E402
 from flux_engine.stages.deliver import deliver_run  # noqa: E402
 
-from ._kafka_fakes import DEFAULT_CONFIGS, FakeBroker, FakeClock, FakeSerdes  # noqa: E402
+from ._kafka_fakes import (
+    DEFAULT_CONFIGS,
+    FakeBroker,
+    FakeClock,
+    FakeSerdes,
+    plain_broker,
+)  # noqa: E402
 from .test_kafka_sink import (  # noqa: E402
     TOPICS,
     WALL_2026,
@@ -41,6 +48,7 @@ from .test_kafka_sink import (  # noqa: E402
     _kept,
     _sink,
     deliver,
+    kept_rows,
 )
 
 pytestmark = pytest.mark.unit
@@ -53,8 +61,10 @@ class _MockedAdmin(ConfluentBroker):
     """The real adapter, except that the topic is described from a stand-in (see the module)."""
 
     def describe(self, topic: str) -> TopicInfo:
-        # Asking for a topic's metadata makes the mock cluster create it, with four partitions.
-        found = self._admin_client().list_topics(topic=topic, timeout=20).topics[topic]
+        # Asking for a topic's metadata makes the mock cluster create it, with four partitions,
+        # but only for a client that allows it, which the sink's own clients do not.
+        asking = AdminClient({**self._conf(), "allow.auto.create.topics": True})
+        found = asking.list_topics(topic=topic, timeout=20).topics[topic]
         assert len(found.partitions) == PARTITIONS
         configs = dict(DEFAULT_CONFIGS)
         if topic == "sim.device_current":
@@ -141,9 +151,15 @@ def test_a_record_at_the_epoch_is_refused_before_anything_is_sent(
 ) -> None:
     sink = _sink(kept, _target(bootstrap), "site")
     sink.open(_header(sink))
+    rows = kept_rows(kept, "site")
+    assert sink.shape.timestamp_column is not None
+    rows[0][sink.shape.columns.index(sink.shape.timestamp_column)] = "1970-01-01"
     with pytest.raises(FluxError) as caught:
-        sink.write([1, "eu", "1970-01-01"])
+        for row in rows:
+            sink.write(row)
+        sink.close()
     assert caught.value.code.code == "FLX-3514"
+    assert "row 0" in str(caught.value)
     sink.close()
     assert sink.receipt is None
 
@@ -152,7 +168,7 @@ def test_the_progress_of_a_group_the_mock_does_not_keep_reads_as_no_progress(
     bootstrap: str,
 ) -> None:
     settings = KafkaSettings.parse(bootstrap, {"audience": "internal", "timeout": "20"})
-    broker = ConfluentBroker(settings.client(), lambda: Credentials(), lambda: [])
+    broker = plain_broker(bootstrap)
     _MockedAdmin(settings.client(), lambda: Credentials(), lambda: []).describe("sim.progress")
     assert broker.progress("flux-sink.no-such-run", "sim.progress") is None
     assert set(broker.versions()) == {"confluentKafka", "librdkafka"}
@@ -165,3 +181,13 @@ def test_the_clients_carry_no_metrics_push_setting_the_library_rejects(bootstrap
     producer.close()
     conf: Dict[str, Any] = broker._conf()
     assert conf["enable.metrics.push"] is False
+
+
+def test_no_client_asks_the_brokers_to_create_a_topic_it_is_asked_about(bootstrap: str) -> None:
+    """A topic created by a metadata request takes the brokers' defaults, retention included."""
+    settings = KafkaSettings.parse(bootstrap, {"audience": "internal"})
+    broker = ConfluentBroker(settings.client(), lambda: Credentials(), lambda: [])
+    conf: Dict[str, Any] = broker._conf()
+    assert conf["allow.auto.create.topics"] is False
+    producer = broker.transactional_producer("flux-sink.conf-check-2", "flux-sink.conf-check-2")
+    producer.close()

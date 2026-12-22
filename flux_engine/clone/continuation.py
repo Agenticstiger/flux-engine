@@ -30,13 +30,21 @@ refuses a continuation whose dwells would take more in a tick of a given length,
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from functools import lru_cache
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.clone.block import YEAR_DAYS, ContinuedHistory, Hazard
+from flux_engine.clone.law import (
+    DWELL,
+    HAZARD,
+    TRANSITIONS,
+    Law,
+    cumulative_hazard,
+    time_changed,
+)
 from flux_engine.clone.refusals import clip, refuse, refuse_rate, refuse_steps
 from flux_engine.core import kernel2
 from flux_engine.core.errors import FluxError
@@ -44,6 +52,7 @@ from flux_engine.core.kernel2 import exponential_units
 from flux_engine.core.seedtree import SeedTreeRoot, key_label, path_key
 from flux_engine.generator.dates import duration_table
 from flux_engine.generator.dwell import (
+    UNIFORM53,
     Dwell,
     DwellFamily,
     ExponentialDwell,
@@ -103,6 +112,7 @@ __all__ = [
     "continue_entity",
     "horizon_state",
     "horizon_states",
+    "retime",
     "start_cursor",
 ]
 
@@ -253,6 +263,8 @@ class Continuation:
     #: The digest of the continuation block this continuation reads (:meth:`ContinuationBlock.digest`):
     #: a cursor document carries it, so a cursor is read back only under the block that wrote it.
     block: str
+    #: What the entries log says about the draws below (``clone/law.py``); empty, it changes nothing.
+    law: Law = field(default_factory=Law)
 
     # -- draws --
 
@@ -298,7 +310,7 @@ class Continuation:
             _count(stats)
             return length_table(self.entry, self.kind).value(u)
         if isinstance(dwell, ExponentialDwell):
-            drawn = draw_dwell(dwell, u, self.day)
+            drawn = self._exponential_units(dwell, u, self.horizon, levels)
             return None if drawn is None else max(1, drawn)
         if _meets(dwell, self.day, age + 1):
             fits, units = draw_dwell_within(dwell, u, self.day, age + 1, _TOP)
@@ -308,25 +320,61 @@ class Continuation:
         uncut = draw_dwell(dwell, u, self.day)
         return None if uncut is None else max(1, uncut)
 
-    def length_of(self, entity: int, version: int, levels: Sequence[str]) -> Optional[int]:
-        """The length of a version after ``G`` at *levels*, in whole units of at least 1; ``None`` for no change."""
+    def length_of(
+        self, entity: int, version: int, levels: Sequence[str], start: Optional[int] = None
+    ) -> Optional[int]:
+        """The length of a version after ``G`` at *levels*, in whole units of at least 1; ``None`` for no change.
+
+        *start* is the instant the version starts at, which the law in force reads; it is needed
+        only when an entry changes the rate of an exponential dwell.
+        """
         u = self.draw(entity, version, POSITION_LENGTH)
         dwell = self._dwell_at(levels)
         if dwell is None:
             return length_table(self.entry, self.kind).value(u)
-        drawn = draw_dwell(dwell, u, self.day)
+        drawn = self._exponential_units(dwell, u, start, levels)
         return None if drawn is None else max(1, drawn)
+
+    def _exponential_units(
+        self, dwell: Dwell, u: int, start: Optional[int], levels: Sequence[str]
+    ) -> Optional[int]:
+        """:func:`draw_dwell`, with the rate of an exponential dwell under the law in force from *start*.
+
+        With no piece for the group it is the kernel's draw. Otherwise the exponential's own cut
+        (the ``open`` share draws no end) and rescaling are the kernel's, and the length is the
+        time at which the cumulative hazard of the rescaled uniform is reached under the pieces
+        (:func:`~flux_engine.clone.law.time_changed`).
+        """
+        if not isinstance(dwell, ExponentialDwell):
+            return draw_dwell(dwell, u, self.day)
+        pieces = self.law.multiplier_pieces(DWELL, levels)
+        if not pieces:
+            return draw_dwell(dwell, u, self.day)
+        assert start is not None
+        cut = (dwell.open.numerator * UNIFORM53) // dwell.open.denominator
+        if u < cut:
+            return None
+        v = (u - cut) * UNIFORM53 // (UNIFORM53 - cut)
+        moved = time_changed(
+            cumulative_hazard(v), float(_rate_of(dwell.mean, self.day)), start, pieces
+        )
+        return None if moved is None else round(moved)
 
     # -- a change --
 
     def change(
-        self, entity: int, version: int, levels: Tuple[str, ...]
+        self,
+        entity: int,
+        version: int,
+        levels: Tuple[str, ...],
+        instant: Optional[int] = None,
     ) -> Tuple[Optional[int], Tuple[str, ...]]:
         """The change into *version*: the tracked place it moves (``None`` if none) and the new levels.
 
         With two or more reason classes one draw at position 2 picks the class; with one it is the
         reason and nothing is drawn. A tracked class ``c`` moves its column by one draw at
-        ``256 + c`` over the row of ``transitions`` of its level, and the others carry.
+        ``256 + c`` over the row of ``transitions`` of its level, and the others carry. *instant* is
+        the instant of the change, which the law in force reads for a row an entry replaced.
         """
         if self.classes is None:
             place = self.class_places[0]
@@ -336,9 +384,11 @@ class Continuation:
             ]
         if place >= len(self.specs):
             return None, levels
-        moved = self.specs[place].move(
-            levels[place], self.draw(entity, version, POSITION_VALUE + place)
-        )
+        u = self.draw(entity, version, POSITION_VALUE + place)
+        table = None
+        if instant is not None and self.law.active:
+            table = self.law.row_at(TRANSITIONS + self.specs[place].column, levels, instant)
+        moved = self.specs[place].move(levels[place], u) if table is None else table.pick(u)
         return place, (*levels[:place], moved, *levels[place + 1 :])
 
     # -- an end --
@@ -360,7 +410,12 @@ class Continuation:
         if hazard == 0:
             return None
         rate = _rate_of(YEAR_DAYS / hazard, self.day)
-        return origin + max(1, exponential_units(self.draw(entity, version, POSITION_END), rate, 0))
+        u = self.draw(entity, version, POSITION_END)
+        pieces = self.law.multiplier_pieces(HAZARD, levels)
+        if not pieces:
+            return origin + max(1, exponential_units(u, rate, 0))
+        moved = time_changed(cumulative_hazard(u), float(rate), origin, pieces)
+        return None if moved is None else origin + max(1, round(moved))
 
     def final_set(self) -> Tuple[Tuple[str, str], ...]:
         """The ``(column, value)`` a ``finalVersion`` end sets, or none when the entry names no column and value."""
@@ -848,6 +903,31 @@ def start_cursor(
     )
 
 
+def retime(cont: Continuation, cursor: EntityCursor) -> EntityCursor:
+    """*cursor* with the change of its open version drawn again under the law in force.
+
+    A version's change is drawn once, when it starts, from one recorded quantile. When an entry
+    changes the rate of an exponential dwell the version's remaining life is re-timed on that same
+    quantile: it ends when the cumulative hazard, under the multiplier on each piece of its life,
+    reaches the same amount (ADR 0043 section 6). A version no entry touches keeps the kernel's
+    draw, and so does a change that falls before the entry's first piece, since the arithmetic up to
+    it is the one the kernel made. A version a multiplier of 0 kept from changing is drawn again too,
+    so a later entry that raises the multiplier ends it. Nothing is drawn that was not drawn before.
+    """
+    if cursor.ended:
+        return cursor
+    dwell = cont._dwell_at(cursor.levels)
+    if not isinstance(dwell, ExponentialDwell):
+        return cursor
+    if not cont.law.multiplier_pieces(DWELL, cursor.levels):
+        return cursor
+    place = POSITION_LIFE if cursor.origin == cont.horizon else POSITION_LENGTH
+    u = cont.draw(cursor.entity, cursor.version, place)
+    drawn = cont._exponential_units(dwell, u, cursor.origin, cursor.levels)
+    change_at = None if drawn is None else cursor.origin + max(1, drawn)
+    return cursor if change_at == cursor.change_at else replace(cursor, change_at=change_at)
+
+
 def advance(cont: Continuation, cursor: EntityCursor) -> Tuple[Optional[Step], EntityCursor]:
     """The next step of the entity at *cursor* and the cursor after it; ``(None, cursor)`` when nothing more can happen.
 
@@ -875,11 +955,11 @@ def advance(cont: Continuation, cursor: EntityCursor) -> Tuple[Optional[Step], E
     if cursor.change_at is None:
         return None, cursor
     version += 1
-    place, levels = cont.change(entity, version, levels)
+    place, levels = cont.change(entity, version, levels, cursor.change_at)
     step = Step(
         entity, version, cursor.change_at, levels, place, UNTRACKED if place is None else CHANGE
     )
-    length = cont.length_of(entity, version, levels)
+    length = cont.length_of(entity, version, levels, cursor.change_at)
     return step, EntityCursor(
         entity=entity,
         version=version,

@@ -414,3 +414,9 @@ and a longer one refuses the whole profile with
 as a committed slice, a number that needs more than 1000 digits written out, for example
 `"1E+99999999"`, is refused before it is read, with
 [FLX-5005](../reference/errors/FLX-5005.md) and the value class `over-long number`. `fluid profile` refuses one the same way.
+
+## Read next
+
+- [Ship with evidence](./ship-with-evidence.md): pack the scored run and hand it on.
+- [Calibrate from aggregates: declare a scorecard](./calibrate-from-aggregates.md): declare where a number came from and read its scorecard back.
+- [Scorecard: normative specification](../spec/SCORECARD-SPEC.md): the exact scores and their rules.

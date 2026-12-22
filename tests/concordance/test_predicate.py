@@ -765,6 +765,7 @@ def test_the_closed_sets_have_exactly_the_members_the_spec_names() -> None:
         "quantile",
         "levelHistogram",
         "rankCorrelation",
+        "daysBetween",
     }
 
 

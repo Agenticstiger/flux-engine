@@ -88,6 +88,7 @@
           "run",
           "verify",
           "ship",
+          "boundary",
           "replay",
           "sample",
           "clone",
@@ -134,6 +135,10 @@
             "help": "the fidelity gate, then the evidence pack"
           },
           {
+            "name": "boundary",
+            "help": "the owner's side of the fidelity check: commit, count"
+          },
+          {
             "name": "replay",
             "help": "re-execute a recorded plan; assert its digest"
           },
@@ -143,7 +148,7 @@
           },
           {
             "name": "clone",
-            "help": "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, start, step, replay, verify, export, fork, gc, try, tui"
+            "help": "run a recorded world forward on a clock: up, status, pause, resume, speed, stop, start, step, replay, entry, verify, export, fork, gc, prove, head, try, tui"
           },
           {
             "name": "mcp",
@@ -717,6 +722,21 @@
       {
         "class": "_StoreAction",
         "option_strings": [
+          "--generator-store"
+        ],
+        "dest": "generator_store",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "Path",
+        "required": false,
+        "help": "the artefact store a generator plugin's model is read from, laid out as an OCI image layout (oci-layout, index.json, blobs/sha256/), when the bundle declares the model by its digest, size and mediaType: when the command generates the rows, the engine reads it by its size and then its digest before any plugin code runs (a missing or changed model is refused, FLX-3801) and hands the bytes to the plugin in its worker, which never opens the store; without it such a bundle is refused (FLX-3128), and so is a store inside the state directory; apply, which commits what plan staged, reads no model; read from this flag alone, never from a bundle, a profile or an environment variable",
+        "metavar": "DIR",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
           "--generator-path"
         ],
         "dest": "generator_path",
@@ -1033,6 +1053,21 @@
           "landlock",
           "none"
         ]
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--generator-store"
+        ],
+        "dest": "generator_store",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "Path",
+        "required": false,
+        "help": "the artefact store a generator plugin's model is read from, laid out as an OCI image layout (oci-layout, index.json, blobs/sha256/), when the bundle declares the model by its digest, size and mediaType: when the command generates the rows, the engine reads it by its size and then its digest before any plugin code runs (a missing or changed model is refused, FLX-3801) and hands the bytes to the plugin in its worker, which never opens the store; without it such a bundle is refused (FLX-3128), and so is a store inside the state directory; apply, which commits what plan staged, reads no model; read from this flag alone, never from a bundle, a profile or an environment variable",
+        "metavar": "DIR",
+        "choices": null
       },
       {
         "class": "_StoreAction",
@@ -1368,8 +1403,23 @@
         "default": "None",
         "type": "_kv_pair_type",
         "required": false,
-        "help": "the committed real-data slice one expose's fidelity check is measured against, as EXPOSE_ID=file://PATH; repeatable, once per expose; the file holds one JSON object per line, keyed by the expose's contract column names (e.g. {\"subscriber_id\": \"s-1\", \"amount\": \"12.50\"})",
+        "help": "the committed real-data slice one expose's fidelity check is measured against, as EXPOSE_ID=file://PATH; repeatable, once per expose; the file is opened as a regular file only (a link at its own name, a pipe, a device and a directory are refused) and read up to --max-slice-bytes; the file holds one JSON object per line, keyed by the expose's contract column names (e.g. {\"subscriber_id\": \"s-1\", \"amount\": \"12.50\"})",
         "metavar": "EXPOSE_ID=file://PATH",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--max-slice-bytes"
+        ],
+        "dest": "max_slice_bytes",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_slice_bound_type",
+        "required": false,
+        "help": "read at most N bytes of a committed slice and refuse a larger file (default: 67108864). The file is held whole and parsed, which takes about ten times its size in memory for typical records and up to about fifty for lines of many small containers",
+        "metavar": "N",
         "choices": null
       },
       {
@@ -1482,6 +1532,21 @@
           "landlock",
           "none"
         ]
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--generator-store"
+        ],
+        "dest": "generator_store",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "Path",
+        "required": false,
+        "help": "the artefact store a generator plugin's model is read from, laid out as an OCI image layout (oci-layout, index.json, blobs/sha256/), when the bundle declares the model by its digest, size and mediaType: when the command generates the rows, the engine reads it by its size and then its digest before any plugin code runs (a missing or changed model is refused, FLX-3801) and hands the bytes to the plugin in its worker, which never opens the store; without it such a bundle is refused (FLX-3128), and so is a store inside the state directory; apply, which commits what plan staged, reads no model; read from this flag alone, never from a bundle, a profile or an environment variable",
+        "metavar": "DIR",
+        "choices": null
       },
       {
         "class": "_StoreAction",
@@ -1740,8 +1805,23 @@
         "default": "None",
         "type": "_kv_pair_type",
         "required": false,
-        "help": "the committed real-data slice one expose's fidelity check is measured against, as EXPOSE_ID=file://PATH; repeatable, once per expose; the file holds one JSON object per line, keyed by the expose's contract column names (e.g. {\"subscriber_id\": \"s-1\", \"amount\": \"12.50\"})",
+        "help": "the committed real-data slice one expose's fidelity check is measured against, as EXPOSE_ID=file://PATH; repeatable, once per expose; the file is opened as a regular file only (a link at its own name, a pipe, a device and a directory are refused) and read up to --max-slice-bytes; the file holds one JSON object per line, keyed by the expose's contract column names (e.g. {\"subscriber_id\": \"s-1\", \"amount\": \"12.50\"})",
         "metavar": "EXPOSE_ID=file://PATH",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--max-slice-bytes"
+        ],
+        "dest": "max_slice_bytes",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_slice_bound_type",
+        "required": false,
+        "help": "read at most N bytes of a committed slice and refuse a larger file (default: 67108864). The file is held whole and parsed, which takes about ten times its size in memory for typical records and up to about fifty for lines of many small containers",
+        "metavar": "N",
         "choices": null
       },
       {
@@ -2096,8 +2176,23 @@
         "default": "None",
         "type": "_kv_pair_type",
         "required": false,
-        "help": "the committed real-data slice one expose's fidelity check is measured against, as EXPOSE_ID=file://PATH; repeatable, once per expose; the file holds one JSON object per line, keyed by the expose's contract column names (e.g. {\"subscriber_id\": \"s-1\", \"amount\": \"12.50\"})",
+        "help": "the committed real-data slice one expose's fidelity check is measured against, as EXPOSE_ID=file://PATH; repeatable, once per expose; the file is opened as a regular file only (a link at its own name, a pipe, a device and a directory are refused) and read up to --max-slice-bytes; the file holds one JSON object per line, keyed by the expose's contract column names (e.g. {\"subscriber_id\": \"s-1\", \"amount\": \"12.50\"})",
         "metavar": "EXPOSE_ID=file://PATH",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--max-slice-bytes"
+        ],
+        "dest": "max_slice_bytes",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_slice_bound_type",
+        "required": false,
+        "help": "read at most N bytes of a committed slice and refuse a larger file (default: 67108864). The file is held whole and parsed, which takes about ten times its size in memory for typical records and up to about fifty for lines of many small containers",
+        "metavar": "N",
         "choices": null
       },
       {
@@ -2203,6 +2298,342 @@
         "required": false,
         "help": "run-state directory (default: ./.flux)",
         "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "-j",
+          "--json"
+        ],
+        "dest": "json",
+        "nargs": 0,
+        "const": "True",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
+  "fluxsim boundary": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim boundary",
+    "usage": null,
+    "description": "Run where the real records are. What leaves is a document of aggregates, never a record: `commit` writes it for one table, and `count` writes the directly-follows counts of an event log.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {},
+    "examples": [
+      {
+        "command": "fluxsim boundary commit ./bundle \\\n    --committed-slice payment_recovery_moment=file:///data/slice.ndjson \\\n    -o ./payment_recovery_moment.boundary-state.json",
+        "note": "fix the owner's records for one table and write the document that may leave"
+      },
+      {
+        "command": "fluxsim boundary count \\\n    --event-log file:///data/loans.ocel.json \\\n    --declare ./loans.declaration.json \\\n    -o ./loans.boundary-counts.json",
+        "note": "count the declared steps of an event log and write the document that may leave"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/boundary.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_SubParsersAction",
+        "option_strings": [],
+        "dest": "boundary_command",
+        "nargs": "A...",
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": null,
+        "metavar": "<command>",
+        "choices": [
+          "commit",
+          "count"
+        ],
+        "commands": [
+          {
+            "name": "commit",
+            "help": "write what leaves the owner's side of the fidelity check"
+          },
+          {
+            "name": "count",
+            "help": "write the directly-follows counts of an event log that may leave the owner's side"
+          }
+        ]
+      }
+    ]
+  },
+  "fluxsim boundary commit": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim boundary commit",
+    "usage": null,
+    "description": "Run on the owner's side, where the real records are. Fix one table's records as a committed state and write what may leave the boundary as one JSON document that names its format (SEAM-FIDELITY-SPEC section 4): the derived statistic, the commitment to the statistic, the state ordinal, the record count and the commitment time. It holds no record and no blinding value, and the blinding value stays in the state directory. The state is the one verify and ship form over the same slice and state directory, so one record set has one ordinal and one commitment; writing the document asks no question of the check budget. It reads the bundle for the table's declarations and never a run. The document is written to a new name: a name that exists, a link and a directory are refused. The slice is opened as a regular file only (a link, a pipe, a device and a directory are refused) and read up to --max-slice-bytes.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'boundary-commit'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim boundary commit ./bundle \\\n    --committed-slice payment_recovery_moment=file:///data/slice.ndjson \\\n    -o ./payment_recovery_moment.boundary-state.json",
+        "note": "fix the owner's records for one table and write the document that may leave"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/boundary.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [],
+        "dest": "bundle",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "path to the FLUX bundle directory",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_AppendAction",
+        "option_strings": [
+          "--committed-slice"
+        ],
+        "dest": "committed_slice",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_kv_pair_type",
+        "required": true,
+        "help": "the owner's records for one table, as EXPOSE_ID=file://PATH, once; the table's bundle declares a fidelity block; the file holds one JSON object per line, keyed by the expose's contract column names (e.g. {\"subscriber_id\": \"s-1\", \"amount\": \"12.50\"})",
+        "metavar": "EXPOSE_ID=file://PATH",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "-o",
+          "--out"
+        ],
+        "dest": "out",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "where to write the document; a name that exists is refused, and its directory is not made",
+        "metavar": "FILE",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--simulation-id"
+        ],
+        "dest": "simulation_id",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "which Simulation document to resolve (default: the bundle's only one)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--committed-at"
+        ],
+        "dest": "committed_at",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "when the owner fixed these records, as an RFC 3339 instant; it dates the state the first time this record set is committed in the state directory. A record set the directory already holds keeps the time it was given, and a different time declared for it is refused; without the option the time the directory holds is used, or the instant of the first commit",
+        "metavar": "RFC3339",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--max-slice-bytes"
+        ],
+        "dest": "max_slice_bytes",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_slice_bound_type",
+        "required": false,
+        "help": "read at most N bytes of a committed slice and refuse a larger file (default: 67108864). The file is held whole and parsed, which takes about ten times its size in memory for typical records and up to about fifty for lines of many small containers",
+        "metavar": "N",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--state-dir"
+        ],
+        "dest": "state_dir",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "run-state directory (default: ./.flux)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "-j",
+          "--json"
+        ],
+        "dest": "json",
+        "nargs": 0,
+        "const": "True",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
+  "fluxsim boundary count": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim boundary count",
+    "usage": null,
+    "description": "Run on the owner's side, where the event log is. Read an OCEL 2.0 JSON log and write, as one JSON document that names its format (SEAM-FIDELITY-SPEC section 4), how often one activity directly follows another on the same object, for the edges a declaration file names and only those. It holds no id, no time, no attribute, no size of the log and no path. It makes no state directory and keeps nothing. An edge that from 1 to --min-count minus 1 objects took is refused and nothing is written, so a step that few objects took does not leave, however often they repeat it. The document records the minimum it was written under and the digest of the declaration. It is written to a new name: a name that exists, a link and a directory are refused.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'boundary-count'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim boundary count \\\n    --event-log file:///data/loans.ocel.json \\\n    --declare ./loans.declaration.json \\\n    -o ./loans.boundary-counts.json",
+        "note": "count the declared steps of an event log and write the document that may leave"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/boundary.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_GivenOnce",
+        "option_strings": [
+          "--event-log"
+        ],
+        "dest": "event_log",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "the owner's event log, an OCEL 2.0 JSON file, as a file:// URL; a regular file only",
+        "metavar": "file://PATH",
+        "choices": null
+      },
+      {
+        "class": "_GivenOnce",
+        "option_strings": [
+          "--declare"
+        ],
+        "dest": "declare",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "the declaration: a JSON file naming each object type and the (from, to) activity pairs to count (docs/reference/boundary-counts.md); a regular file only",
+        "metavar": "FILE",
+        "choices": null
+      },
+      {
+        "class": "_GivenOnce",
+        "option_strings": [
+          "-o",
+          "--out"
+        ],
+        "dest": "out",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "where to write the document; a name that exists is refused, and its directory is not made",
+        "metavar": "FILE",
+        "choices": null
+      },
+      {
+        "class": "_GivenOnce",
+        "option_strings": [
+          "--min-count"
+        ],
+        "dest": "min_count",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_floor_value",
+        "required": false,
+        "help": "refuse the document when a declared edge was taken by 1 to N - 1 objects (default: 5; from 1 to 1000); an edge no object took passes. The document records N",
+        "metavar": "N",
         "choices": null
       },
       {
@@ -2366,6 +2797,21 @@
           "landlock",
           "none"
         ]
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--generator-store"
+        ],
+        "dest": "generator_store",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "Path",
+        "required": false,
+        "help": "the artefact store a generator plugin's model is read from, laid out as an OCI image layout (oci-layout, index.json, blobs/sha256/), when the bundle declares the model by its digest, size and mediaType: when the command generates the rows, the engine reads it by its size and then its digest before any plugin code runs (a missing or changed model is refused, FLX-3801) and hands the bytes to the plugin in its worker, which never opens the store; without it such a bundle is refused (FLX-3128), and so is a store inside the state directory; apply, which commits what plan staged, reads no model; read from this flag alone, never from a bundle, a profile or an environment variable",
+        "metavar": "DIR",
+        "choices": null
       },
       {
         "class": "_StoreAction",
@@ -2707,10 +3153,13 @@
           "stop",
           "tui",
           "replay",
+          "entry",
           "verify",
           "export",
           "fork",
-          "gc"
+          "gc",
+          "prove",
+          "head"
         ],
         "commands": [
           {
@@ -2758,6 +3207,10 @@
             "help": "recompute a clone's head from the bundle and the run alone"
           },
           {
+            "name": "entry",
+            "help": "change what a clone's law allows, from its next tick: entry add"
+          },
+          {
             "name": "verify",
             "help": "read a clone back and check its record, its row order and its windows"
           },
@@ -2772,6 +3225,14 @@
           {
             "name": "gc",
             "help": "remove the forks whose expiry has passed"
+          },
+          {
+            "name": "prove",
+            "help": "give a proof about a clone's tree head, or check one"
+          },
+          {
+            "name": "head",
+            "help": "print a clone's tree head, signed as a checkpoint, or check a signed one"
           }
         ]
       }
@@ -2946,6 +3407,21 @@
         "required": false,
         "help": "the Simulation to clone",
         "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--scale"
+        ],
+        "dest": "scale",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_scale_type",
+        "required": false,
+        "help": "refused: the run records the size it was made at; give --scale to fluxsim run",
+        "metavar": "F",
         "choices": null
       },
       {
@@ -3302,8 +3778,38 @@
         "default": "None",
         "type": null,
         "required": false,
-        "help": "where rows go besides the clone directory: - for standard output or a file path; each tick is relayed once it is committed, one JSON line per row naming its stream, tick and columns (a Kafka target is not built yet)",
+        "help": "where rows go besides the clone directory: - for standard output, a file path, or kafka:HOST:PORT; each tick is relayed once it is committed. A file or standard output gets one JSON line per row naming its stream, tick and columns. Kafka gets one transaction a tick, holding the rows of every stream and the clone's progress on its own compacted topic. It needs --to-opt audience=internal or audience=external, and a bundle whose Simulation pins a profile: a run that pins none, such as the built-in demo world, has no privacy grade and is refused with FLX-3512",
         "metavar": "TARGET",
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "--local"
+        ],
+        "dest": "local",
+        "nargs": 0,
+        "const": "True",
+        "default": "False",
+        "type": null,
+        "required": false,
+        "help": "refused: the broker of clone up --local is removed when the run ends, so a resume has none to come back to; give --to kafka:HOST:PORT on a broker of your own",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_AppendAction",
+        "option_strings": [
+          "--to-opt"
+        ],
+        "dest": "to_opt",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_to_opt_type",
+        "required": false,
+        "help": "a setting of a Kafka --to target, repeatable, as --sink-opt of fluxsim run takes them (audience=, topic-prefix=, key.EXPOSE=, timestamp.EXPOSE=, retention=, replication-factor=, sasl-username-env=VAR); commit-every is read and ignored, since a tick is one transaction; also progress-topic=NAME (default: one made from the clone's id) and profile=FILE (the profile an external audience is held to). Never a password: pass the name of an environment variable",
+        "metavar": "KEY=VALUE",
         "choices": null
       },
       {
@@ -3471,6 +3977,21 @@
         "choices": null
       },
       {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--scale"
+        ],
+        "dest": "scale",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_scale_type",
+        "required": false,
+        "help": "the size of the genesis run, as fluxsim run --scale F: F multiplies every emit's rows and the span of every integer or decimal key column that declares a range, together (above 0, at most 1000000; 1 changes nothing); a try refuses a genesis of more than 1000000 rows, and the larger worlds are run with clone up",
+        "metavar": "F",
+        "choices": null
+      },
+      {
         "class": "_StoreTrueAction",
         "option_strings": [
           "--watch"
@@ -3607,7 +4128,7 @@
     "class": "_FluxArgumentParser",
     "prog": "fluxsim clone up",
     "usage": null,
-    "description": "Run the bundle's genesis itself (the built-in demo world when there is no bundle), record its run in the clone, start the clone and keep it running until `fluxsim clone stop`, a signal, --ticks or --until; with neither of the last two it needs a --pace other than max. A target (--to) receives each tick only after the tick is committed in the clone directory, one JSON line per row, naming its stream, tick and columns; a file ends with a progress line naming its last tick and the head through it, and `clone resume --to FILE` refuses a file the clone's leaves do not match.",
+    "description": "Run the bundle's genesis itself (the built-in demo world when there is no bundle), record its run in the clone, start the clone and keep it running until `fluxsim clone stop`, a signal, --ticks or --until; with neither of the last two it needs a --pace other than max. A target (--to) receives each tick only after the tick is committed in the clone directory: standard output and a file get one JSON line per row, naming its stream, tick and columns, and a file ends with a progress line naming its last tick and the head through it; `kafka:HOST:PORT` (with --to-opt) gets one transaction a tick that holds the rows and the clone's progress; --local starts a Kafka broker in Docker for the run and removes it afterwards. `clone resume --to` refuses a file or a progress record that the clone's leaves do not match.",
     "epilog": null,
     "formatter_class": "_HelpFormatter",
     "defaults": {
@@ -3625,6 +4146,10 @@
       {
         "command": "fluxsim clone up ./library --clone-dir ./clone --ticks 30 --to ./rows.ndjson",
         "note": "the same into a file, which ends in a line naming the last tick and its head"
+      },
+      {
+        "command": "fluxsim clone up ./bundle --profile profile.yaml --ticks 30 --local \\\n    --to-opt audience=internal",
+        "note": "the same into a Kafka broker that Docker runs for this run and removes after it"
       }
     ],
     "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
@@ -3677,6 +4202,21 @@
       {
         "class": "_StoreAction",
         "option_strings": [
+          "--scale"
+        ],
+        "dest": "scale",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_scale_type",
+        "required": false,
+        "help": "the size of the genesis run, as fluxsim run --scale F: F multiplies every emit's rows and the span of every integer or decimal key column that declares a range, together (above 0, at most 1000000; 1 changes nothing)",
+        "metavar": "F",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
           "--to"
         ],
         "dest": "to",
@@ -3685,8 +4225,53 @@
         "default": "None",
         "type": null,
         "required": false,
-        "help": "where rows go besides the clone directory: - for standard output or a file path; each tick is relayed once it is committed, one JSON line per row naming its stream, tick and columns (a Kafka target is not built yet)",
+        "help": "where rows go besides the clone directory: - for standard output, a file path, or kafka:HOST:PORT; each tick is relayed once it is committed. A file or standard output gets one JSON line per row naming its stream, tick and columns. Kafka gets one transaction a tick, holding the rows of every stream and the clone's progress on its own compacted topic. It needs --to-opt audience=internal or audience=external, and a bundle whose Simulation pins a profile: a run that pins none, such as the built-in demo world, has no privacy grade and is refused with FLX-3512",
         "metavar": "TARGET",
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "--local"
+        ],
+        "dest": "local",
+        "nargs": 0,
+        "const": "True",
+        "default": "False",
+        "type": null,
+        "required": false,
+        "help": "start one Apache Kafka broker in Docker for this run, in place of --to kafka:HOST:PORT, and remove it when the run ends. It publishes one port on 127.0.0.1 (Docker picks the host port), runs a pinned image on a network of its own, mounts nothing, takes plaintext with no login (a container on another network can still connect to the published port by the broker's container address), and is started only after the commands are shown and you agree (or --yes). Everything --to kafka: needs still applies: --to-opt audience=, and a bundle whose Simulation pins a profile with --profile FILE (the built-in demo world is refused). Settings for a login, TLS, a registry or more than one replica are refused. Needs Docker on a local unix socket (Linux or macOS) and the [kafka] extra; the broker is gone when the run ends, so the clone cannot be resumed against it",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "--yes"
+        ],
+        "dest": "yes",
+        "nargs": 0,
+        "const": "True",
+        "default": "False",
+        "type": null,
+        "required": false,
+        "help": "agree to the commands --local shows, and do not ask (needed where there is no terminal)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_AppendAction",
+        "option_strings": [
+          "--to-opt"
+        ],
+        "dest": "to_opt",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_to_opt_type",
+        "required": false,
+        "help": "a setting of a Kafka --to target, repeatable, as --sink-opt of fluxsim run takes them (audience=, topic-prefix=, key.EXPOSE=, timestamp.EXPOSE=, retention=, replication-factor=, sasl-username-env=VAR); commit-every is read and ignored, since a tick is one transaction; also progress-topic=NAME (default: one made from the clone's id) and profile=FILE (the profile an external audience is held to). Never a password: pass the name of an environment variable",
+        "metavar": "KEY=VALUE",
         "choices": null
       },
       {
@@ -4079,7 +4664,7 @@
     "class": "_FluxArgumentParser",
     "prog": "fluxsim clone tui",
     "usage": null,
-    "description": "A terminal view of the clones under a root: each one's state, tick, ticks per second, rows per stream, lag and privacy badge, refreshed every second, and a detail for the one you open (enter). Press : for a command line (pause, resume, speed PACE, stop), which asks the running clone through its control file as the tui surface, and ? for the keys. It needs the [tui] extra: pip install 'flux-sim-engine[tui]'. On Windows it runs read-only.",
+    "description": "A terminal view of the clones under a root: each one's state, tick, ticks per second, rows per stream, lag and privacy badge, refreshed every second, and a detail for the one you open (enter). Press : for a command line that acts on the selected clone as the tui surface: pause, resume, speed PACE and stop ask the running clone through its control file; fork NAME [AT] [TTL] makes a fork of it (a bare name goes under .flux/clones in the root, a path is taken under the root); export DIR [THROUGH] writes it as a run under DIR; collect [dry-run] removes it when it is a fork whose expiry has passed. Press ? for the keys. It needs the [tui] extra: pip install 'flux-sim-engine[tui]'. On Windows it runs read-only.",
     "epilog": null,
     "formatter_class": "_HelpFormatter",
     "defaults": {
@@ -4274,6 +4859,21 @@
       {
         "class": "_StoreAction",
         "option_strings": [
+          "--entries"
+        ],
+        "dest": "entries",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the entries log the head was made under, a clone's entries.ndjson (default: none, for a clone no entry changed)",
+        "metavar": "FILE",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
           "--state-dir"
         ],
         "dest": "state_dir",
@@ -4304,11 +4904,180 @@
       }
     ]
   },
+  "fluxsim clone entry": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim clone entry",
+    "usage": null,
+    "description": "An entry is the only way to change a running clone's law. The Simulation's spec.clone.open names each parameter that may change and its bounds. fluxsim clone entry add CLONE FILE gives a clone no process runs an entry from its next tick: FILE is a JSON object of parameter, group and value, the kernel sets the author, the entry's place in the log and its tick, and checks it against its bounds before it writes the entry to the clone's entries.ndjson. See fluxsim clone entry add --help.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {},
+    "examples": [
+      {
+        "command": "fluxsim clone entry add ./clone ./entry.json",
+        "note": "give a stopped clone the entry in entry.json, from its next tick"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_SubParsersAction",
+        "option_strings": [],
+        "dest": "entry_command",
+        "nargs": "A...",
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": null,
+        "metavar": "<command>",
+        "choices": [
+          "add"
+        ],
+        "commands": [
+          {
+            "name": "add",
+            "help": "give a clone an entry, checked and written before the next tick is drawn"
+          }
+        ]
+      }
+    ]
+  },
+  "fluxsim clone entry add": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim clone entry add",
+    "usage": null,
+    "description": "Give the clone an entry from FILE, a JSON object with parameter, group and value: the parameter as spec.clone.open keys it, a level for each column of its by, and a multiplier in thousandths (1500 is 1.5 times the bundle's rate) or a transition row from each state the bundle allows to a weight in millionths that totals 1000000. The kernel sets the author, the entry's place in the log and the tick it takes effect from, the first one not yet generated, and checks the entry against its bounds: a multiplier outside times, or past klPerDecision or klPerWindow, is refused, and a row past klPerDecision or what klPerWindow leaves is pulled back towards the bundle's row. The clone must be one no process runs. Exit 0 when the entry is written, accepted or pulled back; exit 1 when the kernel refuses it or the clone directory does not hold; exit 2 for a FILE that is not such an object.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'clone-entry-add'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim clone entry add ./clone ./entry.json",
+        "note": "entry.json is {\"parameter\": \"membership_version.end.hazardPerYear\", \"group\": {\"plan\": \"basic\"}, \"value\": 1500}: 1.5 times the hazard"
+      },
+      {
+        "command": "fluxsim clone entry add ./clone ./entry.json --json",
+        "note": "the kernel's verdict (accepted, pulledBack or refused) and the entry as written"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [],
+        "dest": "clone",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "the clone directory",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [],
+        "dest": "file",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "a JSON object: parameter, group and value",
+        "metavar": "FILE",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--bundle"
+        ],
+        "dest": "bundle",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the bundle (default: the one the clone started from, in its source.json)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--state-dir"
+        ],
+        "dest": "state_dir",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the run-state directory of the recorded run (default: the one the clone started from, in its source.json)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "-j",
+          "--json"
+        ],
+        "dest": "json",
+        "nargs": 0,
+        "const": "True",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
   "fluxsim clone verify": {
     "class": "_FluxArgumentParser",
     "prog": "fluxsim clone verify",
     "usage": null,
-    "description": "Read a clone directory without writing to it and check it. The record: every stored stream file is digested again, the head is rebuilt, and the world is regenerated from the bundle and the recorded run, so each tick's stored bytes and leaf must equal what the bundle gives, and the head the report prints is the bundle's; when a tick is not, the report prints the stored head and says it is not the bundle's. The report gives the tick length, which the head depends on. The order: the stored rows of a tick are in record order and record times do not go back. Each window of seven days from G: the history's lines (ADR 0017 section 14) and the events' lines (ADR 0027 section 10) on the versions table as the continuation made it, one violating entity failing the line. The directory's own check also covers every committed tick's stored file, its manifest and the head, whatever --through says, and a directory that does not hold is refused (FLX-3408); the regeneration, the order and the windows run through --through. When a tick is not what the bundle gives, later ticks are not checked, and the report names them. The report names the bundle and the state directory it used, each with where it came from, and the run id, the input digest and the run digest it checked; a failing entity is named by its ordinal, never by its key. The privacy receipt (none recorded: never a pass), the entries and the statistical lines are not yet checked. Exit 0 when the record, the order and every window hold; exit 1 when one does not, and for a directory that does not hold (FLX-3408), a recorded run that does not generate again (FLX-3407) or whose files do not give its run digest (FLX-2110); exit 2 for a --through outside the committed ticks, a bundle that is not a directory and a clone with no committed tick.",
+    "description": "Read a clone directory without writing to it and check it. The record: every stored stream file is digested again, the head is rebuilt, and the world is regenerated from the bundle and the recorded run, so each tick's stored bytes and leaf must equal what the bundle gives, and the head the report prints is the bundle's; when a tick is not, the report prints the stored head and says it is not the bundle's. The report gives the tick length, which the head depends on. The order: the stored rows of a tick are in record order and record times do not go back. Each window of seven days from G: the history's lines (ADR 0017 section 14) and the events' lines (ADR 0027 section 10) on the versions table as the continuation made it, one violating entity failing the line. The directory's own check also covers every committed tick's stored file, its manifest and the head, whatever --through says, and a directory that does not hold is refused (FLX-3408); the regeneration, the order and the windows run through --through. When a tick is not what the bundle gives, later ticks are not checked, and the report names them. The report names the bundle and the state directory it used, each with where it came from, and the run id, the input digest and the run digest it checked; a failing entity is named by its ordinal, never by its key. The entries log is read into the regeneration and replayed under the rules that accepted it, each entry in force is named by the digest of its line, and in a window where a parameter that declares klPerWindow has an entry in force its groups are held to that cap. The privacy receipt is checked through the run the genesis leaf cites: the run's digest file is the genesis, its plan is the one it names, and the receipt the plan names is the one beside it; it is a pass only for a run that records a receipt whose links all hold, a failure for a link that does not, and no fault for a run that records none. The report ends with the badge it supports, which reads verified only for a full check that passed with a receipt that holds, and names what it did not check. Exit 0 when the record, the order, the entries log and every window hold and the receipt does not fail (a receipt that cannot be read is no fault); exit 1 when one does not, and for a directory that does not hold (FLX-3408), a recorded run that does not generate again (FLX-3407) or whose files do not give its run digest (FLX-2110); exit 2 for a --through outside the committed ticks, a bundle that is not a directory and a clone with no committed tick. With --from-checkpoint the latest kept checkpoint before --through is restored, and only the ticks after it are digested, regenerated and compared, so the time follows the tail and not the clone's age. The ticks up to the checkpoint stand on its receipt and tree edge, which must give the recorded head (FLX-3409), as a resume trusts them, and the ticks after it are regenerated from the checkpoint's state, which no leaf binds; the window lines are not run. The report says what was not checked, and the command does not say the clone holds. With no checkpoint after genesis it checks in full.",
     "epilog": null,
     "formatter_class": "_HelpFormatter",
     "defaults": {
@@ -4322,6 +5091,10 @@
       {
         "command": "fluxsim clone verify ./clone --through 14 --json",
         "note": "the same through tick 14, as JSON"
+      },
+      {
+        "command": "fluxsim clone verify ./clone --from-checkpoint",
+        "note": "check only the ticks after the latest checkpoint, so the time follows the tail"
       }
     ],
     "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
@@ -4398,6 +5171,21 @@
         "type": null,
         "required": false,
         "help": "the run-state directory of the recorded run (default: the one the clone started from, an absolute path in its source.json)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "--from-checkpoint"
+        ],
+        "dest": "from_checkpoint",
+        "nargs": 0,
+        "const": "True",
+        "default": "False",
+        "type": null,
+        "required": false,
+        "help": "restore the latest kept checkpoint before --through and check only the ticks after it; the window lines are not run",
         "metavar": null,
         "choices": null
       },
@@ -4767,11 +5555,335 @@
       }
     ]
   },
+  "fluxsim clone prove": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim clone prove",
+    "usage": null,
+    "description": "Prove something about a clone's tree head, in a document that anyone can check without the clone, or check such a document. --leaf TICK gives an inclusion proof: the leaf of that tick is in the tree over the clone's committed leaves (tick 0 is genesis). --consistent-from TICK gives a consistency proof: the head at that tick is a prefix of the clone's head now, so a clone that has gone on has kept every tick it had. Both print the document, canonical JSON, and read the clone without writing to it. --check FILE checks a document. A check says whether the document agrees with itself, and the report says which of its facts a trusted source settled: the head it reaches, the head a consistency proof starts from, and the tick it ends at (a path does not fix that tick, so it is the document's claim until a source gives it). The sources are the clone (whose id the document must carry), --head and --old-head, and --checkpoint, a signed head from clone head, with the --trust-key that signed it and the origin the document's clone has, or --origin. Every source given is checked, and none replaces another; --head and --checkpoint are two ways to name the head, so they are not given together. Exit 0 when the document holds and reaches each source given; exit 1 when it does not, when FILE is a link or too big, and for a clone directory that does not hold or is missing (FLX-3408); exit 2 for a tick the clone does not have, a FILE that is missing and a mix of arguments that has no meaning.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'clone-prove'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim clone prove ./clone --leaf 14",
+        "note": "print the proof that the leaf of tick 14 is in the clone's tree head"
+      },
+      {
+        "command": "fluxsim clone prove ./clone --consistent-from 10",
+        "note": "print the proof that the head at tick 10 is a prefix of the head now"
+      },
+      {
+        "command": "fluxsim clone prove ./clone --check leaf-14.json",
+        "note": "check a saved proof, and that its head is the clone's"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [],
+        "dest": "clone",
+        "nargs": "?",
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the clone directory (needed to give a proof; with --check, it anchors the document)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--leaf"
+        ],
+        "dest": "leaf",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "int",
+        "required": false,
+        "help": "give the proof that the leaf of this tick is in the clone's tree head",
+        "metavar": "TICK",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--consistent-from"
+        ],
+        "dest": "consistent_from",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "int",
+        "required": false,
+        "help": "give the proof that the head at this tick is a prefix of the clone's head now",
+        "metavar": "TICK",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--check"
+        ],
+        "dest": "check",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "check the proof document in FILE",
+        "metavar": "FILE",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--head"
+        ],
+        "dest": "head",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_proof_head_type",
+        "required": false,
+        "help": "the head the document must reach (an inclusion proof's head, a consistency proof's new head)",
+        "metavar": "SHA256",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--old-head"
+        ],
+        "dest": "old_head",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_proof_head_type",
+        "required": false,
+        "help": "the head a consistency proof must start from",
+        "metavar": "SHA256",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--checkpoint"
+        ],
+        "dest": "checkpoint",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "a signed head (clone head --signing-key) that gives the head and the tick the document must reach; needs --trust-key",
+        "metavar": "FILE",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--origin"
+        ],
+        "dest": "origin",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the origin and key name --checkpoint must carry (default: the one the document's clone has)",
+        "metavar": "NAME",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--trust-key"
+        ],
+        "dest": "trust_key",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_trust_key_type",
+        "required": false,
+        "help": "file holding the 32-byte ed25519 public key (raw or hex) that signed --checkpoint",
+        "metavar": "FILE",
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "-j",
+          "--json"
+        ],
+        "dest": "json",
+        "nargs": 0,
+        "const": "True",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
+  "fluxsim clone head": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim clone head",
+    "usage": null,
+    "description": "Print the clone's tree head and the tick it is through. With --signing-key, print it as a signed checkpoint in the C2SP formats (tlog-checkpoint inside a signed-note, Ed25519): the origin line names the clone, then the number of leaves (the committed tick plus one) and the root. The origin is also the name of the key: flux-clone/ and the clone's id unless --origin gives another. The note is printed as it is, so it can be saved and given to a reader; with --json it comes with the verifier key text and the public key, which a reader gives back as --trust-key. --check FILE checks a signed head against --trust-key, the public key a reader trusts, and prints the checkpoint it holds. Given the clone, it also checks that the origin is the clone's (or --origin) and that the clone has the head the note signed at that size; without the clone the origin is the note's own and is not compared with anything. Exit 0 when the head was printed or the note checks; exit 1 when a note does not, or does not match the clone, and for a clone directory that does not hold or is missing (FLX-3408); exit 2 for arguments that have no meaning, such as --check without --trust-key.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'clone-head'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim clone head ./clone",
+        "note": "the tree head, and the tick it is through"
+      },
+      {
+        "command": "fluxsim clone head ./clone --json",
+        "note": "the same, as JSON: with --signing-key it also carries the signed note"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/clone.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [],
+        "dest": "clone",
+        "nargs": "?",
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the clone directory (needed to print a head; with --check, it is compared with the note)",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--signing-key"
+        ],
+        "dest": "signing_key",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_signing_key_type",
+        "required": false,
+        "help": "file holding the 32-byte ed25519 seed (raw or hex) to sign the head with",
+        "metavar": "FILE",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--origin"
+        ],
+        "dest": "origin",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "the origin line and key name to sign under, or the one --check must find (default: the clone's)",
+        "metavar": "NAME",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--check"
+        ],
+        "dest": "check",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": false,
+        "help": "check the signed head in FILE",
+        "metavar": "FILE",
+        "choices": null
+      },
+      {
+        "class": "_StoreAction",
+        "option_strings": [
+          "--trust-key"
+        ],
+        "dest": "trust_key",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_trust_key_type",
+        "required": false,
+        "help": "file holding the 32-byte ed25519 public key (raw or hex) the note must be signed with",
+        "metavar": "FILE",
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "-j",
+          "--json"
+        ],
+        "dest": "json",
+        "nargs": 0,
+        "const": "True",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
   "fluxsim mcp": {
     "class": "_FluxArgumentParser",
     "prog": "fluxsim mcp",
     "usage": null,
-    "description": "Serve MCP tools over standard input and output for the clones under one project root. By default the tools only read: they list the clones, read a clone's status, peek at its last committed rows and try the built-in demo world. With --allow-writes the tools that start a detached clone, pause, resume, speed up and stop one are added; each takes two steps, a prepare tool that changes nothing and returns the plan and a single-use token, and a complete tool that takes the token. Every path a client gives is resolved inside the root and refused if it leaves it or crosses a link. The root is the project directory: one wider than a project (the top of the file system, the home directory or a directory above it, a dot directory in it) is refused. The server opens no network connection. Needs the [mcp] extra: pip install 'flux-sim-engine[mcp]'. Writes are not offered on Windows.",
+    "description": "Serve MCP tools over standard input and output for the clones under one project root. By default the tools only read: they list the clones, read a clone's status, peek at its last committed rows and try the built-in demo world. With --allow-writes the tools that start a detached clone, pause, resume, speed up, stop, fork and export one, and collect the forks whose expiry has passed, are added; each takes two steps, a prepare tool that changes nothing and returns the plan and a single-use token, and a complete tool that takes the token. Every path a client gives is resolved inside the root and refused if it leaves it or crosses a link. The root is the project directory: one wider than a project (the top of the file system, the home directory or a directory above it, a dot directory in it) is refused. The server opens no network connection. Needs the [mcp] extra: pip install 'flux-sim-engine[mcp]'. Writes are not offered on Windows.",
     "epilog": null,
     "formatter_class": "_HelpFormatter",
     "defaults": {
@@ -4784,7 +5896,7 @@
       },
       {
         "command": "fluxsim mcp --root ./library --allow-writes",
-        "note": "add the tools that start, pause, resume, speed up and stop a clone, each in two steps"
+        "note": "add the tools that start, steer, fork, export and collect clones, each in two steps"
       }
     ],
     "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/mcp.html",
@@ -4832,7 +5944,7 @@
         "default": "False",
         "type": null,
         "required": false,
-        "help": "also offer the tools that start, pause, resume, speed up and stop a clone",
+        "help": "also offer the tools that start, pause, resume, speed up, stop, fork and export a clone, and collect expired forks",
         "metavar": null,
         "choices": null
       }

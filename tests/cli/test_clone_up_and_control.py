@@ -135,10 +135,19 @@ def test_up_to_standard_output_with_json_is_a_usage_error(
     assert not (tmp_path / "clone").exists()
 
 
-def test_a_kafka_target_is_a_usage_error_naming_that_it_is_not_built(
+def test_a_kafka_target_with_no_audience_is_refused_before_the_genesis_runs(
     library: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert main(_up(library, tmp_path, "--ticks", "1", "--to", "kafka:localhost:9092")) == 2
+    assert main(_up(library, tmp_path, "--ticks", "1", "--to", "kafka:localhost:9092")) == 1
+    error = capsys.readouterr().err
+    assert "FLX-3504" in error and "audience" in error
+    assert not (tmp_path / "clone").exists()
+
+
+def test_a_scheme_target_that_is_not_built_is_a_usage_error_naming_that(
+    library: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(_up(library, tmp_path, "--ticks", "1", "--to", "s3://bucket/key")) == 2
     assert "not built yet" in capsys.readouterr().err
     assert not (tmp_path / "clone").exists()
 
@@ -711,9 +720,9 @@ def test_a_count_of_one_tick_is_not_plural(
     assert "resumed from genesis, 1 tick regenerated" in resumed and "ticks" not in resumed.replace(
         "ticks per second", ""
     ).replace("--ticks", "")
-    one = SimpleNamespace(record=SimpleNamespace(failing=None, verified_through=1))
+    one = SimpleNamespace(record=SimpleNamespace(failing=None, verified_through=1, verified_from=1))
     assert command._record_line(one) == "record: pass, 1 tick equal to the bundle's"
-    two = SimpleNamespace(record=SimpleNamespace(failing=None, verified_through=2))
+    two = SimpleNamespace(record=SimpleNamespace(failing=None, verified_through=2, verified_from=1))
     assert command._record_line(two) == "record: pass, 2 ticks equal to the bundle's"
 
 

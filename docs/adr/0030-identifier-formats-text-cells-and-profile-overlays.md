@@ -6,7 +6,7 @@ title: "ADR 0030: identifiers, text cells and profile overlays"
 
 ## Status
 
-Proposed 2026-11-22, for review. Kernel 0.2.0 only. Every part is opt-in: a bundle that declares
+Accepted. Sections 7 and 8, the profile overlays, shipped in 0.10.0; sections 1 to 6, the identifiers and the text cells, were accepted 2026-12-17 and are not built yet. Proposed 2026-11-22. Kernel 0.2.0 only. Every part is opt-in: a bundle that declares
 none of the new keys `identifiers`, `text` and `overlay` keeps every byte and every digest it had,
 under both kernels. Sections 1 to 6, the identifiers and the text cells, change the generator, so
 they are built once the release's other changes to the generator (temporal integrity, exact counts
@@ -16,6 +16,10 @@ wait.
 **Amended 2026-11-24:** the status splits. Sections 7 and 8, the profile overlays, shipped in
 0.10.0 and are Accepted. Sections 1 to 6, the identifiers and the text cells, are not built and
 stay Proposed.
+
+**Amended 2026-12-17:** the maintainers accepted sections 1 to 6, and the status says what is built and what is not.
+
+**Built:** sections 7 and 8, the profile overlays, shipped in 0.10.0. **Not built:** sections 1 to 6, the identifier formats under `identifiers` and the text cells drawn from a pinned Faker under `text`.
 
 ## Context
 

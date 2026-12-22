@@ -13,7 +13,15 @@ import signal
 import sys
 from typing import Any, Dict, Mapping, Optional
 
-__all__ = ["CPU_GRACE", "PROTOCOL", "REPLY_LIMIT", "REQUEST_LIMIT", "STDERR_CAP", "apply"]
+__all__ = [
+    "CPU_GRACE",
+    "MODEL_LIMIT",
+    "PROTOCOL",
+    "REPLY_LIMIT",
+    "REQUEST_LIMIT",
+    "STDERR_CAP",
+    "apply",
+]
 
 #: The worker's protocol, named in the engine's first frame and in the worker's first reply; both
 #: ends refuse any other.
@@ -24,6 +32,11 @@ REQUEST_LIMIT = 4 << 20
 
 #: The most bytes of one frame the worker sends the engine: one chunk of a column's values.
 REPLY_LIMIT = 64 << 20
+
+#: The most bytes of the one payload frame that carries a plugin's model to its worker: the cap of
+#: the model's media type in the artefact store (``flux_engine.store.media``), which this module,
+#: loaded by the worker before anything else, does not import.
+MODEL_LIMIT = 1 << 30
 
 
 #: The most bytes of standard error a worker may write, as the file size limit: a write past it

@@ -526,18 +526,28 @@ def test_children_stay_refused_on_kernel_0_2_0(rule: Dict[str, Any]) -> None:
 
 def test_a_rule_that_determines_a_foreign_key_through_a_link_is_refused() -> None:
     rule = {"id": "r", "derive": "i_account", "expr": "account.a_id"}
-    assert "key or foreign key" in refused(chain_contract([rule]))
+    assert "not a foreign key to the same keys" in refused(chain_contract([rule]))
 
 
-def test_a_percent_band_of_positive_width_on_a_rule_over_a_link_is_refused() -> None:
+def test_a_percent_band_of_positive_width_on_a_rule_over_a_link_generates_a_share_of_violations() -> (
+    None
+):
     rule = {**COPIES[0], "mustBeLessOrEqualTo": 5, "unit": "percent"}
-    assert "percent band" in refused(chain_contract([rule]))
+    assert "Kernel 0.2.0 generates" in refused(chain_contract([rule]), counter_based=False)
+    plans = plans_of(chain_contract([rule]))
+    assert plans["invoice"].rules is not None
+    assert [r.target for r in plans["invoice"].rules.rules if r.id == "region_copy"] == ["2.5"]
     plans_of(chain_contract([{**COPIES[0], "mustBeLessThan": 3}]))  # a count of rows is met
 
 
-def test_a_bounds_form_over_a_link_is_refused() -> None:
+def test_a_bounds_form_over_a_link_generates_on_kernel_0_2_0_and_is_refused_on_kernel_0_1_0() -> (
+    None
+):
     contract = chain_contract([{"id": "r", "check": "i_due >= account.a_opened"}])
-    assert "bounds" in refused(contract, settings={"r": {"generates": "i_due"}})
+    settings = {"r": {"generates": "i_due"}}
+    plans = plans_of(contract, settings=settings)
+    assert plans["invoice"].rules is not None and plans["invoice"].rules.order == ("i_due",)
+    assert "Kernel 0.2.0 generates" in refused(contract, settings=settings, counter_based=False)
 
 
 def test_a_rule_over_an_expose_the_simulation_does_not_generate_is_refused() -> None:

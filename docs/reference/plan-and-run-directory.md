@@ -54,7 +54,7 @@ Top level:
 | `overlay` | The profile overlay the Simulation declares, as `name` and `patch`, so `verify` and `ship` score against the overlaid profile. |
 | `parameterRegisterDigest` | The digest of `parameter-register.json`, for a Simulation that declares a register. |
 | `privacyReceipt` | The digest of `privacy-receipt.json`, for a run that rests on a release with an account: the pinned profile's `privacy` block or a `P4` generator's event (ADR 0041). |
-| `generators` | For each expose a plugin generates: the plugin, its distribution and version, whether the install is editable, its grade, the reproducibility the run is recorded with (`none` for an editable install), the environment digest and, when declared, the privacy account and the model digest. |
+| `generators` | For each expose a plugin generates: the plugin, its distribution and version, whether the install is editable, its grade, the reproducibility the run is recorded with (`none` for an editable install), the environment digest and, when declared, the privacy account, the model digest and the model's descriptor (`digest`, `size` and `mediaType`) when the engine handed the plugin its model. |
 | `references` | The rows the pinned profile publishes for each reference expose, as `columns` and `rows`, so `apply --run-id`, `replay` and `verify` need no profile for them. |
 | `responseEstimates` | The estimates the response families took from the pinned profile, as `estimates` and `unestimated`. |
 | `replicate` | The run `r` of `R` that a forecast's replicate is, with the `effects` it took, so `replay` applies the same ones. |
@@ -67,6 +67,7 @@ Top level:
 | `confidentiality` | The class, the tier and, for each table the pinned profile describes, the class, the transforms and the sensitivities its `confidentiality` block states, as names and classes only. It is written only when the pinned profile holds the block, and it holds no factor, offset, permutation or measured value. `planDigest` covers it. A plan without the key is the plan the engine wrote before the block existed. |
 | `projectedGivens` | `"afterProjection"`: a column drawn `given` a column of a history's version is drawn after the projection, given the level the version holds. `"afterOverrides"`: the same, where a periods entry's kinds override the column it is drawn given. |
 | `projectedReads` | `"final"`: a link into a projected emit reads the rows the projected emit writes. |
+| `lineageNames` | `"withoutCredentials"`: `column-provenance.json` names a dataset without the credential its binding location carries, the user information of a URL left out, or the expose named by its id when the location holds, or by its shape may hold, a credential that cannot be dropped. A plan without the key (engine 0.16.0 or earlier) names each dataset as its location is written, so its `column-provenance.json` still holds the credential: plan again to drop it. The run's lineage events never carry the credential, whichever plan it ran. |
 | `historyEndShare` | `"entities"`: a history's `end` share is a share of every entity. It is written only when a history's `end` entry leaves some entity unable to end. A plan without the key (engine 0.11.1 or earlier) replays with the share taken over only the entities that can end. |
 
 In an emit's entry:
@@ -115,3 +116,14 @@ Beside `ledger`, `gaps` lists the assumptions that stand in for what the profile
 names the file given to `--history`, when there is one. A profile with a noisy history or `nullCount/2` adds its
 entries to `statistics`, and a NULL share set aside for a clique column is named there with the share. See
 [write a bundle from a private release](../how-to/write-a-bundle-from-a-private-release.md).
+
+`artifacts` also holds `confidentiality` when the profile's tier is not `full`, and no such key otherwise. It states the
+profile's own `confidentiality` block as names, classes, pointers and limits, and no measured value:
+
+| Key | Holds |
+|---|---|
+| `classification` | The block's class. |
+| `tier` | The tiers it states: `coarse`, `distorted` or both. |
+| `transforms` | One entry for each transformed column: its `table`, `column`, `kind` and `family`. |
+| `perturbed` | The JSON Pointer of each statistic the owner perturbed before the release, sorted. |
+| `coarsening` | The limits a coarse release kept: `maxBins`, `maxLevels` and `shareStep`. Present only when the block states them. |

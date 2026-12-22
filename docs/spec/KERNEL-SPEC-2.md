@@ -1,5 +1,7 @@
 # FLUX Simulation Engine: kernel v2 normative specification (v0.2)
 
+> **In short.** Kernel `0.2.0` and the seed tree `flux-seed/2` are the second version of the rules that make a run repeat exactly. A new plan takes kernel `0.2.0` by default from engine 0.9.0, and kernel `0.1.0` stays selectable and gives the same digests for plans that name it. This page states only what `0.2.0` changes.
+
 Status: normative for kernel `0.2.0` and seed tree `flux-seed/2`, decided in
 [ADR 0010](../adr/0010-faster-generation-through-a-second-kernel.md). The engine implements it beside kernel `0.1.0`,
 and from 0.9.0 it is the kernel a new plan takes when `fluxsim plan` is given no `--kernel`.
@@ -522,6 +524,7 @@ holds the sum of those counts over the groups, and each parent class holds exact
 shape has one; it is read only for a column that declares `allocation`; nothing that exists moves, every other cell's
 draws and the column's own stream included; and the vector file pins its words: the key label, the key, the counts,
 the slots and the class of chosen rows, and for the given case the group sizes and every pair's count (section 11).
+
 ### 8.4 Versions per entity and their instants (ADR 0017)
 
 A Simulation whose namespace carries a `history` entry for an emit (SEAM-FIDELITY-SPEC section 3) lays that emit out
@@ -1116,8 +1119,8 @@ manifest that changed, a source that is missing or moved, or a bundle that gives
 
 **Checkpoints.** A clone keeps checkpoints in an artefact store at `checkpoints/` (ADR 0040), committed by
 `checkpoints.json`, which lists each kept checkpoint's tick, the head at that tick and its header's descriptor,
-genesis first. The header is `flux-clone-checkpoint/1` (RFC-11's record): `arrivalCursor`, `entries` and `outcomes`
-are 0 in this version and any other value is refused; `body` cites the gzip NDJSON body; `plain` states the body's
+genesis first. The header is `flux-clone-checkpoint/1` (RFC-11's record): `arrivalCursor` is 0 in this version and any other value is refused; `entries` and `outcomes` count what the
+clone's entries log and outcome index held by the tick, and a resume refuses a clone whose log or index holds fewer; `body` cites the gzip NDJSON body; `plain` states the body's
 plain size and digest; `rows` is the rows each stream has placed; `treeEdge` the compact right edge of the tree at the
 tick. The body has one canonical line per stream and entity, sorted by stream then entity: `{"cursor", "entity",
 "pending", "stream"}`, the cursor that of section 8.8's events, bound to the continuation block. When an event waits

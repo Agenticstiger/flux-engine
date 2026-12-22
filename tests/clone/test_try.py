@@ -166,6 +166,11 @@ def test_save_refuses_a_directory_that_is_not_empty(
         (["clone", "try", "--save", "OUT", "--ticks", "10"], "--save writes the demo world and"),
         (["clone", "try", "--save", "OUT", "--rows", "3"], "--save writes the demo world and"),
         (["clone", "try", "--save", "OUT", "--tick", "P1D"], "--save writes the demo world and"),
+        (["clone", "try", "--save", "OUT", "--scale", "2"], "--save writes the demo world and"),
+        (
+            ["clone", "start", "BUNDLE", "--run-id", "x", "--clone-dir", "OUT", "--scale", "2"],
+            "the run records its size",
+        ),
     ],
 )
 def test_usage_errors_exit_2_before_anything_runs(
@@ -431,3 +436,124 @@ def test_a_refusal_said_twice_by_the_stage_names_its_code_once(
         sample._genesis(tmp_path, tmp_path / "state")
     assert str(raised.value).count("FLX-3107") == 1
     assert str(raised.value).endswith(f"{tmp_path} is gone")
+
+
+def test_a_scaled_try_sizes_the_genesis_and_says_the_size(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    code, out, _ = _run(["clone", "try", "--scale", "3", "--ticks", "2", "--rows", "1"], capsys)
+    assert code == 0 and ", --scale 3\n" in out
+    code, out, _ = _run(
+        ["clone", "try", "--scale", "3.0", "--ticks", "2", "--rows", "1", "--json"], capsys
+    )
+    document = json.loads(out)["artifacts"]
+    assert code == 0 and document["scale"] == "3", "the size is as the plan records it"
+    assert document["genesis"] != DEMO_RUN_DIGEST
+
+
+def test_a_try_with_no_scale_has_the_document_it_had(demo_document: Dict[str, Any]) -> None:
+    assert "scale" not in demo_document
+
+
+def test_a_scale_of_one_changes_nothing_a_clone_reads(demo_document: Dict[str, Any]) -> None:
+    sized = try_clone(None, ticks=10, rows=2, scale="1").as_document()
+    assert sized.pop("scale") == "1"
+    assert sized == demo_document
+
+
+@pytest.mark.parametrize("scale", ["0", "-1", "nan", "inf", "1e3", "2x", "1000001", "", True])
+def test_a_scale_that_is_no_size_is_refused_by_its_code_before_anything_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scale: Any
+) -> None:
+    from flux_engine.core.errors import FluxError
+
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(FluxError) as caught:
+        try_clone(None, ticks=1, rows=1, scale=scale)
+    assert caught.value.code.code == "FLX-3405"
+    assert not any(tmp_path.iterdir())
+
+
+def test_the_command_refuses_a_scale_that_is_no_size_at_parse_time(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit) as caught:
+        main(["clone", "try", "--scale", "0"])
+    assert caught.value.code == 2
+    assert "FLX-3405" in capsys.readouterr().err
+
+
+def test_a_scaled_genesis_above_the_try_ceiling_names_the_scale_and_the_way_out(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("flux_engine.clone.demo.sample.MOST_GENESIS_ROWS", 100)
+    code, _, err = _run(["clone", "try", "--scale", "2"], capsys)
+    assert code == 1
+    assert "at --scale 2, above the 100 a try runs" in err
+    assert "fluxsim clone up, or give a smaller --scale" in err
+
+
+def test_watch_sizes_each_try(tmp_path: Path) -> None:
+    from flux_engine.clone.demo import save_demo
+
+    bundle = tmp_path / "world"
+    save_demo(bundle)
+    shown: List[Any] = []
+
+    def stop(_: float) -> None:
+        raise KeyboardInterrupt
+
+    watch_clone(bundle, ticks=1, rows=1, scale="2", show=shown.append, sleep=stop)
+    assert [report.scale for report in shown] == ["2"]
+
+
+def test_a_scale_far_above_the_ceiling_is_refused_before_any_emit_is_planned(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Planning a world of 146 million rows takes minutes; the declared rows already say no."""
+    import flux_engine.stages.pipeline as pipeline
+
+    def planning(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("the emits were planned")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(pipeline, "_planned_with_projections", planning)
+    code, _, err = _run(["clone", "try", "--scale", "10000"], capsys)
+    assert code == 1
+    assert "plans at least 6,500,000 rows at --scale 10000" in err
+    assert "fluxsim clone up, or give a smaller --scale" in err
+
+
+def test_the_early_look_never_counts_more_rows_than_the_plans_hold(tmp_path: Path) -> None:
+    import flux_engine.stages.pipeline as pipeline
+    from flux_engine.clone.demo import save_demo
+    from flux_engine.stages.run import run
+
+    seen: Dict[str, int] = {}
+    early, late = pipeline._require_declared_rows_within, pipeline._require_rows_within
+
+    def floor(emits: Any, most: Any) -> None:
+        seen["floor"] = sum(
+            e.declared_row_count
+            for e in emits
+            if e.declared_row_count is not None
+            and not e.is_reference
+            and (e.fidelity is not None or e.generated_by_plugin)
+        )
+        early(emits, most)
+
+    def counted(planned: Any, most: Any) -> None:
+        seen["plans"] = sum(p.plan.rows for p in planned if p.plan is not None)
+        late(planned, most)
+
+    save_demo(tmp_path / "bundle")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pipeline, "_require_declared_rows_within", floor)
+        patch.setattr(pipeline, "_require_rows_within", counted)
+        for scale in ("0.5", "2"):
+            result = run(tmp_path / "bundle", state_dir=tmp_path / f"s{scale}", scale=scale)
+            assert result.success, result.stderr
+            assert 0 < seen["floor"] <= seen["plans"], (scale, seen)

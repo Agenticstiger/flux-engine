@@ -102,3 +102,40 @@ def test_editing_budget_max_checks_per_state_moves_g() -> None:
     edited = copy.deepcopy(extension)
     edited["fidelity"]["budget"]["maxChecksPerState"] = 21
     assert _digests(edited)[1] != _digests(extension)[1]
+
+
+def _with_relationship(rule_max: str = "0.02", bins: tuple = ("0", "10", "20")) -> Dict[str, Any]:
+    extension = _extension()
+    extension["fidelity"]["relationships"] = [
+        {
+            "relationship": "sale",
+            "rules": [
+                {
+                    "rule": "customer_of_sale",
+                    "tolerance": {"type": "distance", "measure": "totalVariation", "max": rule_max},
+                }
+            ],
+            "expressions": [
+                {
+                    "expression": {"difference": {"column": "amount", "parent": "price"}},
+                    "bins": list(bins),
+                    "tolerance": {"type": "distance", "measure": "totalVariation", "max": rule_max},
+                }
+            ],
+        }
+    ]
+    return extension
+
+
+def test_editing_a_relationship_s_tolerances_leaves_g_unchanged() -> None:
+    """Every tolerance is outside G (section 3), a relationship's rules' and expressions' too."""
+    base_h, base_g = _digests(_with_relationship())
+    moved_h, moved_g = _digests(_with_relationship(rule_max="0.05"))
+    assert moved_h != base_h
+    assert moved_g == base_g
+
+
+def test_editing_a_relationship_s_bins_moves_g() -> None:
+    assert (
+        _digests(_with_relationship(bins=("0", "5", "20")))[1] != _digests(_with_relationship())[1]
+    )

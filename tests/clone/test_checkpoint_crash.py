@@ -68,6 +68,7 @@ real_remove = blobs_mod._Directory.remove
 real_atomic = safeio.write_bytes_atomic
 real_append = directory_mod.CloneDirectory._append_leaf
 real_fsync = os.fsync
+real_sync = safeio.sync_file
 
 if point in ("body", "header"):
     wanted = NDJSON_GZIP if point == "body" else RECORD_JSON
@@ -103,10 +104,10 @@ elif point == "prune":
     blobs_mod._Directory.remove = remove
 elif point == "tick":
 
-    def atomic(path, data):
+    def atomic(path, data, **kwargs):
         if os.fsdecode(path).endswith(".manifest.json"):
             maybe_die()
-        return real_atomic(path, data)
+        return real_atomic(path, data, **kwargs)
 
     safeio.write_bytes_atomic = atomic
 elif point == "leaf":
@@ -122,7 +123,13 @@ elif point == "fsync":
         real_fsync(descriptor)
         maybe_die()
 
+    def sync_file(descriptor, *, to_drive=False):
+        real_sync(descriptor, to_drive=to_drive)
+        if to_drive and safeio._F_FULLFSYNC is not None:
+            maybe_die()  # a flush to the drive that did not go through os.fsync
+
     os.fsync = fsync
+    safeio.sync_file = sync_file
 else:
     raise SystemExit("unknown point " + point)
 

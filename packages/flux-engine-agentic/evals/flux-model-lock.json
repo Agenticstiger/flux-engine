@@ -1,0 +1,57 @@
+{
+  "_schemaURL": "https://agenticstiger.github.io/flux/engine/spec/model-lock/1-0-0/FluxModelLock.json",
+  "formatVersion": "1-0-0",
+  "models": [
+    {
+      "name": "olmo-2-1b-instruct",
+      "digest": "sha256:7138dc518d9eff705229cdab1f96587971b26356fd47b1cb3d3c12c52240281e",
+      "format": "gguf",
+      "files": [
+        {
+          "path": "models/OLMo-2-0425-1B-Instruct-Q4_K_M.gguf",
+          "sha256": "abd8187934a438fbf7cfff0a1de5b9d2793ce913f158794df1951dcba6c93cc6",
+          "size": 935515296
+        }
+      ],
+      "parameters": "1B",
+      "quantization": "Q4_K_M",
+      "source": {
+        "uri": "https://huggingface.co/allenai/OLMo-2-0425-1B-Instruct-GGUF",
+        "revision": "62f8c199538474c3e33ed5d7e0580abd66686a27"
+      },
+      "provider": "Allen Institute for AI",
+      "licence": {
+        "terms": "open",
+        "spdx": "Apache-2.0",
+        "name": "Apache License 2.0"
+      },
+      "trainingData": {
+        "disclosure": "full",
+        "uri": "https://huggingface.co/allenai/OLMo-2-0425-1B-Instruct",
+        "trainedOnRecords": false
+      }
+    }
+  ],
+  "runtimes": [
+    {
+      "name": "llama.cpp",
+      "version": "b13368",
+      "files": [
+        {
+          "path": "runtime/llama-b13368-bin-ubuntu-x64.tar.gz",
+          "sha256": "20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83",
+          "size": 24501903
+        }
+      ],
+      "source": {
+        "uri": "https://github.com/ggml-org/llama.cpp",
+        "revision": "b13368"
+      },
+      "licence": {
+        "terms": "open",
+        "spdx": "MIT",
+        "name": "MIT License"
+      }
+    }
+  ]
+}

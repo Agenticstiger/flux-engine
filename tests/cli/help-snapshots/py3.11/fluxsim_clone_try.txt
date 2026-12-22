@@ -1,5 +1,6 @@
 usage: fluxsim clone try [-h] [--ticks N] [--rows N] [--tick DURATION]
-                         [--profile FILE] [--watch] [--save DIR] [-j]
+                         [--profile FILE] [--scale F] [--watch] [--save DIR]
+                         [-j]
                          [bundle]
 
 Run a bundle's genesis and the first ticks of a clone of it, print each tick,
@@ -30,6 +31,12 @@ options:
   --profile FILE   the profile document the bundle's Simulation pins, as
                    fluxsim run --profile takes it: a bundle that fluxsim init
                    wrote from a profile needs it
+  --scale F        the size of the genesis run, as fluxsim run --scale F: F
+                   multiplies every emit's rows and the span of every integer
+                   or decimal key column that declares a range, together
+                   (above 0, at most 1000000; 1 changes nothing); a try
+                   refuses a genesis of more than 1000000 rows, and the larger
+                   worlds are run with clone up
   --watch          try the bundle again each time one of its .flux.yml or
                    .fluid.yml documents (or .yaml) or its flux.lock changes,
                    until interrupted

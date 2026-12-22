@@ -33,11 +33,15 @@ commands:
   stop        ask a running clone to stop
   tui         a terminal view of the clones under a directory
   replay      recompute a clone's head from the bundle and the run alone
+  entry       change what a clone's law allows, from its next tick: entry add
   verify      read a clone back and check its record, its row order and its
               windows
   export      write a clone, as of a tick, as a run that fluxsim verify takes
   fork        make a new clone that holds a clone's first ticks and carries on
               from them
   gc          remove the forks whose expiry has passed
+  prove       give a proof about a clone's tree head, or check one
+  head        print a clone's tree head, signed as a checkpoint, or check a
+              signed one
 
 docs: https://agenticstiger.github.io/flux/engine/reference/cli/clone.html
