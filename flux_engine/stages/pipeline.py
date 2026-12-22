@@ -316,6 +316,7 @@ from flux_engine.stages._grades import require_declared_grade
 from flux_engine.stages._parallel import (
     EarlyPool,
     FramedEmit,
+    FramedPool,
     early_pool,
     require_jobs,
     run_pool,
@@ -4521,37 +4522,108 @@ def _generate_emits(
     ) as (pool, processes):
         started: Dict[int, FramedEmit] = {}
         if pool is not None:
-            started = {
-                index: pool.submit(planned_emits[index].expose.expose_id, rows=share(plan))
-                for index, plan in parallel.items()
-            }
-        return tuple(
-            _generate_emit(
-                resolved,
-                digests,
-                root,
-                scenario,
-                planned,
-                compiled,
-                framed=started.get(index),
-                processes=processes if index in started else 1,
-                shard=shard,
-                generator=(generators or {}).get(resolved.expose_id),
-                defer_plugin=defer_plugins,
-                needs=(
-                    needs.get(planned.plan.expose.expose_id, ()) if planned.plan is not None else ()
-                ),
+            started = _submit_emits(pool, planned_emits, parallel, share, linked=shard is None)
+        outcomes: List[EmitOutcome] = []
+        for index, (resolved, digests, planned, compiled) in enumerate(
+            zip(
+                resolved_emits,
+                per_emit_digests,
+                planned_emits,
+                compiled_blocks,
+                strict=True,
             )
-            for index, (resolved, digests, planned, compiled) in enumerate(
-                zip(
-                    resolved_emits,
-                    per_emit_digests,
-                    planned_emits,
-                    compiled_blocks,
-                    strict=True,
+        ):
+            if pool is not None:
+                pool.advance()  # an emit whose parents' slices came in while this process was busy
+            outcomes.append(
+                _generate_emit(
+                    resolved,
+                    digests,
+                    root,
+                    scenario,
+                    planned,
+                    compiled,
+                    framed=started.get(index),
+                    processes=processes if index in started else 1,
+                    shard=shard,
+                    generator=(generators or {}).get(resolved.expose_id),
+                    defer_plugin=defer_plugins,
+                    needs=(
+                        needs.get(planned.plan.expose.expose_id, ())
+                        if planned.plan is not None
+                        else ()
+                    ),
                 )
             )
-        )
+        return tuple(outcomes)
+
+
+def _fitting(plan: GeneratorPlan, needs: Sequence[Any]) -> Tuple[Any, ...]:
+    """The *needs* the run can keep a table of *plan*'s rows for: no slice hands columns back for one it cannot."""
+    from flux_engine.generator import lifetimes
+
+    return tuple(
+        need for need in needs if plan.rows * (9 if need[1] is None else 18) <= lifetimes.MOST_BYTES
+    )
+
+
+def _submit_emits(
+    pool: FramedPool,
+    planned_emits: Sequence[_PlannedEmit],
+    parallel: Mapping[int, GeneratorPlan],
+    share: Callable[[GeneratorPlan], Tuple[int, int]],
+    *,
+    linked: bool,
+) -> Dict[int, FramedEmit]:
+    """Hand the pool the slices of every emit in *parallel*, by the index of the emit.
+
+    An emit whose date columns fall within the lifetime of a parent that is in the pool too is
+    submitted after that parent: the parent's slices hand back the columns its children read, and
+    the child's slices are cut once they are in, each reading a table made from them instead of
+    making the parent rows (ADR 0024). A run of one shard has no such links: it makes a range of
+    every emit, and a table over a range stands for no parent.
+    """
+    from flux_engine.generator import lifetimes
+
+    ids = {planned_emits[index].expose.expose_id: index for index in parallel}
+    links: Dict[str, Dict[str, Tuple[lifetimes.Need, ...]]] = {}
+    if linked:
+        for child, parents in lifetimes.edges(parallel.values()).items():
+            reads = {
+                parent: fits
+                for parent, needs in parents.items()
+                if parent in ids and (fits := _fitting(parallel[ids[parent]], needs))
+            }
+            if child in ids and reads:
+                links[child] = reads
+    handed: Dict[str, Dict[lifetimes.Need, None]] = {}
+    for reads in links.values():
+        for parent, needs in reads.items():
+            handed.setdefault(parent, {}).update(dict.fromkeys(needs))
+    started: Dict[int, FramedEmit] = {}
+    waiting = list(parallel)
+    while waiting:
+        # Parents first, in declared order among the emits whose parents are all submitted; a
+        # round that submits none (links in a ring) submits the rest without links.
+        ready = [
+            index
+            for index in waiting
+            if all(
+                ids[parent] in started
+                for parent in links.get(planned_emits[index].expose.expose_id, {})
+            )
+        ]
+        for index in ready or waiting:
+            expose_id = planned_emits[index].expose.expose_id
+            reads = links.get(expose_id, {}) if ready else {}
+            started[index] = pool.submit(
+                expose_id,
+                rows=share(parallel[index]),
+                columns=tuple(handed.get(expose_id, ())) if ready else (),
+                after=[(started[ids[parent]], needs) for parent, needs in reads.items()],
+            )
+        waiting = [index for index in waiting if index not in started]
+    return started
 
 
 def _generate_emit(

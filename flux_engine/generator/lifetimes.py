@@ -22,17 +22,34 @@ holds no end). What one run keeps is bounded by :data:`MOST_BYTES`: the oldest t
 make room, and a table larger than the bound on its own is not kept. The tables are forgotten when
 the run ends (:func:`clear`).
 
-Nothing is kept where the parent emit is not made whole in this process: a worker of a pool makes
-slices of it and a ``--shard`` run makes a range. Their children make the parent rows as before,
+A parent emit that a run's pool makes in slices has no whole set of rows in any one process. Each
+worker then hands back, with the framed lines of its slice, the columns the children read
+(:func:`columns_of`), this process puts the slices' columns together in slice order
+(:func:`assemble`), and the workers of the children map the table from a private directory
+(:mod:`flux_engine.generator.lifetime_files`) instead of reading it from a copy of their own. A mapped table is
+shared between the workers by the file system, so it takes no memory of a worker's own and counts
+nothing against :data:`MOST_BYTES` there. A ``--shard`` run makes a range of every emit and keeps
+nothing; a table that cannot be made or mapped is one a child makes the parent rows for, as before,
 and the bytes are the same either way.
 """
 
 from __future__ import annotations
 
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from threading import local
-from typing import TYPE_CHECKING, Any, Dict, Iterable, Optional, Sequence, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Dict,
+    Iterable,
+    Iterator,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 import numpy as np
 
@@ -42,13 +59,30 @@ if TYPE_CHECKING:
     from flux_engine.core.seedtree import SeedTreeRoot
     from flux_engine.generator.rows import GeneratorPlan
 
-__all__ = ["MOST_BYTES", "Lifetimes", "clear", "found", "offer", "wanted"]
+__all__ = [
+    "MOST_BYTES",
+    "Columns",
+    "Lifetimes",
+    "adopt",
+    "assemble",
+    "clear",
+    "columns_of",
+    "edges",
+    "found",
+    "offer",
+    "wanted",
+]
 
 #: The most bytes of tables one run keeps: 64 MiB, about 3.7 million parent rows at 18 bytes each.
 MOST_BYTES = 64 * 1024 * 1024
 
 #: What a child reads of a parent: its start column, its end column (or none) and their grain.
 Need = Tuple[str, Optional[str], str]
+
+#: The columns of one need over some rows: the start and whether it is set, then the same for the end
+#: (both ``None`` for a need with no end column).
+Columns = Tuple["np.ndarray", "np.ndarray", Optional["np.ndarray"], Optional["np.ndarray"]]
+
 
 _MEMO = "emit lifetimes"
 
@@ -62,9 +96,15 @@ class Lifetimes:
     #: ``None`` for an entry whose parent declares no end column.
     ends: Optional["np.ndarray"]
     has_end: Optional["np.ndarray"]
+    #: Whether the arrays are views of files another process wrote (:func:`adopt`). They are not a
+    #: copy this process holds, so they cost it no bytes, and they do not tell a table from the one
+    #: the child would make.
+    mapped: bool = field(default=False, compare=False)
 
     @property
     def nbytes(self) -> int:
+        if self.mapped:
+            return 0
         held = (self.starts, self.has_start, self.ends, self.has_end)
         return sum(array.nbytes for array in held if array is not None)
 
@@ -142,17 +182,19 @@ def _served(plan: "GeneratorPlan") -> bool:
     )
 
 
-def wanted(plans: Iterable["GeneratorPlan"]) -> Dict[str, Tuple[Need, ...]]:
-    """The columns each parent expose's children read through a date set a slice at a time.
+def _reads(
+    plans: Iterable["GeneratorPlan"],
+) -> Iterator[Tuple["GeneratorPlan", "GeneratorPlan", Need]]:
+    """What each plan's children read of a parent: ``(plan, its parent's plan, the columns it reads)``.
 
-    By the parent's ``exposeId``: what :func:`offer` keeps of that emit's rows. A plan whose steps
-    cannot be read here asks for nothing, and its children make the rows as before.
+    The plans whose steps set a date within a parent's lifetime a slice at a time
+    (:mod:`flux_engine.generator.datearrays`). A plan whose steps cannot be read here reads nothing,
+    and its rows refuse later if they are going to.
     """
     from flux_engine.generator.datearrays import takes
     from flux_engine.generator.relations import _reached_plan
     from flux_engine.generator.rules import _Step
 
-    needs: Dict[str, Dict[Need, None]] = {}
     for plan in plans:
         rules = plan.rules
         if rules is None or not rules.order:
@@ -164,11 +206,48 @@ def wanted(plans: Iterable["GeneratorPlan"]) -> Dict[str, Tuple[Need, ...]]:
                     continue
                 for level in step.within.levels:
                     parent = _reached_plan(plan, level.relationship[0])
-                    need = (level.start, level.end, level.parent_kind)
-                    needs.setdefault(parent.expose.expose_id, {})[need] = None
+                    yield plan, parent, (level.start, level.end, level.parent_kind)
         except Exception:  # noqa: BLE001 - a plan read here only to ask; its rows refuse later
             continue
+
+
+def wanted(plans: Iterable["GeneratorPlan"]) -> Dict[str, Tuple[Need, ...]]:
+    """The columns each parent expose's children read through a date set a slice at a time.
+
+    By the parent's ``exposeId``: what :func:`offer` keeps of that emit's rows. A plan whose steps
+    cannot be read here asks for nothing, and its children make the rows as before.
+    """
+    needs: Dict[str, Dict[Need, None]] = {}
+    for _, parent, need in _reads(plans):
+        needs.setdefault(parent.expose.expose_id, {})[need] = None
     return {expose_id: tuple(found) for expose_id, found in needs.items()}
+
+
+def edges(plans: Iterable["GeneratorPlan"]) -> Dict[str, Dict[str, Tuple[Need, ...]]]:
+    """For each child expose, the columns it reads of each parent whose table a pool can hand it.
+
+    By the child's ``exposeId``, then the parent's: the needs among :func:`wanted`'s of a parent
+    that a table can stand for (the parent's rows are made together as :func:`offer` needs, and it
+    holds the two columns). A child is never its own parent.
+    """
+    found: Dict[str, Dict[str, Dict[Need, None]]] = {}
+    for plan, parent, need in _reads(plans):
+        if plan.expose.expose_id == parent.expose.expose_id or not _holds(parent, need):
+            continue
+        found.setdefault(plan.expose.expose_id, {}).setdefault(parent.expose.expose_id, {})[
+            need
+        ] = None
+    return {
+        child: {parent: tuple(needs) for parent, needs in parents.items()}
+        for child, parents in found.items()
+    }
+
+
+def _holds(plan: "GeneratorPlan", need: Need) -> bool:
+    """Whether a table can stand for the rows of *plan* as far as *need* reads them."""
+    start, end, _ = need
+    names = [column_plan.column.name for column_plan in plan.columns]
+    return _served(plan) and start in names and (end is None or end in names)
 
 
 def offer(
@@ -273,3 +352,110 @@ def _built(
         return Lifetimes(starts, has_start, None, None)
     ends, has_end = _epochs(made, names.index(end), kind)
     return Lifetimes(starts, has_start, ends, has_end)
+
+
+def columns_of(
+    plan: "GeneratorPlan", made: Sequence[Sequence[Any]], needs: Sequence[Need]
+) -> Tuple[Optional[Columns], ...]:
+    """The columns of *needs* over the rows *made* of *plan*: one entry a need, in order.
+
+    *made* are rows of the emit as :func:`~flux_engine.generator.rows.generate_row_slice` made them,
+    before any column is dropped for writing, and their number is whatever slice a worker made. An
+    entry is ``None`` where no table can stand for the need (:func:`edges` leaves those out).
+    """
+    from flux_engine.generator.datearrays import _epochs
+
+    names = [column_plan.column.name for column_plan in plan.columns]
+    found: List[Optional[Columns]] = []
+    for need in needs:
+        start, end, kind = need
+        if not _holds(plan, need):
+            found.append(None)
+            continue
+        starts, has_start = _epochs(made, names.index(start), kind)
+        ends, has_end = (None, None) if end is None else _epochs(made, names.index(end), kind)
+        found.append((starts, has_start, ends, has_end))
+    return tuple(found)
+
+
+def assemble(
+    plan: "GeneratorPlan",
+    root: "SeedTreeRoot",
+    need: Need,
+    parts: Sequence[Optional[Columns]],
+) -> Optional[Lifetimes]:
+    """The table of *need* over every row of *plan*, from *parts* in slice order; ``None`` if there is none.
+
+    The slices of the emit are consecutive and cover every row, so their columns put together in
+    order are the columns of the rows the whole emit makes. Nothing is made, and nothing kept, unless
+    every slice gave its columns, they add up to the emit's rows and the table fits :data:`MOST_BYTES`.
+    A table made is kept as :func:`offer` keeps one, so that a child this process makes finds it too.
+    """
+    start, end, kind = need
+    if not parts or any(part is None for part in parts) or not _holds(plan, need):
+        return None
+    given = [part for part in parts if part is not None]
+    if sum(len(part[0]) for part in given) != plan.rows:
+        return None
+    for part in given:
+        if end is not None and (
+            part[2] is None
+            or part[3] is None
+            or not len(part[0]) == len(part[1]) == len(part[2]) == len(part[3])
+        ):
+            return None  # an end column's arrays that are not as long as the starts: no table
+    if plan.rows * (9 if end is None else 18) > MOST_BYTES:
+        return None
+    starts = np.concatenate([part[0] for part in given])
+    has_start = np.concatenate([part[1] for part in given])
+    ends: Optional["np.ndarray"] = None
+    has_end: Optional["np.ndarray"] = None
+    if end is not None:
+        ends = np.concatenate([part[2] for part in given if part[2] is not None])
+        has_end = np.concatenate([part[3] for part in given if part[3] is not None])
+        if len(ends) != plan.rows or len(has_end) != plan.rows:
+            return None
+    table = Lifetimes(starts, has_start, ends, has_end)
+    _keep(_key(plan, root, start, end, kind), _Held(plan, table))
+    return table
+
+
+def adopt(
+    plan: "GeneratorPlan",
+    root: "SeedTreeRoot",
+    need: Need,
+    arrays: Mapping[str, "np.ndarray"],
+) -> bool:
+    """Keep *arrays*, read from the files of a table another process wrote, as the table of *need* over *plan*.
+
+    :func:`flux_engine.generator.lifetime_files.adopt` reads the files; *arrays* are what they hold
+    (``starts``, ``has_start`` and, for a need with an end column, ``ends`` and ``has_end``),
+    mapped. They are checked before they are used: each must hold ``int64`` or ``bool`` values (never
+    objects) and one for each row of *plan*. A table that fails the check is not kept, and the child
+    then makes the parent rows for itself. The table costs this process no bytes
+    (:attr:`Lifetimes.mapped`).
+    """
+    start, end, kind = need
+    if not _holds(plan, need):
+        return False
+    wanted = ("starts", "has_start") + (("ends", "has_end") if end is not None else ())
+    if set(arrays) != set(wanted):
+        return False
+    for name in wanted:
+        array = arrays[name]
+        flags = name.startswith("has")
+        if (
+            not isinstance(array, np.ndarray)
+            or array.dtype != (np.dtype(bool) if flags else np.dtype(np.int64))
+            or array.shape != (plan.rows,)
+        ):
+            return False
+    table = Lifetimes(
+        np.asarray(arrays["starts"]),
+        np.asarray(arrays["has_start"]),
+        np.asarray(arrays["ends"]) if end is not None else None,
+        np.asarray(arrays["has_end"]) if end is not None else None,
+        mapped=True,
+    )
+    _keep(_key(plan, root, start, end, kind), _Held(plan, table))
+    return True

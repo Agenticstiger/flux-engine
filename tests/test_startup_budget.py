@@ -13,6 +13,7 @@ function that needs them, never at module scope.
 
 from __future__ import annotations
 
+import ast
 import json
 import subprocess
 import sys
@@ -105,12 +106,14 @@ def test_the_sql_and_calibrate_extras_carry_exactly_these_pins() -> None:
 #: The stages a plain ``fluxsim run`` never calls: ``verify`` and ``ship`` load for a run
 #: that asks for them, the stored-generator check for an ``apply`` that runs its own plan,
 #: and authoring for ``fluxsim init``. Each pulls a tree of modules a run would import,
-#: and build dataclasses for, only to start later.
+#: and build dataclasses for, only to start later. The scratch directory is a pool's, made when
+#: the first table for a child is written, and a clone's.
 _NOT_ON_A_PLAIN_RUN = (
     "flux_engine.stages.verify",
     "flux_engine.stages.ship",
     "flux_engine.stages.stored",
     "flux_engine.author.bundle",
+    "flux_engine.stages._scratch",
 )
 
 #: The engine modules a one-job run of the related-star fixture may load: a ratchet above
@@ -166,6 +169,40 @@ def test_a_plain_run_loads_no_stage_it_does_not_call_and_stays_within_its_module
         f"{_MOST_ENGINE_MODULES_ON_A_RUN}: defer the new import, or raise the budget "
         "with the reason"
     )
+
+
+_POOL_PROBE = (
+    "import sys, flux_engine.stages._parallel as pool; "
+    "print('flux_engine.stages._scratch' in sys.modules)"
+)
+
+
+@pytest.mark.unit
+def test_importing_the_pool_does_not_load_the_scratch_directory_module() -> None:
+    result = subprocess.run(
+        [sys.executable, "-c", _POOL_PROBE], capture_output=True, text=True, check=True
+    )
+    assert result.stdout.strip() == "False", (
+        "the pool makes its scratch directory when it writes its first table: import the "
+        f"module there, not at module scope.\nstdout={result.stdout!r} stderr={result.stderr!r}"
+    )
+
+
+_SCRATCH_PROBE = (
+    "import sys, flux_engine.stages; before = set(sys.modules); import flux_engine.stages._scratch; "
+    "print(sorted(set(sys.modules) - before))"
+)
+
+
+@pytest.mark.unit
+def test_importing_the_scratch_directory_module_loads_no_other_engine_module() -> None:
+    result = subprocess.run(
+        [sys.executable, "-c", _SCRATCH_PROBE], capture_output=True, text=True, check=True
+    )
+    loaded = ast.literal_eval(result.stdout.strip())
+    assert [name for name in loaded if name.split(".")[0] == "flux_engine"] == [
+        "flux_engine.stages._scratch"
+    ], f"stdout={result.stdout!r} stderr={result.stderr!r}"
 
 
 #: Optional libraries that only one command each may import: a terminal user interface (`[tui]`),
