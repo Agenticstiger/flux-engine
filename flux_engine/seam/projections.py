@@ -62,7 +62,7 @@ from flux_engine.seam.history import (
     _unknown,
     _whole,
 )
-from flux_engine.seam.keys import _key_columns, window_ends
+from flux_engine.seam.keys import _key_columns, compile_keys, entity_columns_held, window_ends
 
 __all__ = [
     "EVENTS_KEY",
@@ -644,7 +644,8 @@ class ProjectionTarget:
     ``columns`` and ``of_columns`` are the compiled columns of the projected emit and of the
     history's emit. ``start`` and ``end`` are the history's validity columns, ``history`` its
     entry and ``contract`` the history's contract document. ``granularity`` is the
-    ``timeGranularity`` each time dimension of the projected emit declares.
+    ``timeGranularity`` each time dimension of the projected emit declares. ``entity`` pairs each
+    column of the projected emit that holds the history's natural entity with the column it holds.
     """
 
     emit: str
@@ -657,6 +658,7 @@ class ProjectionTarget:
     contract: Mapping[str, Any] = field(compare=False, repr=False)
     granularity: Mapping[str, str] = field(default_factory=dict)
     time_bounds: Optional[Mapping[str, Any]] = field(default=None, compare=False, repr=False)
+    entity: Tuple[Tuple[str, str], ...] = ()
 
     def kind_of(self, column: str) -> LogicalKind:
         """The logical kind of a column of the projected emit."""
@@ -675,6 +677,22 @@ def _granularities(expose: Mapping[str, Any]) -> Dict[str, str]:
     return found
 
 
+def _entity_pairs(
+    contract: Mapping[str, Any], emit: str, columns: Collection[str], of: str
+) -> Tuple[Tuple[str, str], ...]:
+    """The columns of *emit* that hold the natural entity of *of*, each with the column it holds.
+
+    ``verify`` groups the projected rows by these columns. Empty when *emit* holds no such column
+    or the FLUID version of *contract* carries no keys.
+    """
+    keys = compile_keys(contract)
+    if keys is None:
+        return ()
+    natural = [entity.column for entity in keys.expose(of).entities if entity.kind == "natural"]
+    held = entity_columns_held(keys.expose(emit).relationships, columns, of, natural)
+    return () if held is None else tuple(zip(held, natural, strict=True))
+
+
 def projection_target(
     expose: Mapping[str, Any],
     history_expose: Mapping[str, Any],
@@ -691,17 +709,19 @@ def projection_target(
     mine = compile_expose(expose)
     theirs = compile_expose(history_expose)
     ends = window_ends(history_expose.get("semantics"))
+    columns = {column.name: column for column in mine.columns}
     return ProjectionTarget(
         emit=mine.expose_id,
         of=theirs.expose_id,
         history=history,
-        columns={column.name: column for column in mine.columns},
+        columns=columns,
         of_columns={column.name: column for column in theirs.columns},
         start=ends.get("start"),
         end=ends.get("end"),
         contract=history_contract,
         granularity=_granularities(expose),
         time_bounds=time_bounds,
+        entity=_entity_pairs(history_contract, mine.expose_id, columns, theirs.expose_id),
     )
 
 
@@ -912,6 +932,21 @@ def _check_type(entry: EventsEntry, target: ProjectionTarget, at: str, refusal: 
         )
 
 
+def _key_advice(name: str, natural: str, keeps: str) -> str:
+    """What to do about an event's key column that ``before`` or ``after`` maps.
+
+    An event takes a column from its version only when the two share a name, so removing the entry
+    helps such a column alone; a key column of another name, which a relationship names, would not
+    hold the entity.
+    """
+    if name == natural:
+        return f"remove the entry, and each event takes {name!r} from its version"
+    return (
+        f"leave {keeps!r} out of 'on', or point the relationship at a column named {natural!r}, "
+        "which each event takes from its version"
+    )
+
+
 def _check_mapped(
     mapped: Tuple[Tuple[str, str], ...],
     key: str,
@@ -921,10 +956,23 @@ def _check_mapped(
     at: str,
     refusal: ErrorCode,
 ) -> None:
-    """Refuse a ``before`` or ``after`` column that names no column, or must be NULL on a kept op."""
+    """Refuse a ``before`` or ``after`` column that names no column, or must be NULL on a kept op.
+
+    The event's own key column, the one that holds the history's natural entity, is such a column:
+    mapped under ``before`` (``after``) it is NULL on every ``c`` (``d``), and the event names no
+    entity. Another column may read the natural entity: it is an image like any other.
+    """
+    own = dict(target.entity)
     for name, held in mapped:
         column = _column(name, target, at, key, refusal)
         _of_column(held, target, at, f"{key}.{name}", refusal)
+        if name in own and keeps in entry.on:
+            raise FluxError(
+                refusal,
+                f"{at}.{key} maps {name!r}, the column that holds the natural entity of "
+                f"{target.of!r}, and the events keep {keeps!r}, which write NULL there; "
+                + _key_advice(name, own[name], keeps),
+            )
         if column.required and keeps in entry.on:
             raise FluxError(
                 refusal,
@@ -939,9 +987,9 @@ def check_events(entry: EventsEntry, target: ProjectionTarget, *, refusal: Error
     Refused, each message naming the entry and the key: a ``date``, ``at``, ``op`` or ``type``
     column the emit lacks or of the wrong type (``at`` and ``date`` are one of DATE and TIMESTAMP);
     a kept op, a reason or the end that ``type`` gives no text; a ``before`` or ``after`` that names
-    no column of the emit or of the history's emit; a required ``before`` column when ``on``
-    keeps ``c`` and a required ``after`` column when it keeps ``d``; and a ``when`` that reads
-    anything but the version's tracked columns, validity and activation.
+    no column of the emit or of the history's emit; a required ``before`` column, or the event's own
+    key column, when ``on`` keeps ``c``, and the same under ``after`` when it keeps ``d``; and a
+    ``when`` that reads anything but the version's tracked columns, validity and activation.
     """
     at = f"events ({entry.emit})"
     _check_instants(entry, target, at, refusal)

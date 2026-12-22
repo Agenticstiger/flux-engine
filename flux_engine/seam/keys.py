@@ -52,12 +52,15 @@ from dataclasses import dataclass, replace
 from typing import (
     Any,
     Callable,
+    Collection,
     Dict,
     FrozenSet,
+    Iterable,
     List,
     Mapping,
     NamedTuple,
     Optional,
+    Protocol,
     Sequence,
     Set,
     Tuple,
@@ -84,6 +87,7 @@ __all__ = [
     "compile_keys",
     "copied_pick",
     "declared_exposes",
+    "entity_columns_held",
     "keys_for_emit",
     "mark_key_columns",
     "window_ends",
@@ -179,6 +183,34 @@ class Relationship:
     #: ``minChildren``: the least number of rows of *source* every row of *target* has, ``0`` when
     #: the contract declares none (or declares it in a FLUID version before 0.7.7).
     min_children: int = 0
+
+
+class ToOne(Protocol):
+    """A to-one relationship as :func:`entity_columns_held` reads it: its target and its column pairs."""
+
+    @property
+    def target(self) -> str: ...
+
+    @property
+    def from_columns(self) -> Sequence[str]: ...
+
+    @property
+    def to_columns(self) -> Sequence[str]: ...
+
+
+def entity_columns_held(
+    links: Iterable[ToOne], columns: Collection[str], of: str, entity: Sequence[str]
+) -> Optional[Tuple[str, ...]]:
+    """The columns of an expose that hold *entity*, the natural entity of *of*; ``None`` when none do.
+
+    *links* are the expose's relationships and *columns* its columns. The first relationship to
+    *of* whose ``toColumns`` are the entity names them; without one the columns of the same names do.
+    """
+    for link in links:
+        if link.target == of and set(link.to_columns) == set(entity):
+            named = dict(zip(link.to_columns, link.from_columns, strict=True))
+            return tuple(named[column] for column in entity)
+    return tuple(entity) if all(column in columns for column in entity) else None
 
 
 @dataclass(frozen=True)

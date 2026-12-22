@@ -26,14 +26,16 @@ from typing import Any, Dict, List, Optional
 import pytest
 import yaml
 
+from flux_engine.core.digest import digest_of_document
 from flux_engine.core.errors import FluxError
 from flux_engine.core.kernels import KERNEL_V1, KERNEL_V2
 from flux_engine.stages import _parallel as parallel
 from flux_engine.stages import pipeline
 from flux_engine.stages.layout import RunLayout
 from flux_engine.stages.verify import verify
-from tests.bundles import edit_flux
+from tests.bundles import edit_flux, edit_simulation
 
+from . import _fleet as fleet
 from ._same_run import (
     assert_same_run_at_one_and_four_jobs,
     assert_shares_join_to_the_run,
@@ -293,3 +295,80 @@ def test_the_command_line_plans_applies_and_verifies_the_events(
     layout = RunLayout.for_state_dir(Path(state), run_id)
     assert _fields(_rows(layout, EVENTS)) == _expected(layout, "closeLast")
     assert _plan_document(layout)["emits"][EVENTS]["rowsFrom"]["of"] == HISTORY
+
+
+# --- the event's own key column ---------------------------------------------------------------
+
+
+def _with_column(bundle: Path, name: str, *, key: bool = False) -> Path:
+    """The events' expose with a nullable whole-number column *name*, the relationship's when *key*.
+
+    The history's key column is nullable too, so that no refusal comes from ``required``.
+    """
+
+    path = bundle / "subscriptions.fluid.yml"
+    contract = yaml.safe_load(path.read_text("utf-8"))
+    held = fleet.expose(contract, EVENTS)
+    columns = {column["name"]: column for column in held["contract"]["schema"]}
+    columns["subscription_id"]["required"] = False
+    if name not in columns:
+        held["contract"]["schema"].append({"name": name, "type": "INT", "required": False})
+    if key:
+        held["semantics"]["relationships"][0]["fromColumns"] = [name]
+    path.write_text(yaml.safe_dump(contract, sort_keys=False), "utf-8")
+    digest = digest_of_document(contract, subject="contractDigest:billing.subscriptions").value
+
+    def declare(simulation: Dict[str, Any]) -> None:
+        for emit in simulation["spec"]["emits"]:
+            emit["provenance"]["contractDigest"] = digest
+        drawn = simulation["extensions"][NAMESPACE]["emits"][EVENTS]["fidelity"]["columns"]
+        drawn.setdefault(name, {"range": {"min": "1", "max": "200"}})
+
+    return edit_simulation(bundle, declare)
+
+
+@pytest.mark.parametrize("key, op", [("before", "c"), ("after", "d")])
+def test_an_image_of_the_natural_entity_beside_the_key_runs_and_verifies(
+    tmp_path: Path, key: str, op: str
+) -> None:
+    """The image is NULL on the op that has none, and the key comes from the version on every op.
+
+    It is also the second way out that the refusal of a key column of another name gives: the
+    relationship names the column of the history's name, and the other column stays an image.
+    """
+    bundle = _with_column(_bundle(tmp_path, end=FINAL), "image_id")
+    _declare(bundle, **{key: {f"{key}_plan": "plan", "image_id": "subscription_id"}})
+    layout = _run(bundle, tmp_path / "state")
+    events = _rows(layout, EVENTS)
+    assert {row["op"] for row in events} == {"c", "u", "d"}
+    for row in events:
+        assert row["subscription_id"] is not None
+        assert row["image_id"] == (None if row["op"] == op else row["subscription_id"])
+    verified = verify(bundle, run_id=layout.run_id, state_dir=tmp_path / "state")
+    assert verified.success, verified.stderr
+
+
+@pytest.mark.parametrize("name", ["subscription_id", "member_ref"])
+@pytest.mark.parametrize("key, op", [("before", "c"), ("after", "d")])
+def test_an_entry_that_would_empty_the_events_key_is_refused_before_a_row(
+    tmp_path: Path, name: str, key: str, op: str
+) -> None:
+    bundle = _with_column(_bundle(tmp_path, end=FINAL), name, key=True)
+    _declare(bundle, **{key: {name: "subscription_id"}})
+    refused = fleet.plan_refused(bundle, tmp_path / "state")
+    assert refused.error_code == "FLX-3403"
+    assert f"{key} maps {name!r}, the column that holds the natural entity" in refused.stderr
+
+
+@pytest.mark.parametrize("key, op", [("before", "c"), ("after", "d")])
+def test_a_key_column_of_another_name_verifies_once_the_op_is_left_out(
+    tmp_path: Path, key: str, op: str
+) -> None:
+    """The first way out that the refusal names."""
+    bundle = _with_column(_bundle(tmp_path, end=FINAL), "member_ref", key=True)
+    kept = [held for held in ("c", "u", "d") if held != op]
+    _declare(bundle, on=kept, **{key: {"member_ref": "subscription_id"}})
+    layout = _run(bundle, tmp_path / "state")
+    assert all(row["member_ref"] is not None for row in _rows(layout, EVENTS))
+    verified = verify(bundle, run_id=layout.run_id, state_dir=tmp_path / "state")
+    assert verified.success, verified.stderr

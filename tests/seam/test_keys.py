@@ -19,7 +19,7 @@ import copy
 import shutil
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Callable, Dict, Mapping, Optional
+from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
 import flux_spec.validate as spec_validate
 import pytest
@@ -31,9 +31,11 @@ from flux_engine.generator.statistics import ColumnStatistics
 from flux_engine.seam.contract import CompiledColumn, parse_logical_type
 from flux_engine.seam.keys import (
     ExposeKeys,
+    Relationship,
     check_no_key_blocks,
     check_unique_declarations,
     compile_keys,
+    entity_columns_held,
 )
 from flux_engine.seam.resolve import load_bundle, resolve_emit
 from flux_engine.spec.validate import canonical_digest
@@ -576,3 +578,38 @@ def test_a_contract_before_0_7_7_resolves_as_before(tmp_path: Path) -> None:
     resolved = resolve_emit(load_bundle(bundle), simulation_id=SIMULATION_ID)
     assert resolved.keys is None
     assert not any(column.key for column in resolved.compile().columns)
+
+
+def _to(target: str, *pairs: Tuple[str, str]) -> Relationship:
+    """A to-one relationship to *target*, each pair a column of the row and the one it equals."""
+    held, named = zip(*pairs, strict=True)
+    return Relationship(
+        f"to_{target}_{held[0]}", "visit", target, held, named, "many_to_one", "inner"
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "links, columns, entity, found",
+    [
+        ((), ("branch", "member"), ("branch", "member"), ("branch", "member")),
+        ((), ("branch",), ("branch", "member"), None),
+        ((_to("pass", ("a", "member")),), ("member",), ("member",), ("member",)),
+        ((_to("plan", ("a", "member")), _to("plan", ("b", "member"))), (), ("member",), ("a",)),
+        ((_to("plan", ("a", "level")),), ("member",), ("member",), ("member",)),
+        (
+            (_to("plan", ("m", "member"), ("b", "branch")),),
+            (),
+            ("branch", "member"),
+            ("b", "m"),
+        ),
+    ],
+    ids=["names", "a name missing", "another target", "the first", "another column", "the order"],
+)
+def test_the_columns_that_hold_an_entity_follow_a_relationship_or_the_same_names(
+    links: Tuple[Relationship, ...],
+    columns: Tuple[str, ...],
+    entity: Tuple[str, ...],
+    found: Optional[Tuple[str, ...]],
+) -> None:
+    assert entity_columns_held(links, columns, "plan", entity) == found
