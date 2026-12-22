@@ -20,7 +20,11 @@ profile taken after column-at-a-time rendering, and the engine does not adopt a
 Rust line renderer (see the last amendment).
 
 **Amended 2026-11-29:** a slice stays one typed batch from its draw to its rendering, and the sink protocol takes the
-batch (see the last amendment).
+batch (see the amendment of that date).
+
+**Amended 2026-12-22:** the condition for a compiled accelerator is stated in the names the code has now, with what it
+reads, and it is read again. One world of seven passes it on one of two measures. Nothing is adopted (see the last
+amendment).
 
 ## Context
 
@@ -809,3 +813,69 @@ against this table before it merges.
 The lines, their digests, every golden, the slice bounds, `--jobs` and `--shard` identity, and the row path for what the
 batch does not cover. The judgement of 2026-11-21 is put again only after the profile of the engine that holds
 batches, as that judgement said.
+
+## Amendment of 2026-12-22: the condition of step 5, read again
+
+The amendment of 2026-11-18 reconsiders a compiled accelerator "only if a profile taken after column-at-a-time rendering
+still shows rendering or derived columns above half of a run". It names no function, no world and no way to count, so two
+people could read one profile two ways. The function the amendment of 2026-11-21 measured,
+`flux_engine.seam.emit.frame_rows`, is no longer the one a run calls.
+
+### What the condition reads
+
+- **Rendering** is `flux_engine.seam.emit.frame_block`, which calls `flux_engine.seam.conform.render_columns`. The file sink
+  reaches it through `write_all`.
+- **Derived columns** are the columns a rule sets: `flux_engine.generator.rules.apply_rules`.
+- **The run** is `fluxsim run --jobs 1` under `cProfile`, on kernel `0.2.0`. The worlds are the seven of
+  `tools/perfbench/perfbench.py` that the targets read. `links`, the related star, is taken at scale 200, the scale the
+  amendment of 2026-11-21 measured, and the others at their own.
+- **The share** is the function's cumulative time over the own time of the whole profile. The condition is met where
+  either function is above half.
+- **Own time is given beside it**, by module: `seam/emit.py` and `seam/conform.py` for rendering, and
+  `generator/rules.py`, `rulearrays.py`, `rule_draws.py` and `rule_shares.py` for rules. It leaves out what those modules
+  call. The evaluator of a rule's expressions, `flux_engine/expr2/`, is such a callee, so the rules are also given with it.
+
+`cProfile` adds a cost to each Python call and none to work inside an array call, so it makes code with many small calls
+look larger than it is. Both measures carry that.
+
+### What it read
+
+`e964ea48` on 22 December 2026, one profile a world, Python 3.14.6, macOS on arm64, in percent of the profile:
+
+| World | Scale | Rendering, cumulative | Rules, cumulative | Both | Rendering, own | Rules, own | Rules with `expr2`, own |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| related star (links) | 200 | 20.0 | none | 20.0 | 14.6 | none | none |
+| related star (links-xl) | 500 | 18.9 | none | 18.9 | 13.6 | none | none |
+| large | 16 | 20.1 | 20.6 | 40.6 | 12.7 | 12.2 | 12.3 |
+| counts | 30 | 4.5 | 66.3 | 70.8 | 3.4 | 18.6 | 39.6 |
+| temporal | 100 | 27.1 | none | 27.1 | 19.9 | none | none |
+| history | 15 | 2.3 | 28.6 | 30.9 | 1.8 | 3.8 | 12.4 |
+| chain | 100 | 22.3 | 13.6 | 35.9 | 16.3 | 1.6 | 1.7 |
+
+The related star and temporal have no rules.
+
+### Reading
+
+1. **On cumulative time the condition is met in one world.** In counts, the rules take 66.3 % of the profile. Two other
+   profiles of that world the same day gave 59.9 % on a busier machine and 65.3 % with the command below. No other world passes a half, even with
+   rendering and rules together.
+2. **On own time it is met in none.** The rules' modules take 18.6 % of counts, and 39.6 % with the evaluator. The rest of
+   the 66.3 % is in what they call: exact fractions, the readers of linked rows, and Python's own functions.
+3. **Rendering is not what passes it.** It is between 2.3 and 27.1 % everywhere. On the related star at scale 200 it is
+   20.0 %, where the amendment of 2026-11-21 gave 12.4 % by timing and not by a profile, so the two do not compare.
+
+Which measure decides, and whether one world is enough, is not settled here. **Nothing is adopted**, and the judgement of
+2026-11-21 on the line renderer stands.
+
+### To repeat it
+
+For counts, from a checkout with its development environment:
+
+```bash
+.venv/bin/python -m cProfile -o counts.prof -m flux_engine.cli run tests/fixtures/counts-invoices \
+  --scale 30 --timings --jobs 1 --state-dir counts-state
+.venv/bin/python -c "import pstats; pstats.Stats('counts.prof').sort_stats('cumtime').print_stats('frame_block|apply_rules')"
+```
+
+The first line of the output gives the seconds of the whole profile, and the column `cumtime` the seconds of each function.
+The bundles and scales of the other worlds are the cases of `tools/perfbench/perfbench.py`.
