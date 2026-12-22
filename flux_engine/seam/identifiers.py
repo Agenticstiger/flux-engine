@@ -157,6 +157,11 @@ def _escaped(prefix: str) -> str:
     return "".join("\\" + c if c in SYMBOLS or c == "\\" else c for c in prefix)
 
 
+def _refuse_too_many(count: int, at: str, code: ErrorCode) -> None:
+    if count > _MOST_PATTERNS:
+        raise FluxError(code, f"{at} expands to more than {_MOST_PATTERNS} patterns")
+
+
 def _alternative(raw: Any, at: str, code: ErrorCode) -> List[Pattern]:
     if not isinstance(raw, Mapping) or not set(raw) <= _ALTERNATIVE_KEYS:
         raise FluxError(code, f"{at} is a mapping of mask and, when it has any, prefixes")
@@ -164,9 +169,11 @@ def _alternative(raw: Any, at: str, code: ErrorCode) -> List[Pattern]:
     if not isinstance(mask, str) or not 1 <= len(mask) <= _LONGEST_MASK:
         raise FluxError(code, f"{at}.mask is a string of 1 to {_LONGEST_MASK} characters")
     prefixes = raw.get("prefixes", [""])
+    listed = isinstance(prefixes, Sequence) and not isinstance(prefixes, (str, bytes))
+    if listed:  # by its length alone, before anything reads the list
+        _refuse_too_many(len(prefixes), at, code)
     if (
-        not isinstance(prefixes, Sequence)
-        or isinstance(prefixes, (str, bytes))
+        not listed
         or not prefixes
         or not all(isinstance(p, str) and len(p) <= _LONGEST_PREFIX for p in prefixes)
     ):
@@ -229,8 +236,7 @@ def patterns_of(declared: Any, *, where: str, code: ErrorCode) -> Tuple[Pattern,
     found: List[Pattern] = []
     for index, raw in enumerate(declared):
         found.extend(_alternative(raw, f"{where}[{index}]", code))
-        if len(found) > _MOST_PATTERNS:
-            raise FluxError(code, f"{where} expands to more than {_MOST_PATTERNS} patterns")
+        _refuse_too_many(len(found), where, code)
     _refuse_overlap(found, where, code)
     return tuple(found)
 

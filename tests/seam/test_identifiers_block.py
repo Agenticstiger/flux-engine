@@ -12,7 +12,7 @@ import random
 import re
 import time
 from fractions import Fraction
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterator, List
 
 import pytest
 import yaml
@@ -124,6 +124,32 @@ def test_a_format_that_cannot_be_read_is_refused(declared: Any, said: str) -> No
     with pytest.raises(FluxError, match=re.escape(said)) as refused:
         _patterns(declared)
     assert refused.value.code.code == "FLX-3105"
+
+
+class _Counted(List[str]):
+    """A list that counts the items read from it, by position or by a walk."""
+
+    read = 0
+
+    def __getitem__(self, index: Any) -> Any:
+        self.read += 1
+        return super().__getitem__(index)
+
+    def __iter__(self) -> Iterator[str]:
+        for item in super().__iter__():
+            self.read += 1
+            yield item
+
+
+def test_a_list_of_too_many_prefixes_is_refused_by_its_length_alone() -> None:
+    """A list far over the limit was checked, escaped and expanded in full before its refusal."""
+    prefixes = _Counted([f"{number:06d}-" for number in range(100_000)])
+    with pytest.raises(FluxError, match="expands to more than 1024 patterns"):
+        _patterns([{"prefixes": prefixes, "mask": "9"}])
+    assert prefixes.read == 0
+    allowed = _Counted(prefixes[:1024])
+    assert len(_patterns([{"prefixes": allowed, "mask": "9"}])) == 1024
+    assert allowed.read >= 1024  # the count sees a walk
 
 
 def test_patterns_of_one_length_that_differ_at_one_place_do_not_overlap() -> None:
