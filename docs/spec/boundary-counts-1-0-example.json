@@ -1,0 +1,30 @@
+{
+  "_producer": "https://github.com/Agenticstiger/flux-engine",
+  "_schemaURL": "https://agenticstiger.github.io/flux/engine/spec/boundary-counts/1-0-0/FluxBoundaryCounts.json",
+  "counts": {
+    "declaration": {
+      "digest": "sha256:8d0da8cea1cc95085bcbe63fc6f90e85fa55d096b5adfaa189a4f5895c1ab496"
+    },
+    "directlyFollows": [
+      {
+        "count": 5,
+        "from": "approve",
+        "objectType": "loan",
+        "to": "return"
+      },
+      {
+        "count": 6,
+        "from": "request",
+        "objectType": "loan",
+        "to": "approve"
+      },
+      {
+        "count": 0,
+        "from": "return",
+        "objectType": "loan",
+        "to": "request"
+      }
+    ],
+    "minCount": 5
+  }
+}

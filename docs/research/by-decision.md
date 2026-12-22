@@ -7,7 +7,7 @@ editLink: false
 
 # Sources by decision record
 
-43 of the 46 decision records cite a source outside this project. For each, the sources are grouped by what the record does with them. The entries are on the [references](./references.md) page.
+44 of the 47 decision records cite a source outside this project. For each, the sources are grouped by what the record does with them. The entries are on the [references](./references.md) page.
 
 ## [ADR 0001: diverge from Mesa for the simulation substrate](../adr/0001-diverge-from-mesa.md)
 
@@ -239,3 +239,9 @@ editLink: false
 - **adopts**: [Chen 2024](./references.md#chen2024), [Krawczyk and others 1997](./references.md#krawczyk1997)
 - **adapts**: [Garimidi and others 2025](./references.md#garimidi2025), [Ji and Chalkias 2021](./references.md#ji2021), [Laurie and others 2013](./references.md#laurie2013), [Laurie and others 2021](./references.md#laurie2021), [Melara and others 2015](./references.md#melara2015)
 - **context**: [Catalano and Fiore 2013](./references.md#catalano2013)
+
+## [ADR 0050: directly-follows counts leave as one document](../adr/0050-directly-follows-counts-leave-as-one-document-with-the-floor-the-owner-sets.md)
+
+- **adopts**: [Berti and others 2024](./references.md#berti2024)
+- **compares**: [Dwork and Roth 2014](./references.md#dwork2014)
+- **context**: [Dinur and Nissim 2003](./references.md#dinur2003)

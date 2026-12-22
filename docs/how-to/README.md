@@ -54,6 +54,7 @@ word is new, the [glossary](../reference/glossary.md) defines it.
 
 ## Ship the run and move the rows
 
+- [Count an event log](./count-an-event-log.md): write the directly-follows counts of an event log as one document, with a minimum count and no record in it.
 - [Ship with evidence](./ship-with-evidence.md): pass the fidelity gate, sign the record, and send the evidence pack on.
 - [Load a simulation into a database](./load-a-simulation-into-a-database.md): write the rows to files (Parquet, Arrow, Iceberg or Delta), to an object store, or into SQLite, DuckDB, PostgreSQL, Snowflake or BigQuery.
 - [Stream a simulation into Kafka](./stream-a-simulation-into-kafka.md): send each stream to Kafka topics, keyed by entity, with exactly-once delivery.

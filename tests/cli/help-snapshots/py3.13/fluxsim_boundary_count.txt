@@ -1,0 +1,38 @@
+usage: fluxsim boundary count [-h] --event-log file://PATH --declare FILE
+                              -o FILE [--min-count N] [-j]
+
+Run on the owner's side, where the event log is. Read an OCEL 2.0 JSON log and
+write, as one JSON document that names its format (SEAM-FIDELITY-SPEC section
+4), how often one activity directly follows another on the same object, for
+the edges a declaration file names and only those. It holds no id, no time, no
+attribute, no size of the log and no path. It makes no state directory and
+keeps nothing. An edge that from 1 to --min-count minus 1 objects took is
+refused and nothing is written, so a step that few objects took does not
+leave, however often they repeat it. The document records the minimum it was
+written under and the digest of the declaration. It is written to a new name:
+a name that exists, a link and a directory are refused.
+
+examples:
+  # count the declared steps of an event log and write the document that may leave
+  fluxsim boundary count \
+      --event-log file:///data/loans.ocel.json \
+      --declare ./loans.declaration.json \
+      -o ./loans.boundary-counts.json
+
+options:
+  -h, --help            show this help message and exit
+  --event-log file://PATH
+                        the owner's event log, an OCEL 2.0 JSON file, as a
+                        file:// URL; a regular file only
+  --declare FILE        the declaration: a JSON file naming each object type
+                        and the (from, to) activity pairs to count
+                        (docs/reference/boundary-counts.md); a regular file
+                        only
+  -o, --out FILE        where to write the document; a name that exists is
+                        refused, and its directory is not made
+  --min-count N         refuse the document when a declared edge was taken by
+                        1 to N - 1 objects (default: 5; from 1 to 1000); an
+                        edge no object took passes. The document records N
+  -j, --json            emit machine-readable JSON
+
+docs: https://agenticstiger.github.io/flux/engine/reference/cli/boundary.html

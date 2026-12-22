@@ -7,7 +7,7 @@ editLink: false
 
 # References
 
-178 sources, one entry each. The entries are written in [references.bib](https://github.com/Agenticstiger/flux-engine/blob/main/docs/research/references.bib), a plain BibTeX file that any BibTeX tool reads, and this page is made from it. Each DOI, arXiv identifier and RFC number was read from the source's own record, and [the checks](./README.md#how-the-sources-are-kept-true) compare it with that record again. The pages say which decision record cites each source and what it does with it: see [sources by decision](./by-decision.md) for the same facts read from the other side.
+179 sources, one entry each. The entries are written in [references.bib](https://github.com/Agenticstiger/flux-engine/blob/main/docs/research/references.bib), a plain BibTeX file that any BibTeX tool reads, and this page is made from it. Each DOI, arXiv identifier and RFC number was read from the source's own record, and [the checks](./README.md#how-the-sources-are-kept-true) compare it with that record again. The pages say which decision record cites each source and what it does with it: see [sources by decision](./by-decision.md) for the same facts read from the other side.
 
 A relation says what a decision record does with a source. **adopts**: uses the method as published. **adapts**: takes the pattern and changes it. **diverges**: looked at it and chose differently, or does not depend on it. **compares**: set beside the engine for comparison. **context**: cited for a definition or a fact.
 
@@ -43,7 +43,7 @@ Cited in: [ADR 0019](../adr/0019-one-privacy-budget-per-profile-release.md) (com
 
 Berti, A., Koren, I., Adams, J. N. and others (2024). OCEL (Object-Centric Event Log) 2.0 Specification. *arXiv preprint*. [arXiv:2403.01975](https://arxiv.org/abs/2403.01975)
 
-Cited in: [ADR 0047](../adr/0047-an-event-log-is-read-inside-the-boundary-and-only-directly-follows-counts-leave.md) (adopts).
+Cited in: [ADR 0047](../adr/0047-an-event-log-is-read-inside-the-boundary-and-only-directly-follows-counts-leave.md) (adopts), [ADR 0050](../adr/0050-directly-follows-counts-leave-as-one-document-with-the-floor-the-owner-sets.md) (adopts).
 
 ### blackrogaway2002
 
@@ -117,6 +117,12 @@ Dawid, A. P. (1992). Applications of a general propagation algorithm for probabi
 
 Cited in: [ADR 0028](../adr/0028-consumer-queries-run-locked-compile-requirements-and-calibrate.md) (adopts).
 
+### dinur2003
+
+Dinur, I. and Nissim, K. (2003). Revealing information while preserving privacy. *Proceedings of the twenty-second ACM SIGMOD-SIGACT-SIGART symposium on Principles of database systems*, pages 202-210. [doi:10.1145/773153.773173](https://doi.org/10.1145/773153.773173)
+
+Cited in: [ADR 0050](../adr/0050-directly-follows-counts-leave-as-one-document-with-the-floor-the-owner-sets.md) (context).
+
 ### dong2022
 
 Dong, W., Fang, J., Yi, K., Tao, Y. and Machanavajjhala, A. (2022). R2T: Instance-optimal Truncation for Differentially Private Query Evaluation with Foreign Keys. *Proceedings of the 2022 International Conference on Management of Data*, pages 759-772. ACM. [doi:10.1145/3514221.3517844](https://doi.org/10.1145/3514221.3517844)
@@ -127,7 +133,7 @@ Cited in: [ADR 0037](../adr/0037-child-columns-and-child-counts-follow-their-par
 
 Dwork, C. and Roth, A. (2014). The Algorithmic Foundations of Differential Privacy. *Foundations and Trends® in Theoretical Computer Science* 9(3-4), pages 211-487. [doi:10.1561/0400000042](https://doi.org/10.1561/0400000042)
 
-Cited in: [ADR 0044](../adr/0044-a-model-proposes-to-a-clone-the-engine-decides.md) (adopts).
+Cited in: [ADR 0044](../adr/0044-a-model-proposes-to-a-clone-the-engine-decides.md) (adopts), [ADR 0050](../adr/0050-directly-follows-counts-leave-as-one-document-with-the-floor-the-owner-sets.md) (compares).
 
 ### gale1957
 
