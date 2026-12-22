@@ -299,6 +299,7 @@ finite decimal, as above. `<n>` is an index of the key's list:
 | `within[<n>].target`, `.offset.bins[]`, `.offset.binWeights[]` | a date's target share and its offset from the lifetime |
 | `rates[<n>].month[]`, `.dayOfWeek[]`, `.hourOfWeek[]` | the seasonal weights |
 | `conditions.<exposeId>[<n>].count` | the rows of a group |
+| `identifiers.<exposeId>.<column>.shares.<label>` | the share of a pattern of an identifier format |
 | `emits.<exposeId>.fidelity.copula.rankCorrelations.pairs[].value` | a pair's rank correlation (SEAM-FIDELITY-SPEC.md section 2) |
 
 A `levels` list that names the levels of a column, as `history[<n>].tracked[].initial` and

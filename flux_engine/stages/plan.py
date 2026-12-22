@@ -139,6 +139,8 @@ __all__ = [
     "SCALE_FLOORS_PLAN_KEY",
     "END_SHARE_PLAN_KEY",
     "GENERATORS_PLAN_KEY",
+    "IDENTIFIER_FORMATS_PERMUTED",
+    "IDENTIFIER_FORMATS_PLAN_KEY",
     "OVERLAY_PLAN_KEY",
     "PROFILE_PIN_KEY",
     "SCORECARD_PLAN_KEY",
@@ -515,6 +517,21 @@ def _projected_read_entries(result: "_pipeline.PipelineResult") -> Dict[str, Any
     return {}
 
 
+#: ``plan.json``'s key for a plan with a column that follows an identifier format (ADR 0030 section
+#: 2): ``"permuted"``, each value is its row's under two keyed permutations, one over the rows and one
+#: over its pattern's values. Present only when an emit lists a column under ``identifiers``, so
+#: every other plan keeps its bytes and its planDigest.
+IDENTIFIER_FORMATS_PLAN_KEY = "identifierFormats"
+IDENTIFIER_FORMATS_PERMUTED = "permuted"
+
+
+def _identifier_format_entries(result: "_pipeline.PipelineResult") -> Dict[str, Any]:
+    """``identifierFormats``, only for a plan in which a column follows an identifier format."""
+    if any(column.format is not None for plan in _emit_plans(result) for column in plan.columns):
+        return {IDENTIFIER_FORMATS_PLAN_KEY: IDENTIFIER_FORMATS_PERMUTED}
+    return {}
+
+
 #: ``plan.json``'s key for a plan in which a dataset ``column-provenance.json`` names leaves out a
 #: credential its binding location carries (the user information of a URL, or the whole location
 #: when the credential cannot be dropped): ``"withoutCredentials"``. Present only when some name
@@ -651,6 +668,7 @@ def build_plan_document(result: "_pipeline.PipelineResult") -> Dict[str, Any]:
         **_projected_given_entries(result),
         **_projected_read_entries(result),
         **_lineage_name_entries(result),
+        **_identifier_format_entries(result),
         **(
             {
                 REFERENCES_PLAN_KEY: {

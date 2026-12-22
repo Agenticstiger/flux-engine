@@ -1,0 +1,81 @@
+# A small lending library whose string identifiers declare their format: a branch code, a member
+# number with a legacy form, and a card code that is an identifier and no key.
+fluidVersion: "0.7.7"
+kind: DataProduct
+id: library.lending
+name: Library Lending
+metadata:
+  owner:
+    team: reading-room
+exposes:
+  - exposeId: branch
+    kind: table
+    binding:
+      platform: aws
+      format: glue_table
+      location: { database: library, table: branch, region: eu-west-1 }
+    contract:
+      schema:
+        - name: branch_id
+          type: STRING
+          required: true
+          identifierFormat:
+            - { prefixes: [LIB, ANX], mask: "999" }
+        - { name: city, type: STRING, required: true }
+        - { name: desks, type: INT, required: true }
+    semantics:
+      entities:
+        - { name: branch, type: primary, expr: branch_id }
+  - exposeId: member
+    kind: table
+    binding:
+      platform: aws
+      format: glue_table
+      location: { database: library, table: member, region: eu-west-1 }
+    contract:
+      schema:
+        - name: member_id
+          type: STRING
+          required: true
+          identifierFormat:
+            - { prefixes: [M-], mask: "A9999X" }
+            - { prefixes: [LEGACY-], mask: "A9-99AA" }
+        - { name: branch_id, type: STRING, required: true }
+        - name: card_code
+          type: STRING
+          required: true
+          semanticType: identifier
+          identifierFormat:
+            - { mask: "XX-9999" }
+        - { name: joined_on, type: DATE, required: true }
+    semantics:
+      entities:
+        - { name: member, type: primary, expr: member_id }
+      relationships:
+        - name: branch
+          to: branch
+          fromColumns: [branch_id]
+          toColumns: [branch_id]
+          cardinality: many_to_one
+          joinType: inner
+  - exposeId: loan
+    kind: table
+    binding:
+      platform: aws
+      format: glue_table
+      location: { database: library, table: loan, region: eu-west-1 }
+    contract:
+      schema:
+        - { name: loan_id, type: INT, required: true }
+        - { name: member_id, type: STRING, required: true }
+        - { name: days, type: INT, required: true }
+    semantics:
+      entities:
+        - { name: loan, type: primary, expr: loan_id }
+      relationships:
+        - name: member
+          to: member
+          fromColumns: [member_id]
+          toColumns: [member_id]
+          cardinality: many_to_one
+          joinType: inner

@@ -143,6 +143,10 @@ from flux_engine.generator.history import (
     parent_bound_notes,
     version_rows_note,
 )
+from flux_engine.generator.identifier_formats import (
+    check_formats_applied,
+    with_identifier_formats,
+)
 from flux_engine.generator.plugin import PluginExpose, check_rows, generate_values, request_of
 from flux_engine.generator.projection_cycles import refuse_self_reads
 from flux_engine.generator.projections import (
@@ -272,6 +276,11 @@ from flux_engine.seam.history import (
     HISTORY_KEY,
     VERSION_COUNTS_FIT,
     history_entries_of,
+)
+from flux_engine.seam.identifiers import (
+    IDENTIFIERS_KEY,
+    IdentifierEntry,
+    identifier_entries_of,
 )
 from flux_engine.seam.keys import compile_keys, declared_exposes, window_ends
 from flux_engine.seam.links import link_entries_of
@@ -1943,10 +1952,13 @@ def check_relations_declared(
             plugin=plugin,
             uncut=uncut_columns(resolved, resolved_emits),
         )
+        built = with_formats(built, resolved, where=sim_id)
         planned.append(
             _PlannedEmit(expose=expose, plan=built, mapping=None, coverage=coverage_of_plan(built))
         )
-    _relate_emits(resolved_emits, tuple(planned), _flux_namespace(simulation))
+    _check_formats(
+        _relate_emits(resolved_emits, tuple(planned), _flux_namespace(simulation)), where=sim_id
+    )
 
 
 def parse_declared_fidelity(resolved: ResolvedEmit) -> Optional[FidelityBlock]:
@@ -2551,6 +2563,7 @@ def execute(
         except TrackedLevelsCut as cut:
             early_workers.close(failed=True)  # the run is made again, with workers of its own
             return _execute_with_parent_kept(call, cut, declared_emits)
+        _check_formats(planned_emits, where=cast.simulation_id)
         _require_coverage(planned_emits, asked_by)
         lap("plan emits")
         _require_rows_within(planned_emits, most_rows)
@@ -3672,6 +3685,11 @@ def _plan_emit(
     without having generated a row it then throws away.
     """
     expose = resolved.compile()
+    _refuse_undrawn_formats(
+        resolved,
+        drawn=plugins is not None and resolved.expose_id in plugins,
+        where=cast.simulation_id,
+    )
     rules = plan_emit_rules(
         resolved,
         strict=strict,
@@ -3733,6 +3751,7 @@ def _plan_emit(
         refuse_copula_combinations(resolved, where=cast.simulation_id)
         if groups:
             plan = with_conditions(plan, groups, where=cast.simulation_id)
+        plan = with_formats(plan, resolved, where=cast.simulation_id)
         return _PlannedEmit(
             expose=expose,
             plan=plan,
@@ -3761,6 +3780,52 @@ def _plan_emit(
         coverage=mapping.coverage(expose),
         not_generated=not_generated,
     )
+
+
+def _formats_of(resolved: ResolvedEmit, *, where: str) -> Tuple[IdentifierEntry, ...]:
+    """The formatted columns bound into *resolved*'s extension, read against its contract."""
+    return identifier_entries_of(
+        (resolved.extension or {}).get(IDENTIFIERS_KEY),
+        resolved.expose,
+        where=f"{where}: {IDENTIFIERS_KEY}[{resolved.expose_id!r}]",
+        code=FLX_3105,
+    )
+
+
+def with_formats(plan: GeneratorPlan, resolved: ResolvedEmit, *, where: str) -> GeneratorPlan:
+    """*plan* with the identifier formats the Simulation lists for its emit (ADR 0030 section 2)."""
+    entries = _formats_of(resolved, where=where)
+    if not entries:
+        return plan
+    return with_identifier_formats(plan, entries, related=_related_of(resolved), where=where)
+
+
+def _refuse_undrawn_formats(resolved: ResolvedEmit, *, drawn: bool, where: str) -> None:
+    """Refuse (``FLX-3105``) a listed column of an emit whose rows are not laid out from statistics.
+
+    A reference expose holds published rows, and an emit with no ``fidelity`` block copies the
+    simulation's own attributes; neither derives an identifier. *drawn* says a plugin generates
+    the expose, whose identifiers the engine still derives.
+    """
+    if IDENTIFIERS_KEY not in (resolved.extension or {}):
+        return
+    if resolved.is_reference or (resolved.fidelity is None and not drawn):
+        held = (
+            "is a reference expose, whose rows the profile publishes"
+            if resolved.is_reference
+            else "declares no fidelity block, so its identifiers are the simulation's own"
+        )
+        raise FluxError(
+            FLX_3105,
+            f"{where}: {IDENTIFIERS_KEY} lists columns of {resolved.expose_id!r}, which {held}",
+        )
+
+
+def _check_formats(planned_emits: Sequence[_PlannedEmit], *, where: str) -> None:
+    """Refuse (``FLX-3105``) a listed column that something other than its format sets."""
+    for planned in planned_emits:
+        if planned.plan is not None:
+            check_formats_applied(planned.plan, where=where)
 
 
 def _sovereignty_audit_of(

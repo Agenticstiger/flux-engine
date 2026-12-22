@@ -1,0 +1,75 @@
+# Three related tables whose string identifiers follow the contract's formats: each key and the card
+# code take their patterns by the shares under `identifiers`, and every foreign key holds a key its
+# parent's rows hold.
+fluxVersion: "0.5.0"
+kind: Simulation
+id: sim-library
+name: Library Lending
+metadata:
+  owner:
+    team: reading-room
+spec:
+  worldRef: world-library
+  fidelity: deterministic
+  seed: 42
+  timeBounds:
+    start: "2026-01-01T00:00:00Z"
+    end: "2026-07-01T00:00:00Z"
+  personaRefs: [persona-reader]
+  emits:
+    - productRef: library.lending
+      exposeId: branch
+      fluidVersion: "0.7.7"
+      provenance: { contractDigest: "sha256:3e97c146d1daee5c765dc15f6c7a4382619968bc768e1119849c913c1a0b08a1" }
+    - productRef: library.lending
+      exposeId: member
+      fluidVersion: "0.7.7"
+      provenance: { contractDigest: "sha256:3e97c146d1daee5c765dc15f6c7a4382619968bc768e1119849c913c1a0b08a1" }
+    - productRef: library.lending
+      exposeId: loan
+      fluidVersion: "0.7.7"
+      provenance: { contractDigest: "sha256:3e97c146d1daee5c765dc15f6c7a4382619968bc768e1119849c913c1a0b08a1" }
+extensions:
+  com.agentics.flux/1:
+    identifiers:
+      branch:
+        branch_id: { shares: { LIB999: "0.75", "\\AN\\X999": "0.25" } }
+      member:
+        member_id: { shares: { "M-A9999X": "0.9", "LEG\\ACY-A9-99AA": "0.1" } }
+        card_code: {}
+    emits:
+      branch:
+        rows: 40
+        fidelity:
+          encoding: { fractionalBits: 16, rounding: floor }
+          records: { min: 1, max: 1000000 }
+          columns:
+            city: { levels: { Aarhus: "0.5", Bergen: "0.5" } }
+            desks: { range: { min: "4", max: "60" } }
+          properties:
+            - { property: mean, column: desks, tolerance: { type: absolute, value: "100" } }
+          budget: { maxChecksPerState: 20, maxStateAge: P30D }
+          failureAction: withholdBundle
+      member:
+        rows: 500
+        fidelity:
+          encoding: { fractionalBits: 16, rounding: floor }
+          records: { min: 1, max: 1000000 }
+          columns:
+            joined_on: { range: { min: "2026-01-01", max: "2026-06-30" } }
+          properties:
+            - { property: mean, column: joined_on, tolerance: { type: absolute, value: "1000" } }
+          budget: { maxChecksPerState: 20, maxStateAge: P30D }
+          failureAction: withholdBundle
+      loan:
+        rows: 1200
+        fidelity:
+          encoding: { fractionalBits: 16, rounding: floor }
+          records: { min: 1, max: 1000000 }
+          columns:
+            loan_id: { range: { min: "1", max: "1200" } }
+            days: { range: { min: "1", max: "28" } }
+          properties:
+            - { property: mean, column: days, tolerance: { type: absolute, value: "10" } }
+          budget: { maxChecksPerState: 20, maxStateAge: P30D }
+          failureAction: withholdBundle

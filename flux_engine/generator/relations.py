@@ -148,6 +148,7 @@ from flux_engine.generator.history import (
     validity_bound,
     version_valid_on,
 )
+from flux_engine.generator.identifier_formats import FormattedKey, formatted_layout
 from flux_engine.generator.memo_check import MemoKeyMismatch
 from flux_engine.generator.parent_bounds import deferred_bound
 from flux_engine.generator.paths import CellStreams
@@ -723,6 +724,11 @@ class IdentifierKey:
         }
 
 
+#: The layouts whose values are identifiers' texts, which a slice works out a column at a time.
+TextKey = Union[IdentifierKey, FormattedKey]
+_TEXT_KEYS = (IdentifierKey, FormattedKey)
+
+
 @dataclass(frozen=True)
 class GridPart:
     """A plain column of a several-column key, spread over the grid points of its range."""
@@ -914,7 +920,7 @@ class EntityColumn:
     which entity a version row belongs to (ADR 0017 section 3).
     """
 
-    layout: Union[KeyGrid, IdentifierKey]
+    layout: Union[KeyGrid, TextKey]
     history: HistoryPick
 
     def as_document(self) -> Dict[str, Any]:
@@ -981,6 +987,7 @@ class TrackedColumn:
 Driver = Union[
     KeyGrid,
     IdentifierKey,
+    FormattedKey,
     CompositeMember,
     ForeignKey,
     ReferenceColumn,
@@ -1140,7 +1147,7 @@ class RelationReader:
         # The parent row each relationship took for a row, None for a NULL key: a record of
         # what the picks drew, never a source (parent_row computes a row it has not seen).
         self._parents: Dict[Tuple[str, str, str], Dict[int, Optional[int]]] = {}
-        self._texts: Dict["IdentifierKey", Dict[int, str]] = {}
+        self._texts: Dict["TextKey", Dict[int, str]] = {}
         # A parent cell's value is a function of its view, column and row alone, and the
         # rows of a slice name the same parent rows many times over.
         self._views: Dict[Tuple[str, str, str], Dict[int, Any]] = {}
@@ -1259,7 +1266,7 @@ class RelationReader:
             return self._chain_cell(owner, driver, row)
         if isinstance(driver, TrackedColumn):
             return self._tracked_cell(owner, column_plan, driver, row)
-        if isinstance(driver, IdentifierKey):
+        if isinstance(driver, _TEXT_KEYS):
             # The prefetch caches are empty but for a kernel 0.2.0 slice a column at a time,
             # so the per-row path looks into them only when one filled them.
             text = self._texts.get(driver, _NOTHING).get(row) if self._texts else None
@@ -1766,7 +1773,7 @@ class RelationReader:
     def _entity_value(self, owner: _Owner, driver: EntityColumn, entity: int) -> Any:
         """The natural entity's value for *entity*: its layout at the entity index."""
         layout = driver.layout
-        if isinstance(layout, IdentifierKey):
+        if isinstance(layout, _TEXT_KEYS):
             text = self._texts.get(layout, _NOTHING).get(entity) if self._texts else None
             return text if text is not None else layout.value_at(entity)
         return layout.value_at(entity)
@@ -2225,7 +2232,7 @@ class RelationReader:
                 return found
         elif isinstance(driver, ReferenceColumn):
             return list(map(driver.values.__getitem__, rows))
-        elif isinstance(driver, IdentifierKey):
+        elif isinstance(driver, _TEXT_KEYS):
             return self._identifier_values(driver, rows)
         elif isinstance(driver, CompositeMember):
             owner = _Owner(view.sim_id, view.expose_id, view.seam_digest)
@@ -2273,13 +2280,13 @@ class RelationReader:
             return self._chain_values(owner, driver, rows)
         if isinstance(driver, TrackedColumn):
             return self._tracked_values(owner, column_plan, driver, rows)
-        if isinstance(driver, IdentifierKey):
+        if isinstance(driver, _TEXT_KEYS):
             return self._identifier_values(driver, row_list)
         if isinstance(driver, CompositeMember):
             return self._member_values(owner, driver.composite, name, row_list)
         return self._foreign_values(owner, column_plan, driver, row_list)
 
-    def _identifier_values(self, driver: IdentifierKey, rows: List[int]) -> List[Any]:
+    def _identifier_values(self, driver: TextKey, rows: List[int]) -> List[Any]:
         texts = self._texts.get(driver, _NOTHING)
         found = list(map(texts.get, rows))
         if None in found:
@@ -2385,20 +2392,26 @@ class RelationReader:
         if isinstance(driver, (ChainColumn, TrackedColumn)):
             return  # worked out whole by column_values, or per entity by cell
         if isinstance(driver, EntityColumn):
-            if isinstance(driver.layout, IdentifierKey) and rows.shape[0]:
+            if isinstance(driver.layout, _TEXT_KEYS) and rows.shape[0]:
                 chain = self._chain_of(owner, driver.history)
                 # The texts are the entities', so each entity is worked out once, whatever its
                 # number of versions among the rows.
                 self._prefetch_identifier(driver.layout, np.unique(chain.entities_of(rows)))
             return
-        if isinstance(driver, IdentifierKey):
+        if isinstance(driver, _TEXT_KEYS):
             self._prefetch_identifier(driver, rows)
         elif isinstance(driver, CompositeMember):
             self._prefetch_composite(owner, driver.composite, rows)
         else:
             self._prefetch_foreign(owner, column_plan, driver, rows)
 
-    def _prefetch_identifier(self, driver: IdentifierKey, rows: "np.ndarray") -> None:
+    def _prefetch_identifier(self, driver: TextKey, rows: "np.ndarray") -> None:
+        if isinstance(driver, FormattedKey):
+            known = self._texts.setdefault(driver, {})
+            rows = np.asarray(_missing(rows, known), dtype=np.int64)
+            if rows.shape[0]:
+                known.update(zip(rows.tolist(), driver.values_at(rows), strict=True))
+            return
         if not driver.counter_based or driver.space > kernel2.PERMUTE_ARRAY_MAX_DOMAIN:
             return
         texts = self._texts.setdefault(driver, {})
@@ -2998,7 +3011,7 @@ class _Shape:
 
     plan: "_rows.GeneratorPlan"
     #: Columns laid out on their own, and how.
-    layouts: Mapping[str, Union[KeyGrid, IdentifierKey]]
+    layouts: Mapping[str, Union[KeyGrid, TextKey]]
     #: The several-column key each laid-out member column belongs to.
     members: Mapping[str, Tuple[str, ...]]
     #: The relationship that sets each foreign key column.
@@ -4458,10 +4471,10 @@ def _key_layouts(
     by_name: Mapping[str, "_rows.ColumnPlan"],
     stepped: FrozenSet[str],
     history: Optional[_HistoryShape],
-) -> Dict[str, Union[KeyGrid, IdentifierKey]]:
+) -> Dict[str, Union[KeyGrid, TextKey]]:
     """The layout of each one-column key no relationship sets."""
     expose_id = plan.expose.expose_id
-    layouts: Dict[str, Union[KeyGrid, IdentifierKey]] = {}
+    layouts: Dict[str, Union[KeyGrid, TextKey]] = {}
     natural = None if history is None else history.natural
     entities = None if history is None else history.pick.entities
     for key in key_tuples:
@@ -4902,7 +4915,7 @@ def _check_history_parent(
 def _lay_out_natural(
     plan: "_rows.GeneratorPlan",
     history: _HistoryShape,
-    layouts: Dict[str, Union[KeyGrid, IdentifierKey]],
+    layouts: Dict[str, Union[KeyGrid, TextKey]],
     members: Mapping[str, Tuple[str, ...]],
     owners: Mapping[str, Relationship],
     by_name: Mapping[str, "_rows.ColumnPlan"],
@@ -5964,7 +5977,7 @@ def _check_key_columns(
 
 def _one_column_layout(
     plan: "_rows.GeneratorPlan", column_plan: "_rows.ColumnPlan", entities: Optional[int] = None
-) -> Union[KeyGrid, IdentifierKey]:
+) -> Union[KeyGrid, TextKey]:
     """A one-column key's layout over the rows, or over *entities* for a history's natural entity.
 
     The check that the key's declared values hold what it is laid out over counts the entities,
@@ -5975,6 +5988,8 @@ def _one_column_layout(
     rows = plan.rows if entities is None else entities
     noun = "rows" if entities is None else "entities"
     kind = column.logical_type.kind
+    if column_plan.format is not None:
+        return formatted_layout(plan, column.name, column_plan.format, rows)
     if kind is LogicalKind.STRING:
         length = statistics.identifier_length or _rows.IDENTIFIER_DEFAULT_LENGTH
         as_uuid = column.declared_type.strip().lower() in _rows._UUID_TYPES
@@ -6439,6 +6454,14 @@ def _check_tracked_keys(
     ):
         return
     parent = view(relationship.target, relationship.to_columns).driver(relationship.to_columns[0])
+    if isinstance(parent, FormattedKey):
+        raise _refuse(
+            f"expose {shape.plan.expose.expose_id!r} column {column!r} is tracked by its history "
+            f"over levels and points at {relationship.target!r}, whose key "
+            f"{relationship.to_columns[0]!r} follows an identifier format: its rows hold keys a "
+            "keyed permutation picks, so a declared level cannot be shown to be one; stop tracking "
+            "the column so its foreign key takes a key the parent holds"
+        )
     if isinstance(parent, IdentifierKey):
         _identifier_levels(shape, column, relationship, parent)
         return

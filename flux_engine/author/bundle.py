@@ -167,6 +167,7 @@ from flux_engine.author.history import (
     write_history,
 )
 from flux_engine.author.history import _pointers as declared_pointers
+from flux_engine.author.identifier_formats import identifier_labels, identifiers_block
 from flux_engine.author.ledger import Ledger
 from flux_engine.author.noisy import cite_noisy, point_estimates
 from flux_engine.author.order_activation import OrderedBy
@@ -217,6 +218,7 @@ from flux_engine.seam.counts import COUNTS_KEY, count_entries_of
 from flux_engine.seam.coverage import printable
 from flux_engine.seam.dates import LIFETIMES_KEY, RATES_KEY, WITHIN_KEY
 from flux_engine.seam.history import HISTORY_KEY, history_entries_of
+from flux_engine.seam.identifiers import IDENTIFIERS_KEY
 from flux_engine.seam.keys import ContractKeys, ExposeKeys, compile_keys, window_ends
 from flux_engine.seam.mean_reach import check_restated_means
 from flux_engine.seam.overlay import OVERLAY_KEY, Overlay, overlaid_profile
@@ -6332,6 +6334,24 @@ def _draft_documents(
         dated,
         declared.as_of_entries() if declared is not None else None,
     )
+    namespace.update(
+        identifiers_block(
+            contract,
+            planned.keys,
+            namespace,
+            {
+                expose.expose_id: {
+                    *expose.derives,
+                    *expose.copies,
+                    *expose.dependents,
+                    *expose.aggregated,
+                    *expose.guarded,
+                }
+                for expose in planned.authored
+            },
+            code=FLX_3105,
+        )
+    )
     emits = namespace["emits"]
     joined = plan_relationship_settings(
         contract,
@@ -6368,7 +6388,8 @@ def _draft_documents(
         _namespace_labels(
             namespace, spread, dated, reading.profile, declared is not None, histories.derived
         )
-        + _joined_labels(reading.profile, joined_numbers),
+        + _joined_labels(reading.profile, joined_numbers)
+        + list(identifier_labels(namespace)),
     )
     # The register counts numbers as the engine reads the files back (a YAML
     # float is an exact decimal there), so it is built from that reading.
@@ -7995,8 +8016,8 @@ def _generator_version(emits: Sequence[Any], counted: FrozenSet[Tuple[str, str]]
     """The kernel the emits are planned under.
 
     A reference expose, a column drawn given a linked row, a column under exact allocation, a
-    copula, a column given a bin, a relationship on the counted layout and a history generate under
-    kernel 0.2.0 only, so one of any puts every plan of the simulation there.
+    copula, a column given a bin, a relationship on the counted layout, a history and an identifier
+    that follows its format generate under kernel 0.2.0 only, so one of any puts every plan of the simulation there.
     """
     from flux_engine.generator.copula import declares_copula
     from flux_engine.generator.rows import GENERATOR_VERSION, GENERATOR_VERSION_2
@@ -8012,6 +8033,7 @@ def _generator_version(emits: Sequence[Any], counted: FrozenSet[Tuple[str, str]]
             or declares_copula(resolved.fidelity)
             or HISTORY_KEY in (resolved.extension or {})
             or ASOF_KEY in (resolved.extension or {})
+            or IDENTIFIERS_KEY in (resolved.extension or {})
             for resolved in emits
         )
         else GENERATOR_VERSION
@@ -8039,7 +8061,7 @@ def _plan_emit(
     from flux_engine.generator.reference import ReferenceRows, build_reference_plan
     from flux_engine.generator.relations import related_columns
     from flux_engine.stages._range_setters import uncut_columns
-    from flux_engine.stages.pipeline import compile_declared_fidelity
+    from flux_engine.stages.pipeline import compile_declared_fidelity, with_formats
 
     if resolved.is_reference:
         return build_reference_plan(
@@ -8052,7 +8074,7 @@ def _plan_emit(
         )
     compile_declared_fidelity(resolved)
     rules = _planned_rules(resolved, strict, simulation_id, counted, emits, spec.get("timeBounds"))
-    return build_plan(
+    plan = build_plan(
         resolved.compile_planned(),
         sim_id=simulation_id,
         seam_digest="sha256:" + "0" * 64,
@@ -8065,6 +8087,7 @@ def _plan_emit(
         projected=names_a_snapshot(resolved.extension),
         uncut=uncut_columns(resolved, emits),
     )
+    return with_formats(plan, resolved, where=simulation_id)
 
 
 def _allocated(resolved: Any) -> bool:

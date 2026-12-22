@@ -181,6 +181,12 @@ from flux_engine.seam.history import (
     read_within_as_parent_lifetime,
 )
 from flux_engine.seam.history import bound_into_h as history_bound_into_h
+from flux_engine.seam.identifiers import (
+    IDENTIFIERS_KEY,
+    identifier_entries_of,
+    read_identifiers_block,
+)
+from flux_engine.seam.identifiers import bound_into_h as identifiers_bound_into_h
 from flux_engine.seam.keys import (
     ExposeKeys,
     check_no_key_blocks,
@@ -284,6 +290,7 @@ __all__ = [
     "bundle_load_scope",
     "load_bundle",
     "declared_continuation",
+    "declared_identifiers",
     "declared_overlay",
     "parameter_entries",
     "unused_statistics",
@@ -473,6 +480,7 @@ _NAMESPACE_KEYS: FrozenSet[str] = frozenset(
         PERIODS_KEY,
         COPIES_KEY,
         GENERATORS_KEY,
+        IDENTIFIERS_KEY,
         LIFETIMES_KEY,
         WITHIN_KEY,
         RATES_KEY,
@@ -2086,6 +2094,23 @@ def declared_generators(
     return read_generators_block(block, emits=emitted, where=located, code=FLX_3105)
 
 
+def declared_identifiers(
+    simulation: Mapping[str, Any], *, where: str = ""
+) -> Dict[str, Dict[str, Any]]:
+    """The formatted columns *simulation* lists for each emit, or ``{}`` when it lists none (ADR 0030).
+
+    Reads ``extensions["com.agentics.flux/1"].identifiers``
+    (:func:`flux_engine.seam.identifiers.read_identifiers_block`) and refuses a malformed block
+    with ``FLX-3105``. What an entry holds is read where the contract is known. A YAML null
+    declares none, as a null namespace does.
+    """
+    declared = _declared_block(simulation, IDENTIFIERS_KEY, where)
+    if declared is None:
+        return {}
+    block, emitted, located = declared
+    return read_identifiers_block(block, emits=emitted, where=located, code=FLX_3105)
+
+
 def declared_overlay(simulation: Mapping[str, Any], *, where: str = "") -> Optional[Overlay]:
     """The profile overlay *simulation* declares, or ``None`` when it declares none (ADR 0030 section 7).
 
@@ -2265,6 +2290,7 @@ def _require_namespace(simulation: Mapping[str, Any], simulation_id: str) -> Non
     declared_within(simulation, where=simulation_id)
     declared_rates(simulation, where=simulation_id)
     declared_overlay(simulation, where=simulation_id)
+    declared_identifiers(simulation, where=simulation_id)
     declared_consumers(simulation, where=simulation_id)
     declared_responses(simulation, where=simulation_id)
     declared_conditions(simulation, where=simulation_id)
@@ -2489,6 +2515,13 @@ def resolve_emit(loaded: LoadedBundle, *, simulation_id: str, emit_index: int = 
         extension, declared_generators(simulation, where=simulation_id), expose_id=expose_id
     )
     extension = _with_overlay(extension, declared_overlay(simulation, where=simulation_id))
+    extension = _with_identifiers(
+        extension,
+        declared_identifiers(simulation, where=simulation_id),
+        expose=expose,
+        expose_id=expose_id,
+        where=where,
+    )
     _check_consumers_and_responses(
         loaded,
         simulation,
@@ -3434,6 +3467,31 @@ def _with_overlay(
     return {**(extension or {}), OVERLAY_KEY: member}
 
 
+def _with_identifiers(
+    extension: Optional[Mapping[str, Any]],
+    listed: Mapping[str, Mapping[str, Any]],
+    *,
+    expose: Mapping[str, Any],
+    expose_id: str,
+    where: str,
+) -> Optional[Mapping[str, Any]]:
+    """*extension* with the emit's formatted columns bound into it, for ``H`` (ADR 0030 section 1).
+
+    The member is added only to an emit the Simulation lists a column of, so every other emit, and
+    every bundle that lists none, hashes as before.
+    """
+    entries = identifier_entries_of(
+        listed.get(nfc(expose_id)),
+        expose,
+        where=f"{where}: extensions[{EXTENSION_NAMESPACE!r}].{IDENTIFIERS_KEY}[{expose_id!r}]",
+        code=FLX_3105,
+    )
+    member = identifiers_bound_into_h(entries)
+    if member is None:
+        return extension
+    return {**(extension or {}), IDENTIFIERS_KEY: member}
+
+
 def _canonicalisation_note(contract_path: Path, declared_digest: str) -> str:
     """Say so when the declared digest is the reference validator's, not ours.
 
@@ -3495,7 +3553,8 @@ def _refuse_kernel2_keys(simulation: Mapping[str, Any], *, where: str) -> None:
     Read off the raw document, so a run on kernel 0.1.0 is told the kernel before anything
     checks what the declaration holds: a malformed ``rates``, or a ``within`` with no lifetime
     to follow, is the same refusal. The keys are ``rates``, ``hiddenColumns``, ``hidden``,
-    ``lifetimes`` and ``within`` (ADR 0024 section 1, ADR 0025 section 2).
+    ``lifetimes`` and ``within`` (ADR 0024 section 1, ADR 0025 section 2), and ``identifiers``
+    (ADR 0030 section 1).
     """
 
     def refuse(subject: str, key: str) -> FluxError:
@@ -3520,11 +3579,19 @@ def _refuse_kernel2_keys(simulation: Mapping[str, Any], *, where: str) -> None:
         return f"emit {nfc(emit)!r}" if emit is not None else "the Simulation"
 
     blocks: Dict[str, Any] = {
-        key: _namespace_value(simulation, key) for key in (RATES_KEY, LIFETIMES_KEY, WITHIN_KEY)
+        key: _namespace_value(simulation, key)
+        for key in (RATES_KEY, LIFETIMES_KEY, WITHIN_KEY, IDENTIFIERS_KEY)
     }
     emits = _namespace_value(simulation, _EMITS_KEY)
     per_emit = emits.items() if isinstance(emits, Mapping) else ()
-    for key in (RATES_KEY, HIDDEN_COLUMNS_KEY, HIDDEN_KEY, LIFETIMES_KEY, WITHIN_KEY):
+    for key in (
+        RATES_KEY,
+        HIDDEN_COLUMNS_KEY,
+        HIDDEN_KEY,
+        LIFETIMES_KEY,
+        WITHIN_KEY,
+        IDENTIFIERS_KEY,
+    ):
         if key in blocks:
             if blocks[key]:
                 raise refuse(named(blocks[key]), key)

@@ -301,6 +301,42 @@ path is read only for an expose declared under `generators`, and its tag `plugin
 section 6 uses, so it is an additive path in the sense of section 12: a bundle that declares no plugin draws nothing
 on it and keeps every digest. Kernel `0.1.0` derives no such seed and refuses the declaration (`FLX-3105`).
 
+### 6.4 Identifiers that follow a format
+
+A column the Simulation lists under `identifiers` (ADR 0030, SEAM-FIDELITY-SPEC section 2) takes its values from the
+patterns of its contract's `identifierFormat`, in place of section 6.1's digits and of the identifier key layout of
+KERNEL-SPEC §8.2. Each alternative of the format gives one pattern per prefix, in order. A pattern's **label** is its
+prefix in mask syntax, a backslash before each `9`, `A`, `X` and backslash of it, then its mask, so a label is itself a
+mask: the prefix `LEGACY-` before the mask `A9-99AA` is `LEG\ACY-A9-99AA`.
+
+A pattern of `d` nines, `a` letters and `x` alphanumerics holds `D = 10^d * 26^a * 36^x` values. A number `v < D` is
+written in the mask's mixed radix, the last symbol least significant: a `9` takes `0` to `9`, an `A` takes `A` to `Z`,
+an `X` takes `0` to `9` then `A` to `Z`, and a literal stands for itself.
+
+Over `n` rows (the emit's after `--scale`; for a history's natural entity, its entities), with `share_g` the exact share
+of pattern `g`:
+
+```text
+c_g   = the largest-remainder rounding of n * share_g, a tie to the earlier pattern
+j     = permute/2(K_rows, n, i)                      the position of row i
+g     = the pattern whose run of c_g positions, in pattern order, holds j;  r = j - start_g
+value = the pattern's prefix, then permute/2(K_g, D_g, r) written in its mask
+K     = sha256(b"flux-gen/2" + NUL + H_bytes + NUL + key_label(path))
+path  = ("sim", sim_id, "gen", exposeId, "row", i, "rule", R)
+R     = the canonical JSON of ["format", column, "rows"] for K_rows,
+        and of ["format", column, "pattern", label] for K_g
+```
+
+`K` is the whole 32-byte digest, which `permute/2` takes. Both maps are permutations and no two patterns share a value,
+so no two rows do. The keys read `H` and the column, never the seed, so nothing is drawn and the column holds still
+across a sweep, as section 6.1's does. A pattern whose `c_g` exceeds its `D_g`, or whose `D_g` exceeds `2^256`, is
+refused before a row is made (`FLX-3422`). The label `["format", ...]` is new and only the `identifiers` key reads it,
+so section 12 holds: a bundle without the key keeps every byte. Kernel `0.1.0` refuses the key (`FLX-3105`).
+
+A clone (section 8.8) makes no new value of a format, whose counts are dealt over genesis's rows: a history whose
+natural key follows one goes on with its entities' keys, and a stream whose own key follows one is refused
+(`FLX-3403`).
+
 ## 7. `permute/2` (replaces the round function of KERNEL-SPEC §4.1)
 
 The split, the four alternating Feistel rounds and cycle walking of KERNEL-SPEC §4.1 hold. Only the round function
@@ -1175,6 +1211,7 @@ of a column a key of its own.
 | File | What it pins |
 |---|---|
 | `tests/vectors/kernel2-streams-vectors.json` | Philox4x64-10 blocks, Random123's three among them; the run root; the key label, ordinals, key, counters and blocks of a path of every canonical shape and of a generator cell; `bounded` with every attempt's word, rejections included; `bernoulli`, `categorical` and `permutation`; `poisson` at thresholds spread over each table; `permute/2` images with the `flux-key/2` label parts of their key; generated and seed-tree identifiers; a generator plugin's seed (section 6.3); `uniform` foreign-key picks at draw index 0 and 1. |
+| `tests/vectors/kernel2-streams-vectors.json`, `formattedIdentifiers` | Section 6.4's formatted identifiers: the rows key, each pattern's key and the values of the first rows, for a pattern at its capacity, three patterns with an escaped prefix, a tie, a pattern with no share, and spaces past `2^63` and `2^128`. |
 | `tests/vectors/kernel2-streams-vectors.json`, `countedLayouts` | Section 8.1's counted layouts: the path's key label and key, `e`, `sigma` for every rank, the slot values, the expected counts as exact fractions and the counts per parent row with their offsets, and the parent of the first, the last and a run boundary child row; with no shape, with bins and a minimum, with levels whose slot values total the child rows, with a parent condition, with a hook alone, with a hook and tied expected counts under a shape, with a constant hook, whose counts equal the shape's alone, and with three `one_to_one` layouts, one whose allotment the cap moves from a parent of class `1` to one of class `0`, one the cap leaves as the allotment, and one under a hook that moves two spare children by `y`. |
 | `tests/vectors/kernel2-streams-vectors.json`, `exactAllocations` | Section 8.3's exact allocations: the path's key label and key, the class weights as exact fractions, the counts and first slots per class, and the slot and class of rows; four levels over 26 rows, the same with a `nullFraction` (a NULL class), four bins over 1000 rows (chosen rows only), and a column given the first one, with the parent class and child class of every row, the group sizes and the count of every pair of a parent class and a child class. |
 | `tests/vectors/kernel2-history-vectors.json` | Section 8.4's and 8.5's paths: each path's key label, key, counters and blocks; the layouts, chains, fits, ended entities and reasons of chosen entries, and the derived counts and allotments of chosen projections. |

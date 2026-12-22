@@ -56,6 +56,7 @@ from flux_engine.seam.dates import LIFETIMES_KEY, RATES_KEY, WITHIN_KEY
 from flux_engine.seam.facts import FACTS_KEY
 from flux_engine.seam.hidden import HIDDEN_COLUMNS_KEY, HIDDEN_KEY
 from flux_engine.seam.history import HISTORY_KEY
+from flux_engine.seam.identifiers import IDENTIFIERS_KEY
 from flux_engine.seam.links import LINKS_KEY
 from flux_engine.seam.overlay import OVERLAY_KEY
 from flux_engine.seam.projections import PROJECTION_KEYS, PROJECTS_KEY
@@ -422,6 +423,11 @@ def strip_excluded(value: Mapping[str, Any], *, keep_facts: bool = False) -> Dic
             # An overlay is read by `plan` and `verify` and changes no row and no committed
             # state (ADR 0030 section 7), so ``G`` is blind to the member as well.
             continue
+        elif key == IDENTIFIERS_KEY:
+            # A format decides how an identifier is written, from ``H`` and the row, and no
+            # committed statistic depends on it (ADR 0030 section 1), so ``G`` is blind to the
+            # member as well.
+            continue
         elif key == LINKS_KEY:
             # A link's condition decides rows after the statistics are drawn, and no committed
             # state depends on it (ADR 0022 section 5), so ``G`` is blind to the member as well.
@@ -477,7 +483,7 @@ def reusable_extension(
     """The extension entry ``G`` is taken over: ``None`` when it held only bound declarations.
 
     An emit whose only extension entries are the facts, links, bridges, associations, counts,
-    copies, history, projection, asOf, overlay, conditions, hidden, hiddenColumns, lifetimes, within
+    copies, history, projection, asOf, overlay, identifiers, conditions, hidden, hiddenColumns, lifetimes, within
     and rates members (:func:`strip_excluded` drops them) has no extension as far as ``G`` is
     concerned, so its ``G`` is the one it had before the Simulation declared them.
     """
@@ -495,6 +501,7 @@ def reusable_extension(
         *PROJECTION_KEYS,
         ASOF_KEY,
         OVERLAY_KEY,
+        IDENTIFIERS_KEY,
         HIDDEN_KEY,
         HIDDEN_COLUMNS_KEY,
         LIFETIMES_KEY,

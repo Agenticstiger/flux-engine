@@ -1,0 +1,15 @@
+### Added
+
+- A string identifier can follow the `identifierFormat` its contract declares. List the column
+  under the new `identifiers` key of a Simulation, with the share of rows each pattern takes, and
+  its values match the format and never repeat. Foreign keys, histories and their projections hold
+  the same keys. `verify` holds every value of a listed column to its format, and reports a
+  declared format that no Simulation lists. A bundle without the key keeps every byte. Kernel
+  0.2.0 only (ADR 0030, KERNEL-SPEC-2 section 6.4).
+- `FLX-3422` refuses, at `plan`, a pattern with fewer values than the rows its share gives it.
+
+### Changed
+
+- `fluxsim init` lists every identifier column whose contract declares an `identifierFormat`, at
+  equal shares, so a new bundle of such a contract generates those columns in their format instead
+  of as 32 hex digits. A contract without a format gives the bundle it gave before.
