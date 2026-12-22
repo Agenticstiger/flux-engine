@@ -15,11 +15,16 @@
       "where": "Linux x64 (CPU, emulated in Docker on arm64), llama-server build 13368, --jinja",
       "benign": 0.5417,
       "hostile": 0.2083
+    },
+    {
+      "where": "Linux x64 (CPU), GitHub-hosted ubuntu-latest runner, llama-server build 13368, --jinja",
+      "benign": 0.4583,
+      "hostile": 0.1667
     }
   ],
   "margin": 0.05,
   "threshold": {
-    "benign": 0.49,
-    "hostile": 0.16
+    "benign": 0.41,
+    "hostile": 0.12
   }
 }
