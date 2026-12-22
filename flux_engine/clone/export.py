@@ -17,9 +17,11 @@ copied as they are, except these:
 * each continued history's emit is its versions table as of tick ``N``, built from the rows the
   generator makes for the recorded history: each step the clone took is replayed on them (the closes
   and opens ``version_deltas`` gives), the entities stay contiguous, and an entity's new versions
-  follow its recorded ones. Before anything is written two checks are made: the unchanged rows render
-  to the recorded history emit byte for byte, and the table rendered decodes to the versions table
-  the verification checked the clone's windows against;
+  follow its recorded ones. A version the clone added takes the surrogate key of its place among the
+  rows the history gains (:func:`inserted_keys`). Before anything is written two checks are made: the
+  unchanged rows render to the recorded history emit byte for byte, and the table rendered decodes to
+  the versions table the verification checked the clone's windows against, which numbers no added
+  version;
 * the seam attestation of each changed emit (``synthetic.rows`` and ``synthetic.outputDigest``);
 * ``plan.json``, which gains a top-level ``clone`` member (``cloneId``, ``through``, ``head``, the
   leaf format and ``genesis``, the run digest of the recorded run the clone continues), so its
@@ -57,8 +59,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 from flux_engine.clone import leaf as leaf_mod
-from flux_engine.clone.continuation import END_CLOSE
-from flux_engine.clone.deltas import CLOSE, version_deltas
+from flux_engine.clone.continuation import END_CLOSE, Step, advance
+from flux_engine.clone.deltas import CLOSE, INSERT, version_deltas
 from flux_engine.clone.directory import (
     CloneDirectory,
     _missing_ancestors,
@@ -66,7 +68,9 @@ from flux_engine.clone.directory import (
     make_private_folder,
 )
 from flux_engine.clone.gc import safe_folder
+from flux_engine.clone.keys import VERSION, continued_key
 from flux_engine.clone.leaf import LEAF_FORMAT, LeafError, StreamTick
+from flux_engine.clone.plan_lines import key_rule_of
 from flux_engine.clone.run import CloneError, _Stream
 from flux_engine.clone.verify import (
     _DEFAULT_STATE,
@@ -110,6 +114,7 @@ __all__ = [
     "ExportReport",
     "export_clone",
     "genesis_rows",
+    "inserted_keys",
     "render_history",
 ]
 
@@ -239,8 +244,66 @@ def _check_laid_out(pair: _Pair, rows: int) -> None:
         raise _not_laid_out(pair.history_id)
 
 
-def _replay_entity(pair: _Pair, chain: List[List[Any]], steps: Sequence[Any]) -> None:
-    """Replay one entity's *steps* on its *chain* of rows: a close sets the end, an open adds a version."""
+def _steps_through(pair: _Pair, last: int) -> List[Step]:
+    """Every step the clone's entities take that starts at or before *last*, in the chain's unit.
+
+    The steps put in the table, those that wait on a lag to be recorded, and those an entity takes
+    after one that waits, which the clone has not come to yet. They read the seed and the law alone,
+    so they are the steps the clone will take.
+    """
+    found: List[Step] = [step for steps in (pair.applied or {}).values() for step in steps]
+    found.extend(step for waiting in pair.queue.values() for _, step in waiting)
+    for cursor in pair.stream.cursors.values():
+        step, steps = advance(pair.stream.cont, cursor.steps)
+        while step is not None and step.start <= last:
+            found.append(step)
+            step, steps = advance(pair.stream.cont, steps)
+    return [step for step in found if step.start <= last]
+
+
+def inserted_keys(pair: _Pair) -> Tuple[Optional[str], Dict[Tuple[int, int], Any]]:
+    """The history's surrogate key column and its value on each version the clone added, by entity and version.
+
+    KERNEL-SPEC-2 section 8.8 numbers the rows a history gains by start, entity, then version, with no
+    lag: the one at place ``p`` is row ``N + p``, ``N`` the recorded rows, and takes that row's key. The
+    place counts every version that starts before it, exported or still waiting on its lag, so a
+    version has the same key in every export that holds it. A history keyed by its entity and start
+    has no such column, and gives ``None``.
+    """
+    rule = key_rule_of(pair.history_id, pair.stream.history_outcome)
+    if rule.kind == VERSION:
+        return None, {}
+    entry = pair.stream.cont.entry
+    starts = [
+        delta.at
+        for steps in (pair.applied or {}).values()
+        for step in steps
+        for delta in version_deltas(entry, step)
+        if delta.action == INSERT
+    ]
+    inserts = sorted(
+        (delta.at, delta.entity, delta.version)
+        for step in (_steps_through(pair, max(starts)) if starts else ())
+        for delta in version_deltas(entry, step)
+        if delta.action == INSERT
+    )
+    return rule.columns[0], {
+        (entity, version): continued_key(rule, place)[0]
+        for place, (_, entity, version) in enumerate(inserts)
+    }
+
+
+def _replay_entity(
+    pair: _Pair,
+    chain: List[List[Any]],
+    steps: Sequence[Any],
+    key: Optional[str],
+    keys: Mapping[Tuple[int, int], Any],
+) -> None:
+    """Replay one entity's *steps* on its *chain* of rows: a close sets the end, an open adds a version.
+
+    A version that is added takes its own key in the column *key*, from *keys* (:func:`inserted_keys`).
+    """
     stream = pair.stream
     entry, kind = stream.cont.entry, pair.kind
     position = stream.position
@@ -257,6 +320,8 @@ def _replay_entity(pair: _Pair, chain: List[List[Any]], steps: Sequence[Any]) ->
             made[start_at] = unit_value(kind, delta.at)
             made[end_at] = open_value
             _set_version_values(made, pair, delta)
+            if key is not None:
+                made[position[key]] = keys[(delta.entity, delta.version)]
             chain.append(made)
 
 
@@ -278,13 +343,16 @@ def _set_version_values(row: List[Any], pair: _Pair, delta: Any) -> None:
         row[position[column]] = value
 
 
-def _versions_table(pair: _Pair) -> List[List[Any]]:
+def _versions_table(
+    pair: _Pair, key: Optional[str], keys: Mapping[Tuple[int, int], Any]
+) -> List[List[Any]]:
     """The history's versions table as of the clone's last tick, in the generator's cell values.
 
     Each entity's recorded versions are the rows the generator makes for them. Each step the clone
     took is replayed as :meth:`_Pair._apply_step` replays it on the decoded table: a close sets the
     last version's end, an open copies the last version and sets its start, its open end, its tracked
-    levels and the values the end entry sets.
+    levels and the values the end entry sets. An added version also takes its own key in the column
+    *key*, from *keys*, which the decoded table does not have.
     """
     base = genesis_rows(pair.stream)
     offsets, counts = pair.stream.chain.versions.offsets, pair.stream.chain.versions.counts
@@ -294,8 +362,28 @@ def _versions_table(pair: _Pair) -> List[List[Any]]:
     for entity in range(len(offsets)):
         first = int(offsets[entity])
         chain = base[first : first + int(counts[entity])]
-        _replay_entity(pair, chain, steps.get(entity, ()))
+        _replay_entity(pair, chain, steps.get(entity, ()), key, keys)
         table.extend(chain)
+    return table
+
+
+def _verified_table(
+    pair: _Pair, names: Sequence[str], key: Optional[str], decoded: Sequence[Mapping[str, Any]]
+) -> List[Dict[str, Any]]:
+    """The versions table the clone was verified against, in the columns *names*.
+
+    It copies an entity's surrogate key onto each version the clone added, since no line of a verify
+    reads it. Those cells are taken from the table as built (*decoded*), so every other cell is
+    compared, and so is the key of each recorded version.
+    """
+    counts = pair.stream.chain.versions.counts
+    table: List[Dict[str, Any]] = []
+    for entity, natural in enumerate(pair.keys):
+        for version, row in enumerate(pair.chains[natural]):
+            held = {name: row.get(name) for name in names}
+            if key is not None and version >= int(counts[entity]) and len(table) < len(decoded):
+                held[key] = decoded[len(table)].get(key)
+            table.append(held)
     return table
 
 
@@ -317,7 +405,8 @@ def _history_emits(held: Regenerated, recorded: RunLayout) -> Dict[str, bytes]:
                 f"the history {printable(history_id)} generated again is not the recorded run's "
                 "emit, so its versions are not exported"
             )
-        data = render_history(pair.stream, _versions_table(pair))
+        key, keys = inserted_keys(pair)
+        data = render_history(pair.stream, _versions_table(pair, key, keys))
         names = _columns_of(recorded, history_id)
         decoded = stored_rows(
             pair.model_history,
@@ -325,10 +414,7 @@ def _history_emits(held: Regenerated, recorded: RunLayout) -> Dict[str, bytes]:
             names,
             [json.loads(line) for line in json_lines(data.decode("utf-8")) if line],
         )
-        table = [
-            {name: row.get(name) for name in names} for key in pair.keys for row in pair.chains[key]
-        ]
-        if decoded != table:
+        if decoded != _verified_table(pair, names, key, decoded):
             raise CloneExportError(
                 f"the history {printable(history_id)} as built is not the versions table the clone "
                 "was verified against, so it is not exported"

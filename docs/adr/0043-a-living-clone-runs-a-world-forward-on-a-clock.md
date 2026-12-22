@@ -652,3 +652,17 @@ This replaces what the amendment on verify says of the privacy receipt.
   fails now refuses them too (`FLX-3407`), with the message naming the receipt.
 - **Not changed.** No tick, leaf, head, plan or run digest, and no error code. `verify` still takes no lock and writes
   no file.
+
+## Amendment of 2026-12-22: the key of an exported version
+
+- An export copied the surrogate key of an entity's version before onto each version the clone added, so several rows of an
+  exported history had one primary key. Each now takes the key KERNEL-SPEC-2 section 8.8 gives it: the rows a history gains
+  go by start, entity, then version, and the one at place `p` takes the key of row `N + p`.
+- The place counts every version that starts before it, one still waiting on its lag included, so a version has the same key
+  in every export that holds it. An export of a fork has the keys of the clone it was made from until the fork takes an
+  entry of its own: from then on the two gain different rows, and each numbers its own.
+- A version whose row is past the room of its key is refused (`FLX-3403`), as section 8.8 refuses any continued row there.
+- `verify` numbers no added version, and none of its lines reads that key. So the export's check that its table is the one the
+  clone was verified against compares every cell but the key of an added version.
+- The run id of an export comes from its plan, which names no key: an export made again has the run id it had, with other
+  bytes and another run digest.

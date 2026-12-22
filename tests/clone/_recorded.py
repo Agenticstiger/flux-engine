@@ -149,17 +149,22 @@ def chained(
     return run
 
 
-def events_key_type(kind: str) -> Dict[str, Any]:
-    """The events emit's primary key ``event_id`` declared as *kind* (``STRING`` or ``UUID``)."""
+def key_type(emit: str, name: str, kind: str) -> Dict[str, Any]:
+    """The primary key *name* of *emit* declared as *kind* (``INT``, ``STRING`` or ``UUID``)."""
 
     def contract(document: Dict[str, Any]) -> None:
         for item in document["exposes"]:
-            if item["exposeId"] == EVENTS:
+            if item["exposeId"] == emit:
                 for column in item["contract"]["schema"]:
-                    if column["name"] == "event_id":
+                    if column["name"] == name:
                         column["type"] = kind
 
     return {"contract": contract}
+
+
+def events_key_type(kind: str) -> Dict[str, Any]:
+    """The events emit's primary key ``event_id`` declared as *kind* (``STRING`` or ``UUID``)."""
+    return key_type(EVENTS, "event_id", kind)
 
 
 def events_column(
