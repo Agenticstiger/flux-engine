@@ -56,6 +56,11 @@ _PAIRS: Dict[str, Any] = {
     "validate_grades": validate_grades_stage,
 }
 
+#: The keywords a facade callable sets itself and does not offer, by stage, each with its value.
+#: ``apply`` holds a recorded plan to its generator digests (``FLX-2126``) whenever it generates the
+#: rows: the stage function leaves the check to its caller, and a host has no way to turn it off.
+_SET_BY_THE_FACADE: Dict[str, Dict[str, Any]] = {"apply": {"check_generator_digests": True}}
+
 
 def _keywords(fn: Any) -> Set[str]:
     return {
@@ -98,11 +103,33 @@ def test_every_stage_has_a_facade_callable() -> None:
 @pytest.mark.unit
 @pytest.mark.parametrize("stage", sorted(_PAIRS))
 def test_every_stage_keyword_has_a_facade_counterpart(stage: str) -> None:
-    """No keyword is offered by the stage and withheld by the facade."""
-    stage_keywords = _keywords(_PAIRS[stage]) - {"precomputed"}
+    """No keyword is offered by the stage and withheld by the facade, but those the facade sets."""
+    stage_keywords = (
+        _keywords(_PAIRS[stage]) - {"precomputed"} - set(_SET_BY_THE_FACADE.get(stage, ()))
+    )
     facade_keywords = _keywords(getattr(engine, stage))
     missing = sorted(stage_keywords - facade_keywords)
     assert missing == [], f"engine.{stage} does not forward: {missing}"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("stage", sorted(_SET_BY_THE_FACADE))
+def test_a_keyword_the_facade_does_not_offer_is_one_it_passes(
+    stage: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stage takes the keyword, the facade does not offer it, and every call passes its value."""
+    passed: Dict[str, Any] = {}
+
+    def record(**kwargs: Any) -> StageResult:
+        passed.update(kwargs)
+        raise ValueError("recorded")
+
+    monkeypatch.setattr(engine, f"_{stage}_stage", record)
+    asyncio.run(getattr(engine, stage)(tmp_path))
+    for name, value in _SET_BY_THE_FACADE[stage].items():
+        assert name in _keywords(_PAIRS[stage])
+        assert name not in _keywords(getattr(engine, stage))
+        assert passed[name] is value
 
 
 @pytest.mark.unit

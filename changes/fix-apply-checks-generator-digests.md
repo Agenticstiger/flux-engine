@@ -1,0 +1,3 @@
+### Fixed
+
+- When `fluxsim apply --run-id` generates the rows of a recorded plan, it now refuses a plan whose `generatorDigest` for an emit is not the one this engine works out for it, with the new `FLX-2126`, before it writes the run. Rows that `fluxsim plan` staged, and a committed run that is kept, are taken as they are. Before, a plan recorded by an engine whose generator had since moved without a plan-era key could be written out again with other rows and no word, and only `fluxsim replay --assert-digest` showed it. A recorded plan is built under its own era, so a plan made before a plan-era key keeps its digests, and `fluxsim replay` is unchanged: it reports a moved run as `FLX-2106`.

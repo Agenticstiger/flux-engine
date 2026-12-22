@@ -117,3 +117,13 @@ Having `apply` look for a cached execution by digest anywhere in the state
 directory would let one run's rows be committed under another's name. Making
 `plan` write the whole run directory and `apply` only the receipt would leave a
 run directory that looks applied before it is.
+
+## Amendment 2026-12-22
+
+When `apply --run-id` generates the rows of a recorded plan, it holds the plan to the `generatorDigest` it recorded for each emit. The generator plan is built again under the plan's own era, which is the plan-era keys of `plan.json`, so a recorded plan is built as it was made and works out the digest it recorded. A recorded digest that is not the one this engine works out means the engine moved in a way no plan-era key covers, and applying the plan could write other rows with no word. `apply` now refuses it before it writes the run (`FLX-2126`), naming the emit and both digests. The check covers every emit, a hidden table included.
+
+The digest is of the generator plan's document, so a plan-era key moves it only where what the key decides is in that document. `versionCounts` is, for a history with a `versions` shape, so a plan made after that key has digests that differ from an older plan of the same bundle. `historyEndShare`, which says how the engine allots an `end` share, is not part of the history's own document; it moves the digest of a projected emit whose number of rows follows from how many entities end. `maxRows` and `lineageNames` change no row and are not in it. `apply` reads each key from the plan, so the plan runs under its own value either way. For the same reason this check does not see a change in how the engine draws, or in how it applies such a key, that leaves the document alone; `replay --assert-digest` does.
+
+These are not held to a digest: a plan that records none for an emit, which is a plan from before the member; rows that `plan` staged, which `apply` commits as they were made with the plan; and a committed run that `apply` keeps.
+
+`fluxsim apply` and the engine's `apply` make the check, and no other caller does: the function that applies a plan takes it as an option that is off, as every caller before it had. `replay` exists to report a run that moved, as `FLX-2106`, and a replay that refused first would hide which components moved; a clone start generates a recorded run again and compares its run digest itself, and a forecast applies a plan it has just made and compares no digest. The four recorded fixture plans, which are of kernel 0.2.0 and of two plan eras, still apply, and so does a plan of kernel 0.1.0, whose generator is the first version.

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, TypeGuard, Union
 
@@ -87,6 +88,7 @@ from flux_engine.stages.errors import (
     FLX_2102,
     FLX_2109,
     FLX_2110,
+    FLX_2126,
     ColumnProvenanceMoved,
     InputDigestMoved,
     KernelNotImplemented,
@@ -291,6 +293,52 @@ def load_recorded_plan(layout: RunLayout) -> Dict[str, Any]:
     plan_lineage_names(document)
     require_plan_shortfalls(document)
     return document
+
+
+#: What a recorded ``generatorDigest`` looks like: quoted whole in a refusal, where any other text is cut.
+_DIGEST_TEXT = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def require_generator_digests(
+    plan_document: Mapping[str, Any], result: "_pipeline.PipelineResult"
+) -> None:
+    """Refuse (``FLX-2126``) a recorded plan whose generator digest this engine does not work out.
+
+    Each emit of a recorded plan, a hidden table included, names, under ``generator``, the ``generatorDigest`` of the plan the
+    generator drew its rows from. *result* was made under the plan's own era, so the digest of its
+    generator plan is the recorded one unless the engine moved without a plan-era key. The digest is
+    of the plan document: a change in how the engine draws that leaves the document alone is not
+    seen here, and ``replay --assert-digest`` shows it. A plan that records none for an emit, which
+    is a plan from before the member, and an emit with no generator plan are not checked. ``apply``
+    asks this once the rows are generated and before it writes the run.
+    """
+    emits = plan_document.get("emits")
+    if not isinstance(emits, Mapping):
+        return
+    everyone: List[Union[_pipeline.EmitOutcome, _pipeline.HiddenOutcome]] = [
+        *result.emits,
+        *result.hidden_emits,
+    ]
+    for outcome in everyone:
+        if outcome.plan is None:
+            continue
+        entry = emits.get(outcome.resolved.expose_id)
+        generator = entry.get("generator") if isinstance(entry, Mapping) else None
+        recorded = generator.get("generatorDigest") if isinstance(generator, Mapping) else None
+        if not isinstance(recorded, str):
+            continue
+        worked_out = outcome.plan.digest().value
+        if recorded != worked_out:
+            # A digest is quoted whole; anything else in a plan that was edited is cut and written out.
+            shown = recorded if _DIGEST_TEXT.fullmatch(recorded) else _short_repr(recorded)
+            raise FluxError(
+                FLX_2126,
+                f"the recorded plan names generator digest {shown} for "
+                f"{outcome.resolved.expose_id!r}, and this engine works out {worked_out}: the "
+                "engine moved in a way the plan's era does not cover, so applying it could write "
+                "other rows; plan again with this engine, or run the plan with the engine that "
+                "recorded it",
+            )
 
 
 def plan_kernel(plan_document: Mapping[str, Any]) -> Kernel:
@@ -715,6 +763,7 @@ def apply(
     allow_generators: Sequence[str] = (),
     generator_path: Optional[Path] = None,
     max_rows: Optional[int] = None,
+    check_generator_digests: bool = False,
     on_event: Optional[EventSink] = None,
 ) -> StageResult:
     """Apply the plan at ``<state_dir>/runs/<run_id>/plan.json``.
@@ -774,6 +823,15 @@ def apply(
     another *simulation_id* or *zone* than the stage was made with, *strict_coverage*, or a *shard*
     (the stage holds the whole run) is refused (``FLX-3123``).
 
+    *check_generator_digests* refuses (``FLX-2126``) a recorded plan whose ``generatorDigest`` of an
+    emit is not the one this engine works out for it, before the run is written
+    (:func:`require_generator_digests`). It is made when this call generates the rows: rows staged
+    by ``plan``, and a committed run that is kept, are taken as they are. It is off, which is what
+    every caller before it had: ``fluxsim apply`` and the engine's ``apply`` ask for it. These do
+    not: ``replay``, which exists to report a run that moved as ``FLX-2106``; a clone start, which
+    generates a recorded run again and compares its run digest itself; and ``run`` and a forecast,
+    which apply a plan they have just made.
+
     *on_event* is called with each progress event of this stage, in order, from this thread
     (:mod:`flux_engine.stages.progress`); it is outside every digest, and an exception it raises
     stops the stage.
@@ -801,6 +859,7 @@ def apply(
             allow_generators=allow_generators,
             generator_path=generator_path,
             max_rows=max_rows,
+            check_generator_digests=check_generator_digests,
         ),
         subject=simulation_id,
     )
@@ -827,6 +886,7 @@ def _checked_apply(
     allow_generators: Sequence[str],
     generator_path: Optional[Path],
     max_rows: Optional[int],
+    check_generator_digests: bool,
 ) -> StageResult:
     """The body of :func:`apply`, every return and raise of it inside the stage's own events."""
     if sink is None and sink_options:
@@ -868,6 +928,7 @@ def _checked_apply(
                 allow_generators=allow_generators,
                 generator_path=generator_path,
                 max_rows=max_rows,
+                check_generator_digests=check_generator_digests,
             ),
         ),
     )
@@ -966,6 +1027,7 @@ def _apply(
     allow_generators: Sequence[str],
     generator_path: Optional[Path],
     max_rows: Optional[int] = None,
+    check_generator_digests: bool = False,
 ) -> StageResult:
     if run_id is not None and profile is not None:
         return StageResult(stage="apply", exit_code=2, stderr=_PROFILE_NEEDS_A_FRESH_PLAN)
@@ -1170,6 +1232,18 @@ def _apply(
             stderr=str(moved_error),
             error_code=moved_error.code.code,
         )
+
+    if check_generator_digests:
+        try:
+            require_generator_digests(plan_document, result)
+        except FluxError as error:
+            return StageResult(
+                stage="apply",
+                exit_code=1,
+                _artifacts={"code": error.code.code},
+                stderr=str(error),
+                error_code=error.code.code,
+            )
 
     # Governance (ADR 0020): the minimum grade a column's sensitivity sets is checked here too,
     # against the grade the plan records, so a plan from an engine that did not check, an
