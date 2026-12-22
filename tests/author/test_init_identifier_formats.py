@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from pathlib import Path
@@ -20,6 +19,8 @@ from flux_engine.cli._init import run_init
 from flux_engine.seam.identifiers import patterns_of
 from flux_engine.seam.resolve import FLX_3105
 from flux_engine.stages.run import run
+
+from ._written import bundle_digests, simulation_of
 
 pytestmark = pytest.mark.integration
 
@@ -44,8 +45,7 @@ def _init(target: Path, contract: Path = CONTRACT) -> Any:
 
 
 def _space(bundle: Path) -> Dict[str, Any]:
-    text = (bundle / "simulation.flux.yml").read_text(encoding="utf-8")
-    found: Dict[str, Any] = yaml.safe_load(text)["extensions"][NAMESPACE]
+    found: Dict[str, Any] = simulation_of(bundle)["extensions"][NAMESPACE]
     return found
 
 
@@ -72,12 +72,7 @@ def _edited(tmp_path: Path, change: Any) -> Path:
 
 
 def test_the_files_init_writes_are_the_pinned_ones(bundle: Path) -> None:
-    found = {
-        str(path.relative_to(bundle)): hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in sorted(bundle.rglob("*"))
-        if path.is_file()
-    }
-    assert found == WRITTEN
+    assert bundle_digests(bundle.parent) == WRITTEN
 
 
 def test_every_identifier_that_declares_a_format_is_listed_at_equal_shares(bundle: Path) -> None:

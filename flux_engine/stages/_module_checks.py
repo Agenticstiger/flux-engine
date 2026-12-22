@@ -778,11 +778,8 @@ def _plan_formats(
     if emit.is_reference:
         return
     listed = frozenset((emit.extension or {}).get(IDENTIFIERS_KEY) or ())
-    try:
-        checks = format_checks(emit.expose, listed, where=expose_id, code=FLX_3105)
-    except FluxError as error:
-        notes.append(f"{expose_id}: its identifier formats cannot be read ({error.code.code})")
-        return
+    checks, unread = format_checks(emit.expose, listed, where=expose_id, code=FLX_3105)
+    notes.extend(unread)
     if not checks:
         return
     if expose_id not in emitted or not is_regular_file(layout.emit_path(expose_id)):

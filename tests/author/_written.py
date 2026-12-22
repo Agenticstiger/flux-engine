@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Mapping
 
+import yaml
+
 from flux_engine.seam.resolve import load_bundle, resolve_all_emits
 from flux_engine.stages.apply import apply
 from flux_engine.stages.plan import plan
@@ -26,6 +28,14 @@ def generated(namespace: Mapping[str, Any]) -> Dict[str, Any]:
     found = dict(namespace)
     for key in ("parameters", "unused", "profile"):
         found.pop(key, None)
+    return found
+
+
+def simulation_of(bundle: Path) -> Dict[str, Any]:
+    """The Simulation document ``init`` wrote in the directory *bundle*."""
+    found: Dict[str, Any] = yaml.safe_load(
+        (bundle / "simulation.flux.yml").read_text(encoding="utf-8")
+    )
     return found
 
 

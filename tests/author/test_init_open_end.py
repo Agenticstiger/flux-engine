@@ -44,6 +44,7 @@ from flux_engine.seam.contract import LogicalKind
 from flux_engine.stages.apply import apply
 from flux_engine.stages.plan import plan
 
+from ._written import simulation_of
 from .test_history_init import NAMESPACE, _bins, _levels, _metrics, _ms, _profile
 from .test_init_history_file import HISTORY_FILE
 
@@ -230,14 +231,12 @@ def _init(
 
 
 def _emits(tmp_path: Path) -> Dict[str, Any]:
-    text = (tmp_path / "bundle" / "simulation.flux.yml").read_text(encoding="utf-8")
-    found: Dict[str, Any] = yaml.safe_load(text)["extensions"][NAMESPACE]["emits"]
+    found: Dict[str, Any] = simulation_of(tmp_path / "bundle")["extensions"][NAMESPACE]["emits"]
     return found
 
 
 def _time_bounds(tmp_path: Path) -> Dict[str, str]:
-    text = (tmp_path / "bundle" / "simulation.flux.yml").read_text(encoding="utf-8")
-    found: Dict[str, str] = yaml.safe_load(text)["spec"]["timeBounds"]
+    found: Dict[str, str] = simulation_of(tmp_path / "bundle")["spec"]["timeBounds"]
     return found
 
 

@@ -124,8 +124,8 @@ class IdentifierEntry:
 
 
 def _named(value: Any) -> str:
-    shown = printable(str(value))
-    return repr(shown if len(shown) <= 60 else shown[:60] + "...")
+    """*value* as a refusal names it: quoted, escaped where it is not plain text, and cut."""
+    return repr(str(value)[:60])
 
 
 def _listed(labels: Sequence[str]) -> str:

@@ -29,11 +29,14 @@ from flux_engine.seam.identifiers import format_expression, patterns_of
 from flux_engine.seam.resolve import FLX_3105, load_bundle, resolve_all_emits
 from flux_engine.stages import pipeline
 from flux_engine.stages.apply import apply, load_recorded_plan
-from flux_engine.stages.layout import RunLayout, run_id_for
-from flux_engine.stages.plan import build_plan_digest, plan
+from flux_engine.stages.layout import RunLayout
+from flux_engine.stages.plan import plan
 from flux_engine.stages.replay import replay
 from flux_engine.stages.validate import validate
 from flux_engine.stages.verify import verify
+
+from ._fleet import run_bundle
+from ._same_run import assert_shares_join_to_the_run, plan_naming
 
 pytestmark = pytest.mark.integration
 
@@ -147,27 +150,10 @@ def test_the_jobs_and_the_seed_move_no_identifier(applied: Any, tmp_path: Path) 
 
 
 @pytest.mark.parametrize("count", [2, 5])
-def test_the_shards_join_into_the_run(applied: Any, tmp_path: Path, count: int) -> None:
-    state, run_id, _done = applied
-    planned = plan(LIBRARY, state_dir=tmp_path, kernel="0.2.0", stage=False)
-    assert planned.success
-    for index in range(1, count + 1):
-        part = apply(
-            LIBRARY,
-            run_id=run_id,
-            state_dir=tmp_path,
-            auto_plan=False,
-            shard=f"{index}/{count}",
-        )
-        assert part.success, part.stderr
-    layout = RunLayout.for_state_dir(tmp_path, run_id)
-    for expose in ("branch", "member", "loan"):
-        joined = b"".join(
-            layout.shard_emit_path(expose, index, count).read_bytes()
-            for index in range(1, count + 1)
-        )
-        whole = RunLayout.for_state_dir(state, run_id).emit_path(expose).read_bytes()
-        assert joined == whole
+def test_the_shards_join_into_the_run(tmp_path: Path, count: int) -> None:
+    assert_shares_join_to_the_run(
+        LIBRARY, tmp_path, run_bundle, count, ("branch", "member", "loan")
+    )
 
 
 @pytest.mark.parametrize("scale", ["0.5", "3"])
@@ -231,12 +217,8 @@ def test_the_plan_says_how_its_formats_are_laid_out_only_when_it_has_one(tmp_pat
 
 def test_a_plan_that_lays_its_formats_out_another_way_is_refused(applied: Any) -> None:
     state, run_id, _done = applied
-    recorded = load_recorded_plan(RunLayout.for_state_dir(state, run_id))
-    forged = {**recorded, "identifierFormats": "shuffled"}
-    forged["planDigest"] = build_plan_digest(forged).ref.value
-    moved = RunLayout.for_state_dir(state, run_id_for(forged["planDigest"]))
-    moved.run_dir.mkdir(parents=True)
-    moved.plan_path.write_text(json.dumps(forged, indent=2, sort_keys=True), "utf-8")
+    recorded = RunLayout.for_state_dir(state, run_id)
+    moved = plan_naming(state, recorded, "identifierFormats", "shuffled")
     with pytest.raises(FluxError, match="FLX-2102.*identifierFormats 'shuffled'.*'permuted'"):
         load_recorded_plan(moved)
 
@@ -461,3 +443,24 @@ def test_a_bundle_without_the_key_runs_on_either_kernel_as_it_did(tmp_path: Path
     for kernel in (KERNEL_V1, KERNEL_V2):
         tables = _tables(pipeline.execute(bundle, kernel=kernel))
         assert all(re.fullmatch("[0-9a-f]{32}", row["branch_id"]) for row in tables["branch"])
+
+
+def test_a_format_that_cannot_be_read_costs_its_own_column_and_no_listed_one(
+    tmp_path: Path,
+) -> None:
+    """The unlisted column's two patterns share a value; the listed key beside it is still held."""
+
+    def overlapping(document: Dict[str, Any]) -> None:
+        _column(document, "branch", "city")["identifierFormat"] = [
+            {"prefixes": ["A"], "mask": "99"},
+            {"mask": "A99"},
+        ]
+
+    bundle, state = _edited(LIBRARY, tmp_path / "bundle", overlapping), tmp_path / "state"
+    layout = run_bundle(bundle, state)
+    result = verify(bundle, run_id=layout.run_id, state_dir=state)
+    assert result.success, result.stderr
+    held = _formats_of(result)["branch.branch_id.identifierFormat"]
+    assert (held["enforced"], held["met"], held["total"]) == (True, True, 40)
+    (note,) = result.artifacts["rules"]["notChecked"]
+    assert note == "branch.city: its identifier format cannot be read (FLX-3105)"

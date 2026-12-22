@@ -22,11 +22,12 @@ from flux_engine.core.digest import build_plan_digest, digest_of_document
 from flux_engine.core.errors import FluxError
 from flux_engine.stages import pipeline
 from flux_engine.stages.apply import load_recorded_plan
-from flux_engine.stages.layout import RunLayout, run_id_for
+from flux_engine.stages.layout import RunLayout
 from flux_engine.stages.replay import replay
 from flux_engine.stages.verify import verify
 
 from ._fleet import VISIT, apply_module, bundle, rows, run_bundle
+from ._same_run import plan_naming
 from .test_declared_range_run import HIGH, LOW, _visits
 
 pytestmark = pytest.mark.integration
@@ -155,10 +156,6 @@ def test_a_plan_that_cut_nothing_writes_no_key(tmp_path: Path) -> None:
 def test_a_plan_with_a_range_value_this_engine_does_not_know_is_refused(tmp_path: Path) -> None:
     state = tmp_path / "state"
     layout = run_bundle(_visits(tmp_path), state)
-    forged = {**load_recorded_plan(layout), KEY: "tomorrow"}
-    forged["planDigest"] = build_plan_digest(forged).ref.value
-    moved = RunLayout.for_state_dir(state, run_id_for(forged["planDigest"]))
-    moved.run_dir.mkdir(parents=True)
-    moved.plan_path.write_text(json.dumps(forged, indent=2, sort_keys=True), "utf-8")
+    moved = plan_naming(state, layout, KEY, "tomorrow")
     with pytest.raises(FluxError, match=f"FLX-2102.*{KEY}"):
         load_recorded_plan(moved)

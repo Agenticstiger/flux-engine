@@ -28,6 +28,7 @@ from flux_engine.stages.run import run
 from tests.bundles import init_from_texts
 
 from . import test_init_children_given as given
+from ._written import simulation_of
 from .test_association_init import CONTRACT as CLUBS
 from .test_association_init import NAMES as CLUB_NAMES
 from .test_association_init import _profile as _club_profile
@@ -83,9 +84,7 @@ def _planned(tmp_path: Path, profile: str) -> None:
 
 
 def _simulation(tmp_path: Path) -> Dict[str, Any]:
-    text = (tmp_path / "bundle" / "simulation.flux.yml").read_text(encoding="utf-8")
-    found: Dict[str, Any] = yaml.safe_load(text)
-    return found
+    return simulation_of(tmp_path / "bundle")
 
 
 def _straddling() -> Dict[str, Any]:

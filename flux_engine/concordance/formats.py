@@ -21,7 +21,8 @@ from typing import AbstractSet, Any, Iterable, List, Mapping, Sequence, Tuple
 from flux_engine.concordance.rule_shares import RuleShare
 from flux_engine.concordance.shares import Holds
 from flux_engine.core.canonical import nfc
-from flux_engine.core.errors import ErrorCode
+from flux_engine.core.errors import ErrorCode, FluxError
+from flux_engine.seam.coverage import printable
 from flux_engine.seam.identifiers import FORMAT_KEY, Pattern, format_expression, patterns_of
 
 __all__ = ["FORMAT_FORM", "FormatCheck", "format_checks", "format_share"]
@@ -43,31 +44,41 @@ class FormatCheck:
 
 def format_checks(
     expose: Mapping[str, Any], listed: AbstractSet[str], *, where: str, code: ErrorCode
-) -> Tuple[FormatCheck, ...]:
-    """The check of each column of a contract's *expose* that declares a format, in declared order.
+) -> Tuple[Tuple[FormatCheck, ...], Tuple[str, ...]]:
+    """The check of each column of a contract's *expose* that declares a format, and what cannot be read.
 
-    *listed* names the columns the Simulation generates in their format. A format that cannot be
-    read is refused with *code*.
+    *listed* names the columns the Simulation generates in their format. Each column is read on its
+    own, so a format that cannot be read (*code*) costs its column alone: it gives a note in place
+    of a check, and every other column is still held to its format. No listed column gives one,
+    since a bundle that lists a column whose format cannot be read does not resolve.
     """
     found: List[FormatCheck] = []
+    unread: List[str] = []
     for column in (expose.get("contract") or {}).get("schema") or ():
         if not isinstance(column, Mapping) or column.get(FORMAT_KEY) is None:
             continue
         name = nfc(str(column.get("name")))
+        try:
+            patterns = patterns_of(
+                column[FORMAT_KEY], where=f"{where}.{name}.{FORMAT_KEY}", code=code
+            )
+        except FluxError as error:
+            unread.append(
+                f"{where}.{printable(name)}: its identifier format cannot be read ({error.code.code})"
+            )
+            continue
         exempt = column.get("placeholders")
         exempt = exempt if isinstance(exempt, Mapping) else {}
         found.append(
             FormatCheck(
                 column=name,
-                patterns=patterns_of(
-                    column[FORMAT_KEY], where=f"{where}.{name}.{FORMAT_KEY}", code=code
-                ),
+                patterns=patterns,
                 placeholders=_texts(exempt.get("values")),
                 placeholder_prefixes=_texts(exempt.get("prefixes")),
                 generated=name in listed,
             )
         )
-    return tuple(found)
+    return tuple(found), tuple(unread)
 
 
 def _texts(raw: Any) -> Tuple[str, ...]:

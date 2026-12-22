@@ -14,7 +14,6 @@ plan without ``projectedGivens`` replays the draw it was made with.
 
 from __future__ import annotations
 
-import json
 import math
 from dataclasses import replace
 from pathlib import Path
@@ -23,18 +22,20 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import pytest
 import yaml
 
-from flux_engine.core.digest import build_plan_digest
 from flux_engine.core.errors import FluxError
 from flux_engine.core.kernels import KERNEL_V2
 from flux_engine.stages import pipeline
 from flux_engine.stages.apply import load_recorded_plan
-from flux_engine.stages.layout import RunLayout, run_id_for
 from flux_engine.stages.replay import replay
 from flux_engine.stages.verify import verify
 from tests.generator.test_columns import _both
 
 from . import _fleet
-from ._same_run import assert_same_run_at_one_and_four_jobs, assert_shares_join_to_the_run
+from ._same_run import (
+    assert_same_run_at_one_and_four_jobs,
+    assert_shares_join_to_the_run,
+    plan_naming,
+)
 from .test_declared_range_replay import recorded_digest, run_as_before
 
 pytestmark = pytest.mark.integration
@@ -309,11 +310,7 @@ def test_a_plan_with_no_column_drawn_given_a_projected_one_writes_no_key(tmp_pat
 def test_a_plan_with_a_value_this_engine_does_not_know_is_refused(tmp_path: Path) -> None:
     state = tmp_path / "state"
     layout = _fleet.run_bundle(given_bundle(tmp_path, _fleet.PERIODIC), state)
-    forged = {**load_recorded_plan(layout), KEY: "beforeProjection"}
-    forged["planDigest"] = build_plan_digest(forged).ref.value
-    moved = RunLayout.for_state_dir(state, run_id_for(forged["planDigest"]))
-    moved.run_dir.mkdir(parents=True)
-    moved.plan_path.write_text(json.dumps(forged, indent=2, sort_keys=True), "utf-8")
+    moved = plan_naming(state, layout, KEY, "beforeProjection")
     with pytest.raises(FluxError, match=f"FLX-2102.*{KEY}"):
         load_recorded_plan(moved)
 

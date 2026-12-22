@@ -30,6 +30,8 @@ from flux_engine.stages.verify import verify
 from flux_stats.rank_correlation import kendall_tau, spearman_rho
 from tests.author import rank_profile as rp
 
+from ._written import simulation_of
+
 pytestmark = pytest.mark.integration
 
 NAMESPACE = "com.agentics.flux/1"
@@ -57,8 +59,7 @@ def _init(
 
 
 def _block(tmp_path: Path, name: str = "bundle") -> Dict[str, Any]:
-    text = (tmp_path / name / "simulation.flux.yml").read_text(encoding="utf-8")
-    block: Dict[str, Any] = yaml.safe_load(text)["extensions"][NAMESPACE]
+    block: Dict[str, Any] = simulation_of(tmp_path / name)["extensions"][NAMESPACE]
     return block
 
 
