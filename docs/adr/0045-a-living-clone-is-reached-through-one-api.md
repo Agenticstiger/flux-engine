@@ -18,14 +18,15 @@ liveness probe; the clone records of `flux_engine.api` and the facade callables 
 `detach`), `clone_status`, `clone_pause`, `clone_resume`, `clone_speed` and `clone_stop`; the built-in demo world; `clone export`,
 `clone fork` and `clone gc`, with the facade callables `clone_export`, `clone_fork` and `clone_gc` (the amendment of
 2026-12-03 in ADR 0043 says what each does); the
-badge's "declared numbers only" and "unverified" readings; `fluxsim mcp` (section 6), with its read tools (list,
+badge's "declared numbers only", "unverified" and "receipt verified" readings, and "verified" in the report of
+`clone verify` (the amendment of 2026-12-22 below); `fluxsim mcp` (section 6), with its read tools (list,
 status, peek, try), its prepare and complete tools for start (detached), pause, resume, speed and stop, the clone
 skill, and the `[mcp]` extra; and the terminal view, `clone tui`, in the `[tui]` extra (a list of the clones under a
 root, a clone's detail, the `:` palette for pause, resume, speed and stop as the `tui` surface, `?` and a footer for
 the keys, and `--read-only`, also spelled `--readonly`); the server tools and the palette entries for fork, export and
 collect (the amendment of 2026-12-17 below). The server has no tool for `verify` yet.
 
-**Not built:** `--local` for a resume or through MCP (`--local` on `up` and the Kafka target are built: the amendments of 2026-12-21 below); and the badge's "verified", which waits for a run that records a privacy receipt.
+**Not built:** `--local` for a resume or through MCP (`--local` on `up` and the Kafka target are built: the amendments of 2026-12-21 below); and a "verified" on any surface but the report of `clone verify`, which waits for a signed verify record (the amendment of 2026-12-22 below).
 
 ## Context
 
@@ -257,7 +258,7 @@ server, other users against the clone directory, the person's machine against a 
 | Elevation of privilege | A connected client writes, starts or deletes without the person's choice | read-only by default; writes only with `--allow-writes`, which the person sets; prepare then complete with a single-use, in-memory token bound to the arguments, so the host can show the plan first; a presented token is spent first; annotations | the tool list without the flag holds no write tool; a token used twice, late, or with another argument is refused; a call that fails its own checks still spends its token |
 | Tampering | The bundle or the clone behind a plan changes between prepare and complete | the token is bound to the content the plan was made over: the bundle's digest and the badge for a start, the clone's id and its head through the planned tick for a control | a start after the bundle changed is refused; a control after another clone took the place, or after the head moved, is refused; a clone that only ran on is not |
 | Information disclosure | A connected client reads outside the project, or rows beyond what a peek allows | one root, no link crossed; peeks bounded in rows and bytes; errors carry no path outside the root | a `..` path, an absolute path outside, a link out of the root, and a peek past its bound are each refused |
-| Information disclosure | A clone directory names a state directory outside the root, and a reader follows the name | only the plan's profile pin (for the badge text) and a stream's columns (to name the rows of a peek) are read back from it; no link is followed and each file is read through a cap (16 MiB); a larger file is not read | a plan above the cap reads "unverified: not checked" with its reason; a plan that is a link is not followed; an attestation above the cap refuses a peek |
+| Information disclosure | A clone directory names a state directory outside the root, and a reader follows the name | only the run's digest file, plan and privacy receipt (hashed, for the badge text) and a stream's columns (to name the rows of a peek) are read back from it; no link is followed and each file is read through a cap (16 MiB); a larger file is not read | a file above the cap reads "unverified: not checked" with its reason; a plan that is a link is not followed; an attestation above the cap refuses a peek |
 | Denial of service | A client lists a huge tree, or peeks at a clone of many streams and big rows | a listing is bounded in depth, entries (counted as they are read), clones and time, takes a cheap look before it opens a directory, and opens each clone once; a peek is bounded in ticks, rows, streams and bytes of JSON, the frame of each entry counted, and the newest tick comes first | a listing stops at its entry cap without reading the directory whole, at its time budget and at its depth, and says so; a peek of many streams with big rows stays inside its bytes |
 | Spoofing | A surface shows a badge the evidence does not support | one badge function over recorded evidence; "verified" only when verify passes; surfaces render, never compute | a clone with a tampered receipt reads "unverified" with its reason on every surface |
 | Denial of service | A flood of control requests or peeks stalls the writer | the writer reads the file between ticks, and at most every 200 ms while it waits or is paused; requests go one at a time under `control.lock`; peeks read committed segments lock-free | a thousand requests between two ticks leave the tick rate within its bound |
@@ -508,3 +509,31 @@ its description and is reviewed against this table before it merges.
 - **Limits.** The broker is for trying a clone's Kafka target on one machine, not for keeping a clone's rows: it is gone
   when the run ends. While it runs, any user of the machine, and a container on another network that connects to the published port by the
   broker's container address, can read what the run sends. The threat-model row for an unexpected image or command stands, and a test pins the whole argument list.
+
+## Amendment of 2026-12-22: the badge re-checks the receipt chain and says what it checked
+
+- **What a read checks.** Section 7 asks for two things before "verified": the run's evidence verifies, and the clone's
+  own checks pass. A surface that runs no full verify has only the first. `badge_for` therefore re-checks the receipt
+  chain of the run the genesis leaf cites on every read (the amendment of 2026-12-22 in ADR 0043 gives the links), with
+  the same capped reads, and reads one of: `declared numbers only`; `unverified: no privacy receipt`; `unverified: not
+  checked`, with the reason a file could not be read; `unverified: the run's evidence does not hold`, with the link that
+  does not; or `receipt verified; full checks not run on this head`, with the receipt's digest.
+- **What the chain shows.** That the receipt is the one the run names. It does not recompute the receipt's ledger, which
+  a reader does with the arithmetic ADR 0041 names, so "verified" does not say that the ledger composes to its totals.
+- **Who says "verified".** Only the report of `clone verify`, for a full check that passed on the head it read with a
+  receipt that holds. The status call, `up`, the terminal view and the MCP tools never do: none of them can know that
+  the clone's own checks hold on the current head. A run that records no receipt never reads "verified" anywhere.
+  Section 7's "verified" on every surface is therefore met only by the report of `clone verify` until a signed verify
+  record exists. Every other surface says what it checked.
+- **What anchors the chain.** The genesis digest the chain starts from is read from `clone.json`. A directory opened in
+  full, and a verify, tie that file to leaf 0; the status call reads only `clone.json` and the run's files. A writer of
+  both `clone.json` and the run's files can therefore make the chain hold on a surface that runs no verify, which is why
+  that surface never says "verified". `clone verify` says it only for a check that reached the last committed tick.
+- **Not built, and why.** A record of a passed verify, kept in the clone directory and bound to the head, was
+  considered. An unsigned one says nothing against a writer of the directory, who can write it too, as a checkpoint
+  can be forged (ADR 0043 section 4). A signed one (a signed note over the head, as `clone head` makes) needs the
+  public key it is trusted by at every surface, and where a reader gets that key is not settled here. Until a signed
+  record exists, "verified" has one source.
+- **Not changed.** The record of `CloneBadge`, the leaf, the head, and every digest. The threat-model row for a surface
+  that shows a badge the evidence does not support stands, and a clone with a tampered receipt now reads `unverified`
+  with its reason on every surface.

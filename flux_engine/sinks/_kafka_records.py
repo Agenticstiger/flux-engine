@@ -40,6 +40,7 @@ from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Seq
 
 from flux_engine.core.clock import parse_rfc3339_ms
 from flux_engine.core.errors import FluxError
+from flux_engine.lineage.emitter import holds_credential, job_namespace
 from flux_engine.sinks._kafka_shape import Envelope, StreamShape
 from flux_engine.sinks.errors import FLX_3513
 
@@ -53,6 +54,7 @@ __all__ = [
     "encode_key",
     "epoch_ms",
     "headers_for",
+    "lineage_headers",
     "rows_per_batch",
 ]
 
@@ -195,6 +197,33 @@ def _constant_headers(
     )
 
 
+def lineage_headers(shape: StreamShape) -> Tuple[Tuple[str, bytes], ...]:
+    """The headers ``lineage-headers=true`` adds to each of *shape*'s records.
+
+    They name what the run's own OpenLineage event names (ADR 0038's amendment of 2026-12-22): the
+    job (``flux://`` and the Simulation's id, and that id) and the expose's dataset, which
+    :func:`~flux_engine.lineage.emitter.dataset_for_expose` names without the credentials its
+    location may hold. Each value is checked for a credential again here, and one that holds one,
+    or is empty, is left out: the check fails closed.
+    """
+    namespace, name = shape.dataset
+    values = (
+        ("flux.lineage.job-namespace", job_namespace(shape.simulation_id)),
+        ("flux.lineage.job-name", shape.simulation_id),
+        ("flux.lineage.dataset-namespace", namespace),
+        ("flux.lineage.dataset-name", name),
+    )
+    kept = []
+    for header, value in values:
+        if not value or holds_credential(value):
+            continue
+        try:
+            kept.append((header, value.encode("utf-8")))
+        except UnicodeEncodeError:  # a lone surrogate has no UTF-8 form: left out, like the rest
+            continue
+    return tuple(kept)
+
+
 def rows_per_batch(row: Sequence[object]) -> int:
     """How many rows as wide as *row* make a batch: :data:`BATCH_ROWS`, fewer for wide rows.
 
@@ -236,7 +265,13 @@ class RecordBuilder:
     """
 
     def __init__(
-        self, shape: StreamShape, *, run_id: str, output_digest: str, engine_version: str
+        self,
+        shape: StreamShape,
+        *,
+        run_id: str,
+        output_digest: str,
+        engine_version: str,
+        extra_headers: Tuple[Tuple[str, bytes], ...] = (),
     ) -> None:
         self._shape = shape
         self._columns = shape.columns
@@ -245,7 +280,10 @@ class RecordBuilder:
             column: logical.upper()
             for column, logical in zip(shape.columns, shape.types, strict=True)
         }
-        self._constant = _constant_headers(run_id, shape.expose_id, output_digest)
+        self._constant = (
+            *_constant_headers(run_id, shape.expose_id, output_digest),
+            *extra_headers,
+        )
         self._key_positions = tuple(position[column] for column in shape.key_columns)
         self._timestamp: Optional[_Instant] = None
         self._default_ms: Optional[int] = None

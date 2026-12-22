@@ -60,8 +60,15 @@ declares ``klPerWindow``, the divergence from the bundle of every group's law in
 window's end and fails when it passes the cap, which only a damaged log can show. Each entry in
 force is named by the digest of its line.
 
-**Not yet checked.** The privacy receipt (a ``flux-clone-leaf/1`` genesis leaf carries none, so the
-line says "none recorded" and is never a pass) and the statistical lines.
+**The privacy receipt** (ADR 0043, amendment on the receipt). A ``flux-clone-leaf/1`` genesis leaf
+carries no receipt digest, so the receipt is checked through the run the leaf cites
+(:func:`~flux_engine.clone.receipt_check.check_receipt`): the run's digest file is the genesis, the plan
+is the one it names, and the receipt the plan names is the one beside it. The line is ``pass`` only for
+a run that records a receipt whose links all hold, ``fail`` for a link that does not (exit 1), and
+``none recorded`` or ``not applicable`` for a run that records none, which is no fault. The report's
+badge is ``verified`` only for a full check that passed, receipt line included (ADR 0045 section 7).
+
+**Not yet checked.** The statistical lines.
 """
 
 from __future__ import annotations
@@ -73,6 +80,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import (
+    TYPE_CHECKING,
     Any,
     Callable,
     Deque,
@@ -89,10 +97,13 @@ from typing import (
 
 from flux_engine.clone import entries as entries_mod
 from flux_engine.clone import leaf as leaf_mod
+from flux_engine.clone.badge import badge_of_report
 from flux_engine.clone.continuation import END_CLOSE, Step
 from flux_engine.clone.deltas import CLOSE, version_deltas
 from flux_engine.clone.directory import CloneDirectory, CloneDirectoryError
+from flux_engine.clone.documents import clone_document
 from flux_engine.clone.events import OPS, ContinuedEvent
+from flux_engine.clone.receipt_check import check_receipt
 from flux_engine.clone.run import (
     CloneUsageError,
     _genesis,
@@ -121,7 +132,11 @@ from flux_engine.seam.coverage import printable
 from flux_engine.stages.errors import FLX_2110
 from flux_engine.stages.layout import RUN_FILE_REMEDY, RunLayout, read_json_object
 
+if TYPE_CHECKING:
+    from flux_engine.api.clone import CloneBadge
+
 __all__ = [
+    "NOT_YET_CHECKED",
     "WINDOW_MS",
     "FailingRow",
     "LineResult",
@@ -142,6 +157,15 @@ WINDOW_MS = 7 * DAY_MS
 
 #: The name of the window line that holds the groups of each capped parameter to ``klPerWindow``.
 DIVERGENCE_LINE = "divergence:klPerWindow"
+
+#: What a verify does not check yet, in the words the report prints after its lines. A line moves
+#: out of this list when it is built; the report never drops the list while it holds an item.
+NOT_YET_CHECKED = (
+    "the statistical lines (transitions, lengths, ends, the seam window)",
+    "arrivals and the population against its expected path",
+    "divergence along entity paths",
+    "entries on dwell and on length rates",
+)
 
 PASS = "pass"
 FAIL = "fail"
@@ -346,7 +370,7 @@ class VerifyReport:
     tick_ms: int
     #: Set when the record fails: the ticks from the failing one to *through*, and their windows.
     not_checked: Optional[NotChecked] = None
-    #: A ``flux-clone-leaf/1`` genesis leaf carries no receipt digest, so this is never a pass.
+    #: The receipt line, as a :class:`~flux_engine.clone.receipt_check.ReceiptLine` document.
     privacy_receipt: Mapping[str, str] = field(
         default_factory=lambda: {"status": NOT_RECORDED, "detail": "none recorded"}
     )
@@ -358,6 +382,7 @@ class VerifyReport:
     #: Set for a check from a checkpoint: the tick of the checkpoint it restored and the head it stood
     #: at. Ticks ``1..tick`` were not regenerated or digested again, and no window line was run.
     from_checkpoint: Optional[Tuple[int, str]] = None
+    committed: Optional[int] = None  # the last committed tick
 
     @property
     def full(self) -> bool:
@@ -401,13 +426,18 @@ class VerifyReport:
 
     @property
     def ok(self) -> bool:
-        """Whether the record, the order, the entries log and every window's lines hold. The privacy receipt, not yet checked, does not decide."""
+        """Whether the record, the order, the entries log, the receipt (no fault if none) and every window hold."""
         return (
             self.record.status == PASS
             and self.order.status == PASS
             and self.entries.get("status") != FAIL
+            and self.privacy_receipt.get("status") != FAIL
             and all(window.ok for window in self.windows)
         )
+
+    @property
+    def badge(self) -> "CloneBadge":
+        return badge_of_report(self)
 
     def as_document(self) -> Dict[str, Any]:
         return {
@@ -428,6 +458,8 @@ class VerifyReport:
             "genesis": self.genesis,
             "notChecked": None if self.not_checked is None else self.not_checked.as_document(),
             "privacyReceipt": dict(self.privacy_receipt),
+            "notYetChecked": list(NOT_YET_CHECKED),
+            "badge": clone_document(self.badge),
             "entries": dict(self.entries),
             "fromCheckpoint": (
                 None
@@ -1075,6 +1107,7 @@ def regenerate(
             raise CloneDirectoryError(
                 f"the clone's genesis leaf is not the one the recorded run digest {world.run_digest} gives"
             )
+        _refuse_model_assisted(directory)
         restored = 0
         if from_checkpoint:
             # A checkpoint at ``last`` would leave nothing to check, so one before it is taken.
@@ -1109,12 +1142,47 @@ def regenerate(
             genesis=world.run_digest,
             tick_ms=world.tick_ms,
             not_checked=skipped,
+            committed=directory.committed_tick(),
+            privacy_receipt=check_receipt(
+                Path(where.state) if where.state is not None else _DEFAULT_STATE,
+                str(source["runId"]),
+                world.run_digest,
+            ).as_document(),
             entries=_entries_line(world, stored, problems, last, directory.committed_tick()),
             from_checkpoint=(
                 (restored, leaf_mod.head(leaves[: restored + 1])) if restored else None
             ),
         )
         return Regenerated(report, world, tuple(pairs), dict(source), where.bundle, where.state)
+
+
+def asks_a_model(directory: CloneDirectory) -> bool:
+    """Whether the clone asks a model: its outcome store or index exists, or its first tick leaf binds calls.
+
+    The store and its index are the clone-level marker (ADR 0044 section 5). Every tick leaf of such
+    a clone also holds ``calls``, an empty list on a tick no call is due at, so the first tick leaf
+    is read for it as a second line.
+    """
+    import os
+
+    from flux_engine.clone.calls import OUTCOMES_DIR, OUTCOMES_INDEX
+
+    if any(os.path.lexists(directory.path / name) for name in (OUTCOMES_DIR, OUTCOMES_INDEX)):
+        return True
+    leaves = directory.leaves()
+    return len(leaves) > 1 and "calls" in leaf_mod.read_leaf(leaves[1])
+
+
+def _refuse_model_assisted(directory: CloneDirectory) -> None:
+    """Refuse (``FLX-4122``) a clone that asks a model: verify, export and fork do not read its outcomes yet."""
+    if asks_a_model(directory):
+        from flux_engine.api.agentic import FLX_4122
+
+        raise FluxError(
+            FLX_4122,
+            "this clone asks a model: it holds an outcome store, or its first tick leaf binds model calls, "
+            "and verify, export and fork do not read its outcomes yet; nothing was written",
+        )
 
 
 def _check_directory(directory: CloneDirectory, after: int) -> None:

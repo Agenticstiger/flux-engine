@@ -205,7 +205,7 @@ The root is the project directory. `--root` refuses a directory that is too wide
 
 A read tool never creates a file in a clone directory. Where the writer lock can only be probed by creating a file (Windows), a reading reports the state from `live.json` alone and says the probe was not run.
 
-A clone directory names the state directory of the run it was made from, which may be anywhere. Two things are read back from it, each through a cap and without following a link: the run's plan, for the privacy badge (a plan above 16 MiB reads `unverified: not checked`), and the run's record of a stream, for the column names of a peek (above 16 MiB the peek is refused; a run that is gone gives positional rows). Nothing else of it is returned.
+A clone directory names the state directory of the run it was made from, which may be anywhere. Two things are read back from it, each through a cap and without following a link: the run's digest file, plan and privacy receipt, for the privacy badge (any of them above 16 MiB reads `unverified: not checked`), and the run's record of a stream, for the column names of a peek (above 16 MiB the peek is refused; a run that is gone gives positional rows). Nothing else of it is returned.
 
 ## Errors
 

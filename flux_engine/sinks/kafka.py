@@ -88,6 +88,7 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
+from decimal import Decimal
 from fractions import Fraction
 from typing import Any, Callable, ClassVar, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -128,6 +129,7 @@ from flux_engine.sinks._kafka_records import (
     KafkaRecord,
     RecordBatch,
     RecordBuilder,
+    lineage_headers,
     rows_per_batch,
 )
 from flux_engine.sinks._kafka_serdes import (
@@ -146,7 +148,7 @@ from flux_engine.sinks._kafka_shape import (
     stream_shapes,
 )
 from flux_engine.sinks._optional import require
-from flux_engine.sinks._options import int_option, require_known, text_option
+from flux_engine.sinks._options import bool_option, int_option, require_known, text_option
 from flux_engine.sinks._secrets import Known
 from flux_engine.sinks.errors import FLX_3504, FLX_3514, FLX_3515
 from flux_engine.sinks.receipts import SinkReceipt, StreamContext
@@ -161,14 +163,15 @@ __all__ = [
     "target",
 ]
 
-#: The options with a fixed name; ``topic.EXPOSE``, ``key.EXPOSE`` and ``timestamp.EXPOSE`` are
-#: the three families (ADR 0038 section 12).
+#: The options with a fixed name; ``topic.EXPOSE``, ``key.EXPOSE``, ``timestamp.EXPOSE`` and
+#: ``compact.EXPOSE`` are the four families (ADR 0038 section 12 and its amendment of 2026-12-22).
 OPTIONS: Tuple[str, ...] = (
     *AUTH_OPTIONS,
     "audience",
     "commit-every",
     "compression",
     "key-format",
+    "lineage-headers",
     "pace",
     "partitions",
     "registry",
@@ -186,7 +189,7 @@ OPTIONS: Tuple[str, ...] = (
     "transaction-timeout",
     "value-format",
 )
-FAMILIES: Tuple[str, ...] = ("topic.", "key.", "timestamp.")
+FAMILIES: Tuple[str, ...] = ("topic.", "key.", "timestamp.", "compact.")
 
 #: Rows between looks at a batch's width, less one (a mask: 16 rows).
 _WIDTH_EVERY = 15
@@ -230,6 +233,12 @@ DEFAULT_COMMIT_EVERY = 30.0
 MAX_TIMEOUT = 3600
 #: The most a paced stream may hold in memory, as serialized keys and values, before it is sent.
 MAX_PACED_BUFFER = 1 << 30
+#: A stream of this many rows or more on a topic of one partition is logged as a warning. A
+#: partition is read by one consumer of a group at a time, so such a topic gives a large stream no
+#: parallel readers; Confluent's guidance has many users settle on 12 to 24 partitions a topic,
+#: and names no fixed throughput of one. The warning is a log line: it refuses nothing and
+#: changes no byte the sink writes.
+LARGE_STREAM_ROWS = 1_000_000
 
 _LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", re.ASCII)
 _SECONDS = re.compile(r"[0-9]+(?:\.[0-9]+)?", re.ASCII)
@@ -349,6 +358,27 @@ def _family(options: Mapping[str, str], prefix: str) -> Dict[str, str]:
     return found
 
 
+def _compact_family(options: Mapping[str, str]) -> Dict[str, bool]:
+    """``compact.EXPOSE``, by expose, as true or false; ``FLX-3504`` for any other value."""
+    return {
+        expose_id: bool_option({f"compact.{expose_id}": value}, f"compact.{expose_id}", False)
+        for expose_id, value in _family(options, "compact.").items()
+    }
+
+
+def _lineage_headers(fixed: Mapping[str, str], audience: str) -> bool:
+    """``lineage-headers``; ``FLX-3504`` for an external audience, which may not see the dataset."""
+    lineage = bool_option(fixed, "lineage-headers", False)
+    if lineage and audience == "external":
+        raise FluxError(
+            FLX_3504,
+            "the option lineage-headers is for an internal audience: the dataset it names is the "
+            "contract's own binding, its real host and topic, which an external audience may not "
+            "be shown",
+        )
+    return lineage
+
+
 def _registry_urls(value: str) -> List[str]:
     """The URLs of ``registry``: one, or several separated by commas (the client fails over)."""
     return [_registry_url(part) for part in value.split(",")]
@@ -386,6 +416,8 @@ class KafkaSettings:
     replication_factor: Optional[int] = None
     #: ``retention.ms`` of a topic the sink creates, in milliseconds; -1 keeps every record.
     retention_ms: int = UNLIMITED
+    #: ``lineage-headers=true``: each record also names the run's OpenLineage job and dataset.
+    lineage_headers: bool = False
     timeout: float = 30.0
     security_protocol: str = "PLAINTEXT"
     sasl_mechanism: Optional[str] = None
@@ -429,6 +461,7 @@ class KafkaSettings:
         fixed = {k: v for k, v in options.items() if not k.startswith(FAMILIES)}
         require_known("kafka", fixed, (*OPTIONS, *(f"{p}EXPOSE" for p in FAMILIES)))
         audience = parse_audience(text_option(fixed, "audience"))
+        lineage = _lineage_headers(fixed, audience)
         prefix = text_option(fixed, "topic-prefix", "sim.")
         key_format = text_option(fixed, "key-format", "string") or "string"
         if key_format not in KEY_FORMATS:
@@ -449,6 +482,7 @@ class KafkaSettings:
             keys=keys,
             timestamps=_family(options, "timestamp."),
             key_format=key_format,
+            compact=_compact_family(options),
         )
         check_settings(shape)
         registry = text_option(fixed, "registry")
@@ -545,6 +579,7 @@ class KafkaSettings:
             partitions=_bounded(fixed, "partitions", most=MAX_PARTITIONS),
             replication_factor=_bounded(fixed, "replication-factor", most=MAX_REPLICATION_FACTOR),
             retention_ms=_retention_ms(fixed),
+            lineage_headers=lineage,
             timeout=_seconds(fixed, "timeout", 30.0, most=MAX_TIMEOUT),
             security_protocol=connection.security_protocol,
             sasl_mechanism=connection.sasl_mechanism,
@@ -724,9 +759,12 @@ def checked_topic(
     """*shape*'s topic as the brokers hold it, made when it is missing, and whether this call made it.
 
     A topic is made with ``retention.ms`` as the settings say (``-1``, no limit, by default) and no
-    size limit. One that was there is refused (``FLX-3514``) when it would drop the records it is
-    given: a size limit, or a ``LogAppendTime`` that replaces each record's event time, or too
-    weak a durability, and a snapshot that is not compacted.
+    size limit; a compacted one keeps ``retention.ms=-1`` whatever ``retention`` says, since a
+    compact-only topic ignores it, and the log names it (:func:`retention_of`). One that was
+    there is refused (``FLX-3514``) when it would drop the records it is given: a size limit, or
+    a ``LogAppendTime`` that replaces each record's event time, or too weak a durability, a
+    compacted stream on a topic that is not compacted, and a stream compaction would shorten (an
+    event history, or a table not keyed by its whole primary entity) on a topic that is.
     """
     info = broker.describe(shape.topic)
     created = info is None
@@ -740,7 +778,7 @@ def checked_topic(
                 shape.topic, settings.replication_factor, brokers
             ),
             configs={
-                "retention.ms": str(settings.retention_ms),
+                "retention.ms": str(retention_of(shape, settings)),
                 "retention.bytes": str(UNLIMITED),
                 **({"min.insync.replicas": str(DURABLE_MIN_INSYNC)} if _durable(brokers) else {}),
                 **({"cleanup.policy": "compact"} if shape.compacted else {}),
@@ -753,10 +791,19 @@ def checked_topic(
             "replace each record's event time with the time of the write; set it to "
             "CreateTime, or choose another topic with --sink-opt topic.EXPOSE=NAME",
         )
-    if shape.compacted and "compact" not in info.configs.get("cleanup.policy", ""):
+    if shape.compaction_shortens is not None and _compacts(info):
         raise FluxError(
             FLX_3514,
-            f"topic {shape.topic!r} holds a snapshot and is not compacted "
+            f"topic {shape.topic!r} is compacted "
+            f"(cleanup.policy={info.configs.get('cleanup.policy')}), and expose "
+            f"{shape.expose_id!r} {shape.compaction_shortens}; set cleanup.policy=delete with "
+            "retention.ms=-1, or choose another topic with --sink-opt topic.EXPOSE=NAME",
+        )
+    if shape.compacted and not _compacts(info):
+        held = "a snapshot" if shape.role == "snapshot" else f"the compact.{shape.expose_id} stream"
+        raise FluxError(
+            FLX_3514,
+            f"topic {shape.topic!r} holds {held} and is not compacted "
             f"(cleanup.policy={info.configs.get('cleanup.policy', 'delete')}); set "
             "cleanup.policy=compact, or choose another topic with --sink-opt topic.EXPOSE=NAME",
         )
@@ -764,6 +811,38 @@ def checked_topic(
     _refuse_weak_durability(shape.topic, info, brokers)
     _warn_unreported(shape.topic, info)
     return info, created
+
+
+def retention_of(shape: StreamShape, settings: "KafkaSettings") -> int:
+    """The ``retention.ms`` a topic the sink creates for *shape* is given.
+
+    ``retention`` applies to a topic that deletes. A compacted topic (a snapshot's, or one
+    ``compact.EXPOSE`` names) keeps each key's latest value and, compacting alone, ignores
+    ``retention.ms``: it is made with ``-1``, and a warning names it when ``retention`` was given,
+    so the option is never silently dropped (ADR 0038, amendment of 2026-12-22).
+    """
+    if not shape.compacted:
+        return settings.retention_ms
+    if settings.retention_ms != UNLIMITED:
+        LOGGER.warning(
+            "topic %r is compacted, so retention=%s s was not applied to it: it keeps each key's "
+            "latest value with retention.ms=-1",
+            shape.topic,
+            str(Decimal(settings.retention_ms) / 1000),
+        )
+    return UNLIMITED
+
+
+def _compacts(info: TopicInfo) -> bool:
+    """Whether the topic's cleanup policy compacts (``compact``, alone or with ``delete``)."""
+    return "compact" in _policies(info)
+
+
+def _policies(info: TopicInfo) -> List[str]:
+    """The topic's cleanup policies, as Kafka reads ``cleanup.policy``: a list, without case."""
+    return [
+        part.strip().lower() for part in info.configs.get("cleanup.policy", "delete").split(",")
+    ]
 
 
 def settings_fingerprint(shape: StreamShape, settings: "KafkaSettings") -> str:
@@ -786,6 +865,9 @@ def settings_fingerprint(shape: StreamShape, settings: "KafkaSettings") -> str:
         "timestamp": [shape.timestamp_column, shape.timestamp_default],
         "pinnedVersion": shape.subject.version if shape.subject is not None else None,
     }
+    if settings.lineage_headers:
+        # Present only when set, so a stream without lineage headers keeps its fingerprint.
+        document["lineageHeaders"] = True
     return sha256_hex(canonical_bytes(document))[:16]
 
 
@@ -912,8 +994,7 @@ def _read_progress(text: Optional[str], digest: str) -> Optional[_Progress]:
 
 def _deletes(info: TopicInfo) -> bool:
     """Whether the topic's cleanup policy deletes records (``delete``, the default) at all."""
-    policy = info.configs.get("cleanup.policy", "delete")
-    return "delete" in [part.strip().lower() for part in policy.split(",")]
+    return "delete" in _policies(info)
 
 
 def _limit(info: TopicInfo, name: str) -> Optional[int]:
@@ -978,6 +1059,43 @@ def _warn_unreported(topic: str, info: TopicInfo) -> None:
             topic,
             " or ".join(missing),
         )
+
+
+def _option_receipt(
+    shape: StreamShape, settings: "KafkaSettings", info: Optional[TopicInfo]
+) -> Dict[str, Any]:
+    """What a receipt says of the stream options, each only when its option is given.
+
+    ``retention`` is the retention the topic holds the stream to, and whether it is the option's:
+    a topic that deletes and keeps what the option sets (a resumed delivery may have made it).
+    """
+    configs = info.configs if info is not None else {}
+    found: Dict[str, Any] = {}
+    if settings.shape.compact.get(shape.expose_id, False):
+        found["cleanupPolicy"] = configs.get("cleanup.policy", "compact")
+    if settings.lineage_headers:
+        found["lineageHeaders"] = True
+    if settings.retention_ms != UNLIMITED:
+        topic_ms = configs.get("retention.ms")
+        found["retention"] = {
+            "option": settings.retention_ms,
+            "topicMs": topic_ms,
+            "applied": not shape.compacted and topic_ms == str(settings.retention_ms),
+        }
+    return found
+
+
+def _warn_one_partition(topic: str, info: Optional[TopicInfo], rows: int) -> None:
+    """Log a stream of :data:`LARGE_STREAM_ROWS` rows or more sent to a topic of one partition."""
+    if info is None or info.partitions != 1 or rows < LARGE_STREAM_ROWS:
+        return
+    LOGGER.warning(
+        "topic %r has 1 partition for a stream of %d rows, so one consumer of a group reads "
+        "all of it; a topic the sink creates takes --sink-opt partitions=N, and adding "
+        "partitions to an existing topic moves keys to other partitions",
+        topic,
+        rows,
+    )
 
 
 # -- durability --------------------------------------------------------------------
@@ -1163,6 +1281,7 @@ class KafkaSink:
             run_id=self.context.run_id,
             output_digest=self.context.output_digest.value,
             engine_version=_engine_version(),
+            extra_headers=lineage_headers(shape) if self._settings.lineage_headers else (),
         )
         broker = self._owner.broker
         # A broker that can name its clients is told before it makes one (the fakes of the tests
@@ -1171,6 +1290,7 @@ class KafkaSink:
         if callable(identify):
             identify(self.client_name)
         self._info, created = self._topic(broker)
+        _warn_one_partition(shape.topic, self._info, self.context.rows)
         self._times = TimeGuard(shape.topic, self._info, self._owner.clock)
         self._serialize = self._serializer()
         # Without a registry a value is its compact JSON, which the builder writes itself.
@@ -1649,6 +1769,7 @@ class KafkaSink:
             "gradeSource": self._grade_source(),
             "partitioner": "murmur2_random",
         }
+        writer.update(_option_receipt(shape, settings, self._info))
         cluster = self._owner.broker.cluster_id()
         if cluster is not None:
             writer["clusterId"] = cluster

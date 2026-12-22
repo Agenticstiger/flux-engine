@@ -45,7 +45,7 @@ from flux_engine.core.canonical import canonical_bytes, sha256_hex
 from flux_engine.core.errors import FluxError
 from flux_engine.sinks._kafka_broker import Broker, TopicInfo, TxnProducer
 from flux_engine.sinks._kafka_gate import require_grade
-from flux_engine.sinks._kafka_records import RecordBuilder
+from flux_engine.sinks._kafka_records import RecordBuilder, lineage_headers
 from flux_engine.sinks._kafka_shape import StreamShape, stream_shapes
 from flux_engine.sinks.errors import FLX_3504, FLX_3514
 from flux_engine.sinks.kafka import (
@@ -296,6 +296,7 @@ class KafkaRowTarget:
                 run_id=run_id,
                 output_digest=output_digests[name],
                 engine_version=engine_version,
+                extra_headers=lineage_headers(shape) if self._settings.lineage_headers else (),
             )
         identify = getattr(self._broker, "identify", None)
         if callable(identify):
