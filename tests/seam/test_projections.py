@@ -223,6 +223,7 @@ def bundle(
     ledger: bool = False,
     history: Any = (ENTRY,),
     current: Optional[Dict[str, Any]] = None,
+    change: Optional[Dict[str, Any]] = None,
     projected_rows: Optional[int] = None,
     namespace: Optional[Mapping[str, Any]] = None,
 ) -> Path:
@@ -231,7 +232,7 @@ def bundle(
     root.mkdir()
     fluid = contract()
     fluid["exposes"].append(current if current is not None else _current())
-    fluid["exposes"].append(_change())
+    fluid["exposes"].append(change if change is not None else _change())
     fluid["exposes"].append(_month())
     if ledger:
         fluid["exposes"].append(_ledger())
@@ -658,12 +659,12 @@ def test_an_unknown_key_at_any_level_is_flx_3105(tmp_path: Path, entry: Dict[str
         (
             "beforenatural",
             event_with(before={"subscription_id": "subscription_id"}),
-            "natural entity",
+            "keep 'c', which write NULL there; remove the entry",
         ),
         (
             "afternatural",
             event_with(after={"subscription_id": "subscription_id"}),
-            "natural entity",
+            "keep 'd', which write NULL there; remove the entry",
         ),
     ],
 )
@@ -673,6 +674,77 @@ def test_a_refused_events_entry_is_flx_3403_naming_the_entry_and_the_key(
     text = refused(bundle(tmp_path, name, events=[entry]), "FLX-3403")
     assert needle in text
     assert "events" in text
+
+
+def _change_keyed_by(name: str) -> Dict[str, Any]:
+    """The events' expose with a column *name* that a relationship to the history names as its key."""
+    change = _change()
+    change["contract"]["schema"].append({"name": name, "type": "INT", "required": False})
+    change["semantics"]["relationships"] = [
+        {
+            "name": "subscription",
+            "to": "subscription_version",
+            "fromColumns": [name],
+            "toColumns": ["subscription_id"],
+            "cardinality": "many_to_one",
+            "joinType": "inner",
+        }
+    ]
+    return change
+
+
+@pytest.mark.parametrize("key", ["before", "after"])
+def test_a_column_beside_the_key_may_read_the_natural_entity(tmp_path: Path, key: str) -> None:
+    """Only the entry that fills the event's own key column empties it; this one is an image."""
+    entry = event_with(**{key: {"before_seats": "subscription_id"}})
+    held = events_member(tmp_path, key, entry)
+    assert held[key] == {"before_seats": "subscription_id"}
+
+
+@pytest.mark.parametrize("key, keeps", [("before", "c"), ("after", "d")])
+def test_a_key_column_a_relationship_names_is_refused_with_advice_that_holds_for_it(
+    tmp_path: Path, key: str, keeps: str
+) -> None:
+    """Without the entry such a column is drawn, so the message does not say to remove it."""
+    entry = event_with(**{key: {"member_ref": "subscription_id"}})
+    path = bundle(tmp_path, key, events=[entry], change=_change_keyed_by("member_ref"))
+    text = refused(path, "FLX-3403")
+    assert f"{key} maps 'member_ref', the column that holds the natural entity" in text
+    assert f"leave {keeps!r} out of 'on', or point the relationship at a column named" in text
+    assert "remove the entry" not in text
+
+
+def test_a_relationship_decides_which_column_is_the_key(tmp_path: Path) -> None:
+    """The column of the history's name is no key when a relationship names another."""
+    change = _change_keyed_by("member_ref")
+    held = next(c for c in change["contract"]["schema"] if c["name"] == "subscription_id")
+    held["required"] = False
+    entry = event_with(before={"subscription_id": "subscription_id"})
+    path = bundle(tmp_path, "named", events=[entry], change=change)
+    assert resolved(path)["subscription_change"].extension is not None
+
+
+@pytest.mark.parametrize("key, keeps", [("before", "c"), ("after", "d")])
+def test_a_key_column_is_read_when_the_op_without_that_image_is_not_kept(
+    tmp_path: Path, key: str, keeps: str
+) -> None:
+    kept = [op for op in ("c", "u", "d") if op != keeps]
+    entry = event_with(on=kept, **{key: {"subscription_id": "subscription_id"}})
+    assert events_member(tmp_path, key, entry)[key] == {"subscription_id": "subscription_id"}
+
+
+@pytest.mark.parametrize("key", ["before", "after"])
+def test_a_key_column_is_refused_whether_or_not_the_history_declares_an_end(
+    tmp_path: Path, key: str
+) -> None:
+    """A parent's lifetime ends entities too, so an absent ``end`` does not say that no ``d`` occurs."""
+    change = _change()
+    held = next(c for c in change["contract"]["schema"] if c["name"] == "subscription_id")
+    held["required"] = False
+    entry = event_with(**{key: {"subscription_id": "subscription_id"}})
+    open_ended = {name: value for name, value in ENTRY.items() if name != "end"}
+    path = bundle(tmp_path, key, events=[entry], history=[open_ended], change=change)
+    assert "the column that holds the natural entity" in refused(path, "FLX-3403")
 
 
 @pytest.mark.parametrize("missing", ["c", "d", "end", "plan"])

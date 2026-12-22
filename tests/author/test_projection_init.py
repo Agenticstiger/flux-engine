@@ -252,6 +252,23 @@ def test_each_partial_match_is_recorded_as_unused_with_the_part_it_misses(
     assert "2 DATE dimensions with a timeGranularity, not exactly one" in joined
 
 
+def test_an_image_of_the_natural_entity_is_written_beside_the_key_and_plans(
+    tmp_path: Path,
+) -> None:
+    """The key comes from the version, so an image that also reads it empties nothing."""
+    tier = "        - { name: before_tier, type: STRING, required: false }\n"
+    contract = CONTRACT.read_text(encoding="utf-8")
+    assert contract.count(tier) == 1
+    image = "        - { name: before_plan_id, type: INT, required: false }\n"
+    profile = _profile_with("plan_change")
+    profile["tables"]["plan_change"]["columns"]["before_plan_id"] = _number(1000)
+    _init(tmp_path, profile, contract.replace(tier, tier + image))
+    (entry,) = _namespace(tmp_path)[EVENTS_KEY]
+    assert entry["before"] == {"before_tier": "tier", "before_plan_id": "plan_id"}
+    assert "plan_change" in resolved_emits(tmp_path)  # validate accepts the bundle
+    plan_written(tmp_path)
+
+
 def test_a_before_column_the_contract_requires_is_left_out_and_said(
     tmp_path: Path,
 ) -> None:

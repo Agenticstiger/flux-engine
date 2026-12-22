@@ -457,7 +457,7 @@ Every refusal comes before a row exists, and reads declared values and the plan 
   - an emit that two entries name, or a projected emit that has a `history`, a `reference` block, or a `counts` entry over one of its relationships;
   - `of` does not name an emit that a `history` entry declares;
   - a snapshot column that is not a column of the history's emit with the same name and type;
-  - a `before` column the event contract requires while `on` keeps `c`, an `after` column it requires while `on` keeps `d`, and an op, a change reason or an `end` with no text in `type`;
+  - a `before` column the event contract requires while `on` keeps `c`, an `after` column it requires while `on` keeps `d`, the event's own key column (the one that holds the history's natural entity) in either place, and an op, a change reason or an `end` with no text in `type`;
   - a `when` that reads a column a cell draws;
   - a period `grain` that is neither given nor declared by the column, and a primary key of a periodic emit that is not a whole number;
   - a relationship whose parent is a periodic emit, since that parent's rows grow with the window and every pick over them would move. A snapshot or an events emit may be a parent.

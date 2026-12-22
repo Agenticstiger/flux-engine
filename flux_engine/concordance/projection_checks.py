@@ -55,6 +55,7 @@ from flux_engine.concordance.shares import Holds
 from flux_engine.expr2.functions import add_months
 from flux_engine.expr2.scope import Model, Versions
 from flux_engine.seam.history import HistoryEntry, history_entries_of
+from flux_engine.seam.keys import entity_columns_held
 from flux_engine.seam.projections import (
     PROJECTS_KEY,
     EventsEntry,
@@ -166,13 +167,7 @@ def entity_columns(
     columns of the same names do.
     """
     held = model.exposes[emit]
-    for link in held.links.values():
-        if link.target == of and set(link.to_columns) == set(versions.entity):
-            named = dict(zip(link.to_columns, link.from_columns, strict=True))
-            return tuple(named[column] for column in versions.entity)
-    if all(column in held.columns for column in versions.entity):
-        return tuple(versions.entity)
-    return None
+    return entity_columns_held(held.links.values(), held.columns, of, versions.entity)
 
 
 def snapshot_shares(
