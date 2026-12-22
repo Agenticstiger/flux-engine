@@ -818,6 +818,153 @@ def test_a_topic_the_sink_created_with_a_finite_retention_holds_the_stream_to_it
     assert _offsets(cluster, topic) == (0, 0)
 
 
+# -- stream options: compaction, lineage headers, one partition (2026-12-22) -------------------
+
+
+def _topic_configs(cluster: Cluster, topic: str) -> Dict[str, str]:
+    admin = AdminClient({"bootstrap.servers": cluster.bootstrap})
+    resource = ConfigResource(ConfigResource.Type.TOPIC, topic)
+    entries = admin.describe_configs([resource])[resource].result(30)
+    return {name: entry.value for name, entry in entries.items()}
+
+
+def test_a_compacted_entity_stream_with_lineage_headers_reads_back_whole(
+    cluster: Cluster, kept: Kept, tmp_path: Path
+) -> None:
+    prefix = f"opts{uuid.uuid4().hex[:6]}."
+    bundle = tmp_path / "bundle"
+    shutil.copytree(kept.bundle, bundle)
+    result = run(
+        bundle,
+        state_dir=tmp_path / "state",
+        profile=PROFILE,
+        sink=f"kafka:{cluster.bootstrap}",
+        sink_options=_options(
+            cluster, **{"topic-prefix": prefix, "compact.site": "true", "lineage-headers": "true"}
+        ),
+    )
+    assert result.success, result.stderr
+    configs = _topic_configs(cluster, f"{prefix}site")
+    assert configs["cleanup.policy"] == "compact"
+    assert (configs["retention.ms"], configs["retention.bytes"]) == ("-1", "-1")
+    assert _topic_configs(cluster, f"{prefix}reading")["cleanup.policy"] == "delete"
+    expected = kept.expected("site")
+    found = read_back(cluster, {f"{prefix}site": len(expected)})[f"{prefix}site"]
+    assert len(found) == len(expected)
+    for message in found:
+        names = [name for name, _ in message.headers]
+        assert names[-5:] == [
+            "flux.lineage.job-namespace",
+            "flux.lineage.job-name",
+            "flux.lineage.dataset-namespace",
+            "flux.lineage.dataset-name",
+            "flux.row",
+        ]
+        assert (
+            dict(message.headers)["flux.lineage.job-namespace"] == f"flux://{SIMULATION}".encode()
+        )
+    receipts = {r["exposeId"]: r["writer"] for r in result.artifacts["sinks"]["receipts"]}
+    assert receipts["site"]["cleanupPolicy"] == "compact"
+    assert all(writer["lineageHeaders"] is True for writer in receipts.values())
+
+
+def test_an_event_history_on_a_compacted_topic_is_refused_before_sending(
+    cluster: Cluster, kept: Kept, tmp_path: Path
+) -> None:
+    prefix = f"cmp{uuid.uuid4().hex[:6]}."
+    _create_topic(cluster, f"{prefix}device_version", **{"cleanup.policy": "compact"})
+    bundle = tmp_path / "bundle"
+    shutil.copytree(kept.bundle, bundle)
+    result = run(
+        bundle,
+        state_dir=tmp_path / "state",
+        profile=PROFILE,
+        sink=f"kafka:{cluster.bootstrap}",
+        sink_options=_options(cluster, **{"topic-prefix": prefix}),
+    )
+    assert result.exit_code == 1 and result.error_code == "FLX-3514", result.stderr
+    assert "is compacted" in result.stderr and "event history (history)" in result.stderr
+    assert _offsets(cluster, f"{prefix}device_version") == (0, 0)
+
+
+def test_a_table_whose_keys_repeat_on_a_compacted_topic_is_refused_before_sending(
+    cluster: Cluster, kept: Kept, tmp_path: Path
+) -> None:
+    prefix = f"rep{uuid.uuid4().hex[:6]}."
+    _create_topic(cluster, f"{prefix}reading", **{"cleanup.policy": "compact"})
+    bundle = tmp_path / "bundle"
+    shutil.copytree(kept.bundle, bundle)
+    result = run(
+        bundle,
+        state_dir=tmp_path / "state",
+        profile=PROFILE,
+        sink=f"kafka:{cluster.bootstrap}",
+        sink_options=_options(cluster, **{"topic-prefix": prefix, "key.reading": "device_id"}),
+    )
+    assert result.exit_code == 1 and result.error_code == "FLX-3514", result.stderr
+    assert "not its whole primary entity (reading_id)" in result.stderr
+    assert _offsets(cluster, f"{prefix}reading") == (0, 0)
+
+
+def test_retention_is_not_applied_to_a_compacted_topic_and_the_receipt_says_so(
+    cluster: Cluster, kept: Kept, tmp_path: Path
+) -> None:
+    prefix = f"ret{uuid.uuid4().hex[:6]}."
+    bundle = tmp_path / "bundle"
+    shutil.copytree(kept.bundle, bundle)
+    result = run(
+        bundle,
+        state_dir=tmp_path / "state",
+        profile=PROFILE,
+        sink=f"kafka:{cluster.bootstrap}",
+        sink_options=_options(
+            cluster, **{"topic-prefix": prefix, "retention": "315360000", "compact.site": "true"}
+        ),
+    )
+    assert result.success, result.stderr
+    for expose in ("site", "device_current"):
+        configs = _topic_configs(cluster, f"{prefix}{expose}")
+        assert (configs["cleanup.policy"], configs["retention.ms"]) == ("compact", "-1"), expose
+    assert _topic_configs(cluster, f"{prefix}reading")["retention.ms"] == "315360000000"
+    receipts = {r["exposeId"]: r["writer"] for r in result.artifacts["sinks"]["receipts"]}
+    assert receipts["site"]["retention"] == {
+        "option": 315360000000,
+        "topicMs": "-1",
+        "applied": False,
+    }
+    assert receipts["reading"]["retention"]["applied"] is True
+
+
+def test_a_large_stream_on_one_partition_is_logged_and_delivered(
+    cluster: Cluster,
+    kept: Kept,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from flux_engine.sinks import kafka as kafka_sink
+
+    monkeypatch.setattr(kafka_sink, "LARGE_STREAM_ROWS", 50)
+    prefix = f"part{uuid.uuid4().hex[:6]}."
+    bundle = tmp_path / "bundle"
+    shutil.copytree(kept.bundle, bundle)
+    with caplog.at_level("WARNING", logger="flux_engine.sinks.kafka"):
+        result = run(
+            bundle,
+            state_dir=tmp_path / "state",
+            profile=PROFILE,
+            sink=f"kafka:{cluster.bootstrap}",
+            sink_options=_options(cluster, **{"topic-prefix": prefix, "partitions": "1"}),
+        )
+    assert result.success, result.stderr
+    assert any(
+        f"'{prefix}site' has 1 partition" in record.getMessage() for record in caplog.records
+    )
+    expected = kept.expected("site")
+    found = read_back(cluster, {f"{prefix}site": len(expected)})[f"{prefix}site"]
+    _check_topic(found, expected, partitions=1)
+
+
 def test_a_topic_the_sink_created_on_one_broker_sets_no_in_sync_minimum_and_delivers(
     cluster: Cluster, kept: Kept, tmp_path: Path
 ) -> None:

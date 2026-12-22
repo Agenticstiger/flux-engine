@@ -889,3 +889,31 @@ def test_a_failure_after_the_clone_exists_gets_no_resume_hint_for_a_file_target(
     )
     assert not result.success
     assert "the clone did not hold" in result.stderr and "clone resume" not in result.stderr
+
+
+def test_lineage_headers_are_on_every_record_of_a_clone(recorded: Recorded, tmp_path: Path) -> None:
+    broker = FakeBroker()
+    run(recorded, tmp_path, broker, ticks=2, options={"lineage-headers": "true"})
+    records = data(broker)
+    assert records
+    for record in records:
+        names = [name for name, _ in record.headers]
+        assert names[-1] == "flux.row"
+        assert {name for name in names if name.startswith("flux.lineage.")} == {
+            "flux.lineage.job-namespace",
+            "flux.lineage.job-name",
+            "flux.lineage.dataset-namespace",
+            "flux.lineage.dataset-name",
+        }
+
+
+def test_a_compacted_data_topic_is_refused_before_anything_is_sent(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    broker = FakeBroker()
+    broker.add_topic(DATA_TOPIC, cleanup_policy="compact")
+    with pytest.raises(FluxError) as caught:
+        run(recorded, tmp_path, broker, ticks=1)
+    assert caught.value.code.code == "FLX-3514" and "is compacted" in str(caught.value)
+    assert "--sink-opt" not in str(caught.value), "the message names a clone's options"
+    assert broker.read(DATA_TOPIC) == []
