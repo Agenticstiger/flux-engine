@@ -150,11 +150,12 @@ class MediaType:
 def _table() -> Mapping[str, MediaType]:
     rows = (
         # A body is checked against the bound shape by the clique-table codec, which needs
-        # that shape; the table's reader hands the bytes on. The cap holds just under 4.2 million
-        # cells. A table is held as the array the blob has, eight bytes a cell, but the parameter
-        # register lists every cell, about 500 bytes a cell in plan and validate, so the cap also
-        # bounds the memory of a run (ADR 0021, amendment of 2026-12-22).
-        MediaType(CLIQUE_TABLE, 32 * MIB, _passthrough),
+        # that shape; the table's reader hands the bytes on. The cap holds just under 8.4 million
+        # cells. A table is held as the array the blob has, eight bytes a cell, and the parameter
+        # register lists a table past 4,194,304 cells as blocks, but the digests of a run and its
+        # fidelity input still spell every cell, up to 152 bytes a cell at the peak, so the cap also
+        # bounds the memory of a run (ADR 0021, second amendment of 2026-12-22).
+        MediaType(CLIQUE_TABLE, 64 * MIB, _passthrough),
         MediaType(TEXT_MARKDOWN, 1 * MIB, read_markdown),
         MediaType(RECORD_JSON, 16 * MIB, _passthrough),
         # A compressed body is inflated by its caller through inflate_ndjson, which needs the

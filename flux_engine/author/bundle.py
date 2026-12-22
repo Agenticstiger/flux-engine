@@ -224,6 +224,7 @@ from flux_engine.seam.mean_reach import check_restated_means
 from flux_engine.seam.overlay import OVERLAY_KEY, Overlay, overlaid_profile
 from flux_engine.seam.parameters import (
     UNUSED_KEY,
+    PlacesUnder,
     Source,
     build_parameter_register,
     changed_by_overlay,
@@ -1906,13 +1907,7 @@ def _register(
     counted = declared_numbers(
         documents, simulation_id=simulation_id, namespace=EXTENSION_NAMESPACE
     )
-    # Every place a counted number lies under: one set, so a label is looked up
-    # once rather than compared with every number of a wide bundle.
-    under = {
-        (number.document, number.tokens[:depth])
-        for number in counted
-        for depth in range(len(number.tokens) + 1)
-    }
+    under = PlacesUnder(counted)
     entries: List[Dict[str, Any]] = []
     for document_id, tokens, basis in labels:
         if (document_id, tokens) not in under:

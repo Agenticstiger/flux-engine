@@ -89,7 +89,7 @@ from flux_engine.consumers.outcome import QueryTarget, profile_targets, query_ro
 from flux_engine.core.errors import FluxError
 from flux_engine.safeio import read_text_nofollow, write_text_atomic
 from flux_engine.seam.consumers import Ceilings, ConsumerRegistry, raised_ceilings
-from flux_engine.seam.parameters import ParameterRegister
+from flux_engine.seam.parameters import ParameterRegister, RegisterIndex
 from flux_engine.seam.profile import FLX_3109, PinnedProfile, load_profile
 from flux_engine.sinks._optional import is_available
 from flux_stats.spelling import render_exact
@@ -533,13 +533,6 @@ def _share_lists(
     return found
 
 
-def _sources_of(register: Any) -> Dict[Tuple[str, Tuple[str, ...]], Any]:
-    """The source of each number of *register*, by document id and tokens."""
-    if register is None:
-        return {}
-    return {(item.number.document, item.number.tokens): item.source for item in register.numbers}
-
-
 def _with_sources(prepared: _Prepared, share_list: ShareList) -> ShareList:
     """*share_list* with the register source of each element, or ``FLX-3705`` (nothing is run) when a
     sibling a move rescales is not an assumption or a default."""
@@ -553,10 +546,12 @@ def _with_sources(prepared: _Prepared, share_list: ShareList) -> ShareList:
         for parameter in prepared.parameters
         if parameter.document == share_list.document and parameter.tokens[:-1] == share_list.tokens
     }
-    registered = _sources_of(prepared.register)
+    places = RegisterIndex(prepared.register) if prepared.register is not None else None
     sources = []
     for index in range(len(share_list.items)):
-        source = registered.get((anchor.doc_id, (*share_list.tokens, str(index))), anchor.source)
+        place = (*share_list.tokens, str(index))
+        listed = places.source_of(anchor.doc_id, place) if places is not None else None
+        source = listed if listed is not None else anchor.source
         if str(index) not in moved and source not in _MOVABLE:
             raise FluxError(
                 FLX_3705,

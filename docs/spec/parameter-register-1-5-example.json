@@ -1,0 +1,80 @@
+{
+  "_producer": "https://github.com/Agenticstiger/flux-engine",
+  "_schemaURL": "https://agenticstiger.github.io/flux/engine/spec/parameter-register/1-5-0/FluxParameterRegister.json",
+  "counts": {
+    "assumption": 164,
+    "calibrated": 0,
+    "contract": 0,
+    "default": 3,
+    "overlay": 0,
+    "profile": 4198236
+  },
+  "declared": 4198403,
+  "entries": [
+    {
+      "document": "sim-library",
+      "index": 0,
+      "pointer": "/extensions/com.agentics.flux~11/emits/visits/fidelity/columns/room/levelWeightsGiven",
+      "source": "profile",
+      "statistic": {
+        "definition": "cliqueMarginal/2",
+        "pointer": "/tables/visits/cliques/0"
+      }
+    },
+    {
+      "document": "sim-library",
+      "index": 1,
+      "pointer": "/extensions/com.agentics.flux~11/emits/visits/fidelity/columns/room/levelWeightsGiven/floor-003/wing-007",
+      "reason": "The clique holds no visit to this wing, so its rooms are drawn alike.",
+      "source": "assumption"
+    }
+  ],
+  "parameters": [
+    {
+      "document": "library-world",
+      "entry": null,
+      "kind": "World",
+      "pointer": "/spec/population/size",
+      "source": "default",
+      "value": "1"
+    },
+    {
+      "count": 4198236,
+      "document": "sim-library",
+      "entry": 0,
+      "kind": "Simulation",
+      "pointer": "/extensions/com.agentics.flux~11/emits/visits/fidelity/columns/room/levelWeightsGiven",
+      "source": "profile",
+      "table": "sha256:fb1dde0e4a11854ad31446d69ff5c940dd1870826c17b9d452d526d7ec7d0c25"
+    },
+    {
+      "count": 164,
+      "document": "sim-library",
+      "entry": 1,
+      "kind": "Simulation",
+      "pointer": "/extensions/com.agentics.flux~11/emits/visits/fidelity/columns/room/levelWeightsGiven/floor-003/wing-007",
+      "source": "assumption",
+      "table": "sha256:fb1dde0e4a11854ad31446d69ff5c940dd1870826c17b9d452d526d7ec7d0c25"
+    },
+    {
+      "document": "sim-library",
+      "entry": null,
+      "kind": "Simulation",
+      "pointer": "/extensions/com.agentics.flux~11/emits/visits/fidelity/columns/room/nullFraction",
+      "source": "default",
+      "value": "0.1"
+    },
+    {
+      "document": "sim-library",
+      "entry": null,
+      "kind": "Simulation",
+      "pointer": "/extensions/com.agentics.flux~11/emits/visits/rows",
+      "source": "default",
+      "value": "1000"
+    }
+  ],
+  "profile": {
+    "digest": "sha256:5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e"
+  },
+  "simulationId": "sim-library"
+}

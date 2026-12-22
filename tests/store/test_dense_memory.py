@@ -6,13 +6,12 @@
 
 A load read a stored table as nested decimal texts and the generator read them as ``Decimal`` values:
 188 bytes a cell at the peak. It now holds the array the blob has, eight bytes a cell, and spells a row
-when a reader takes it. The limit on a table's cells is as it was (4,194,304): the parameter register
-lists every cell, and does so the same for either form.
+when a reader takes it.
 
-Pinned here: a table of four million cells, just under the limit, loads and is read for the generator
-within sixteen bytes a cell, which includes the buffer the blob is read into; the old form, measured at
-the same code path on a smaller table, takes more than ten times as much per cell; a row read by key
-costs a row, not the table.
+Pinned here: a table of four million cells, just under the most the parameter register lists one by one,
+loads and is read for the generator within sixteen bytes a cell, which includes the buffer the blob is
+read into; the old form, measured at the same code path on a smaller table, takes more than ten times as
+much per cell; a row read by key costs a row, not the table.
 """
 
 from __future__ import annotations
@@ -34,7 +33,7 @@ from flux_engine.store.weights import rebuild
 
 pytestmark = pytest.mark.slow
 
-#: The cells one load restores: a 32 MiB blob of eight bytes a cell.
+#: The most cells of a table the parameter register lists one by one; a larger one is listed as blocks.
 LIMIT = 4_194_304
 BOUND = 16  # bytes a cell
 

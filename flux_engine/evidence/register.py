@@ -34,7 +34,7 @@ import re
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal
 from fractions import Fraction
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from flux_engine.core.digest import DigestRef, digest_of_bytes
 from flux_engine.evidence.provenance import quoted_name
@@ -46,7 +46,10 @@ from flux_engine.seam.parameters import (
     SOURCES_1_2,
     SOURCES_1_3,
     SOURCES_1_4,
+    SOURCES_1_5,
     ParameterRegister,
+    RegisteredBlock,
+    RegisteredNumber,
     RegisterEntry,
     Source,
 )
@@ -60,6 +63,7 @@ __all__ = [
     "REGISTER_SCHEMA_URL_1_2",
     "REGISTER_SCHEMA_URL_1_3",
     "REGISTER_SCHEMA_URL_1_4",
+    "REGISTER_SCHEMA_URL_1_5",
     "Assumption",
     "BoundRegister",
     "RegisterSummary",
@@ -119,9 +123,22 @@ REGISTER_SCHEMA_URL_1_4 = (
     "FluxParameterRegister.json"
 )
 
+#: Format 1-5-0, which lists the cells of a stored weight table of more than
+#: :data:`flux_engine.seam.parameters.BLOCK_CELLS` cells as blocks: an item of ``parameters`` with a
+#: ``count`` and the ``table`` its values are in, and no ``value``. A record names it only when it
+#: holds a block, so every other record keeps the bytes it had. It carries everything format 1-4-0
+#: does.
+REGISTER_SCHEMA_URL_1_5 = (
+    "https://agenticstiger.github.io/flux/engine/spec/parameter-register/1-5-0/"
+    "FluxParameterRegister.json"
+)
+
+#: The formats that count the numbers of the namespace keys beside ``emits``.
+_FROM_1_4 = (REGISTER_SCHEMA_URL_1_4, REGISTER_SCHEMA_URL_1_5)
+
 #: The formats that carry the additions of format 1-3-0: a calibration, an estimate, an
 #: overlay entry, a ``replacedBy``.
-_FROM_1_3 = (REGISTER_SCHEMA_URL_1_3, REGISTER_SCHEMA_URL_1_4)
+_FROM_1_3 = (REGISTER_SCHEMA_URL_1_3, *_FROM_1_4)
 
 #: The sources each format this build reads lists, in report order.
 _FORMAT_SOURCES: Mapping[str, Tuple[str, ...]] = {
@@ -130,6 +147,7 @@ _FORMAT_SOURCES: Mapping[str, Tuple[str, ...]] = {
     REGISTER_SCHEMA_URL_1_2: tuple(source.value for source in SOURCES_1_2),
     REGISTER_SCHEMA_URL_1_3: tuple(source.value for source in SOURCES_1_3),
     REGISTER_SCHEMA_URL_1_4: tuple(source.value for source in SOURCES_1_4),
+    REGISTER_SCHEMA_URL_1_5: tuple(source.value for source in SOURCES_1_5),
 }
 
 #: A pinned profile's digest, as the record names it (the pin's own spelling).
@@ -161,6 +179,8 @@ def _entry_document(entry: RegisterEntry) -> Dict[str, Any]:
 
 def _schema_url(register: ParameterRegister) -> str:
     """The schema URL of the format *register* needs: the latest of its additions."""
+    if register.uses_1_5_additions:
+        return REGISTER_SCHEMA_URL_1_5
     if register.uses_1_4_additions:
         return REGISTER_SCHEMA_URL_1_4
     if register.uses_1_3_additions:
@@ -170,30 +190,58 @@ def _schema_url(register: ParameterRegister) -> str:
     return REGISTER_SCHEMA_URL_1_1 if register.uses_contract else REGISTER_SCHEMA_URL
 
 
+def _number_row(registered: RegisteredNumber) -> Dict[str, Any]:
+    """One number as the record lists it."""
+    return {
+        "document": registered.number.document,
+        "kind": registered.number.kind,
+        "pointer": registered.number.pointer,
+        "value": registered.number.value,
+        "source": registered.source.value,
+        "entry": registered.entry.index if registered.entry is not None else None,
+    }
+
+
+def _block_row(registered: RegisteredBlock) -> Dict[str, Any]:
+    """The cells of a stored table one entry decides, as the record lists them (format 1-5-0)."""
+    return {
+        "document": registered.block.document,
+        "kind": registered.block.kind,
+        "pointer": registered.pointer,
+        "count": registered.count,
+        "table": registered.block.digest,
+        "source": registered.source.value,
+        "entry": registered.entry.index if registered.entry is not None else None,
+    }
+
+
+def _rows(register: ParameterRegister) -> Iterator[Dict[str, Any]]:
+    """The items of ``parameters``: each number, and each block in the place of its cells."""
+    blocks = iter(register.blocks)
+    block = next(blocks, None)
+    for position, registered in enumerate(register.numbers):
+        while block is not None and block.position <= position:
+            yield _block_row(block)
+            block = next(blocks, None)
+        yield _number_row(registered)
+    while block is not None:
+        yield _block_row(block)
+        block = next(blocks, None)
+
+
 def build_register_document(register: ParameterRegister) -> Dict[str, Any]:
     """The record ``apply`` writes: the entries as read, then every number with its source.
 
     A number's ``entry`` is the index of the entry that decided it, or ``null``
     for a default no entry names. ``counts`` holds every source of the record's
     format, so a share is a count over ``declared`` with nothing to infer. The
-    format is 1-4-0 when it counts a number at a position that format added or names a definition
+    format is 1-5-0 when it lists a large stored table as blocks, 1-4-0 when it counts a number at a position that format added or names a definition
     it added, 1-3-0 when the register holds an overlay, a calibrated value, a response estimate
     or a ``replacedBy``, 1-2-0 when the Simulation lists the profile's unused statistics, 1-1-0
     when an entry names the contract, and 1-0-0 otherwise.
     """
     entries = [_entry_document(entry) for entry in register.entries]
     entries.extend(derived.as_document() for derived in register.derived)
-    numbers = [
-        {
-            "document": registered.number.document,
-            "kind": registered.number.kind,
-            "pointer": registered.number.pointer,
-            "value": registered.number.value,
-            "source": registered.source.value,
-            "entry": registered.entry.index if registered.entry is not None else None,
-        }
-        for registered in register.numbers
-    ]
     url = _schema_url(register)
     record: Dict[str, Any] = {
         "_producer": OPENLINEAGE_PRODUCER,
@@ -202,10 +250,10 @@ def build_register_document(register: ParameterRegister) -> Dict[str, Any]:
         "profile": (
             {"digest": register.profile_digest} if register.profile_digest is not None else None
         ),
-        "declared": len(numbers),
+        "declared": register.declared,
         "counts": register.counts(),
         "entries": entries,
-        "parameters": numbers,
+        "parameters": list(_rows(register)),
     }
     if register.unused is not None:
         record["unused"] = [item.as_document() for item in register.unused]
@@ -269,6 +317,9 @@ class RegisterSummary:
     #: Whether the record is format 1-4-0, which counts the numbers of the namespace keys beside
     #: ``emits`` (``counts``, ``history``, ``within`` and the rest).
     counts_namespace_keys: bool = False
+    #: How many of ``declared`` are cells of a stored table the record lists as blocks (format
+    #: 1-5-0).
+    block_cells: int = 0
 
     def as_document(self) -> Dict[str, Any]:
         """The shares as a stage's ``--json`` envelope carries them."""
@@ -297,7 +348,7 @@ def parse_register(text: str) -> RegisterSummary:
 
     The checks are the record's own arithmetic: ``counts`` names the sources of
     the record's format, they add up to ``declared``, which is the number of
-    rows, and each row's source is the source of the entry it names (``default``
+    rows, a block counting for its cells, and each row's source is the source of the entry it names (``default``
     for none). Nothing is repaired or guessed.
     """
     document = json.loads(text)
@@ -335,7 +386,8 @@ def parse_register(text: str) -> RegisterSummary:
         unused=_unused_notes(document),
         overlays=_overlay_names(entries, sources),
         off_profile=_off_profile(entries, sources, digest),
-        counts_namespace_keys=document.get("_schemaURL") == REGISTER_SCHEMA_URL_1_4,
+        counts_namespace_keys=document.get("_schemaURL") in _FROM_1_4,
+        block_cells=sum(row["count"] for row in rows if "count" in row),
     )
 
 
@@ -476,9 +528,33 @@ def _totals(
     rows = document.get("parameters")
     if not isinstance(entries, list) or not isinstance(rows, list):
         raise ValueError("the record's entries and parameters are lists")
-    if sum(shares.values()) != declared or len(rows) != declared:
+    listed = sum(_numbers_of(row, blocks=url == REGISTER_SCHEMA_URL_1_5) for row in rows)
+    if sum(shares.values()) != declared or listed != declared:
         raise ValueError("the record's counts do not add up to its parameters")
     return known, shares, declared, entries, rows
+
+
+def _numbers_of(row: Any, *, blocks: bool) -> int:
+    """How many numbers an item of ``parameters`` stands for: one, or a block's ``count``.
+
+    A block has a count of at least one and the digest of the table its values are in, and no value
+    of its own; only a record of format 1-5-0 holds one.
+    """
+    if not isinstance(row, Mapping):
+        raise ValueError("a parameter is a mapping")
+    if "count" not in row and "table" not in row:
+        return 1
+    if not blocks:
+        raise ValueError("only a record of format 1-5-0 lists a table as a block")
+    table = row.get("table")
+    if (
+        "value" in row
+        or not is_int_at_least(row.get("count"), 1)
+        or not isinstance(table, str)
+        or not _DIGEST.fullmatch(table)
+    ):
+        raise ValueError("a block states its count and its table's digest, and no value")
+    return int(row["count"])
 
 
 def _entry_sources(entries: List[Any], known: Tuple[str, ...]) -> Dict[int, str]:
@@ -498,25 +574,24 @@ def _entry_sources(entries: List[Any], known: Tuple[str, ...]) -> Dict[int, str]
 def _row_sources(
     rows: List[Any], sources: Mapping[int, str], known: Tuple[str, ...]
 ) -> Tuple[Dict[str, int], Dict[int, int]]:
-    """How many rows rest on each source, and how many each entry decides.
+    """How many numbers rest on each source, and how many each entry decides.
 
-    Each row's source has to be the source of the entry it names, or
+    A block counts for its cells. Each row's source has to be the source of the entry it names, or
     ``default`` when it names none.
     """
     decided: Dict[int, int] = {}
     tally = {source: 0 for source in known}
     for row in rows:
-        if not isinstance(row, Mapping):
-            raise ValueError("a parameter is a mapping")
+        numbers = row.get("count", 1)
         index = row.get("entry")
         if index is not None and type(index) is not int:
             raise ValueError("a parameter's entry is an index or null")
         expected = Source.DEFAULT.value if index is None else sources.get(index)
         if expected is None or row.get("source") != expected:
             raise ValueError("a parameter's source is not its entry's")
-        tally[expected] += 1
+        tally[expected] += numbers
         if index is not None:
-            decided[index] = decided.get(index, 0) + 1
+            decided[index] = decided.get(index, 0) + numbers
     return tally, decided
 
 
@@ -712,7 +787,7 @@ def render_register_note(summary: RegisterSummary) -> str:
         f"{_defaults_detail(defaults, summary.stated_defaults)}. The register "
         "(`run/parameter-register.json`) records what each number rests on. It does not "
         "show that any number is right, and `ship` compared no number with the statistic it "
-        "cites."
+        "cites." + _blocks_clause(summary)
     )
     listed: List[str] = []
     for assumption in summary.assumptions:
@@ -732,6 +807,17 @@ def render_register_note(summary: RegisterSummary) -> str:
     if listed:
         text += "\n\nThe assumptions:\n\n" + "\n".join(listed)
     return text + _render_unused(summary)
+
+
+def _blocks_clause(summary: RegisterSummary) -> str:
+    """Where the values of the cells listed as blocks are; empty when the record lists none."""
+    if not summary.block_cells:
+        return ""
+    return (
+        f" {summary.block_cells} of the numbers are cells of stored tables, which the register "
+        "lists as blocks: a block states how many cells it stands for and the digest of the blob in "
+        "the bundle's `store/` that holds their values."
+    )
 
 
 def _overlay_phrase(names: Sequence[str]) -> str:

@@ -495,7 +495,9 @@ check was made. It needs the `calibrate` extra, which adds
 `default`. A value the profile or the contract states, or one an earlier fit already calibrated, is refused
 (`FLX-3705`). A file outside the closed set, a file that holds more than one document, a pointer that reaches
 no number the register counts, a value outside `min` and `max`, a step with no value between them, or two
-parameters that name one number is `FLX-3706`.
+parameters that name one number is `FLX-3706`. A pointer at or into a stored weight table of more than
+4,194,304 cells is `FLX-3717`: its numbers are in the bundle's store, and a fit rewrites only what the document
+spells (PARAMETER-REGISTER-SPEC.md section 4.1).
 
 **The fit.** CMA-ES runs over the parameters scaled to the range 0 to 1, bounded, seeded with `seed` (moved
 into 1 to 2,147,483,647, since cma reads 0 as "from the clock"), for at most `evaluations` runs, and the start point is evaluated as well. Each

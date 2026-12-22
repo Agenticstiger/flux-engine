@@ -64,11 +64,24 @@ normal when absent; RFC 6901 for the addresses.
 from __future__ import annotations
 
 import re
+import sys
 import unicodedata
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from enum import Enum
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Dict,
+    FrozenSet,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+    Union,
+)
 
 from flux_engine.core.canonical import canonicalise, nfc
 from flux_engine.core.errors import ErrorCode, FluxError, register
@@ -79,13 +92,18 @@ from flux_stats.profile import NULL_COUNT_2
 from flux_stats.rank_correlation import RANK_IDENTIFIERS
 from flux_stats.spelling import refuse as _refuse_profile
 
+if TYPE_CHECKING:
+    from flux_engine.store.dense import DenseTable
+
 __all__ = [
+    "BLOCK_CELLS",
     "DEFINITIONS_ADDED_1_4",
     "ENGINE_BLOCK_NUMBERS",
     "NUMBERS_ADDED_1_4",
     "MOST_GIVEN",
     "FLX_3113",
     "FLX_3716",
+    "FLX_3717",
     "NOT_PARAMETERS",
     "PARAMETERS_KEY",
     "RESPONSE_CONTROL",
@@ -94,14 +112,19 @@ __all__ = [
     "SOURCES_1_2",
     "SOURCES_1_3",
     "SOURCES_1_4",
+    "SOURCES_1_5",
     "UNUSED_KEY",
     "Calibration",
     "Citation",
     "ContractCitation",
+    "DeclaredBlock",
     "DeclaredNumber",
     "DerivedEntry",
     "ParameterRegister",
+    "PlacesUnder",
     "RegisterEntry",
+    "RegisterIndex",
+    "RegisteredBlock",
     "RegisteredNumber",
     "ResponseEstimate",
     "ResponseInterval",
@@ -115,6 +138,7 @@ __all__ = [
     "cited_definition",
     "declared_numbers",
     "parse_pointer",
+    "refused_in_table",
     "read_parameters_block",
     "read_unused_block",
     "render_pointer",
@@ -153,6 +177,18 @@ FLX_3716 = register(
     "larger than its tolerance is refused. The engine does not re-run the fit: the bundle "
     "declares the held-out evidence with the digests it names, and a record that contradicts "
     "itself cannot be read as a fit that held. Nothing was written.",
+)
+
+FLX_3717 = register(
+    "FLX-3717",
+    "a calibration names a number inside a large stored table",
+    "docs/spec/PARAMETER-REGISTER-SPEC.md: the register lists the cells of a stored weight table "
+    "of more than 4,194,304 cells as blocks, whose values are in the bundle's store and not in the "
+    "Simulation's text. fluxsim calibrate --fit moves a number by rewriting it where the document "
+    "spells it, so a parameter of the calibration block, or a `calibrated` entry of the register, "
+    "that names such a table or a place in it is refused. The message names the table and the row. "
+    "Fit another number, such as one of the columns the table is given, or publish the fitted "
+    "table in a profile and write the bundle again. Nothing was run.",
 )
 
 #: The key under the engine's namespace that holds the register.
@@ -202,6 +238,15 @@ SOURCES_1_3: Tuple["Source", ...] = (
 
 #: The sources of register format 1-4-0, in report order: those of format 1-3-0.
 SOURCES_1_4: Tuple["Source", ...] = SOURCES_1_3
+
+#: The sources of register format 1-5-0, in report order: those of format 1-4-0.
+SOURCES_1_5: Tuple["Source", ...] = SOURCES_1_4
+
+#: The most cells a stored weight table may have and still be listed number by number. A larger one is
+#: listed as blocks (register format 1-5-0). It is the most cells a bundle could store before blocks
+#: were known, so every bundle that ran then keeps its record, and it does not follow the cap of the
+#: clique-table media type (ADR 0021, second amendment of 2026-12-22).
+BLOCK_CELLS = 4_194_304
 
 #: Every key one register entry may carry. Closed, as the namespace is.
 _ENTRY_KEYS: FrozenSet[str] = frozenset(
@@ -498,6 +543,47 @@ class DeclaredNumber:
         return render_pointer(self.tokens)
 
 
+@dataclass(frozen=True)
+class DeclaredBlock:
+    """The cells of one stored weight table of more than :data:`BLOCK_CELLS` cells, as one item.
+
+    ``tokens`` is where the table is, and each cell is a number of the run at a place under it: a
+    name of each axis in turn. No cell is built: the table is the array its blob holds.
+    """
+
+    document: str
+    kind: str
+    tokens: Tuple[str, ...]
+    table: "DenseTable" = field(repr=False, compare=False)
+
+    @property
+    def pointer(self) -> str:
+        return render_pointer(self.tokens)
+
+    @property
+    def count(self) -> int:
+        """How many numbers the block stands for."""
+        return self.table.cells
+
+    @property
+    def digest(self) -> str:
+        """The digest of the blob the cells are in."""
+        return self.table.digest
+
+    def cells_under(self, document: str, tokens: Tuple[str, ...]) -> int:
+        """How many of the block's cells lie at or under a place at or below the table; else 0."""
+        depth = len(self.tokens)
+        if document != self.document or tokens[:depth] != self.tokens:
+            return 0
+        from flux_engine.store.dense import cells_under
+
+        return cells_under(self.table, tokens[depth:])
+
+
+#: What :func:`declared_numbers` lists: a number, or a stored table's cells as one block.
+Declared = Union[DeclaredNumber, DeclaredBlock]
+
+
 def _number_text(value: Any, *, strings: bool) -> Optional[str]:
     """*value*'s exact decimal text, or ``None`` when it is not a number.
 
@@ -554,7 +640,11 @@ def _leaves(
     A step into a mapping is marked by the key, a step into a list by
     :data:`_LIST_STEP`. Mapping keys are visited in NFC code-point order and
     lists by index, so the order is a function of the document and nothing else.
+    A stored table past :data:`BLOCK_CELLS` cells is one leaf, whole
+    (:func:`_large_table`): its cells are not visited.
     """
+    if _large_table(node) is not None:
+        return [(path, marks, node)]
     found: List[Tuple[Tuple[str, ...], Tuple[Optional[str], ...], Any]] = []
     if isinstance(node, Mapping):
         for key in sorted(node, key=lambda item: nfc(str(item))):
@@ -566,6 +656,24 @@ def _leaves(
     else:
         found.append((path, marks, node))
     return found
+
+
+def _large_table(node: Any) -> Optional["DenseTable"]:
+    """The stored table *node* is, when it has more than :data:`BLOCK_CELLS` cells; else ``None``.
+
+    The loader holds such a table as its array, and only then is the module of that form loaded.
+    """
+    module = sys.modules.get("flux_engine.store.dense")
+    if module is None or not isinstance(node, module.DenseNode):
+        return None
+    table: "DenseTable" = node.table
+    return table if table.cells > BLOCK_CELLS else None
+
+
+def _cell_marks(marks: Tuple[Optional[str], ...], table: "DenseTable") -> Tuple[Optional[str], ...]:
+    """The steps to a cell of *table*, which is at *marks*: a key for each axis, or a bin's list step."""
+    keys = tuple(axis[0] for axis in table.axes)
+    return marks + (keys[:-1] + (_LIST_STEP,) if table.binned else keys)
 
 
 def _matches(marks: Tuple[Optional[str], ...], pattern: Tuple[str, ...]) -> bool:
@@ -603,15 +711,21 @@ def _spec_numbers(doc_id: str, kind: str, spec: Any) -> List[DeclaredNumber]:
 
 def _engine_block_numbers(
     doc_id: str, kind: str, document: Mapping[str, Any], namespace: str
-) -> List[DeclaredNumber]:
+) -> List[Declared]:
     """The numbers at :data:`ENGINE_BLOCK_NUMBERS` in the Simulation's own *namespace* block."""
     extensions = document.get("extensions")
     block = extensions.get(namespace) if isinstance(extensions, Mapping) else None
     if not isinstance(block, Mapping):
         return []
-    numbers: List[DeclaredNumber] = []
+    numbers: List[Declared] = []
     for path, marks, value in _leaves(block, ("extensions", namespace), ()):
+        table = _large_table(value)
+        if table is not None:
+            marks = _cell_marks(marks, table)
         if not any(_matches(marks, pattern) for pattern in ENGINE_BLOCK_NUMBERS):
+            continue
+        if table is not None:
+            numbers.append(DeclaredBlock(doc_id, kind, path, table))
             continue
         text = _number_text(value, strings=True)
         if text is not None:
@@ -642,15 +756,17 @@ def counted_positions(block: Any, keys: FrozenSet[str]) -> List[Tuple[str, ...]]
 
 def declared_numbers(
     documents: Mapping[str, Mapping[str, Any]], *, simulation_id: str, namespace: str
-) -> Tuple[DeclaredNumber, ...]:
+) -> Tuple[Declared, ...]:
     """Every number the register counts, in the order every record lists them.
 
     *documents* are the run's documents by id: its cast and the Playbacks bound
     to its World. Documents are taken in NFC order of their ids. Under each
     ``spec``, every JSON number counts except :data:`NOT_PARAMETERS`; in the
     Simulation's own *namespace*, the numbers at :data:`ENGINE_BLOCK_NUMBERS`.
+    The cells of a stored table past :data:`BLOCK_CELLS` cells are one
+    :class:`DeclaredBlock` in their place.
     """
-    numbers: List[DeclaredNumber] = []
+    numbers: List[Declared] = []
     for doc_id in sorted(documents, key=nfc):
         document = documents[doc_id]
         kind = str(document.get("kind", ""))
@@ -1089,8 +1205,33 @@ class RegisteredNumber:
 
 
 @dataclass(frozen=True)
+class RegisteredBlock:
+    """The cells of a stored table that one entry decides, or that none does, counted and not listed.
+
+    ``tokens`` is where they are: the entry's own place when that is in the table, else the table's.
+    A cell under it that a more specific entry decides is counted in that entry's block instead.
+    """
+
+    block: DeclaredBlock
+    tokens: Tuple[str, ...]
+    count: int
+    source: Source
+    entry: Optional[RegisterEntry] = None
+    #: How many of the register's single numbers a record lists before this block.
+    position: int = 0
+
+    @property
+    def pointer(self) -> str:
+        return render_pointer(self.tokens)
+
+
+@dataclass(frozen=True)
 class ParameterRegister:
-    """Every number the run reads, each with its source, and the entries that gave them."""
+    """Every number the run reads, each with its source, and the entries that gave them.
+
+    ``numbers`` holds the numbers listed one by one, and ``blocks`` the cells of the stored tables
+    past :data:`BLOCK_CELLS` cells: ``declared`` and :meth:`counts` count both.
+    """
 
     simulation_id: str
     profile_digest: Optional[str]
@@ -1102,6 +1243,14 @@ class ParameterRegister:
     #: The response estimates added at plan time (register format 1-3-0), numbered
     #: after the declared entries.
     derived: Tuple["DerivedEntry", ...] = ()
+    #: The cells of the large stored tables, by the entry that decides them (register format 1-5-0),
+    #: in the order a record lists them.
+    blocks: Tuple[RegisteredBlock, ...] = ()
+
+    @property
+    def declared(self) -> int:
+        """How many numbers the register counts, a block's cells included."""
+        return len(self.numbers) + sum(block.count for block in self.blocks)
 
     @property
     def uses_contract(self) -> bool:
@@ -1129,6 +1278,11 @@ class ParameterRegister:
         return _adds_1_4(self)
 
     @property
+    def uses_1_5_additions(self) -> bool:
+        """Whether the register holds a block, and so is recorded as 1-5-0."""
+        return bool(self.blocks)
+
+    @property
     def lists_unused(self) -> bool:
         """Whether the Simulation lists the profile's unused statistics: register format 1-2-0."""
         return self.unused is not None
@@ -1145,6 +1299,8 @@ class ParameterRegister:
         1-2-0, and ``overlay`` and ``calibrated`` only in format 1-3-0 and later, so a register that
         uses none of the later additions is reported, recorded and counted exactly as it was.
         """
+        if self.uses_1_5_additions:
+            return SOURCES_1_5
         if self.uses_1_4_additions:
             return SOURCES_1_4
         if self.uses_1_3_additions:
@@ -1156,7 +1312,44 @@ class ParameterRegister:
         counts = {source.value: 0 for source in self.sources()}
         for registered in self.numbers:
             counts[registered.source.value] += 1
+        for block in self.blocks:
+            counts[block.source.value] += block.count
         return counts
+
+
+class RegisterIndex:
+    """A register looked up by place: a document's id and a pointer's tokens."""
+
+    def __init__(self, register: ParameterRegister) -> None:
+        self._numbers = {
+            (item.number.document, item.number.tokens): item for item in register.numbers
+        }
+        self._blocks = {(item.block.document, item.tokens): item for item in register.blocks}
+
+    def number_at(self, document: str, tokens: Tuple[str, ...]) -> Optional[RegisteredNumber]:
+        """The number listed at a place, or ``None``: a mapping, a list, text, or a cell of a block."""
+        return self._numbers.get((document, tokens))
+
+    def table_at(self, document: str, tokens: Tuple[str, ...]) -> Optional[DeclaredBlock]:
+        """The stored table listed as blocks that a place is, or is in; ``None`` for any other place."""
+        for item in self._blocks.values():
+            if item.block.cells_under(document, tokens):
+                return item.block
+        return None
+
+    def source_of(self, document: str, tokens: Tuple[str, ...]) -> Optional[Source]:
+        """The source of the one number at a place, a cell of a block included; else ``None``."""
+        listed = self.number_at(document, tokens)
+        if listed is not None:
+            return listed.source
+        table = self.table_at(document, tokens)
+        if table is None or len(tokens) != len(table.tokens) + len(table.table.axes):
+            return None
+        for depth in range(len(tokens), len(table.tokens) - 1, -1):
+            found = self._blocks.get((document, tokens[:depth]))
+            if found is not None:
+                return found.source
+        return None
 
 
 def _adds_1_4(register: ParameterRegister) -> bool:
@@ -1186,23 +1379,31 @@ def _adds_1_4(register: ParameterRegister) -> bool:
 _Place = Tuple[str, Tuple[str, ...]]
 
 
-def _places_under(numbers: Sequence[DeclaredNumber]) -> FrozenSet[_Place]:
-    """Every place a counted number lies under, its own included, as one set.
+class PlacesUnder:
+    """Every place a counted number lies under, its own included: ``place in places``.
 
     An entry is then checked with one lookup rather than compared with every number, which
-    matters for a wide bundle: a junction tree's weight tables declare one number per cell.
+    matters for a wide bundle: a junction tree's weight tables declare one number per cell. A place
+    in a block is found by the names of the table's axes, and not from its cells.
     """
-    return frozenset(
-        (number.document, number.tokens[:depth])
-        for number in numbers
-        for depth in range(len(number.tokens) + 1)
-    )
+
+    def __init__(self, declared: Iterable[Declared]) -> None:
+        items = tuple(declared)
+        self._places: FrozenSet[_Place] = frozenset(
+            (item.document, item.tokens[:depth])
+            for item in items
+            for depth in range(len(item.tokens) + 1)
+        )
+        self._blocks = tuple(item for item in items if isinstance(item, DeclaredBlock))
+
+    def __contains__(self, place: _Place) -> bool:
+        return place in self._places or any(block.cells_under(*place) for block in self._blocks)
 
 
 def _require_counted(
     entry: RegisterEntry,
     documents: Mapping[str, Mapping[str, Any]],
-    under: FrozenSet[_Place],
+    under: PlacesUnder,
     *,
     at: str,
     code: ErrorCode,
@@ -1211,8 +1412,7 @@ def _require_counted(
 
     Its document has to be one the run reads, its pointer has to reach
     something in it, and a counted number of that document has to lie under
-    the pointer: *under* holds every place a counted number lies under
-    (:func:`_places_under`).
+    the pointer: *under* holds every place a counted number lies under.
     """
     if entry.document not in documents:
         raise FluxError(
@@ -1246,7 +1446,7 @@ def _first_at(entries: Sequence[RegisterEntry]) -> Dict[_Place, RegisterEntry]:
 
 
 def _deciding_entry(
-    number: DeclaredNumber, first: Mapping[_Place, RegisterEntry]
+    number: Declared, first: Mapping[_Place, RegisterEntry]
 ) -> Optional[RegisterEntry]:
     """The entry whose pointer reaches *number* most specifically; ``None`` when none does.
 
@@ -1260,6 +1460,67 @@ def _deciding_entry(
         if found is not None:
             return found
     return None
+
+
+def _registered_blocks(
+    block: DeclaredBlock, first: Mapping[_Place, RegisterEntry], position: int
+) -> List[RegisteredBlock]:
+    """The cells of *block* by the entry that decides each, in the order of their places.
+
+    Every entry in the table takes the cells under its pointer, less those under each entry
+    directly below it, which take their own: the rule of :func:`_deciding_entry`, worked out from
+    the entries and the lengths of the axes. The cells no entry in the table reaches take the entry
+    that reaches the whole table, or none. An entry left with no cell has no block.
+    """
+    whole = (block.document, block.tokens)
+    counts: Dict[_Place, int] = {whole: block.count}
+    inside = [place for place in first if place != whole and block.cells_under(*place)]
+    for document, tokens in inside:
+        counts[(document, tokens)] = block.cells_under(document, tokens)
+    for document, tokens in inside:
+        above = next(
+            (document, tokens[:depth])
+            for depth in range(len(tokens) - 1, -1, -1)
+            if (document, tokens[:depth]) in counts
+        )
+        counts[above] -= block.cells_under(document, tokens)
+    table_entry = _deciding_entry(block, first)
+    found = []
+    for place in sorted(counts, key=lambda item: _cell_order(item[1], block)):
+        if counts[place]:
+            entry = table_entry if place == whole else first[place]
+            source = entry.source if entry is not None else Source.DEFAULT
+            found.append(RegisteredBlock(block, place[1], counts[place], source, entry, position))
+    return found
+
+
+def _cell_order(tokens: Tuple[str, ...], block: DeclaredBlock) -> Tuple[Any, ...]:
+    """The order of places in a table: key order, and a bin's place by its number."""
+    if block.table.binned and len(tokens) == len(block.tokens) + len(block.table.axes):
+        return (*tokens[:-1], tokens[-1].zfill(len(str(block.count))))
+    return tokens
+
+
+def _require_no_calibrated_cell(
+    entry: RegisterEntry, blocks: Sequence[DeclaredBlock], at: str
+) -> None:
+    """Refuse a calibrated *entry* at a place in a table the register lists as blocks."""
+    for block in blocks:
+        if block.cells_under(entry.document, entry.tokens):
+            raise refused_in_table(f"{at}.pointer", block, entry.tokens)
+
+
+def refused_in_table(where: str, block: DeclaredBlock, tokens: Tuple[str, ...]) -> FluxError:
+    """``FLX-3717`` for a pointer at *where* that names *tokens*, a place in the table *block* is."""
+    depth = len(block.tokens)
+    row = tokens[: depth + len(block.table.axes) - 1]
+    named = f"{printable(render_pointer(row[depth:]))} in " if len(row) > depth else ""
+    return FluxError(
+        FLX_3717,
+        f"{where} names {named}the stored table {printable(block.pointer)} in "
+        f"{printable(block.document)!r}: a calibration does not move a number of a stored table "
+        f"of more than {BLOCK_CELLS:,} cells (this one has {block.count:,})",
+    )
 
 
 def build_parameter_register(
@@ -1280,18 +1541,26 @@ def build_parameter_register(
     that fails any of the three is refused with *code*: it would be a source
     stated for nothing, which no share would show. Each number then takes the
     source of the most specific entry whose pointer reaches it, and a number no
-    entry reaches is a ``default`` the engine decided.
+    entry reaches is a ``default`` the engine decided. The cells of a stored
+    table past :data:`BLOCK_CELLS` cells are grouped by the entry that decides
+    them, one :class:`RegisteredBlock` each, by the same rule.
     """
-    numbers = declared_numbers(documents, simulation_id=simulation_id, namespace=namespace)
-    under = _places_under(numbers)
+    declared = declared_numbers(documents, simulation_id=simulation_id, namespace=namespace)
+    under = PlacesUnder(declared)
+    tables = [item for item in declared if isinstance(item, DeclaredBlock)]
     for entry in entries:
         at = entry.label or f"{simulation_id}: parameters[{entry.index}]"
         _require_counted(entry, documents, under, at=at, code=code)
         if entry.calibration is not None:
+            _require_no_calibrated_cell(entry, tables, at)
             _require_calibrated_value(entry, documents[entry.document], at=at, code=code)
     first = _first_at(entries)
-    registered = []
-    for number in numbers:
+    registered: List[RegisteredNumber] = []
+    blocks: List[RegisteredBlock] = []
+    for number in declared:
+        if isinstance(number, DeclaredBlock):
+            blocks.extend(_registered_blocks(number, first, len(registered)))
+            continue
         deciding = _deciding_entry(number, first)
         registered.append(
             RegisteredNumber(
@@ -1306,6 +1575,7 @@ def build_parameter_register(
         entries=tuple(entries),
         numbers=tuple(registered),
         unused=tuple(unused) if unused is not None else None,
+        blocks=tuple(blocks),
     )
 
 

@@ -17,8 +17,10 @@ columns is cited once in the register, and each of its rows with no mass once
 
 **Amended 2026-12-22:** a stored table is held as its array, which takes its load and the generator's read of it from
 188 to 9 bytes a cell and leaves the limit where it is ([the amendment](#amendment-of-2026-12-22-a-stored-table-is-held-as-its-array)).
+A second amendment of that date lists a large stored table in the register as blocks, and raises the cap of a stored
+table to 64 MiB ([the amendment](#second-amendment-of-2026-12-22-the-register-lists-a-large-stored-table-as-blocks)).
 
-**Built:** the junction tree and its draw, a weight table cited once in the register, and, from [ADR 0040](./0040-an-artefact-store-read-by-size-then-digest.md), a table of at least 1,024 cells kept in the bundle's store, so the 4 MiB file bound no longer limits it. A stored table is held in memory as the array its blob holds, at about 9 bytes a cell. **Not built:** a register that holds a stored table as one block. It lists every cell, at about 500 bytes a cell in plan and validate, so a load still restores at most the cells one blob at the cap (32 MiB, about 4.2 million cells) holds, and a table past that cap, or spelled to more than 18 places, stays in the Simulation, where the 4 MiB bound still applies.
+**Built:** the junction tree and its draw, a weight table cited once in the register, and, from [ADR 0040](./0040-an-artefact-store-read-by-size-then-digest.md), a table of at least 1,024 cells kept in the bundle's store, so the 4 MiB file bound no longer limits it. A stored table is held in memory as the array its blob holds, at about 9 bytes a cell. The register lists a stored table of more than 4,194,304 cells as blocks, and a load restores at most the cells one blob at the cap (64 MiB, about 8.4 million cells) holds. **Not built:** seam digests and a fidelity input that hold a table as its blob. They spell every cell, which is what the cap now bounds. A table past the cap, or spelled to more than 18 places, stays in the Simulation, where the 4 MiB bound still applies.
 
 ## Context
 
@@ -163,3 +165,61 @@ the generator's read.
 - `fluxsim init` still builds a table as nested texts before it stores it.
 - A binned column whose edges a declared range cuts is rebuilt row by row from its table, which holds that column's
   `Decimal` values as before; the bound above does not cover it.
+
+## Second amendment of 2026-12-22: the register lists a large stored table as blocks
+
+### Context
+
+The amendment above left the cap where it was because the parameter register lists every cell of a stored table, at
+about 500 bytes a cell in plan and validate. A clique's table is cited by few entries, one for the table and one for
+each row that rests on something else, so the source of every cell follows from those entries and the axes.
+
+### Decision
+
+1. **A stored table of more than 4,194,304 cells is listed as blocks**, in register format 1-5-0
+   ([PARAMETER-REGISTER-SPEC.md](../spec/PARAMETER-REGISTER-SPEC.md) section 4.1). A block stands for the cells one entry
+   decides: its count, its source, its entry and the digest of the blob the cells are in. What the register declares and
+   its counts by source are those of the cells listed one by one. The blocks are worked out from the entries and the
+   lengths of the axes, so no cell is visited.
+2. **The threshold is the most cells a bundle could store before**, and a constant of its own that does not follow the
+   cap. A table at or under it is listed cell by cell as before, so every bundle that ran keeps its record, its
+   `parameterRegisterDigest` and its plan, and no plan needs a key that says which form it was made with. The tables
+   listed cell by cell in one load keep the total they had, 4,194,304 cells together.
+3. **A block repeats no value.** The blob's digest is in the plan and is checked before a cell is read, and the
+   specification says how a cell's place and its value are read from the blob. A digest of the texts beside it would
+   bind the same numbers twice.
+4. **A calibration does not move a number in a block** (`FLX-3717`). A fit rewrites a number where the Simulation spells
+   it, and a stored table is not spelled there.
+5. **A table past the threshold with a name that is not in NFC, or that holds a NUL, is refused** (`FLX-3105`). Such a
+   table is rebuilt as nested texts, which no block can stand for.
+6. **The cap of the clique-table type is 64 MiB**, just under 8.4 million cells, and a load restores at most 8,388,608.
+
+### What bounds a table now
+
+Every cell is still spelled out in three places, which the cap has to allow for:
+
+- **The digests.** `H` and `G` are taken over the canonical text of the Simulation's block, about 127 bytes a cell at
+  their peak (100,000 cells with distinct weights measured), and `generatorDigest` over every row, 152 as measured
+  above. For a table at the cap that is about 1.3 GB, at those rates.
+- **The fidelity input** of a run holds the block as JSON, about 40 bytes a cell on disk, and `verify` and `ship` read
+  it back.
+- **An evidence archive** holds at most 256 MiB before compression. The fidelity input and the blob take about 48 bytes a
+  cell of it, so a run of a table past about 5.5 million cells, or of fewer with many rows, plans, applies and
+  verifies, and does not ship: `ship` refuses it, with the size and the names of the largest files.
+
+Raising the cap to 256 MiB takes these three in a form that holds the table as its blob, which changes what the digests
+are taken over and is left for a later change.
+
+### Consequences
+
+- A table of 4,198,400 cells, just past the threshold, with 200,000 rows, was planned, applied, verified and shipped.
+  Its register takes 89 kB, where a cell takes about 500 bytes when it is listed. The run digest and the register are
+  the same with one job and with four.
+- The most memory one process of that run took was 432 MB in `validate`, 765 MB in `plan` with one job, 969 MB in `run`
+  with one job, 1,341 MB in `verify` and 1,466 MB in `ship`. The fidelity input is 168 MB, and the archive holds 216 MB
+  before compression.
+- A worker of a run with `--jobs` still holds its own copy of the array, at eight bytes a cell.
+- `fluxsim init` still builds a table as nested texts before it stores it, and a clique over a binned parent meets the
+  4 MiB bound on the Simulation file at tens of thousands of cells, so a table of millions of cells is written by a tool
+  that writes the blob itself.
+- A binned column whose edges a declared range cuts still holds its table as `Decimal` values.

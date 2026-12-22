@@ -24,7 +24,14 @@ from flux_engine.calibrate.errors import FLX_3705, FLX_3706
 from flux_engine.core.errors import FluxError
 from flux_engine.seam.consumers import CalibrationParameter
 from flux_engine.seam.coverage import printable
-from flux_engine.seam.parameters import ParameterRegister, Source, parse_pointer
+from flux_engine.seam.parameters import (
+    ParameterRegister,
+    RegisteredNumber,
+    RegisterIndex,
+    Source,
+    parse_pointer,
+    refused_in_table,
+)
 from flux_stats.spelling import parse_exact, render_exact
 
 __all__ = ["FitParameter", "document_ids", "exact_text", "resolve_parameters"]
@@ -86,6 +93,27 @@ def document_ids(files: Mapping[str, Sequence[Mapping[str, Any]]]) -> Dict[str, 
     return ids
 
 
+def _registered_at(
+    places: RegisterIndex,
+    doc_id: str,
+    tokens: Tuple[str, ...],
+    parameter: CalibrationParameter,
+    at: str,
+) -> RegisteredNumber:
+    """The one number *parameter* names, or the refusal: no number there, or one listed in a block."""
+    registered = places.number_at(doc_id, tokens)
+    if registered is not None:
+        return registered
+    table = places.table_at(doc_id, tokens)
+    if table is not None:
+        raise refused_in_table(f"{at}.pointer", table, tokens)
+    raise FluxError(
+        FLX_3706,
+        f"{at}.pointer {printable(parameter.pointer)!r} reaches no single number the "
+        f"parameter register lists in {printable(parameter.document)!r}",
+    )
+
+
 def resolve_parameters(
     declared: Sequence[CalibrationParameter],
     *,
@@ -98,12 +126,10 @@ def resolve_parameters(
     ADR 0006) with the documents each holds. ``FLX-3706``: a file outside the set or with more than one
     document, a pointer that reaches no single number the register lists, a value outside ``min`` and
     ``max``, a step with no grid value inside the range, or two parameters naming one number.
-    ``FLX-3705``: a number whose source is not ``assumption`` or ``default``.
+    ``FLX-3705``: a number whose source is not ``assumption`` or ``default``. ``FLX-3717``: a pointer
+    at or into a stored table the register lists as blocks.
     """
-    by_place = {
-        (registered.number.document, registered.number.tokens): registered
-        for registered in register.numbers
-    }
+    places = RegisterIndex(register)
     resolved = []
     seen: Dict[Tuple[str, Tuple[str, ...]], int] = {}
     for index, parameter in enumerate(declared):
@@ -121,13 +147,7 @@ def resolve_parameters(
             tokens = parse_pointer(parameter.pointer)
         except ValueError as error:  # the block's reader checked the shape; this is the escape rule
             raise FluxError(FLX_3706, f"{at}.pointer: {error}") from error
-        registered = by_place.get((doc_id, tokens))
-        if registered is None:
-            raise FluxError(
-                FLX_3706,
-                f"{at}.pointer {printable(parameter.pointer)!r} reaches no single number the "
-                f"parameter register lists in {printable(parameter.document)!r}",
-            )
+        registered = _registered_at(places, doc_id, tokens, parameter, at)
         if registered.source not in _MOVABLE:
             raise FluxError(
                 FLX_3705,

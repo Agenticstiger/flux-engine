@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Mapping, Tuple
 from flux_engine.core.errors import FluxError
 from flux_engine.seam import store_reader
 from flux_engine.seam.coverage import printable
+from flux_engine.seam.parameters import BLOCK_CELLS
 from flux_engine.store.descriptor import parse_descriptor
 from flux_engine.store.errors import FLX_3800, FLX_3803
 from flux_engine.store.media import CLIQUE_TABLE, MEDIA_TYPES
@@ -58,16 +59,30 @@ def _axes(form: Mapping[str, Any], where: str) -> List[List[str]]:
 
 
 class _Budget:
-    """The cells a load may still restore: every stored form counts, a repeated citation too."""
+    """The cells a load may still restore: every stored form counts, a repeated citation too.
 
-    def __init__(self, cells: int) -> None:
+    *cells* bounds them all, and *listed* those of the tables the parameter register lists cell by
+    cell (:data:`flux_engine.seam.parameters.BLOCK_CELLS` cells or fewer), which take about 500
+    bytes a cell there where a block takes none.
+    """
+
+    def __init__(self, cells: int, listed: int = BLOCK_CELLS) -> None:
         self.left = cells
+        self.listed = listed
 
     def take(self, cells: int, where: str) -> None:
         if cells > self.left:
             raise _refuse(
                 where, "would take the stored tables of this bundle past the cells one load holds"
             )
+        if cells <= BLOCK_CELLS:
+            if cells > self.listed:
+                raise _refuse(
+                    where,
+                    "would take the stored tables the parameter register lists cell by cell past "
+                    f"the {BLOCK_CELLS:,} cells one load holds of them",
+                )
+            self.listed -= cells
         self.left -= cells
 
 
@@ -100,20 +115,28 @@ def _one(
     for axis in axes:
         cells *= len(axis)
     budget.take(cells, where)
+    as_authored = _keyed_as_authored(axes)
+    if cells > BLOCK_CELLS and not as_authored:
+        raise _refuse(
+            where,
+            f"of more than {BLOCK_CELLS:,} cells has a name that is not in Unicode NFC or holds a "
+            "NUL character",
+        )
     hooks = store_reader.registered()
     if hooks is None:
         raise _refuse(where, "cannot be read: no store reader is available")
     read, decode = hooks
     data = read(store, descriptor.as_document())
     array = decode(data, tuple(len(axis) for axis in axes))
-    if _keyed_as_authored(axes):
+    if as_authored:
         from flux_engine.store.dense import DenseTable
 
         # The table stays the array the blob holds (eight bytes a cell): a row is spelled when a
         # reader takes it, and no cell is built beforehand (ADR 0021).
         if array.size and int(array.min()) < 0:
             raise FluxError(FLX_3803, "a stored weight is negative")
-        return DenseTable(axes, scale, array, binned=binned).nested(), descriptor.as_document()
+        table = DenseTable(axes, scale, array, binned=binned, digest=str(descriptor.digest))
+        return table.nested(), descriptor.as_document()
     return rebuild(axes, scale, array, binned=binned), descriptor.as_document()
 
 
@@ -160,8 +183,10 @@ def restore_stored_tables(
     sorted by digest and each is listed once.
 
     One load restores at most the cells one blob at the clique-table cap holds, counted over every
-    stored form, a blob cited twice counting twice, since each is read into memory: a form
-    past that is refused (``FLX-3105``) before its blob is read.
+    stored form, a blob cited twice counting twice, since each is read into memory, and of the
+    tables the parameter register lists cell by cell at most ``BLOCK_CELLS`` cells together: a form
+    past either is refused (``FLX-3105``) before its blob is read. So is a table past ``BLOCK_CELLS``
+    cells with a name that is not in NFC or holds a NUL, which could only be held as nested texts.
     """
     store = directory / STORE_DIRECTORY
     budget = _Budget(MEDIA_TYPES[CLIQUE_TABLE].cap // 8)
