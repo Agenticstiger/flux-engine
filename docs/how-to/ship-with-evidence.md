@@ -270,7 +270,7 @@ The document names its format in `_schemaURL`, and a reader refuses a format or 
 
 ```console
 $ fluxsim boundary commit . --committed-slice payment_recovery_moment=file://$(dirname "$PWD")/slice.ndjson -o ../state.json   # exit 1
-FLX-5044: a boundary state document cannot be written or read -- the output ../state.json is taken, and the document is written to a new name only
+FLX-5044: a boundary document cannot be written or read -- the output ../state.json is taken, and the document is written to a new name only
 more: fluxsim explain FLX-5044  https://agenticstiger.github.io/flux/engine/reference/errors/FLX-5044.html
 ```
 

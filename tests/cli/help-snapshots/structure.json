@@ -136,7 +136,7 @@
           },
           {
             "name": "boundary",
-            "help": "the owner's side of the fidelity check: commit"
+            "help": "the owner's side of the fidelity check: commit, count"
           },
           {
             "name": "replay",
@@ -2322,7 +2322,7 @@
     "class": "_FluxArgumentParser",
     "prog": "fluxsim boundary",
     "usage": null,
-    "description": "Run where the real records are. What leaves is a document of aggregates, never a record: `commit` writes it for one table.",
+    "description": "Run where the real records are. What leaves is a document of aggregates, never a record: `commit` writes it for one table, and `count` writes the directly-follows counts of an event log.",
     "epilog": null,
     "formatter_class": "_HelpFormatter",
     "defaults": {},
@@ -2330,6 +2330,10 @@
       {
         "command": "fluxsim boundary commit ./bundle \\\n    --committed-slice payment_recovery_moment=file:///data/slice.ndjson \\\n    -o ./payment_recovery_moment.boundary-state.json",
         "note": "fix the owner's records for one table and write the document that may leave"
+      },
+      {
+        "command": "fluxsim boundary count \\\n    --event-log file:///data/loans.ocel.json \\\n    --declare ./loans.declaration.json \\\n    -o ./loans.boundary-counts.json",
+        "note": "count the declared steps of an event log and write the document that may leave"
       }
     ],
     "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/boundary.html",
@@ -2363,12 +2367,17 @@
         "help": null,
         "metavar": "<command>",
         "choices": [
-          "commit"
+          "commit",
+          "count"
         ],
         "commands": [
           {
             "name": "commit",
             "help": "write what leaves the owner's side of the fidelity check"
+          },
+          {
+            "name": "count",
+            "help": "write the directly-follows counts of an event log that may leave the owner's side"
           }
         ]
       }
@@ -2511,6 +2520,120 @@
         "required": false,
         "help": "run-state directory (default: ./.flux)",
         "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_StoreTrueAction",
+        "option_strings": [
+          "-j",
+          "--json"
+        ],
+        "dest": "json",
+        "nargs": 0,
+        "const": "True",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "emit machine-readable JSON",
+        "metavar": null,
+        "choices": null
+      }
+    ]
+  },
+  "fluxsim boundary count": {
+    "class": "_FluxArgumentParser",
+    "prog": "fluxsim boundary count",
+    "usage": null,
+    "description": "Run on the owner's side, where the event log is. Read an OCEL 2.0 JSON log and write, as one JSON document that names its format (SEAM-FIDELITY-SPEC section 4), how often one activity directly follows another on the same object, for the edges a declaration file names and only those. It holds no id, no time, no attribute, no size of the log and no path. It makes no state directory and keeps nothing. An edge that from 1 to --min-count minus 1 objects took is refused and nothing is written, so a step that few objects took does not leave, however often they repeat it. The document records the minimum it was written under and the digest of the declaration. It is written to a new name: a name that exists, a link and a directory are refused.",
+    "epilog": null,
+    "formatter_class": "_HelpFormatter",
+    "defaults": {
+      "stage_name": "'boundary-count'"
+    },
+    "examples": [
+      {
+        "command": "fluxsim boundary count \\\n    --event-log file:///data/loans.ocel.json \\\n    --declare ./loans.declaration.json \\\n    -o ./loans.boundary-counts.json",
+        "note": "count the declared steps of an event log and write the document that may leave"
+      }
+    ],
+    "docs_url": "https://agenticstiger.github.io/flux/engine/reference/cli/boundary.html",
+    "footer": [],
+    "actions": [
+      {
+        "class": "_HelpAction",
+        "option_strings": [
+          "-h",
+          "--help"
+        ],
+        "dest": "help",
+        "nargs": 0,
+        "const": "None",
+        "default": "'==SUPPRESS=='",
+        "type": null,
+        "required": false,
+        "help": "show this help message and exit",
+        "metavar": null,
+        "choices": null
+      },
+      {
+        "class": "_GivenOnce",
+        "option_strings": [
+          "--event-log"
+        ],
+        "dest": "event_log",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "the owner's event log, an OCEL 2.0 JSON file, as a file:// URL; a regular file only",
+        "metavar": "file://PATH",
+        "choices": null
+      },
+      {
+        "class": "_GivenOnce",
+        "option_strings": [
+          "--declare"
+        ],
+        "dest": "declare",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "the declaration: a JSON file naming each object type and the (from, to) activity pairs to count (docs/reference/boundary-counts.md); a regular file only",
+        "metavar": "FILE",
+        "choices": null
+      },
+      {
+        "class": "_GivenOnce",
+        "option_strings": [
+          "-o",
+          "--out"
+        ],
+        "dest": "out",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": null,
+        "required": true,
+        "help": "where to write the document; a name that exists is refused, and its directory is not made",
+        "metavar": "FILE",
+        "choices": null
+      },
+      {
+        "class": "_GivenOnce",
+        "option_strings": [
+          "--min-count"
+        ],
+        "dest": "min_count",
+        "nargs": null,
+        "const": "None",
+        "default": "None",
+        "type": "_floor_value",
+        "required": false,
+        "help": "refuse the document when a declared edge was taken by 1 to N - 1 objects (default: 5; from 1 to 1000); an edge no object took passes. The document records N",
+        "metavar": "N",
         "choices": null
       },
       {

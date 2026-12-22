@@ -1,7 +1,8 @@
 usage: fluxsim boundary [-h] <command> ...
 
 Run where the real records are. What leaves is a document of aggregates, never
-a record: `commit` writes it for one table.
+a record: `commit` writes it for one table, and `count` writes the directly-
+follows counts of an event log.
 
 examples:
   # fix the owner's records for one table and write the document that may leave
@@ -9,10 +10,18 @@ examples:
       --committed-slice payment_recovery_moment=file:///data/slice.ndjson \
       -o ./payment_recovery_moment.boundary-state.json
 
+  # count the declared steps of an event log and write the document that may leave
+  fluxsim boundary count \
+      --event-log file:///data/loans.ocel.json \
+      --declare ./loans.declaration.json \
+      -o ./loans.boundary-counts.json
+
 options:
   -h, --help  show this help message and exit
 
 commands:
   commit      write what leaves the owner's side of the fidelity check
+  count       write the directly-follows counts of an event log that may leave
+              the owner's side
 
 docs: https://agenticstiger.github.io/flux/engine/reference/cli/boundary.html

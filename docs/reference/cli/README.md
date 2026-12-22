@@ -31,7 +31,7 @@ fluxsim explain FLX-3105
 | [`fluxsim run`](./run.md) | plan + apply, with --verify/--sink/--ship sugar |
 | [`fluxsim verify`](./verify.md) | golden regression + row conformance + RFC-04 + fidelity |
 | [`fluxsim ship`](./ship.md) | the fidelity gate, then the evidence pack |
-| [`fluxsim boundary`](./boundary.md) | the owner's side of the fidelity check: commit |
+| [`fluxsim boundary`](./boundary.md) | the owner's side of the fidelity check: commit, count |
 | [`fluxsim replay`](./replay.md) | re-execute a recorded plan; assert its digest |
 | [`fluxsim sample`](./sample.md) | sample a FLUID contract's ports from its text alone |
 | [`fluxsim clone`](./clone.md) | run a recorded world forward on a clock: up, status, pause, resume, speed, stop, start, step, replay, entry, verify, export, fork, gc, prove, head, try, tui |

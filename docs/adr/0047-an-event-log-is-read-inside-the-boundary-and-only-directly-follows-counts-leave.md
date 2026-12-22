@@ -77,3 +77,11 @@ An event log is records, so it stays inside the boundary. The question is what m
   file; each is a decision of its own.
 - A log with sub-millisecond instants is refused. Round the instants where the log is made.
 - Nothing in a run, a plan or a digest changes.
+
+## Amendment 2026-12-21
+
+The result of `directly_follows_counts` also holds, for each declared edge, how many distinct objects took that step at
+least once (`objects`). The counts are unchanged. The number of objects is what a disclosure floor is held to, since one
+object that repeats a step makes a count that no other object stands behind. It does not leave the boundary on its own.
+[ADR 0050](./0050-directly-follows-counts-leave-as-one-document-with-the-floor-the-owner-sets.md) writes the counts as one
+document and sets the floor.
