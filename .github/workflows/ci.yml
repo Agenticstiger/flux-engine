@@ -309,16 +309,16 @@ jobs:
   # holding 3.12 constant here means a macOS mismatch isolates the operating
   # system rather than the interpreter.
   #
-  # Every `full` cell is four jobs, one per `shard`, except the coverage cell,
-  # which has 6: the fast subset is the slowest step by far (1715 s on ubuntu
-  # 3.11 and 1358 s on 3.13 on the two-core runners, and past the 45-minute cap
-  # with branch coverage on 3.12), and pytest-split cuts it into groups balanced
+  # Every `full` cell is six jobs, one per `shard`: the fast subset is the
+  # slowest step by far (1715 s on ubuntu 3.11 and 1358 s on 3.13 on the
+  # two-core runners, and past the 45-minute cap with branch coverage on 3.12),
+  # and pytest-split cuts it into groups balanced
   # by per-test durations. The `least_duration` algorithm puts each test in the
   # group with the least work so far, which evens the groups out where cutting
   # the collection into contiguous chunks leaves whole heavy modules to set the
   # slowest shard. Each shard still runs `-n auto`. Every test runs on every
   # interpreter it ran on before, and the `Fast partition` job below checks
-  # that the four groups, and the 6, are each exactly the subset, none
+  # that the six groups are together exactly the subset, none
   # dropped and none run twice. The steps that belong to a cell, not to a share
   # of its tests (mypy, the pinned digests, the slow subset, describe, gate
   # conform and the determinism vectors), run on shard 1 only, so each still
@@ -335,7 +335,7 @@ jobs:
   # Every shard splits by the same durations file, which the `durations` job
   # picks once per run, so the groups cannot disagree about who runs what.
   test:
-    name: Test (${{ matrix.os }}, Python ${{ matrix.py }}, ${{ matrix.suite }}${{ matrix.suite == 'full' && format(', shard {0}/{1}', matrix.shard, matrix.cov && 6 || 4) || '' }})
+    name: Test (${{ matrix.os }}, Python ${{ matrix.py }}, ${{ matrix.suite }}${{ matrix.suite == 'full' && format(', shard {0}/6', matrix.shard) || '' }})
     runs-on: ${{ matrix.os }}
     needs: durations
     timeout-minutes: 60
@@ -349,8 +349,8 @@ jobs:
         # means the required `CI gate` check is never reported and the pull
         # request cannot merge. That is the fail-closed direction.
         #
-        # One entry per job. A `full` cell has four, shard 1 to 4, and the
-        # coverage cell (`cov`) has 6, shard 1 to 6 (the counts are also in
+        # One entry per job. A `full` cell has six, shard 1 to 6, the coverage
+        # cell (`cov`) included (the counts are also in
         # the job name and in SHARDS and COVERAGE_SHARDS in the Makefile, which
         # the `Fast partition` job reads; a matrix that disagrees with them
         # fails, since pytest-split refuses a group above its split count and
@@ -367,14 +367,20 @@ jobs:
           {"os":"ubuntu-latest","py":"3.11","suite":"full","slow":true,"shard":2},
           {"os":"ubuntu-latest","py":"3.11","suite":"full","slow":true,"shard":3},
           {"os":"ubuntu-latest","py":"3.11","suite":"full","slow":true,"shard":4},
+          {"os":"ubuntu-latest","py":"3.11","suite":"full","slow":true,"shard":5},
+          {"os":"ubuntu-latest","py":"3.11","suite":"full","slow":true,"shard":6},
           {"os":"ubuntu-latest","py":"3.12","suite":"full","durations":true,"shard":1},
           {"os":"ubuntu-latest","py":"3.12","suite":"full","durations":true,"shard":2},
           {"os":"ubuntu-latest","py":"3.12","suite":"full","durations":true,"shard":3},
           {"os":"ubuntu-latest","py":"3.12","suite":"full","durations":true,"shard":4},
+          {"os":"ubuntu-latest","py":"3.12","suite":"full","durations":true,"shard":5},
+          {"os":"ubuntu-latest","py":"3.12","suite":"full","durations":true,"shard":6},
           {"os":"ubuntu-latest","py":"3.13","suite":"full","slow":true,"shard":1},
           {"os":"ubuntu-latest","py":"3.13","suite":"full","slow":true,"shard":2},
           {"os":"ubuntu-latest","py":"3.13","suite":"full","slow":true,"shard":3},
           {"os":"ubuntu-latest","py":"3.13","suite":"full","slow":true,"shard":4},
+          {"os":"ubuntu-latest","py":"3.13","suite":"full","slow":true,"shard":5},
+          {"os":"ubuntu-latest","py":"3.13","suite":"full","slow":true,"shard":6},
           {"os":"ubuntu-latest","py":"3.14","suite":"full","cov":true,"shard":1},
           {"os":"ubuntu-latest","py":"3.14","suite":"full","cov":true,"shard":2},
           {"os":"ubuntu-latest","py":"3.14","suite":"full","cov":true,"shard":3},
@@ -385,26 +391,38 @@ jobs:
           {"os":"macos-latest","py":"3.11","suite":"full","slow":true,"shard":2},
           {"os":"macos-latest","py":"3.11","suite":"full","slow":true,"shard":3},
           {"os":"macos-latest","py":"3.11","suite":"full","slow":true,"shard":4},
+          {"os":"macos-latest","py":"3.11","suite":"full","slow":true,"shard":5},
+          {"os":"macos-latest","py":"3.11","suite":"full","slow":true,"shard":6},
           {"os":"macos-latest","py":"3.12","suite":"full","slow":true,"shard":1},
           {"os":"macos-latest","py":"3.12","suite":"full","slow":true,"shard":2},
           {"os":"macos-latest","py":"3.12","suite":"full","slow":true,"shard":3},
           {"os":"macos-latest","py":"3.12","suite":"full","slow":true,"shard":4},
+          {"os":"macos-latest","py":"3.12","suite":"full","slow":true,"shard":5},
+          {"os":"macos-latest","py":"3.12","suite":"full","slow":true,"shard":6},
           {"os":"macos-latest","py":"3.13","suite":"full","slow":true,"shard":1},
           {"os":"macos-latest","py":"3.13","suite":"full","slow":true,"shard":2},
           {"os":"macos-latest","py":"3.13","suite":"full","slow":true,"shard":3},
-          {"os":"macos-latest","py":"3.13","suite":"full","slow":true,"shard":4}]')
+          {"os":"macos-latest","py":"3.13","suite":"full","slow":true,"shard":4},
+          {"os":"macos-latest","py":"3.13","suite":"full","slow":true,"shard":5},
+          {"os":"macos-latest","py":"3.13","suite":"full","slow":true,"shard":6}]')
           || fromJSON('[{"os":"ubuntu-latest","py":"3.11","suite":"full","shard":1},
           {"os":"ubuntu-latest","py":"3.11","suite":"full","shard":2},
           {"os":"ubuntu-latest","py":"3.11","suite":"full","shard":3},
           {"os":"ubuntu-latest","py":"3.11","suite":"full","shard":4},
+          {"os":"ubuntu-latest","py":"3.11","suite":"full","shard":5},
+          {"os":"ubuntu-latest","py":"3.11","suite":"full","shard":6},
           {"os":"ubuntu-latest","py":"3.12","suite":"full","durations":true,"shard":1},
           {"os":"ubuntu-latest","py":"3.12","suite":"full","durations":true,"shard":2},
           {"os":"ubuntu-latest","py":"3.12","suite":"full","durations":true,"shard":3},
           {"os":"ubuntu-latest","py":"3.12","suite":"full","durations":true,"shard":4},
+          {"os":"ubuntu-latest","py":"3.12","suite":"full","durations":true,"shard":5},
+          {"os":"ubuntu-latest","py":"3.12","suite":"full","durations":true,"shard":6},
           {"os":"ubuntu-latest","py":"3.13","suite":"full","shard":1},
           {"os":"ubuntu-latest","py":"3.13","suite":"full","shard":2},
           {"os":"ubuntu-latest","py":"3.13","suite":"full","shard":3},
           {"os":"ubuntu-latest","py":"3.13","suite":"full","shard":4},
+          {"os":"ubuntu-latest","py":"3.13","suite":"full","shard":5},
+          {"os":"ubuntu-latest","py":"3.13","suite":"full","shard":6},
           {"os":"ubuntu-latest","py":"3.14","suite":"full","cov":true,"shard":1},
           {"os":"ubuntu-latest","py":"3.14","suite":"full","cov":true,"shard":2},
           {"os":"ubuntu-latest","py":"3.14","suite":"full","cov":true,"shard":3},
@@ -487,13 +505,13 @@ jobs:
         if: matrix.shard == 1
         run: make typecheck
 
-      # One shard of the fast subset: group `shard` of four (6 on the
-      # coverage cell), `-n auto` inside it.
+      # One shard of the fast subset: group `shard` of six, `-n auto`
+      # inside it.
       #
       # On a push to main, the cell marked `durations` also times its tests
       # (--store-durations --clean-durations: the file then holds exactly the
       # tests this shard ran) and uploads the file; `durations-save` joins the
-      # four and keeps them for the runs that follow.
+      # six and keeps them for the runs that follow.
       - name: pytest, fast subset
         if: matrix.suite == 'full' && !matrix.cov
         env:
@@ -594,7 +612,7 @@ jobs:
         run: make gate-conform
 
   # ------------------------------------------------------ fast partition
-  # The shards of the fast subset, four ways and 6 ways, are exactly the
+  # The shards of the fast subset, six ways, are exactly the
   # subset. Compares collected node-id lists, not exit codes: the groups
   # pytest-split cuts, with the algorithm and the durations file the shards use, must
   # together be the whole `-m "not slow"` collection, with no test claimed by
@@ -705,7 +723,7 @@ jobs:
         run: make coverage-combine
 
   # ------------------------------------------------------ durations-save
-  # On a push to main only: join the four shards' timings into one file and keep
+  # On a push to main only: join the six shards' timings into one file and keep
   # it under a key of this commit, for the runs that follow (`durations` restores
   # the newest). Not one of the jobs `ci-gate` waits for, since it does not run on
   # a pull request; a failure here costs the next runs some balance and nothing
@@ -730,7 +748,7 @@ jobs:
       - name: Join the shards' durations
         run: |
           set -- shard-durations/*/fast-durations.json
-          test "$#" -eq 4 || { echo "expected the 4 shards' files, found $#"; exit 1; }
+          test "$#" -eq 6 || { echo "expected the 6 shards' files, found $#"; exit 1; }
           python3 flux-engine/scripts/merge_durations.py durations-cache/fast-durations.json "$@"
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
