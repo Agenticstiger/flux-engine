@@ -526,6 +526,7 @@ def test_a_level_with_more_combining_marks_than_a_reader_takes_is_refused_and_no
         return
     assert json.loads(out)["error"]["code"] == "FLX-5044"
     assert "more than 30 combining marks in a row" in err and "\u0301" not in err
+    assert not (tmp_path / "state").exists()
 
 
 def _seed_file(tmp_path: Path, seed: bytes = OWNER_SEED, *, raw: bool = False) -> Path:

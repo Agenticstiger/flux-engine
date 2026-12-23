@@ -104,7 +104,7 @@ On success. Empty when the command is refused.
 
 | Code | When |
 |---|---|
-| [FLX-5044](./errors/FLX-5044.md) | The output name is taken, is a link, has no directory beside it, or the file system has no hard links; or the document would not be one this reader reads. |
+| [FLX-5044](./errors/FLX-5044.md) | The output name is taken, is a link, has no directory beside it, or the file system has no hard links; or the document would not be one this reader reads, which is found before the state directory is touched. |
 | [FLX-5005](./errors/FLX-5005.md) | A record holds a level its column's declared support does not name, or the statistic refuses the record set (a group below `records.min`, a value outside its range). The state directory is left as it was. |
 | [FLX-5035](./errors/FLX-5035.md) | The slice cannot be read: it is a link, a pipe, a device or a directory, is larger than `--max-slice-bytes`, is not UTF-8 JSON lines, holds a float, or holds more records than the declared `records.max`, holds a null in a column that declares `null: fail`, or holds a value of a class its column cannot read. |
 | [FLX-5039](./errors/FLX-5039.md) | The table's fidelity block declares statistics over a relationship, which one slice cannot answer. |
