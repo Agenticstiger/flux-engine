@@ -377,7 +377,8 @@ So a value depends on Faker's code and data, which the declared version fixes, a
 `random()` across versions. A run under another Faker is refused (`FLX-3423`). The table `text/1` names the formatters
 and locales a column may use: 25 formatters and the 110 locales of Faker 40.54.0, 2,624 pairs. The other 126 are left
 out: 17 call `sample` or `uniform`, 3 do not exist, 105 `prefix` and `suffix` pairs only ever return an empty string, and
-`city` under `it_IT` moves with `PYTHONHASHSEED`.
+`city` under `it_IT` moves with `PYTHONHASHSEED`. A pair that is left in can still give an empty string on some rows,
+as `company_suffix` does under `zh_TW`.
 
 In a history a text column is carried (section 8.4): it is drawn on an entity's first version and repeated on the
 others. A clone (section 8.8) draws a continued row's text at that row's own number.

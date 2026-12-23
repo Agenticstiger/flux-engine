@@ -25,8 +25,9 @@ member out, since no committed statistic depends on it.
 
 **The table.** :data:`FORMATTERS`, :data:`LOCALES` and what :func:`allowed_locales` leaves out are
 ``text/1``: formatters that take no argument, read neither the clock nor the module-level
-``random``, and return the same string for the same draws in any process. It was made by running
-each pair of Faker 40.54.0, and ``tests/generator/test_text_table.py`` runs each pair again.
+``random``, and return the same string for the same draws in any process.
+``tests/generator/text_table.py`` makes the table from the pinned Faker and gives the reason for each
+pair left out, and a test holds the two to each other.
 
 Faker (MIT) is an optional dependency. Nothing here imports it.
 """
@@ -53,6 +54,7 @@ __all__ = [
     "TextColumn",
     "allowed_locales",
     "bound_into_h",
+    "is_faker_version",
     "read_text_block",
     "text_columns_bound",
     "text_columns_of",
@@ -173,6 +175,15 @@ class TextBlock:
     columns: Mapping[str, Mapping[str, Any]]
 
 
+def is_faker_version(value: Any) -> bool:
+    """Whether *value* is an exact version as a bundle or a plan writes it, its length asked first."""
+    return (
+        isinstance(value, str)
+        and len(value) <= _LONGEST_VERSION
+        and _VERSION.fullmatch(value) is not None
+    )
+
+
 def allowed_locales(formatter: str) -> Tuple[str, ...]:
     """The locales the table allows for *formatter*, sorted."""
     left_out = _LEFT_OUT.get(formatter, frozenset())
@@ -196,7 +207,7 @@ def read_text_block(block: Any, *, emits: FrozenSet[str], where: str, code: Erro
         raise FluxError(code, f"{where} is a mapping of faker and columns")
     _unknown_key(block, _BLOCK_KEYS, where, code)
     pin = block.get("faker")
-    if not isinstance(pin, str) or len(pin) > _LONGEST_VERSION or not _VERSION.fullmatch(pin):
+    if not isinstance(pin, str) or not is_faker_version(pin):
         raise FluxError(
             code, f'{where}.faker is the exact version of Faker, quoted, such as "40.54.0"'
         )
@@ -257,7 +268,8 @@ def _refuse_rules(declared: Mapping[str, Any], at: str, code: ErrorCode) -> None
     raise FluxError(
         code,
         f"{at}: the contract holds the column to a {_named(kind)} rule under validationRules, "
-        "which the engine does not check a text against; declare the column's levels instead",
+        "which this version does not check a text against; take the column off text, and it "
+        "generates from the statistics it declares",
     )
 
 

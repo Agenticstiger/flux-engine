@@ -298,7 +298,8 @@ def _describe(row: ColumnCoverage) -> str:
     if row.origin is Origin.COPIED:
         return f"copied from {source} ({row.detail})"
     if row.origin is Origin.DECLARED:
-        return f"declared in {source}"
+        # What wrote a text column is not in the profile, and the report says so beside its name.
+        return f"declared in {source}" + (f" ({row.detail})" if row.decided_by == "text" else "")
     return f"{row.origin.value}: {row.detail}"
 
 

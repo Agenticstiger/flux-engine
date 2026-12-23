@@ -21,9 +21,10 @@ import pytest
 
 from flux_engine.core.errors import FluxError
 from flux_engine.core.kernels import KERNEL_V2
+from flux_engine.evidence.provenance import render_provenance_section
 from flux_engine.generator import text_cells
 from flux_engine.stages import pipeline
-from flux_engine.stages.apply import load_recorded_plan
+from flux_engine.stages.apply import apply, load_recorded_plan
 from flux_engine.stages.plan import plan
 from flux_engine.stages.replay import replay
 from flux_engine.stages.validate import validate
@@ -173,13 +174,30 @@ def test_the_plan_names_the_faker_and_the_table_only_when_it_has_text(
     assert "text" not in load_recorded_plan(run_bundle(plain, tmp_path / "c"))
 
 
+def test_the_report_says_that_text_is_not_drawn_from_the_profile() -> None:
+    reader, _loan = (emit.coverage for emit in pipeline.execute(READERS, kernel=KERNEL_V2).emits)
+    section = render_provenance_section([reader])
+    line = next(line for line in section.splitlines() if "`full_name`" in line)
+    assert "name by Faker 40.54.0 (de_DE 0.3, en_GB 0.7)" in line
+    assert "not drawn from the profile" in line
+    assert "not drawn from the profile" not in section.replace(line, "").split("`visits`")[1]
+
+
 @pytest.mark.parametrize(
-    "named", ["text/1", {"faker": "40.54.0", "formatters": "text/2"}, {"formatters": "text/1"}]
+    "named",
+    [
+        "text/1",
+        {"faker": "40.54.0", "formatters": "text/2"},
+        {"formatters": "text/1"},
+        {"faker": "4" * 100_000, "formatters": "text/1"},
+    ],
+    ids=["no mapping", "another table", "no version", "a version without an end"],
 )
 def test_a_plan_whose_text_another_table_wrote_is_refused(applied: Any, named: Any) -> None:
     state, layout = applied
-    with pytest.raises(FluxError, match="FLX-2102.*'text/1'"):
+    with pytest.raises(FluxError, match="FLX-2102.*'text/1'") as refused:
         load_recorded_plan(plan_naming(state, layout, "text", named))
+    assert len(str(refused.value)) < 1_000
 
 
 def test_h_moves_with_the_text_of_its_own_emit_and_g_never_does(tmp_path: Path) -> None:
@@ -213,6 +231,7 @@ def test_every_stage_refuses_another_faker_by_both_versions(
     digest = recorded_digest(state, layout.run_id)
     results = [
         validate(READERS),
+        apply(READERS, run_id=layout.run_id, state_dir=state),
         plan(READERS, state_dir=tmp_path, kernel="0.2.0"),
         verify(READERS, run_id=layout.run_id, state_dir=state),
         replay(READERS, run_id=layout.run_id, assert_digest=digest, state_dir=state),

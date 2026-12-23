@@ -17,6 +17,7 @@ import json
 import os
 import subprocess
 import sys
+from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, List
@@ -28,7 +29,8 @@ from flux_engine.core.seedtree import derive_root
 from flux_engine.generator.paths import CellStreams, column_rule_text
 from flux_engine.generator.text_cells import TABLE_FAKER, writer_of
 from flux_engine.generator.text_random import TextRandom
-from flux_engine.seam.text import FORMATTERS, TextColumn, allowed_locales
+from flux_engine.seam.text import FORMATTERS, LOCALES, TextColumn, allowed_locales
+from tests.generator import text_table
 from tests.kernel2 import text_reference
 
 VECTORS: Dict[str, Any] = json.loads(text_reference.PATH.read_text(encoding="utf-8"))
@@ -116,6 +118,20 @@ def test_the_vector_file_is_what_the_reference_writes() -> None:
     assert text_reference.render(text_reference.vectors()) == text_reference.PATH.read_text(
         encoding="utf-8"
     )
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+def test_the_table_is_what_the_pinned_faker_gives() -> None:
+    """A new pin shows each pair it adds, takes away or leaves out for another reason."""
+    locales, left_out = text_table.rebuilt()
+    assert locales == LOCALES
+    assert {
+        name: tuple(locale for locale in locales if locale not in left_out.get(name, {}))
+        for name in FORMATTERS
+    } == {name: allowed_locales(name) for name in FORMATTERS}
+    counted = Counter(reason for reasons in left_out.values() for reason in reasons.values())
+    assert counted == {"empty": 105, "refused": 17, "missing": 3, "unstable": 1}
 
 
 @pytest.mark.unit

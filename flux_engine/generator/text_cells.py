@@ -12,9 +12,9 @@ a cell depends on its row and nothing else, and any ``--jobs`` or ``--shard`` gi
 
 **The pin** (:func:`require_faker`). Faker's values change between patch releases, so a bundle
 names its version, and a run under another one is refused (``FLX-3423``). The installed
-distribution and the module must both give the pinned version, and the module file must be the one
-the distribution's ``RECORD`` lists: a package named ``faker`` in the current directory is refused
-before it is run.
+distribution must lie in one of the interpreter's installation directories, it and the module must
+both give the pinned version, and the module must be the one the distribution's ``RECORD`` lists: a
+package named ``faker`` in the current directory is refused before it is run.
 
 **A value** is written in NFC, as every string of a row is. One that is no string, that holds a lone
 surrogate or that is longer than its column is refused by row (``FLX-3424``) and never repaired.
@@ -28,8 +28,9 @@ from __future__ import annotations
 import importlib
 import importlib.metadata
 import importlib.util
+import site
+import sysconfig
 import threading
-import warnings
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -72,10 +73,11 @@ FLX_3423 = register(
     "FLX-3423",
     "the pinned Faker is not the one installed",
     "A Simulation with a `text` block names the exact Faker version it was written for, because "
-    "Faker's values change between patch releases. `validate`, `plan`, `apply`, `replay` and "
-    "`verify` refuse to run when Faker is not installed, when the installed distribution or the "
-    "module it loads is another version, or when the module is not a file its distribution "
-    "installed. The message names both versions. Install the pinned one with "
+    "Faker's values change between patch releases. `validate`, `plan`, `apply`, `replay`, "
+    "`verify` and the `clone` commands that draw rows refuse to run when Faker is not installed, when the installed distribution or the "
+    "module it loads is another version, when the module cannot be imported, or when it is not a "
+    "file its distribution installed in this interpreter's own installation directories. The "
+    "message says which. Install the pinned one with "
     "`pip install 'flux-sim-engine[text]'`. The engine's table of formatters and locales was "
     "checked on one Faker version, so a bundle that pins another is refused with this code too: "
     "run it with an engine release whose `[text]` extra installs that version.",
@@ -105,33 +107,65 @@ def _pin_refused(pin: str, why: str) -> FluxError:
     )
 
 
-def _checked_origin(pin: str) -> Path:
-    """The file of the installed Faker's module, checked and not yet run, or ``FLX-3423``."""
+def _installation_folders() -> List[Path]:
+    """Where this interpreter installs packages: ``purelib``, ``platlib`` and an enabled user site."""
+    folders = [Path(sysconfig.get_path("purelib")), Path(sysconfig.get_path("platlib"))]
+    if site.ENABLE_USER_SITE:
+        folders.append(Path(site.getusersitepackages()))
+    return folders
+
+
+def _is_same_folder(one: Path, other: Path) -> bool:
+    """Whether both name one folder on disk, whatever links lead to it."""
+    try:
+        return one.samefile(other)
+    except (OSError, ValueError):
+        return False
+
+
+def _checked_package(pin: str) -> Path:
+    """The folder of the installed Faker's package, checked and nothing of it run, or ``FLX-3423``.
+
+    The rule of ADR 0032 section 3: the metadata lies in one of this interpreter's installation
+    directories, the package Python would import is the one beside it, and its ``RECORD`` lists the
+    module. A ``faker`` in the current directory is refused, with or without metadata of its own.
+    Folders are compared and never files: a link farm links files, and an import reads the folder.
+    """
     try:
         dist = importlib.metadata.distribution("faker")
     except importlib.metadata.PackageNotFoundError as error:
         raise _pin_refused(pin, "Faker is not installed") from error
     if str(dist.version) != pin:
-        raise _pin_refused(pin, f"Faker {printable(str(dist.version))} is installed")
-    root = Path(str(dist.locate_file(""))).resolve()
-    spec = importlib.util.find_spec("faker")
-    if spec is None or spec.origin is None or root not in Path(spec.origin).resolve().parents:
+        raise _pin_refused(pin, f"Faker {printable(str(dist.version)[:40])} is installed")
+    holding = Path(str(dist.locate_file("")))
+    if not any(_is_same_folder(holding, folder) for folder in _installation_folders()):
+        raise _pin_refused(pin, "its metadata lies outside this interpreter's installation folders")
+    try:
+        spec = importlib.util.find_spec("faker")
+    except (ImportError, ValueError):  # a stand-in module that some program put in its place
+        spec = None
+    package = None if spec is None or spec.origin is None else Path(spec.origin).parent
+    if package is None or not _is_same_folder(package, holding / "faker"):
         raise _pin_refused(pin, "the module `faker` python finds is not the installed one")
-    origin = Path(spec.origin).resolve()
+    try:
+        record = dist.read_text("RECORD") or ""
+    except (OSError, ValueError):
+        record = ""
     # An editable install, or a distribution with no RECORD, lists no such file.
-    listed = [] if dist.read_text("RECORD") is None else dist.files or []
-    if origin not in {
-        Path(str(file.locate())).resolve() for file in listed if len(file.parts) == 2
-    }:
+    if not any(line.startswith("faker/__init__.py,") for line in record.splitlines()):
         raise _pin_refused(pin, "the module `faker` python finds is not listed in its RECORD")
-    return origin
+    return package
 
 
 @lru_cache(maxsize=1)
 def _checked_module(pin: str) -> Any:
-    origin = _checked_origin(pin)
-    module = importlib.import_module("faker")
-    if Path(getattr(module, "__file__", None) or "").resolve() != origin:
+    package = _checked_package(pin)
+    try:
+        module = importlib.import_module("faker")
+        importlib.import_module("faker.factory")
+    except Exception as error:  # noqa: BLE001 (a broken install is refused by name)
+        raise _pin_refused(pin, f"it cannot be imported ({type(error).__name__})") from error
+    if not _is_same_folder(Path(getattr(module, "__file__", None) or "").parent, package):
         raise _pin_refused(pin, "the module `faker` this process loaded is not the installed one")
     return module
 
@@ -159,10 +193,7 @@ class _Generators(threading.local):
     def formatter(self, locale: str, name: str) -> Any:
         generator = self.held.get(locale)
         if generator is None:
-            with warnings.catch_warnings():
-                # Faker warns that a locale of the table has a newer name; the pin keeps both.
-                warnings.simplefilter("ignore", category=UserWarning)
-                generator = importlib.import_module("faker.factory").Factory.create(locale)
+            generator = importlib.import_module("faker.factory").Factory.create(locale)
             generator.random = self.source
             self.held[locale] = generator
         return getattr(generator, name)

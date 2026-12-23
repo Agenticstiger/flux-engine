@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import importlib
 import importlib.metadata
 import sys
 import types
@@ -64,9 +65,22 @@ def test_no_faker_is_refused_with_the_extra_that_installs_it(monkeypatch: Any) -
     _refused(r"flux-sim-engine\[text\]")
 
 
+def _installed(monkeypatch: Any, **changed: Any) -> None:
+    """The installed distribution, with *changed* in place of some of its members."""
+    held = importlib.metadata.distribution("faker")
+    members = {
+        "version": held.version,
+        "locate_file": held.locate_file,
+        "read_text": held.read_text,
+        **changed,
+    }
+    monkeypatch.setattr(
+        importlib.metadata, "distribution", lambda name: types.SimpleNamespace(**members)
+    )
+
+
 def test_another_distribution_version_is_refused(monkeypatch: Any) -> None:
-    other = types.SimpleNamespace(version="40.55.0")
-    monkeypatch.setattr(importlib.metadata, "distribution", lambda name: other)
+    _installed(monkeypatch, version="40.55.0")
     _refused(r"40\.54\.0.*40\.55\.0")
 
 
@@ -77,26 +91,65 @@ def test_a_module_that_says_another_version_is_refused(monkeypatch: Any) -> None
     _refused(r"40\.54\.0.*40\.55\.0")
 
 
-def test_a_faker_found_outside_its_installation_is_refused_and_never_run(
-    monkeypatch: Any, tmp_path: Path
+def _undecodable(name: str) -> str:
+    return b"\xff".decode("utf-8")
+
+
+@pytest.mark.parametrize("read", [lambda name: "", lambda name: None, _undecodable])
+def test_a_faker_its_record_does_not_list_is_refused(read: Any, monkeypatch: Any) -> None:
+    _installed(monkeypatch, read_text=read)
+    _refused("RECORD")
+
+
+def _forget_faker(monkeypatch: Any) -> None:
+    for name in [name for name in sys.modules if name.split(".")[0] == "faker"]:
+        monkeypatch.delitem(sys.modules, name)
+
+
+@pytest.mark.parametrize("has_metadata", [False, True], ids=["alone", "with its own metadata"])
+def test_a_faker_in_the_current_directory_is_refused_and_never_run(
+    has_metadata: bool, monkeypatch: Any, tmp_path: Path
 ) -> None:
     package = tmp_path / "faker"
     package.mkdir()
     (package / "__init__.py").write_text("raise SystemExit('ran')\n", encoding="utf-8")
+    if has_metadata:
+        metadata = tmp_path / f"faker-{PIN}.dist-info"
+        metadata.mkdir()
+        (metadata / "METADATA").write_text(f"Name: faker\nVersion: {PIN}\n", encoding="utf-8")
+        (metadata / "RECORD").write_text("faker/__init__.py,,\n", encoding="utf-8")
     monkeypatch.syspath_prepend(str(tmp_path))
-    for name in [name for name in sys.modules if name.split(".")[0] == "faker"]:
-        monkeypatch.delitem(sys.modules, name)
+    _forget_faker(monkeypatch)
+    _refused("installation folders" if has_metadata else "not the installed")
+
+
+def test_a_stand_in_module_is_refused(monkeypatch: Any) -> None:
+    _forget_faker(monkeypatch)
+    monkeypatch.setitem(sys.modules, "faker", types.ModuleType("faker"))
     _refused("not the installed")
 
 
-def test_a_faker_its_record_does_not_list_is_refused(monkeypatch: Any) -> None:
+@pytest.mark.parametrize("error", [ImportError("no tzdata"), SyntaxError("bad"), RuntimeError()])
+def test_a_faker_that_cannot_be_imported_is_refused(error: Exception, monkeypatch: Any) -> None:
+    def broken(name: str) -> Any:
+        raise error
+
+    monkeypatch.setattr(importlib, "import_module", broken)
+    _refused(rf"cannot be imported \({type(error).__name__}\)")
+
+
+def test_an_installation_of_links_is_accepted(monkeypatch: Any, tmp_path: Path) -> None:
+    """An installer may lay a package out as links into a store, file by file or as one folder."""
+    import faker
+
     held = importlib.metadata.distribution("faker")
-    listed = [file for file in held.files or () if file.name != "__init__.py"]
-    other = types.SimpleNamespace(
-        version=PIN, read_text=held.read_text, locate_file=held.locate_file, files=listed
-    )
-    monkeypatch.setattr(importlib.metadata, "distribution", lambda name: other)
-    _refused("RECORD")
+    source = Path(faker.__file__).parent
+    for name, target in (("faker", source), (f"faker-{PIN}.dist-info", Path(str(held._path)))):
+        (tmp_path / name).symlink_to(target, target_is_directory=True)
+    monkeypatch.setattr(text_cells, "_installation_folders", lambda: [tmp_path])
+    monkeypatch.syspath_prepend(str(tmp_path))
+    _forget_faker(monkeypatch)
+    assert text_cells.require_faker(PIN).VERSION == PIN
 
 
 # --- the value ------------------------------------------------------------------------------------
@@ -181,3 +234,17 @@ def test_a_value_is_written_in_nfc(monkeypatch: Any) -> None:
 
     monkeypatch.setattr(Provider, "name", lambda self: "Zoe\u0308")
     assert _written(MIXED, range(1)) == ("Zo\u00eb",)
+
+
+def test_a_length_of_thousands_of_digits_bounds_nothing() -> None:
+    """Python refuses to read such a number, and no value could reach it."""
+    from flux_engine.generator.plugin import declared_length
+    from flux_engine.generator.statistics import ColumnStatistics
+    from flux_engine.seam.contract import CompiledColumn, parse_logical_type
+
+    def length(declared: str) -> Any:
+        column = CompiledColumn("full_name", parse_logical_type("STRING"), True, declared)
+        return declared_length(column, ColumnStatistics(column="full_name"))
+
+    assert length("varchar(40)") == 40
+    assert length(f"varchar({'9' * 5000})") is None

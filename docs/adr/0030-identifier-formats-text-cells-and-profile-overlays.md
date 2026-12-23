@@ -62,11 +62,14 @@ stay Proposed.
 - **`validationRules`.** Section 6 refuses a value that fails its column's `validationRules`. The
   engine has no matcher for a contract's regular expression that is linear in the value, so
   `validate` refuses a column the contract holds to any rule, or to an `enum(...)` type, before a
-  row is made. The declared length is held on every value (`FLX-3424`).
+  row is made. For a regular expression this is a limit of this version and not the rule's last
+  word: a matcher over a subset of expressions, linear in the value, would lift it. The declared length is held on every value (`FLX-3424`).
 - **Declared statistics.** A listed column that declares levels or any other draw is refused, not
   drawn over them in silence. A `nullFraction` may stand.
 - **Histories.** A history's text column is drawn on an entity's first version and repeated on the
   others, as every column the history does not set. The history lists it, and its projections copy it.
+- **The limit on a cell** counts positions and not calls: `choices` with `k` elements takes `k` of the
+  4,096.
 - **NFC.** A value is written in NFC, as every string of a row is, where Faker returns another form.
 - **The vectors** hold one digest for each pair over its first 16 rows, and the values of a few.
 

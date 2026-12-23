@@ -121,6 +121,7 @@ LICENSE_NOTES: Dict[str, Tuple[str, str, str]] = {
         "MIT",
         "[dev]: splits the fast test subset into balanced CI shards",
     ),
+    "faker": ("faker", "MIT", "[text]: the values of a text cell"),
     "pytest-socket": (
         "pytest-socket",
         "MIT",

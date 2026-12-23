@@ -15,7 +15,7 @@ from typing import Any, Dict, Iterable, Mapping, Optional
 
 from flux_engine.core.errors import FluxError
 from flux_engine.seam.coverage import printable
-from flux_engine.seam.text import TextBlock
+from flux_engine.seam.text import TextBlock, is_faker_version
 from flux_engine.stages.errors import FLX_2102
 
 __all__ = [
@@ -48,11 +48,11 @@ def require_known_text(plan_document: Mapping[str, Any]) -> None:
         return
     named = plan_document[TEXT_PLAN_KEY]
     known = isinstance(named, Mapping) and set(named) == {"faker", "formatters"}
-    if known and isinstance(named["faker"], str) and named["formatters"] == TEXT_TABLE:
+    if known and is_faker_version(named["faker"]) and named["formatters"] == TEXT_TABLE:
         return
     raise FluxError(
         FLX_2102,
-        f"the recorded plan names {TEXT_PLAN_KEY} {printable(repr(named))[:80]}, a value this "
+        f"the recorded plan names {TEXT_PLAN_KEY} {printable(repr(named)[:80])}, a value this "
         "engine does not know (a plan written by a newer or incompatible version; it knows the "
         f"table {TEXT_TABLE!r}); plan again with this engine",
     )

@@ -341,6 +341,8 @@ The formatters are `name`, `first_name`, `last_name`, `prefix`, `suffix`, `compa
 `paragraph` and `text`. A formatter or a locale the engine does not write is refused by name.
 
 - A `nullFraction` may stay beside the text. Other statistics may not.
+- The report counts the locale shares as numbers no entry names. Give them a `parameters` entry with
+  your reason, as for any number you choose.
 - `address`, `street_address` and `text` can hold a line break.
 - A value longer than its column's type, such as `varchar(40)`, stops the run and names the row.
 - The values are made up, and Faker keeps `safe_email` to reserved domains. A generated `url`,
