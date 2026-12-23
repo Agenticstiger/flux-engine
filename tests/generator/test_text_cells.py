@@ -21,6 +21,8 @@ from flux_engine.core.kernel2 import SEED_TREE_VERSION, CounterStream
 from flux_engine.core.seedtree import derive_root
 from flux_engine.generator import text_cells
 from flux_engine.generator.paths import CellStreams
+from flux_engine.generator.statistics import ColumnStatistics
+from flux_engine.seam.contract import CompiledColumn, parse_logical_type
 from flux_engine.seam.text import TextColumn
 
 pytestmark = pytest.mark.unit
@@ -121,6 +123,16 @@ def test_a_faker_in_the_current_directory_is_refused_and_never_run(
     monkeypatch.syspath_prepend(str(tmp_path))
     _forget_faker(monkeypatch)
     _refused("installation folders" if has_metadata else "not the installed")
+
+
+def test_metadata_that_cannot_be_read_is_refused(monkeypatch: Any) -> None:
+    class _Damaged:
+        @property
+        def version(self) -> str:
+            return _undecodable("METADATA")
+
+    monkeypatch.setattr(importlib.metadata, "distribution", lambda name: _Damaged())
+    _refused("metadata of the installed Faker cannot be read")
 
 
 def test_a_stand_in_module_is_refused(monkeypatch: Any) -> None:
@@ -236,15 +248,25 @@ def test_a_value_is_written_in_nfc(monkeypatch: Any) -> None:
     assert _written(MIXED, range(1)) == ("Zo\u00eb",)
 
 
-def test_a_length_of_thousands_of_digits_bounds_nothing() -> None:
-    """Python refuses to read such a number, and no value could reach it."""
-    from flux_engine.generator.plugin import declared_length
-    from flux_engine.generator.statistics import ColumnStatistics
-    from flux_engine.seam.contract import CompiledColumn, parse_logical_type
+@pytest.mark.parametrize(
+    ("declared", "length"),
+    [
+        ("STRING", None),
+        ("varchar", None),
+        ("varchar(max)", None),
+        ("varchar(40)", 40),
+        ("VARCHAR2( 40 CHAR )", 40),
+        ("varchar(00000000000000000040)", 40),
+        (f"varchar({'9' * 5000})", None),
+    ],
+)
+def test_a_length_is_read_as_its_type_states_it(declared: str, length: Any) -> None:
+    column = CompiledColumn("full_name", parse_logical_type("STRING"), True, declared)
+    assert text_cells._length_of(column) == length
 
-    def length(declared: str) -> Any:
-        column = CompiledColumn("full_name", parse_logical_type("STRING"), True, declared)
-        return declared_length(column, ColumnStatistics(column="full_name"))
 
-    assert length("varchar(40)") == 40
-    assert length(f"varchar({'9' * 5000})") is None
+@pytest.mark.parametrize("stated", ["0", "10 byte", "10, 2", "ten", "\u0661\u0660"])
+def test_a_length_that_could_not_be_held_is_refused(stated: str) -> None:
+    column = CompiledColumn("full_name", parse_logical_type("STRING"), True, f"varchar({stated})")
+    with pytest.raises(FluxError, match="FLX-3105.*'full_name'.*no whole number of characters"):
+        text_cells.refuse_text_column("reader", column, ColumnStatistics("full_name"), False)

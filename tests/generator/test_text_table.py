@@ -107,13 +107,6 @@ def test_every_allowed_pair_draws_the_reference_values_whatever_the_hash_seed() 
 
 @pytest.mark.slow
 @pytest.mark.integration
-def test_no_allowed_pair_calls_what_the_stream_refuses_in_many_rows() -> None:
-    first, second = _drawn(120)
-    assert first == second
-
-
-@pytest.mark.slow
-@pytest.mark.integration
 def test_the_vector_file_is_what_the_reference_writes() -> None:
     assert text_reference.render(text_reference.vectors()) == text_reference.PATH.read_text(
         encoding="utf-8"
@@ -131,7 +124,14 @@ def test_the_table_is_what_the_pinned_faker_gives() -> None:
         for name in FORMATTERS
     } == {name: allowed_locales(name) for name in FORMATTERS}
     counted = Counter(reason for reasons in left_out.values() for reason in reasons.values())
-    assert counted == {"empty": 105, "refused": 17, "missing": 3, "unstable": 1}
+    assert counted == {
+        "empty": 103,
+        "renamed": 25,
+        "refused": 17,
+        "missing": 3,
+        "template": 2,
+        "unstable": 1,
+    }
 
 
 @pytest.mark.unit

@@ -20,6 +20,10 @@ A pair is left out for the first of these that holds:
   between 1970 and the clock's own time, so they would also change from day to day.
 * ``empty``: every value is an empty string. Many locales list no name prefix or no suffix, and a
   column of empty strings is no text.
+* ``template``: a value still holds ``{{`` or ``}}``. The ``fil_PH`` and ``tl_PH`` catch phrases return
+  the pattern they should be written from.
+* ``renamed``: Faker warns, when it loads the locale, that another has taken its place. The warning
+  would reach a run's output, or stop it where warnings are errors.
 * ``unstable``: its values move with ``PYTHONHASHSEED``, so two processes disagree. ``it_IT`` builds
   its list of cities from a set.
 
@@ -44,7 +48,14 @@ from flux_engine.seam.text import FORMATTERS
 #: How many values of each pair are drawn. The rarest refused call showed within the first 60.
 ROWS = 400
 
-MISSING, REFUSED, EMPTY, UNSTABLE = "missing", "refused", "empty", "unstable"
+MISSING, REFUSED, EMPTY, TEMPLATE, RENAMED, UNSTABLE = REASONS = (
+    "missing",
+    "refused",
+    "empty",
+    "template",
+    "renamed",
+    "unstable",
+)
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -80,6 +91,8 @@ def probe(generator: Any, formatter: str) -> str:
             value = getattr(generator, formatter)()
         except Refused:
             return REFUSED
+        if "{{" in value or "}}" in value:
+            return TEMPLATE
         filled = filled or bool(value.strip())
         digest.update(value.encode("utf-8") + b"\x00")
     return digest.hexdigest() if filled else EMPTY
@@ -91,12 +104,12 @@ def probe_all() -> Dict[str, Dict[str, str]]:
     from faker.factory import Factory
 
     found: Dict[str, Dict[str, str]] = {formatter: {} for formatter in FORMATTERS}
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", category=UserWarning)
-        for locale in sorted(AVAILABLE_LOCALES):
+    for locale in sorted(AVAILABLE_LOCALES):
+        with warnings.catch_warnings(record=True) as warned:
+            warnings.simplefilter("always")
             generator = Factory.create(locale)
-            for formatter in FORMATTERS:
-                found[formatter][locale] = probe(generator, formatter)
+        for formatter in FORMATTERS:
+            found[formatter][locale] = RENAMED if warned else probe(generator, formatter)
     return found
 
 
@@ -122,7 +135,7 @@ def rebuilt() -> Tuple[Tuple[str, ...], Dict[str, Dict[str, str]]]:
     left_out: Dict[str, Dict[str, str]] = {}
     for formatter, by_locale in first.items():
         for locale, held in by_locale.items():
-            reason = held if held in (MISSING, REFUSED, EMPTY) else None
+            reason = held if held in REASONS else None
             if held != second[formatter][locale]:
                 reason = UNSTABLE
             if reason is not None:

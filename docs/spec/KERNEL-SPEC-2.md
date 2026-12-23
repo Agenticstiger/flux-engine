@@ -356,8 +356,8 @@ positions 1, ...  Faker's draws, one position for each value drawn
 
 The stream is keyed with the row emptied and counted by the row (section 2), so a cell depends on its row and nothing
 else, and any `--jobs` or `--shard` gives the same bytes. A column's `nullFraction` draws at index 0 of the cell's own
-path, as for every column, and a NULL cell reads nothing here. The generator of the drawn locale is given a random
-source whose methods read the next position `p`:
+path, as for every column, and a NULL cell reads nothing here. The generator is the one Faker's `Factory.create(locale)` makes, with
+its default providers and weighting, and it is given a random source whose methods read the next position `p`:
 
 | Call | Value |
 |---|---|
@@ -365,7 +365,7 @@ source whose methods read the next position `p`:
 | `getrandbits(k)`, `0 <= k <= 256` | the first `k` bits of the block of `(i, 0, p, 0)`, `w0` first, most significant bit first |
 | `randrange(start, stop, step)`, `randint(a, b)`, `choice(seq)` | the value of the range, or the element, at `bounded(m)`, `m` the number there are |
 | `choices(population, k=n)` | `n` positions, each as `choice` |
-| `choices(population, weights, k=n)` | `n` positions, each the first element whose running sum exceeds `uniform53 * total / 2^53`; a weight is the exact rational its binary64 is, and the sums and the comparison are exact |
+| `choices(population, weights, k=n)` | `n` positions, each the first element whose running sum exceeds `uniform53 * total / 2^53`; a weight is the exact rational its binary64 is, and the sums and the comparison are exact; `cum_weights` in place of `weights` gives the running sums themselves |
 
 Every other method refuses, and so do an empty choice, a weight below zero and a total of zero. A cell takes at most
 4,096 positions from 1. A value is written in NFC, as every string of a row is (KERNEL-SPEC §9). One that is no string,
@@ -375,8 +375,9 @@ is repaired.
 So a value depends on Faker's code and data, which the declared version fixes, and on these words, which
 `tests/vectors/text-vectors.json` fixes. It does not depend on the Python version, whose `random` promises only
 `random()` across versions. A run under another Faker is refused (`FLX-3423`). The table `text/1` names the formatters
-and locales a column may use: 25 formatters and the 110 locales of Faker 40.54.0, 2,624 pairs. The other 126 are left
-out: 17 call `sample` or `uniform`, 3 do not exist, 105 `prefix` and `suffix` pairs only ever return an empty string, and
+and locales a column may use: 25 formatters and the 110 locales of Faker 40.54.0, 2,599 pairs. The other 151 are left
+out: 17 call `sample` or `uniform`, 3 do not exist, 25 are the renamed locale `fr_QC`, 2 `catch_phrase` pairs return
+their own template, 103 `prefix` and `suffix` pairs only ever return an empty string, and
 `city` under `it_IT` moves with `PYTHONHASHSEED`. A pair that is left in can still give an empty string on some rows,
 as `company_suffix` does under `zh_TW`.
 

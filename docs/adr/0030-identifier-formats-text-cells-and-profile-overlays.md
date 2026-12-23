@@ -47,12 +47,14 @@ stay Proposed.
 
 **Amended 2026-12-23**, with sections 5 and 6, the text cells:
 
-- **Pairs left out.** The table of section 5 is `text/1`: 2,624 of its 2,750 formatter and locale
-  pairs. Beside `city` under `it_IT`, three groups are out. Seventeen call `sample` or `uniform`,
+- **Pairs left out.** The table of section 5 is `text/1`: 2,599 of its 2,750 formatter and locale
+  pairs. Beside `city` under `it_IT`, five groups are out. Seventeen call `sample` or `uniform`,
   which section 6 refuses: `company` and `url` under `en_PH`, `es_CL`, `fil_PH` and `tl_PH`; `name`
   under `es_CL`; `safe_email` and `user_name` under `az_AZ`, `bg_BG`, `mk_MK` and `ru_RU`. Three do
-  not exist: `phone_number` under `en_PH`, `fil_PH` and `tl_PH`. And 31 `prefix` and 74 `suffix`
-  pairs only ever return an empty string. A cell that still reaches a refused method is refused.
+  not exist: `phone_number` under `en_PH`, `fil_PH` and `tl_PH`. 103 `prefix` and `suffix`
+  pairs only ever return an empty string. `catch_phrase` under `fil_PH` and `tl_PH` returns the
+  template it should be written from. And `fr_QC`, with 25 formatters, is a name Faker warns about;
+  `fr_CA` has taken its place. A cell that still reaches a refused method is refused.
 - **One Faker for one table.** The table was checked on Faker 40.54.0, so an engine refuses a bundle
   that pins another version even where that version is installed (`FLX-3423`).
 - **`TextRandom` is no `random.Random`.** Section 6 made it a subclass that overrides every method.
@@ -62,7 +64,9 @@ stay Proposed.
 - **`validationRules`.** Section 6 refuses a value that fails its column's `validationRules`. The
   engine has no matcher for a contract's regular expression that is linear in the value, so
   `validate` refuses a column the contract holds to any rule, or to an `enum(...)` type, before a
-  row is made. For a regular expression this is a limit of this version and not the rule's last
+  row is made. A declared length is a whole number of characters, `varchar(40)` or
+  `varchar(40 char)`; a length written any other way is refused too, since nothing would hold it. For
+  a regular expression this is a limit of this version and not the rule's last
   word: a matcher over a subset of expressions, linear in the value, would lift it. The declared length is held on every value (`FLX-3424`).
 - **Declared statistics.** A listed column that declares levels or any other draw is refused, not
   drawn over them in silence. A `nullFraction` may stand.

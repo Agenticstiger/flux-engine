@@ -28,6 +28,7 @@ from __future__ import annotations
 import importlib
 import importlib.metadata
 import importlib.util
+import re
 import site
 import sysconfig
 import threading
@@ -49,6 +50,7 @@ from flux_engine.generator.text_random import TextRandom, TextRefused
 from flux_engine.seam.contract import CompiledColumn, CompiledExpose, LogicalKind
 from flux_engine.seam.coverage import printable
 from flux_engine.seam.text import TEXT_KEY, TextColumn
+from flux_stats.fidelity import split_type_params
 
 if TYPE_CHECKING:
     import numpy as np
@@ -135,11 +137,19 @@ def _checked_package(pin: str) -> Path:
         dist = importlib.metadata.distribution("faker")
     except importlib.metadata.PackageNotFoundError as error:
         raise _pin_refused(pin, "Faker is not installed") from error
-    if str(dist.version) != pin:
-        raise _pin_refused(pin, f"Faker {printable(str(dist.version)[:40])} is installed")
+    try:
+        version = str(dist.version)
+    except (OSError, ValueError) as error:
+        raise _pin_refused(pin, "the metadata of the installed Faker cannot be read") from error
+    if version != pin:
+        raise _pin_refused(pin, f"Faker {printable(version[:40])} is installed")
     holding = Path(str(dist.locate_file("")))
     if not any(_is_same_folder(holding, folder) for folder in _installation_folders()):
-        raise _pin_refused(pin, "its metadata lies outside this interpreter's installation folders")
+        raise _pin_refused(
+            pin,
+            f"its metadata lies in {printable(str(holding))}, outside this interpreter's own "
+            "installation folders; add --ignore-installed to install it there",
+        )
     try:
         spec = importlib.util.find_spec("faker")
     except (ImportError, ValueError):  # a stand-in module that some program put in its place
@@ -267,12 +277,27 @@ def _streams_of(plan: "ColumnPlan", source: Any, sim_id: str, expose_id: str) ->
     return CellStreams(root, sim_id, expose_id)
 
 
-def _writer(plan: "ColumnPlan", streams: CellStreams) -> TextWriter:
-    from flux_engine.generator.plugin import declared_length
+#: How a type states its length in characters: ``varchar(40)`` or ``varchar(40 char)``.
+_LENGTH = re.compile(r"0*([1-9][0-9]*)(?:\s+char)?")
+#: A length of more digits than this bounds nothing, and python refuses to read a very long number.
+_MOST_LENGTH_DIGITS = 18
 
+
+def _length_of(column: CompiledColumn) -> Optional[int]:
+    """The most characters *column*'s type allows, ``None`` when it states none; ``ValueError`` for another form."""
+    parameters = split_type_params(column.declared_type.strip().lower())[1]
+    if parameters is None or parameters.strip() in ("", "max"):
+        return None
+    found = _LENGTH.fullmatch(parameters.strip())
+    if found is None:
+        raise ValueError(parameters)
+    digits = found.group(1)
+    return int(digits) if len(digits) <= _MOST_LENGTH_DIGITS else None
+
+
+def _writer(plan: "ColumnPlan", streams: CellStreams) -> TextWriter:
     assert plan.column.text is not None
-    length = declared_length(plan.column, plan.statistics)
-    return writer_of(streams, plan.column.name, plan.column.text, length)
+    return writer_of(streams, plan.column.name, plan.column.text, _length_of(plan.column))
 
 
 def text_cell(plan: "ColumnPlan", source: Any, sim_id: str, expose_id: str, row: int) -> Any:
@@ -321,6 +346,15 @@ def refuse_text_column(
         raise _refuse(expose_id, column.name, "is an identifier, whose values the engine derives")
     if column.enum_values:
         raise _refuse(expose_id, column.name, "names its values in its type; declare its levels")
+    try:
+        _length_of(column)
+    except ValueError as error:
+        raise _refuse(
+            expose_id,
+            column.name,
+            f"has the type {printable(column.declared_type[:60])!r}, whose length is no whole number "
+            "of characters, so nothing would hold a text to it; write varchar(40) or varchar(40 char)",
+        ) from error
     others = (declared.max_cardinality, declared.family, declared.allocation)
     if draws or declared.identifier_length is not None or any(item is not None for item in others):
         raise _refuse(

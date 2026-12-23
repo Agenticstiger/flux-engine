@@ -114,7 +114,8 @@ _NO_USER = "az_AZ bg_BG mk_MK ru_RU"
 
 #: The locales each formatter leaves out: ``sample`` or ``uniform`` is called, which the engine's
 #: random source refuses; ``phone_number`` does not exist; every ``prefix`` or ``suffix`` is empty;
-#: and ``city`` under ``it_IT`` moves with ``PYTHONHASHSEED``.
+#: ``city`` under ``it_IT`` moves with ``PYTHONHASHSEED``; and a Philippine ``catch_phrase`` is the
+#: template it should be written from.
 _LEFT_OUT: Mapping[str, FrozenSet[str]] = {
     formatter: frozenset(locales.split())
     for formatter, locales in {
@@ -125,21 +126,25 @@ _LEFT_OUT: Mapping[str, FrozenSet[str]] = {
         "user_name": _NO_USER,
         "phone_number": "en_PH fil_PH tl_PH",
         "city": "it_IT",
+        "catch_phrase": "fil_PH tl_PH",
         "prefix": (
-            "ar_DZ de_LI de_LU el_GR en_IN en_NZ en_PK fr_BE fr_CA fr_CH fr_DZ fr_QC "
+            "ar_DZ de_LI de_LU el_GR en_IN en_NZ en_PK fr_BE fr_CA fr_CH fr_DZ "
             "he_IL hr_HR hy_AM is_IS ja_JP ka_GE ko_KR lt_LT lv_LV nl_BE nl_NL ro_RO "
             "si_LK sl_SI sv_SE ta_IN uz_UZ zh_CN zh_TW"
         ),
         "suffix": (
             "ar_AA ar_DZ ar_PS ar_SA az_AZ bg_BG da_DK de_AT de_CH de_LI de_LU el_GR "
             "en_GB en_IE en_IN en_KE en_NG en_NZ en_PK en_TH es es_AR es_CA es_CL es_CO "
-            "es_ES es_MX fa_IR fr_BE fr_CA fr_CH fr_DZ fr_FR fr_QC ga_IE gu_IN ha_NG "
+            "es_ES es_MX fa_IR fr_BE fr_CA fr_CH fr_DZ fr_FR ga_IE gu_IN ha_NG "
             "he_IL hr_HR hu_HU hy_AM ig_NG is_IS it_IT ja_JP ka_GE ko_KR lt_LT lv_LV "
             "mk_MK ne_NP nl_BE nl_NL no_NO or_IN pl_PL pt_BR pt_PT ro_RO ru_RU si_LK "
             "sl_SI sv_SE sw ta_IN tr_TR tw_GH uk_UA uz_UZ vi_VN yo_NG zh_CN zh_TW zu_ZA"
         ),
     }.items()
 }
+
+#: A locale Faker has renamed: it warns when one is loaded, and ``fr_CA`` takes its place.
+_RENAMED = frozenset({"fr_QC"})
 
 _VERSION = re.compile(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}")
 _LONGEST_VERSION = 20
@@ -186,7 +191,7 @@ def is_faker_version(value: Any) -> bool:
 
 def allowed_locales(formatter: str) -> Tuple[str, ...]:
     """The locales the table allows for *formatter*, sorted."""
-    left_out = _LEFT_OUT.get(formatter, frozenset())
+    left_out = _LEFT_OUT.get(formatter, frozenset()) | _RENAMED
     return tuple(locale for locale in LOCALES if locale not in left_out)
 
 

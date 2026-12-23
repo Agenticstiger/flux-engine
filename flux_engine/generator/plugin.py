@@ -83,10 +83,8 @@ def declared_length(column: CompiledColumn, statistics: ColumnStatistics) -> Opt
         return None
     bounds: List[int] = []
     _, parameters = split_type_params(" ".join(column.declared_type.strip().lower().split()))
-    digits = "" if parameters is None else parameters.strip()
-    # No value reaches a length of more than 18 digits, and python refuses to read a very long one.
-    if digits.isdecimal() and len(digits) <= 18 and int(digits) >= 1:
-        bounds.append(int(digits))
+    if parameters is not None and parameters.strip().isdecimal() and int(parameters) >= 1:
+        bounds.append(int(parameters))
     if statistics.identifier_length is not None:
         bounds.append(statistics.identifier_length)
     return min(bounds) if bounds else None

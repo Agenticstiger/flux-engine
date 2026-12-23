@@ -138,7 +138,8 @@ def _decided(plan: GeneratorPlan, column_plan: Any) -> Tuple[Origin, str, str]:
     if column_plan.column_type is ColumnType.IDENTIFIER:
         return Origin.DERIVED, SOURCE_IDENTIFIER, "identifier"
     if column.text is not None:
-        shares = ", ".join(f"{locale} {share}" for locale, share in column.text.locales)
+        held = column.text.as_document()["locales"]
+        shares = ", ".join(f"{locale} {share}" for locale, share in held.items())
         written = f"{column.text.formatter} by Faker {column.text.faker} ({shares})"
         return Origin.DECLARED, SOURCE_TEXT_PREFIX + written, "text"
     if column_plan.defaulted:
