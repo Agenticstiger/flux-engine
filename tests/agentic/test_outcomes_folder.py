@@ -48,6 +48,7 @@ from flux_engine_agentic.outcomes_folder import (  # noqa: E402
 from tests.agentic._folder import (  # noqa: E402
     LINE_FILES,
     MANIFEST,
+    RECORDED,
     THROUGH,
     edit_lines,
     files_of,
@@ -126,6 +127,16 @@ def test_a_folder_replays_to_the_same_head_with_no_model_and_no_network_once_the
     shutil.rmtree(written.path)
     assert moved.head == written.head == head and moved.through == THROUGH
     assert replay(recorded, moved.path, head) == head
+
+
+def test_a_folder_recorded_on_another_machine_replays_to_its_head_here(tmp_path: Path) -> None:
+    """``tests/fixtures/outcomes-folder``, recorded once and replayed on every system the tests run on."""
+    head = "sha256:c8d972c11f0aec63a77bb03782c670d736576c27976a61ae0ebe0daa9785e324"
+    (run,) = (RECORDED / "state" / "runs").iterdir()
+    held = Recorded(RECORDED / "bundle", RECORDED / "state", run.name)
+    moved = import_outcomes(RECORDED / "folder", tmp_path / "moved", assert_head=head)
+    assert files_of(moved.path) == files_of(RECORDED / "folder")
+    assert replay(held, moved.path, head) == head
 
 
 def test_an_import_copies_the_folder_byte_for_byte_and_says_what_the_export_said(

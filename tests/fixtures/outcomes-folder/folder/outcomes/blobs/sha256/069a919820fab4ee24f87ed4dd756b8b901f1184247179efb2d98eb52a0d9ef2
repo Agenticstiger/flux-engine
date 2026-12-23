@@ -1,0 +1,1 @@
+{"model": "test-model-1b", "choices": [{"message": {"role": "assistant", "content": "{\"s0\": 1100, \"s1\": 1110, \"s2\": 1120, \"s3\": {\"t0\": 290, \"t1\": 250}, \"s4\": {\"t0\": 290, \"t1\": 250}, \"s5\": {\"t0\": 290, \"t1\": 250}}"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 100, "completion_tokens": 30}}

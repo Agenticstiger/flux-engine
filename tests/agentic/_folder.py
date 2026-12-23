@@ -2,12 +2,20 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""A model-assisted clone to move, and the edits a foreign or changed outcomes folder is made with."""
+"""A model-assisted clone to move, and the edits a foreign or changed outcomes folder is made with.
+
+``python -m tests.agentic._folder`` records :data:`RECORDED` again: a bundle, the two files of its
+recorded run a replay reads, and an outcomes folder, replayed to one fixed head on every system the
+tests run on. It is needed when a skill's prompt changes, since a prompt's digest is in each call's key.
+Without the package installed, run it with ``PYTHONPATH=packages/flux-engine-agentic/src``.
+"""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import shutil
+import tempfile
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -22,6 +30,7 @@ MANIFEST = "OUTCOMES.json"
 LINE_FILES = ("entries.ndjson", "leaves.ndjson", "outcomes.ndjson")
 #: Calls are due at ticks 1, 4 and 7, two each; a person's entry takes effect at tick 6.
 THROUGH = 7
+RECORDED = Path(__file__).resolve().parents[1] / "fixtures" / "outcomes-folder"
 
 
 def record(
@@ -122,3 +131,26 @@ def replace_blob(folder: Path, line: int, body: bytes, **members: Any) -> None:
     (blobs / new).write_bytes(body)
     reindex(folder)
     reseal(folder)
+
+
+def _record_fixture() -> str:
+    from flux_engine_agentic.outcomes_folder import export_outcomes
+    from tests.agentic._scenario import open_simulation
+    from tests.clone._recorded import build, tracked_model
+
+    with tempfile.TemporaryDirectory() as scratch:
+        held = build(Path(scratch), simulation=open_simulation, **tracked_model())
+        head = record(held, Path(scratch) / "clone")
+        if RECORDED.exists():
+            shutil.rmtree(RECORDED)
+        run = Path("runs") / held.run_id
+        (RECORDED / "state" / run).mkdir(parents=True)
+        shutil.copytree(held.bundle, RECORDED / "bundle")
+        for name in ("plan.json", "run-digest.json"):
+            shutil.copy(held.state / run / name, RECORDED / "state" / run / name)
+        export_outcomes(Path(scratch) / "clone", RECORDED / "folder")
+    return head
+
+
+if __name__ == "__main__":
+    print(_record_fixture())

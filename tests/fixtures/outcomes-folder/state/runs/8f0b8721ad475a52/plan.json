@@ -1,0 +1,202 @@
+{
+  "columnProvenanceDigest": "sha256:a0d6c6ed9dd3113db88465d3010ed984ebcc204b267a307763ee366d9b40f042",
+  "emits": {
+    "depot": {
+      "G": "sha256:bee1d666ceaf1ab81553894a2ebd2d0f8323f9d66f38eace582ec85936cad250",
+      "H": "sha256:d0f1d597bedf970fceaf33a0311cc96dfcdc177dfc014001cb596adee1505139",
+      "declaresFidelity": true,
+      "fidelity": {
+        "G": "sha256:bee1d666ceaf1ab81553894a2ebd2d0f8323f9d66f38eace582ec85936cad250",
+        "H": "sha256:d0f1d597bedf970fceaf33a0311cc96dfcdc177dfc014001cb596adee1505139",
+        "encoding": {
+          "fractionalBits": 16,
+          "rounding": "floor"
+        },
+        "exposeId": "depot",
+        "fieldCapacityBits": 253,
+        "properties": [
+          {
+            "columns": [
+              "depot_id"
+            ],
+            "epsilon": "0.0000152587890625",
+            "magnitudeBits": {
+              "meanComparison": 78,
+              "sum": 42,
+              "value": 22
+            },
+            "margin": "999.9999847412109375",
+            "maxNonMembers": null,
+            "property": "mean",
+            "propertyId": "000:mean:depot_id"
+          }
+        ]
+      },
+      "generator": {
+        "columns": [
+          "depot_id",
+          "region",
+          "opened_on",
+          "closed_on"
+        ],
+        "generatorDigest": "sha256:54d479e465dfce93eeaa3de6e92d2db17c524a4d65e63f608e09bdf239d5d6f3",
+        "rows": 50
+      },
+      "productRef": "fleet.vehicles"
+    },
+    "service_visit": {
+      "G": "sha256:98aee855a952aa6ad0fa547de12a19d8ceef861a70b4283d897cd2d9281447f3",
+      "H": "sha256:0f0022938bb4a15ed3c605dee1e902270165e660698f6a263c43d11427689a13",
+      "declaresFidelity": true,
+      "fidelity": {
+        "G": "sha256:98aee855a952aa6ad0fa547de12a19d8ceef861a70b4283d897cd2d9281447f3",
+        "H": "sha256:0f0022938bb4a15ed3c605dee1e902270165e660698f6a263c43d11427689a13",
+        "encoding": {
+          "fractionalBits": 16,
+          "rounding": "floor"
+        },
+        "exposeId": "service_visit",
+        "fieldCapacityBits": 253,
+        "properties": [
+          {
+            "columns": [
+              "cost"
+            ],
+            "epsilon": "0.0000152587890625",
+            "magnitudeBits": {
+              "meanComparison": 81,
+              "sum": 45,
+              "value": 25
+            },
+            "margin": "999.9999847412109375",
+            "maxNonMembers": null,
+            "property": "mean",
+            "propertyId": "000:mean:cost"
+          }
+        ]
+      },
+      "generator": {
+        "columns": [
+          "visit_id",
+          "vehicle_id",
+          "visited_on",
+          "cost"
+        ],
+        "generatorDigest": "sha256:9365a3385ae316fdbb09a8fe2109d4edd28a5dba302ad80f39e1729fa0593a2a",
+        "rows": 600
+      },
+      "productRef": "fleet.vehicles"
+    },
+    "vehicle_change": {
+      "G": "sha256:b98626661cc0f668ca0cfe65cbccc777cea3c1d4e2e3eed9c20835806ffb7ca0",
+      "H": "sha256:4db7b421785d3e6d6939d369f451f0f04ed715286a412f5cfb7cf81143aa2fec",
+      "declaresFidelity": true,
+      "fidelity": {
+        "G": "sha256:b98626661cc0f668ca0cfe65cbccc777cea3c1d4e2e3eed9c20835806ffb7ca0",
+        "H": "sha256:4db7b421785d3e6d6939d369f451f0f04ed715286a412f5cfb7cf81143aa2fec",
+        "encoding": {
+          "fractionalBits": 16,
+          "rounding": "floor"
+        },
+        "exposeId": "vehicle_change",
+        "fieldCapacityBits": 253,
+        "properties": [
+          {
+            "columns": [
+              "vehicle_id"
+            ],
+            "epsilon": "0.0000152587890625",
+            "magnitudeBits": {
+              "meanComparison": 80,
+              "sum": 44,
+              "value": 24
+            },
+            "margin": "999999999.9999847412109375",
+            "maxNonMembers": null,
+            "property": "mean",
+            "propertyId": "000:mean:vehicle_id"
+          }
+        ]
+      },
+      "generator": {
+        "columns": [
+          "event_id",
+          "vehicle_id",
+          "op",
+          "changed_at",
+          "recorded_at",
+          "before_model",
+          "after_model"
+        ],
+        "generatorDigest": "sha256:ed6e505309944505f6debb198b9729318b1d81642777eccf35f109c0f7ea8777",
+        "rows": 200
+      },
+      "productRef": "fleet.vehicles",
+      "rows": 200,
+      "rowsFrom": {
+        "of": "vehicle_version",
+        "projection": "events"
+      }
+    },
+    "vehicle_version": {
+      "G": "sha256:0d694f60311b7c87991e04aa3337a448f5eb8ad21501f374d059fc41398a2b20",
+      "H": "sha256:92ff27d8c724ed863f2efb60affdb23cb7da75d2a419014cbcf81634635cbceb",
+      "declaresFidelity": true,
+      "fidelity": {
+        "G": "sha256:0d694f60311b7c87991e04aa3337a448f5eb8ad21501f374d059fc41398a2b20",
+        "H": "sha256:92ff27d8c724ed863f2efb60affdb23cb7da75d2a419014cbcf81634635cbceb",
+        "encoding": {
+          "fractionalBits": 16,
+          "rounding": "floor"
+        },
+        "exposeId": "vehicle_version",
+        "fieldCapacityBits": 253,
+        "properties": [
+          {
+            "columns": [
+              "vehicle_id"
+            ],
+            "epsilon": "0.0000152587890625",
+            "magnitudeBits": {
+              "meanComparison": 80,
+              "sum": 44,
+              "value": 24
+            },
+            "margin": "999.9999847412109375",
+            "maxNonMembers": null,
+            "property": "mean",
+            "propertyId": "000:mean:vehicle_id"
+          }
+        ]
+      },
+      "generator": {
+        "columns": [
+          "vehicle_sk",
+          "vehicle_id",
+          "depot_id",
+          "valid_from",
+          "valid_to",
+          "model",
+          "status",
+          "commissioned_on"
+        ],
+        "generatorDigest": "sha256:5377f139846861e61f9e8d1f5c4c096307b41771065e0cc97292e2724311621e",
+        "rows": 200
+      },
+      "productRef": "fleet.vehicles"
+    }
+  },
+  "fidelity": "deterministic",
+  "generated_at": "2026-12-23T11:33:47+00:00",
+  "inputDigest": "sha256:90f67f38a1552bcafbe099eadd7fdf10c7f5104229ad0a3f242c1c9b91cbe261",
+  "kernelVersion": "0.2.0",
+  "planDigest": "sha256:8f0b8721ad475a525eb12f5119818cb48e936a860c120c13f639ea5de216fe37",
+  "seed": 42,
+  "seedTreeDigest": "sha256:5045ece95fce4306e67f07b1b48afc3a82ca777218a262d5b68560a9cfb69a60",
+  "seedTreeShapes": {
+    "world.subject.products": 1
+  },
+  "seedTreeVersion": "flux-seed/2",
+  "simulationId": "sim-fleet",
+  "versionCounts": "fit"
+}
