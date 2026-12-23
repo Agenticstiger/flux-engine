@@ -6,7 +6,8 @@
 
 Pure functions and immutable dataclasses: the ``continuation`` block (:mod:`~flux_engine.clone.block`),
 the state of each entity at ``G`` and the steps it takes after it
-(:mod:`~flux_engine.clone.continuation`), the events those steps make, with their lags and record
+(:mod:`~flux_engine.clone.continuation`), the entities that come after it
+(:mod:`~flux_engine.clone.arrivals`), the events those steps make, with their lags and record
 times (:mod:`~flux_engine.clone.events`), the deltas to the versions table
 (:mod:`~flux_engine.clone.deltas`), the key policy and the reach (:mod:`~flux_engine.clone.keys`) and
 what a continued history refuses (:mod:`~flux_engine.clone.refusals`).
@@ -21,10 +22,12 @@ that declares one; ``fluxsim --help`` never does.
 
 from __future__ import annotations
 
+from flux_engine.clone.arrivals import Arrival, Arrivals
 from flux_engine.clone.block import (
     CONTINUATION_KEY,
     NAMESPACE,
     YEAR_DAYS,
+    ArrivalRate,
     ContinuationBlock,
     ContinuedHistory,
     Hazard,
@@ -33,6 +36,7 @@ from flux_engine.clone.block import (
     without_continuation,
 )
 from flux_engine.clone.continuation import (
+    ARRIVE,
     CHANGE,
     END_CLOSE,
     END_FINAL,
@@ -105,6 +109,10 @@ from flux_engine.clone.run import (
 from flux_engine.clone.verify import VerifyReport, verify_clone
 
 __all__ = [
+    "ARRIVE",
+    "Arrival",
+    "ArrivalRate",
+    "Arrivals",
     "CHANGE",
     "CLOSE",
     "CONTINUATION_KEY",

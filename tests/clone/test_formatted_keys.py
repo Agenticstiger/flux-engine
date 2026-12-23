@@ -23,7 +23,7 @@ from flux_engine.stages.layout import RunLayout
 from flux_engine.stages.plan import plan
 from tests.stages._fleet import HISTORY, NAMESPACE
 
-from ._recorded import EVENTS, build, prepare
+from ._recorded import EVENTS, build, chained, gains, prepare
 
 pytestmark = pytest.mark.integration
 
@@ -97,6 +97,18 @@ def _refused(tmp_path: Path, contract: Any, simulation: Any) -> str:
     refused = plan(bundle, state_dir=tmp_path / "state")
     assert not refused.success
     return " ".join(refused.stderr.split())
+
+
+def test_a_history_with_a_formatted_natural_key_takes_no_new_entities(tmp_path: Path) -> None:
+    """Its entities keep their keys, but a new one needs a key the format has not dealt."""
+    new = gains()
+    said = _refused(
+        tmp_path,
+        chained(new["contract"], _formatted_vehicles),
+        chained(new["simulation"], _list_vehicles),
+    )
+    assert "FLX-3403" in said and HISTORY in said and "vehicle_id" in said
+    assert "declares arrivals" in said and "take it off the identifiers list" in said
 
 
 def test_a_stream_whose_own_key_follows_a_format_is_refused_by_name(tmp_path: Path) -> None:

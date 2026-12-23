@@ -321,6 +321,8 @@ class Header:
     entries: int = 0
     #: How many outcomes the outcome index held for calls due at or before the tick (ADR 0044 section 5).
     outcomes: int = 0
+    #: How many candidates for a new entity come by the tick, over every continued history.
+    arrival_cursor: int = 0
 
 
 def _header_document(
@@ -335,9 +337,10 @@ def _header_document(
     plain: bytes,
     entries: int = 0,
     outcomes: int = 0,
+    arrival_cursor: int = 0,
 ) -> Dict[str, Any]:
     return {
-        "arrivalCursor": 0,
+        "arrivalCursor": arrival_cursor,
         "body": body.as_document(),
         "checkpoint": CHECKPOINT_FORMAT,
         "cloneId": clone_id,
@@ -365,11 +368,10 @@ def _read_header(data: bytes, tick: int, streams: Sequence[str]) -> Header:
         raise _refuse(tick, "the header does not hold exactly the members its format defines")
     if _whole(document["tick"], "the header's tick", tick) != tick:
         raise _refuse(tick, "the header is of another tick than the receipt says")
-    # Nothing commits inside a tick, and no arrival exists yet: any other value is forged.
     # The entries count is the log's own, which the clone compares with the log before it reads the
-    # body; the outcomes count is the outcome index's, which a resume holds the index to the same way.
-    if _whole(document["arrivalCursor"], "arrivalCursor", tick) != 0:
-        raise _refuse(tick, "arrivalCursor is not 0, and nothing this engine writes sets it")
+    # body; the outcomes count is the outcome index's, which a resume holds the index to the same way;
+    # and the arrival cursor is the seed's, which the clone works out again and compares.
+    arrival_cursor = _whole(document["arrivalCursor"], "arrivalCursor", tick)
     outcomes = _whole(document["outcomes"], "outcomes", tick)
     entries = _whole(document["entries"], "entries", tick)
     for name in ("kernel", "cloneId", "planDigest"):
@@ -416,6 +418,7 @@ def _read_header(data: bytes, tick: int, streams: Sequence[str]) -> Header:
         plain_digest=plain_digest,
         entries=entries,
         outcomes=outcomes,
+        arrival_cursor=arrival_cursor,
     )
 
 
@@ -503,6 +506,7 @@ def write_checkpoint(
     plain: bytes,
     entries: int = 0,
     outcomes: int = 0,
+    arrival_cursor: int = 0,
 ) -> ReceiptEntry:
     """Write the body, then the header, to *store*; the receipt entry that commits them.
 
@@ -525,6 +529,7 @@ def write_checkpoint(
         plain=plain,
         entries=entries,
         outcomes=outcomes,
+        arrival_cursor=arrival_cursor,
     )
     header = write_blob(store, RECORD_JSON, canonical_bytes(document))
     return ReceiptEntry(tick, head, header)

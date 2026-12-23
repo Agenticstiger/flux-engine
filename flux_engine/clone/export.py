@@ -782,6 +782,17 @@ def _write_export(
     return staged_run
 
 
+def _refuse_arrivals(held: Regenerated) -> None:
+    """Refuse a clone whose history gains entities: the table is built on recorded rows, and they have none."""
+    for pair in held.pairs:
+        if pair.stream.arrivals is not None:
+            raise CloneExportError(
+                f"the history {printable(pair.history_id)} declares arrivals, and an export does "
+                "not write new entities yet; the clone itself is whole, so read its streams "
+                "from the clone directory"
+            )
+
+
 def export_clone(
     clone_dir: Union[str, Path],
     *,
@@ -796,8 +807,9 @@ def export_clone(
     hold and whose statistical lines do not is exported, and the report names the lines. Also refused
     is a target run directory that exists, a target that is or lies under the clone or the recorded
     run, and one a failed write leaves unusable (:class:`CloneExportError`); a link anywhere is
-    ``FLX-2118``. Nothing is written until the clone, the history and the target have all held, and
-    a failure after that removes what was made.
+    ``FLX-2118``. A clone whose history declares ``arrivals`` is refused too, by name. Nothing is
+    written until the clone, the history and the target have all held, and a failure after that
+    removes what was made.
     """
     target = Path(to)
     _refuse_inside(target, Path(clone_dir), "the clone directory")
@@ -811,6 +823,7 @@ def export_clone(
     report = held.report
     if not report.holds:
         raise FluxError(FLX_3407, _why(report))
+    _refuse_arrivals(held)
     recorded = RunLayout.for_state_dir(
         Path(held.state_dir) if held.state_dir is not None else _DEFAULT_STATE,
         str(held.source["runId"]),

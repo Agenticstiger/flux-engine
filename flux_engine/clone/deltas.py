@@ -7,7 +7,7 @@
 An events emit appends its events; the history's emit is a versions table, upserted by its version
 key. A change into version ``j`` closes version ``j - 1`` at its end and inserts ``j``; a
 ``closeLast`` end closes the last version; a ``finalVersion`` end closes it and inserts the final
-version. A closed version ends where section 8.4 ends one: at the next start under ``nextStart``, the
+version; the arrival of a new entity inserts its version 0 and closes nothing. A closed version ends where section 8.4 ends one: at the next start under ``nextStart``, the
 day before it under ``dayBefore``. A delta's instant is the change instant, with no lag.
 
 A snapshot of a continued history is upserted by entity and deleted on a ``d``, and is refused in
@@ -19,7 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
-from flux_engine.clone.continuation import CHANGE, END_CLOSE, END_FINAL, UNTRACKED, Step
+from flux_engine.clone.continuation import ARRIVE, CHANGE, END_CLOSE, END_FINAL, UNTRACKED, Step
 from flux_engine.seam.history import HistoryEntry
 
 __all__ = ["CLOSE", "INSERT", "VersionDelta", "version_deltas"]
@@ -51,8 +51,10 @@ def version_deltas(entry: HistoryEntry, step: Step) -> Tuple[VersionDelta, ...]:
 
     A change into ``j`` is ``close(e, j - 1, end)`` then ``insert(e, j, start)``; ``end_close`` is
     ``close(e, j, end)``; ``end_final`` is ``close(e, j, end)`` then ``insert(e, j + 1, start)``,
-    the step's ``version`` being the final one.
+    the step's ``version`` being the final one; ``arrive`` is ``insert(e, 0, start)`` alone.
     """
+    if step.kind == ARRIVE:
+        return (VersionDelta(INSERT, step.entity, step.version, step.start, step.levels),)
     back = 1 if entry.chain == "dayBefore" else 0
     end = step.start - back
     if step.kind in (CHANGE, UNTRACKED):

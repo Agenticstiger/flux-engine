@@ -19,7 +19,7 @@ import sys
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import pytest
 import yaml
@@ -33,6 +33,7 @@ from flux_engine.clone.plan_lines import (
     CheckedContinuation,
     CheckedHistory,
     CheckedStream,
+    _entity_key_of,
     _lines_of,
     _rates_of,
     _reach_line,
@@ -47,7 +48,7 @@ from flux_engine.core.errors import FluxError
 from flux_engine.generator.relations import IdentifierKey
 from flux_engine.generator.rows import IDENTIFIER_DEFAULT_LENGTH
 from flux_engine.seam.contract import LogicalKind
-from tests.clone._recorded import events_column, events_key_type, prepare
+from tests.clone._recorded import events_column, events_key_type, prepare, second_events_emit
 from tests.clone._world import world
 from tests.stages._fleet import HISTORY, NAMESPACE, bundle, plan_outcome, with_range
 
@@ -268,6 +269,22 @@ def _string_key_outcome(declared: str, *, length: Optional[int] = None, rows: in
     keys = SimpleNamespace(entities=[SimpleNamespace(kind="primary", column="event_id")])
     resolved = SimpleNamespace(keys=keys, contract_document={})
     return SimpleNamespace(plan=plan, resolved=resolved, layout=layout)
+
+
+@pytest.mark.parametrize("columns", [["id\x1b[2J\n"], ["id\x1b[2J\n", "part"]])
+def test_a_natural_key_arrivals_cannot_go_on_is_named_with_its_control_characters_escaped(
+    columns: List[str],
+) -> None:
+    """One column that follows an identifier format, and a key of two columns."""
+    entities = [SimpleNamespace(kind="natural", column=name) for name in columns]
+    outcome: Any = SimpleNamespace(
+        resolved=SimpleNamespace(keys=SimpleNamespace(entities=entities)),
+        plan=SimpleNamespace(column_plan=lambda _name: SimpleNamespace(format=object())),
+    )
+    with pytest.raises(FluxError) as refused:
+        _entity_key_of(HISTORY, outcome, 60)
+    assert refused.value.code.code == "FLX-3403" and "arrivals" in refused.value.detail
+    assert refused.value.detail.isprintable() and "id\\x1b[2J\\n" in refused.value.detail
 
 
 def test_the_driver_and_plan_read_one_key_rule() -> None:
@@ -521,34 +538,8 @@ def test_plan_prints_the_room_of_the_events_emit_key(tmp_path: Path, kind: str) 
     assert f"key room vehicle_change {_room_text(space - 1)} rows" in line
 
 
-def _second_events_emit(name: str) -> Dict[str, Any]:
-    """A copy of the events emit under *name*: in the contract, the emits and the events list."""
-
-    def contract(document: Dict[str, Any]) -> None:
-        for item in list(document["exposes"]):
-            if item["exposeId"] == "vehicle_change":
-                document["exposes"].append({**copy.deepcopy(item), "exposeId": name})
-
-    def simulation(document: Dict[str, Any]) -> None:
-        flux = document["extensions"][NAMESPACE]
-        flux["emits"][name] = copy.deepcopy(flux["emits"]["vehicle_change"])
-        for entry in list(flux["events"]):
-            if entry["emit"] == "vehicle_change":
-                flux["events"].append({**copy.deepcopy(entry), "emit": name})
-        document["spec"]["emits"].append(
-            {
-                **copy.deepcopy(
-                    next(e for e in document["spec"]["emits"] if e["exposeId"] == "vehicle_change")
-                ),
-                "exposeId": name,
-            }
-        )
-
-    return {"contract": contract, "simulation": simulation}
-
-
 def test_plan_refuses_two_streams_equal_once_case_is_folded_naming_both(tmp_path: Path) -> None:
-    target = prepare(tmp_path, name="fold", **_second_events_emit("Vehicle_Change"))
+    target = prepare(tmp_path, name="fold", **second_events_emit("Vehicle_Change"))
     refused = plan_outcome(target, tmp_path / "state")
     assert not refused.success and refused.error_code == "FLX-3403", refused.stderr
     assert "vehicle_change" in refused.stderr and "Vehicle_Change" in refused.stderr

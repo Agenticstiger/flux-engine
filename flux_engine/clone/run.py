@@ -19,6 +19,10 @@ lag can put an event's record after that end, so the one event an entity holds p
 the tick its record falls in: no tick size moves a row, and the concatenated stream of any two
 tick sizes is one file.
 
+**New entities.** A history whose rule declares ``arrivals`` gains entities after ``G``
+(:mod:`flux_engine.clone.arrivals`). A stream takes each one up when its lookahead reaches the
+entity's start: its first event is a ``c``, and it goes on from there as every other entity does.
+
 **A row is a genesis row.** The history's columns an event carries are the entity's open version
 at ``G``, with the tracked columns at the event's levels ("the other columns carry", KERNEL-SPEC-2
 section 8.8); every other column is drawn on the generator's cell path at row ``N + p`` with the
@@ -52,6 +56,7 @@ import signal
 import sys
 import threading
 import time
+from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from fractions import Fraction
@@ -74,6 +79,13 @@ from flux_engine.clone import checkpoint as checkpoint_mod
 from flux_engine.clone import entries as entries_mod
 from flux_engine.clone import leaf as leaf_mod
 from flux_engine.clone import tree
+from flux_engine.clone.arrivals import (
+    Arrival,
+    ArrivalRows,
+    Arrivals,
+    arrival_holds,
+    check_arrival_rate,
+)
 from flux_engine.clone.calls import (
     MODEL_AUTHORS,
     OUTCOMES_DIR,
@@ -376,9 +388,12 @@ def steps_between(before: EntityCursor, after: EntityCursor) -> int:
     """The steps an entity took from the cursor *before* to the cursor *after*.
 
     A change takes the version on one, and the end step, which leaves the version where it is,
-    sets ``ended``: so the steps are the versions gone by and one more for an end.
+    sets ``ended``: so the steps are the versions gone by and one more for an end. A new entity's
+    arrival, which leaves the version at 0, is a step too.
     """
-    return (after.version - before.version) + (1 if after.ended and not before.ended else 0)
+    ends = 1 if after.ended and not before.ended else 0
+    arrives = 1 if before.arriving and not after.arriving else 0
+    return (after.version - before.version) + ends + arrives
 
 
 def check_change_reach(
@@ -494,6 +509,16 @@ class _Stream:
         # the event again from it (the same event, the same cursor after, the same steps counted).
         self.waiting_from: Dict[int, EventCursor] = {}
         self.carried: Dict[int, List[Any]] = {}
+        #: The history's new entities (``None`` for a history that gains none), shared by its streams,
+        #: how many of them this stream has taken up, and each one's arrival by entity.
+        self.arrivals: Optional[Arrivals] = held.history.arrivals
+        self.arrived: Dict[int, Arrival] = {}
+        self.arrival_rows: Optional[ArrivalRows] = None
+        if self.arrivals is not None:
+            assert held.history.entity_key is not None
+            self.arrival_rows = ArrivalRows(
+                self.arrivals, self.history_plan, self.root, held.history.entity_key
+            )
         self.placed = 0
         #: Called for each step an entity takes (see :func:`advance_events`); a verifier sets it.
         self.observe: Optional[
@@ -521,6 +546,26 @@ class _Stream:
             return ((until + 1) // DAY_MS) * DAY_MS - 1
         return until
 
+    def arrivals_by(self, end_ms: int, first: int = 0) -> List[Arrival]:
+        """The new entities a tick ending at *end_ms* has taken up or takes up, from the *first* on, in the order they come."""
+        if self.arrivals is None:
+            return []
+        through = self._through(end_ms)
+        self.arrivals.draw_through(through)
+        accepted = self.arrivals.accepted
+        return accepted[first : bisect_right(accepted, through, key=lambda held: held.start)]
+
+    def take_up(self, end_ms: int) -> None:
+        """Give each entity that comes by the tick's lookahead a cursor, before its first step."""
+        if self.arrivals is None:
+            return
+        assert self.arrival_rows is not None
+        for arrival in self.arrivals_by(end_ms, len(self.arrived)):
+            self.arrival_rows.hold_key(arrival)
+            cursor = self.arrivals.cursor(arrival)
+            self.arrived[cursor.entity] = arrival
+            self.cursors[cursor.entity] = start_events(self.stream, cursor)
+
     def events_through(self, end_ms: int) -> List[ContinuedEvent]:
         """Every event of the stream recorded by *end_ms* that is not yet written, in record order.
 
@@ -532,6 +577,7 @@ class _Stream:
         """
         through = self._through(end_ms)
         emit, reach = self.cont.entry.emit, self.reach
+        self.take_up(end_ms)
         found: List[ContinuedEvent] = []
         for entity in self.cursors:
             cursor = self.cursors[entity]
@@ -564,6 +610,10 @@ class _Stream:
 
     def _carry(self, entity: int) -> List[Any]:
         found = self.carried.get(entity)
+        if found is None and entity in self.arrived:
+            assert self.arrival_rows is not None
+            found = self.arrival_rows.row(self.arrived[entity])
+            self.carried[entity] = found
         if found is None:
             versions = self.chain.versions
             row = int(versions.offsets[entity]) + int(versions.counts[entity]) - 1
@@ -709,9 +759,14 @@ class _Stream:
         :meth:`EventCursor.from_document` reads it, bound to this continuation block, and must be of
         its own entity. A waiting event is taken again from its cursor with the tick's own
         lookahead, the most any call up to the tick reached, and must exist and fall past the tick:
-        a checkpoint cannot make an event wait that the bundle does not, nor take one early.
+        a checkpoint cannot make an event wait that the bundle does not, nor take one early. The
+        entities are the recorded run's and the new ones the tick has taken up, which are drawn
+        again here, and a new entity's cursor starts nowhere before the entity does.
         """
-        wanted = set(self.states)
+        # Genesis is written before any step, so nothing has been taken up at tick 0.
+        base = 0 if self.arrivals is None else self.arrivals.entities
+        arrived = {base + a.candidate: a for a in (self.arrivals_by(end_ms) if tick else [])}
+        wanted = {*self.states, *arrived}
         named = [line.entity for line in lines]
         if set(named) != wanted or len(named) != len(wanted):
             raise _checkpoint_refused(tick, f"stream {self.expose_id} does not name its entities")
@@ -719,16 +774,7 @@ class _Stream:
         pending: Dict[int, ContinuedEvent] = {}
         waiting: Dict[int, EventCursor] = {}
         for line in lines:
-            try:
-                cursor = EventCursor.from_document(line.cursor, stream=self.stream)
-            except ValueError as error:
-                raise _checkpoint_refused(
-                    tick, f"stream {self.expose_id}, entity {line.entity}: {error}"
-                ) from None
-            if cursor.steps.entity != line.entity:
-                raise _checkpoint_refused(
-                    tick, f"stream {self.expose_id}: a cursor of another entity than its line's"
-                )
+            cursor = self._stored_cursor(line, arrived.get(line.entity), tick)
             if line.pending:
                 held, after = advance_events(self.stream, cursor, through=self._through(end_ms))
                 if held is None or _ms_of(held.record, self.date_kind) <= end_ms:
@@ -740,9 +786,30 @@ class _Stream:
                 cursors[line.entity] = after
             else:
                 cursors[line.entity] = cursor
-        self.cursors = {entity: cursors[entity] for entity in self.cursors}
+        self.arrived = arrived
+        self.cursors = {entity: cursors[entity] for entity in (*self.states, *arrived)}
         self.pending, self.waiting_from = pending, waiting
         self.placed = placed
+
+    def _stored_cursor(self, line: BodyLine, came: Optional[Arrival], tick: int) -> EventCursor:
+        """The cursor of a checkpoint's *line*, held to its stream, its entity and the arrival the seed gives it."""
+        try:
+            cursor = EventCursor.from_document(line.cursor, stream=self.stream)
+        except ValueError as error:
+            raise _checkpoint_refused(
+                tick, f"stream {self.expose_id}, entity {line.entity}: {error}"
+            ) from None
+        if cursor.steps.entity != line.entity:
+            raise _checkpoint_refused(
+                tick, f"stream {self.expose_id}: a cursor of another entity than its line's"
+            )
+        if not arrival_holds(self.arrivals, came, cursor.steps, line.pending):
+            raise _checkpoint_refused(
+                tick,
+                f"stream {self.expose_id}, entity {line.entity}: its arrival is not the one "
+                "the seed gives",
+            )
+        return cursor
 
     def tick_bytes(self, end_ms: int) -> bytes:
         events = self.events_through(end_ms)
@@ -844,6 +911,26 @@ class _World:
         """How many entries are in force by *tick*."""
         return 0 if self.book is None else self.book.count_through(tick)
 
+    def arrival_cursor(self, tick: int) -> int:
+        """How many candidates for a new entity, kept or not, come by the end of *tick*, over every history.
+
+        It reads the seed and the tick's end alone, so it is 0 for a clone with no ``arrivals`` and
+        at genesis, and a checkpoint that states another number is not of this clone.
+        """
+        if tick == 0:
+            return 0
+        end = self.g_ms + tick * self.tick_ms
+        sources = {id(s.arrivals): s.arrivals for s in self.streams if s.arrivals is not None}
+        return sum(source.count_through(end) for source in sources.values())
+
+    def entities_by(self, tick: int) -> int:
+        """How many entities the streams hold a cursor for at *tick*, one for each stream and entity."""
+        end = self.g_ms + tick * self.tick_ms
+        return sum(
+            len(stream.states) + (len(stream.arrivals_by(end)) if tick else 0)
+            for stream in self.streams
+        )
+
     def last_tick(self) -> Optional[int]:
         """The last tick whose whole lookahead is by the reach; ``None`` for no reach."""
         if self.reach is None:
@@ -869,6 +956,8 @@ class _World:
                 stream.retime()
             bound = self.book.digest_at(k)
         data = {stream.expose_id: stream.tick_bytes(end) for stream in self.streams}
+        # Counted at every tick, not only at a checkpoint, so no candidate behind the tick is held.
+        self.arrival_cursor(k)
         parts = {name: StreamTick.of(content) for name, content in data.items()}
         return data, leaf_mod.tick_leaf(k, parts, bound, called)
 
@@ -1005,6 +1094,8 @@ def _build(world: _World, result: Any, tick_ms: int) -> None:
         emit = nfc(history.rule.emit)
         tick, widening = _tick_in_units(history.cont, tick_ms)
         check_step_rate(history.cont, units.get(emit, 1), tick_units=tick, widening=widening)
+        if history.arrivals is not None:
+            check_arrival_rate(history.arrivals, units.get(emit, 1))
         chain = chain_of(history.outcome.plan, result.root)
         states[emit] = list(horizon_states(history.cont, chain))
     for held in checked.streams:
@@ -1134,6 +1225,7 @@ class _Checkpoints:
             plain=plain,
             entries=world.entries_through(tick),
             outcomes=_outcomes_held(world, tick),
+            arrival_cursor=world.arrival_cursor(tick),
         )
         entries = checkpoint_mod.kept([item for item in self.entries if item.tick < tick] + [entry])
         directory.write_receipt(checkpoint_mod.encode_receipt(entries))
@@ -1315,6 +1407,10 @@ def _restore_latest(
             raise _checkpoint_refused(
                 tick, "its count of entries is not the count the entries log has in force by it"
             )
+        if header.arrival_cursor != world.arrival_cursor(tick):
+            raise _checkpoint_refused(
+                tick, "its arrivalCursor is not the count of candidates the seed gives by it"
+            )
         if header.outcomes > _outcomes_held(world, tick):
             raise _checkpoint_refused(
                 tick, "the outcome index holds fewer outcomes than the checkpoint states it held"
@@ -1325,7 +1421,7 @@ def _restore_latest(
             directory.checkpoint_store,
             header,
             streams=streams,
-            entities=sum(len(stream.states) for stream in world.streams),
+            entities=world.entities_by(tick),
         )
         world.restore(header.rows, lines, tick)
         return tick

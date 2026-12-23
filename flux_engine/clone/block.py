@@ -18,6 +18,7 @@ A Simulation declares it as a module fact (ADR 0018), under the namespace's ``co
                 given: plan
                 states: { basic: "0.2", pro: "0.05" }
                 otherwise: "0.1"
+              arrivals: { perDay: "12.5" }
 
 Each entry names a history's emit, once. ``dwell`` is a duration as a lifetime declares one
 (ADR 0025 section 3): a histogram, an exponential or a family by the level of a tracked column of
@@ -25,7 +26,10 @@ the history; without it a version lasts as the history's own ``length`` says. ``
 per year, ``hazardPerYear`` for every level or ``given``, ``states`` and ``otherwise`` for one per
 level of a tracked column; it needs the history's own ``end`` entry, which says how an ended entity
 is written. A level that no ``states`` entry and no ``otherwise`` names has hazard zero, which
-draws nothing. A history the block does not list is not continued; deciding what that means is the
+draws nothing. ``arrivals`` is the rate at which new entities come after the horizon: ``perDay``, and
+the seasonal factors ``month``, ``dayOfWeek`` and ``hourOfWeek`` a ``rates`` entry has (ADR 0025
+section 2), each multiplying it (:mod:`flux_engine.clone.arrivals`); without it no entity
+comes. A history the block does not list is not continued; deciding what that means is the
 caller's.
 
 **The block is outside ``H``.** Genesis is planned from the bundle without it
@@ -52,6 +56,7 @@ from flux_engine.seam.dates import (
     Duration,
     DwellFamilyDeclaration,
     _duration,
+    _factor,
 )
 from flux_engine.seam.history import HistoryEntry
 from flux_stats.spelling import MOST_DIGITS
@@ -60,6 +65,7 @@ __all__ = [
     "CONTINUATION_KEY",
     "NAMESPACE",
     "YEAR_DAYS",
+    "ArrivalRate",
     "ContinuationBlock",
     "ContinuedHistory",
     "Hazard",
@@ -76,8 +82,9 @@ CONTINUATION_KEY = "continuation"
 YEAR_DAYS = Fraction(3652425, 10000)
 
 _BLOCK_KEYS = ("histories",)
-_ENTRY_KEYS = ("emit", "dwell", "end")
+_ENTRY_KEYS = ("emit", "dwell", "end", "arrivals")
 _HAZARD_KEYS = ("hazardPerYear", "given", "states", "otherwise")
+_ARRIVAL_KEYS = ("perDay", "month", "dayOfWeek", "hourOfWeek")
 _DECIMAL = re.compile(r"[0-9]+(\.[0-9]+)?")
 
 
@@ -117,20 +124,45 @@ class Hazard:
 
 
 @dataclass(frozen=True)
+class ArrivalRate:
+    """The rate of new entities, as declared: ``perDay`` and up to three seasonal factors, as written.
+
+    The rate at an instant is ``per_day`` times each factor's weight there, so ``per_day`` is the
+    rate where every weight is 1. The factors are the ones a ``rates`` entry has (ADR 0025 section 2).
+    """
+
+    per_day: str
+    month: Optional[Tuple[str, ...]] = None
+    day_of_week: Optional[Tuple[str, ...]] = None
+    hour_of_week: Optional[Tuple[str, ...]] = None
+
+    def as_member(self) -> Dict[str, Any]:
+        """The rate as the entry's ``arrivals`` member holds it: each factor only when declared."""
+        member: Dict[str, Any] = {"perDay": self.per_day}
+        for key, factor in (
+            ("month", self.month),
+            ("dayOfWeek", self.day_of_week),
+            ("hourOfWeek", self.hour_of_week),
+        ):
+            if factor is not None:
+                member[key] = list(factor)
+        return member
+
+
+@dataclass(frozen=True)
 class ContinuedHistory:
-    """One continued history: its emit, an optional dwell and an optional hazard of ending."""
+    """One continued history: its emit, and optionally a dwell, a hazard of ending and a rate of arrivals."""
 
     emit: str
     dwell: Optional[Duration] = None
     end: Optional[Hazard] = None
+    arrivals: Optional[ArrivalRate] = None
 
     def as_member(self) -> Dict[str, Any]:
         """The entry as a document holds it: ``emit``, then each key only when declared."""
         member: Dict[str, Any] = {"emit": self.emit}
-        if self.dwell is not None:
-            member["dwell"] = self.dwell.as_member()
-        if self.end is not None:
-            member["end"] = self.end.as_member()
+        declared = {"dwell": self.dwell, "end": self.end, "arrivals": self.arrivals}
+        member.update((key, held.as_member()) for key, held in declared.items() if held is not None)
         return member
 
 
@@ -186,16 +218,16 @@ def without_continuation(simulation_doc: Mapping[str, Any]) -> Dict[str, Any]:
 # -- reading ------------------------------------------------------------------------------------
 
 
-def _decimal(text: Any, emit: str, key: str) -> str:
-    """A hazard: a decimal string of at least zero with at most :data:`MOST_DIGITS` digits."""
+def _decimal(text: Any, emit: str, key: str, what: str = "a hazard", per: str = " per year") -> str:
+    """A hazard, or *what*: a decimal string of at least zero with at most :data:`MOST_DIGITS` digits."""
     if not isinstance(text, str) or _DECIMAL.fullmatch(text) is None:
         raise refuse(
             emit,
             key,
-            f"a hazard per year is a decimal string of 0 or more, as '0.1', not {clip(text)}",
+            f"{what}{per} is a decimal string of 0 or more, as '0.1', not {clip(text)}",
         )
     if len(text) - text.count(".") > MOST_DIGITS:
-        raise refuse(emit, key, f"a hazard of more than {MOST_DIGITS} digits: {clip(text)}")
+        raise refuse(emit, key, f"{what} of more than {MOST_DIGITS} digits: {clip(text)}")
     return text
 
 
@@ -268,9 +300,31 @@ def _dwell(raw: Any, entry: HistoryEntry) -> Duration:
     return found
 
 
+def _arrivals(raw: Any, entry: HistoryEntry) -> ArrivalRate:
+    """An ``arrivals`` member: ``perDay``, and the factors as a ``rates`` entry reads them."""
+    emit, key = entry.emit, "arrivals"
+    if not isinstance(raw, Mapping):
+        raise refuse(
+            emit, key, "arrivals is a mapping of perDay, and optionally of the seasonal factors"
+        )
+    unknown = sorted(str(name) for name in raw if str(name) not in _ARRIVAL_KEYS)
+    if unknown:
+        raise refuse(emit, key, f"declares {clip_names(unknown)}; it carries {list(_ARRIVAL_KEYS)}")
+    if "perDay" not in raw:
+        raise refuse(emit, key, "arrivals names perDay, the rate of new entities a day")
+    per_day = _decimal(raw["perDay"], emit, "arrivals.perDay", "a rate of arrivals", " per day")
+    code, where = get("FLX-3403"), f"continuation ({emit}).arrivals"
+    month, week, hours = (
+        _factor(raw, name, where, code) for name in ("month", "dayOfWeek", "hourOfWeek")
+    )
+    return ArrivalRate(per_day, month=month, day_of_week=week, hour_of_week=hours)
+
+
 def _read_entry(raw: Any, at: str, histories: Mapping[str, HistoryEntry]) -> ContinuedHistory:
     if not isinstance(raw, Mapping):
-        raise refuse(at, None, "an entry is a mapping with an emit, and optionally dwell and end")
+        raise refuse(
+            at, None, "an entry is a mapping with an emit, and optionally dwell, end and arrivals"
+        )
     named = raw.get("emit")
     emit = nfc(named) if isinstance(named, str) and named else at
     unknown = sorted(str(name) for name in raw if str(name) not in _ENTRY_KEYS)
@@ -295,6 +349,7 @@ def _read_entry(raw: Any, at: str, histories: Mapping[str, HistoryEntry]) -> Con
         emit=emit,
         dwell=_dwell(raw["dwell"], entry) if "dwell" in raw else None,
         end=_hazard(raw["end"], entry) if "end" in raw else None,
+        arrivals=_arrivals(raw["arrivals"], entry) if "arrivals" in raw else None,
     )
 
 
@@ -309,7 +364,8 @@ def read_continuation_block(
     carry; an emit that has no history entry, or that is listed twice; a ``dwell`` that is not a
     duration as a lifetime reads one, or a family whose ``given`` is not a tracked column of the
     history; an ``end`` on a history with no ``end`` entry; a hazard that is not a decimal string of
-    0 or more with at most ``MOST_DIGITS`` (1000) digits; a ``given`` that is not a tracked column; more than the most
+    0 or more with at most ``MOST_DIGITS`` (1000) digits; an ``arrivals`` with no ``perDay``, or with a
+    factor that is not one a ``rates`` entry has; a ``given`` that is not a tracked column; more than the most
     states a family lists, or a level written twice after NFC.
     """
     if not isinstance(raw, Mapping):
@@ -321,7 +377,9 @@ def read_continuation_block(
         )
     listed = raw.get("histories")
     if not isinstance(listed, Sequence) or isinstance(listed, (str, bytes)):
-        raise refuse(where, "histories", "histories is a list of {emit, dwell, end} entries")
+        raise refuse(
+            where, "histories", "histories is a list of {emit, dwell, end, arrivals} entries"
+        )
     by_emit = {entry.emit: entry for entry in histories}
     found: Dict[str, ContinuedHistory] = {}
     for index, item in enumerate(listed):

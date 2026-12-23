@@ -116,6 +116,23 @@ the clone holds
 
 `verify` regenerates the clone from the bundle and the entries log, and it fails if an entry that a tick has taken was deleted, changed or reordered. An entry is also bound into the leaf of the tick it takes effect at, so from tick 4 on the head is not the head of a clone with no entry.
 
+## 7. Let new entities come
+
+The entities of a clone are those of the recorded run, so its population can only shrink. To let new ones come, add `arrivals` to the history's entry in the `continuation` block, make the run again and start a clone from it:
+
+```yaml
+continuation:
+  histories:
+    - emit: membership_version
+      arrivals:
+        perDay: '12.5'
+        dayOfWeek: ['1', '1', '1', '1', '1', '0.4', '0']
+```
+
+`perDay` is the number of new entities a day. `dayOfWeek` is optional, Monday first, and multiplies it: here Saturday has 5 a day and Sunday has none. `month` and `hourOfWeek` work the same way. Each new entity starts with a `c` row and then changes and ends like the others.
+
+The entity's key must have room for more values, so it is a text or uuid identifier, or a whole number with no declared range. The library of this page declares a range for `member_id`, so `fluxsim plan` refuses `arrivals` there and says why. `plan` also prints the rate and how long the key has room for.
+
 ## Read next
 
 - [Time: lifetimes, versions, rates and clones](../explanation/time-in-a-run.md): how a clone's clock and its law work.
