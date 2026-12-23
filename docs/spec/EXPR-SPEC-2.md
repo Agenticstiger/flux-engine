@@ -827,9 +827,11 @@ requires one, as it does of every column (`FLX-3402`).
 - `fluxsim verify` reports each conditional link and each sentinel as a line of the `rules` of its emit as well, of
   form `check` and origin `bundle`. A conditional link is `link:<relationship>`: it covers the rows whose link reaches a
   row, and a covered row holds when the link's condition is TRUE on it. A sentinel is
-  `sentinel:<relationship>.<column>`: it covers the rows whose path reaches no row, and a covered row holds when the
-  column is the sentinel. Both are enforced when the run generated them, so one violating row fails the run, and a
-  `derive` or a copy a sentinel covers is scored on the rows whose path reaches a row.
+  `sentinel:<relationship>.<column>`: it covers the rows whose path reaches no row and that no earlier `derive` of the
+  column covers, and a covered row holds when the column is the sentinel. Both are enforced when the run generated them,
+  so one violating row fails the run. A copy a sentinel covers is scored on the rows whose path reaches a row. That is a
+  copy of the expose, or a `derive` with no `when` whose whole text is the path; any other `derive` that reads the link
+  is scored on every row it covers.
 - A bridge is the line `bridge:<a>,<b>`, of form `check` and origin `bundle`: it covers every row, and a row holds
   when its pair of parent keys, the `fromColumns` of `a` then of `b`, occurs once among the emit's rows. It is enforced
   when the run generated it.
