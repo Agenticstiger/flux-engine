@@ -138,6 +138,19 @@ def test_verify_and_replay_accept_the_run(applied: Any) -> None:
     assert again.success, again.stderr
 
 
+def test_a_rule_reads_the_text_of_its_row(readers: Tables, tmp_path: Path) -> None:
+    bundle = _edited(
+        READERS,
+        tmp_path / "b",
+        lambda document: next(e for e in document["exposes"] if e["exposeId"] == "reader")[
+            "contract"
+        ]["schema"].append({"name": "label", "type": "STRING"}),
+        _derives("label", "full_name || ', ' || street"),
+    )
+    rows = _tables(pipeline.execute(bundle, kernel=KERNEL_V2))["reader"]
+    assert all(row["label"] == f"{row['full_name']}, {row['street']}" for row in rows)
+
+
 # --- what the plan and the digests record ---------------------------------------------------------
 
 
@@ -268,6 +281,11 @@ def _declares(entry: Dict[str, Any]) -> Edit:
     return lambda space: space["emits"]["reader"]["fidelity"]["columns"].update(full_name=entry)
 
 
+def _derives(column: str, text: str) -> Edit:
+    rule = {"id": "made", "language": "flux-expr/3", "derive": column, "expr": text}
+    return lambda space: space["emits"]["reader"].update(rules=[rule])
+
+
 def _type(name: str) -> Edit:
     return lambda document: _column(document, "reader", "full_name").update(type=name)
 
@@ -284,6 +302,26 @@ def _type(name: str) -> Edit:
         (None, _declares({"unique": True}), "is an identifier"),
         (None, _declares({"nullFraction": "0.1"}), "required"),
         (None, lambda space: space["emits"]["reader"].pop("fidelity"), "no fidelity block"),
+        (None, _derives("full_name", "street || email"), "is set by a rule"),
+        (
+            None,
+            lambda space: space.update(
+                conditions={"loan": [{"count": 900, "values": {"remark": "a"}}]}
+            ),
+            "remark",
+        ),
+        (
+            None,
+            lambda space: space["emits"]["loan"]["fidelity"]["columns"].update(
+                days={
+                    "range": {"min": "1", "max": "28"},
+                    "bins": ["1", "15", "28"],
+                    "given": "remark",
+                    "binWeightsGiven": {"a": ["0.5", "0.5"]},
+                }
+            ),
+            "'remark' is not categorical",
+        ),
         (
             lambda document: _column(document, "reader", "full_name").update(
                 validationRules=[{"type": "regex", "constraint": "^[A-Z].*$"}]

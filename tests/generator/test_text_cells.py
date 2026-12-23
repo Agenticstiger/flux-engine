@@ -43,9 +43,9 @@ def _fresh() -> Iterator[None]:
 # --- the pin --------------------------------------------------------------------------------------
 
 
-def _refused(match: str) -> None:
+def _refused(match: str, pin: str = PIN) -> None:
     with pytest.raises(FluxError, match=f"FLX-3423: .*{match}"):
-        text_cells.require_faker(PIN)
+        text_cells.require_faker(pin)
 
 
 def test_the_pinned_faker_is_accepted() -> None:
@@ -53,8 +53,7 @@ def test_the_pinned_faker_is_accepted() -> None:
 
 
 def test_a_pin_the_table_was_not_made_for_is_refused_by_both_versions() -> None:
-    with pytest.raises(FluxError, match=r"FLX-3423.*40\.83\.0.*40\.54\.0"):
-        text_cells.require_faker("40.83.0")
+    _refused(r"40\.83\.0.*40\.54\.0", "40.83.0")
 
 
 def test_no_faker_is_refused_with_the_extra_that_installs_it(monkeypatch: Any) -> None:
