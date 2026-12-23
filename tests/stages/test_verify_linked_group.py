@@ -8,7 +8,8 @@ The invoices of ``test_given_across_link_run`` declare ``levelHistogram`` of ``i
 ``groupBy: account.a_region``, and the pinned profile holds the statistic as a ``groupByLink``.
 Pinned here:
 
-* a run whose channel distribution per account region matches the profile passes, end to end;
+* a run whose channel distribution per account region matches the profile passes ``verify``, and
+  ``ship`` packs it, end to end;
 * rows edited so one region's distribution moves fail that region only, naming the group by its
   ordinal, and a profile that says otherwise fails the run;
 * rows whose link reaches no account form the group that is never compared;
@@ -35,7 +36,9 @@ from flux_engine.concordance.linked import join_linked_columns, link_groupings
 from flux_engine.concordance.predicate import expose_from_contract
 from flux_engine.concordance.verifier import ClearProfile
 from flux_engine.core.errors import FluxError
+from flux_engine.evidence.pack import verify_evidence
 from flux_engine.stages.run import run
+from flux_engine.stages.ship import ship
 from flux_engine.stages.verify import verify
 from flux_stats.profile import SCHEMA_URL_1_3_0, LinkGrouping, parse_profile
 from tests.bundles import repin_contract
@@ -251,6 +254,19 @@ def test_a_run_whose_children_follow_their_parents_levels_passes_verify(
     assert "2 of 2" in leg["detail"] or "1 of 1" in leg["detail"]
 
 
+def test_ship_packs_the_run_that_verify_passes(world: Dict[str, Any], tmp_path: Path) -> None:
+    """``ship`` compares the rows again, so it needs the grouping ``verify`` joined them by."""
+    shipped = ship(
+        world["bundle"],
+        run_id=world["run_id"],
+        out_dir=tmp_path / "out",
+        state_dir=world["state"],
+        profile=world["path"],
+    )
+    assert shipped.success, shipped.stderr
+    assert verify_evidence(shipped.artifacts["archive"]) == 0
+
+
 def test_the_declaration_names_the_grouping_the_profile_publishes(world: Dict[str, Any]) -> None:
     links = link_groupings(
         world["contract"], "invoice", world["compiled"].block, world["expose"].column_names
@@ -367,6 +383,27 @@ def test_a_failing_profile_fails_the_run(world: Dict[str, Any], tmp_path: Path) 
     assert leg["status"] == "failed"
     assert leg["outside"][0]["groupBy"] == "account.a_region"
     assert leg["outside"][0]["groupOrdinals"]
+
+
+def test_ship_withholds_a_run_whose_groups_moved(world: Dict[str, Any], tmp_path: Path) -> None:
+    bad = copy.deepcopy(world["profile"])
+    statistic = bad["tables"]["invoice"]["columns"]["i_channel"]["statistics"][0]
+    for group in statistic["groups"]:
+        group["levelCounts"] = list(reversed(group["levelCounts"]))
+    bundle, path, _ = _pinned_bundle(tmp_path, bad, source=world["source"])
+    state = tmp_path / "state"
+    applied = run(bundle, state_dir=state, profile=path)
+    assert applied.success, applied.stderr
+    shipped = ship(
+        bundle,
+        run_id=applied.artifacts["plan"]["run_id"],
+        out_dir=tmp_path / "out",
+        state_dir=state,
+        profile=path,
+    )
+    assert not shipped.success and shipped.error_code == "FLX-8001"
+    assert "i_channel@account.a_region" in shipped.stdout
+    assert "outside the declared margin" in shipped.stdout and "refused" not in shipped.stdout
 
 
 def test_a_relationship_the_contract_does_not_declare_is_refused(tmp_path: Path) -> None:
