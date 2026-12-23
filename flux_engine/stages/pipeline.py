@@ -2082,7 +2082,8 @@ class PlanEra:
     an emit that reads a projected emit through a link reads the rows the emit would draw without
     its projection, as it was made.
     *history_targets* is true for every recorded plan: a rule in it may set a column its history
-    sets, which a new plan refuses (``FLX-6210``, EXPR-SPEC-2 section 8).
+    sets, which a new plan refuses (``FLX-6210``, EXPR-SPEC-2 section 8), and a generator plugin in
+    it may make the rows of a history, which a new plan refuses too (``FLX-3105``, ADR 0032 section 5).
     *emptied_keys* is true for every recorded plan: an ``events`` entry in it may empty the event's
     own key, which a new plan refuses (``FLX-3403``, ADR 0027, the amendments of 2026-12-22 and
     2026-12-23).
@@ -3776,7 +3777,13 @@ def _plan_emit(
         history_targets=history_targets,
     )
     # What a plugin's expose cannot combine with is refused before anything is planned from it.
-    refuse_plugin_combinations(resolved, rules, plugins or {}, where=cast.simulation_id)
+    refuse_plugin_combinations(
+        resolved,
+        rules,
+        plugins or {},
+        where=cast.simulation_id,
+        history_targets=history_targets,
+    )
     plugin = (plugins or {}).get(resolved.expose_id)
     not_generated = emit_not_generated(
         resolved, where=cast.simulation_id, counter_based=generator_version == GENERATOR_VERSION_2
