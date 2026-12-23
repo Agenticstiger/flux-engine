@@ -955,14 +955,15 @@ def _check_mapped(
     target: ProjectionTarget,
     at: str,
     refusal: ErrorCode,
+    new_plan: bool,
 ) -> None:
     """Refuse a ``before`` or ``after`` column that names no column, or must be NULL on a kept op.
 
-    The event's own key column, the one that holds the history's natural entity, is such a column:
-    mapped under ``before`` (``after``) it is NULL on every ``c`` (``d``), and the event names no
-    entity. Another column may read the natural entity: it is an image like any other.
+    The event's own key column, the one that holds the history's natural entity, is such a column
+    for a *new_plan*: mapped under ``before`` (``after``) it is NULL on every ``c`` (``d``), and the
+    event names no entity. Another column may read the natural entity: it is an image like any other.
     """
-    own = dict(target.entity)
+    own = dict(target.entity) if new_plan else {}
     for name, held in mapped:
         column = _column(name, target, at, key, refusal)
         _of_column(held, target, at, f"{key}.{name}", refusal)
@@ -981,7 +982,9 @@ def _check_mapped(
             )
 
 
-def check_events(entry: EventsEntry, target: ProjectionTarget, *, refusal: ErrorCode) -> None:
+def check_events(
+    entry: EventsEntry, target: ProjectionTarget, *, refusal: ErrorCode, new_plan: bool
+) -> None:
     """Read *entry* against the contracts, or refuse with *refusal* (``FLX-3403``).
 
     Refused, each message naming the entry and the key: a ``date``, ``at``, ``op`` or ``type``
@@ -990,13 +993,15 @@ def check_events(entry: EventsEntry, target: ProjectionTarget, *, refusal: Error
     no column of the emit or of the history's emit; a required ``before`` column, or the event's own
     key column, when ``on`` keeps ``c``, and the same under ``after`` when it keeps ``d``; and a
     ``when`` that reads anything but the version's tracked columns, validity and activation.
+    The event's own key column is refused for a *new_plan* only: a run that was recorded with such
+    an entry is read as it was made, so ``verify`` scores the events that name no entity.
     """
     at = f"events ({entry.emit})"
     _check_instants(entry, target, at, refusal)
     _check_text_column(entry.op, target, at, "op", refusal)
     _check_type(entry, target, at, refusal)
-    _check_mapped(entry.before, "before", "c", entry, target, at, refusal)
-    _check_mapped(entry.after, "after", "d", entry, target, at, refusal)
+    _check_mapped(entry.before, "before", "c", entry, target, at, refusal, new_plan)
+    _check_mapped(entry.after, "after", "d", entry, target, at, refusal, new_plan)
     if entry.when is not None:
         _check_when(entry.when, target, (), at, refusal)
 

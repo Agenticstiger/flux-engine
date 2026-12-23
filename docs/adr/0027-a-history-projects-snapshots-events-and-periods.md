@@ -760,3 +760,13 @@ key column there (`before: { account_id: account_id }`) left every create withou
   entity ends by the history's `end` or by its parent's lifetime, and a `when` may drop every event of an op. An entry
   that emptied nothing for such a reason is refused too, and the advice holds for it.
 - **What moves.** No recorded plan or golden.
+
+## Amendment of 2026-12-23: a recorded run keeps the entry it was made with
+
+The rule above read every bundle, a recorded run's included. `verify` then could not read the rules of a run whose
+events had lost their key and passed it, where 0.19.0 failed it, and `replay` refused a run that had verified.
+
+- **The rule is for `validate` and for a new plan.** What reads a recorded run (`verify`, `ship`, `deliver`, `replay`,
+  `apply --run-id`, and a clone that makes its first run again) reads the entry as it was made. `verify` scores the
+  events, so a run whose events name no entity fails as it did.
+- **What moves.** Nothing: the entry was bound into `H` before and after.

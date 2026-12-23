@@ -24,9 +24,12 @@ The tests pin four things.
 from __future__ import annotations
 
 import copy
+import itertools
 import json
 import os
+import re
 import stat
+import unicodedata
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping
 
@@ -61,6 +64,7 @@ from flux_engine.concordance.boundary.store import BoundaryStore
 from flux_engine.concordance.boundary.vault import BlindingVault
 from flux_engine.concordance.compiler import EXTENSION_TRANSPORT_KEY
 from flux_engine.concordance.record import Ed25519Signer
+from flux_engine.core.canonical import canonical_bytes, sha256_hex
 from flux_engine.core.errors import FluxError
 from tests.concordance.conftest import build_committed, published_block
 
@@ -1812,3 +1816,217 @@ def test_a_record_set_the_statistic_refuses_leaves_the_state_directory_as_it_was
     assert _tree(state_dir) == before
     again = _form(block, _slice_file(tmp_path, rows, "same.ndjson"), state_dir)
     assert again.ordinal == 1
+
+
+# ---------------------------------------------------------------------------
+# Keys and texts are held to the bounds before any of them is normalised
+# ---------------------------------------------------------------------------
+
+ACUTE = "\u0301"
+#: Characters that are marks, or decompose to marks: U+0F73 is none by its own class and two by
+#: its decomposition, and U+0344 is one and decomposes to two.
+MARKS = "\u0301\u0316\u0344\u0f73"
+A_RUN = re.compile(f"[{MARKS}]{{31}}")
+TOO_MANY_MARKS = "more than 30 combining marks in a row"
+
+
+def _in_a_key(entry: Dict[str, Any], text: str) -> None:
+    entry[text] = 1
+
+
+def _in_a_value(entry: Dict[str, Any], text: str) -> None:
+    entry["note"] = text
+
+
+def _in_a_list(entry: Dict[str, Any], text: str) -> None:
+    entry["notes"] = ["first", text]
+
+
+def _in_a_list_in_a_list(entry: Dict[str, Any], text: str) -> None:
+    entry["notes"] = [["first"], [text]]
+
+
+def _in_a_key_of_an_object_in_a_list(entry: Dict[str, Any], text: str) -> None:
+    entry["notes"] = [{"a": 1}, {text: 1}]
+
+
+PLACES = [
+    _in_a_key,
+    _in_a_value,
+    _in_a_list,
+    _in_a_list_in_a_list,
+    _in_a_key_of_an_object_in_a_list,
+]
+
+
+def _holding(
+    state: CommittedState, put: Callable[[Dict[str, Any], str], None], text: str
+) -> Dict[str, Any]:
+    document = _document(state)
+    put(document["state"]["S"]["properties"][0], text)
+    return document
+
+
+@pytest.fixture()
+def normalised(monkeypatch: pytest.MonkeyPatch) -> List[str]:
+    """Every text given to ``unicodedata.normalize``, in this module or in any other."""
+    given_texts: List[str] = []
+    real = unicodedata.normalize
+
+    def spy(form: Any, text: str) -> str:
+        given_texts.append(text)
+        return real(form, text)
+
+    monkeypatch.setattr(unicodedata, "normalize", spy)
+    return given_texts
+
+
+def _none_outside_the_bounds(texts: List[str]) -> bool:
+    longest = StateDocumentLimits().max_string_chars
+    return all(len(text) <= longest and A_RUN.search(text) is None for text in texts)
+
+
+@pytest.mark.parametrize("escaped", [True, False], ids=["escapes", "utf8"])
+@pytest.mark.parametrize("character", [ACUTE, "\u00e9"], ids=["marks", "letters"])
+@pytest.mark.parametrize("put", PLACES)
+def test_a_text_past_the_bound_is_refused_and_never_normalised(
+    state: CommittedState,
+    normalised: List[str],
+    put: Callable[[Dict[str, Any], str], None],
+    character: str,
+    escaped: bool,
+) -> None:
+    data = json.dumps(_holding(state, put, character * 65_537), ensure_ascii=escaped).encode()
+    del normalised[:]
+    error = _refused(lambda: load_state_document(data))
+    assert "max_string_chars" in str(error)
+    assert _none_outside_the_bounds(normalised)
+
+
+@pytest.mark.parametrize("escaped", [True, False], ids=["escapes", "utf8"])
+@pytest.mark.parametrize("length", [31, 65_536])
+@pytest.mark.parametrize("put", PLACES)
+def test_a_run_of_marks_past_the_limit_is_refused_and_never_normalised(
+    state: CommittedState,
+    normalised: List[str],
+    put: Callable[[Dict[str, Any], str], None],
+    length: int,
+    escaped: bool,
+) -> None:
+    data = json.dumps(_holding(state, put, ACUTE * length), ensure_ascii=escaped).encode()
+    del normalised[:]
+    error = _refused(lambda: load_state_document(data))
+    assert TOO_MANY_MARKS in str(error)
+    assert ACUTE not in str(error)
+    assert _none_outside_the_bounds(normalised)
+
+
+def test_four_values_of_marks_at_the_string_bound_are_refused_and_never_normalised(
+    tmp_path: Path, state: CommittedState, normalised: List[str]
+) -> None:
+    document = _signed_document(state)
+    entry = document["state"]["S"]["properties"][0]
+    for index in range(4):
+        entry[f"note{index}"] = (ACUTE + "\u0316") * 32_768
+    path = tmp_path / "marks.json"
+    path.write_bytes(_bytes(document))
+    del normalised[:]
+    error = _refused(lambda: read_state_document(path))
+    assert TOO_MANY_MARKS in str(error)
+    assert _none_outside_the_bounds(normalised)
+
+
+@pytest.mark.parametrize("escaped", [True, False], ids=["escapes", "utf8"])
+@pytest.mark.parametrize("put", PLACES)
+def test_a_run_of_marks_at_the_limit_is_read_with_the_digest_and_the_payload_of_the_whole_text(
+    state: CommittedState, put: Callable[[Dict[str, Any], str], None], escaped: bool
+) -> None:
+    text = "x" + ACUTE * 30 + "y" + ACUTE * 30
+    document = _holding(state, put, text)
+    read = load_state_document(json.dumps(document, ensure_ascii=escaped).encode())
+    assert read.document_digest == f"sha256:{sha256_hex(canonical_bytes(document))}"
+    assert read.signed_payload == state_signing_payload(document)
+    assert text in _walk_strings(read.to_document())
+
+
+@pytest.mark.parametrize(
+    "text, held",
+    [
+        ("\u00e9" + ACUTE * 29, True),
+        ("\u00e9" + ACUTE * 30, False),
+        ("\u0344" * 15, True),
+        ("\u0344" * 16, False),
+        ("\u0f73" * 15, True),
+        ("\u0f73" * 16, False),
+        ("\u00e9" * 1_000, True),
+        ("\u5b57" * 1_000, True),
+    ],
+)
+def test_a_run_of_marks_is_counted_over_the_decomposed_text(
+    state: CommittedState, text: str, held: bool
+) -> None:
+    data = _bytes(_holding(state, _in_a_value, text))
+    if held:
+        assert load_state_document(data)
+    else:
+        assert TOO_MANY_MARKS in str(_refused(lambda: load_state_document(data)))
+
+
+@given(
+    st.lists(
+        st.tuples(st.sampled_from("ax\u00e9\u1f82" + MARKS), st.integers(1, 32)), max_size=5
+    ).map(lambda runs: "".join(character * count for character, count in runs))
+)
+def test_every_spelling_of_one_text_is_read_or_refused_alike(text: str) -> None:
+    classes = [unicodedata.combining(c) != 0 for c in unicodedata.normalize("NFD", text)]
+    longest = max((len(list(run)) for mark, run in itertools.groupby(classes) if mark), default=0)
+    for spelling in (text, unicodedata.normalize("NFC", text), unicodedata.normalize("NFD", text)):
+        assert module._has_long_run_of_marks(spelling) is (longest > 30)
+
+
+@pytest.mark.parametrize(
+    "name, document_digest, payload_digest",
+    [
+        (
+            "boundary-state-1-1-example.json",
+            "sha256:57fc2194e1e8cf690281496362c2e382536dacf38c902675da62a1491ed556a4",
+            "49db34247d00f83cdb14a2668d15cb60ae224cda2d20c70134a832554c659493",
+        ),
+        (
+            "boundary-state-1-0-example.json",
+            "sha256:d7805042078755ca3ae8ec924b24625d4f47832aa026e9497dbd68c689c1114f",
+            sha256_hex(b""),
+        ),
+    ],
+)
+def test_the_published_examples_keep_their_digest_and_their_signed_payload(
+    name: str, document_digest: str, payload_digest: str
+) -> None:
+    read = read_state_document(SPEC / name)
+    assert read.document_digest == document_digest
+    assert sha256_hex(read.signed_payload) == payload_digest
+
+
+@pytest.mark.parametrize("marks, written", [(30, True), (31, False)])
+def test_the_owner_is_told_of_a_level_the_reader_would_refuse_and_nothing_is_written(
+    block: Dict[str, Any], tmp_path: Path, state_dir: Path, marks: int, written: bool
+) -> None:
+    level = "uk" + ACUTE * marks
+    block["extension"]["fidelity"]["columns"]["market"]["support"]["values"] = ["ie", level]
+    rows = [dict(row) for row in block["committedSlice"]]
+    for row in rows:
+        if row["market"] == "uk":
+            row["market"] = level
+    state = _form(block, _slice_file(tmp_path, rows, "marks.ndjson"), state_dir)
+    out = tmp_path / "out"
+    out.mkdir()
+    if written:
+        target = write_state_document(out / "doc.json", state, signer=_signer())
+        check_owner_signature(
+            read_state_document(target), _public(OWNER_SEED), where="the document"
+        )
+        return
+    error = _refused(lambda: write_state_document(out / "doc.json", state, signer=_signer()))
+    assert "would not be a document this reader reads" in str(error)
+    assert TOO_MANY_MARKS in str(error)
+    assert list(out.iterdir()) == []
