@@ -21,11 +21,12 @@ text the author wrote, normalised by the printer, not a de-sugared variant.
 
 from __future__ import annotations
 
-import unicodedata
 from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType  # stdlib ``types``; absolute import, not this module
 from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
+
+from flux_stats.reading import nfc as _shared_nfc
 
 __all__ = [
     "BOOL",
@@ -50,7 +51,7 @@ def nfc(text: str) -> str:
     and decomposed spellings of an identifier name the same path
     (EXPR-SPEC §5).
     """
-    return unicodedata.normalize("NFC", text)
+    return _shared_nfc(text)
 
 
 class Scope(str, Enum):

@@ -26,12 +26,12 @@ of another script can turn a name into a keyword.
 
 from __future__ import annotations
 
-import unicodedata
 from dataclasses import dataclass
 from enum import Enum
 from typing import List, Optional, Tuple
 
 from flux_engine.expr2.errors import FLX_6103, Expr2Error
+from flux_stats.reading import nfc
 
 __all__ = ["MAX_LENGTH", "Token", "TokenKind", "normalize", "tokenize"]
 
@@ -83,7 +83,7 @@ def normalize(text: str) -> str:
         raise TypeError(f"a flux-expr/2 text is a str, got {type(text).__name__}")
     if len(text) > MAX_LENGTH * _MAX_NFC_SHRINK:
         raise Expr2Error(FLX_6103, f"the text is longer than {MAX_LENGTH} code points")
-    normalized = unicodedata.normalize("NFC", text)
+    normalized = nfc(text)
     if len(normalized) > MAX_LENGTH:
         raise Expr2Error(
             FLX_6103,

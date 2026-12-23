@@ -19,6 +19,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from flux_engine.core.errors import FluxError
+from flux_engine.sample import protect
 from flux_engine.sample.protect import mask_text
 from tests.sample.conftest import AS_OF, FIXTURES, contract, rows_of
 
@@ -1845,3 +1846,30 @@ def test_a_principal_that_differs_by_a_combining_accent_is_a_different_principal
     shown = sample(text, view="protected", principal="group:Analystś", rows=3)
     assert _by_name(shown["ports"][0])["t"]["changed"] is False
     assert all("t" in row for row in rows_of(shown))
+
+
+@pytest.mark.parametrize(
+    "declared, asked, alike",
+    [
+        ("group:Analysts", "group:analysts", True),
+        ("group:\uff21nalysts", "group:analysts", True),
+        ("group:\ufb01nance", "group:finance", True),
+        ("\u1f82" * 5, "\u03b1\u0313\u0300\u0345" * 5, True),
+        ("\u03b1\u0313\u0300\u0345" * 5, "\u1f82" * 5, True),
+        ("group:finance", "group:sales", False),
+    ],
+)
+def test_two_names_are_alike_in_any_case_and_compatibility_form(
+    declared: str, asked: str, alike: bool
+) -> None:
+    assert protect._reads_alike(declared, asked) is alike
+
+
+def test_a_declared_name_too_long_to_be_the_one_asked_for_is_not_folded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    folded: List[str] = []
+    real = protect._fold
+    monkeypatch.setattr(protect, "_fold", lambda text: folded.append(text) or real(text))
+    assert not protect._reads_alike("b" + "\u0301\uff9e" * 1_000, "group:sales")
+    assert folded == ["group:sales"]
