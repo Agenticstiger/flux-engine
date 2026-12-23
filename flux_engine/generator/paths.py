@@ -88,6 +88,7 @@ _WORD_MASK = (1 << 64) - 1
 
 __all__ = [
     "ALLOCATE_PATH_SHAPE",
+    "ARRIVE_PATH_SHAPE",
     "ASSOCIATE_PATH_SHAPE",
     "CHANGE_PATH_SHAPE",
     "COPULA_PATH_SHAPE",
@@ -109,6 +110,7 @@ __all__ = [
     "GeneratorStreams",
     "StreamSource",
     "allocate_path",
+    "arrive_path",
     "associate_path",
     "change_path",
     "continue_path",
@@ -403,6 +405,17 @@ CONTINUE_PATH_SHAPE = PathShape(
 )
 
 
+#: KERNEL-SPEC-2 section 8.8's path of one candidate for a new entity of a continued history:
+#: ``("sim", sim_id, "gen", exposeId, "arrive", candidate)``, one ordinal, the candidate, kept in
+#: the counter. ``arrive`` is a literal no other shape has after ``exposeId``, so its addresses are
+#: new, and only a history whose continuation declares ``arrivals`` reads one.
+ARRIVE_PATH_SHAPE = PathShape(
+    name="sim.clone.arrive",
+    consumer="every draw of one candidate for a new entity after a history's horizon",
+    pattern=("sim", PathKind.NAME, "gen", PathKind.NAME, "arrive", PathKind.ORDINAL),
+)
+
+
 #: ADR 0035 decision 6's path of one row of an emit's copula: ``("sim", sim_id, "gen", exposeId,
 #: "copula", row)``, one ordinal, the row, which kernel ``0.2.0`` keeps in the counter. Draw ``d``
 #: of the row is the copula's column at position ``d``. ``copula`` is a literal no other shape has
@@ -474,6 +487,11 @@ def continue_path(sim_id: str, expose_id: str, entity: int, version: int) -> See
         _require_ordinal(entity, "entity"),
         _require_ordinal(version, "version"),
     )
+
+
+def arrive_path(sim_id: str, expose_id: str, candidate: int) -> SeedPath:
+    """Section 8.8's path: ``("sim", sim_id, "gen", exposeId, "arrive", candidate)``."""
+    return (*_history_head(sim_id, expose_id), "arrive", _require_ordinal(candidate, "candidate"))
 
 
 def lag_path(sim_id: str, expose_id: str, entity: int, version: int) -> SeedPath:

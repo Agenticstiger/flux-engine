@@ -702,3 +702,19 @@ def test_a_read_with_a_limit_reads_in_pieces_and_stops_at_the_limit(
     assert read_bytes_nofollow(path, limit=4) == b"abcd"
     assert read_bytes_nofollow(path, limit=10**30) == b"abcdefghij"
     assert read_bytes_nofollow(path, limit=0) == b""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="needs file modes and a umask")
+@pytest.mark.parametrize("umask", [0o000, 0o077])
+def test_a_write_with_a_mode_gives_the_file_that_mode_whatever_the_umask(
+    tmp_path: Path, umask: int
+) -> None:
+    previous = os.umask(umask)
+    try:
+        write_bytes_atomic(tmp_path / "private.json", b"{}\n", mode=0o600)
+        write_bytes_atomic(tmp_path / "shared.json", b"{}\n", mode=0o644)
+    finally:
+        os.umask(previous)
+    assert (tmp_path / "private.json").stat().st_mode & 0o777 == 0o600
+    assert (tmp_path / "shared.json").stat().st_mode & 0o777 == 0o644
+    assert (tmp_path / "private.json").read_bytes() == b"{}\n"

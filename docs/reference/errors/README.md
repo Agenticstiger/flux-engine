@@ -36,7 +36,7 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 | [FLX-2108](./FLX-2108.md) | the recorded seed-path list is missing or no longer matches the plan |
 | [FLX-2109](./FLX-2109.md) | no applied run at this run id |
 | [FLX-2110](./FLX-2110.md) | run artifacts do not reproduce the recorded run digest |
-| [FLX-2111](./FLX-2111.md) | a --committed-slice or a story --emit names an expose this run does not emit |
+| [FLX-2111](./FLX-2111.md) | a --committed-slice, a --boundary-state or a story --emit names an expose this run does not emit |
 | [FLX-2112](./FLX-2112.md) | a run id, simulation id or expose id is not a safe identifier |
 | [FLX-2113](./FLX-2113.md) | the run directory does not belong to the plan it holds |
 | [FLX-2114](./FLX-2114.md) | the run digest moved from the recorded golden baseline |
@@ -296,6 +296,7 @@ A failure the engine can name carries an `FLX-nnnn` code. The thousands digit sa
 | [FLX-5043](./FLX-5043.md) | an event log cannot be read as an object-centric log |
 | [FLX-5044](./FLX-5044.md) | a boundary document cannot be written or read |
 | [FLX-5045](./FLX-5045.md) | an event log declaration cannot be read |
+| [FLX-5046](./FLX-5046.md) | a consumer refused a boundary state document |
 | [FLX-5050](./FLX-5050.md) | this process flushes subnormal results to zero |
 
 ## 6000: expression language

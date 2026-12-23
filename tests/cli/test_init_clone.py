@@ -21,7 +21,7 @@ import json
 import math
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Dict, List, Mapping
+from typing import Any, Dict, List, Mapping, Tuple
 
 import pytest
 import yaml
@@ -206,6 +206,65 @@ def test_clone_needs_a_contract_and_a_profile_and_no_overlay(
     assert main(_continuable(tmp_path / "b", "--clone", "--overlay", str(overlay))) == 2
     assert "--overlay" in capsys.readouterr().err
     assert not (tmp_path / "a").exists() and not (tmp_path / "b").exists()
+
+
+# -- identifier formats ------------------------------------------------------------------------------
+
+EVENT = "{ name: event_id, type: UUID, required: true }"
+VERSION = "{ name: version_id, type: UUID, required: true }"
+
+
+def _formatted(folder: Path, *changes: Tuple[str, str]) -> Path:
+    """The continuable contract with columns made STRING keys that declare a format."""
+    text = (CONTINUABLE / "contract.fluid.yml").read_text("utf-8")
+    for old, prefix in changes:
+        name = old.split()[2].rstrip(",")
+        new = (
+            f"{{ name: {name}, type: STRING, required: true, "
+            f'identifierFormat: [{{ prefixes: [{prefix}], mask: "999999999" }}] }}'
+        )
+        assert old in text
+        # The first of its name is plan_change's event, which the clone streams.
+        text = text.replace(old, new, 1)
+    path = folder / "contract.fluid.yml"
+    path.write_text(text, "utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    ("change", "emit", "column"),
+    [((EVENT, "EV-"), "plan_change", "event_id"), ((VERSION, "PV-"), "plan_version", "version_id")],
+    ids=["the event's key", "the version's key"],
+)
+def test_a_format_a_clone_cannot_go_on_with_is_left_off_the_list_and_said(
+    change: Tuple[str, str], emit: str, column: str, tmp_path: Path, capsys: Any
+) -> None:
+    contract, profile = _formatted(tmp_path, change), CONTINUABLE / "profile.json"
+    assert main(_argv(tmp_path / "plain", contract, profile)) == 0
+    assert _namespace(tmp_path / "plain")["identifiers"] == {
+        emit: {column: {"shares": {f"{change[1]}999999999": "1"}}}
+    }
+    capsys.readouterr()
+    assert main(_argv(tmp_path / "clone", contract, profile, "--clone")) == 0
+    said = capsys.readouterr().out
+    assert "identifiers" not in _namespace(tmp_path / "clone")
+    assert _namespace(tmp_path / "clone")["continuation"]["histories"][0]["emit"] == "plan_version"
+    (line,) = [line for line in said.splitlines() if "identifierFormat" in line]
+    assert column in line and "--clone" in line
+    code = main(
+        ["clone", "try", str(tmp_path / "clone"), "--profile", str(profile), "--ticks", "2"]
+    )
+    assert code == 0, capsys.readouterr().err
+
+
+def test_a_table_the_clone_does_not_add_to_keeps_its_format(tmp_path: Path) -> None:
+    """No tick of a clone writes to a table that is neither the history nor its events."""
+    contract = _formatted(
+        tmp_path, (EVENT, "EV-"), ("{ name: invoice_id, type: INT, required: true }", "IN-")
+    )
+    argv = _argv(tmp_path / "clone", contract, CONTINUABLE / "profile.json", "--clone")
+    assert main(argv) == 0
+    assert set(_namespace(tmp_path / "clone")["identifiers"]) == {"plan_invoice"}
 
 
 # -- the bundle it writes goes on to a clone ---------------------------------------------------------

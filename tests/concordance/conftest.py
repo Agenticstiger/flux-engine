@@ -148,8 +148,10 @@ def blinding_of(document: Mapping[str, Any]) -> bytes:
     return bytes.fromhex(document["blindingHex"])
 
 
-def build_committed(document: Mapping[str, Any], compiled: CompiledFidelity) -> CommittedState:
-    """Commit the vectors file's slice as a committed state."""
+def build_committed(
+    document: Mapping[str, Any], compiled: CompiledFidelity, *, seal: bool = False
+) -> CommittedState:
+    """Commit the vectors file's slice as a committed state; with *seal*, one a document can name."""
     return commit_state(
         rows=document["committedSlice"],
         compiled=compiled,
@@ -161,6 +163,7 @@ def build_committed(document: Mapping[str, Any], compiled: CompiledFidelity) -> 
             first_line=1,
             last_line=len(document["committedSlice"]),
         ),
+        seal=seal,
     )
 
 

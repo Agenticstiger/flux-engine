@@ -68,7 +68,16 @@ the slow shards, and a matrix of operating systems and Python versions.
 `make ci-local` mirrors all of it and takes about half an hour. It also runs
 the lineage, publishing and Kafka sink tests against the real libraries, so
 install those extras first: `uv sync --extra dev --extra lineage --extra
-publish --extra kafka`, then `uv pip install "sqlalchemy>=2.0.18,<3"`.
+publish --extra kafka --group publish-test`.
+
+CI on a pull request installs the versions that `uv.lock` records
+(`scripts/ci_install.sh`), so a new release of a dependency changes nothing
+until a pull request moves the lock. If you change a dependency in
+`pyproject.toml`, run `uv lock` in the same pull request. To move one pin, run
+`uv lock --upgrade-package <name>`. Dependabot moves the direct dependencies
+weekly, and any pin that has a security advisory. The
+scheduled runs install the newest releases that the ranges allow, so a release
+that breaks something shows there and not on your pull request.
 
 The tests that start Kafka brokers and a schema registry in Docker are not
 part of `make ci-local`. CI runs a few of them on every pull request

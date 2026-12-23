@@ -52,8 +52,9 @@ def _carried(args: argparse.Namespace, *names: str) -> List[str]:
     pipeline and refuses a bundle of several Simulations without it, so a hint that
     dropped the flag was a command that fails. A committed slice goes the same way
     from ``verify`` to ``ship``, with the bound it was read under, since a slice
-    that needed a raised ``--max-slice-bytes`` is refused without it. Keys do not:
-    argparse has already read them into bytes, and a record signed without one says so.
+    that needed a raised ``--max-slice-bytes`` is refused without it, and so does
+    an owner's ``--boundary-state`` document. Keys do not: argparse has already read
+    them into bytes, and a record signed without one says so.
     """
     carried: List[str] = []
     for name in names:
@@ -83,7 +84,11 @@ def next_steps(stage: str, args: argparse.Namespace, artifacts: Mapping[str, Any
     state = ["--state-dir", shlex.quote(state_dir)] if state_dir else []
     raw_id = _run_id(stage, args, artifacts)
     run_id = shlex.quote(raw_id) if raw_id else None
-    slices = _carried(args, "committed_slice", "max_slice_bytes")
+    slices = _carried(args, "committed_slice", "max_slice_bytes", "boundary_state")
+    if getattr(args, "trust_owner_key", None) is not None:
+        # Read into bytes, so its path is gone; named, so the next command still checks the
+        # owner's signature rather than taking the document as attributed to nobody.
+        slices += ["--trust-owner-key", "<ownerKey>"]
     ship = [
         _command("ship", where, "--run-id", run_id or "<runId>", *state, "-o", _OUT, *slices),
     ]

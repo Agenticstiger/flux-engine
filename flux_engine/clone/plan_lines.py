@@ -73,6 +73,7 @@ from typing import (
     Tuple,
 )
 
+from flux_engine.clone.arrivals import Arrivals, check_arrival_rows, largest_multiplier
 from flux_engine.clone.block import YEAR_DAYS, ContinuationBlock, ContinuedHistory
 from flux_engine.clone.continuation import Continuation, _means, continuation_for
 from flux_engine.clone.keys import (
@@ -132,6 +133,9 @@ class CheckedHistory:
     outcome: Any
     pick: Optional[HistoryPick]
     cont: Continuation
+    #: The history's new entities and how their natural key goes on; ``None`` for a rule with no ``arrivals``.
+    arrivals: Optional[Arrivals] = None
+    entity_key: Optional[KeyRule] = None
 
 
 @dataclass(frozen=True)
@@ -371,7 +375,8 @@ def check_continuation(result: "PipelineResult") -> Optional[CheckedContinuation
             rule=held,
             block=block.digest(),
         )
-        histories.append(CheckedHistory(held, entry, outcome, pick, cont))
+        arrivals, entity_key = _check_arrivals(held, outcome, pick, cont, simulation)
+        histories.append(CheckedHistory(held, entry, outcome, pick, cont, arrivals, entity_key))
     check_same_horizon(where, [_horizon_of(h.pick) for h in histories if h.pick is not None])
     ruled = {nfc(h.rule.emit): h for h in histories}
     events = [e for e in declared_events(simulation, where=where) if nfc(e.of) in ruled]
@@ -411,6 +416,94 @@ def check_continuation(result: "PipelineResult") -> Optional[CheckedContinuation
 # -- the key room -------------------------------------------------------------------------------
 
 
+def _keys_of(outcome: "EmitOutcome", kind: str) -> Tuple[str, ...]:
+    """The columns of the contract's *kind* entity (``primary`` or ``natural``) of an emit."""
+    keys = outcome.resolved.keys
+    entities = () if keys is None else keys.entities
+    return tuple(nfc(held.column) for held in entities if held.kind == kind)
+
+
+def _key_column(column_plan: Any) -> KeyColumn:
+    """What the key policy reads of a planned column."""
+    column, statistics = column_plan.column, column_plan.statistics
+    return KeyColumn(
+        nfc(column.name),
+        column.logical_type.kind,
+        uuid=column.declared_type.strip().lower() in _UUID_TYPES,
+        has_range=statistics.range_min is not None or statistics.range_max is not None,
+        has_bins=statistics.bins is not None,
+    )
+
+
+def _entity_key_of(emit: str, outcome: "EmitOutcome", entities: int) -> KeyRule:
+    """How a history's natural key goes on past its *entities*, or ``FLX-3403`` naming the key.
+
+    Entity ``E + m`` takes the key its layout gives that place, as :func:`key_rule_of` numbers a
+    stream's rows: one STRING or uuid identifier of ``permute/2``, or one INT with neither a range nor
+    bins. A key of several columns, one spread over a range, or one that follows an identifier format
+    (KERNEL-SPEC-2 section 6.4) has no room for a new entity.
+    """
+    natural = _keys_of(outcome, "natural")
+    if len(natural) != 1:
+        raise refuse(
+            emit,
+            ", ".join(map(printable, natural)) or "arrivals",
+            "a history with arrivals needs a natural key of one column, which the next entity takes "
+            "the next value of",
+        )
+    plan = outcome.plan
+    assert plan is not None
+    column_plan = plan.column_plan(natural[0])
+    if column_plan.format is not None:
+        raise refuse(
+            emit,
+            printable(natural[0]),
+            "the history declares arrivals, and a new entity needs a new natural key; this one "
+            "follows an identifier format, whose values are dealt over the entities genesis has; "
+            "take it off the identifiers list or drop arrivals",
+        )
+    driver = None if plan.relations is None else plan.relations.driver(natural[0])
+    layout = getattr(driver, "layout", None)
+    return key_rule(
+        emit,
+        natural,
+        {natural[0]: _key_column(column_plan)},
+        genesis_rows=entities,
+        identifier=layout if isinstance(layout, IdentifierKey) else None,
+    )
+
+
+def _check_arrivals(
+    rule: ContinuedHistory,
+    outcome: "EmitOutcome",
+    pick: HistoryPick,
+    cont: Continuation,
+    simulation: Mapping[str, Any],
+) -> Tuple[Optional[Arrivals], Optional[KeyRule]]:
+    """The arrivals a rule declares and the history's key past ``E``, held to what a new entity needs; ``None`` for none."""
+    if rule.arrivals is None:
+        return None, None
+    parent, keys = pick.entry.parent, outcome.resolved.keys
+    relationships = () if keys is None else keys.relationships
+    link = None if parent is None else parent.relationship
+    if link and any(r.name == link and r.cardinality == "one_to_one" for r in relationships):
+        raise refuse(
+            rule.emit,
+            "arrivals",
+            "the history's parent relationship is one_to_one, and a new entity takes a parent that "
+            "has an entity already",
+        )
+    entity_key = _entity_key_of(rule.emit, outcome, pick.entities)
+    check_arrival_rows(rule.emit, outcome.plan, _keys_of(outcome, "primary"))
+    arrivals = Arrivals(
+        cont,
+        rule.arrivals,
+        entities=pick.entities,
+        multiplier=largest_multiplier(simulation, cont),
+    )
+    return arrivals, entity_key
+
+
 def key_rule_of(emit: str, outcome: "EmitOutcome") -> KeyRule:
     """The key rule of an emit's stream, or ``FLX-3403`` (:func:`~flux_engine.clone.keys.key_rule`).
 
@@ -426,25 +519,15 @@ def key_rule_of(emit: str, outcome: "EmitOutcome") -> KeyRule:
     plan = outcome.plan
     if plan is None:
         raise refuse(emit, None, "the emit is generated from no plan, so it has no key to continue")
-    keys = outcome.resolved.keys
-    entities = () if keys is None else keys.entities
-    primary = tuple(nfc(held.column) for held in entities if held.kind == "primary")
-    natural = tuple(nfc(held.column) for held in entities if held.kind == "natural")
+    primary, natural = _keys_of(outcome, "primary"), _keys_of(outcome, "natural")
     semantics = declared_exposes(outcome.resolved.contract_document).get(emit, {})
     start = window_ends(semantics.get("semantics")).get("start")
     columns = {}
     identifier: Optional[IdentifierKey] = None
     for column_plan in plan.columns:
-        column, statistics = column_plan.column, column_plan.statistics
+        column = column_plan.column
         name = nfc(column.name)
-        uuid = column.declared_type.strip().lower() in _UUID_TYPES
-        columns[name] = KeyColumn(
-            name,
-            column.logical_type.kind,
-            uuid=uuid,
-            has_range=statistics.range_min is not None or statistics.range_max is not None,
-            has_bins=statistics.bins is not None,
-        )
+        columns[name] = _key_column(column_plan)
         if name in primary and column.logical_type.kind is LogicalKind.STRING:
             driver = None if plan.relations is None else plan.relations.driver(column.name)
             if isinstance(driver, IdentifierKey):
@@ -613,6 +696,27 @@ def _layout_rate(pick: Optional[HistoryPick]) -> str:
     return _short(Fraction(pick.rows - pick.entities, pick.entities) / years)
 
 
+def _arrivals_line(emit: str, arrivals: Arrivals, key: KeyRule) -> str:
+    """The rate of new entities, the envelope, and how long the natural key has room for at the envelope."""
+    room = key.room
+    assert room is not None  # an entity's key is an identifier or an INT, never the version key
+    lasts = (
+        "none come"
+        if arrivals.envelope == 0
+        else f"at least {_short(room / arrivals.envelope / YEAR_DAYS)} years at the envelope"
+    )
+    seasons = ""
+    if not arrivals.constant:
+        start = arrivals.cont.horizon
+        mean = arrivals.expected_between(start, start + 365 * arrivals.cont.day) / 365
+        seasons = f" times the seasonal factors ({_short(mean)} a day over the first 365 days)"
+    return (
+        f"continuation: {printable(emit)}: new entities: {_short(arrivals.per_day)} a day{seasons}, "
+        f"drawn under an envelope of {_short(arrivals.envelope)} a day; key room "
+        f"{printable(key.columns[0])} {_room_text(room)} entities, {lasts}"
+    )
+
+
 def _lines_of(checked: CheckedContinuation) -> Tuple[str, ...]:
     lines: List[str] = []
     for held in checked.histories:
@@ -628,6 +732,8 @@ def _lines_of(checked: CheckedContinuation) -> Tuple[str, ...]:
             f"changes per entity-year: {_layout_rate(held.pick)} before G (the layout's mean over "
             f"the window), {_rates_of(held.cont)} after G (the dwell)"
         )
+        if held.arrivals is not None and held.entity_key is not None:
+            lines.append(_arrivals_line(emit, held.arrivals, held.entity_key))
     lines.append(_reach_line(checked.reach))
     return tuple(lines)
 

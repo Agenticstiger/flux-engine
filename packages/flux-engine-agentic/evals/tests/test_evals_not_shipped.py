@@ -17,15 +17,23 @@ def test_the_distribution_takes_only_the_source_folders_package() -> None:
     find = document["tool"]["setuptools"]["packages"]["find"]
     assert find["where"] == ["src"]
     assert find["include"] == ["flux_engine_agentic*"]
-    assert "flux_agentic_evals" not in str(document["tool"]["setuptools"].get("package-data", {}))
+    packed = str(document["tool"]["setuptools"].get("package-data", {}))
+    assert "flux_agentic_evals" not in packed and "flux_agentic_probes" not in packed
 
 
 def test_nothing_adds_the_evals_to_a_source_archive_or_a_dependency_list() -> None:
     document = tomllib.loads((PACKAGE / "pyproject.toml").read_text(encoding="utf-8"))
     assert not (PACKAGE / "MANIFEST.in").exists()
     assert "inspect" not in " ".join(document["project"]["dependencies"]).lower()
-    assert "inspect-ai" not in str(document["project"].get("optional-dependencies", {}))
-    assert "inspect-ai" not in str(document.get("dependency-groups", {}))
+    assert "garak" not in " ".join(document["project"]["dependencies"]).lower()
+    for tool in ("inspect-ai", "garak"):
+        assert tool not in str(document["project"].get("optional-dependencies", {}))
+        assert tool not in str(document.get("dependency-groups", {}))
+
+
+def test_no_dependency_list_or_lock_of_the_engine_names_the_probes_tool() -> None:
+    for name in ("pyproject.toml", "uv.lock"):
+        assert "garak" not in (PACKAGE.parents[1] / name).read_text(encoding="utf-8").lower(), name
 
 
 def test_the_engine_and_the_package_import_nothing_from_the_evals() -> None:
@@ -33,5 +41,5 @@ def test_the_engine_and_the_package_import_nothing_from_the_evals() -> None:
     for folder in (PACKAGE / "src", root / "flux_engine"):
         for path in folder.rglob("*.py"):
             text = path.read_text(encoding="utf-8")
-            assert "flux_agentic_evals" not in text, path
-            assert "inspect_ai" not in text, path
+            for name in ("flux_agentic_evals", "flux_agentic_probes", "inspect_ai", "garak"):
+                assert name not in text, (path, name)

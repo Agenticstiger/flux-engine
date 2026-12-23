@@ -370,6 +370,7 @@ def test_verify_exits_0_for_a_clean_clone_and_reports_its_windows(
     assert "window 1 (ticks 1-3, partial): pass" in text
     assert "privacy receipt: the run pins no profile" in text and "entries: no entries" in text
     assert "not yet checked: the statistical lines" in text
+    assert "the ends of entities that came after" not in text, "no entity comes to this clone"
     assert "the clone holds" in text
     assert "badge: declared numbers only" in text and "badge: verified" not in text
 

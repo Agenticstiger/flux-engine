@@ -10,14 +10,15 @@ The tests pin four things.
   form over the same slice and state directory: the same ``S``, the same ordinal, the same
   blinding value and so the same ``C2``. Forming it asks the store no question, so the
   check counter is untouched.
-* **What leaves.** The list under ``state`` is ``CommittedState.to_document`` to the byte.
-  No record value, no blinding value and no vault field is in the text, and none is in a
-  refusal.
+* **What leaves.** The list under ``state`` is ``CommittedState.to_document`` to the byte, but
+  for the slice, which is named by its keyed digest and never by its path. No record value, no
+  blinding value, no vault field and no path is in the text, and none is in a refusal.
 * **The writer.** It creates a name nobody holds. A file, a directory or a link at the name,
   even a dangling one, is refused and left as it was; a directory is not made; nothing
   half-written is left behind.
-* **The reader.** It knows one format and version, refuses every other, and refuses every
-  hostile or malformed file with ``FLX-5044``, naming the file and the place, never a value.
+* **The reader.** It knows format 1-1-0, which the writer writes, and format 1-0-0, which it
+  still reads. It refuses every other version, and every hostile or malformed file, with
+  ``FLX-5044``, naming the file and the place, never a value.
 """
 
 from __future__ import annotations
@@ -34,25 +35,32 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from flux_engine.concordance.boundary import state_document as module
+from flux_engine.concordance.boundary.consumer import check_owner_signature
 from flux_engine.concordance.boundary.slice import (
     CommittedState,
     SliceReference,
     commitment_c2,
     slice_content_digest,
+    slice_seal,
 )
 from flux_engine.concordance.boundary.state_document import (
+    SLICE_DIGEST_FUNCTION,
     STATE_DOCUMENT_SCHEMA_URL,
+    STATE_DOCUMENT_SCHEMA_URL_1_0_0,
     StateDocumentLimits,
     form_state,
     load_state_document,
+    owner_key_id,
     read_state_document,
     render_state_document,
     state_document,
+    state_signing_payload,
     write_state_document,
 )
 from flux_engine.concordance.boundary.store import BoundaryStore
 from flux_engine.concordance.boundary.vault import BlindingVault
 from flux_engine.concordance.compiler import EXTENSION_TRANSPORT_KEY
+from flux_engine.concordance.record import Ed25519Signer
 from flux_engine.core.errors import FluxError
 from tests.concordance.conftest import build_committed, published_block
 
@@ -61,6 +69,12 @@ pytestmark = pytest.mark.unit
 STAMPED = "2026-09-01T00:00:00.000Z"
 LATER = "2026-10-01T00:00:00.000Z"
 DECLARED = "2026-08-01T12:00:00.000Z"
+
+#: Test key material, made for this module and never a key anything ships with.
+OWNER_SEED = bytes(range(1, 33))
+OTHER_SEED = bytes(range(33, 65))
+#: The seed of the key that signs the published example: 32 bytes of 0x01, an example key.
+EXAMPLE_SEED = b"\x01" * 32
 
 #: A value planted in a field a refusal is about. No refusal may repeat it.
 SECRET = "zz-secret-value-91"
@@ -120,6 +134,14 @@ def slice_uri(tmp_path: Path, rows: List[Dict[str, Any]]) -> str:
 @pytest.fixture()
 def state(block: Dict[str, Any], slice_uri: str, state_dir: Path) -> CommittedState:
     return _form(block, slice_uri, state_dir)
+
+
+def _signer(seed: bytes = OWNER_SEED) -> Ed25519Signer:
+    return Ed25519Signer(private_key=seed, key_id="owner")
+
+
+def _public(seed: bytes) -> bytes:
+    return _signer(seed).public_key
 
 
 def _refused(action: Callable[[], Any]) -> FluxError:
@@ -252,6 +274,26 @@ def test_a_state_formed_by_a_stage_first_is_the_one_written_after(
     assert here.ordinal == stage.ordinal
 
 
+def test_a_state_a_stage_commits_carries_no_keyed_slice_digest_and_a_documents_does(
+    block: Dict[str, Any], rows: List[Dict[str, Any]], slice_uri: str, state_dir: Path
+) -> None:
+    """Only a state formed to be written as a document pays for the keyed digest of its records."""
+    from tests.concordance.conftest import build_compiled
+
+    compiled = build_compiled(block)
+    store = BoundaryStore.for_state_dir(
+        state_dir, max_checks_per_state=compiled.block.budget.max_checks_per_state
+    )
+    stage = store.commit(
+        rows=rows,
+        compiled=compiled,
+        slice_reference=SliceReference(uri=slice_uri, first_line=1, last_line=len(rows)),
+        stamped_at=DECLARED,
+    )
+    assert stage.slice_sealed is None
+    assert _form(block, slice_uri, state_dir).slice_sealed is not None
+
+
 def test_c2_is_the_commitment_to_s_under_the_vaulted_blinding_value(
     block: Dict[str, Any], rows: List[Dict[str, Any]], state_dir: Path, state: CommittedState
 ) -> None:
@@ -334,24 +376,64 @@ def test_a_slice_that_cannot_be_read_keeps_its_own_code(
 # ---------------------------------------------------------------------------
 
 
-def _carried(state: CommittedState) -> Dict[str, Any]:
-    """The committed state's own document without the per-column commitments."""
-    return {key: value for key, value in state.to_document().items() if key != "C1"}
+def _listed(state: CommittedState, *, first: int = 1, last: int = 8) -> Dict[str, Any]:
+    """The committed state's own document, with its slice named by the keyed digest."""
+    listed = state.to_document()
+    listed["slice"] = {
+        "digest": state.slice_sealed,
+        "digestFunction": SLICE_DIGEST_FUNCTION,
+        "firstLine": first,
+        "lastLine": last,
+    }
+    return listed
 
 
-def test_the_list_under_state_is_the_committed_states_own_document_without_c1(
+def test_the_list_under_state_is_the_committed_states_own_document_with_the_slice_by_digest(
     state: CommittedState,
 ) -> None:
     written = json.loads(render_state_document(state))
-    assert written["state"] == _carried(state)
+    assert written["state"] == _listed(state)
     assert set(written) == {"_producer", "_schemaURL", "state"}
     assert written["_schemaURL"] == STATE_DOCUMENT_SCHEMA_URL
-    assert state_document(state)["state"] == _carried(state)
+    assert state_document(state)["state"] == _listed(state)
 
 
-def test_the_committed_states_own_document_is_unchanged(state: CommittedState) -> None:
-    """Leaving a member out of the file changes nothing the fidelity record or a golden reads."""
-    assert set(state.to_document()) == {*_carried(state), "C1"}
+def test_the_column_commitments_are_written_as_the_committed_state_holds_them(
+    state: CommittedState,
+) -> None:
+    written = json.loads(render_state_document(state))["state"]["C1"]
+    assert written == [entry.to_document() for entry in state.c1]
+    assert [entry["column"] for entry in written] == sorted(entry["column"] for entry in written)
+
+
+def test_the_committed_states_own_document_is_unchanged(
+    state: CommittedState, slice_uri: str
+) -> None:
+    """Writing the slice by its digest changes nothing the fidelity record or a golden reads."""
+    own = state.to_document()
+    assert set(own) == {
+        "exposeId",
+        "stateOrdinal",
+        "G",
+        "C1",
+        "C2",
+        "S",
+        "recordCount",
+        "committedAt",
+        "slice",
+    }
+    assert own["slice"] == {"uri": slice_uri, "firstLine": 1, "lastLine": 8}
+    assert state.slice_sealed is not None and state.slice_sealed not in json.dumps(own)
+
+
+def test_a_state_that_was_not_formed_from_its_records_has_no_slice_digest_to_write(
+    state: CommittedState,
+) -> None:
+    from dataclasses import replace
+
+    bare = replace(state, slice_sealed=None)
+    error = _refused(lambda: render_state_document(bare))
+    assert "slice has no digest" in str(error)
 
 
 def test_the_text_is_sorted_ascii_with_one_final_newline(state: CommittedState) -> None:
@@ -366,6 +448,7 @@ def test_the_state_holds_exactly_the_closed_list_of_the_spec(state: CommittedSta
         "exposeId",
         "stateOrdinal",
         "G",
+        "C1",
         "C2",
         "S",
         "recordCount",
@@ -384,7 +467,6 @@ def test_no_blinding_value_and_no_vault_field_is_in_the_text(
     assert vaulted.blinding.hex() not in text
     assert vaulted.blinding.hex().upper() not in text
     document = json.loads(text)
-    document["state"]["slice"].pop("uri")  # the owner's own path: a test directory has a name
     words = ("blinding", "vault", "secret", "checkordinal")
     for string in _walk_strings(document):
         assert not [word for word in words if word in string.lower()], string
@@ -434,12 +516,42 @@ def test_no_identifier_of_any_record_leaves(
         assert identifier not in text
 
 
-def test_the_slice_reference_names_the_file_the_records_were_read_from(
-    state: CommittedState, slice_uri: str
+def test_the_slice_is_named_by_a_keyed_digest_and_the_lines_it_was_read_from(
+    rows: List[Dict[str, Any]], state_dir: Path, state: CommittedState
 ) -> None:
-    """A path is not a record, but it is the owner's: the document says it does name it."""
+    vaulted = BlindingVault.for_state_dir(state_dir).resolve(
+        expose_id=state.expose_id, slice_digest=slice_content_digest(rows), committed_at=STAMPED
+    )
     written = json.loads(render_state_document(state))["state"]["slice"]
-    assert written == {"uri": slice_uri, "firstLine": 1, "lastLine": 8}
+    assert written == {
+        "digest": slice_seal(rows, vaulted.blinding),
+        "digestFunction": SLICE_DIGEST_FUNCTION,
+        "firstLine": 1,
+        "lastLine": 8,
+    }
+    assert written["digest"].startswith("hmac-sha256:")
+
+
+def test_the_slice_digest_is_not_the_plain_digest_a_guess_could_be_put_to(
+    rows: List[Dict[str, Any]], state: CommittedState
+) -> None:
+    """The plain digest of the records is not in the text, nor anything that ends in its hex."""
+    text = render_state_document(state)
+    plain = slice_content_digest(rows)
+    assert plain not in text and plain.split(":", 1)[1] not in text
+
+
+def test_the_digest_of_a_record_set_is_another_under_another_blinding_value(
+    rows: List[Dict[str, Any]],
+) -> None:
+    assert slice_seal(rows, bytes(range(32))) != slice_seal(rows, bytes(range(1, 33)))
+
+
+def test_the_path_of_the_slice_is_not_in_the_text(state: CommittedState, slice_uri: str) -> None:
+    text = render_state_document(state)
+    assert slice_uri not in text
+    assert slice_uri.removeprefix("file://") not in text
+    assert "uri" not in json.loads(text)["state"]["slice"]
 
 
 # ---------------------------------------------------------------------------
@@ -452,6 +564,14 @@ def test_the_document_is_written_to_a_new_name(tmp_path: Path, state: CommittedS
     assert write_state_document(target, state) == target
     assert target.read_text(encoding="utf-8") == render_state_document(state)
     assert sorted(path.name for path in tmp_path.iterdir() if path.name.startswith(".")) == []
+
+
+def test_a_signed_document_is_written_whole_and_the_signature_is_the_owners(
+    tmp_path: Path, state: CommittedState
+) -> None:
+    target = write_state_document(tmp_path / "out.json", state, signer=_signer())
+    assert target.read_text(encoding="utf-8") == render_state_document(state, signer=_signer())
+    assert "signature" in json.loads(target.read_text(encoding="utf-8"))
 
 
 def test_a_name_that_is_taken_is_refused_and_left_as_it_was(
@@ -542,6 +662,29 @@ def _document(state: CommittedState) -> Dict[str, Any]:
     return json.loads(render_state_document(state))
 
 
+def _signed_document(state: CommittedState, seed: bytes = OWNER_SEED) -> Dict[str, Any]:
+    return json.loads(render_state_document(state, signer=_signer(seed)))
+
+
+#: The slice an owner's path named in format 1-0-0.
+OLD_SLICE_URI = "file:///owner/slice.ndjson"
+
+
+def _as_1_0_0(document: Dict[str, Any], uri: str = OLD_SLICE_URI) -> Dict[str, Any]:
+    """A document of format 1-0-0, which no writer writes any more: no ``C1``, the slice by path."""
+    old = copy.deepcopy(document)
+    old["_schemaURL"] = STATE_DOCUMENT_SCHEMA_URL_1_0_0
+    old.pop("signature", None)
+    del old["state"]["C1"]
+    reference = old["state"]["slice"]
+    old["state"]["slice"] = {
+        "uri": uri,
+        "firstLine": reference["firstLine"],
+        "lastLine": reference["lastLine"],
+    }
+    return old
+
+
 def _bytes(document: Any) -> bytes:
     return json.dumps(document).encode("utf-8")
 
@@ -549,7 +692,7 @@ def _bytes(document: Any) -> bytes:
 def test_a_written_document_reads_back_whole(tmp_path: Path, state: CommittedState) -> None:
     target = write_state_document(tmp_path / "out.json", state)
     read = read_state_document(target)
-    assert read.to_document() == _carried(state)
+    assert read.to_document() == _listed(state)
     assert (read.expose_id, read.ordinal, read.g, read.c2) == (
         state.expose_id,
         state.ordinal,
@@ -557,12 +700,80 @@ def test_a_written_document_reads_back_whole(tmp_path: Path, state: CommittedSta
         state.c2,
     )
     assert (read.record_count, read.committed_at) == (state.record_count, state.committed_at)
+    assert read.schema_url == STATE_DOCUMENT_SCHEMA_URL
+    assert read.carries_c1
+    assert read.slice_digest == state.slice_sealed
+    assert read.signature is None
+
+
+def test_a_signed_document_reads_back_with_the_signature_it_was_written_with(
+    tmp_path: Path, state: CommittedState
+) -> None:
+    target = write_state_document(tmp_path / "out.json", state, signer=_signer())
+    read = read_state_document(target)
+    written = json.loads(target.read_text(encoding="utf-8"))
+    assert read.signature == written["signature"]
+    assert read.signature is not None
+    assert read.signature["alg"] == "ed25519"
+    assert read.signature["keyId"] == owner_key_id(_public(OWNER_SEED))
+    assert read.signed_payload == state_signing_payload(written)
+    assert read.to_document() == _listed(state)
+
+
+def test_the_signature_covers_every_other_member_and_verifies_with_the_public_half(
+    state: CommittedState,
+) -> None:
+    read = load_state_document(_bytes(_signed_document(state)))
+    attested = check_owner_signature(read, _public(OWNER_SEED), where="the document")
+    assert attested.key_id == owner_key_id(_public(OWNER_SEED))
+    other = load_state_document(_bytes(_signed_document(state, OTHER_SEED)))
+    _refused_by_the_owner_key(lambda: check_owner_signature(other, _public(OWNER_SEED), where="x"))
+
+
+def _refused_by_the_owner_key(action: Callable[[], Any]) -> None:
+    with pytest.raises(FluxError) as caught:
+        action()
+    assert caught.value.code.code == "FLX-5046"
+
+
+def test_a_document_of_format_1_0_0_is_still_read(state: CommittedState) -> None:
+    """The reader reads the old format; the consumer is what refuses it, later."""
+    old = _as_1_0_0(_document(state))
+    read = load_state_document(_bytes(old), where="the document")
+    assert read.schema_url == STATE_DOCUMENT_SCHEMA_URL_1_0_0
+    assert not read.carries_c1
+    assert read.slice_digest is None and read.signature is None
+    assert (read.expose_id, read.ordinal, read.g, read.c2) == (
+        state.expose_id,
+        state.ordinal,
+        state.g,
+        state.c2,
+    )
+    assert (read.record_count, read.committed_at) == (state.record_count, state.committed_at)
+    assert read.to_document() == old["state"]
+    assert "C1" not in read.to_document()
+    assert read.to_document()["slice"]["uri"] == OLD_SLICE_URI
+
+
+def test_a_document_of_format_1_0_0_is_read_from_a_file(
+    tmp_path: Path, state: CommittedState
+) -> None:
+    path = tmp_path / "old.json"
+    path.write_text(json.dumps(_as_1_0_0(_document(state))), encoding="utf-8")
+    assert read_state_document(path).schema_url == STATE_DOCUMENT_SCHEMA_URL_1_0_0
 
 
 def test_the_view_hands_out_a_copy(state: CommittedState) -> None:
     read = load_state_document(render_state_document(state).encode("utf-8"))
     read.to_document()["S"]["spoiled"] = True
     assert "spoiled" not in read.to_document()["S"]
+
+
+def test_the_view_of_a_document_of_format_1_0_0_prints_no_statistic_either(
+    state: CommittedState,
+) -> None:
+    read = load_state_document(_bytes(_as_1_0_0(_document(state))))
+    assert repr(read) == f"StateDocument(expose_id={state.expose_id!r}, ordinal=1)"
 
 
 def test_the_view_prints_no_statistic(state: CommittedState) -> None:
@@ -573,8 +784,9 @@ def test_the_view_prints_no_statistic(state: CommittedState) -> None:
 @pytest.mark.parametrize(
     "schema_url",
     [
-        "https://agenticstiger.github.io/flux/engine/spec/boundary-state/1-1-0/FluxBoundaryState.json",
+        "https://agenticstiger.github.io/flux/engine/spec/boundary-state/1-2-0/FluxBoundaryState.json",
         "https://agenticstiger.github.io/flux/engine/spec/boundary-state/0-9-0/FluxBoundaryState.json",
+        "https://agenticstiger.github.io/flux/engine/spec/boundary-state/1-1-0/FluxBoundaryState.json ",
         "https://agenticstiger.github.io/flux/engine/spec/boundary-state/1-0-0/FluxBoundaryState.json ",
         "",
         None,
@@ -588,7 +800,7 @@ def test_an_unknown_format_or_version_is_refused(state: CommittedState, schema_u
     assert "_schemaURL" in str(error)
 
 
-def _drop(path: List[str]) -> Callable[[Dict[str, Any]], None]:
+def _drop(path: List[Any]) -> Callable[[Dict[str, Any]], None]:
     def action(document: Dict[str, Any]) -> None:
         node = document
         for key in path[:-1]:
@@ -598,7 +810,7 @@ def _drop(path: List[str]) -> Callable[[Dict[str, Any]], None]:
     return action
 
 
-def _put(path: List[str], value: Any) -> Callable[[Dict[str, Any]], None]:
+def _put(path: List[Any], value: Any) -> Callable[[Dict[str, Any]], None]:
     def action(document: Dict[str, Any]) -> None:
         node = document
         for key in path[:-1]:
@@ -608,13 +820,40 @@ def _put(path: List[str], value: Any) -> Callable[[Dict[str, Any]], None]:
     return action
 
 
+def _columns_out_of_order(document: Dict[str, Any]) -> None:
+    document["state"]["C1"].reverse()
+
+
+def _a_column_twice(document: Dict[str, Any]) -> None:
+    columns = document["state"]["C1"]
+    columns[1] = dict(columns[0])
+
+
+#: What a signature member holds when it is well formed; a mutation spoils one part of it.
+SIGNATURE = {"alg": "ed25519", "keyId": "sha256:" + "0" * 64, "sig": "A" * 86 + "=="}
+
 MUTATIONS: Dict[str, Callable[[Dict[str, Any]], None]] = {
     "no state": _drop(["state"]),
     "no producer": _drop(["_producer"]),
     "producer not text": _put(["_producer"], 4),
     "an unknown envelope member": _put(["extra"], 1),
     "an unknown state member": _put(["state", "records"], []),
-    "a state member this format leaves out": _put(["state", "C1"], []),
+    "no C1": _drop(["state", "C1"]),
+    "C1 empty": _put(["state", "C1"], []),
+    "C1 not a list": _put(["state", "C1"], {"column": "amount"}),
+    "a C1 entry that is not an object": _put(["state", "C1", 0], "amount"),
+    "a C1 entry with a member of its own": _put(["state", "C1", 0, "extra"], 1),
+    "a C1 entry with no column": _drop(["state", "C1", 0, "column"]),
+    "a C1 column that is empty": _put(["state", "C1", 0, "column"], ""),
+    "a C1 entry with no root": _drop(["state", "C1", 0, "root"]),
+    "a C1 root that is not a digest": _put(["state", "C1", 0, "root"], "sha256:abc"),
+    "a C1 root in upper case": _put(["state", "C1", 0, "root"], "sha256:" + "A" * 64),
+    "a C1 leaf count of zero": _put(["state", "C1", 0, "leafCount"], 0),
+    "a C1 leaf count that is text": _put(["state", "C1", 0, "leafCount"], "8"),
+    "a C1 entry with no leaf function": _drop(["state", "C1", 0, "leafFunction"]),
+    "a C1 leaf function that is empty": _put(["state", "C1", 0, "leafFunction"], ""),
+    "C1 out of column order": _columns_out_of_order,
+    "C1 naming a column twice": _a_column_twice,
     "no exposeId": _drop(["state", "exposeId"]),
     "exposeId empty": _put(["state", "exposeId"], ""),
     "no ordinal": _drop(["state", "stateOrdinal"]),
@@ -630,7 +869,34 @@ MUTATIONS: Dict[str, Callable[[Dict[str, Any]], None]] = {
     "no slice": _drop(["state", "slice"]),
     "slice not an object": _put(["state", "slice"], "file:///x"),
     "slice member unknown": _put(["state", "slice", "rows"], 1),
-    "slice uri missing": _drop(["state", "slice", "uri"]),
+    "slice digest missing": _drop(["state", "slice", "digest"]),
+    "slice digest function missing": _drop(["state", "slice", "digestFunction"]),
+    "slice digest that is not text": _put(["state", "slice", "digest"], 7),
+    "slice digest that is a plain sha256": _put(["state", "slice", "digest"], "sha256:" + "0" * 64),
+    "slice digest in upper case": _put(["state", "slice", "digest"], "hmac-sha256:" + "A" * 64),
+    "slice digest that is too short": _put(["state", "slice", "digest"], "hmac-sha256:abc"),
+    "slice digest function of another name": _put(
+        ["state", "slice", "digestFunction"], "hmac-sha512/flux-fidelity-slice-seal/1"
+    ),
+    "slice digest function that is not text": _put(["state", "slice", "digestFunction"], 1),
+    "the slice path of format 1-0-0": _put(["state", "slice", "uri"], OLD_SLICE_URI),
+    "signature that is not an object": _put(["signature"], "ed25519"),
+    "signature with a member of its own": _put(["signature"], {**SIGNATURE, "extra": 1}),
+    "signature with no algorithm": _put(
+        ["signature"], {k: v for k, v in SIGNATURE.items() if k != "alg"}
+    ),
+    "signature of another algorithm": _put(["signature"], {**SIGNATURE, "alg": "rsa"}),
+    "signature with no key id": _put(
+        ["signature"], {k: v for k, v in SIGNATURE.items() if k != "keyId"}
+    ),
+    "signature with a key id that is not a digest": _put(
+        ["signature"], {**SIGNATURE, "keyId": "owner"}
+    ),
+    "signature with no sig": _put(
+        ["signature"], {k: v for k, v in SIGNATURE.items() if k != "sig"}
+    ),
+    "signature that is too short": _put(["signature"], {**SIGNATURE, "sig": "AAAA"}),
+    "signature that is not base64": _put(["signature"], {**SIGNATURE, "sig": "!" * 86 + "=="}),
     "first line zero": _put(["state", "slice", "firstLine"], 0),
     "last before first": _put(["state", "slice", "lastLine"], 0),
     "first after last": _put(["state", "slice", "firstLine"], 99),
@@ -647,7 +913,6 @@ MUTATIONS: Dict[str, Callable[[Dict[str, Any]], None]] = {
     "producer without a scheme": _put(["_producer"], "x"),
     "a statistic with a member of its own": _put(["state", "S", "extra"], 1),
     "properties that are not objects": _put(["state", "S", "properties"], [1]),
-    "slice reference that is not a file URL": _put(["state", "slice", "uri"], "https://x"),
 }
 
 
@@ -657,6 +922,31 @@ def test_a_member_that_is_missing_unknown_or_of_the_wrong_shape_is_refused(
 ) -> None:
     document = _document(state)
     MUTATIONS[name](document)
+    _refused(lambda: load_state_document(_bytes(document), where="the document"))
+
+
+#: What a document of format 1-0-0 may not hold; the reader refuses each, and its schema does.
+OLD_MUTATIONS: Dict[str, Callable[[Dict[str, Any]], None]] = {
+    "a C1 member": _put(["state", "C1"], []),
+    "a signature member": _put(["signature"], SIGNATURE),
+    "the slice digest in place of its path": _put(
+        ["state", "slice", "digest"], "hmac-sha256:" + "0" * 64
+    ),
+    "slice uri missing": _drop(["state", "slice", "uri"]),
+    "slice uri that is not text": _put(["state", "slice", "uri"], 7),
+    "slice uri that is empty": _put(["state", "slice", "uri"], ""),
+    "slice reference that is not a file URL": _put(["state", "slice", "uri"], "https://x"),
+    "an unknown state member": _put(["state", "records"], []),
+    "last before first": _put(["state", "slice", "lastLine"], 0),
+}
+
+
+@pytest.mark.parametrize("name", sorted(OLD_MUTATIONS))
+def test_a_document_of_format_1_0_0_is_held_to_the_members_of_that_format(
+    state: CommittedState, name: str
+) -> None:
+    document = _as_1_0_0(_document(state))
+    OLD_MUTATIONS[name](document)
     _refused(lambda: load_state_document(_bytes(document), where="the document"))
 
 
@@ -729,8 +1019,13 @@ def test_a_slice_that_ends_before_it_starts_is_refused_by_that_rule_alone(
 
 def test_the_text_is_ascii_whatever_the_state_holds() -> None:
     class Stub:
+        slice_sealed = "hmac-sha256:" + "0" * 64
+
         def to_document(self) -> Dict[str, Any]:
-            return {"exposeId": "caf\u00e9\u202e\u0007"}
+            return {
+                "exposeId": "caf\u00e9\u202e\u0007",
+                "slice": {"uri": OLD_SLICE_URI, "firstLine": 1, "lastLine": 1},
+            }
 
     text = render_state_document(Stub())  # type: ignore[arg-type]
     assert text.isascii()
@@ -883,14 +1178,37 @@ def test_no_name_in_the_module_is_the_name_of_the_command_that_uses_it() -> None
 # ---------------------------------------------------------------------------
 
 SPEC = Path(__file__).resolve().parents[2] / "docs" / "spec"
-SCHEMA = json.loads((SPEC / "boundary-state-1-0.schema.json").read_text(encoding="utf-8"))
+SCHEMA = json.loads((SPEC / "boundary-state-1-1.schema.json").read_text(encoding="utf-8"))
+SCHEMA_1_0 = json.loads((SPEC / "boundary-state-1-0.schema.json").read_text(encoding="utf-8"))
 
 
-def test_the_schema_names_the_format_the_reader_knows() -> None:
+def test_the_schema_names_the_format_the_reader_writes() -> None:
     assert SCHEMA["$id"] == STATE_DOCUMENT_SCHEMA_URL
     assert SCHEMA["properties"]["_schemaURL"]["const"] == STATE_DOCUMENT_SCHEMA_URL
-    assert set(SCHEMA["properties"]["state"]["required"]) == set(module._STATE)
+    state = SCHEMA["properties"]["state"]
+    assert set(state["required"]) == set(module._STATE)
+    assert set(state["properties"]) == set(module._STATE)
     assert set(SCHEMA["required"]) == set(module._ENVELOPE)
+    assert set(SCHEMA["properties"]) == set(module._ENVELOPE_SIGNED)
+    assert set(state["properties"]["slice"]["required"]) == set(module._SLICE)
+    assert set(state["properties"]["slice"]["properties"]) == set(module._SLICE)
+    assert set(state["properties"]["C1"]["items"]["required"]) == set(module._COLUMN)
+    assert set(SCHEMA["properties"]["signature"]["required"]) == set(module._SIGNATURE)
+    assert (
+        state["properties"]["slice"]["properties"]["digestFunction"]["const"]
+        == SLICE_DIGEST_FUNCTION
+    )
+    assert SCHEMA["properties"]["signature"]["properties"]["alg"]["const"] == "ed25519"
+
+
+def test_the_schema_of_format_1_0_0_names_the_format_the_reader_still_reads() -> None:
+    assert SCHEMA_1_0["$id"] == STATE_DOCUMENT_SCHEMA_URL_1_0_0
+    assert SCHEMA_1_0["properties"]["_schemaURL"]["const"] == STATE_DOCUMENT_SCHEMA_URL_1_0_0
+    state = SCHEMA_1_0["properties"]["state"]
+    assert set(state["required"]) == set(module._STATE_1_0_0)
+    assert set(state["properties"]["slice"]["required"]) == set(module._SLICE_1_0_0)
+    assert set(SCHEMA_1_0["required"]) == set(module._ENVELOPE)
+    assert set(SCHEMA_1_0["properties"]) == set(module._ENVELOPE)
 
 
 def test_a_document_this_module_writes_validates_against_the_schema(state: CommittedState) -> None:
@@ -898,7 +1216,27 @@ def test_a_document_this_module_writes_validates_against_the_schema(state: Commi
     jsonschema.validate(_document(state), SCHEMA, format_checker=jsonschema.FormatChecker())
 
 
-#: A schema cannot say that one member is not smaller than another; the reader does.
+def test_a_signed_document_this_module_writes_validates_against_the_schema(
+    state: CommittedState,
+) -> None:
+    jsonschema = pytest.importorskip("jsonschema")
+    document = _signed_document(state)
+    assert "signature" in document
+    jsonschema.validate(document, SCHEMA, format_checker=jsonschema.FormatChecker())
+
+
+def test_a_document_of_format_1_0_0_validates_against_the_schema_of_that_format_only(
+    state: CommittedState,
+) -> None:
+    jsonschema = pytest.importorskip("jsonschema")
+    old = _as_1_0_0(_document(state))
+    jsonschema.validate(old, SCHEMA_1_0, format_checker=jsonschema.FormatChecker())
+    assert not jsonschema.Draft202012Validator(SCHEMA).is_valid(old)
+    assert not jsonschema.Draft202012Validator(SCHEMA_1_0).is_valid(_document(state))
+
+
+#: A schema cannot say that one member is not smaller than another, or that a list is in order, or
+#: that a name is not repeated; the reader does.
 NOT_IN_THE_SCHEMA = {
     "first after last",
     "S names another table",
@@ -906,6 +1244,8 @@ NOT_IN_THE_SCHEMA = {
     "more records than lines",
     "table name that is not text",
     "producer without a scheme",
+    "C1 out of column order",
+    "C1 naming a column twice",
 }
 
 
@@ -919,16 +1259,50 @@ def test_a_document_the_reader_refuses_for_its_shape_the_schema_refuses_too(
     assert not jsonschema.Draft202012Validator(SCHEMA).is_valid(document), name
 
 
-def test_the_published_example_is_the_document_the_vectors_state_renders() -> None:
+@pytest.mark.parametrize("name", sorted(OLD_MUTATIONS))
+def test_a_document_of_format_1_0_0_the_reader_refuses_the_schema_of_that_format_refuses_too(
+    state: CommittedState, name: str
+) -> None:
+    jsonschema = pytest.importorskip("jsonschema")
+    document = _as_1_0_0(_document(state))
+    OLD_MUTATIONS[name](document)
+    assert not jsonschema.Draft202012Validator(SCHEMA_1_0).is_valid(document), name
+
+
+def _vectors_state() -> CommittedState:
     from tests.concordance.conftest import build_compiled
 
     vectors = published_block()
-    committed = build_committed(vectors, build_compiled(vectors))
-    text = (SPEC / "boundary-state-1-0-example.json").read_text(encoding="utf-8")
-    assert text == render_state_document(committed)
+    return build_committed(vectors, build_compiled(vectors), seal=True)
+
+
+def test_the_published_example_is_the_document_the_vectors_state_renders() -> None:
+    """Signed with the example key, so the example shows the signature member."""
+    committed = _vectors_state()
+    text = (SPEC / "boundary-state-1-1-example.json").read_text(encoding="utf-8")
+    assert text == render_state_document(committed, signer=_signer(EXAMPLE_SEED))
     jsonschema = pytest.importorskip("jsonschema")
     jsonschema.validate(json.loads(text), SCHEMA, format_checker=jsonschema.FormatChecker())
-    assert load_state_document(text.encode("utf-8")).ordinal == 1
+    read = load_state_document(text.encode("utf-8"))
+    assert read.ordinal == 1 and read.schema_url == STATE_DOCUMENT_SCHEMA_URL
+    check_owner_signature(read, _public(EXAMPLE_SEED), where="the example")
+
+
+def test_the_published_example_of_format_1_0_0_is_still_read_and_still_valid() -> None:
+    text = (SPEC / "boundary-state-1-0-example.json").read_text(encoding="utf-8")
+    jsonschema = pytest.importorskip("jsonschema")
+    jsonschema.validate(json.loads(text), SCHEMA_1_0, format_checker=jsonschema.FormatChecker())
+    read = load_state_document(text.encode("utf-8"))
+    assert read.ordinal == 1 and read.schema_url == STATE_DOCUMENT_SCHEMA_URL_1_0_0
+    assert not read.carries_c1
+
+
+def test_the_published_example_of_format_1_0_0_is_the_old_form_of_the_vectors_state() -> None:
+    """The example is what format 1-0-0 wrote for this state: the path where the digest now is."""
+    committed = _vectors_state()
+    text = (SPEC / "boundary-state-1-0-example.json").read_text(encoding="utf-8")
+    now = json.loads(render_state_document(committed))
+    assert json.loads(text) == _as_1_0_0(now, uri="file:///committed.ndjson")
 
 
 # ---------------------------------------------------------------------------
@@ -1069,6 +1443,24 @@ def test_a_digest_with_anything_after_it_is_refused(
     _refused(lambda: load_state_document(_bytes(document)))
 
 
+@pytest.mark.parametrize("tail", ["\n", "x", " ", "\r\n"])
+@pytest.mark.parametrize(
+    "place",
+    [["state", "slice", "digest"], ["state", "C1", 0, "root"], ["signature", "keyId"]],
+    ids=["slice digest", "column root", "key id"],
+)
+def test_a_slice_digest_a_root_or_a_key_id_with_anything_after_it_is_refused(
+    state: CommittedState, place: List[Any], tail: str
+) -> None:
+    document = _signed_document(state)
+    node: Any = document
+    for key in place[:-1]:
+        node = node[key]
+    node[place[-1]] = node[place[-1]] + tail
+    data = _bytes(document)
+    _refused(lambda: load_state_document(data))
+
+
 def _depth(node: Any) -> int:
     if isinstance(node, dict):
         return 1 + max((_depth(value) for value in node.values()), default=0)
@@ -1200,10 +1592,61 @@ def test_the_properties_of_a_statistic_are_objects(state: CommittedState) -> Non
 @pytest.mark.parametrize(
     "uri", ["javascript:alert(1)", "http://example.org/x", "/tmp/x", "file:/x"]
 )
-def test_the_slice_reference_is_a_file_url(state: CommittedState, uri: str) -> None:
-    document = _document(state)
-    document["state"]["slice"]["uri"] = uri
+def test_the_slice_reference_of_format_1_0_0_is_a_file_url(state: CommittedState, uri: str) -> None:
+    document = _as_1_0_0(_document(state), uri=uri)
     _refused(lambda: load_state_document(_bytes(document)))
+
+
+@pytest.mark.parametrize(
+    "digest",
+    [
+        "javascript:alert(1)",
+        "file:///owner/slice.ndjson",
+        "sha256:" + "0" * 64,
+        "hmac-sha256:" + "0" * 63,
+        "hmac-sha256:" + "0" * 65,
+        "hmac-sha256:" + "g" * 64,
+        "HMAC-SHA256:" + "0" * 64,
+    ],
+)
+def test_the_slice_digest_is_an_hmac_digest_and_nothing_else(
+    state: CommittedState, digest: str
+) -> None:
+    document = _document(state)
+    document["state"]["slice"]["digest"] = digest
+    error = _refused(lambda: load_state_document(_bytes(document)))
+    assert "state.slice.digest" in str(error)
+
+
+def test_a_slice_digest_function_the_reader_does_not_know_is_refused_by_that_rule_alone(
+    state: CommittedState,
+) -> None:
+    document = _document(state)
+    document["state"]["slice"]["digestFunction"] = "hmac-sha256/flux-fidelity-slice-seal/2"
+    error = _refused(lambda: load_state_document(_bytes(document)))
+    assert "state.slice.digestFunction" in str(error)
+
+
+def test_the_column_commitments_are_checked_for_their_shape_and_never_for_their_value(
+    state: CommittedState,
+) -> None:
+    """A consumer cannot recompute ``C1``: the reader checks the shape and the order only."""
+    document = _document(state)
+    document["state"]["C1"][0]["root"] = "sha256:" + "0" * 64
+    read = load_state_document(_bytes(document))
+    assert read.to_document()["C1"][0]["root"] == "sha256:" + "0" * 64
+    document["state"]["C1"][0]["column"] = SECRET
+    error = _refused(lambda: load_state_document(_bytes(document)))
+    assert SECRET not in str(error)
+
+
+def test_a_signature_is_read_only_in_a_document_of_format_1_1_0(state: CommittedState) -> None:
+    signed = _signed_document(state)
+    assert load_state_document(_bytes(signed)).signature == signed["signature"]
+    old = _as_1_0_0(signed)
+    old["signature"] = signed["signature"]
+    error = _refused(lambda: load_state_document(_bytes(old)))
+    assert "document" in str(error)
 
 
 def test_a_lone_surrogate_anywhere_in_the_document_is_refused(state: CommittedState) -> None:

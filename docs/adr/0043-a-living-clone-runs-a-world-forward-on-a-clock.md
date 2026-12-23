@@ -724,3 +724,60 @@ says of them.
   expected path, divergence along entity paths, and entries on dwell and on length rates.
 - **Not changed.** No tick, leaf, head, plan or run digest, and no error code. No digest, receipt or badge covers the
   statistics; the badge follows the report's result, as it does for every line.
+
+## Amendment of 2026-12-22, later: arrivals
+
+- **Status.** Section 2's new entities and section 7's envelope are built. A history's continuation entry may declare
+  `arrivals: {perDay, month, dayOfWeek, hourOfWeek}`, `perDay` a decimal string and the factors those of a `rates` entry
+  (ADR 0025 section 2). The rate at an instant is `perDay` times the factors there. A clone's population can then grow; the
+  consequence above that it can only shrink holds for a history that declares none. KERNEL-SPEC-2 section 8.8 states the
+  draws, and `flux_engine/clone/arrivals.py` holds them.
+- **How a candidate is drawn.** Candidates are numbered from 0 on a path of their own, `arrive`. Each has a gap to the
+  one before (an exponential at the envelope, in whole milliseconds), a thinning test, a pick for its parent and its first
+  levels, all addressed by its number and none by a tick. A candidate that is kept is entity `E + m`.
+- **The envelope** is `perDay` times the product of each factor's own largest weight, times the high end of `times` that
+  `spec.clone.open` gives `<exposeId>.arrivals.perDay`. The product of the largest weights is taken even where they never
+  fall on one instant: it is one number read from the declaration, at the price of more candidates that are not kept.
+- **The key in `open`.** With `arrivals` declared, its `times` sets the envelope, and so which entities come. The envelope
+  cannot widen later without moving every candidate, so the key must state its largest multiplier: a bound with no `times`
+  is refused (`klPerWindow` alone lets a multiplier pass 1 and names no end), as is one that cannot be read, and one with a `by`,
+  since what a group means for an entity that is not there yet is not decided. Any other key at or under `<exposeId>.arrivals`
+  is refused as well: opening a factor later would widen the envelope of clones already started. `klPerWindow` beside `times` is fine. An entry on
+  it is still refused, as before: an entry that changes the rate is later work, and the envelope is fixed now so that it will move
+  no clone started today. With no `arrivals` declared the key does what it did: nothing, and `entry add` says the engine
+  does not change it. Such a clone keeps its bytes.
+- **A new entity's row.** The natural key goes on from its layout, so it must be a STRING or uuid identifier or an INT with
+  no range and no bins; the built-in demo world's key is spread over a range, and it takes no arrivals. A key that follows an identifier format (ADR 0030) is refused with
+  `arrivals`, by name: its values are dealt over the entities genesis has. An entity past the
+  room of that key is refused (`FLX-3403`) at the tick it comes in, whether or not the tick writes an event of it. The parent is the parent of a recorded
+  entity picked uniformly, so parents keep their shares in expectation; the `children` a parent declares lay out genesis and do
+  not bound what comes after, and a `one_to_one` parent is refused. The other columns are drawn at row `N + m` of the
+  history's emit. That number addresses drawn cells and nothing else. A row the history's versions table gains, a new entity's
+  first version or any later version, takes its surrogate key from row `N + p`, `p` its place among the inserts: two
+  numbers, which differ as soon as a candidate is not kept or an older entity changes. What cannot be drawn from that row alone is refused at `plan`, by name.
+- **`plan`** prints the rate, with seasonal factors its mean over the first 365 days too, the envelope, and how long the natural key has room for at the envelope.
+- **Checkpoints.** The header's `arrivalCursor` is the number of candidates, kept or not, by the tick's end, over every
+  continued history an events emit reads. A resume draws the gaps again from the seed and refuses (`FLX-3409`) a header that says another
+  number, a body that does not name exactly the entities that came, and a cursor that has one arrive at another time or in
+  another state. This replaces what the amendments of 2026-12-01 and 2026-12-17 say of `arrivalCursor`.
+- **Verify.** Every tick is regenerated, so an arrival that is missing, added, moved or altered fails the record line. In
+  the window lines, an entity whose first version opens in the window must have one `c`, with nothing before it; a `c`
+  of any other entity is a row no change made, and fails, as before. A failing new entity is named by its ordinal, `E` or
+  more. Of the statistical lines, `transitions` scores the changes of new entities with everyone else's, since they are draws of the
+  same rows. `ends` follows the entities at `G` alone: the end of a new entity is neither counted nor expected, so the line stays true
+  but says nothing of them, and `notYetChecked` names those ends for a clone with `arrivals`. The check of a window's number of arrivals against its rate, and of the population against its expected path, is
+  not built; `Arrivals.expected_between` gives the expected number exactly.
+- **Export.** `clone export` refuses a clone whose history declares `arrivals`, by name. An export builds each
+  entity's versions on its recorded rows, and a new entity has none; writing them, with the keys of rows `N + p`, is later work. `clone fork` carries them.
+- **What is bounded.** The envelope is at most a million candidates a day, and a tick expects at most a million (`FLX-3406`).
+- **What it costs.** A resume draws the gaps again from `G`, in chunks that are not kept: about 0.6 seconds for a year at
+  1,000 candidates a day, and about half a minute for a year at the largest envelope, a million a day, scaled from 20 days.
+  That is the gaps alone. The entities cost more, since each one is held in memory and takes its own steps: 30 daily ticks at 1,000
+  new entities a day, 30,024 entities and 49,329 rows, took 14 seconds at best and up to 50 on a machine in use. At a million
+  a day, three daily ticks had not finished after two minutes. The bounds above are not a promise that a rate is practical.
+- **Threat rows.** C1: a header, a body or a cursor whose arrivals are not the seed's is refused, and `resume --from
+  genesis` goes past it (`tests/clone/test_arrivals_clone.py`). C4: the entities are the same at any tick size. C7: the bounds above.
+- **Borrowed.** Thinning is Lewis and Shedler's (Naval Research Logistics Quarterly 26(3), 1979), as ADR 0025 uses it.
+  Addressing each draw by the event it is for follows Klein et al. (arXiv 2409.02086). Ciw 3.2.6 and Starsim 4.0.6 draw a number of arrivals for each
+  interval or step, which would make an arrival depend on how time is cut, so this departs from them.
+- **Not changed.** A clone with no `arrivals`: no draw, row, leaf, head, checkpoint or plan digest moves. No new error code.

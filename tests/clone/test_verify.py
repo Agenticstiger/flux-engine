@@ -148,6 +148,7 @@ def test_the_report_keeps_its_list_of_what_it_does_not_check_yet(
         assert what in held
     assert "entries on dwell and on length rates" in held
     assert document["notYetChecked"] == list(verify_module.NOT_YET_CHECKED)
+    assert verify_module.ENDS_OF_NEW_ENTITIES not in held, "no entity comes to this clone"
 
 
 def _receipt_says(monkeypatch: pytest.MonkeyPatch, status: str, digest: Any = None) -> None:

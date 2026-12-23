@@ -20,7 +20,16 @@ from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 import yaml
 
 from flux_engine.clone import CONTINUATION_KEY
-from tests.stages._fleet import CONTRACT, HISTORY, NAMESPACE, bundle, repin, run_bundle, with_range
+from tests.stages._fleet import (
+    CONTRACT,
+    HISTORY,
+    NAMESPACE,
+    VISIT,
+    bundle,
+    repin,
+    run_bundle,
+    with_range,
+)
 
 EVENTS = "vehicle_change"
 BLOCK = {"histories": [{"emit": HISTORY, "dwell": {"mean": "20", "open": "0.1"}}]}
@@ -167,6 +176,32 @@ def events_key_type(kind: str) -> Dict[str, Any]:
     return key_type(EVENTS, "event_id", kind)
 
 
+def second_events_emit(name: str) -> Dict[str, Any]:
+    """A copy of the events emit under *name*: in the contract, the emits and the events list."""
+
+    def contract(document: Dict[str, Any]) -> None:
+        for item in list(document["exposes"]):
+            if item["exposeId"] == EVENTS:
+                document["exposes"].append({**copy.deepcopy(item), "exposeId": name})
+
+    def simulation(document: Dict[str, Any]) -> None:
+        flux = document["extensions"][NAMESPACE]
+        flux["emits"][name] = copy.deepcopy(flux["emits"][EVENTS])
+        for entry in list(flux["events"]):
+            if entry["emit"] == EVENTS:
+                flux["events"].append({**copy.deepcopy(entry), "emit": name})
+        document["spec"]["emits"].append(
+            {
+                **copy.deepcopy(
+                    next(e for e in document["spec"]["emits"] if e["exposeId"] == EVENTS)
+                ),
+                "exposeId": name,
+            }
+        )
+
+    return {"contract": contract, "simulation": simulation}
+
+
 def events_column(
     name: str, kind: str, statistics: Dict[str, Any], *, hidden: bool = False
 ) -> Dict[str, Any]:
@@ -225,3 +260,36 @@ def tracked_model() -> Dict[str, Any]:
     levels = ("sedan", "van", "truck")
     transitions = {level: {other: "0.5" for other in levels if other != level} for level in levels}
     return {"history": {"tracked": [{"column": "model", "transitions": transitions}]}}
+
+
+def gains(per_day: str = "0.8", **more: Any) -> Dict[str, Any]:
+    """The tracked history with new entities at *per_day* (and the factors in *more*), and a key with room for them.
+
+    The fixture's ``vehicle_id`` is spread over a declared range, which has no room for another
+    entity, so its statistics are dropped from the three emits that hold it. The events emit also
+    carries the vehicle's depot and the day it was commissioned: a new vehicle's row has both.
+    Pass it as ``build(..., **gains())``.
+    """
+
+    def simulation(document: Dict[str, Any]) -> None:
+        flux = document["extensions"][NAMESPACE]
+        for name, other in ((HISTORY, "commissioned_on"), (EVENTS, "changed_at"), (VISIT, "cost")):
+            fidelity = flux["emits"][name]["fidelity"]
+            fidelity["columns"].pop("vehicle_id", None)
+            fidelity["properties"][0]["column"] = other
+        flux["emits"][EVENTS]["fidelity"]["columns"].update(
+            depot_id={"range": {"min": "1", "max": "50"}},
+            commissioned_on={"range": {"min": "2023-01-01", "max": "2025-12-31"}},
+        )
+        entry = flux[CONTINUATION_KEY]["histories"][0]
+        entry["arrivals"] = {"perDay": per_day, **more}
+
+    def contract(document: Dict[str, Any]) -> None:
+        for item in document["exposes"]:
+            if item["exposeId"] == EVENTS:
+                item["contract"]["schema"] += [
+                    {"name": "depot_id", "type": "INT", "required": True},
+                    {"name": "commissioned_on", "type": "DATE", "required": True},
+                ]
+
+    return {**tracked_model(), "simulation": simulation, "contract": contract}

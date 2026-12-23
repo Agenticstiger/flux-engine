@@ -419,7 +419,10 @@ def component_mismatches(
 
 
 def require_known_slice_exposes(
-    receipt: Mapping[str, Any], committed_slice: Mapping[str, str]
+    receipt: Mapping[str, Any],
+    committed_slice: Mapping[str, str],
+    *,
+    flag: str = "--committed-slice",
 ) -> None:
     """Refuse (``FLX-2111``) a ``--committed-slice`` naming an expose the run has no emit for.
 
@@ -432,7 +435,37 @@ def require_known_slice_exposes(
     known = sorted(receipt.get("emits", {}))
     unknown = sorted(set(committed_slice) - set(known))
     if unknown:
-        raise UnknownCommittedSliceExpose(unknown=unknown, known=known)
+        raise UnknownCommittedSliceExpose(unknown=unknown, known=known, flag=flag)
+
+
+def require_one_source_per_expose(
+    committed_slice: Mapping[str, str],
+    boundary_state: Mapping[str, str],
+    *,
+    trust_owner_key: Optional[bytes] = None,
+) -> None:
+    """Refuse (``FLX-5046``) an expose given both a committed slice and a state document.
+
+    The two are two references for one comparison, the owner's records and the owner's document,
+    and a check takes one; which to believe is the caller's to say, never this stage's to pick.
+    An owner key given with no document is refused too: it would check nothing, and a caller who
+    passed it would take the result for a checked one.
+    """
+    from flux_engine.concordance.errors import FLX_5046
+
+    both = sorted(set(committed_slice) & set(boundary_state))
+    if both:
+        raise FluxError(
+            FLX_5046,
+            f"{', '.join(both)} given both --committed-slice and --boundary-state; "
+            "give one of them for each table",
+        )
+    if trust_owner_key is not None and not boundary_state:
+        raise FluxError(
+            FLX_5046,
+            "--trust-owner-key checks the signature of a --boundary-state document, and none "
+            "was given; give the owner's document with it, or leave the key out",
+        )
 
 
 def _decoded_rows(emit_path: Path, expose_id: str) -> Tuple[List[List[Any]], List[str]]:
@@ -1765,21 +1798,22 @@ def shape_report(
 def _not_checked(expose_id: str, pinned: Optional[str]) -> Dict[str, Any]:
     """An emit's fidelity leg when nothing was handed over to check it against.
 
-    The detail names the flag that turns it into a result: ``--committed-slice``,
-    and ``--profile`` too when the run's plan pins one.
+    The detail names the flags that turn it into a result: ``--committed-slice``, or the
+    owner's document as ``--boundary-state``, and ``--profile`` too when the run's plan pins one.
     """
     if pinned is None:
         return {
             "status": "declared, not checked",
             "detail": "declares a fidelity block; pass --committed-slice "
-            f"{expose_id}=file://<path> to run the check",
+            f"{expose_id}=file://<path>, or the owner's state document as --boundary-state "
+            f"{expose_id}=<file>, to run the check",
         }
     return {
         "status": "declared, not checked",
         "detail": (
             f"declares a fidelity block, and this run's plan pins profile {pinned}; "
-            f"pass that profile with --profile, or --committed-slice "
-            f"{expose_id}=file://<path>, to run the check"
+            f"pass that profile with --profile, --committed-slice "
+            f"{expose_id}=file://<path>, or --boundary-state {expose_id}=<file>, to run the check"
         ),
     }
 
@@ -2222,6 +2256,9 @@ def _fidelity_leg(
     self_attested: bool = False,
     against: Optional["ProfileLegs"] = None,
     max_slice_bytes: Optional[int] = None,
+    boundary_state: Optional[Mapping[str, str]] = None,
+    trust_owner_key: Optional[bytes] = None,
+    remembered: Optional[List[Any]] = None,
 ) -> Dict[str, Any]:
     """Each emit's fidelity check: against its committed slice, else against the pinned profile.
 
@@ -2235,7 +2272,20 @@ def _fidelity_leg(
             outcomes[expose_id] = {"status": "not declared"}
             continue
         slice_uri = committed_slice.get(expose_id)
-        if slice_uri is not None:
+        document_path = (boundary_state or {}).get(expose_id)
+        if document_path is not None:
+            outcome = (against or ProfileLegs()).also(
+                expose_id,
+                _run_fidelity_check(
+                    layout,
+                    expose_id,
+                    None,
+                    document_path=document_path,
+                    trust_owner_key=trust_owner_key,
+                    remembered=remembered,
+                ),
+            )
+        elif slice_uri is not None:
             outcome = (against or ProfileLegs()).also(
                 expose_id,
                 _run_fidelity_check(layout, expose_id, slice_uri, max_slice_bytes=max_slice_bytes),
@@ -2272,8 +2322,21 @@ _UNDECLARED_COMMITMENT_TIME = "2026-01-01T00:00:00.000Z"
 
 
 def _run_fidelity_check(
-    layout: RunLayout, expose_id: str, slice_uri: str, *, max_slice_bytes: Optional[int] = None
+    layout: RunLayout,
+    expose_id: str,
+    slice_uri: Optional[str],
+    *,
+    max_slice_bytes: Optional[int] = None,
+    document_path: Optional[str] = None,
+    trust_owner_key: Optional[bytes] = None,
+    remembered: Optional[List[Any]] = None,
 ) -> Dict[str, Any]:
+    """One emit compared with the owner's slice, or with the owner's state document.
+
+    With *document_path* the state is the document's, checked against this run's own declarations
+    before anything is compared (:func:`~flux_engine.concordance.boundary.consumer.state_from_document`),
+    and its age is measured against this host's clock, so ``budget.maxStateAge`` is a real check.
+    """
     from flux_engine.concordance.boundary.slice import read_slice
     from flux_engine.concordance.boundary.store import BoundaryStore
     from flux_engine.concordance.compiler import compile_fidelity
@@ -2304,6 +2367,11 @@ def _run_fidelity_check(
             "detail": declared.reason,
         }
 
+    if document_path is not None:
+        return _run_document_check(
+            layout, expose_id, attestation, compiled, document_path, trust_owner_key, remembered
+        )
+    assert slice_uri is not None
     rows, reference = read_slice(
         slice_uri,
         maximum=compiled.block.records.maximum,
@@ -2354,6 +2422,115 @@ def _run_fidelity_check(
         ],
         **_slice_detail(evaluation),
     }
+
+
+def read_document_state(
+    state_dir: Path,
+    compiled: Any,
+    document_path: str,
+    trust_owner_key: Optional[bytes],
+) -> Any:
+    """The owner's state document at *document_path*, read and checked as ``verify`` and ``ship`` do.
+
+    Read strictly (``FLX-5044``), checked against *compiled* (``FLX-5011``, ``FLX-5046``), its
+    signature checked against *trust_owner_key* when one is given, and held against the consumer's
+    ledger under *state_dir* (an older state of the same owner and table is refused). The caller
+    remembers it there once its own checks passed.
+    """
+    from flux_engine.concordance.boundary.consumer import (
+        ConsumerLedger,
+        OwnerAttestation,
+        check_owner_signature,
+        state_from_document,
+    )
+    from flux_engine.concordance.boundary.state_document import read_state_document
+
+    document = read_state_document(document_path)
+    where = f"the state document for {compiled.block.expose_id!r}"
+    attestation = (
+        check_owner_signature(document, trust_owner_key, where=where)
+        if trust_owner_key is not None
+        else OwnerAttestation()
+    )
+    state = state_from_document(document, compiled, where=where, attestation=attestation)
+    ConsumerLedger.for_state_dir(state_dir).refuse_stale(state, where=where)
+    return state
+
+
+def state_age_check(
+    committed_at_ms: int, now_ms: int, max_age_ms: Optional[int]
+) -> Tuple[bool, str]:
+    """Whether a document's state dated *committed_at_ms* is fresh at *now_ms*, and the sentence.
+
+    A time ahead of *now_ms* by no more than
+    :data:`~flux_engine.concordance.boundary.consumer.CLOCK_SKEW_ALLOWANCE_MS` counts as age zero;
+    further ahead, the state is refused as dated in the future. The gate of ``ship`` decides the
+    same way (:func:`~flux_engine.concordance.gate.run_gate`'s ``future_allowance_ms``).
+    """
+    from flux_engine.concordance.boundary.consumer import CLOCK_SKEW_ALLOWANCE_MS
+    from flux_engine.concordance.gate import measured_age
+
+    return measured_age(
+        committed_at_ms, now_ms, max_age_ms, future_allowance_ms=CLOCK_SKEW_ALLOWANCE_MS
+    )
+
+
+def _run_document_check(
+    layout: RunLayout,
+    expose_id: str,
+    attestation: Mapping[str, Any],
+    compiled: Any,
+    document_path: str,
+    trust_owner_key: Optional[bytes],
+    remembered: Optional[List[Any]] = None,
+) -> Dict[str, Any]:
+    """The document flow of :func:`_run_fidelity_check`: no store, the owner's ordinal, this clock.
+
+    A document whose leg did not fail joins *remembered*, which :func:`verify` hands to the
+    consumer's ledger only once its verdict passed.
+    """
+    import time
+
+    from flux_engine.concordance.verifier import ClearStatistic
+
+    state = read_document_state(layout.state_dir, compiled, document_path, trust_owner_key)
+    emitted_rows, decode_problems = _decoded_rows(layout.emit_path(expose_id), expose_id)
+    if decode_problems:
+        return _failed_before_comparing("; ".join(decode_problems))
+    try:
+        synthetic_rows = packed_emit(attestation, expose_id, emitted_rows).as_mappings()
+    except FluxError as error:
+        return _failed_before_comparing(str(error))
+    evaluation = ClearStatistic(
+        compiled=compiled, committed=state, synthetic_rows=synthetic_rows
+    ).evaluate()
+    fresh, age_detail = state_age_check(
+        state.committed_at_ms,
+        time.time_ns() // 1_000_000,
+        compiled.block.budget.max_state_age_ms,
+    )
+    refused = {refusal.property_id for refusal in evaluation.refusals}
+    status = _fidelity_status(evaluation)
+    outcome: Dict[str, Any] = {
+        "status": status if fresh else "failed",
+        "refusals": [refusal.to_document() for refusal in evaluation.refusals],
+        "outside": [
+            _outside_document(entry, refused=entry.property_id in refused)
+            for entry in evaluation.outside
+        ],
+        "stateDocument": {
+            "stateOrdinal": state.ordinal,
+            "documentDigest": state.document_digest,
+            "ownerAttestation": state.attestation.to_document(),
+            "age": age_detail,
+        },
+        **_slice_detail(evaluation),
+    }
+    if not fresh:
+        outcome["detail"] = age_detail
+    if outcome["status"] != "failed" and remembered is not None:
+        remembered.append(state)
+    return outcome
 
 
 def _slice_detail(evaluation: "FidelityEvaluation") -> Dict[str, Any]:
@@ -2748,6 +2925,8 @@ def verify(
     reason: Optional[str] = None,
     committed_slice: Optional[Dict[str, str]] = None,
     max_slice_bytes: Optional[int] = None,
+    boundary_state: Optional[Dict[str, str]] = None,
+    trust_owner_key: Optional[bytes] = None,
     vectors_path: Optional[Union[str, Path]] = None,
     allow_declared_baseline_drift: bool = False,
     signing_key: Optional[bytes] = None,
@@ -2801,6 +2980,13 @@ def verify(
     *jobs* is how many processes may read the run's emits at once (each emit is decoded, its
     rows checked and its shape counted in one worker); it never changes a verdict or a byte.
 
+    *boundary_state* maps an expose to the owner's state document (``--boundary-state``), compared
+    with in place of the owner's records; an expose takes a slice or a document, never both
+    (``FLX-5046``). The document is read strictly, checked against this run's own declarations,
+    its signature checked against *trust_owner_key* (the owner's 32-byte raw ed25519 public key)
+    when one is given, and its age measured against this host's clock
+    (:func:`read_document_state`).
+
     Each ``--committed-slice`` is opened as a regular file only, never a link, a pipe, a device or
     a directory, and no more than *max_slice_bytes* of it are read (64 MiB when ``None``); a line
     that names a key twice is refused (``FLX-5035``,
@@ -2849,6 +3035,11 @@ def verify(
     refused = _require_known_slices(loaded.receipt, committed_slice or {})
     if refused is not None:
         return refused
+    refused = _require_documents(
+        loaded.receipt, committed_slice or {}, boundary_state or {}, trust_owner_key
+    )
+    if refused is not None:
+        return refused
     # Leg 0b. The bundle argument is the one the run was produced from.
     refused = _require_bundle_unmoved(bundle_directory, loaded)
     if refused is not None:
@@ -2878,6 +3069,8 @@ def verify(
         run_id=run_id,
         committed_slice=committed_slice or {},
         max_slice_bytes=max_slice_bytes,
+        boundary_state=boundary_state or {},
+        trust_owner_key=trust_owner_key,
         vectors_path=vectors_path,
         signing_key=signing_key,
         trust_key=trust_key,
@@ -2902,7 +3095,48 @@ def verify(
     if statement is not None:
         # The statement passed every rule; a reader still says what limits it (section 5).
         result._artifacts["statement"] = {"verified": True, "notes": statement_notes}
+    if result.exit_code == 0 and legs.remembered:
+        refused = _remember_documents(loaded.layout.state_dir, legs.remembered)
+        if refused is not None:
+            return refused
     return _with_note(result, written_note)
+
+
+def _require_documents(
+    receipt: Mapping[str, Any],
+    committed_slice: Dict[str, str],
+    boundary_state: Dict[str, str],
+    trust_owner_key: Optional[bytes],
+) -> Optional[StageResult]:
+    """Step 2b: every ``--boundary-state`` names an emit of the run, each table takes one source,
+    and an owner key comes with a document (each a usage error, exit 2)."""
+    refused = _require_known_slices(receipt, boundary_state, flag="--boundary-state")
+    if refused is not None:
+        return refused
+    try:
+        require_one_source_per_expose(
+            committed_slice, boundary_state, trust_owner_key=trust_owner_key
+        )
+    except FluxError as error:
+        return _refused(error, exit_code=2)
+    return None
+
+
+def _remember_documents(state_dir: Path, states: Sequence[Any]) -> Optional[StageResult]:
+    """Remember each owner's document this verify checked, or the refusal of one (``FLX-5046``).
+
+    Only a verify whose verdict passed gets here, so a verify that fails, on a document's leg or
+    any other, leaves the consumer's ledger as it was.
+    """
+    from flux_engine.concordance.boundary.consumer import ConsumerLedger
+
+    ledger = ConsumerLedger.for_state_dir(state_dir)
+    try:
+        for state in states:
+            ledger.remember(state, where=f"the state document for {state.expose_id!r}")
+    except FluxError as error:
+        return _refused(error)
+    return None
 
 
 def _refused(error: FluxError, *, exit_code: int = 1) -> StageResult:
@@ -3044,11 +3278,14 @@ def _require_statement(
 
 
 def _require_known_slices(
-    receipt: Mapping[str, Any], committed_slice: Dict[str, str]
+    receipt: Mapping[str, Any],
+    committed_slice: Dict[str, str],
+    *,
+    flag: str = "--committed-slice",
 ) -> Optional[StageResult]:
     """Step 2: every ``--committed-slice`` key names an emit of the run (see ``require_known_slice_exposes``)."""
     try:
-        require_known_slice_exposes(receipt, committed_slice)
+        require_known_slice_exposes(receipt, committed_slice, flag=flag)
     except FluxError as error:
         return _refused(error, exit_code=2)
     return None
@@ -3366,6 +3603,9 @@ class _Legs:
     #: The first refusal's code when refusals are the only failure of every leg here
     #: (:func:`_refusal_code`); :func:`_verdict_code` ranks it below a golden regression.
     refusal_code: Optional[str]
+    #: The owner's documents whose leg did not fail, remembered in the consumer's ledger only once
+    #: the verdict passed (:func:`_remember_documents`).
+    remembered: Tuple[Any, ...] = ()
 
 
 def _run_legs(
@@ -3377,6 +3617,8 @@ def _run_legs(
     run_id: str,
     committed_slice: Dict[str, str],
     max_slice_bytes: Optional[int],
+    boundary_state: Dict[str, str],
+    trust_owner_key: Optional[bytes],
     vectors_path: Optional[Union[str, Path]],
     signing_key: Optional[bytes],
     trust_key: Optional[bytes],
@@ -3461,6 +3703,7 @@ def _run_legs(
             ),
         )
     against = against.settled()
+    remembered: List[Any] = []
     fidelity_outcomes = _fidelity_leg(
         layout,
         receipt,
@@ -3469,6 +3712,9 @@ def _run_legs(
         self_attested=self_attested,
         against=against,
         max_slice_bytes=max_slice_bytes,
+        boundary_state=boundary_state,
+        trust_owner_key=trust_owner_key,
+        remembered=remembered,
     )
     fidelity_failed = [
         expose_id
@@ -3515,6 +3761,7 @@ def _run_legs(
         scorecard_failures=scorecard_failures,
         queries=queries,
         legs_ok=legs_ok,
+        remembered=tuple(remembered),
         error_code=RunArtifactsMoved(components=()).code.code if artifact_mismatches else None,
         min_children_code=(
             FLX_2124.code

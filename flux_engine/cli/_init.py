@@ -21,7 +21,7 @@ import sys
 from dataclasses import dataclass, replace
 from importlib import metadata
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import unquote, urlparse
 
 from flux_engine.api.stages import StageResult
@@ -770,6 +770,8 @@ class _AuthorRequest:
     window: Optional[Tuple[str, str]] = None
     history: Optional[Any] = None
     clone: bool = False
+    #: The histories ``--clone`` goes on with, once they are known (:func:`_without_formats`).
+    continued: FrozenSet[str] = frozenset()
 
 
 def _authored(asked: _AuthorRequest, overlay: Optional[Any]) -> Any:
@@ -791,6 +793,7 @@ def _authored(asked: _AuthorRequest, overlay: Optional[Any]) -> Any:
                 _maybe_path(asked.consumers),
                 asked.window,
                 asked.history,
+                asked.continued,
             )
         )
     except (AuthorError, FluxError, OSError) as error:
@@ -892,7 +895,7 @@ def run_author(directory: str, asked: _AuthorRequest) -> StageResult:
         declared = _clone_declared(bundle, asked)
         if isinstance(declared, StageResult):
             return declared
-        bundle = replace(bundle, files=declared.files)
+        bundle = replace(declared.bundle, files=declared.files)
     request = _request_path(directory, bundle)
     try:
         names = write_project(Path(directory), lambda: bundle.files)
@@ -911,6 +914,8 @@ def run_author(directory: str, asked: _AuthorRequest) -> StageResult:
 class _CloneDeclared:
     """The block ``--clone`` wrote: the files that hold it, what it continues and what it left out."""
 
+    #: The bundle as written without the block, a format no clone can continue left off its lists.
+    bundle: Any
     files: Tuple[Any, ...]
     candidates: Tuple[Any, ...]
     left: Tuple[Any, ...]
@@ -929,10 +934,17 @@ def _clone_declared(bundle: Any, asked: _AuthorRequest) -> Any:
     from flux_engine.core.errors import FluxError
     from flux_engine.seam.coverage import printable
 
-    simulation = _simulation_document(bundle)
     try:
-        derived = derive_continuation(simulation)
-        kept, refused = check_by_plan(bundle.files, derived.candidates, Path(asked.profile))
+        derived = derive_continuation(_simulation_document(bundle))
+        cloned = _without_formats(bundle, asked, derived.candidates)
+        if isinstance(cloned, StageResult):
+            return cloned
+        kept, refused = check_by_plan(cloned.files, derived.candidates, Path(asked.profile))
+        if kept and refused:
+            # A history that is not continued follows its formats, as init without --clone writes it.
+            cloned = _without_formats(bundle, asked, kept)
+            if isinstance(cloned, StageResult):
+                return cloned
     except ValueError as error:
         return StageResult(stage="init", exit_code=1, stderr=f"init: {printable(str(error))}")
     except (FluxError, OSError) as error:
@@ -962,9 +974,22 @@ def _clone_declared(bundle: Any, asked: _AuthorRequest) -> Any:
             error_code=left[0].code if left else "FLX-3403",
         )
     members = [held.member for held in kept]
-    files = with_block(bundle.files, members)
-    _require_block_only(simulation, replace(bundle, files=files), members)
-    return _CloneDeclared(files=files, candidates=tuple(kept), left=tuple(left))
+    files = with_block(cloned.files, members)
+    _require_block_only(_simulation_document(cloned), replace(cloned, files=files), members)
+    return _CloneDeclared(bundle=cloned, files=files, candidates=tuple(kept), left=tuple(left))
+
+
+def _without_formats(bundle: Any, asked: _AuthorRequest, candidates: Sequence[Any]) -> Any:
+    """The bundle authored for a clone of *candidates*, or the refusal to report.
+
+    A format's values are dealt over the rows one run has, so a clone has none for a later row, and
+    ``plan`` refuses a listed column of a table it goes on with. The bundle is authored again with
+    those histories named, and only when it lists a format: every other bundle is the one given.
+    """
+    namespace = (_simulation_document(bundle).get("extensions") or {}).get("com.agentics.flux/1")
+    if not candidates or not (namespace or {}).get("identifiers"):
+        return bundle
+    return _authored(replace(asked, continued=frozenset(held.emit for held in candidates)), None)
 
 
 def _require_block_only(

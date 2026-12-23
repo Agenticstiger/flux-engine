@@ -309,6 +309,10 @@ A label that is no pattern of the format is refused, and the message lists the l
 A format the engine cannot use never stops `init`. The column generates as it does without a format,
 and the report names it and the reason under `assumed`.
 
+With `--clone`, `init` also leaves out the identifiers of the continued history's versions and events,
+except its natural key: a clone adds rows, and a format has values for the rows of one run only. The
+report names each one.
+
 ## 5. Run it, check it, ship it
 
 Before the run, check the bundle against the profile it pins. Plain `fluxsim validate` reads no

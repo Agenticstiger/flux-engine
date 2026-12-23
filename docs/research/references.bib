@@ -194,6 +194,7 @@
   doi = {10.1007/978-3-642-36362-7_5},
   adr = {0049 context},
 }
+
 @standard{cel,
   organization = {CEL},
   title = {Common Expression Language: specification and binary representation},
@@ -222,6 +223,7 @@
   doi = {10.6028/NIST.SP.800-108r1-upd1},
   adr = {0049 adopts},
 }
+
 @article{chernoff1952,
   author = {Chernoff, Herman},
   title = {A Measure of Asymptotic Efficiency for Tests of a Hypothesis Based on the sum of Observations},
@@ -427,6 +429,7 @@
   archiveprefix = {arXiv},
   adr = {0049 adapts},
 }
+
 @article{ge2024,
   author = {Yunqing Ge and Jianbin Qin and Shuyuan Zheng and Yongrui Zhong and Bo Tang and Yu-Xuan Qiu and Rui Mao and Ye Yuan and Makoto Onizuka and Chuan Xiao},
   title = {Privacy-Enhanced Database Synthesis for Benchmark Publishing (Technical Report)},
@@ -634,7 +637,7 @@
   title = {in-toto Attestation Framework: the Statement layer, version 1},
   url = {https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md},
   urldate = {2026-12-18},
-  adr = {0006 compares; 0048 compares},
+  adr = {0006 compares; 0048 compares; 0051 adopts},
   doc = {explanation/the-evidence-pack.md; spec/MODEL-LOCK-SPEC.md; spec/PRIVACY-STATEMENT-SPEC.md},
 }
 
@@ -676,6 +679,7 @@
   url = {https://eprint.iacr.org/2021/1350},
   adr = {0049 adapts},
 }
+
 @software{kafka,
   organization = {Apache Software Foundation},
   title = {Apache Kafka},
@@ -774,8 +778,10 @@
   publisher = {RFC Editor},
   year = {1997},
   doi = {10.17487/RFC2104},
-  adr = {0049 adopts},
+  match = {RFC 2104},
+  adr = {0049 adopts; 0051 adopts},
 }
+
 @article{kruskal1956,
   author = {Kruskal, Joseph B.},
   title = {On the shortest spanning subtree of a graph and the traveling salesman problem},
@@ -828,6 +834,7 @@
   doi = {10.17487/RFC6962},
   adr = {0049 adapts},
 }
+
 @techreport{laurie2021,
   author = {Laurie, B. and Messeri, E. and Stradling, R.},
   title = {Certificate Transparency Version 2.0},
@@ -836,6 +843,7 @@
   doi = {10.17487/RFC9162},
   adr = {0049 adapts},
 }
+
 @article{lecuyer2007,
   author = {L'Ecuyer, Pierre and Simard, Richard},
   title = {TestU01: A C library for empirical testing of random number generators},
@@ -1026,6 +1034,7 @@
   url = {https://www.usenix.org/conference/usenixsecurity15/technical-sessions/presentation/melara},
   adr = {0049 adapts},
 }
+
 @software{merkle,
   organization = {transparency-dev},
   title = {merkle: Merkle tree libraries for transparency logs},
@@ -1362,6 +1371,18 @@
   doc = {spec/CONSUMER-QUERIES-SPEC.md},
 }
 
+@techreport{rfc3161,
+  author = {Adams, C. and Cain, P. and Pinkas, D. and Zuccherato, R.},
+  title = {Internet X.509 Public Key Infrastructure Time-Stamp Protocol (TSP)},
+  number = {3161},
+  type = {RFC},
+  institution = {RFC Editor},
+  year = {2001},
+  doi = {10.17487/RFC3161},
+  url = {https://www.rfc-editor.org/info/rfc3161},
+  adr = {0051 context},
+}
+
 @techreport{rfc3339,
   author = {Klyne, G. and Newman, C.},
   title = {Date and Time on the Internet: Timestamps},
@@ -1426,6 +1447,42 @@
   doc = {spec/KERNEL-SPEC-2.md},
 }
 
+@techreport{rfc7515,
+  author = {Jones, M. and Bradley, J. and Sakimura, N.},
+  title = {JSON Web Signature (JWS)},
+  number = {7515},
+  type = {RFC},
+  institution = {RFC Editor},
+  year = {2015},
+  doi = {10.17487/RFC7515},
+  url = {https://www.rfc-editor.org/info/rfc7515},
+  adr = {0051 compares},
+}
+
+@techreport{rfc7797,
+  author = {Jones, M.},
+  title = {JSON Web Signature (JWS) Unencoded Payload Option},
+  number = {7797},
+  type = {RFC},
+  institution = {RFC Editor},
+  year = {2016},
+  doi = {10.17487/RFC7797},
+  url = {https://www.rfc-editor.org/info/rfc7797},
+  adr = {0051 compares},
+}
+
+@techreport{rfc8032,
+  author = {Josefsson, S. and Liusvaara, I.},
+  title = {Edwards-Curve Digital Signature Algorithm (EdDSA)},
+  number = {8032},
+  type = {RFC},
+  institution = {RFC Editor},
+  year = {2017},
+  doi = {10.17487/RFC8032},
+  url = {https://www.rfc-editor.org/info/rfc8032},
+  adr = {0051 adopts},
+}
+
 @techreport{rfc8259,
   author = {Bray, T.},
   title = {The JavaScript Object Notation (JSON) Data Interchange Format},
@@ -1447,7 +1504,7 @@
   year = {2020},
   doi = {10.17487/RFC8785},
   url = {https://www.rfc-editor.org/info/rfc8785},
-  adr = {0009 adopts; 0038 diverges; 0044 adopts},
+  adr = {0009 adopts; 0038 diverges; 0044 adopts; 0051 adopts},
   doc = {explanation/determinism-and-the-seed-tree.md; how-to/sample-a-contract.md; spec/KERNEL-SPEC.md; spec/MODEL-LOCK-SPEC.md; spec/PRIVACY-STATEMENT-SPEC.md; spec/PROFILE-SPEC.md},
 }
 
@@ -1772,6 +1829,15 @@
   eprint = {2402.00358},
   archiveprefix = {arXiv},
   adr = {0025 adapts},
+}
+
+@standard{tuf,
+  organization = {The Update Framework},
+  title = {The Update Framework Specification, version 1.0.37},
+  shorttitle = {TUF},
+  url = {https://theupdateframework.github.io/specification/latest/},
+  urldate = {2026-12-21},
+  adr = {0051 adopts},
 }
 
 @article{vezhnevets2023,

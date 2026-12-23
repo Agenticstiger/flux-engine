@@ -4522,7 +4522,9 @@ class AuthorInputs:
     """What a bundle is authored from: the two documents and the options that shape it.
 
     *overlay*, *consumers_path*, *window* and *history* are each described at
-    :func:`author_bundle`.
+    :func:`author_bundle`. *continued* names the histories a clone is to go on with
+    (``init --clone``), whose rows and events take no identifier format a clone cannot continue
+    (:func:`flux_engine.author.identifier_formats.identifiers_block`).
     """
 
     contract_path: Path
@@ -4531,6 +4533,7 @@ class AuthorInputs:
     consumers_path: Optional[Path] = None
     window: Optional[Tuple[str, str]] = None
     history: Optional[DeclaredHistory] = None
+    continued: FrozenSet[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -5130,9 +5133,6 @@ def _namespace_block(
     )
     if asof:
         namespace[ASOF_KEY] = asof
-    namespace.update(
-        identifiers_block(contract, keys, namespace, authored, reading.profile, code=FLX_3105)
-    )
     return namespace
 
 
@@ -6307,6 +6307,21 @@ def _validity_window(
     return start, end
 
 
+def _identifiers_of(
+    planned: _Planned, inputs: AuthorInputs, namespace: Mapping[str, Any]
+) -> Dict[str, Any]:
+    """The ``identifiers`` key of the drafted *namespace*, whose emits and histories are settled."""
+    return identifiers_block(
+        planned.contract,
+        planned.keys,
+        namespace,
+        planned.authored,
+        planned.reading.profile,
+        continued=inputs.continued,
+        code=FLX_3105,
+    )
+
+
 def _draft_documents(
     planned: _Planned, inputs: AuthorInputs, layers: _Layers, team: str
 ) -> _Drafted:
@@ -6332,6 +6347,7 @@ def _draft_documents(
         dated,
         declared.as_of_entries() if declared is not None else None,
     )
+    namespace.update(_identifiers_of(planned, inputs, namespace))
     emits = namespace["emits"]
     joined = plan_relationship_settings(
         contract,

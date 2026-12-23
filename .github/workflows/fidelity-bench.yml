@@ -64,6 +64,10 @@ defaults:
 
 env:
   PYTHONUNBUFFERED: "1"
+  # A pull request's engine installs what uv.lock records; the weekly and manual
+  # runs take the newest. The forge and SDNist tool environments below are not in
+  # uv.lock.
+  FLUX_DEPS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'newest' || 'locked' }}
 
 concurrency:
   group: fidelity-bench-${{ github.ref }}
@@ -83,14 +87,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
           cache-dependency-path: |
             pyproject.toml
             packages/flux-stats/pyproject.toml
+            uv.lock
+            .github/release/build-tools.txt
       - name: Install flux_engine and flux-stats
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e packages/flux-stats -e .
+        run: bash scripts/ci_install.sh project
       # The real rows of each world are drawn at a seed from the date, so a
       # night is reproducible from its log and the next night is a fresh draw.
       - name: Quality bench, with its self-test
@@ -145,8 +149,7 @@ jobs:
       - name: Engine environment
         run: |
           python3.12 -m venv "${RUNNER_TEMP}/engine"
-          "${RUNNER_TEMP}/engine/bin/pip" install --upgrade pip
-          "${RUNNER_TEMP}/engine/bin/pip" install -e packages/flux-stats -e .
+          PATH="${RUNNER_TEMP}/engine/bin:${PATH}" bash scripts/ci_install.sh project
       - name: Forge environment (latest release, private release extra)
         run: |
           python3.12 -m venv "${RUNNER_TEMP}/forge"

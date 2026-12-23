@@ -358,7 +358,8 @@ def test_a_run_that_pins_no_profile_is_scored_against_its_declarations(
     assert verified.artifacts["fidelity"][EXPOSE] == {
         "status": "declared, not checked",
         "detail": "declares a fidelity block; pass --committed-slice "
-        f"{EXPOSE}=file://<path> to run the check",
+        f"{EXPOSE}=file://<path>, or the owner's state document as --boundary-state "
+        f"{EXPOSE}=<file>, to run the check",
     }
     assert "against what the bundle declares" in verified.stdout
     profile = tmp_path / "stray.profile.json"

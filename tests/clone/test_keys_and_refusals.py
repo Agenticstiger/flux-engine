@@ -102,6 +102,21 @@ def test_an_identifier_that_has_run_out_of_values_is_refused_naming_the_emit_and
     assert EXPOSE in str(caught.value) and "event_id" in str(caught.value)
 
 
+@pytest.mark.parametrize(
+    "column",
+    [
+        KeyColumn("id\x1b[2J\n", LogicalKind.STRING),
+        KeyColumn("id\x1b[2J\n", LogicalKind.INT, has_range=True),
+        KeyColumn("id\x1b[2J\n", LogicalKind.DECIMAL),
+    ],
+    ids=["text", "ranged", "decimal"],
+)
+def test_a_refused_key_is_named_with_its_control_characters_escaped(column: KeyColumn) -> None:
+    with pytest.raises(FluxError) as caught:
+        key_rule(EXPOSE, [column.name], {column.name: column}, genesis_rows=10)
+    assert caught.value.detail.isprintable() and "id\\x1b[2J\\n" in caught.value.detail
+
+
 def test_an_undeclared_int_key_takes_the_next_integer_after_genesis_as_the_key_grid_lays_it_out() -> (
     None
 ):

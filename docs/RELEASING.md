@@ -111,7 +111,8 @@ The package version is the set of strings below, and only that set.
    checks that the engine's requirement on flux-stats is a plain range with a
    floor and a ceiling that admits flux-stats's version.
 3. **Merge to `main`** through the normal gate. The required status check is
-   `CI gate`.
+   `CI gate`. If a host application runs a canary against each release, run it on
+   the merge commit before you tag (see "The canary of a host application").
 4. **Tag the merge commit and push the tag** (see "Tags and attestations"):
 
    ```text
@@ -125,6 +126,17 @@ The package version is the set of strings below, and only that set.
    that its own attestation refuses an altered wheel, and publishes the GitHub Release.
    The PyPI upload follows once a reviewer signs off on the `pypi` environment
    (see "Publishing to PyPI").
+
+   The seven cells install the versions that `uv.lock` records. A person who installs
+   the wheel gets the newest releases that the ranges allow, so on a tag the packaging
+   job also installs the built wheel that way and smoke-tests it. The whole suite meets
+   the newest releases only in the scheduled runs: `CI` weekly, the accuracy program and
+   the Kafka integration daily. Before you tag, check that the last run of each is green,
+   or dispatch `CI` on the commit with `newest` and `full_matrix`. Also dispatch `CI` on the
+   merge commit with `full_matrix` and without `newest`: otherwise the seven cells run on the
+   locked versions for the first time on the tag. The weekly `CI` run also
+   checks the pin files under `.github/ci` against the OSV advisories. When it fails there,
+   regenerate the file with the command in its `.in` file.
 
 5. **After the tag, bump the site.** The docs site lives in the `Agenticstiger/flux` repository and
    carries the pages of the latest release tag. In that repository:
@@ -260,13 +272,12 @@ default.
 flux-stats is uploaded by its own job, before the engine, because the engine
 requires it: an engine on PyPI with no flux-stats release inside its range
 would install nowhere. The engine's job needs the flux-stats job and waits for
-its own approval. Between the two approvals, a host application's canary can
-install the engine at the tagged commit against the published flux-stats. Approve
-the engine's job only once that canary is green.
+its own approval. A host application's canary may run between the two (see "The
+canary of a host application").
 
 The hold between the two approvals is bounded by the `dist` artifact's
 retention, 7 days: the engine's job downloads `dist`, so approve or reject it
-within 7 days of the build. On a red downstream check, reject the engine's job
+within 7 days of the build. On a red canary, reject the engine's job
 and release a new patch version. flux-stats at the rejected version stays on
 PyPI, and the engine of the next patch version requires a range that admits it.
 
@@ -280,6 +291,36 @@ workflow again is refused by the guard. Fix the cause (the publisher
 registration, the environment, a classifier or dependency PyPI refuses) and use
 "Re-run failed jobs" on the run. That works for 7 days, the time the `dist`
 artifact is kept.
+
+### The canary of a host application
+
+A host application may keep a canary: a job that installs the engine at a commit
+and runs the host's own tests on it. When it runs depends on whether PyPI
+already holds a flux-stats that the engine's new requirement admits.
+
+- **PyPI holds one.** Run the canary once, as it is written, on the merge commit
+  and before the tag.
+- **PyPI holds none**, as when the release moves the requirement to a new line of
+  flux-stats. pip cannot install the engine at that commit before the tag, so the
+  canary runs twice:
+  1. Before the tag, on the merge commit, with flux-stats from that same commit.
+     Run the canary's own test steps, in the host's CI or on your machine in a
+     container, and replace its install step by one command that names both:
+
+     ```text
+     pip install \
+       "flux-stats @ git+https://github.com/Agenticstiger/flux-engine@<the merge commit>#subdirectory=packages/flux-stats" \
+       "flux-sim-engine @ git+https://github.com/Agenticstiger/flux-engine@<the merge commit>"
+     ```
+
+  2. Between the two PyPI approvals, once flux-stats is on PyPI, on the tagged
+     commit and exactly as it is written.
+
+Tag only when the run before the tag is green. When there is a second run, approve
+the engine's job only once that run is green too. The first run shows that the code
+works with the host, and only the second shows that the published flux-stats does.
+A canary that installs with uv needs `--no-sources` for that: without it, uv takes
+flux-stats from the engine's commit and never reads PyPI for it.
 
 ## When the guard refuses a tag you already pushed
 

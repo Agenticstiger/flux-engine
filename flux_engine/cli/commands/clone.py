@@ -1688,9 +1688,7 @@ def _verify_text(report: Any) -> str:
     else:
         verdict = "pass" if entries["status"] == "pass" else "FAIL"
         lines.append(f"entries: {verdict}: {entries['detail']}")
-    from flux_engine.clone.verify import NOT_YET_CHECKED
-
-    lines.append("not yet checked: " + "; ".join(NOT_YET_CHECKED))
+    lines.append("not yet checked: " + "; ".join(report.not_yet_checked))
     badge = report.badge
     lines.append(f"badge: {badge.text} ({badge.reason})")
     if report.full:

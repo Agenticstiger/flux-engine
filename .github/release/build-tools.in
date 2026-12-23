@@ -9,7 +9,7 @@
 #   uv pip compile .github/release/build-tools.in --universal --python-version 3.11 \
 #     --generate-hashes \
 #     --no-header --no-annotate -o .github/release/build-tools.txt
-uv==0.11.23
+uv==0.14.0
 build==1.5.0
 setuptools>=77.0.3,<83
 wheel>=0.45

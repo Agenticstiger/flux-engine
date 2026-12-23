@@ -50,6 +50,7 @@ from flux_engine.seam.resolve import (
     flux_schema_validator,
     load_bundle,
     load_documents_exact,
+    require_one_emit_per_expose,
     resolve_all_emits,
     resolve_emit,
     strip_additive_seam_fields,
@@ -1013,3 +1014,53 @@ def test_yaml_that_writes_out_past_the_bounds_is_refused_before_the_validator_re
         load_bundle(root)
     assert error.value.code.code == "FLX-3105"
     assert "merge keys (<<) copy more than" in (error.value.detail or "")
+
+
+class TestOneEmitPerExpose:
+    """A run keeps an emit's rows under its ``exposeId`` alone, so two entries may not give one."""
+
+    @staticmethod
+    def _refused(emits: List[Mapping[str, Any]]) -> str:
+        with pytest.raises(FluxError) as refused:
+            require_one_emit_per_expose({"spec": {"emits": emits}}, where="sim-widget")
+        assert refused.value.code.code == "FLX-3105"
+        return str(refused.value)
+
+    def test_two_contracts_with_one_expose_id_do_not_resolve(self, write_bundle: Any) -> None:
+        products = ("test.gold.widget", "test.silver.widget")
+        root = write_bundle(
+            flux_documents=minimal_simulation(
+                emits=[minimal_emit(product_ref=product) for product in products]
+            ),
+            fluid_documents=[minimal_contract(product_id=product) for product in products],
+        )
+        with pytest.raises(FluxError) as refused:
+            resolve_all_emits(load_bundle(root), simulation_id="sim-widget")
+        assert refused.value.code.code == "FLX-3105"
+        for named in (*products, "widget_stream"):
+            assert repr(named) in str(refused.value)
+
+    def test_every_entry_that_gives_the_expose_id_is_named(self) -> None:
+        message = self._refused(
+            [
+                minimal_emit(product_ref="a", expose_id="orders"),
+                minimal_emit(product_ref="b", expose_id="returns"),
+                minimal_emit(product_ref="c", expose_id="orders"),
+                minimal_emit(product_ref="d", expose_id="orders"),
+            ]
+        )
+        assert "sim-widget: emits[0] of 'a' and emits[2] of 'c' and emits[3] of 'd' have" in message
+        assert "returns" not in message
+
+    def test_one_contract_under_two_version_ranges_is_refused_too(self) -> None:
+        """The published schema refuses an entry given twice only when the two are equal."""
+        emits = [minimal_emit(), minimal_emit(fluid_version="^0.7.0")]
+        assert "emits[0] of 'test.gold.widget' and emits[1]" in self._refused(emits)
+
+    def test_two_spellings_of_one_name_are_one_expose_id(self) -> None:
+        emits = [minimal_emit(expose_id="caf\u00e9"), minimal_emit(expose_id="cafe\u0301")]
+        assert "caf\u00e9" in self._refused(emits)
+
+    @pytest.mark.parametrize("emits", [None, "orders", [], ["not a mapping", 3], [minimal_emit()]])
+    def test_what_holds_no_expose_id_twice_passes(self, emits: Any) -> None:
+        require_one_emit_per_expose({"spec": {"emits": emits}}, where="sim-widget")

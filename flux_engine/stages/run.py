@@ -188,6 +188,8 @@ def run(
     out_dir: Union[str, Path, None] = None,
     committed_slice: Optional[Dict[str, str]] = None,
     max_slice_bytes: Optional[int] = None,
+    boundary_state: Optional[Dict[str, str]] = None,
+    trust_owner_key: Optional[bytes] = None,
     update_golden: bool = False,
     reason: Optional[str] = None,
     allow_declared_baseline_drift: bool = False,
@@ -255,6 +257,8 @@ def run(
             out_dir=out_dir,
             committed_slice=committed_slice,
             max_slice_bytes=max_slice_bytes,
+            boundary_state=boundary_state,
+            trust_owner_key=trust_owner_key,
             update_golden=update_golden,
             reason=reason,
             allow_declared_baseline_drift=allow_declared_baseline_drift,
@@ -304,6 +308,8 @@ def run_on_common_draws(
         out_dir=None,
         committed_slice=None,
         max_slice_bytes=None,
+        boundary_state=None,
+        trust_owner_key=None,
         update_golden=False,
         reason=None,
         allow_declared_baseline_drift=False,
@@ -322,6 +328,35 @@ def run_on_common_draws(
     )
 
 
+def _one_source_per_expose(
+    committed_slice: Optional[Dict[str, str]],
+    boundary_state: Optional[Dict[str, str]],
+    trust_owner_key: Optional[bytes],
+) -> Optional[StageResult]:
+    """The usage error ``verify`` and ``ship`` would give, before a run is planned and written.
+
+    Both refusals need a state document or an owner key, so a run given neither returns at once and
+    never loads the verify stage it does not call.
+    """
+    if not boundary_state and trust_owner_key is None:
+        return None
+    from flux_engine.stages.verify import require_one_source_per_expose
+
+    try:
+        require_one_source_per_expose(
+            committed_slice or {}, boundary_state or {}, trust_owner_key=trust_owner_key
+        )
+    except FluxError as error:
+        return StageResult(
+            stage="run",
+            exit_code=2,
+            _artifacts={"code": error.code.code},
+            stderr=str(error),
+            error_code=error.code.code,
+        )
+    return None
+
+
 def _run(
     bundle_directory: Union[str, Path],
     *,
@@ -333,6 +368,8 @@ def _run(
     out_dir: Union[str, Path, None],
     committed_slice: Optional[Dict[str, str]],
     max_slice_bytes: Optional[int],
+    boundary_state: Optional[Dict[str, str]],
+    trust_owner_key: Optional[bytes],
     update_golden: bool,
     reason: Optional[str],
     allow_declared_baseline_drift: bool,
@@ -355,6 +392,9 @@ def _run(
         return StageResult(stage="run", exit_code=2, stderr="--ship requires --out-dir/-o")
     if sink is None and sink_options:
         return StageResult(stage="run", exit_code=2, stderr="--sink-opt needs --sink")
+    refused = _one_source_per_expose(committed_slice, boundary_state, trust_owner_key)
+    if refused is not None:
+        return refused
 
     target, refused = open_sink(sink, sink_options, stage="run")
     if refused is not None:
@@ -452,6 +492,8 @@ def _run(
             state_dir=state_dir,
             committed_slice=committed_slice,
             max_slice_bytes=max_slice_bytes,
+            boundary_state=boundary_state,
+            trust_owner_key=trust_owner_key,
             update_golden=update_golden,
             reason=reason,
             allow_declared_baseline_drift=allow_declared_baseline_drift,
@@ -508,6 +550,8 @@ def _run(
             state_dir=state_dir,
             committed_slice=committed_slice,
             max_slice_bytes=max_slice_bytes,
+            boundary_state=boundary_state,
+            trust_owner_key=trust_owner_key,
             signing_key=signing_key,
             trust_key=trust_key,
             committed_at=committed_at,

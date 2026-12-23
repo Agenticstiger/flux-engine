@@ -2356,6 +2356,30 @@ def _check_consumers_and_responses(
         )
 
 
+def require_one_emit_per_expose(simulation: Mapping[str, Any], *, where: str) -> None:
+    """Refuse (``FLX-3105``) a Simulation whose ``emits[]`` give one ``exposeId`` more than once.
+
+    A run names an emit by its ``exposeId`` alone: the file its rows are in, its entry in the plan,
+    the receipt and the run digest, and its block under the extension namespace. Two contracts may
+    each hold an expose of that name, and then only the rows of the last one emitted would be left.
+    """
+    emits = simulation.get("spec", {}).get("emits")
+    found: Dict[str, List[str]] = {}
+    for index, entry in enumerate(emits if isinstance(emits, (list, tuple)) else ()):
+        if isinstance(entry, Mapping):
+            place = f"emits[{index}] of {str(entry.get('productRef', ''))!r}"
+            found.setdefault(nfc(str(entry.get("exposeId", ""))), []).append(place)
+    for expose_id, places in found.items():
+        if len(places) > 1:
+            raise FluxError(
+                FLX_3105,
+                f"{where}: {' and '.join(places)} have the same exposeId {expose_id!r}, and a run "
+                "keeps an emit's rows under its exposeId alone, so only the last would be left; keep "
+                "one of them, give the exposes different exposeIds, or emit them from separate "
+                "Simulations",
+            )
+
+
 def resolve_emit(loaded: LoadedBundle, *, simulation_id: str, emit_index: int = 0) -> ResolvedEmit:
     """Resolve one ``emits[]`` entry of a Simulation (KERNEL-SPEC §8).
 
@@ -3611,12 +3635,14 @@ def resolve_all_emits(
     per-emit digests in ``emits[]`` order", so the sequence returned here
     is the sequence that seeds the run. *counter_based* is false for a run on kernel 0.1.0,
     which names itself first when the Simulation declares what only kernel 0.2.0 generates.
+    An ``exposeId`` that two entries give is refused (``FLX-3105``).
     """
     simulation = loaded.simulation(simulation_id)
     if not counter_based:
         _refuse_kernel2_keys(simulation, where=simulation_id)
     emits = simulation.get("spec", {}).get("emits")
     count = len(emits) if isinstance(emits, Sequence) and not isinstance(emits, (str, bytes)) else 0
+    require_one_emit_per_expose(simulation, where=simulation_id)
     resolved = tuple(
         resolve_emit(loaded, simulation_id=simulation_id, emit_index=index)
         for index in range(count)

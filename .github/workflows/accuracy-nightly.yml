@@ -29,10 +29,11 @@ name: Accuracy
 # label's presence instead would re-run the heavy tiers -- macOS, mutmut --
 # on every push for as long as the label stayed on.
 #
-# CI installs with pip from the version ranges in pyproject.toml, as ci.yml
-# does, so the program measures the dependencies a user's `pip install`
-# resolves today; uv.lock pins a developer's environment. The determinism
-# matrix pins NumPy per cell on purpose.
+# The pull-request tier installs what uv.lock records, as ci.yml does, and so
+# does the nightly tier when a label starts it on a pull request. The daily run
+# installs from the version ranges in pyproject.toml, so the program measures
+# the dependencies a user's `pip install` resolves today. The determinism
+# matrix pins NumPy per cell on purpose, and installs from the ranges always.
 #
 # No `paths-ignore`, for the reason ci.yml gives: a check that never runs
 # reads exactly like a passing one.
@@ -53,6 +54,10 @@ on:
         description: "Also run the macOS determinism cells and mutation testing"
         type: boolean
         default: false
+      newest:
+        description: "Install the newest releases the ranges allow, as the nightly does"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -63,6 +68,8 @@ defaults:
     shell: bash
 
 env:
+  # See the note above on the two ways this workflow installs.
+  FLUX_DEPS: ${{ (github.event_name == 'schedule' || inputs.newest) && 'newest' || 'locked' }}
   # A missing sibling FLUX checkout fails a pytest job instead of skipping
   # it, as in ci.yml. FLUX_ACCURACY_REQUIRED is set per job, only in the
   # jobs that install the accuracy group: a determinism cell installs
@@ -110,14 +117,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
           cache-dependency-path: |
             flux-engine/pyproject.toml
             flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
       - name: Install flux_engine with the accuracy group
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e packages/flux-stats -e ".[dev]" --group accuracy
+        run: bash scripts/ci_install.sh project --extra dev --group accuracy
       - name: Accuracy program, pull-request tier
         run: pytest tests/accuracy -n auto --dist loadscope -p no:cacheprovider
 
@@ -193,14 +200,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
           cache-dependency-path: |
             flux-engine/pyproject.toml
             flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
       - name: Install flux_engine with the accuracy group
         run: |
-          python -m pip install --upgrade pip
-          pip install -e packages/flux-stats -e ".[dev]" --group accuracy
+          bash scripts/ci_install.sh project --extra dev --group accuracy
           mkdir -p "${GITHUB_WORKSPACE}/out"
       # About sixteen batteries at q = 0.01 each give a correct engine a
       # first-pass rejection on about one night in six. A failure is
@@ -282,14 +290,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
           cache-dependency-path: |
             flux-engine/pyproject.toml
             flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
       - name: Install flux_engine
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e packages/flux-stats -e ".[dev]"
+        run: bash scripts/ci_install.sh project --extra dev
       - name: Build PractRand from the pinned archive
         working-directory: ${{ runner.temp }}
         run: |
@@ -326,11 +334,11 @@ jobs:
   # ---------------------------------------- nightly: determinism matrix
   # Every cell writes a manifest of digests under the night's fresh seeds;
   # `determinism-compare` requires them to be byte-identical. The cells at
-  # the NumPy floor also run the pinned digest set: ci.yml already runs it
-  # on every pull request at the latest NumPy (Linux 3.11-3.14, macOS 3.12)
-  # and weekly on all seven cells, so repeating it at the latest NumPy here
-  # would buy nothing. The floor is pyproject's `numpy>=1.26`, raised to the
-  # first release with wheels for the interpreter.
+  # the NumPy floor also run the pinned digest set. ci.yml runs it on every
+  # pull request at the NumPy uv.lock records (Linux 3.11-3.14, macOS 3.12)
+  # and weekly on all seven cells at the newest, so the cells at the newest
+  # NumPy do not repeat it here. The floor is pyproject's `numpy>=1.26`,
+  # raised to the first release with wheels for the interpreter.
   determinism:
     name: Determinism (${{ matrix.os }}, Python ${{ matrix.py }}, NumPy ${{ matrix.numpy }})
     needs: seed
@@ -349,6 +357,9 @@ jobs:
     env:
       FLUX_ACCURACY_TIER: nightly
       FLUX_ACCURACY_SEED: ${{ needs.seed.outputs.base_seed }}
+      # This job sets a NumPy floor against the newest NumPy, so it installs from the
+      # ranges on every trigger, a labelled pull request too.
+      FLUX_DEPS: newest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -363,23 +374,24 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.py }}
-          cache: pip
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
           cache-dependency-path: |
             flux-engine/pyproject.toml
             flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
       - name: Install flux_engine, NumPy ${{ matrix.numpy }}
         env:
           NUMPY: ${{ matrix.numpy }}
         run: |
-          python -m pip install --upgrade pip
-          pip install -e packages/flux-stats -e ".[dev]"
+          bash scripts/ci_install.sh project --extra dev
           if [[ "${NUMPY}" != "latest" ]]; then pip install "numpy==${NUMPY}"; fi
           python -c "import numpy; print('numpy', numpy.__version__)"
       # make test-digests runs tests/golden, whose towers set reads the FLUX
       # checkout's example: validate it with the flux_spec from that same
       # checkout, as ci.yml's test cells do (see the comment there).
       - name: Install flux_spec from the sibling FLUX checkout
-        run: pip install --no-deps ../FLUX
+        run: bash scripts/ci_install.sh checkout ../FLUX
       # `make test-vectors` collects the whole tree. The install steps above put
       # pyarrow, a `.[dev]` dependency, beside the pinned NumPy, and pyarrow 26
       # refuses NumPy 1.x at import. So on a NumPy 1.26.0 cell the sinks tests
@@ -473,14 +485,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
           cache-dependency-path: |
             flux-engine/pyproject.toml
             flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
       - name: Install flux_engine with the accuracy and mutation groups
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e packages/flux-stats -e ".[dev]" --group accuracy --group mutation
+        run: bash scripts/ci_install.sh project --extra dev --group accuracy --group mutation
       - name: mutmut run (the engine's modules)
         run: mutmut run --max-children "$(nproc)"
       # mutmut 3.8.1 names a mutant by its path and strips only a `src/` prefix,
@@ -538,14 +550,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
+          cache: ${{ env.FLUX_DEPS != 'newest' && 'pip' || '' }}
           cache-dependency-path: |
             flux-engine/pyproject.toml
             flux-engine/packages/flux-stats/pyproject.toml
+            flux-engine/uv.lock
+            flux-engine/.github/release/build-tools.txt
       - name: Install flux_engine
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e packages/flux-stats -e ".[dev]"
+        run: bash scripts/ci_install.sh project --extra dev
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: accuracy-*

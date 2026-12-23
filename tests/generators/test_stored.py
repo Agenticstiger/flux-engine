@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List
 
 import pytest
+import yaml
 
 from flux_engine.api.verdict import Reproducibility
 from flux_engine.cli import main
@@ -29,6 +30,7 @@ from flux_engine.core.errors import FluxError
 from flux_engine.evidence.report import StoredGenerator, render_reproducibility_section
 from flux_engine.generators import environment, registry
 from flux_engine.generators.sandbox import _host
+from flux_engine.seam import resolve
 from flux_engine.stages.apply import plan_kernel
 from flux_engine.stages.layout import RunLayout, run_id_for
 from flux_engine.stages.plan import plan
@@ -39,10 +41,12 @@ from flux_engine.starter import scaffold
 from ._inprocess import load as load_in_process
 from .conftest import (
     CALLS,
+    CONTRACT,
     EXPOSE,
     FIXTURE,
     GENERATING_PLUGIN,
     PACKAGE,
+    PRODUCT,
     edit_emit,
     make_distribution,
     plugin_bundle,
@@ -127,6 +131,37 @@ def test_apply_commits_the_stage_and_asks_the_plugin_for_nothing_more(
     assert _calls() == [(0, 64)]
     layout = RunLayout.for_state_dir(tmp_path / "state", run_id)
     assert layout.receipt_path.exists() and not has_stage(layout)
+
+
+def test_apply_does_not_keep_a_run_whose_bundle_gives_one_expose_id_twice(
+    installed: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Such a run, made before the bundle was refused, holds one stream of the two."""
+    bundle = plugin_bundle(tmp_path)
+    contract = yaml.safe_load((bundle / CONTRACT).read_text("utf-8"))
+    contract["id"] = f"{PRODUCT}_again"
+    (bundle / "again.fluid.yml").write_text(yaml.safe_dump(contract, sort_keys=False), "utf-8")
+    path = bundle / "simulation.flux.yml"
+    simulation = yaml.safe_load(path.read_text("utf-8"))
+    (emit,) = simulation["spec"]["emits"]
+    pin = digest_of_document(contract, subject="contractDigest").value
+    again = {**emit, "productRef": contract["id"], "provenance": {"contractDigest": pin}}
+    simulation["spec"]["emits"] = [emit, again]
+    path.write_text(yaml.safe_dump(simulation, sort_keys=False), "utf-8")
+    allowed = ["--allow-generator", "learned", "--generator-path", str(installed)]
+    with monkeypatch.context() as earlier:
+        earlier.setattr(resolve, "require_one_emit_per_expose", lambda simulation, *, where: None)
+        assert main(["run", str(bundle), *_state(tmp_path), *allowed]) == 0
+    (run,) = (tmp_path / "state" / "runs").iterdir()
+    before = _snapshot(tmp_path)
+    capsys.readouterr()
+    assert main(["apply", str(bundle), *_state(tmp_path), "--run-id", run.name]) == 1
+    err = capsys.readouterr().err
+    assert "FLX-3105" in err and contract["id"] in err and repr(EXPOSE) in err
+    assert _snapshot(tmp_path) == before
 
 
 def test_apply_of_a_committed_run_keeps_it_and_never_asks_the_plugin_again(

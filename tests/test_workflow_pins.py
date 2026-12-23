@@ -29,6 +29,7 @@ FILES = [*WORKFLOWS, *ACTIONS]
 
 _USES = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S+)(.*)$", re.MULTILINE)
 _SHA = re.compile(r"[0-9a-f]{40}")
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 def _uses_in(node: object) -> list[str]:
@@ -55,7 +56,10 @@ def test_every_action_is_pinned_to_a_commit_and_names_its_release(path: Path) ->
         if ref.startswith("./"):  # a reusable workflow in this repository
             continue
         _, _, pin = ref.partition("@")
-        assert _SHA.fullmatch(pin), f"{path.name}: {ref} is not pinned to a commit SHA"
+        if ref.startswith("docker://"):  # an image has a digest, not a commit
+            assert _DIGEST.fullmatch(pin), f"{path.name}: {ref} is not pinned to a digest"
+        else:
+            assert _SHA.fullmatch(pin), f"{path.name}: {ref} is not pinned to a commit SHA"
         assert re.search(r"#\s*v\d", rest), f"{path.name}: {ref} has no `# vX.Y.Z` comment"
 
 
