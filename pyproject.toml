@@ -191,7 +191,7 @@ dev = [
   # hypothesis-jsonschema 0.23.3, the accuracy group's pin, needs 6.172 or
   # newer. The cap keeps a later release out until the accuracy tests have
   # run on it.
-  "hypothesis>=6.100,<6.175",
+  "hypothesis>=6.100,<6.178",
   "mypy>=1.10",
   "ruff>=0.5",
   "black==26.12.0",
