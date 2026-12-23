@@ -8,7 +8,8 @@ The stage is tested through the command, on the fidelity bundle the suite ships.
 ones a person relies on: the document is the state ``verify`` and ``ship`` form over the same slice
 and state directory, a name that exists is never replaced, the slice is opened as a regular file
 only, nothing of a record or of the blinding value reaches the output or a refusal, and the
-``--json`` envelope says what it holds.
+``--json`` envelope says what it holds. The document is format 1-1-0: the slice is named by a keyed
+digest and never by its path, and a signing key makes the owner's signature part of it.
 """
 
 from __future__ import annotations
@@ -22,18 +23,26 @@ from typing import Any, Dict, List, Tuple
 import pytest
 
 from flux_engine.cli import main
+from flux_engine.concordance.boundary.consumer import check_owner_signature
 from flux_engine.concordance.boundary.state_document import (
     DEFAULT_MAX_SLICE_BYTES,
+    SLICE_DIGEST_FUNCTION,
     STATE_DOCUMENT_SCHEMA_URL,
+    owner_key_id,
     read_state_document,
 )
 from flux_engine.concordance.boundary.vault import BlindingVault
+from flux_engine.concordance.record import Ed25519Signer
+from flux_engine.core.errors import FluxError
 
 pytestmark = pytest.mark.unit
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "telco-fidelity-small"
 EXPOSE = "payment_recovery_moment"
 SECRET = "zz-secret-value-91"
+#: Test key material, made for this module and never a key anything ships with.
+OWNER_SEED = bytes(range(1, 33))
+OTHER_SEED = bytes(range(33, 65))
 
 ROWS = [
     {
@@ -120,7 +129,29 @@ def test_the_json_envelope_names_what_the_document_holds(
         "committedAt": document.committed_at,
         "g": document.g,
         "c2": document.c2,
+        "signed": False,
+        "ownerKey": None,
     }
+
+
+def test_the_document_is_of_format_1_1_0_and_names_the_slice_by_a_digest_and_never_by_its_path(
+    bundle: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    slice_path = _slice(tmp_path)
+    code, out, err = _commit(capsys, bundle, *_args(tmp_path, slice_path))
+    assert (code, err) == (0, "")
+    text = (tmp_path / "state.json").read_text(encoding="utf-8")
+    written = json.loads(text)
+    assert written["_schemaURL"] == STATE_DOCUMENT_SCHEMA_URL
+    assert "signature" not in written
+    reference = written["state"]["slice"]
+    assert set(reference) == {"digest", "digestFunction", "firstLine", "lastLine"}
+    assert reference["digest"].startswith("hmac-sha256:")
+    assert reference["digestFunction"] == SLICE_DIGEST_FUNCTION
+    assert (reference["firstLine"], reference["lastLine"]) == (1, 5)
+    assert [entry["column"] for entry in written["state"]["C1"]]
+    for seen in (text, out, err):
+        assert str(slice_path) not in seen
 
 
 def test_the_same_slice_is_the_same_document_to_the_byte(
@@ -475,3 +506,122 @@ def test_a_level_the_bundle_does_not_declare_is_refused_and_nothing_is_written_o
     assert stray not in out and stray not in err
     assert not (tmp_path / "state.json").exists()
     assert not (tmp_path / "state").exists()
+
+
+def _seed_file(tmp_path: Path, seed: bytes = OWNER_SEED, *, raw: bool = False) -> Path:
+    path = tmp_path / "owner.seed"
+    if raw:
+        path.write_bytes(seed)
+    else:
+        path.write_text(seed.hex() + "\n", encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("raw", [False, True], ids=["hex seed file", "raw seed file"])
+def test_a_signed_document_carries_a_signature_that_verifies_with_the_public_half(
+    bundle: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], raw: bool
+) -> None:
+    seed = _seed_file(tmp_path, raw=raw)
+    code, out, err = _commit(
+        capsys,
+        bundle,
+        "--json",
+        *_args(tmp_path, _slice(tmp_path)),
+        "--signing-key",
+        str(seed),
+    )
+    assert (code, err) == (0, "")
+    public = Ed25519Signer(private_key=OWNER_SEED, key_id="_").public_key
+    artifacts = json.loads(out)["artifacts"]
+    assert artifacts["signed"] is True
+    assert artifacts["ownerKey"] == {"keyId": owner_key_id(public), "publicKey": public.hex()}
+    document = read_state_document(tmp_path / "state.json")
+    assert document.signature is not None
+    assert document.signature["alg"] == "ed25519"
+    assert document.signature["keyId"] == owner_key_id(public)
+    attested = check_owner_signature(document, public, where="the document")
+    assert attested.public_key == public
+    other = Ed25519Signer(private_key=OTHER_SEED, key_id="_").public_key
+    with pytest.raises(FluxError) as refused:
+        check_owner_signature(document, other, where="the document")
+    assert refused.value.code.code == "FLX-5046"
+
+
+def test_the_signature_does_not_change_what_else_the_document_holds(
+    bundle: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    slice_path = _slice(tmp_path)
+    arguments = _args(tmp_path, slice_path, "unsigned.json")
+    assert _commit(capsys, bundle, *arguments)[0] == 0
+    arguments = _args(tmp_path, slice_path, "signed.json")
+    assert _commit(capsys, bundle, *arguments, "--signing-key", str(_seed_file(tmp_path)))[0] == 0
+    unsigned = json.loads((tmp_path / "unsigned.json").read_text(encoding="utf-8"))
+    signed = json.loads((tmp_path / "signed.json").read_text(encoding="utf-8"))
+    assert set(signed) - set(unsigned) == {"signature"}
+    assert {key: signed[key] for key in unsigned} == unsigned
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"", b"\x01" * 31, b"\x01" * 33, b"not a key at all", b"zz" * 32, b"01" * 31],
+    ids=["empty", "31 bytes", "33 bytes", "words", "not hex", "short hex"],
+)
+def test_a_signing_key_file_that_is_not_a_seed_is_refused_and_nothing_is_written(
+    bundle: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    content: bytes,
+) -> None:
+    key = tmp_path / "bad.seed"
+    key.write_bytes(content)
+    with pytest.raises(SystemExit) as stopped:
+        main(
+            [
+                "boundary",
+                "commit",
+                str(bundle),
+                *_args(tmp_path, _slice(tmp_path)),
+                "--signing-key",
+                str(key),
+            ]
+        )
+    assert stopped.value.code == 2
+    err = capsys.readouterr().err
+    assert "--signing-key" in err and "bad.seed" in err
+    assert not (tmp_path / "state.json").exists()
+    assert not (tmp_path / "state").exists()
+
+
+def test_a_signing_key_file_that_is_missing_is_refused_and_nothing_is_written(
+    bundle: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        main(
+            [
+                "boundary",
+                "commit",
+                str(bundle),
+                *_args(tmp_path, _slice(tmp_path)),
+                "--signing-key",
+                str(tmp_path / "absent.seed"),
+            ]
+        )
+    assert stopped.value.code == 2
+    assert "absent.seed" in capsys.readouterr().err
+    assert not (tmp_path / "state.json").exists()
+
+
+def test_a_signed_commit_prints_the_public_half_the_consumer_is_handed(
+    bundle: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out, err = _commit(
+        capsys,
+        bundle,
+        *_args(tmp_path, _slice(tmp_path)),
+        "--signing-key",
+        str(_seed_file(tmp_path)),
+    )
+    assert (code, err) == (0, "")
+    public = Ed25519Signer(private_key=OWNER_SEED, key_id="_").public_key
+    assert out.splitlines()[-1] == f"signed by {owner_key_id(public)}, public key {public.hex()}"
+    assert OWNER_SEED.hex() not in out

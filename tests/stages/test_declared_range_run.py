@@ -75,12 +75,12 @@ reproducible: not checked | validity: not asserted
   artifacts: every run-digest component reproduces
   rows: ok
   rfc-04 vectors: 0 failure(s)
-  fidelity depot: declared, not checked -- declares a fidelity block; pass --committed-slice depot=file://<path> to run the check
-  fidelity service_visit: declared, not checked -- declares a fidelity block; pass --committed-slice service_visit=file://<path> to run the check
-  fidelity vehicle_change: declared, not checked -- declares a fidelity block; pass --committed-slice vehicle_change=file://<path> to run the check
-  fidelity vehicle_current: declared, not checked -- declares a fidelity block; pass --committed-slice vehicle_current=file://<path> to run the check
-  fidelity vehicle_month: declared, not checked -- declares a fidelity block; pass --committed-slice vehicle_month=file://<path> to run the check
-  fidelity vehicle_version: declared, not checked -- declares a fidelity block; pass --committed-slice vehicle_version=file://<path> to run the check
+  fidelity depot: declared, not checked -- declares a fidelity block; pass --committed-slice depot=file://<path>, or the owner's state document as --boundary-state depot=<file>, to run the check
+  fidelity service_visit: declared, not checked -- declares a fidelity block; pass --committed-slice service_visit=file://<path>, or the owner's state document as --boundary-state service_visit=<file>, to run the check
+  fidelity vehicle_change: declared, not checked -- declares a fidelity block; pass --committed-slice vehicle_change=file://<path>, or the owner's state document as --boundary-state vehicle_change=<file>, to run the check
+  fidelity vehicle_current: declared, not checked -- declares a fidelity block; pass --committed-slice vehicle_current=file://<path>, or the owner's state document as --boundary-state vehicle_current=<file>, to run the check
+  fidelity vehicle_month: declared, not checked -- declares a fidelity block; pass --committed-slice vehicle_month=file://<path>, or the owner's state document as --boundary-state vehicle_month=<file>, to run the check
+  fidelity vehicle_version: declared, not checked -- declares a fidelity block; pass --committed-slice vehicle_version=file://<path>, or the owner's state document as --boundary-state vehicle_version=<file>, to run the check
   rules vehicle_change: event:matches_transition 60 of 60 (100.00%)
   rules vehicle_current: snapshot:equals_last_version 60 of 60 (100.00%)
   rules vehicle_month: period:within_validity {periods} of {periods} (100.00%); period:matches_valid_version {periods} of {periods} (100.00%)

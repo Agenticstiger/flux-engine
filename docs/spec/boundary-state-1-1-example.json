@@ -1,0 +1,145 @@
+{
+  "_producer": "https://github.com/Agenticstiger/flux-engine",
+  "_schemaURL": "https://agenticstiger.github.io/flux/engine/spec/boundary-state/1-1-0/FluxBoundaryState.json",
+  "signature": {
+    "alg": "ed25519",
+    "keyId": "sha256:34750f98bd59fcfc946da45aaabe933be154a4b5094e1c4abf42866505f3c97e",
+    "sig": "HHbNF4BkI/YQoMHXRp1mV3/8WwM3MjL2R8SuMu+/DOZoq7ft1PGyT0SxqzK+EI3CRPD/MXv3RGD1TiV7f8qCCg=="
+  },
+  "state": {
+    "C1": [
+      {
+        "column": "aborted_at",
+        "leafCount": 8,
+        "leafFunction": "sha256-keyed/2",
+        "root": "sha256:4045e233c7978b803309592c92614ab60b033e144bca8725859452e3880a4ae3"
+      },
+      {
+        "column": "amount",
+        "leafCount": 8,
+        "leafFunction": "sha256-keyed/2",
+        "root": "sha256:7e1f2a33b18fae7e1fff5250de24b09339bc1044507b28a5f721fdb6210416e6"
+      },
+      {
+        "column": "attempts",
+        "leafCount": 8,
+        "leafFunction": "sha256-keyed/2",
+        "root": "sha256:5317fc47d411f62165049fab99ba4fec4357f2ba159bb75e0934b3ccc0d4b0ea"
+      },
+      {
+        "column": "market",
+        "leafCount": 8,
+        "leafFunction": "sha256-keyed/2",
+        "root": "sha256:c80640a1e4381d4e5db9e7a7ff22f0d018ab79a02c5b2d9c983fae67dc3d2dbd"
+      }
+    ],
+    "C2": "sha256:7d27ce399140c7b4b5101b556265fd0cff367ea6925ac85333a3342957b1a050",
+    "G": "sha256:da8a958865ed3a081742a042a8280a553d146a096ce8fc71c101dede6afb92fd",
+    "S": {
+      "exposeId": "recovery_moment",
+      "properties": [
+        {
+          "groups": [
+            {
+              "Sx": "576",
+              "group": "",
+              "k": 8
+            }
+          ],
+          "n": 8,
+          "property": "mean",
+          "propertyId": "000:mean:amount"
+        },
+        {
+          "groups": [
+            {
+              "binCounts": [
+                1,
+                2,
+                5
+              ],
+              "group": "",
+              "k": 8
+            }
+          ],
+          "n": 8,
+          "property": "marginalHistogram",
+          "propertyId": "001:marginalHistogram:amount"
+        },
+        {
+          "groups": [
+            {
+              "group": "",
+              "k": 8,
+              "support": [
+                "ie",
+                "uk"
+              ]
+            }
+          ],
+          "n": 8,
+          "property": "support",
+          "propertyId": "002:support:market"
+        },
+        {
+          "groups": [
+            {
+              "Sx": "256",
+              "group": "ie",
+              "k": 4
+            },
+            {
+              "Sx": "320",
+              "group": "uk",
+              "k": 4
+            }
+          ],
+          "n": 8,
+          "property": "mean",
+          "propertyId": "003:mean:amount@market"
+        },
+        {
+          "groups": [
+            {
+              "Sx": "576",
+              "Sxx": "52224",
+              "Sxy": "52224",
+              "Sy": "576",
+              "Syy": "52224",
+              "group": "",
+              "k": 8
+            }
+          ],
+          "n": 8,
+          "property": "correlation",
+          "propertyId": "004:correlation:amount+attempts"
+        },
+        {
+          "groups": [
+            {
+              "group": "",
+              "k": 8,
+              "quantileAtOrBelow": 4,
+              "quantileBelow": 3,
+              "quantileWitness": "64"
+            }
+          ],
+          "n": 8,
+          "property": "quantile",
+          "propertyId": "005:quantile:amount"
+        }
+      ],
+      "recordCount": 8
+    },
+    "committedAt": "2026-09-01T00:00:00.000Z",
+    "exposeId": "recovery_moment",
+    "recordCount": 8,
+    "slice": {
+      "digest": "hmac-sha256:ec8a9e9abe9c9a1ea8142aae80dbc02efcb82cba999a62e5ffcce1fecbce0881",
+      "digestFunction": "hmac-sha256/flux-fidelity-slice-seal/1",
+      "firstLine": 1,
+      "lastLine": 8
+    },
+    "stateOrdinal": 1
+  }
+}

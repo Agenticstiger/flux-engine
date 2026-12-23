@@ -95,6 +95,7 @@ import contextlib
 import io
 import json
 import os
+import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -196,8 +197,10 @@ from flux_engine.stages.verify import (
     declared_scorecard,
     evaluate_profile_rows,
     packed_emit,
+    read_document_state,
     recompute_input_digest,
     require_known_slice_exposes,
+    require_one_source_per_expose,
     run_calendar_checks,
     run_exposure_checks,
     shape_report,
@@ -440,6 +443,10 @@ class EmitOutcome:
     #: The emit compared with the run's pinned profile, for the scorecard;
     #: ``None`` when the run's plan pins no profile.
     scored: Optional[ProfileCheck] = None
+    #: The owner's document the gate accepted: remembered in the consumer's ledger only once every
+    #: emit was decided and none withheld, and named in ``EVIDENCE.md``; ``None`` for an emit
+    #: checked any other way.
+    document: Optional[Any] = None
 
 
 def _synthetic_reference(reference_cls: Any, expose_id: str, attestation: Dict[str, Any]) -> Any:
@@ -482,8 +489,14 @@ def _decide_emit(
     now_ms: Optional[int] = None,
     pinned: Optional["PinnedProfile"] = None,
     max_slice_bytes: Optional[int] = None,
+    document_path: Optional[str] = None,
+    trust_owner_key: Optional[bytes] = None,
 ) -> EmitOutcome:
     """Decide one emit: its committed slice's gate, its pinned profile's, or both.
+
+    *document_path* is the owner's state document, taken in place of the committed slice: the same
+    gate runs against the state it holds, once the document is checked
+    (:func:`~flux_engine.stages.verify.read_document_state`).
 
     With a committed slice the gate of SEAM-FIDELITY-SPEC §7 runs as it
     always has and earns a signed record. With the run's pinned profile
@@ -503,7 +516,7 @@ def _decide_emit(
     from flux_engine.concordance.predicate import expose_from_contract
     from flux_engine.stages._scorecard import contract_shape, min_credibility
 
-    if slice_uri is None and pinned is None:
+    if slice_uri is None and document_path is None and pinned is None:
         return EmitOutcome(
             decision=GateDecision(
                 action=GateAction.WITHHOLD,
@@ -585,7 +598,7 @@ def _decide_emit(
         # minCredibility the run was planned under.
         scored = replace(scored, min_credibility=min_credibility(fidelity_input))
 
-    if slice_uri is None:
+    if slice_uri is None and document_path is None:
         assert pinned is not None and scored is not None
         return _decide_against_profile(layout, attestation, binding, pinned, scored)
 
@@ -596,6 +609,8 @@ def _decide_emit(
         binding,
         compiled,
         slice_uri,
+        document_path=document_path,
+        trust_owner_key=trust_owner_key,
         pinned=pinned,
         scored=scored,
         signing_key=signing_key,
@@ -612,8 +627,10 @@ def _decide_against_slice(
     attestation: Dict[str, Any],
     binding: Sequence[GateCheck],
     compiled: Any,
-    slice_uri: str,
+    slice_uri: Optional[str],
     *,
+    document_path: Optional[str] = None,
+    trust_owner_key: Optional[bytes] = None,
     pinned: Optional["PinnedProfile"],
     scored: Optional[ProfileCheck],
     signing_key: Optional[bytes],
@@ -629,8 +646,7 @@ def _decide_against_slice(
     """
     from flux_engine.concordance.boundary.slice import read_slice
     from flux_engine.concordance.boundary.store import BoundaryStore
-    from flux_engine.concordance.record import Ed25519Signer, SyntheticReference, build_record
-    from flux_engine.concordance.verifier import ClearStatistic, slice_refusal
+    from flux_engine.concordance.verifier import slice_refusal
 
     # Before the slice is read and a state committed from it: a committed slice holds one table,
     # and a relationship's statistics are over two (ADR 0011, step 3), so the emit is withheld
@@ -652,6 +668,27 @@ def _decide_against_slice(
             scored=_not_compared(scored, f"{declared.code}: {declared.reason}"),
         )
 
+    if document_path is not None:
+        # The owner's document in place of the owner's records: no store, no blinding value, the
+        # owner's ordinal, and this host's clock for the age, so budget.maxStateAge is checked.
+        document_state = read_document_state(
+            layout.state_dir, compiled, document_path, trust_owner_key
+        )
+        return _decide_against_state(
+            layout,
+            expose_id,
+            attestation,
+            binding,
+            compiled,
+            document_state,
+            check_ordinal=None,
+            pinned=pinned,
+            scored=scored,
+            signing_key=signing_key,
+            trust_key=trust_key,
+            now_ms=time.time_ns() // 1_000_000,
+        )
+    assert slice_uri is not None
     rows, reference = read_slice(
         slice_uri,
         maximum=compiled.block.records.maximum,
@@ -686,6 +723,47 @@ def _decide_against_slice(
         .isoformat(timespec="milliseconds")
         .replace("+00:00", "Z"),
     )
+    return _decide_against_state(
+        layout,
+        expose_id,
+        attestation,
+        binding,
+        compiled,
+        state,
+        check_ordinal=store,
+        pinned=pinned,
+        scored=scored,
+        signing_key=signing_key,
+        trust_key=trust_key,
+        now_ms=now_ms,
+    )
+
+
+def _decide_against_state(
+    layout: RunLayout,
+    expose_id: str,
+    attestation: Dict[str, Any],
+    binding: Sequence[GateCheck],
+    compiled: Any,
+    state: Any,
+    *,
+    check_ordinal: Any,
+    pinned: Optional["PinnedProfile"],
+    scored: Optional[ProfileCheck],
+    signing_key: Optional[bytes],
+    trust_key: Optional[bytes],
+    now_ms: Optional[int],
+) -> EmitOutcome:
+    """The gate over a state the owner's records formed here, or one a consumer read from a document.
+
+    *check_ordinal* is the owner's boundary store (the count is the store's, under the owner's
+    budget), or ``None`` for a document's state, whose count is the consumer's own and whose
+    document is remembered in the consumer's ledger once every emit and grade check passed
+    (:class:`~flux_engine.concordance.boundary.consumer.ConsumerLedger`).
+    """
+    from flux_engine.concordance.boundary.consumer import CLOCK_SKEW_ALLOWANCE_MS, DocumentState
+    from flux_engine.concordance.record import Ed25519Signer, SyntheticReference, build_record
+    from flux_engine.concordance.verifier import ClearStatistic
 
     emit_path = layout.emit_path(expose_id)
     # Through the catalogued guards, never a bare `json.loads` and a bare
@@ -710,7 +788,12 @@ def _decide_against_slice(
         compiled=compiled, committed=state, synthetic_rows=synthetic_rows
     ).evaluate()
 
-    check_ordinal = store.record_check(state.ordinal, g=compiled.g.value)
+    if isinstance(state, DocumentState):
+        # The consumer's own count, per run: this is the run's one check of the document. The
+        # owner's budget does not apply, because the document already discloses S in full.
+        ordinal_of_check = 1
+    else:
+        ordinal_of_check = check_ordinal.record_check(state.ordinal, g=compiled.g.value)
 
     key_material = signing_key if signing_key is not None else _ephemeral_key()
     ephemeral = signing_key is None
@@ -754,7 +837,7 @@ def _decide_against_slice(
         product_ref=str(reference.get("productRef", compiled.block.expose_id)),
         fluid_version=str(reference.get("fluidVersion", "*")),
         contract_digest=str(reference.get("contractDigest", "")),
-        check_ordinal=check_ordinal,
+        check_ordinal=ordinal_of_check,
         signer=signer,
         ephemeral_key=ephemeral,
     )
@@ -772,6 +855,7 @@ def _decide_against_slice(
         now_ms=now_ms,
         trusted_keys=trust_anchor,
         self_attested=self_attested,
+        future_allowance_ms=(CLOCK_SKEW_ALLOWANCE_MS if isinstance(state, DocumentState) else 0),
     )
     decision = GateDecision(
         action=decision.action,
@@ -797,8 +881,53 @@ def _decide_against_slice(
     # undecided. The write phase runs once, after every emit has been
     # decided and none was withheld.
     return EmitOutcome(
-        decision=decision, record=record_document if accepted else None, scored=scored
+        decision=decision,
+        record=record_document if accepted else None,
+        scored=scored,
+        document=state if accepted and isinstance(state, DocumentState) else None,
     )
+
+
+def _remember_documents(
+    layout: RunLayout, outcomes: Mapping[str, EmitOutcome]
+) -> Optional[StageResult]:
+    """Remember each owner's document this ship accepted, or the refusal of one (``FLX-5046``).
+
+    Called once every emit was accepted and every grade check passed, before anything is written, so
+    a ship that withholds leaves the consumer's ledger as it was. A ship whose pack is then refused
+    has remembered the document, and the ledger does not refuse that same document again.
+    """
+    from flux_engine.concordance.boundary.consumer import ConsumerLedger
+
+    ledger = ConsumerLedger.for_state_dir(layout.state_dir)
+    try:
+        for expose_id, outcome in sorted(outcomes.items()):
+            if outcome.document is not None:
+                ledger.remember(outcome.document, where=f"the state document for {expose_id!r}")
+    except FluxError as error:
+        return StageResult(
+            stage="ship",
+            exit_code=1,
+            _artifacts={"code": error.code.code},
+            stderr=str(error),
+            error_code=error.code.code,
+        )
+    return None
+
+
+def _documents_checked(outcomes: Mapping[str, EmitOutcome]) -> Dict[str, str]:
+    """Each emit checked against the owner's state document, and the owner key that signed it, if checked."""
+    found: Dict[str, str] = {}
+    for expose_id, outcome in outcomes.items():
+        if outcome.document is None:
+            continue
+        key_id = outcome.document.attestation.key_id
+        found[expose_id] = (
+            f"signed by owner key `{key_id}`"
+            if key_id is not None
+            else "not checked against an owner key, so attributed to nobody"
+        )
+    return found
 
 
 def _decide_against_profile(
@@ -913,7 +1042,10 @@ def _no_slice_check(expose_id: str) -> Any:
     return GateCheck(
         name="committed-slice.present",
         passed=False,
-        detail=f"{expose_id} declares a fidelity block; ship needs --committed-slice for it",
+        detail=(
+            f"{expose_id} declares a fidelity block; "
+            "ship needs --committed-slice or --boundary-state for it"
+        ),
     )
 
 
@@ -1335,7 +1467,10 @@ _CHECK_REMEDY: Tuple[Tuple[str, str], ...] = (
         "profile.properties",
         "change the numbers the bundle declares, or widen the property's margin if it is wrong",
     ),
-    ("committed-slice.", "pass --committed-slice, or --profile to check against a profile"),
+    (
+        "committed-slice.",
+        "pass --committed-slice or --boundary-state, or --profile to check against a profile",
+    ),
     ("scorecard.", "raise what the scorecard flags, or relax the declared limit"),
     (
         "run.",
@@ -1446,6 +1581,7 @@ def _fidelity_summary_text(
     decisions: Dict[str, GateDecision],
     profiled: Collection[str] = frozenset(),
     earlier_records: Collection[str] = frozenset(),
+    documents: Optional[Mapping[str, str]] = None,
 ) -> str:
     """One line per emit, for ``EVIDENCE.md``'s Fidelity section.
 
@@ -1457,7 +1593,8 @@ def _fidelity_summary_text(
     withheld was not scored, and the line says how many were.
     *earlier_records* names the emits whose run directory holds a fidelity
     record this ship did not write, and each one's line says so, whether or
-    not the emit declares a fidelity block.
+    not the emit declares a fidelity block. *documents* names the emits checked against the
+    owner's state document, and who signed it.
     """
     if not decisions:
         return "This run declared no exposes."
@@ -1467,13 +1604,14 @@ def _fidelity_summary_text(
             decisions[expose_id],
             profiled=expose_id in profiled,
             unwritten=_UNWRITTEN_RECORD if expose_id in earlier_records else "",
+            document=(documents or {}).get(expose_id, ""),
         )
         for expose_id in sorted(decisions)
     )
 
 
 def _fidelity_line(
-    expose_id: str, decision: GateDecision, *, profiled: bool, unwritten: str
+    expose_id: str, decision: GateDecision, *, profiled: bool, unwritten: str, document: str = ""
 ) -> str:
     """One emit's line under ``EVIDENCE.md``'s Fidelity section (:func:`_fidelity_summary_text`)."""
     if decision.evaluation is None:
@@ -1484,6 +1622,12 @@ def _fidelity_line(
         return (
             f"- `{expose_id}`: fidelity not scored, the block declares no property, "
             f"so nothing about this table is verified{unwritten}"
+        )
+    if document:
+        return (
+            f"- `{expose_id}`: fidelity checked against the owner's state document ({document}; "
+            f"its statistic and its time are the owner's word), {count} declared {properties} "
+            f"within tolerance{unwritten}"
         )
     if not profiled:
         return f"- `{expose_id}`: fidelity checked, {count} declared {properties} within tolerance"
@@ -1958,6 +2102,7 @@ def _write_evidence_report(
     held_out_grade: Optional[Pattern] = None,
     copulas: Sequence[CopulaEmit] = (),
     store_blobs: Sequence[Mapping[str, Any]] = (),
+    documents: Optional[Mapping[str, str]] = None,
 ) -> None:
     """Write ``EVIDENCE.md`` into the run directory, ahead of packing.
 
@@ -1983,6 +2128,8 @@ def _write_evidence_report(
     "Reproducibility".
     *injected* is the paragraph of violations the run injected on purpose
     (:func:`_injected_violations_text`), empty for a run with none.
+    *documents* names each emit checked against the owner's state document, and who signed it
+    (:func:`_documents_checked`).
     """
     report = render_evidence_report(
         stored_generators=stored,
@@ -2006,6 +2153,7 @@ def _write_evidence_report(
                 decisions,
                 scored.profiled if scored else frozenset(),
                 scored.earlier_records if scored else frozenset(),
+                documents or {},
             )
             + _signature_text(ephemeral_signing, self_attested, scored)
             + (_scorecard_summary_text(scored.scorecard, scored.not_scored) if scored else "")
@@ -2177,6 +2325,8 @@ def ship(
     max_query_seconds: Optional[int] = None,
     max_query_memory: Optional[int] = None,
     max_slice_bytes: Optional[int] = None,
+    boundary_state: Optional[Dict[str, str]] = None,
+    trust_owner_key: Optional[bytes] = None,
 ) -> StageResult:
     """Gate, then pack. Writes nothing to *out_dir* when the gate withholds.
 
@@ -2195,6 +2345,13 @@ def ship(
     measured against the host clock and can refuse; without one, ship
     stamps the commitment itself and the age check reports that it was not
     checked.
+
+    *boundary_state* maps an expose to the owner's state document, which the gate checks against
+    in place of a committed slice (``--boundary-state``); an expose takes one of the two
+    (``FLX-5046``). The document is checked against this run's own declarations and, with
+    *trust_owner_key*, its owner signature; its age is measured against this host's clock; the
+    record is version 2 and binds the document's digest; and ``checkOrdinal`` is 1, the count of
+    this run, since a consumer asks the owner nothing and keeps no count.
 
     Each committed slice is opened as a regular file only, never a link, a
     pipe, a device or a directory, and no more than *max_slice_bytes* of it
@@ -2290,8 +2447,11 @@ def ship(
     # A mistyped --committed-slice id is refused by name, not silently
     # dropped into a withholding that tells the caller to pass the flag
     # they just passed.
+    documents = boundary_state or {}
     try:
         require_known_slice_exposes(receipt, slices)
+        require_known_slice_exposes(receipt, documents, flag="--boundary-state")
+        require_one_source_per_expose(slices, documents, trust_owner_key=trust_owner_key)
     except FluxError as error:
         return StageResult(
             stage="ship",
@@ -2410,6 +2570,8 @@ def ship(
                 now_ms=now_ms,
                 pinned=paired,
                 max_slice_bytes=max_slice_bytes,
+                document_path=documents.get(expose_id),
+                trust_owner_key=trust_owner_key,
             )
             for expose_id, entry in sorted(receipt.get("emits", {}).items())
         }
@@ -2543,6 +2705,9 @@ def ship(
             error_code=error.code.code,
         )
 
+    refused = _remember_documents(layout, outcomes)
+    if refused is not None:
+        return refused
     for expose_id, outcome in outcomes.items():
         if outcome.record is not None:
             atomic_write_text(
@@ -2558,6 +2723,7 @@ def ship(
     try:
         _write_evidence_report(
             layout,
+            documents=_documents_checked(outcomes),
             bundle_name=bundle_name,
             kernel_version=kernel.version,
             run_digest=run_digest,
@@ -2571,7 +2737,7 @@ def ship(
                 simulation_id,
                 counter_based=kernel.seed_tree_version == kernel2.SEED_TREE_VERSION,
             ),
-            scored=_scored_run(layout, scorecard, outcomes, slices, module),
+            scored=_scored_run(layout, scorecard, outcomes, {**slices, **documents}, module),
             register=summary,
             privacy=privacy,
             reference_exposes=tuple(sorted(plan_document.get(REFERENCES_PLAN_KEY) or {})),

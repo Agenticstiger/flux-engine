@@ -2,8 +2,9 @@ usage: fluxsim run [-h] [--simulation-id SIMULATION_ID] [--zone ZONE]
                    [--verify] [--ship] [-o OUT_DIR] [--sink NAME:TARGET]
                    [--sink-opt KEY=VALUE]
                    [--committed-slice EXPOSE_ID=file://PATH]
-                   [--max-slice-bytes N] [--update-golden] [--reason REASON]
-                   [--allow-declared-baseline-drift]
+                   [--max-slice-bytes N] [--boundary-state EXPOSE_ID=FILE]
+                   [--trust-owner-key PATH] [--update-golden]
+                   [--reason REASON] [--allow-declared-baseline-drift]
                    [--signing-key SIGNING_KEY] [--trust-key PATH]
                    [--allow-generator NAME]
                    [--generator-sandbox {auto,seatbelt,bubblewrap,landlock,none}]
@@ -83,6 +84,23 @@ options:
                         whole and parsed, which takes about ten times its size
                         in memory for typical records and up to about fifty
                         for lines of many small containers
+  --boundary-state EXPOSE_ID=FILE
+                        the owner's state document for one table (written by
+                        fluxsim boundary commit, format 1-1-0), compared with
+                        in place of the owner's records, as EXPOSE_ID=FILE;
+                        repeatable, once per table, and never with
+                        --committed-slice for the same table. The document is
+                        checked against this run's declarations before
+                        anything is compared, and its age is measured against
+                        this host's clock
+  --trust-owner-key PATH
+                        file holding the owner's 32-byte raw ed25519 PUBLIC
+                        key (raw or hex); every --boundary-state document must
+                        then carry the owner's signature and verify against
+                        it, and this state directory refuses an older state of
+                        the same table signed by this key. Without it a
+                        document is attributed to nobody and the record says
+                        so
   --update-golden       record this run as the golden baseline (requires
                         --reason)
   --reason REASON       why the golden baseline is being updated

@@ -7,7 +7,7 @@ editLink: false
 
 # Sources by decision record
 
-44 of the 47 decision records cite a source outside this project. For each, the sources are grouped by what the record does with them. The entries are on the [references](./references.md) page.
+45 of the 48 decision records cite a source outside this project. For each, the sources are grouped by what the record does with them. The entries are on the [references](./references.md) page.
 
 ## [ADR 0001: diverge from Mesa for the simulation substrate](../adr/0001-diverge-from-mesa.md)
 
@@ -245,3 +245,9 @@ editLink: false
 - **adopts**: [Berti and others 2024](./references.md#berti2024)
 - **compares**: [Dwork and Roth 2014](./references.md#dwork2014)
 - **context**: [Dinur and Nissim 2003](./references.md#dinur2003)
+
+## [ADR 0051: a consumer checks the owner's state document](../adr/0051-a-consumer-checks-the-owners-state-document-before-it-compares.md)
+
+- **adopts**: [in-toto Attestation Framework](./references.md#intoto), [Krawczyk and others 1997](./references.md#krawczyk1997), [RFC 8032](./references.md#rfc8032), [RFC 8785](./references.md#rfc8785), [TUF](./references.md#tuf)
+- **compares**: [RFC 7515](./references.md#rfc7515), [RFC 7797](./references.md#rfc7797)
+- **context**: [RFC 3161](./references.md#rfc3161)

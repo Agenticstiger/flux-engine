@@ -160,6 +160,7 @@ class BoundaryStore:
         committed_at: Optional[str] = None,
         stamped_at: Optional[str] = None,
         leaf_function: Optional[LeafFunction] = None,
+        seal: bool = False,
     ) -> CommittedState:
         """Fix *rows* as the committed state these records already are.
 
@@ -186,7 +187,9 @@ class BoundaryStore:
         not a licence to move the commitment time of records that have not
         changed. *stamped_at* is what dates a **new** state when the owner
         declared nothing -- supplied by the caller, because nothing in
-        this package reads the host clock.
+        this package reads the host clock. *seal* is
+        :func:`~flux_engine.concordance.boundary.slice.commit_state`'s: a state formed to be
+        written as a state document carries the keyed digest of its records.
         """
         if self.vault is None:
             raise FluxError(
@@ -214,6 +217,7 @@ class BoundaryStore:
             blinding=vaulted.blinding,
             slice_reference=slice_reference,
             leaf_function=leaf_function,
+            seal=seal,
         )
         self.put(state, vaulted.blinding)
         return state

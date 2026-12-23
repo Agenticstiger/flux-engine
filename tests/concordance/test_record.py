@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import base64
 import copy
 import json
 from typing import Any, Dict
@@ -14,6 +15,7 @@ import pytest
 
 from flux_engine.concordance.record import (
     RECORD_VERSION,
+    RECORD_VERSION_FROM_DOCUMENT,
     SCOPE_CERTIFIES,
     SCOPE_DOES_NOT_CERTIFY,
     Ed25519Signer,
@@ -442,9 +444,123 @@ def test_a_record_of_another_version_is_refused(
     compiled, committed, committed_rows, signer
 ) -> None:
     document = dict(_record(compiled, committed, committed_rows, signer).document)
-    document["recordVersion"] = RECORD_VERSION + 1
-    with pytest.raises(FluxError):
+    document["recordVersion"] = 3
+    assert 3 not in (RECORD_VERSION, RECORD_VERSION_FROM_DOCUMENT)
+    with pytest.raises(FluxError) as caught:
         load_record(document)
+    assert caught.value.code.code == "FLX-8002"
+
+
+def _from_a_document(compiled, committed, committed_rows, signer) -> Dict[str, Any]:
+    """A version 2 record: a version 1 record's members, and the three a document adds."""
+    document = copy.deepcopy(dict(_record(compiled, committed, committed_rows, signer).document))
+    document["recordVersion"] = RECORD_VERSION_FROM_DOCUMENT
+    document["committedState"].update(
+        {
+            "documentDigest": "sha256:" + "d" * 64,
+            "sliceDigest": "hmac-sha256:" + "e" * 64,
+            "ownerAttestation": "none",
+        }
+    )
+    return document
+
+
+def test_a_version_2_record_with_every_member_in_its_form_is_read(
+    compiled, committed, committed_rows, signer
+) -> None:
+    document = _from_a_document(compiled, committed, committed_rows, signer)
+    assert load_record(document).document["recordVersion"] == 2
+    document["committedState"]["ownerAttestation"] = {
+        "keyId": "sha256:" + "a" * 64,
+        "publicKey": "b" * 64,
+    }
+    assert load_record(document).document["recordVersion"] == 2
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "sha256:" + "D" * 64,
+        "sha256:" + "d" * 63,
+        "sha256:" + "d" * 65,
+        "sha256:" + "d" * 64 + "\n",
+        "hmac-sha256:" + "d" * 64,
+        "d" * 64,
+        5,
+        None,
+    ],
+)
+def test_a_version_2_record_whose_document_digest_is_of_another_form_is_refused(
+    compiled, committed, committed_rows, signer, value
+) -> None:
+    document = _from_a_document(compiled, committed, committed_rows, signer)
+    document["committedState"]["documentDigest"] = value
+    with pytest.raises(FluxError) as caught:
+        load_record(document)
+    assert caught.value.code.code == "FLX-8002"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "hmac-sha256:" + "E" * 64,
+        "hmac-sha256:" + "e" * 63,
+        "hmac-sha256:" + "e" * 64 + "\n",
+        "sha256:" + "e" * 64,
+        "e" * 64,
+        5,
+        None,
+    ],
+)
+def test_a_version_2_record_whose_slice_digest_is_of_another_form_is_refused(
+    compiled, committed, committed_rows, signer, value
+) -> None:
+    document = _from_a_document(compiled, committed, committed_rows, signer)
+    document["committedState"]["sliceDigest"] = value
+    with pytest.raises(FluxError) as caught:
+        load_record(document)
+    assert caught.value.code.code == "FLX-8002"
+
+
+_KEY_ID = "sha256:" + "a" * 64
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "other",
+        "",
+        None,
+        [],
+        {},
+        {"keyId": _KEY_ID},
+        {"publicKey": "b" * 64},
+        {"keyId": _KEY_ID, "publicKey": "b" * 64, "extra": 1},
+        {"keyId": "owner", "publicKey": "b" * 64},
+        {"keyId": "sha256:" + "A" * 64, "publicKey": "b" * 64},
+        {"keyId": _KEY_ID, "publicKey": "b" * 63},
+        {"keyId": _KEY_ID, "publicKey": "B" * 64},
+        {"keyId": _KEY_ID, "publicKey": 7},
+        {"keyId": 7, "publicKey": "b" * 64},
+    ],
+)
+def test_a_version_2_record_whose_owner_attestation_is_of_another_form_is_refused(
+    compiled, committed, committed_rows, signer, value
+) -> None:
+    document = _from_a_document(compiled, committed, committed_rows, signer)
+    document["committedState"]["ownerAttestation"] = value
+    with pytest.raises(FluxError) as caught:
+        load_record(document)
+    assert caught.value.code.code == "FLX-8002"
+
+
+def test_the_signers_repr_holds_neither_the_seed_bytes_nor_their_hex() -> None:
+    seed = bytes(range(1, 33))
+    shown = repr(Ed25519Signer(private_key=seed, key_id="owner"))
+    assert "owner" in shown
+    assert "private_key" not in shown
+    for secret in (seed.hex(), repr(seed), repr(seed)[2:-1], base64.b64encode(seed).decode()):
+        assert secret not in shown
 
 
 def test_a_record_whose_property_row_has_no_outcome_is_refused(

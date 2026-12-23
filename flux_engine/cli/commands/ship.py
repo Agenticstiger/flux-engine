@@ -15,6 +15,7 @@ from flux_engine.cli._args import (
     _RUN_ID_HELP,
     _SLICE_HELP,
     _TRUST_KEY_HELP,
+    _add_boundary_state,
     _add_json_flag,
     _add_max_slice_bytes,
     _add_profile,
@@ -24,6 +25,7 @@ from flux_engine.cli._args import (
     _kv_pairs,
     _read_signing_key,
     _read_trust_key,
+    _read_trust_owner_key,
     _signing_key_type,
     _trust_key_type,
 )
@@ -71,6 +73,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         help=_SLICE_HELP,
     )
     _add_max_slice_bytes(ship_p)
+    _add_boundary_state(ship_p)
     _add_profile(ship_p, scores=True)
     ship_p.add_argument(
         "--signing-key",
@@ -106,6 +109,8 @@ def _cmd_ship(args: argparse.Namespace) -> int:
             state_dir=args.state_dir,
             committed_slice=_kv_pairs(args.committed_slice),
             max_slice_bytes=args.max_slice_bytes,
+            boundary_state=_kv_pairs(args.boundary_state),
+            trust_owner_key=_read_trust_owner_key(args),
             signing_key=_read_signing_key(args),
             trust_key=_read_trust_key(args),
             profile=args.profile,

@@ -17,6 +17,7 @@ from flux_engine.cli._args import (
     _TRUST_KEY_HELP,
     _ZONE_HELP,
     _add_allow_generator,
+    _add_boundary_state,
     _add_events,
     _add_generator_path,
     _add_jobs,
@@ -35,6 +36,7 @@ from flux_engine.cli._args import (
     _kv_pairs,
     _read_signing_key,
     _read_trust_key,
+    _read_trust_owner_key,
     _signing_key_type,
     _trust_key_type,
 )
@@ -108,6 +110,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         help=_SLICE_HELP,
     )
     _add_max_slice_bytes(run_p)
+    _add_boundary_state(run_p)
     run_p.add_argument(
         "--update-golden",
         action="store_true",
@@ -173,6 +176,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 out_dir=args.out_dir,
                 committed_slice=_kv_pairs(args.committed_slice),
                 max_slice_bytes=args.max_slice_bytes,
+                boundary_state=_kv_pairs(args.boundary_state),
+                trust_owner_key=_read_trust_owner_key(args),
                 update_golden=args.update_golden,
                 reason=args.reason,
                 allow_declared_baseline_drift=args.allow_declared_baseline_drift,

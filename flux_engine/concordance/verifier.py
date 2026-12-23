@@ -37,7 +37,7 @@ from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
-from flux_engine.concordance.boundary.slice import CommittedState
+from flux_engine.concordance.boundary.slice import PublishedState
 from flux_engine.concordance.boundary.statistic import (
     GroupStatistic,
     Row,
@@ -609,7 +609,7 @@ class ClearStatistic:
     """
 
     compiled: CompiledFidelity
-    committed: CommittedState
+    committed: PublishedState
     synthetic_rows: Sequence[Row]
     proof_system: NoProofSystem = NoProofSystem()
 

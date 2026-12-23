@@ -181,9 +181,9 @@ FLX_2110: ErrorCode = register(
 
 FLX_2111: ErrorCode = register(
     "FLX-2111",
-    "a --committed-slice or a story --emit names an expose this run does not emit",
-    "`--committed-slice EXPOSE_ID=file://...` and `fluxsim story --emit "
-    "EXPOSE_ID` are looked up by expose id against the run's own receipt. "
+    "a --committed-slice, a --boundary-state or a story --emit names an expose this run does not emit",
+    "`--committed-slice EXPOSE_ID=file://...`, `--boundary-state EXPOSE_ID=FILE` and `fluxsim story "
+    "--emit EXPOSE_ID` are looked up by expose id against the run's own receipt. "
     "`fluxsim story` refuses an id no emit of the run carries and names the "
     "ones the run does emit. A `--committed-slice` id no emit of the run carries -- "
     "a typo, or a slice meant for a different bundle -- would otherwise be "
@@ -574,13 +574,19 @@ class RunArtifactsMoved(FluxError):
 
 
 class UnknownCommittedSliceExpose(FluxError):
-    """Raised when ``--committed-slice`` names an expose the run does not emit."""
+    """Raised when ``--committed-slice`` or ``--boundary-state`` names an expose the run does not emit."""
 
-    def __init__(self, *, unknown: "Sequence[str]", known: "Sequence[str]") -> None:
+    def __init__(
+        self,
+        *,
+        unknown: "Sequence[str]",
+        known: "Sequence[str]",
+        flag: str = "--committed-slice",
+    ) -> None:
         known_text = ", ".join(known) if known else "none -- this run declares no emit"
         super().__init__(
             FLX_2111,
-            f"--committed-slice names {', '.join(unknown)}; this run emits {known_text}",
+            f"{flag} names {', '.join(unknown)}; this run emits {known_text}",
         )
         self.unknown = tuple(unknown)
         self.known = tuple(known)

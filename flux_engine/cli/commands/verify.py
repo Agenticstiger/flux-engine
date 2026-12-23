@@ -13,6 +13,7 @@ from flux_engine.cli._args import (
     _BUNDLE_HELP,
     _RUN_ID_HELP,
     _SLICE_HELP,
+    _add_boundary_state,
     _add_json_flag,
     _add_max_slice_bytes,
     _add_profile,
@@ -23,6 +24,7 @@ from flux_engine.cli._args import (
     _kv_pairs,
     _read_signing_key,
     _read_trust_key,
+    _read_trust_owner_key,
     _sample_fraction_type,
     _signing_key_type,
     _trust_key_type,
@@ -100,6 +102,7 @@ def configure(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         help=_SLICE_HELP,
     )
     _add_max_slice_bytes(verify_p)
+    _add_boundary_state(verify_p)
     _add_profile(verify_p, scores=True)
     _add_scorecard_out(verify_p)
     verify_p.add_argument(
@@ -237,6 +240,8 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             reason=args.reason,
             committed_slice=_kv_pairs(args.committed_slice),
             max_slice_bytes=args.max_slice_bytes,
+            boundary_state=_kv_pairs(args.boundary_state),
+            trust_owner_key=_read_trust_owner_key(args),
             vectors_path=args.vectors,
             allow_declared_baseline_drift=args.allow_declared_baseline_drift,
             signing_key=_read_signing_key(args),

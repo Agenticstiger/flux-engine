@@ -122,3 +122,52 @@ def test_every_word_that_came_from_the_user_is_quoted_for_the_shell() -> None:
     assert steps == [
         "fluxsim apply 'my bundle' --run-id abc123 --state-dir 'my state' --simulation-id 'a;b'"
     ]
+
+
+def test_verify_carries_the_owners_state_documents_to_ship() -> None:
+    """A document given to verify is needed again by ship, as a committed slice is."""
+    steps = _steps(
+        "verify",
+        {},
+        run_id="abc123",
+        committed_slice=["a=file:///x.ndjson"],
+        boundary_state=["b=state.json", "c=other state.json"],
+    )
+    assert steps == [
+        "fluxsim ship ./bundle --run-id abc123 -o out --committed-slice a=file:///x.ndjson "
+        "--boundary-state b=state.json --boundary-state 'c=other state.json'"
+    ]
+
+
+def test_verify_names_the_owner_key_placeholder_only_when_an_owner_key_was_given() -> None:
+    """The key was read into bytes, so the hint names the flag and leaves the path to the reader."""
+    key = bytes(range(32))
+    given = _steps(
+        "verify", {}, run_id="abc123", boundary_state=["b=state.json"], trust_owner_key=key
+    )
+    assert given == [
+        "fluxsim ship ./bundle --run-id abc123 -o out --boundary-state b=state.json "
+        "--trust-owner-key <ownerKey>"
+    ]
+    assert key.hex() not in given[0]
+    for left_out in (None, "absent"):
+        values: Dict[str, Any] = {"boundary_state": ["b=state.json"]}
+        if left_out is None:
+            values["trust_owner_key"] = None
+        steps = _steps("verify", {}, run_id="abc123", **values)
+        assert "--trust-owner-key" not in steps[0] and "<ownerKey>" not in steps[0]
+
+
+def test_a_run_that_stops_before_verify_carries_the_document_into_the_verify_hint() -> None:
+    plan_and_apply = {"plan": {"run_id": "abc123"}, "apply": {"run_id": "abc123"}}
+    key = bytes(range(32))
+    assert _steps("run", plan_and_apply, boundary_state=["b=state.json"], trust_owner_key=key) == [
+        "fluxsim verify ./bundle --run-id abc123 --boundary-state b=state.json "
+        "--trust-owner-key <ownerKey>"
+    ]
+    assert _steps(
+        "run", plan_and_apply, verify=True, boundary_state=["b=state.json"], trust_owner_key=key
+    ) == [
+        "fluxsim ship ./bundle --run-id abc123 -o out --boundary-state b=state.json "
+        "--trust-owner-key <ownerKey>"
+    ]

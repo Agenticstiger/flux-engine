@@ -53,12 +53,13 @@ The state a value belongs to is identified by
 
 from __future__ import annotations
 
+import hmac
 import json
 import secrets
 import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Protocol, Sequence, Tuple
 from urllib.parse import unquote, urlparse
 
 from flux_engine.concordance.boundary.merkle import (
@@ -90,8 +91,10 @@ __all__ = [
     "C2_PREFIX",
     "CommittedState",
     "DEFAULT_MAX_SLICE_BYTES",
+    "PublishedState",
     "MINIMUM_BLINDING_BYTES",
     "SLICE_DIGEST_PREFIX",
+    "SLICE_SEAL_PREFIX",
     "SliceReference",
     "commit_state",
     "commitment_c2",
@@ -99,6 +102,7 @@ __all__ = [
     "read_slice",
     "refuse_weak_blinding",
     "slice_content_digest",
+    "slice_seal",
 ]
 
 #: Domain tag on the ``C2`` preimage, so a commitment over the derived
@@ -109,6 +113,10 @@ C2_PREFIX = b"flux-fidelity-c2/1\x00"
 #: Domain tag on the committed-slice content digest, so the name a state
 #: is filed under cannot collide with any other digest this engine takes.
 SLICE_DIGEST_PREFIX = b"flux-fidelity-slice/1\x00"
+
+#: Domain tag on the keyed digest of a committed slice (:func:`slice_seal`), so it cannot be the
+#: preimage of anything else this engine takes a digest of.
+SLICE_SEAL_PREFIX = b"flux-fidelity-slice-seal/1\x00"
 
 #: The shortest blinding value this module will commit under. Shorter than
 #: the digest it feeds, a blinding value is guessable, and a guessable
@@ -377,6 +385,23 @@ def slice_content_digest(rows: Sequence[Row]) -> str:
     return f"sha256:{sha256_hex(SLICE_DIGEST_PREFIX + len(body).to_bytes(8, 'big') + body)}"
 
 
+def slice_seal(rows: Sequence[Row], blinding: bytes) -> str:
+    """The digest of a committed record set that may leave the boundary: keyed by its blinding value.
+
+    :func:`slice_content_digest` names a record set inside the boundary, and anyone who can guess
+    every record of a small or plain record set could confirm the guess against it. This one is
+    HMAC-SHA256 keyed by the state's blinding value, over the same canonical records under its own
+    domain tag, so it binds the record set without being a test a guess can be put to. The owner,
+    who holds the blinding value, can recompute it; nobody else can.
+    """
+    refuse_weak_blinding(blinding)
+    body = canonical_bytes({"records": [dict(row) for row in rows]})
+    sealed = hmac.digest(
+        blinding, SLICE_SEAL_PREFIX + len(body).to_bytes(8, "big") + body, "sha256"
+    )
+    return f"hmac-sha256:{sealed.hex()}"
+
+
 def generate_blinding() -> bytes:
     """A fresh :data:`MINIMUM_BLINDING_BYTES`-byte blinding value.
 
@@ -431,6 +456,40 @@ def commitment_c2(statistic: DerivedStatistic, blinding: bytes) -> str:
     return f"sha256:{sha256_hex(preimage)}"
 
 
+class PublishedState(Protocol):
+    """What the verifier and the gate read of a committed state, wherever it was formed.
+
+    :class:`CommittedState` is the owner's, formed here from the records;
+    :class:`~flux_engine.concordance.boundary.consumer.DocumentState` is a consumer's, read from
+    the owner's document. Both give the table, the ordinal, ``G``, ``C2``, ``S``, the record count
+    and the time, and neither gives a record or a blinding value.
+    """
+
+    @property
+    def expose_id(self) -> str: ...
+
+    @property
+    def ordinal(self) -> int: ...
+
+    @property
+    def g(self) -> str: ...
+
+    @property
+    def c2(self) -> str: ...
+
+    @property
+    def statistic(self) -> DerivedStatistic: ...
+
+    @property
+    def record_count(self) -> int: ...
+
+    @property
+    def committed_at(self) -> str: ...
+
+    @property
+    def committed_at_ms(self) -> int: ...
+
+
 @dataclass(frozen=True)
 class CommittedState:
     """One fixed record set, as it is published outside the boundary."""
@@ -445,6 +504,10 @@ class CommittedState:
     committed_at: str
     committed_at_ms: int
     slice_reference: SliceReference
+    #: :func:`slice_seal` of the records, when the state was formed to be written as a state
+    #: document (``seal=True``). Not in :meth:`to_document`: it is written only where a format
+    #: names it.
+    slice_sealed: Optional[str] = None
 
     def to_document(self) -> Dict[str, Any]:
         """Exactly §4's list of what leaves the boundary.
@@ -528,6 +591,7 @@ def commit_state(
     blinding: bytes,
     slice_reference: SliceReference,
     leaf_function: Optional[LeafFunction] = None,
+    seal: bool = False,
 ) -> CommittedState:
     """Fix *rows* as a committed state: ``C1``, ``S``, ``C2``.
 
@@ -542,6 +606,10 @@ def commit_state(
     :meth:`~flux_engine.concordance.boundary.store.BoundaryStore.commit`
     draws once and keeps; calling this function with a freshly drawn value
     on every check would move ``C2`` under a state that has not changed.
+
+    *seal* adds :func:`slice_seal` of the records, which only a state document carries: it is one
+    more canonical pass over every record, which a check that commits a slice to compare against
+    does not pay.
     """
     if ordinal < 0:
         raise FluxError(FLX_5035, "a stateOrdinal is a non-negative counter")
@@ -579,4 +647,5 @@ def commit_state(
         committed_at=committed_at,
         committed_at_ms=committed_at_ms,
         slice_reference=slice_reference,
+        slice_sealed=slice_seal(rows, blinding) if seal else None,
     )
