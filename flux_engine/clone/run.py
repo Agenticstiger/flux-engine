@@ -1833,6 +1833,24 @@ def _report(
     )
 
 
+def _require_driver(agentic: Any) -> None:
+    """Refuse (``TypeError``) an *agentic* that lacks a method of :class:`CadenceDriver`, naming each.
+
+    It looks for the methods and calls none, so what a method takes and gives is checked where it is used.
+    """
+    if agentic is None:
+        return
+    if isinstance(agentic, type):
+        raise TypeError(f"agentic is an instance of a driver, not the class {agentic.__name__}")
+    methods = [name for name in vars(CadenceDriver) if not name.startswith("_")]
+    lacks = [name for name in methods if not callable(getattr(agentic, name, None))]
+    if lacks:
+        raise TypeError(
+            "agentic is a driver with the methods of flux_engine.clone.calls.CadenceDriver; "
+            f"{type(agentic).__name__} lacks {', '.join(lacks)}"
+        )
+
+
 def start_clone(
     bundle_dir: Union[str, Path],
     *,
@@ -1854,8 +1872,10 @@ def start_clone(
     """Start a clone of a recorded run in *clone_dir* and step it to the stop condition.
 
     *agentic* is a model-assisted clone's skills (:mod:`flux_engine.clone.calls`); no command line
-    gives one yet.
+    gives one yet. A value that lacks a method of the driver is refused (``TypeError``) before the
+    clone directory is made.
     """
+    _require_driver(agentic)
     parsed = parse_pace(pace)
     world = _genesis(
         bundle_dir,
