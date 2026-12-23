@@ -4,21 +4,20 @@
 
 """The random source a text cell serves Faker from (ADR 0030 section 6, KERNEL-SPEC-2 section 6.5).
 
-Python promises that ``random()`` alone repeats across its versions. :class:`TextRandom` is a
-``random.Random`` whose every method reads the cell's own counter stream instead of the Mersenne
-Twister, one position for each value drawn, so a cell depends on its row, on Faker's code and data,
-and on nothing of the interpreter's ``random``. A method without a meaning here raises
-:class:`TextRefused`, a method a newer Python adds included.
+Python promises that ``random()`` alone repeats across its versions. :class:`TextRandom` has the
+methods of ``random.Random`` that the allowed formatters call, and each reads the cell's own counter
+stream, one position for each value drawn. So a cell depends on its row, on Faker's code and data, and
+on nothing of the interpreter's ``random``. It is no subclass of ``Random``: it inherits no method that
+could draw from anywhere else, and any other name raises :class:`TextRefused`.
 """
 
 from __future__ import annotations
 
-import random
 from bisect import bisect_right
 from fractions import Fraction
 from functools import lru_cache
 from itertools import accumulate, pairwise
-from typing import Any, Callable, List, Optional, Sequence, Tuple
+from typing import Any, List, NoReturn, Optional, Sequence, Tuple
 
 from flux_engine.core.kernel2 import CounterStream, Key
 
@@ -52,11 +51,10 @@ def _thresholds(weights: Tuple[Any, ...], summed: bool) -> Tuple[int, ...]:
     return tuple(-(-(total * 2**53) // sums[-1]) for total in sums)
 
 
-class TextRandom(random.Random):
+class TextRandom:
     """The draws of one text cell, each from the next position of the cell's stream."""
 
     def __init__(self) -> None:
-        # Random.__init__ seeds; there is nothing to seed, and `seed` refuses.
         self._stream: Optional[CounterStream] = None
         self._left = 0
 
@@ -64,6 +62,12 @@ class TextRandom(random.Random):
         """Serve the cell of *row* on the stream keyed *key*, from position 1."""
         self._stream = CounterStream(key, (row, 0), position=1)
         self._left = MOST_DRAWS
+
+    def __getattr__(self, name: str) -> NoReturn:
+        """Refuse any name this class does not define, such as ``sample``, ``uniform`` or ``seed``."""
+        if name.startswith("__"):
+            raise AttributeError(name)  # the interpreter's own questions, such as copy's
+        raise TextRefused(f"it called random.{name}, which a text cell's stream does not define")
 
     def _next(self, count: int = 1) -> CounterStream:
         """The stream, once *count* more positions are known to be allowed."""
@@ -123,23 +127,3 @@ class TextRandom(random.Random):
             return [population[stream.bounded(len(population))] for _ in range(k)]
         ends = _thresholds(tuple(given), cum_weights is not None)
         return [population[bisect_right(ends, stream.uniform53())] for _ in range(k)]
-
-
-def _refusing(name: str) -> Callable[..., Any]:
-    def refused(self: TextRandom, *_args: Any, **_kwargs: Any) -> Any:
-        raise TextRefused(f"it called random.{name}, which a text cell's stream does not define")
-
-    return refused
-
-
-#: The methods this module gives a meaning; ``Random`` sets ``_randbelow`` on a subclass by itself.
-_DEFINED = frozenset({"random", "getrandbits", "randrange", "randint", "choice", "choices"})
-
-# Every other method of the interpreter's own Random refuses, whatever that Python version has.
-for _name in dir(random.Random):
-    if _name in _DEFINED or not callable(getattr(random.Random, _name)):
-        continue
-    if not (_name.startswith("__") and _name.endswith("__")):
-        setattr(TextRandom, _name, _refusing(_name))
-for _name in ("__reduce__", "__getstate__", "__setstate__"):
-    setattr(TextRandom, _name, _refusing(_name))

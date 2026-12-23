@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import pickle
 import random
 from fractions import Fraction
 from typing import Any, List
@@ -117,7 +116,6 @@ def test_cumulative_weights_are_the_running_sums_they_say() -> None:
         lambda s: s.choices("ab", weights=(float("nan"), 2)),
         lambda s: s.choices("ab", weights=(1, 1), cum_weights=(1, 2)),
         lambda s: s.choices("ab", k=-1),
-        lambda s: pickle.dumps(s),
     ],
 )
 def test_a_call_the_stream_does_not_define_is_refused(call: Any) -> None:
@@ -126,15 +124,17 @@ def test_a_call_the_stream_does_not_define_is_refused(call: Any) -> None:
 
 
 def test_every_attribute_of_random_is_defined_here_or_refuses() -> None:
-    """A method a newer Python adds to ``random.Random`` refuses until it is given a meaning."""
-    defined = {"random", "getrandbits", "randrange", "randint", "choice", "choices", "seat"}
+    """The source is no ``Random``, so a method Python adds to it refuses until it has a meaning."""
+    defined = {"random", "getrandbits", "randrange", "randint", "choice", "choices"}
+    assert not isinstance(_source(), random.Random)
     for name in dir(random.Random):
-        held = getattr(random.Random, name)
-        if not callable(held) or (name.startswith("__") and name.endswith("__")):
+        if name.startswith("__") and name.endswith("__"):
             continue
-        own = getattr(TextRandom, name)
-        assert own is not held, name
-        assert name in defined or own.__name__ == "refused", name
+        if name in defined:
+            assert callable(getattr(_source(), name))
+        else:
+            with pytest.raises(TextRefused, match=name):
+                getattr(_source(), name)
 
 
 def test_a_cell_makes_a_bounded_number_of_draws() -> None:

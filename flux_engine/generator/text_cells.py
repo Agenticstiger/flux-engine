@@ -44,13 +44,6 @@ from flux_engine.core.seedtree import FLX_2202, SeedTreeRoot
 from flux_engine.generator.families import is_identifier
 from flux_engine.generator.statistics import ColumnStatistics
 from flux_engine.generator.text_random import TextRandom, TextRefused
-from flux_engine.generators.registry import (
-    _metadata_directory,
-    _record_paths,
-    _resolved,
-    _under,
-    _Unreadable,
-)
 from flux_engine.seam.contract import CompiledColumn, CompiledExpose, LogicalKind
 from flux_engine.seam.coverage import printable
 from flux_engine.seam.text import TEXT_KEY, TextColumn
@@ -117,20 +110,20 @@ def _checked_origin(pin: str) -> Path:
     """The file of the installed Faker's module, checked and not yet run, or ``FLX-3423``."""
     try:
         dist = importlib.metadata.distribution("faker")
-        version = str(dist.version)
-        listed = _record_paths(dist)
     except importlib.metadata.PackageNotFoundError as error:
         raise _pin_refused(pin, "Faker is not installed") from error
-    except _Unreadable as error:
-        raise _pin_refused(pin, "the RECORD of the installed Faker cannot be read") from error
-    if version != pin:
-        raise _pin_refused(pin, f"Faker {printable(version)} is installed")
-    holding = _metadata_directory(dist)
+    if str(dist.version) != pin:
+        raise _pin_refused(pin, f"Faker {printable(str(dist.version))} is installed")
+    root = Path(str(dist.locate_file(""))).resolve()
     spec = importlib.util.find_spec("faker")
-    origin = None if spec is None or spec.origin is None else _resolved(spec.origin)
-    if holding is None or origin is None or not _under(origin, holding.parent):
+    if spec is None or spec.origin is None or root not in Path(spec.origin).resolve().parents:
         raise _pin_refused(pin, "the module `faker` python finds is not the installed one")
-    if origin not in {_resolved(holding.parent / name) for name in listed}:
+    origin = Path(spec.origin).resolve()
+    # An editable install, or a distribution with no RECORD, lists no such file.
+    listed = [] if dist.read_text("RECORD") is None else dist.files or []
+    if origin not in {
+        Path(str(file.locate())).resolve() for file in listed if len(file.parts) == 2
+    }:
         raise _pin_refused(pin, "the module `faker` python finds is not listed in its RECORD")
     return origin
 
@@ -139,7 +132,7 @@ def _checked_origin(pin: str) -> Path:
 def _checked_module(pin: str) -> Any:
     origin = _checked_origin(pin)
     module = importlib.import_module("faker")
-    if _resolved(getattr(module, "__file__", None) or "") != origin:
+    if Path(getattr(module, "__file__", None) or "").resolve() != origin:
         raise _pin_refused(pin, "the module `faker` this process loaded is not the installed one")
     return module
 

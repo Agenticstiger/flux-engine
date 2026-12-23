@@ -46,9 +46,7 @@ def _list_text(document: Dict[str, Any]) -> None:
 
 
 def _rows(header: List[str], text: str) -> List[Dict[str, Any]]:
-    return [
-        dict(zip(header, json.loads(line), strict=True)) for line in text.splitlines() if line
-    ]
+    return [dict(zip(header, json.loads(line), strict=True)) for line in text.splitlines() if line]
 
 
 def test_a_continued_event_holds_its_entitys_text_and_one_of_its_own(tmp_path: Path) -> None:

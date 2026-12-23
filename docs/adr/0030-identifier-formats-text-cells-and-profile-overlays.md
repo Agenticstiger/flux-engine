@@ -55,6 +55,10 @@ stay Proposed.
   pairs only ever return an empty string. A cell that still reaches a refused method is refused.
 - **One Faker for one table.** The table was checked on Faker 40.54.0, so an engine refuses a bundle
   that pins another version even where that version is installed (`FLX-3423`).
+- **`TextRandom` is no `random.Random`.** Section 6 made it a subclass that overrides every method.
+  Faker needs an object with the methods it calls and nothing more, so the class defines the six of
+  section 6 and refuses every other name. Nothing is inherited, so no method a later Python adds can
+  draw from elsewhere, and the kernel packages import no `random`.
 - **`validationRules`.** Section 6 refuses a value that fails its column's `validationRules`. The
   engine has no matcher for a contract's regular expression that is linear in the value, so
   `validate` refuses a column the contract holds to any rule, or to an `enum(...)` type, before a

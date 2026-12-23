@@ -67,10 +67,7 @@ def test_no_faker_is_refused_with_the_extra_that_installs_it(monkeypatch: Any) -
 
 
 def test_another_distribution_version_is_refused(monkeypatch: Any) -> None:
-    held = importlib.metadata.distribution("faker")
-    other = types.SimpleNamespace(
-        version="40.55.0", read_text=held.read_text, _path=held._path, metadata=held.metadata
-    )
+    other = types.SimpleNamespace(version="40.55.0")
     monkeypatch.setattr(importlib.metadata, "distribution", lambda name: other)
     _refused(r"40\.54\.0.*40\.55\.0")
 
@@ -96,8 +93,9 @@ def test_a_faker_found_outside_its_installation_is_refused_and_never_run(
 
 def test_a_faker_its_record_does_not_list_is_refused(monkeypatch: Any) -> None:
     held = importlib.metadata.distribution("faker")
+    listed = [file for file in held.files or () if file.name != "__init__.py"]
     other = types.SimpleNamespace(
-        version=PIN, read_text=lambda name: "", _path=held._path, metadata=held.metadata
+        version=PIN, read_text=held.read_text, locate_file=held.locate_file, files=listed
     )
     monkeypatch.setattr(importlib.metadata, "distribution", lambda name: other)
     _refused("RECORD")
