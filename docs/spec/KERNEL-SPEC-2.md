@@ -382,7 +382,8 @@ their own template, 103 `prefix` and `suffix` pairs only ever return an empty st
 as `company_suffix` does under `zh_TW`.
 
 In a history a text column is carried (section 8.4): it is drawn on an entity's first version and repeated on the
-others. A clone (section 8.8) draws a continued row's text at that row's own number.
+others. A clone (section 8.8) draws a continued event's text at that row's own number, and a new entity's at its first
+version's row `N + m`, which its later versions repeat.
 
 ## 7. `permute/2` (replaces the round function of KERNEL-SPEC §4.1)
 

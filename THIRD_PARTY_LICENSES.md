@@ -1,6 +1,6 @@
 # Third-party licenses
 
-Generated 2026-12-04T08:59:36.298557Z by `scripts/third_party_licenses.py` (documented list derived from pyproject.toml (pip-licenses not installed)).
+Generated 2026-12-23T11:07:06.222893Z by `scripts/third_party_licenses.py` (documented list derived from pyproject.toml (pip-licenses not installed)).
 Every distribution `pyproject.toml` declares appears below; the list is
 derived from those declarations rather than maintained by hand, and
 `tests/test_third_party_licenses.py` fails when one has no entry.
