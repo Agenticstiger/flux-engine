@@ -43,6 +43,8 @@ from flux_engine.seam.history import HistoryEntry
 
 __all__ = [
     "AsOfRows",
+    "rows_as_of",
+    "versions_read",
     "ENDED_IS_LAST",
     "HISTORY_RULE_IDS",
     "NO_GAPS_NO_OVERLAP",
@@ -428,7 +430,8 @@ class _Versions:
 class AsOfRows(Rows):
     """Rows whose as-of links read the version valid on the row's date, as the generator does.
 
-    *entries* are the as-of entries of the rows' emit and *histories* the history of each emit
+    *entries* are the as-of entries of every emit whose rows are held, since a path may cross the
+    link of another emit than the one it starts from, and *histories* the history of each emit
     that has one. A link with an entry reaches, among the target rows of its entity, the one whose
     start is not after the date and whose end is open or, under ``nextStart``, after it, or, under
     ``dayBefore``, not before it, a DATE end covering its whole day.
@@ -498,6 +501,35 @@ class AsOfRows(Rows):
     def misses(self, expose: str, relationship: str) -> int:
         """How many rows of *expose* read no version through *relationship*."""
         return sum(1 for view in self.rows(expose) if view.follow(relationship) is None)
+
+
+def rows_as_of(
+    model: Model,
+    tables: Mapping[str, Sequence[Mapping[str, Any]]],
+    entries: Sequence[AsOfEntry],
+    histories: Sequence[HistoryEntry],
+) -> Rows:
+    """The rows of *tables*, each link read as the run read it: as of a date where an entry says so.
+
+    *entries* are the Simulation's. Rows whose emits have none are plain :class:`Rows`.
+    """
+    held = {name: tables[name] for name in tables if name in model.exposes}
+    dated = [entry for entry in entries if entry.emit in held]
+    if not dated:
+        return Rows(model, held)
+    return AsOfRows(model, held, dated, {entry.emit: entry for entry in histories})
+
+
+def versions_read(
+    model: Model,
+    entry: AsOfEntry,
+    tables: Mapping[str, Sequence[Mapping[str, Any]]],
+    histories: Sequence[HistoryEntry],
+) -> List[Optional[int]]:
+    """For each row of *entry*'s emit, the index of the version row its as-of link reads, or ``None``."""
+    rows = rows_as_of(model, tables, [entry], histories)
+    reached = [view.follow(entry.relationship) for view in rows.rows(entry.emit)]
+    return [None if found is None else found.index for found in reached]
 
 
 class AsOfRow(MemoryRow):

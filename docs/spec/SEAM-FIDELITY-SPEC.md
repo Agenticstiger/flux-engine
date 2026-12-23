@@ -366,6 +366,9 @@ chain is scored. A fact with no target is enforced: a violating row fails the ru
 fact with a target is checked against it. The implied outer level of a chain is checked against the sum of its levels'
 targets, zero when every level is enforced, unless an entry states that outer level itself, whose own target then holds.
 An outer level is implied through period ties only; a date tie on a middle expose's start makes no implied line.
+A path is followed as the run followed it: a link with an `asOf` entry, declared by any emit the path crosses, reaches the
+version valid on that emit's date, and a row whose path reaches no version is not covered. A line over such a link that
+covers no row of an emit with rows is listed as not scored.
 A `within` entry with `exposure: true` also makes the line `exposure:<relationship>` where the profile publishes an `exposure`
 for the parent's lifetime columns (ADR 0025 §8): the run's children per active day, the child rows whose parent's start is
 known over the whole days those parents are active inside the window, against the profile's `children / activeDays`, within
@@ -714,7 +717,9 @@ is declared in `columns` under the same dotted name, with its `support` and `max
 levels are the cells of the groups, and a `levelHistogram` counts only those. The relationship is one the contract
 declares for the expose (`FLX-5031` otherwise). `fluxsim verify` forms each group by joining every row of the emit to
 the row of the relationship's target that its `fromColumns` name, by the target's `toColumns`, in the target's emitted
-rows, and reading `<column>` there as the group key. A row whose link reaches no row (a null key column, or a key no
+rows, and reading `<column>` there as the group key. A link with an `asOf` entry reaches the version valid on the row's
+date (ADR 0017 section 8). A link with none, into a history whose `<column>` differs between the versions of an entity,
+refuses the emit (`FLX-8001`), since nothing says which version a row reads. A row whose link reaches no row (a null key column, or a key no
 target row holds) has no group, as a row with a null grouping column has none, and is never compared. The reference
 is the profile's statistic of format 1-3-0 whose `groupByLink` names the same target table, key columns and column
 (PROFILE-SPEC.md section 3); a profile that holds only another grouping of the column is `FLX-5037`. A target

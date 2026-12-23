@@ -43,6 +43,7 @@ from typing import (
 
 from flux_engine.concordance.date_facts import date_shares
 from flux_engine.concordance.formats import FORMAT_FORM, FormatCheck, format_checks, format_share
+from flux_engine.concordance.history_checks import rows_as_of
 from flux_engine.concordance.integrity import (
     CHECK_WORDING,
     KeyColumns,
@@ -64,7 +65,6 @@ from flux_engine.concordance.shares import Holds
 from flux_engine.core import kernel2
 from flux_engine.core.errors import FluxError
 from flux_engine.expr2.errors import Expr2Error
-from flux_engine.expr2.rows import Rows
 from flux_engine.generator.reference import ReferenceRows, reference_rows
 from flux_engine.generator.relations import related_columns
 from flux_engine.generator.rules import (
@@ -73,7 +73,7 @@ from flux_engine.generator.rules import (
     shared_copy_texts_not_generated,
 )
 from flux_engine.safeio import is_regular_file, json_lines, read_text_nofollow
-from flux_engine.seam.asof import asof_entries_of
+from flux_engine.seam.asof import AsOfEntry, asof_entries_of
 from flux_engine.seam.associations import association_entries_of
 from flux_engine.seam.bridges import bridge_entries_of
 from flux_engine.seam.copies import copies_of
@@ -309,6 +309,8 @@ class RuleJob:
     #: The start and end column of each emit's ``lifetimes`` entry, read by a history that keeps to
     #: its parent's lifetime (ADR 0017, amendment of 2026-11-24).
     lifetimes: Mapping[str, Tuple[str, Optional[str]]] = field(default_factory=dict)
+    #: The as-of entries of every emit, which a path from this one may cross.
+    asof: Tuple[AsOfEntry, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -330,6 +332,8 @@ class EmitModule:
     #: Each key (a tuple of column names) as decoded columns, or ``None`` when the row path must read it.
     keys: Mapping[Tuple[str, ...], Optional[KeyColumns]] = field(default_factory=dict)
     notes: Tuple[str, ...] = ()
+    #: The facts over dates no row is covered by, each ``(name, reason)``.
+    not_scored: Tuple[Tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -488,6 +492,7 @@ def _plan_rule_job(
     time_bounds: Optional[Mapping[str, Any]] = None,
     histories: Tuple[HistoryEntry, ...] = (),
     lifetimes: Optional[Mapping[str, Tuple[str, Optional[str]]]] = None,
+    asof: Tuple[AsOfEntry, ...] = (),
 ) -> None:
     """Plan one expose's rule job into *rule_jobs*, or add the note saying what keeps it from running."""
     expose_id = emit.expose_id
@@ -527,6 +532,7 @@ def _plan_rule_job(
             time_bounds,
             histories,
             dict(lifetimes or {}),
+            asof,
         )
     except (FluxError, Expr2Error) as error:
         notes.append(f"{expose_id}: {type(error).__name__} {getattr(error, 'code', '')}")
@@ -704,6 +710,9 @@ def plan_module_checks(
     histories = tuple(
         found for emit in resolved for found in history_entries_of(emit.extension, emit.expose_id)
     )
+    asof = tuple(
+        found for emit in resolved for found in asof_entries_of(emit.extension, emit.expose_id)
+    )
     lifetimes = {
         emit.expose_id: (held[0].start, held[0].end)
         for emit in resolved
@@ -737,6 +746,7 @@ def plan_module_checks(
                 time_bounds,
                 histories,
                 lifetimes,
+                asof,
             )
         _plan_links(emit, emitted, notes, links, key_columns_of)
         if counter_based:
@@ -817,6 +827,7 @@ def module_pass(reader: Any, expose_id: str, job: ModuleJob) -> EmitModule:
     """
     notes: List[str] = []
     found: Tuple[RuleShare, ...] = ()
+    not_scored: Tuple[Tuple[str, str], ...] = ()
     if job.rules is not None:
         try:
             model = model_from_contract(job.rules.contract_document)
@@ -840,17 +851,18 @@ def module_pass(reader: Any, expose_id: str, job: ModuleJob) -> EmitModule:
                     time_bounds=job.rules.time_bounds,
                     histories=job.rules.histories,
                     lifetimes=job.rules.lifetimes,
+                    asof=job.rules.asof,
                 ),
             )
             if job.rules.dates:
-                found += date_shares(
+                dated = date_shares(
                     job.rules.dates,
-                    Rows(
-                        model,
-                        {name: rows for name, rows in tables.items() if name in model.exposes},
-                    ),
+                    rows_as_of(model, tables, job.rules.asof, job.rules.histories),
                     generated=job.rules.generated,
                 )
+                empty = _without_a_version(job.rules, dated, bool(tables[expose_id]))
+                not_scored = tuple((share.name, NO_VERSION) for share in empty)
+                found += tuple(share for share in dated if share not in empty)
         except (FluxError, Expr2Error) as error:
             notes.append(f"{expose_id}: {type(error).__name__} {getattr(error, 'code', '')}")
         except _UNREADABLE as error:
@@ -870,7 +882,35 @@ def module_pass(reader: Any, expose_id: str, job: ModuleJob) -> EmitModule:
                 key_columns(table, columns, types) if problem is None and types else None
             )
     shares, unread = _format_shares(reader, expose_id, job.formats)
-    return EmitModule(found + shares, keys, (*notes, *unread))
+    return EmitModule(found + shares, keys, (*notes, *unread), not_scored)
+
+
+#: Why a date within an as-of link's lifetime is not scored when it covers no row of an emit with rows.
+NO_VERSION = (
+    "it covers no row: an as-of link on its path reaches no version on the date of any row, so "
+    "nothing was compared"
+)
+
+
+def _without_a_version(
+    rules: RuleJob, dated: Sequence[RuleShare], has_rows: bool
+) -> Tuple[RuleShare, ...]:
+    """The shares of *dated* that count nothing although the emit has rows, over an as-of link.
+
+    A row whose link reaches no version is not covered, which is right for a row and says nothing
+    for a whole line: an enforced fact of no row at all would read as met.
+    """
+    links = {(entry.emit, entry.relationship) for entry in rules.asof}
+    crossing = {
+        line.rule_id
+        for line in rules.dates
+        if any(emit in line.tables and name in line.path for emit, name in links)
+    }
+    return tuple(
+        share
+        for share in dated
+        if has_rows and share.holds.total == 0 and share.rule_id in crossing
+    )
 
 
 def finish_module_checks(
@@ -969,7 +1009,8 @@ def finish_module_checks(
         facts=plan.facts,
         notes=tuple(notes),
         counts=plan.counts,
-        not_scored=plan.not_scored,
+        not_scored=plan.not_scored
+        + tuple(item for expose_id in sorted(results) for item in results[expose_id].not_scored),
         min_children_unchecked=tuple(unchecked),
     )
 

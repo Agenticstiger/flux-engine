@@ -70,6 +70,7 @@ from flux_engine.concordance.history_checks import (
     WITHIN_PARENT,
     AsOfRows,
     history_shares,
+    rows_as_of,
     within_parent_share,
 )
 from flux_engine.concordance.projection_checks import (
@@ -98,7 +99,7 @@ from flux_engine.generator.rules import (
     model_from_contract,
     sentinel_value,
 )
-from flux_engine.seam.asof import asof_entries_of
+from flux_engine.seam.asof import AsOfEntry, asof_entries_of
 from flux_engine.seam.associations import AssociationEntry, association_entries_of
 from flux_engine.seam.bridges import BridgeEntry, bridge_entries_of
 from flux_engine.seam.counts import CountsEntry
@@ -233,6 +234,9 @@ class RuleSource:
     #: The start and end column of each emit's ``lifetimes`` entry, which a history that keeps to its
     #: parent's lifetime reads in the parent's rows (ADR 0017, amendment of 2026-11-24).
     lifetimes: Mapping[str, Tuple[str, Optional[str]]] = field(default_factory=dict)
+    #: The as-of entries of every emit (ADR 0017 section 8): a rule's path may cross the link of
+    #: another emit than the rule's own.
+    asof: Tuple[AsOfEntry, ...] = ()
 
 
 # ---------------------------------------------------------------------------
@@ -743,17 +747,11 @@ def rule_shares(
         contract_document,
         open_to=frozenset(entry.emit for entry in source.histories if entry.emit != target),
     )
-    held = {name: tables[name] for name in tables if name in model.exposes}
-    asof = asof_entries_of(source.extension, target)
     scoring = _Scoring(
         source=source,
         target=target,
         model=model,
-        rows=(
-            AsOfRows(model, held, asof, {entry.emit: entry for entry in source.histories})
-            if asof
-            else Rows(model, held)
-        ),
+        rows=rows_as_of(model, tables, source.asof, source.histories),
         links=link_entries_of(source.extension, target),
     )
     _score_contract_rules(scoring, entry)
