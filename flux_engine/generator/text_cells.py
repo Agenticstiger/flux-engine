@@ -29,6 +29,7 @@ import importlib
 import importlib.metadata
 import importlib.util
 import threading
+import warnings
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -166,7 +167,10 @@ class _Generators(threading.local):
     def formatter(self, locale: str, name: str) -> Any:
         generator = self.held.get(locale)
         if generator is None:
-            generator = importlib.import_module("faker.factory").Factory.create(locale)
+            with warnings.catch_warnings():
+                # Faker warns that a locale of the table has a newer name; the pin keeps both.
+                warnings.simplefilter("ignore", category=UserWarning)
+                generator = importlib.import_module("faker.factory").Factory.create(locale)
             generator.random = self.source
             self.held[locale] = generator
         return getattr(generator, name)
