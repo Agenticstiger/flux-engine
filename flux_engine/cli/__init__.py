@@ -55,7 +55,7 @@ import traceback
 from typing import Any, Dict, Optional, Sequence, Tuple
 
 from flux_engine._links import ISSUES_URL, command_url
-from flux_engine.cli._args import _jobs_from_environment
+from flux_engine.cli._args import _jobs_from_environment, check_one_source_each
 from flux_engine.cli._output import (
     BROKEN_PIPE_EXIT,
     _detach_stdout,
@@ -284,7 +284,9 @@ def _run_command(fn: Any, args: argparse.Namespace) -> int:
 
 
 def _check_options(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
-    """Refuse the options of ``verify`` and ``calibrate`` that do not go together."""
+    """Refuse the options of a command that do not go together."""
+    if args.command in ("verify", "ship", "run"):
+        check_one_source_each(args, _children(parser)[args.command])
     if args.command == "verify":
         check_sample_options(args, _children(parser)["verify"])
         check_statement_options(args, _children(parser)["verify"])

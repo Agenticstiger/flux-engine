@@ -192,6 +192,18 @@ def _kv_pairs(items: Optional[Sequence[str]]) -> Dict[str, str]:
     return result
 
 
+def check_one_source_each(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    """One slice and one state document for each table: a second is a usage error, not a dropped one."""
+    for option in ("committed_slice", "boundary_state"):
+        named = [item.partition("=")[0] for item in getattr(args, option) or ()]
+        twice = sorted({name for name in named if named.count(name) > 1})
+        if twice:
+            parser.error(
+                f"--{option.replace('_', '-')} is given once for each table; "
+                f"given more than once for {', '.join(map(repr, twice))}"
+            )
+
+
 def _slice_bound_type(value: str) -> int:
     """``argparse`` ``type=`` callable for ``--max-slice-bytes``: a whole number of at least 1."""
     if not (value.isascii() and value.isdecimal()):

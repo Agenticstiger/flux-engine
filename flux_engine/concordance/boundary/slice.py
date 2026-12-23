@@ -100,6 +100,7 @@ __all__ = [
     "commitment_c2",
     "generate_blinding",
     "read_slice",
+    "read_slice_bytes",
     "refuse_weak_blinding",
     "slice_content_digest",
     "slice_seal",
@@ -180,8 +181,8 @@ def _printable(text: str) -> str:
     return "".join(_written(c) if unicodedata.category(c) in _UNPRINTED else c for c in text)
 
 
-def _hardened_text(uri: str, parsed: Any, where: str, max_bytes: int) -> Tuple[str, str]:
-    """The text of the regular file a ``file://`` URL names, and its path, or ``FLX-5035``.
+def _hardened_bytes(uri: str, parsed: Any, where: str, max_bytes: int) -> Tuple[bytes, str]:
+    """The bytes of the regular file a ``file://`` URL names, and its path, or ``FLX-5035``.
 
     The open of every committed slice, whoever handed over the path: the URL may hold no
     control character, no space (a name that holds one is percent-encoded), no ``?`` and no
@@ -213,7 +214,10 @@ def _hardened_text(uri: str, parsed: Any, where: str, max_bytes: int) -> Tuple[s
     try:
         data = read_bytes_nofollow(path, limit=max_bytes + 1)
     except UnsafeFileError as exc:
-        failure = f"cannot be opened: {exc.detail.rsplit(': ', 1)[-1]}"
+        why = exc.detail.rsplit(": ", 1)[-1]
+        failure = f"cannot be opened: {why}" + (
+            "; name the file itself" if why == "is a link" else ""
+        )
     except OSError as exc:
         failure = f"could not be read: {exc.strerror or 'an error'}"
     except ValueError:
@@ -223,12 +227,48 @@ def _hardened_text(uri: str, parsed: Any, where: str, max_bytes: int) -> Tuple[s
     if failure is not None:
         raise FluxError(FLX_5035, f"{where} at {shown} {failure}")
     if len(data) > max_bytes:
-        raise FluxError(FLX_5035, f"{where} at {shown} is larger than {max_bytes} bytes")
+        raise FluxError(
+            FLX_5035,
+            f"{where} at {shown} is larger than {max_bytes} bytes; --max-slice-bytes raises the bound",
+        )
+    return data, path
+
+
+def _named(expose_id: Optional[str]) -> str:
+    return f"the committed slice for {expose_id!r}" if expose_id else "the committed slice"
+
+
+def read_slice_bytes(
+    uri: str, *, expose_id: Optional[str] = None, max_bytes: Optional[int] = None
+) -> Tuple[bytes, str]:
+    """The bytes of the ``file://`` slice at *uri* and the path they were read from, or ``FLX-5035``.
+
+    The one way a committed slice is opened: :func:`read_slice` parses what this returns, and
+    ``ship`` compares it with the files it packs, so a slice the reader would refuse is refused
+    there too. The bytes are not looked at.
+    """
+    where = _named(expose_id)
+    shown = _printable(uri)
+    parsed: Any = None
     try:
-        return data.decode("utf-8"), shown
-    except UnicodeDecodeError:
-        failure = "is not UTF-8 text"
-    raise FluxError(FLX_5035, f"{where} at {shown} {failure}")
+        parsed = urlparse(uri)
+    except ValueError:  # a host with a bracket that is not an IPv6 address
+        pass
+    if parsed is None:
+        raise FluxError(FLX_5035, f"{where} is not a well-formed URL: {shown}")
+    if parsed.scheme != "file":
+        raise FluxError(
+            FLX_5035,
+            # Not `not '<scheme>'`: for a bare path the scheme is empty,
+            # and the message then read "... not '': /tmp/slice.ndjson",
+            # which names the mistake as a quoted empty string.
+            f"{where} is a file:// URL in v0.1; got {shown}"
+            + ("" if parsed.scheme else " (a bare path is not a URL)"),
+        )
+    if parsed.netloc not in ("", "localhost"):
+        raise FluxError(FLX_5035, f"{where} names no host other than localhost: {shown}")
+    bound = DEFAULT_MAX_SLICE_BYTES if max_bytes is None else max_bytes
+    return _hardened_bytes(uri, parsed, where, bound)
 
 
 def read_slice(
@@ -252,27 +292,21 @@ def read_slice(
     to tell which one is wrong. A path is not a record, so naming it takes
     nothing out of the boundary.
 
-    The file is opened the strict way of :func:`_hardened_text`, by every caller: a regular file
+    The file is opened the strict way of :func:`read_slice_bytes`, by every caller: a regular file
     only (a link, a pipe, a device and a directory are refused), no more than *max_bytes* read
     (:data:`DEFAULT_MAX_SLICE_BYTES` when ``None``), and a line that names a key twice refused.
     """
-    where = f"the committed slice for {expose_id!r}" if expose_id else "the committed slice"
-    parsed = urlparse(uri)
-    shown = _printable(uri)
-    if parsed.scheme != "file":
-        raise FluxError(
-            FLX_5035,
-            # Not `not '<scheme>'`: for a bare path the scheme is empty,
-            # and the message then read "... not '': /tmp/slice.ndjson",
-            # which names the mistake as a quoted empty string.
-            f"{where} is a file:// URL in v0.1; got {shown}"
-            + ("" if parsed.scheme else " (a bare path is not a URL)"),
-        )
-    if parsed.netloc not in ("", "localhost"):
-        raise FluxError(FLX_5035, f"{where} names no host other than localhost: {shown}")
-    bound = DEFAULT_MAX_SLICE_BYTES if max_bytes is None else max_bytes
-    text, path_text = _hardened_text(uri, parsed, where, bound)
-    return _rows_of(text, where, path_text, maximum, uri)
+    where = _named(expose_id)
+    data, path = read_slice_bytes(uri, expose_id=expose_id, max_bytes=max_bytes)
+    shown = _printable(path)
+    text: Optional[str] = None
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    if text is None:
+        raise FluxError(FLX_5035, f"{where} at {shown} is not UTF-8 text")
+    return _rows_of(text, where, shown, maximum, uri)
 
 
 def _no_repeated_key(where: str, path: str, number: int) -> Any:
