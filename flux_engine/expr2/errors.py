@@ -116,7 +116,9 @@ FLX_6106 = register(
     "a relationship of the row, or a hop through a relationship whose target "
     "declares a validity window (RFC-data-rules.md §2.2). When the emit that declares the "
     "window is a history, a path or a summary reads its tracked, validity or rule columns "
-    "only through an `asOf` entry that names the relationship and the date. So does a `within` "
+    "only through an `asOf` entry that names the relationship and the date, or through a "
+    "relationship that names one version: by its own primary key, or by the entity's key and the "
+    "validity start. So does a `within` "
     "entry whose lifetime can differ between versions, and a path that goes on through a foreign "
     "key of the history that can.",
 )

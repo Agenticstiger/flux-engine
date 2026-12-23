@@ -3586,7 +3586,7 @@ def _dependency_keys(plan: "_rows.GeneratorPlan") -> FrozenSet[str]:
 def _check_asof_reads(related: Mapping[str, "_rows.GeneratorPlan"], keys: ContractKeys) -> None:
     """Refuse what a path reads of a history's emit, and what an as-of link cannot promise (ADR 0017 section 8).
 
-    Without an as-of entry a path may read only what every version of an entity holds
+    Without an as-of entry a path by the entity's key may read only what every version of it holds
     (:func:`readable_without_asof`); a tracked column, a validity column or a column a rule sets
     is ``FLX-6106``, and the message names ``asOf``. With an entry, a required column set by a
     rule that reads through the link is ``FLX-3403``, since a row dated where its entity has no
@@ -3729,13 +3729,19 @@ def _check_path_read(
     related: Mapping[str, "_rows.GeneratorPlan"],
     keys: ContractKeys,
 ) -> None:
-    """Refuse a path that reads, without an as-of entry, a column that differs between versions."""
+    """Refuse a path that reads, without an as-of entry, a column that differs between versions.
+
+    A link by a key of one version names it, so any of its columns may be read.
+    """
     target = related.get(read_expose)
     if target is None or history_pick_of(target) is None:
         return
     source = _hop_source(expose_id, path, keys)
     holder = related[source].rules
     if holder is not None and holder.asof_date(path[-1]) is not None:
+        return
+    link = next(r for r in keys.expose(source).relationships if r.name == path[-1])
+    if names_one_version(link, target, keys):
         return
     if column not in readable_without_asof(target, keys):
         raise Expr2Error(

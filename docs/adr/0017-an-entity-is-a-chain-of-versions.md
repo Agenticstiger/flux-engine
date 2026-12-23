@@ -310,7 +310,12 @@ or TIMESTAMP column of `emit`. Anything else is `FLX-3403`.
   through the link, is `FLX-3403` at plan time, since a row that finds no version would write NULL there;
   unless the history has no `end` and the declared range of `date` starts at or after `until`, so that every
   row finds a version.
-- **Without an entry**, a path into a history's emit may read the entity's carried columns, its key and its
+- **By the version's own key.** A relationship whose `toColumns` hold the primary key of the history's emit, or another
+  column laid out as a key over its rows, or the natural entity with the validity start, names one version. A column that
+  versions share does not, though the contract calls it `unique`: the natural entity's, a carried foreign key, a validity
+  column. A path through it may read any column of that version, and it takes
+  no entry: an `asOf` entry is for the entity's key.
+- **Without an entry**, a path by the entity's key into a history's emit may read the entity's carried columns, its key and its
   activation, which are the same on every version. A tracked column, a validity column or a column a rule sets
   stays `FLX-6106`, and the message names `asOf`, also for a `check` that sets no column: the run draws nothing from
   it, but `verify` counts it on the written rows and holds the run to its band. So is a `within` entry whose lifetime can differ between the
