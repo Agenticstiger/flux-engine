@@ -511,18 +511,18 @@ def plan_projected_reads(plan_document: Mapping[str, Any]) -> bool:
 
 
 def plan_linked_rows(plan_document: Mapping[str, Any]) -> bool:
-    """Whether the ``asOf`` entry of a recorded plan's emit with no rule dates a read, or the refusal (``FLX-2102``).
+    """Whether a recorded plan's links read the rows they name, or the refusal (``FLX-2102``).
 
-    A plan with ``linkedRows`` says ``"named"`` (ADR 0017, the amendment of 2026-12-23). A plan
-    without it has no rule that reads through such an entry, or was made by an engine that read the
-    version the key picked there; it is run that way, so it keeps its bytes. Any other value is
-    refused as ``historyEndShare`` is.
+    A plan with ``linkedRows`` says ``"named"`` (ADR 0017, the amendments of 2026-12-23). A plan
+    without it reads through no ``asOf`` entry of an emit with no rule and no key a history carries,
+    or was made by an engine that read another row there; it is run that way, so it keeps its bytes.
+    Any other value is refused as ``historyEndShare`` is.
     """
     return _marker_named(
         plan_document,
         LINKED_ROWS_PLAN_KEY,
         LINKED_ROWS_NAMED,
-        "reads the version the key picked through the entry of an emit with no rule",
+        "reads the row a link picked where the entry or the stored key names another",
     )
 
 

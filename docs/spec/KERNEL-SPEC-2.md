@@ -760,7 +760,8 @@ one `uniform53`, and 1 to 255 are reserved.
 version's key, the parent's key, a validity column, the activation, a tracked column or the end column) and that no
 rule sets takes, on every version, the value its own cell draws on the entity's first version row. The later rows'
 cells are never drawn, which moves no draw, since every cell has its own counter. A foreign key other than the
-parent's is picked on the first version row and carried too. Rules run on each version row after these values.
+parent's is picked on the first version row and carried too, and a read through its link reaches, on every version, the
+row that pick named (ADR 0017, the second amendment of 2026-12-23). Rules run on each version row after these values.
 
 **The parent bound.** An entry with `parent.lifetime: true` keeps each entity to the lifetime `[ps, pe]` of its parent
 row (ADR 0017, amendment of 2026-11-24). `ps` and `pe` are the parent's start and last-day cells in the chain's unit

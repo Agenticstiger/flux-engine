@@ -887,6 +887,10 @@ class ForeignKey:
     history: Optional[HistoryPick] = None
     #: A ``copied`` pick's source; ``None`` for every other pick.
     copied: Optional[PickCopy] = None
+    #: On a history's emit, whether something reads through this carried key: each version then
+    #: reads the row the entity's first version picked, the one the stored key names (ADR 0017,
+    #: the amendment of 2026-12-23). False for every other key.
+    carried: bool = False
 
     def target_of(self, column: str) -> str:
         return self.to_columns[self.from_columns.index(column)]
@@ -910,6 +914,8 @@ class ForeignKey:
                 "relationship": self.copied.through,
                 "source": self.copied.source,
             }
+        if self.carried:
+            document["linkedRow"] = "firstVersion"
         return document
 
 
@@ -1348,7 +1354,8 @@ class RelationReader:
         ``plan.columns`` order: when one of the relationship's columns is ``None`` in it the
         link reaches no row, whatever the pick recorded, because the row's values win. The
         record is a cache and never a source: a row not recorded is computed with the draws
-        :meth:`_cell` makes (ADR 0022 section 2).
+        :meth:`_cell` makes (ADR 0022 section 2). A key a history carries is picked on its
+        entity's first version row, as the stored key is (:meth:`_picked_on`).
         """
         self.know(plan)
         driver = _foreign_driver(plan, relationship)
@@ -1373,6 +1380,8 @@ class RelationReader:
             composite, position, _ = part
             return self._point(owner, composite, row)[position]
         assert driver is not None
+        if driver.carried:
+            row = int(self._picked_on(plan, driver, np.asarray([row], dtype=np.int64))[0])
         key = (owner.sim_id, owner.expose_id, relationship)
         memo = self._parents.get(key)
         if memo is not None and row in memo:
@@ -1400,6 +1409,20 @@ class RelationReader:
                 parent_row = self._foreign_parent(owner, column_plan, driver, row, None)
         self._record(owner, relationship, row, parent_row)
         return parent_row
+
+    def _picked_on(
+        self, plan: "_rows.GeneratorPlan", driver: Optional[ForeignKey], rows: "np.ndarray"
+    ) -> "np.ndarray":
+        """The rows *driver*'s pick is made on for *rows*: themselves, or for a carried key the first version rows.
+
+        A new entity of a clone is drawn on a plan without the history's columns, and its row is
+        its first version's.
+        """
+        pick = history_pick_of(plan) if driver is not None and driver.carried else None
+        if pick is None:
+            return rows
+        self.know(plan)
+        return self.first_rows_of(owner_of(plan), pick, rows)
 
     def _pick_made_ahead(
         self, plan: "_rows.GeneratorPlan", key: Tuple[str, str, str], row: int
@@ -2015,14 +2038,15 @@ class RelationReader:
         foreign key of one pick per row, a pick a drawn level of another column decides, or a
         pick that reads other rows.
         """
+        rows = self._picked_on(
+            plan, _foreign_driver(plan, relationship), np.asarray(rows, dtype=np.int64)
+        )
         picks = self._picks_ahead(plan, relationship, rows)
         if picks is None:
             return None
         owner = owner_of(plan)
         key = (owner.sim_id, owner.expose_id, relationship)
-        picked: Dict[int, Tuple[bool, int]] = dict(
-            zip(np.asarray(rows).tolist(), picks, strict=True)
-        )
+        picked: Dict[int, Tuple[bool, int]] = dict(zip(rows.tolist(), picks, strict=True))
         _picked_ahead(self.root)[key] = (plan, picked)
         return [pick[1] for pick in picks if not pick[0]]
 
@@ -2034,18 +2058,21 @@ class RelationReader:
         The picks of :meth:`parents_ahead`, in the order of *rows* and as an array, and kept for
         no later read. ``None`` where :meth:`parents_ahead` is ``None``.
         """
+        rows = self._picked_on(
+            plan, _foreign_driver(plan, relationship), np.asarray(rows, dtype=np.int64)
+        )
         picks = self._picks_ahead(plan, relationship, rows)
         if picks is None:
             return None
         return np.array([-1 if null else parent for null, parent in picks], dtype=np.int64)
 
     def _picks_ahead(
-        self, plan: "_rows.GeneratorPlan", relationship: str, rows: Sequence[int]
+        self, plan: "_rows.GeneratorPlan", relationship: str, rows: "np.ndarray"
     ) -> Optional[List[Tuple[bool, int]]]:
         """For each of *rows*, whether its key is NULL and the parent row it picks, or ``None``."""
         from flux_engine.generator import columns as _columns
 
-        if not len(rows) or not plan.counter_based or plan.relations is None:
+        if not rows.shape[0] or not plan.counter_based or plan.relations is None:
             return None
         driver = _foreign_driver(plan, relationship)
         # The picks a slice's column pass works out ahead, on the plans it takes: those without a pick
@@ -2054,15 +2081,14 @@ class RelationReader:
             return None
         column_plan = plan.column_plan(driver.from_columns[0])
         owner = owner_of(plan)
-        array = np.asarray(rows, dtype=np.int64)
         key = (owner.sim_id, owner.expose_id, relationship)
         # Only the rows of this read are held, as for a column chunk: a pass holds no row of the last.
         self._ready.pop(key, None)
         with localcontext(_rows._KERNEL_CONTEXT):
-            self._prefetch_foreign(owner, column_plan, driver, array)
+            self._prefetch_foreign(owner, column_plan, driver, rows)
         ready = self._ready.get(key, _NOTHING)
         found: List[Tuple[bool, int]] = []
-        for row in array.tolist():
+        for row in rows.tolist():
             pick = ready.get(row)
             if pick is None:
                 return None
@@ -2928,6 +2954,13 @@ def carried_columns(plan: "_rows.GeneratorPlan") -> FrozenSet[str]:
     return frozenset(carried)
 
 
+def reads_carried_key(plan: "_rows.GeneratorPlan") -> bool:
+    """Whether something reads through a foreign key the history of *plan*'s emit carries."""
+    return plan.relations is not None and any(
+        isinstance(driver, ForeignKey) and driver.carried for _, driver in plan.relations.drivers
+    )
+
+
 def owner_of(plan: "_rows.GeneratorPlan") -> _Owner:
     return _Owner(plan.sim_id, plan.expose.expose_id, plan.seam_digest)
 
@@ -3166,6 +3199,7 @@ def relate_plans(
         )  # it reads this module
 
         refuse_unnamed_versions(linked, keys, asof_links)
+    linked = _with_carried_reads(linked, keys, histories)
     _check_foreign_rules(linked, keys)
     return _attach_sums(_attach_reads(linked, keys))
 
@@ -3428,14 +3462,7 @@ def _without_unread_dates(
     ]
     if not dated:
         return related
-    crossed = {
-        (_hop_source(expose_id, path[: hop + 1], keys), name)
-        for expose_id, plan in related.items()
-        if plan.rules is not None
-        for rule in plan.rules.rules
-        for path in rule.paths
-        for hop, name in enumerate(path)
-    }
+    crossed = _crossed_links(related, keys)
     kept = dict(related)
     for expose_id in dated:
         rules = related[expose_id].rules
@@ -3443,6 +3470,61 @@ def _without_unread_dates(
         if not any((expose_id, entry.relationship) in crossed for entry in rules.asof):
             kept[expose_id] = replace(related[expose_id], rules=None)
     return kept
+
+
+def _crossed_links(
+    related: Mapping[str, "_rows.GeneratorPlan"], keys: ContractKeys
+) -> Set[Tuple[str, str]]:
+    """Every link a rule's path crosses, wherever on the path: the expose it leaves, and its relationship."""
+    return {
+        (_hop_source(expose_id, path[: hop + 1], keys), name)
+        for expose_id, plan in related.items()
+        if plan.rules is not None
+        for rule in plan.rules.rules
+        for path in rule.paths
+        for hop, name in enumerate(path)
+    }
+
+
+def _with_carried_reads(
+    related: Dict[str, "_rows.GeneratorPlan"],
+    keys: ContractKeys,
+    histories: Mapping[str, HistoryBinding],
+) -> Dict[str, "_rows.GeneratorPlan"]:
+    """*related*, each foreign key a history carries marked where something reads through it (ADR 0017 section 6).
+
+    Every version stores the key its entity's first version picked, so a read through the link picks
+    on that row too. A rule reads through a link its path crosses, and so does a column drawn
+    ``given`` a column of the linked row when the column is drawn on each version; a carried one is
+    drawn on the first version, whose pick is its own. A key nothing reads through stays as it was,
+    and so does every key of a recorded plan that read another row (``linked_rows``).
+    """
+    held = [name for name, binding in histories.items() if binding.linked_rows and name in related]
+    if not held:
+        return related
+    crossed = _crossed_links(related, keys)
+    marked = dict(related)
+    for expose_id in held:
+        plan = related[expose_id]
+        if plan.relations is None:
+            continue
+        columns = carried_columns(plan)
+        read = {name for source, name in crossed if source == expose_id} | {
+            given.relationship for given in plan.relations.givens if given.column not in columns
+        }
+        drivers = tuple(
+            (
+                (name, replace(driver, carried=True))
+                if isinstance(driver, ForeignKey)
+                and driver.relationship in read
+                and name in columns
+                else (name, driver)
+            )
+            for name, driver in plan.relations.drivers
+        )
+        if drivers != plan.relations.drivers:
+            marked[expose_id] = replace(plan, relations=replace(plan.relations, drivers=drivers))
+    return marked
 
 
 def _check_asof_reads(related: Mapping[str, "_rows.GeneratorPlan"], keys: ContractKeys) -> None:

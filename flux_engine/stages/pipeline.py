@@ -2094,7 +2094,9 @@ class PlanEra:
     saying which version it reads, which a new plan refuses (``FLX-6106``, ADR 0017 section 8).
     *linked_rows* is false for a plan without ``linkedRows`` (ADR 0017, the amendment of
     2026-12-23): the ``asOf`` entry of an emit with no rule of its own dates nothing, and a read
-    through its link reaches the version the key picked, as it was made.
+    through its link reaches the version the key picked, as it was made; and a version's read through
+    a foreign key its history carries reaches the row picked on the version's own row, not the one
+    the stored key names.
     """
 
     end_share: str = END_SHARE_OF_ENTITIES
@@ -4520,6 +4522,7 @@ def _histories_of(
             None if parent_lifetime is None and validity is None else emit.declared_row_count,
             tracked_levels=era.tracked_levels,
             validity_range=validity,
+            linked_rows=era.linked_rows,
         )
     return found
 
