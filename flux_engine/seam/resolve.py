@@ -2380,7 +2380,9 @@ def require_one_emit_per_expose(simulation: Mapping[str, Any], *, where: str) ->
             )
 
 
-def resolve_emit(loaded: LoadedBundle, *, simulation_id: str, emit_index: int = 0) -> ResolvedEmit:
+def resolve_emit(
+    loaded: LoadedBundle, *, simulation_id: str, emit_index: int = 0, new_plan: bool = False
+) -> ResolvedEmit:
     """Resolve one ``emits[]`` entry of a Simulation (KERNEL-SPEC §8).
 
     Checks, in order: the entry exists and is a mapping; ``productRef``
@@ -2392,7 +2394,7 @@ def resolve_emit(loaded: LoadedBundle, *, simulation_id: str, emit_index: int = 
     (``FLX-3101``); and, for a contract that declares keys (FLUID 0.7.7,
     :mod:`flux_engine.seam.keys`), every key resolves (``FLX-3005``), the
     emit pins the contract digest (``FLX-3112``) and the Simulation does
-    not restate a key (``FLX-3111``).
+    not restate a key (``FLX-3111``). *new_plan* is :func:`resolve_all_emits`'s.
 
     The version check uses the reference validator's own
     :func:`semver_satisfies`, so a pin means here exactly what it means to
@@ -2531,6 +2533,7 @@ def resolve_emit(loaded: LoadedBundle, *, simulation_id: str, emit_index: int = 
         expose_id=expose_id,
         contract_document=contract_document,
         where=where,
+        new_plan=new_plan,
     )
     extension = _with_copies(
         extension, declared_copies(simulation, where=simulation_id), expose=expose
@@ -3222,13 +3225,13 @@ def _declared_projections(
 
 
 def _checked_projection(
-    key: str, entry: ProjectionEntry, target: ProjectionTarget
+    key: str, entry: ProjectionEntry, target: ProjectionTarget, new_plan: bool
 ) -> ProjectionEntry:
     """*entry* read against its contracts (``FLX-3403``), as the member for ``H`` writes it."""
     if isinstance(entry, SnapshotEntry):
         check_snapshot(entry, target, refusal=_history_refusal())
     elif isinstance(entry, EventsEntry):
-        check_events(entry, target, refusal=_history_refusal())
+        check_events(entry, target, refusal=_history_refusal(), new_plan=new_plan)
     elif isinstance(entry, PeriodsEntry):
         return check_periods(entry, target, refusal=_history_refusal())
     return entry
@@ -3282,6 +3285,7 @@ def _with_projection(
     expose_id: str,
     contract_document: Mapping[str, Any],
     where: str,
+    new_plan: bool,
 ) -> Optional[Mapping[str, Any]]:
     """*extension* with the emit's projection bound into it, for ``H`` (ADR 0027 section 1).
 
@@ -3316,7 +3320,7 @@ def _with_projection(
         history,
         time_bounds=simulation.get("spec", {}).get("timeBounds"),
     )
-    entry = _checked_projection(key, entry, target)
+    entry = _checked_projection(key, entry, target, new_plan)
     if isinstance(entry, PeriodsEntry) and entry.dates:
         _refuse_placed_dates(entry, simulation, simulation_id)
     return {
@@ -3626,7 +3630,7 @@ def _refuse_kernel2_keys(simulation: Mapping[str, Any], *, where: str) -> None:
 
 
 def resolve_all_emits(
-    loaded: LoadedBundle, *, simulation_id: str, counter_based: bool = True
+    loaded: LoadedBundle, *, simulation_id: str, counter_based: bool = True, new_plan: bool = False
 ) -> Tuple[ResolvedEmit, ...]:
     """Resolve every ``emits[]`` entry of a Simulation, in declared order.
 
@@ -3635,7 +3639,10 @@ def resolve_all_emits(
     per-emit digests in ``emits[]`` order", so the sequence returned here
     is the sequence that seeds the run. *counter_based* is false for a run on kernel 0.1.0,
     which names itself first when the Simulation declares what only kernel 0.2.0 generates.
-    An ``exposeId`` that two entries give is refused (``FLX-3105``).
+    An ``exposeId`` that two entries give is refused (``FLX-3105``). *new_plan* is true for
+    ``validate`` and for a run that is planned or sized now: only then is an ``events`` entry refused that
+    empties the event's own key (:func:`~flux_engine.seam.projections.check_events`), so what reads
+    a recorded run reads it as it was made.
     """
     simulation = loaded.simulation(simulation_id)
     if not counter_based:
@@ -3644,7 +3651,7 @@ def resolve_all_emits(
     count = len(emits) if isinstance(emits, Sequence) and not isinstance(emits, (str, bytes)) else 0
     require_one_emit_per_expose(simulation, where=simulation_id)
     resolved = tuple(
-        resolve_emit(loaded, simulation_id=simulation_id, emit_index=index)
+        resolve_emit(loaded, simulation_id=simulation_id, emit_index=index, new_plan=new_plan)
         for index in range(count)
     )
     return _with_rules_document(resolved)

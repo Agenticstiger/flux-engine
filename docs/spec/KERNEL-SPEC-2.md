@@ -814,8 +814,9 @@ the history's `until`.
 **Before, after and other columns.** `before` holds the previous version's value, NULL on a `c`, and on the `d` of a
 `closeLast` entity the last version's own value, the state that was deleted; `after` holds this version's value, NULL
 on a `d`. A `before` column the event contract requires is `FLX-3403` when `on` keeps `c`, and an `after` column it
-requires is `FLX-3403` when `on` keeps `d`, since those events write NULL there. So is the event's own key column, the
-one that holds the history's natural entity, under `before` when `on` keeps `c`, and under `after` when `on` keeps `d`. An event column that names a column of the history's emit and has no mapping holds
+requires is `FLX-3403` when `on` keeps `d`, since those events write NULL there. So is, for a new plan, the event's own
+key column, the one that holds the history's natural entity, under `before` when `on` keeps `c`, and under `after` when
+`on` keeps `d`; a recorded plan with such an entry is run as it was made. An event column that names a column of the history's emit and has no mapping holds
 the value of the version the event is about: the new version for a `c` or a `u`, the last version for a `d`. Every
 other column is drawn on the generator cell path at its row.
 

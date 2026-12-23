@@ -282,11 +282,10 @@ def bundle(
     return root
 
 
-def resolved(path: Path) -> Dict[str, Any]:
-    return {
-        emit.expose_id: emit
-        for emit in resolve_all_emits(load_bundle(path), simulation_id=SIMULATION)
-    }
+def resolved(path: Path, *, new_plan: bool = True) -> Dict[str, Any]:
+    """The emits as a new plan resolves them, or as what reads a recorded run does."""
+    found = resolve_all_emits(load_bundle(path), simulation_id=SIMULATION, new_plan=new_plan)
+    return {emit.expose_id: emit for emit in found}
 
 
 def digests(path: Path) -> Dict[str, Tuple[str, str]]:
@@ -745,6 +744,23 @@ def test_a_key_column_is_refused_whether_or_not_the_history_declares_an_end(
     open_ended = {name: value for name, value in ENTRY.items() if name != "end"}
     path = bundle(tmp_path, key, events=[entry], history=[open_ended], change=change)
     assert "the column that holds the natural entity" in refused(path, "FLX-3403")
+
+
+@pytest.mark.parametrize("key", ["before", "after"])
+def test_a_recorded_run_reads_the_entry_a_new_plan_is_refused(tmp_path: Path, key: str) -> None:
+    """What reads a run that was made with it needs the entry, and its place in ``H``, as it was."""
+    entry = event_with(**{key: {"member_ref": "subscription_id"}})
+    path = bundle(tmp_path, key, events=[entry], change=_change_keyed_by("member_ref"))
+    refused(path, "FLX-3403")
+    held = resolved(path, new_plan=False)["subscription_change"].extension
+    assert held is not None and held["events"][key] == {"member_ref": "subscription_id"}
+
+
+def test_a_required_column_is_refused_for_a_recorded_run_too(tmp_path: Path) -> None:
+    """That rule is older than the one on the key, so no run was recorded against it."""
+    path = bundle(tmp_path, "required", events=[event_with(before={"required_before": "plan"})])
+    with pytest.raises(FluxError, match="requires, and the events keep 'c'"):
+        resolved(path, new_plan=False)
 
 
 @pytest.mark.parametrize("missing", ["c", "d", "end", "plan"])
