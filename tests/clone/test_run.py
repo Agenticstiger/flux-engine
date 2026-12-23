@@ -83,6 +83,32 @@ def _joined(clone: Path, upto: int) -> bytes:
     return b"".join((folder / f"{k:012d}.ndjson").read_bytes() for k in range(1, upto + 1))
 
 
+class _HalfDriver:
+    """Some of a driver's methods, and not the rest."""
+
+    def bind(self, clone_dir: Path) -> None: ...
+
+    def before_tick(self, tick: int, kernel: Any) -> Any: ...
+
+
+@pytest.mark.parametrize(
+    ("given", "lacks"),
+    [
+        ("scenario", "bind, before_tick"),
+        (object(), "bind, before_tick"),
+        (_HalfDriver(), "held_through"),
+        (_HalfDriver, "an instance"),
+    ],
+)
+def test_a_start_refuses_what_is_no_driver_before_it_writes_anything(
+    recorded: Recorded, tmp_path: Path, given: Any, lacks: str
+) -> None:
+    with pytest.raises(TypeError) as refused:
+        _start(recorded, tmp_path, "c", ticks=1, agentic=given)
+    assert "agentic" in str(refused.value) and lacks in str(refused.value)
+    assert not list(tmp_path.iterdir()), "no clone directory, whole or half made"
+
+
 class FakeClock:
     """A wall clock that only moves when it is told to, or slept on."""
 
