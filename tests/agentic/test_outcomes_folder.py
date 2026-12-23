@@ -276,22 +276,36 @@ def test_a_note_leaves_with_the_folder_only_when_a_reply_repeats_it_and_the_resu
     assert second.may_be_private.reported_models == (_Chatty.MODEL_PATH,)
 
 
+def _says(**members: Any) -> Callable[[Dict[str, Any]], Any]:
+    return lambda reply: reply["choices"][0]["message"].update(members)
+
+
 @pytest.mark.parametrize(
     ("change", "text"),
     [
         (lambda reply: None, False),
-        (
-            lambda reply: reply["choices"][0]["message"].update(content='{"s0": 1, "t2": [2]}'),
-            False,
-        ),
-        (lambda reply: reply["choices"][0]["message"].update(content='{"s0": "word"}'), True),
-        (lambda reply: reply["choices"][0]["message"].update(content='{"word": 1}'), True),
-        (lambda reply: reply["choices"][0]["message"].update(content='{"s0": 1'), True),
-        (lambda reply: reply["choices"][0]["message"].update(content="", refusal="No."), True),
-        (lambda reply: reply["choices"][0]["message"].update(reasoning_content="I see"), True),
+        (_says(content='{"s0": 1, "t2": {"t0": 2.5}}'), False),
+        (_says(refusal=None, tool_calls=[], reasoning=None), False),
+        (lambda reply: reply.update(system_fingerprint="fp", timings={"prompt_ms": 1.5}), False),
+        (lambda reply: reply.update(prompt_token_ids=None), False),
+        (_says(content='{"s0": "word"}'), True),
+        (_says(content='{"word": 1}'), True),
+        (_says(content='{"s0": [101, 2054]}'), True),
+        (_says(content='{"s0": 1'), True),
+        (_says(content="7"), True),
+        (_says(content="", refusal="No."), True),
+        (_says(reasoning_content="I see"), True),
+        (_says(role="the note"), True),
+        (lambda reply: reply["choices"][0].update(finish_reason="length"), True),
+        (lambda reply: reply["choices"][0].update(finish_reason="the note"), True),
         (lambda reply: reply["choices"][0].update(logprobs={"content": [{"token": "a"}]}), True),
+        (lambda reply: reply.update(object="the note"), True),
+        (lambda reply: reply.update(prompt_token_ids=[101, 2054]), True),
         (lambda reply: reply.update(served_by={"host": "ada-mac"}), True),
-        (lambda reply: reply.update(system_fingerprint="fp"), False),
+        (lambda reply: reply.update({"the note": None}), True),
+        (lambda reply: reply["usage"].update({"the note": 1}), True),
+        (lambda reply: reply.update(created="today"), True),
+        (lambda reply: reply.update(id={"the note": 1}), True),
     ],
 )
 def test_text_in_a_reply_is_counted_wherever_the_server_put_it(
@@ -303,7 +317,7 @@ def test_text_in_a_reply_is_counted_wherever_the_server_put_it(
         "choices": [
             {"message": {"role": "assistant", "content": '{"s0": 1}'}, "finish_reason": "stop"}
         ],
-        "usage": {"completion_tokens": 3, "details": {"cached": 1}},
+        "usage": {"completion_tokens": 3, "prompt_tokens_details": {"cached_tokens": 1}},
     }
     change(reply)
     body = json.dumps(reply).encode("utf-8")
@@ -554,13 +568,49 @@ def test_the_replay_refuses_a_token_budget_no_leaf_binds(
     assert caught.value.code.code == "FLX-4120"
 
 
-def test_the_replay_refuses_a_tick_length_no_leaf_binds(
+def test_a_tick_length_is_found_by_the_replay_only_when_it_moves_an_event(
     clone: Any, recorded: Recorded, folder: Path
 ) -> None:
+    """The limit the page states: a wrong length that leaves every event in its tick gives the true head."""
     reseal(folder, tickMs=43_200_000)
+    half = import_outcomes(folder, folder.parent / "half", assert_head=clone.head)
+    with pytest.raises(FluxError):
+        replay(recorded, half.path, clone.head)
+    reseal(folder, tickMs=86_400_001)
+    near = import_outcomes(folder, folder.parent / "near", assert_head=clone.head)
+    assert replay(recorded, near.path, clone.head) == clone.head
+
+
+def test_a_run_id_no_leaf_binds_is_taken_and_the_replay_refuses_it(
+    clone: Any, recorded: Recorded, folder: Path
+) -> None:
+    for wrong in (recorded.run_id + "\n", recorded.run_id.upper() + "x", ""):
+        reseal(folder, runId=wrong)
+        _refused(folder, clone.head, "runId")
+    reseal(folder, runId="0" * 16)
     moved = import_outcomes(folder, folder.parent / "moved", assert_head=clone.head)
     with pytest.raises(FluxError):
         replay(recorded, moved.path, clone.head)
+
+
+def test_bytes_after_the_last_line_are_refused(clone: Any, folder: Path) -> None:
+    """The index's own reader drops a part of a line a crash left; a folder has no such part."""
+    for name in LINE_FILES:
+        whole = (folder / name).read_bytes()
+        for tail in (b"SECRET", whole[: whole.index(b"\n")], b"\n"):
+            (folder / name).write_bytes(whole + tail)
+            reseal(folder)
+            _refused(folder, clone.head, name)
+        (folder / name).write_bytes(whole)
+
+
+@pytest.mark.parametrize("name", LINE_FILES)
+def test_a_file_of_very_short_lines_is_refused_before_it_is_split(
+    clone: Any, folder: Path, name: str
+) -> None:
+    (folder / name).write_bytes(b"\n" * 1_000_000)
+    reseal(folder)
+    _refused(folder, clone.head, name, "too short")
 
 
 # -- changed leaves and entries, and a folder rewritten to agree ---------------------------------------------
@@ -836,6 +886,49 @@ def test_a_clone_that_does_not_hold_is_not_exported(
     with pytest.raises(FluxError, match="tick 1") as caught:
         export_outcomes(where, tmp_path / "folder")
     assert caught.value.code.code == "FLX-4124" and not (tmp_path / "folder").exists()
+
+
+def test_a_damaged_index_of_the_clone_is_refused_with_the_folders_code(
+    recorded: Recorded, tmp_path: Path
+) -> None:
+    where = tmp_path / "c"
+    record(recorded, where)
+    with (where / "outcomes.ndjson").open("ab") as stream:
+        stream.write(b"{}\n")
+    with pytest.raises(FluxError, match="outcomes.ndjson") as caught:
+        export_outcomes(where, tmp_path / "folder")
+    assert caught.value.code.code == "FLX-4124"
+
+
+def test_a_target_that_is_no_path_or_cannot_be_looked_at_is_refused(
+    clone: Any, folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def denied(self: Path, **options: Any) -> bool:
+        raise PermissionError(13, "Permission denied")
+
+    for prepare, target in (
+        (lambda: None, str(tmp_path / "a\x00b")),
+        # What Path.is_dir does below a folder with no search permission, before Python 3.14.
+        (lambda: monkeypatch.setattr(Path, "is_dir", denied), str(tmp_path / "out")),
+    ):
+        prepare()
+        with pytest.raises(FluxError, match="cannot be written") as caught:
+            import_outcomes(folder, target, assert_head=clone.head)
+        assert caught.value.code.code == "FLX-4124"
+
+
+def test_an_outcome_that_changes_while_it_is_copied_is_refused(
+    clone: Any, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fill = outcomes_folder._fill
+
+    def swap(*arguments: Any) -> None:
+        blob = next((folder / "outcomes/blobs/sha256").iterdir())
+        blob.write_bytes(blob.read_bytes().replace(b"stop", b"plop"))
+        fill(*arguments)
+
+    monkeypatch.setattr(outcomes_folder, "_fill", swap)
+    _refused(folder, clone.head, "changed while it was copied")
 
 
 # -- a failed or killed write ----------------------------------------------------------------------------------

@@ -37,7 +37,7 @@
       "$ref": "#/$defs/Digest"
     },
     "runId": {
-      "description": "The id of that run, which a replay is given.",
+      "description": "The id of that run, which a replay is given. No leaf holds it; the replay refuses a wrong one.",
       "type": "string",
       "pattern": "^[0-9a-f]{16}$"
     },
@@ -54,7 +54,7 @@
       "maximum": 9007199254740991
     },
     "tickMs": {
-      "description": "The length of a tick in milliseconds. No leaf holds it, so a wrong one is found by the replay.",
+      "description": "The length of a tick in milliseconds. No leaf holds it, and a replay finds a wrong one only when an event falls in another tick.",
       "type": "integer",
       "minimum": 1,
       "maximum": 9007199254740991

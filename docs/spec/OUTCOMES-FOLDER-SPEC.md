@@ -92,8 +92,9 @@ where there is one.
 | Changed leaves | the asserted head |
 | Everything rewritten to agree | the asserted head, when it came from a channel the reader trusts |
 
-Two numbers are in no leaf and no reply: the tick length, and the token budget a line states. An import takes them as
-they are, and the replay refuses a wrong one.
+Three values are in no leaf and no reply, and an import takes them as they are. The replay refuses a wrong run id and
+a wrong token budget of a line. **A wrong tick length can pass both.** The replay finds it only when an event falls in
+another tick, so take the tick length from the person who gives you the head.
 
 **Sizes come first.** Each size is held to its cap before the file is opened, and no read goes past the size stated.
 
@@ -105,7 +106,8 @@ they are, and the replay refuses a wrong one.
 | One outcome | 16 MiB |
 | All outcomes together | 4 GiB |
 
-An export refuses to write what an import would not take.
+An export refuses to write what an import would not take. A line file whose lines average under 64 bytes is refused
+before it is split, since no real line is that short.
 
 ## 4. What an import cannot prove
 
@@ -115,24 +117,29 @@ An export refuses to write what an import would not take.
   (`fluxsim clone head`, [ADR 0043](../adr/0043-a-living-clone-runs-a-world-forward-on-a-clock.md)).
 - **That a model answered.** The head binds the bytes that were recorded. It does not say that a model wrote them, or which one: the
   model name is the server's own claim.
+- **How long a tick was.** See section 3: no leaf holds the tick length, and a slightly wrong one gives the same head.
 - **That the replay will hold.** An import does not run the clone. Only the replay shows that the bundle, the run, the skills and
   these outcomes give the head.
 
 ## 5. What may be private in a folder
 
-A folder holds no row of a source, no key of one, no statistic of a profile, no prompt and no API key. It does hold what is
-below, and none of it can be blanked out, because a leaf binds the exact bytes. The result of
-both functions says how much of it there is, in `may_be_private`:
+The engine puts no row of a source in a folder, no key of one, no statistic of a profile, no prompt and no API key. A
+server's reply is kept as it came, so **what a server repeats is in the folder**, a prompt or a key included. None of
+what is below can be blanked out, because a leaf binds the exact bytes. The result of both functions says how much of
+it there is, in `may_be_private`:
 
 | Field | What it counts or names | Why it may be private |
 |---|---|---|
-| `outcomes` | the calls recorded | a line holds the digest of its prompt, which lets someone who guesses the scenario notes confirm the guess |
+| `outcomes` | the calls recorded | a line holds the digest of its prompt, which lets someone who guesses the scenario notes confirm the guess, and the model pin and policy digest |
 | `raw_replies` | the server's replies, kept as received | a reply holds its id and whatever else the server sent |
 | `reported_models` | the model names the servers reported | a server may report a file's path, with a user's name in it |
 | `replies_with_time` | the replies that state when they were made | they tell when the clone ran |
-| `replies_with_text` | the replies that hold more than numbers under slot names: words, a refusal, an answer that was cut, a member of the server's own | such text can repeat the prompt: names of the contract, counts of the clone's entities and the scenario notes |
+| `replies_with_text` | the replies that hold more than numbers under slot names and the members of a chat completion: words, a refusal, an answer that was cut, or a member the engine does not know, whatever it holds | such a reply can repeat the prompt: names of the contract, counts of the clone's entities and the scenario notes |
 | `person_entries`, `model_entries` | the entries in the log | each names a parameter and a group of the contract, and the value that was set |
 
 The leaves also name the clone's streams and say how many rows each had at each tick, and the manifest and the index hold the simulation id and the names of the
-skills. `replies_with_text` reads a reply's format and not its meaning: a reply it does not count can still say
-something in its id or its fingerprint. Read the replies when the notes are confidential.
+skills.
+
+`replies_with_text` counts too many replies rather than too few: a server that adds a member of its own is counted in every reply.
+It does not look inside a reply's id, model name or fingerprint, and numbers can carry a message too. Read the replies
+themselves when the notes are confidential.

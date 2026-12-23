@@ -23,8 +23,9 @@ that no leaf binds, so each is worked out from the bytes again.
 
 **What it cannot check.** Whoever writes the whole folder can make it agree with itself, under another
 head. So the head an import is given has to come from a channel the reader trusts, and the folder's own is
-never taken as proof. No check says that a model gave an answer. A tick's length and the token budget
-a line states are in no leaf: the replay finds a wrong one.
+never taken as proof. No check says that a model gave an answer. Three values are in no leaf and are
+taken as they are. The replay finds a wrong run id and a wrong token budget. It finds a wrong tick length only when
+an event moves to another tick, so that one has to come with the head.
 
 **Sizes first.** Every file has a cap that is compared with the size the manifest or the index states
 before the file is opened, and no read goes past that size. The outcomes together have a cap too.
@@ -71,6 +72,7 @@ from flux_engine_agentic.outcomes import (
     KIND_ANSWER,
     KIND_BUDGET_REFUSAL,
     MAX_INDEX_BYTES,
+    MAX_LINE_BYTES,
     OUTCOMES_DIR,
     CallKey,
     OutcomeStore,
@@ -117,12 +119,28 @@ _SCHEMA_URL = (
 )
 _FORMAT_VERSION = "1-0-0"
 
-#: The names a skill's schema gives its slots and a row's states: an answer under these alone names nothing.
+_RUN_ID = re.compile(r"[0-9a-f]{16}")
+#: The fewest bytes a line of any of the three files takes, so that short lines cannot cost memory a real file would not.
+_LEAST_LINE_BYTES = 64
+
+#: The names a skill's schema gives its slots and a row's states: numbers under these alone say nothing else.
 _SLOT = re.compile(r"[st][0-9]{1,6}")
-#: The text members a chat completion has by its format, beside the message's own ``content``.
-_REPLY_TEXT = frozenset({"id", "model", "object", "system_fingerprint"})
-_CHOICE_TEXT = frozenset({"finish_reason"})
-_MESSAGE_TEXT = frozenset({"content", "role"})
+#: The members of a chat completion that hold no text of a prompt or an answer, by what they may hold: a server's own
+#: identifier, one fixed word, a number, counts under known names, or nothing at all.
+_IDENTIFIERS = frozenset({"id", "model", "system_fingerprint"})
+_FIXED = {"finish_reason": "stop", "object": "chat.completion", "role": "assistant"}
+_NUMBERS = frozenset({"created", "index"})
+_COUNTED = frozenset({"timings", "usage"})
+_EMPTY = frozenset(
+    "annotations audio function_call kv_transfer_params logprobs prompt_logprobs prompt_token_ids reasoning "
+    "reasoning_content refusal service_tier stop_reason token_ids tool_calls".split()
+)
+_COUNTS = frozenset(
+    "accepted_prediction_tokens audio_tokens cache_n cached_tokens completion_tokens "
+    "completion_tokens_details predicted_ms predicted_n predicted_per_second predicted_per_token_ms "
+    "prompt_ms prompt_n prompt_per_second prompt_per_token_ms prompt_tokens prompt_tokens_details "
+    "reasoning_tokens rejected_prediction_tokens total_tokens".split()
+)
 
 
 def _refuse(why: str) -> FluxError:
@@ -133,12 +151,13 @@ def _refuse(why: str) -> FluxError:
 class MayBePrivate:
     """What a folder holds that may be private. Read it before the folder leaves the machine.
 
-    None of it can be blanked out, because a leaf binds the exact bytes. The folder holds no row, no key of a
-    row, no statistic of a profile, no prompt and no API key.
+    None of it can be blanked out, because a leaf binds the exact bytes. The engine puts no row of a source, no key of
+    one, no statistic of a profile, no prompt and no API key in the folder. A server's reply is
+    kept as it came, so what a server repeats is in it.
 
     ``outcomes``
         The recorded calls. Each line holds the digest of its prompt, which lets someone who guesses the
-        scenario notes confirm the guess.
+        scenario notes confirm the guess, and the model pin and policy digest it was made under.
     ``raw_replies``
         The outcomes that are a server's reply as received, with its reply id and whatever else it sent.
     ``reported_models``
@@ -146,9 +165,11 @@ class MayBePrivate:
     ``replies_with_time``
         The replies that state when they were made (``created``).
     ``replies_with_text``
-        The replies that hold more text than numbers under slot names: an answer in words, a refusal, one that was cut, or a
-        member of the server's own. Such text can repeat the prompt: names of the contract, counts of
-        the clone's entities and the scenario notes.
+        The replies that hold more than numbers under slot names and the members a chat completion has: an answer in
+        words, a refusal, an answer that was cut, or a member this engine does not know, whatever it holds.
+        Such a reply can repeat the prompt: names of the contract, counts of the clone's entities and the scenario
+        notes. It counts too many rather than too few, and does not look inside the reply's id, model name
+        and fingerprint.
     ``person_entries``, ``model_entries``
         The entries of a person and of a model. Each names a parameter and a group of the contract and
         the value that was set.
@@ -235,7 +256,8 @@ def export_outcomes(clone_dir: PathLike, out: PathLike) -> OutcomesFolder:
     Only what a committed leaf binds is written: an outcome or an entry written ahead of a tick that is not
     committed stays behind. The clone is read and not changed, and no lock is taken. The result's
     ``may_be_private`` says what the folder discloses.
-    ``FLX-4124`` when the clone asks no model, has made no tick or fails a check, or when *out* exists.
+    ``FLX-4124`` when the clone asks no model, has made no tick or its outcomes or entries fail a check, or when *out*
+    exists. A directory that is not a clone, or a damaged one, is refused as every reader of it does.
     """
     source = Path(clone_dir)
     target = _target(out, source, "the clone directory")
@@ -246,7 +268,10 @@ def export_outcomes(clone_dir: PathLike, out: PathLike) -> OutcomesFolder:
         raise _refuse(f"{source}: this clone has made no tick yet")
     # The leaves first: what a running clone writes after them is not bound by them and is left out.
     leaves = _read_leaves(directory.leaves())
-    store = OutcomeStore.open(source, writer=False)
+    try:
+        store = OutcomeStore.open(source, writer=False)
+    except FluxError as error:
+        raise _refuse(f"{INDEX_FILE}: {error.detail}") from None
     outcomes = []
     for bound in leaves.calls:
         stored = store.get(bound.key)
@@ -296,6 +321,7 @@ def import_outcomes(folder: PathLike, out: PathLike, *, assert_head: str) -> Out
     ):
         if stated != found:
             raise _refuse(f"{MANIFEST_FILE} states {name} {stated} and the leaves give {found}")
+    _lines(data[INDEX_FILE], INDEX_FILE, MAX_LINE_BYTES)
     try:
         outcomes = parse_index(data[INDEX_FILE])
     except FluxError as error:
@@ -311,6 +337,8 @@ def import_outcomes(folder: PathLike, out: PathLike, *, assert_head: str) -> Out
     )
     if manifest["simulationId"] != content.simulation_id:
         raise _refuse(f"{MANIFEST_FILE} states another simulationId than the calls have")
+    if _line_files(content) != data:
+        raise _refuse("a line file holds more than the lines that were read from it")
     return _write(target, content, manifest)
 
 
@@ -465,7 +493,7 @@ def _reply(
         numbers = completion.refusal is None and _only_numbers(parse_answer(completion.content))
     except CompletionError:
         numbers = False
-    return document, numbers and not _other_text(document)
+    return document, numbers and _is_plain(document)
 
 
 def _records(kind: str, body: bytes) -> Tuple[bytes, ...]:
@@ -491,30 +519,42 @@ def _is_number(value: object) -> bool:
 
 def _only_numbers(value: Any) -> bool:
     """Whether an answer is numbers under slot names and nothing else."""
-    if isinstance(value, dict):
-        return all(_SLOT.fullmatch(key) and _only_numbers(child) for key, child in value.items())
-    if isinstance(value, list):
-        return all(_only_numbers(child) for child in value)
-    return value is None or isinstance(value, (bool, int, float))
+    return isinstance(value, dict) and all(
+        _SLOT.fullmatch(key) and (_is_number(child) or _only_numbers(child))
+        for key, child in value.items()
+    )
 
 
-def _other_text(document: Mapping[str, Any]) -> bool:
-    """Whether a reply holds text beyond what the format of a chat completion gives it."""
+def _is_plain(document: Mapping[str, Any]) -> bool:
+    """Whether a reply holds nothing beside its message but what the format of a chat completion gives it."""
     choice = document["choices"][0]
-    rest = [
-        *(value for key, value in document.items() if key not in _REPLY_TEXT and key != "choices"),
-        *(value for key, value in choice.items() if key not in _CHOICE_TEXT and key != "message"),
-        *(value for key, value in choice["message"].items() if key not in _MESSAGE_TEXT),
+    members = [
+        *((name, value) for name, value in document.items() if name != "choices"),
+        *((name, value) for name, value in choice.items() if name != "message"),
+        *((name, value) for name, value in choice["message"].items() if name != "content"),
     ]
-    while rest:
-        value = rest.pop()
-        if isinstance(value, str) and value:
-            return True
-        if isinstance(value, dict):
-            rest.extend(value.values())
-        elif isinstance(value, list):
-            rest.extend(value)
-    return False
+    return all(_is_known(name, value) for name, value in members)
+
+
+def _is_known(name: str, value: Any) -> bool:
+    if value is None:
+        return name in _IDENTIFIERS | _FIXED.keys() | _NUMBERS | _COUNTED | _EMPTY
+    if name in _IDENTIFIERS:
+        return isinstance(value, str)
+    if name in _FIXED:
+        return bool(value == _FIXED[name])
+    if name in _NUMBERS:
+        return _is_number(value)
+    if name in _COUNTED:
+        return _holds_counts(value)
+    return name in _EMPTY and value in ("", [], {})
+
+
+def _holds_counts(value: Any) -> bool:
+    return isinstance(value, dict) and all(
+        name in _COUNTS and (child is None or _is_number(child) or _holds_counts(child))
+        for name, child in value.items()
+    )
 
 
 # -- reading a folder --------------------------------------------------------------------------------
@@ -536,8 +576,9 @@ def _require_only(folder: Path, inside: str, names: Iterable[str]) -> None:
                 missing.discard(entry.name)
     except FluxError as error:
         raise _refuse(error.detail) from None
-    except OSError as error:
-        raise _refuse(f"{inside or folder} cannot be listed: {error.strerror}") from None
+    except (OSError, ValueError) as error:
+        why = getattr(error, "strerror", None) or "it is not a path"
+        raise _refuse(f"{inside or folder} cannot be listed: {why}") from None
     if missing:
         raise _refuse(f"{_shown(inside, min(missing))} is missing")
 
@@ -586,6 +627,8 @@ def _read_manifest(folder: Path) -> Dict[str, Any]:
         raise _refuse(f"{MANIFEST_FILE}: {problems[0][:300]}")
     if written != data:
         raise _refuse(f"{MANIFEST_FILE} is not in canonical form")
+    if _RUN_ID.fullmatch(document["runId"]) is None:
+        raise _refuse(f"{MANIFEST_FILE}: runId is 16 lowercase hex digits")
     if document["digest"] != _manifest_digest(document):
         raise _refuse(f"{MANIFEST_FILE}: its digest is not the digest of its other members")
     assert isinstance(document, dict)
@@ -606,6 +649,8 @@ def _read_listed(folder: Path, name: str, listed: Mapping[str, Any]) -> bytes:
 
 
 def _lines(data: bytes, name: str, limit: int) -> List[bytes]:
+    if data.count(b"\n") * _LEAST_LINE_BYTES > len(data):
+        raise _refuse(f"{name} holds lines too short for its format")
     lines = data.split(b"\n")
     if lines.pop():
         raise _refuse(f"{name}: the last line has no line feed after it")
@@ -654,15 +699,19 @@ def _descriptors(outcomes: Sequence[StoredOutcome]) -> List[Descriptor]:
 
 def _target(out: PathLike, source: Path, what: str) -> Path:
     """The path to write, whose parent exists and which does not exist itself and is not in *source*."""
-    given = Path(os.path.abspath(out))
-    parent = Path(os.path.realpath(given.parent))
-    target = parent / given.name
-    if os.path.lexists(target):
-        raise _refuse(f"{target} exists; a new folder is written, and nothing is merged")
-    if not parent.is_dir():
-        raise _refuse(f"{parent} is not a directory to write a folder in")
-    if is_same_or_inside(target, source):
-        raise _refuse(f"{target} lies in {what}")
+    try:
+        given = Path(os.path.abspath(out))
+        parent = Path(os.path.realpath(given.parent))
+        target = parent / given.name
+        if os.path.lexists(target):
+            raise _refuse(f"{target} exists; a new folder is written, and nothing is merged")
+        if not parent.is_dir():
+            raise _refuse(f"{parent} is not a directory to write a folder in")
+        if is_same_or_inside(target, source):
+            raise _refuse(f"{target} lies in {what}")
+    except (OSError, ValueError) as error:
+        why = getattr(error, "strerror", None) or "it is not a path"
+        raise _refuse(f"{os.fspath(out)!r} cannot be written: {why}") from None
     return target
 
 
@@ -714,22 +763,6 @@ def _put(path: Path, data: bytes) -> None:
         safeio.sync_file(stream.fileno())
 
 
-def _sync_folder(path: Path) -> None:
-    """Make the names in *path* durable where the platform can: best effort, as every rename here is."""
-    if os.name != "posix":
-        return
-    try:
-        descriptor = os.open(path, os.O_RDONLY)
-    except OSError:
-        return
-    try:
-        os.fsync(descriptor)
-    except OSError:
-        pass
-    finally:
-        os.close(descriptor)
-
-
 def _fill(folder: Path, content: _Content, manifest: Mapping[str, Any]) -> None:
     """Every file of the folder, the manifest last."""
     store = folder / OUTCOMES_DIR
@@ -739,15 +772,19 @@ def _fill(folder: Path, content: _Content, manifest: Mapping[str, Any]) -> None:
     descriptors = _descriptors(content.outcomes)
     for descriptor in descriptors:
         # Read again, and so checked again: what is written is what its digest names.
-        _put(blobs / descriptor.hex, read_blob(content.store, descriptor))
+        try:
+            body = read_blob(content.store, descriptor)
+        except FluxError as error:
+            raise _refuse(f"an outcome changed while it was copied: {error.detail}") from None
+        _put(blobs / descriptor.hex, body)
     for name, data in layout_files(descriptors).items():
         _put(store / name, data)
     for name, data in _line_files(content).items():
         _put(folder / name, data)
     for made in (blobs, blobs.parent, store, folder):
-        _sync_folder(made)
+        safeio._fsync_directory(made)
     _put(folder / MANIFEST_FILE, canonical_bytes(dict(manifest)) + b"\n")
-    _sync_folder(folder)
+    safeio._fsync_directory(folder)
 
 
 def _write(target: Path, content: _Content, manifest: Mapping[str, Any]) -> OutcomesFolder:
@@ -759,7 +796,7 @@ def _write(target: Path, content: _Content, manifest: Mapping[str, Any]) -> Outc
         if os.path.lexists(target):
             raise _refuse(f"{target} exists; a new folder is written, and nothing is merged")
         os.rename(staged, target)
-        _sync_folder(target.parent)
+        safeio._fsync_directory(target.parent)
     except BaseException as error:
         shutil.rmtree(staged, ignore_errors=True)
         if isinstance(error, OSError) and not isinstance(error, FluxError):
