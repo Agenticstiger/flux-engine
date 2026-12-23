@@ -116,6 +116,7 @@ from flux_engine.clone.events import (
     start_events,
 )
 from flux_engine.clone.keys import Reach, check_reach, continued_key
+from flux_engine.clone.law import DWELL
 from flux_engine.clone.leaf import StreamTick
 from flux_engine.clone.plan_lines import CheckedStream, check_continuation, check_version_keys
 from flux_engine.clone.proposals import JudgingBook, TickKernel, cut_unbound
@@ -446,6 +447,21 @@ def lookahead_units(cont: Continuation, date_kind: LogicalKind, tick_ms: int, g_
     return max(1, first, later)
 
 
+def _widest_call(stream: EventStream, tick_ms: int) -> int:
+    """The most units one call of a later tick reads: the tick, and what the longest lag held back.
+
+    An event whose record is past the tick waits, and its entity takes no further step until the tick
+    that record falls in. That call then reads from the event on, which is at most the longest lag
+    before the tick. A chain or a record in days makes it whole days: the event's day and the day the
+    call reads to are the same distance apart as the ticks' ends, plus the lag.
+    """
+    days = stream.date_kind is LogicalKind.DATE
+    reach = tick_ms + stream.longest_lag * (DAY_MS if days else 1)
+    if stream.history.kind is LogicalKind.TIMESTAMP and not days:
+        return reach
+    return -(-reach // DAY_MS) * stream.history.day
+
+
 def _tick_in_units(cont: Continuation, tick_ms: int) -> Tuple[int, int]:
     """A tick in the chain's unit, and the most units a call's window can exceed it by.
 
@@ -591,7 +607,13 @@ class _Stream:
                         self.stream, cursor, through=through, observe=self.observe
                     )
                     if steps_between(first, cursor.steps) > MAX_STEPS_PER_TICK:
-                        raise refuse_steps(emit, entity, through, MAX_STEPS_PER_TICK)
+                        raise refuse_steps(
+                            emit,
+                            entity,
+                            through,
+                            MAX_STEPS_PER_TICK,
+                            sped_up=self.cont.law.speeds_up(DWELL),
+                        )
                     if held is None:
                         break
                 if _ms_of(held.record, self.date_kind) > end_ms:
@@ -907,6 +929,27 @@ class _World:
         end = self.g_ms + (tick - 1) * self.tick_ms
         return 1 + max(stream._through(end) for stream in self.streams if stream.cont is cont)
 
+    def spans(self, cont: Continuation, tick: int) -> List[Tuple[int, int]]:
+        """What one call can read once an entry sets the law from *tick*: units before it holds, and after.
+
+        A call of a later tick reads at most :func:`_widest_call`, under laws that each fit it. No
+        record falls before ``G+``, so the first tick that reaches it reads every step since ``G``.
+        An entry given by then holds from one instant, whichever of those ticks it is given in, and
+        the units before it run at the bundle's rate.
+        """
+        found: List[Tuple[int, int]] = []
+        for held in self.streams:
+            if held.cont is not cont:
+                continue
+            found.append((0, _widest_call(held.stream, self.tick_ms)))
+            first = _ms_of(held.stream.first_record, held.date_kind) - self.g_ms
+            opens = max(1, -(-first // self.tick_ms))
+            if tick <= opens:
+                start = self.boundary(cont, tick) - 1
+                end = held._through(self.g_ms + opens * self.tick_ms)
+                found.append((max(0, start - cont.horizon), end - start))
+        return found
+
     def entries_through(self, tick: int) -> int:
         """How many entries are in force by *tick*."""
         return 0 if self.book is None else self.book.count_through(tick)
@@ -1108,7 +1151,7 @@ def _build(world: _World, result: Any, tick_ms: int) -> None:
         if all(stream.cont is not seen for seen in continuations):
             continuations.append(stream.cont)
     world.book = entries_mod.EntryBook.build(
-        result.cast.simulation, continuations, boundary=world.boundary
+        result.cast.simulation, continuations, boundary=world.boundary, spans=world.spans
     )
 
 

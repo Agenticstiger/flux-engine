@@ -20,6 +20,7 @@ import pytest
 
 from flux_engine.clone import entries as entries_mod
 from flux_engine.clone import proposals
+from flux_engine.clone.continuation import EXPECTED_STEPS_UNDER_ENTRY
 from flux_engine.clone.directory import CloneDirectoryError
 from flux_engine.clone.entries import EntryBook
 from flux_engine.clone.proposals import JudgingBook, TickKernel
@@ -98,6 +99,28 @@ def test_a_persons_entry_between_two_of_a_models_is_before_the_second(tmp_path: 
     assert _run(book, JudgingBook(book), 1, given, log) == ["accepted"] * 3
     assert [entry.author for entry in book.entries] == ["scenario", "person"] + ["scenario"] * 2
     _replays(book, {1: (given, ["accepted"] * 3)})
+
+
+def test_a_models_rate_past_the_step_cap_is_refused_and_replays_so(tmp_path: Path) -> None:
+    window = EXPECTED_STEPS_UNDER_ENTRY * 60 // 2
+    book, log = _book(_cont(), window=window), tmp_path / "entries.ndjson"
+    given = [("basic", TOP), ("pro", 2000)]
+    assert _run(book, JudgingBook(book), 1, given, log) == ["refused", "accepted"]
+    assert entries_mod.read_lines(log) == book.lines() and len(book) == 1
+    fresh = _book(_cont(), window=window)
+    assert fresh.load(book.lines()) == []
+    # The book as it stood before the entry judges it over the same window.
+    assert _run(fresh, JudgingBook(fresh), 1, given) == ["refused", "accepted"]
+
+
+def test_a_models_rate_an_earlier_version_took_is_made_again_as_it_was(tmp_path: Path) -> None:
+    """The log holds the entry, so the tick that made it is made again and the clone still resumes."""
+    book, log = _book(_cont()), tmp_path / "entries.ndjson"
+    assert _run(book, JudgingBook(book), 1, [("basic", TOP)], log) == ["accepted"]
+    fresh = _book(_cont(), window=EXPECTED_STEPS_UNDER_ENTRY * 60 // 2)
+    assert fresh.load(book.lines()) == []
+    assert _run(fresh, JudgingBook(fresh), 1, [("basic", TOP)]) == ["accepted"]
+    assert _run(fresh, JudgingBook(fresh), 2, [("basic", TOP)]) == ["refused"]
 
 
 def test_an_entry_the_log_lacks_is_refused_and_never_written(tmp_path: Path) -> None:

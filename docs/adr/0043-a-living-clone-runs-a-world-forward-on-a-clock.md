@@ -829,3 +829,39 @@ says of them.
 - **What is still refused.** Streams whose steps are not of one chain, or that made other versions of the same steps.
 - **Not changed.** No tick, leaf, head or plan digest, and no key: the place of a version counts every version that
   starts before it, those that wait included. A clone with one events emit for each history exports the same bytes.
+
+## Amendment of 2026-12-23: an entry's step rate
+
+- **What was missing.** The check of the step cap before any draw read the bundle's own dwell. An entry on `dwell.rate`
+  was held to `times` and its caps in nats, never to the 4,096 steps an entity may take in a tick. With a mean near that
+  cap an accepted entry took an entity past it, the tick was refused (`FLX-3406`), and every resume met the same tick.
+- **The rule.** Such a multiplier is judged when it is proposed, before its line is written, for a person's entry and a
+  model's alike, after `times` and the caps in nats. It is refused when it could give an entity more than 3,615 expected
+  steps in a tick, which leaves eight standard deviations of a Poisson count below the cap. The refusal names the largest value
+  the group can take. The dwell is the shortest one a version of the group can have. An entity can move through every level
+  in one tick, so its steps are bounded by the fastest rate it can meet, that of any other level at the bundle's rate among
+  them. A multiplier of 1 or less is never refused by this rule. KERNEL-SPEC-2 section 8.8 states it.
+- **What the bound costs.** Where the shortest dwell of any level alone gives more than 3,615 expected steps over what one tick can
+  read, no group takes a multiplier above 1, whether or not an entity would stay in that level so long. With a daily tick
+  and a lag of 8 days that is a dwell under 3.6 minutes. Such a bundle can run, when its entities leave the level quickly, and
+  a faster dwell in another level brings them back to it more often: in one case four times the rate of a dwell of 14 minutes
+  beside one of 43 seconds stopped the clone, which ran without it.
+- **What one tick can read.** More than the tick, in three cases. A chain or records in days make it whole days, so with
+  records that are dates and a tick of an hour, one tick in 24 reads a day. An event whose lag puts its record past the tick
+  waits, and its entity takes no step until then, so the longest lag counts. No record falls before `G+`, so the first tick that
+  reaches it reads every step since `G`: in that example, the 24th.
+- **A clone that is already stopped.** 0.18.0 and later versions accepted such entries, so a stored log is not held to the
+  rule: the clone opens, its committed ticks verify, and a tick a model's entry was made in is made again as it was. A
+  person's entry with a lower multiplier (1000 is the bundle's own rate) for each group the fast entry names takes effect from
+  the tick that was refused, and the clone goes on. It cannot reach steps drawn before that tick that a lag held back. If
+  they alone pass the cap, the tick is refused again, and the way on is a fork at the tick before the fast entry's, which
+  does not carry it; the ticks between are given up. A clone whose entry is of tick 1 has no such tick and is started again.
+  The `FLX-3406` of such a tick says all of this.
+- **What stays.** The check at the start of a clone compares the bundle's own expected steps with the cap itself: it leaves no
+  room for chance, and it counts neither a lag nor the days before the first record when a tick is under a day. So a bundle
+  whose own rate is within the cap for one tick can still meet `FLX-3406` at some tick. Making it
+  as strict would refuse to resume clones that run today. Two other entries are not held to the cap either. They
+  change no dwell, but in a bundle of the kind above one on a transition row can send entities to the short dwell more often, and
+  one that lowers `end.hazardPerYear` keeps entities going that would have ended.
+- **Not changed.** No draw, row, leaf, head or digest, no format and no error code.
+- **Tests.** `tests/clone/test_entry_step_rate.py`, `tests/clone/test_entry_spans.py`, `tests/clone/test_law.py` and `tests/clone/test_proposals.py`.

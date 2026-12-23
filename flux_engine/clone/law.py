@@ -178,5 +178,12 @@ class Law:
         """The table the group's latest row piece at *instant* gives, or ``None`` for the bundle's row."""
         return self.row_piece(path, levels, instant)[1]
 
+    def speeds_up(self, path: str) -> bool:
+        """Whether some group of *path* has, or had, a multiplier above 1."""
+        schedule = self._schedules.get(path)
+        if schedule is None:
+            return False
+        return any(value > 1 for pieces in schedule.groups.values() for _, value in pieces)
+
     def paths(self) -> List[str]:
         return sorted(self._schedules)

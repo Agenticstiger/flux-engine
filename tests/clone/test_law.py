@@ -22,6 +22,8 @@ import pytest
 from flux_engine.clone import ContinuedHistory, Hazard
 from flux_engine.clone import law as law_mod
 from flux_engine.clone.continuation import (
+    EXPECTED_STEPS_UNDER_ENTRY,
+    MAX_STEPS_PER_TICK,
     POSITION_END,
     POSITION_LENGTH,
     Continuation,
@@ -48,7 +50,7 @@ from flux_engine.core.kernel2 import exponential_units
 from flux_engine.generator.dwell import _rate_of
 from flux_engine.generator.history import level_table
 from flux_engine.seam.contract import LogicalKind
-from flux_engine.seam.dates import ExponentialDeclaration
+from flux_engine.seam.dates import DwellFamilyDeclaration, ExponentialDeclaration
 from tests.clone._world import EXPOSE, world
 
 DAY_MS = 86_400_000
@@ -69,11 +71,18 @@ def _cont() -> Continuation:
     return world(rows=200, entities=60).continuation(RULE)
 
 
-def _book(cont: Continuation, opened: Dict[str, Dict[str, Any]] = OPEN) -> EntryBook:
+def _book(
+    cont: Continuation,
+    opened: Dict[str, Dict[str, Any]] = OPEN,
+    window: int = 1,
+    before: int = 0,
+) -> EntryBook:
+    """The book over *cont*, whose ticks read *before* units under the earlier law and *window* under an entry's."""
     return EntryBook.build(
         {"spec": {"clone": {"streams": ["x"], "open": opened}}},
         [cont],
         boundary=lambda held, tick: boundary_unit(held.kind, G_MS, DAY_MS, tick),
+        spans=lambda held, tick: [(before, window)],
     )
 
 
@@ -554,3 +563,117 @@ def test_a_stored_entry_past_the_window_cap_stays_in_the_law_so_the_window_shows
 def test_a_stored_line_outside_the_canonical_domain_is_an_entry_error(line: bytes) -> None:
     with pytest.raises(EntryError):
         entry_from_line(line)
+
+
+# -- the step cap ------------------------------------------------------------------------------------
+
+RATE = f"{EXPOSE}.dwell.rate"
+#: A window in which the rule's mean of 60 days gives half the steps an entry may be expected to give.
+HALF = EXPECTED_STEPS_UNDER_ENTRY * 60 // 2
+
+
+def test_the_expected_steps_leave_eight_deviations_below_the_cap() -> None:
+    def fits(steps: int) -> bool:
+        return (MAX_STEPS_PER_TICK - steps) ** 2 >= 64 * steps
+
+    assert fits(EXPECTED_STEPS_UNDER_ENTRY) and not fits(EXPECTED_STEPS_UNDER_ENTRY + 1)
+
+
+@pytest.mark.parametrize("author", ["person", "scenario", "archetype"])
+def test_a_dwell_multiplier_past_the_step_cap_is_refused_for_every_author(author: str) -> None:
+    book = _book(_cont(), window=HALF)
+    verdict = book.propose(RATE, {"plan": "pro"}, 2001, author=author, tick=1)
+    assert verdict.status == REFUSED and verdict.entry is None
+    assert "4096 steps in one tick" in verdict.reason and "is 2000 thousandths" in verdict.reason
+    assert book.propose(RATE, {"plan": "pro"}, 2000, author=author, tick=1).status == ACCEPTED
+
+
+def test_a_window_no_wider_than_the_cap_takes_any_multiplier_in_range() -> None:
+    # A step takes a unit at least, so 4096 units never hold more than 4096 steps.
+    quick = world(rows=200, entities=60).continuation(
+        replace(RULE, dwell=ExponentialDeclaration("1", None))
+    )
+    for window, status in ((MAX_STEPS_PER_TICK, ACCEPTED), (MAX_STEPS_PER_TICK + 1, REFUSED)):
+        book = _book(quick, window=window)
+        assert book.propose(RATE, {"plan": "pro"}, 3000, tick=1).status == status
+
+
+def test_a_multiplier_of_one_or_less_is_taken_whatever_the_bundles_rate() -> None:
+    # At 4,000 expected steps the bundle's own rate is under the cap and over an entry's room.
+    book = _book(_cont(), window=4000 * 60)
+    assert book.propose(RATE, {"plan": "pro"}, 1000, tick=1).status == ACCEPTED
+    assert book.propose(RATE, {"plan": "pro"}, 500, tick=1).status == ACCEPTED
+    assert book.propose(RATE, {"plan": "pro"}, 1001, tick=1).status == REFUSED
+
+
+def test_the_steps_before_an_entry_count_at_the_bundles_rate() -> None:
+    # Half the room is taken before the entry holds, at the bundle's rate.
+    book = _book(_cont(), window=HALF // 2, before=HALF)
+    first = book.propose(RATE, {"plan": "pro"}, 2000, tick=1)
+    assert first.entry is not None
+    book.record(first.entry)
+    # The same value given again is as safe as it was.
+    assert book.propose(RATE, {"plan": "pro"}, 2000, tick=2).status == ACCEPTED
+    assert "is 2000 thousandths" in book.propose(RATE, {"plan": "pro"}, 2001, tick=2).reason
+
+
+def _two_dwells(pro: str) -> Continuation:
+    dwell = DwellFamilyDeclaration(
+        "plan", (("basic", ExponentialDeclaration("60", None)),), ExponentialDeclaration(pro, None)
+    )
+    return world(rows=200, entities=60).continuation(replace(RULE, dwell=dwell))
+
+
+def test_the_steps_before_an_entry_count_at_the_shortest_dwell_of_every_level() -> None:
+    # Before the entry holds an entity may be in basic, whose dwell is half of pro's, and then move to pro.
+    # Half the room goes to basic's steps, and at 120 days a step the rest gives pro twice its rate.
+    book = _book(_two_dwells("120"), window=HALF, before=HALF)
+    assert "is 2000 thousandths" in book.propose(RATE, {"plan": "pro"}, 2001, tick=1).reason
+    assert book.propose(RATE, {"plan": "pro"}, 2000, tick=1).status == ACCEPTED
+
+
+def test_no_level_is_sped_up_where_another_ones_dwell_can_fill_the_tick() -> None:
+    # Pro is a hundred times slower than basic, whose own steps just fit the room, and then just do not.
+    cont = _two_dwells("6000")
+    fits = _book(cont, window=2 * HALF)
+    assert fits.propose(RATE, {"plan": "pro"}, 3000, tick=1).status == ACCEPTED
+    full = _book(cont, window=2 * HALF + 1)
+    assert "is 1000 thousandths" in full.propose(RATE, {"plan": "pro"}, 1001, tick=1).reason
+    assert full.propose(RATE, {"plan": "pro"}, 1000, tick=1).status == ACCEPTED
+    assert full.propose(RATE, {"plan": "pro"}, 500, tick=1).status == ACCEPTED
+
+
+def test_a_multiplier_past_a_cap_in_nats_is_refused_for_that_first() -> None:
+    # The step cap names a largest value, and that value has to be one the other caps take.
+    key = f"{EXPOSE}.dwell.rate"
+    book = _book(_cont(), {key: {"klPerWindow": "0.2", "by": ["plan"]}}, window=HALF)
+    assert "klPerWindow" in book.propose(key, {"plan": "pro"}, 2500, tick=1).reason
+
+
+def test_a_group_is_judged_on_the_dwell_its_level_has() -> None:
+    dwell = DwellFamilyDeclaration(
+        "plan",
+        (("basic", ExponentialDeclaration("60", None)),),
+        ExponentialDeclaration("240", None),
+    )
+    cont = world(rows=200, entities=60).continuation(replace(RULE, dwell=dwell))
+    book = _book(cont, window=HALF)
+    assert book.propose(RATE, {"plan": "basic"}, 2001, tick=1).status == REFUSED
+    assert book.propose(RATE, {"plan": "pro"}, 3000, tick=1).status == ACCEPTED
+    # A parameter that groups by no level re-times every dwell, so the shortest decides.
+    whole = _book(cont, {RATE: {"times": ["0.5", "3"]}}, window=HALF)
+    assert whole.propose(RATE, {}, 2001, tick=1).status == REFUSED
+    assert whole.propose(RATE, {}, 2000, tick=1).status == ACCEPTED
+
+
+def test_a_stored_entry_past_the_step_cap_still_loads_and_a_slower_one_replaces_it() -> None:
+    unbounded = _book(_cont())
+    fast = unbounded.propose(RATE, {"plan": "pro"}, 3000, tick=4)
+    assert fast.entry is not None
+    book = _book(_cont(), window=HALF)
+    assert book.load([fast.entry.line()]) == []
+    assert book.propose(RATE, {"plan": "pro"}, 2500, tick=4).status == REFUSED
+    slower = book.propose(RATE, {"plan": "pro"}, 1000, tick=4)
+    assert slower.entry is not None
+    book.record(slower.entry)
+    assert list(book.in_force(book.parameters[RATE], 4).values()) == [slower.entry]

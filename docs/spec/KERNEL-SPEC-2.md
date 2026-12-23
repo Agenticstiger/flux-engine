@@ -1316,6 +1316,15 @@ refusal names the window it checked and advises a shorter tick only when one can
 mean of its bins taken at the middle of the units each holds, weighted, with its `open` weight at the lower edge of
 the last bin, and a `length`'s that of its table; every member of a dwell family is checked, and the `length` where
 the rule declares no dwell or a level of the family's column has none. The cap moves no draw.
+An entry that multiplies the rate of the dwell is held to the cap when it is proposed. With `m` the multiplier and `mean`
+the shortest mean of the dwells its group can take, it is refused when `m > 1` and `b / least + a * max(m / mean, 1 / least) > 3615`
+for a stretch one call can read: `b` units before the entry holds and `a` units after. `least` is the shortest mean of any
+dwell of the rule, or of the `length` where a level takes it, and at least one unit: an entity can move through any level in
+one stretch, so the fastest rate it can meet bounds its steps. The stretches are the widest call of a later tick (`b = 0`), which is the tick plus the longest lag of the events, in whole days
+when the chain or the records are dates, since an event that waits holds its entity's later steps back; and, for an entry given by the first tick that
+reaches `G+`, all from `G` to the end that call reads to. A stretch of at most `4096` units is never past the cap. `3615` is
+the largest whole `n` with `n + 8 * sqrt(n) <= 4096`: steps come at random, and that leaves eight standard deviations of a
+Poisson count. A stored log is not held to this rule when it is read or made again.
 
 **Section 12.** The `arrive` path is additive: the literal `arrive` stands after `exposeId` where no other shape has it,
 only a rule that declares `arrivals` reads it, nothing that exists moves, and `tests/vectors/kernel2-arrival-vectors.json` holds
