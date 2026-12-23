@@ -131,6 +131,8 @@ class ModuleChecks:
     #: A sentence for each relationship whose contract ``minChildren`` the run could not hold the
     #: output to (a parent that repeats its key by version, rows that cannot be read). Advice only.
     min_children_unchecked: Tuple[str, ...] = ()
+    #: The refusal that kept the run's own bundle from being read, so that nothing here was checked.
+    refused: Optional[FluxError] = None
 
     @property
     def empty(self) -> bool:
@@ -246,7 +248,7 @@ class ModuleChecks:
         for share in self.rules:
             emits.setdefault(share.expose_id, []).append(share.to_document())
         document: Dict[str, Any] = {
-            "ok": not any(share.met is False for share in self.rules),
+            "ok": self.refused is None and not any(share.met is False for share in self.rules),
             "emits": emits,
         }
         if self.notes:
@@ -381,6 +383,8 @@ class ModulePlan:
     reference_rules: Tuple[RuleShare, ...] = ()
     #: The Simulation's ``counts`` entries.
     counts: Tuple[CountsEntry, ...] = ()
+    #: The refusal of the run's own bundle, when this engine cannot read what it declares.
+    refused: Optional[FluxError] = None
 
 
 def _reference_share(emit: Any, layout: RunLayout, plan_document: Mapping[str, Any]) -> RuleShare:
@@ -765,8 +769,9 @@ def plan_module_checks(
     """Read the bundle once and say what every emit's module checks need.
 
     The bundle must be the run's: the same ``inputDigest`` the run recorded, under the kernel its plan
-    names, since the facts' tolerances and the rules are read from it. An emit whose rules cannot be read
-    adds a note and costs the other emits nothing.
+    names, since the facts' tolerances and the rules are read from it. A bundle that is the run's and
+    that this engine refuses is the plan's ``refused``: nothing is checked, so the stage must fail. An
+    emit whose rules cannot be read adds a note and costs the other emits nothing.
     """
     from flux_engine.seam.resolve import (
         declared_counts,
@@ -801,7 +806,7 @@ def plan_module_checks(
         time_bounds = spec.get("timeBounds") if isinstance(spec, Mapping) else None
         declared = frozenset((entry.emit, entry.relationship) for entry in entries)
     except FluxError as error:
-        return ModulePlan(notes=(f"the bundle cannot be read ({error.code.code})",))
+        return ModulePlan(notes=(f"the bundle cannot be read ({error.code.code})",), refused=error)
     counter_based = plan_kernel(plan_document).seed_tree_version == kernel2.SEED_TREE_VERSION
     counted = declared if counter_based else frozenset()
     counted_entries = entries if counter_based else ()
@@ -1142,6 +1147,7 @@ def finish_module_checks(
         not_scored=plan.not_scored
         + tuple(item for expose_id in sorted(results) for item in results[expose_id].not_scored),
         min_children_unchecked=tuple(unchecked),
+        refused=plan.refused,
     )
 
 

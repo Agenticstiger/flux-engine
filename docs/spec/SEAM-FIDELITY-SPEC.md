@@ -359,8 +359,9 @@ value outside the interval, so they hold) and `offsetFallbacks` (and `ratesFallb
 end, is not covered and is not counted. The evidence pack lists, per fact, the violations injected on purpose (`drawn` and
 `infeasible`). A run without a target keeps its receipt.
 
-**What `verify` scores of them.** `fluxsim verify` scores each fact as a line of its `rules`: `lifetime:<start>.<end>` for
-each lifetime, `within:<relationship>.<column>` for each `within` entry (`within:<relationship>.lifetime` for a period),
+**What `verify` scores of them.** What follows is read from the run's own bundle; when the engine refuses that bundle,
+nothing of it is scored and `verify` fails with the refusal's code. `fluxsim verify` scores each fact as a line of its
+`rules`: `lifetime:<start>.<end>` for each lifetime, `within:<relationship>.<column>` for each `within` entry (`within:<relationship>.lifetime` for a period),
 and, for each chain of entries, the outer level as `within:<relationship>.<relationship>.<column>`, so every level of a
 chain is scored. A fact with no target is enforced: a violating row fails the run, as a `derive` without a band does. A
 fact with a target is checked against it. The implied outer level of a chain is checked against the sum of its levels'

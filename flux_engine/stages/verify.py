@@ -113,6 +113,7 @@ from typing import (
     ParamSpec,
     Sequence,
     Tuple,
+    TypeVar,
     Union,
 )
 
@@ -2091,10 +2092,55 @@ class _RangeChecks(NamedTuple):
 
     *found* is each emit's checked ranges. *not_checked* is one sentence for each declared range
     that is left out, and for a run whose every range is: advice only, it never fails the run.
+    *refused* is the refusal of the run's own bundle, which does fail it.
     """
 
     found: Dict[str, Tuple["ColumnRange", ...]]
     not_checked: Tuple[str, ...]
+    refused: Optional[FluxError] = None
+
+
+#: What a read of the bundle gives (:func:`_read_or_refused`).
+_Read = TypeVar("_Read")
+
+
+class _Unread(NamedTuple):
+    """A part of what the run's own bundle declares that this engine refused to read, and the refusal."""
+
+    what: str
+    error: FluxError
+
+
+def _read_or_refused(
+    what: str, read: Callable[[], _Read], unread: List[_Unread]
+) -> Optional[_Read]:
+    """What *read* reads of the bundle, or ``None`` with its refusal added to *unread* as *what*."""
+    try:
+        return read()
+    except FluxError as error:
+        unread.append(_Unread(what, error))
+        return None
+
+
+def _unread_detail(unread: Sequence[_Unread], receipt: Mapping[str, Any]) -> str:
+    """Why a run whose own bundle cannot be read fails, what was not checked, and the ways out.
+
+    ``""`` when everything was read. The first refusal is given in its own words: the parts are read
+    from one bundle, so the others say the same or follow from it.
+    """
+    if not unread:
+        return ""
+    from flux_engine.seam.coverage import printable
+
+    parts = [part.what for part in unread]
+    named = " and ".join([", ".join(parts[:-1]), parts[-1]] if parts[1:] else parts)
+    version = receipt.get("engineVersion")
+    recorded_by = f" ({printable(version)})" if isinstance(version, str) else ""
+    return (
+        f"{unread[0].error} -- this engine cannot read what the run's own bundle declares, so "
+        f"{named} were not checked; verify with the engine version that recorded the run"
+        f"{recorded_by}, or correct the bundle and plan again"
+    )
 
 
 #: Why a run's declared ranges are not checked at all.
@@ -2145,8 +2191,8 @@ def _plan_range_checks(
 
     The bundle is read as the module checks read it: it must be the run's (the same ``inputDigest``
     under the kernel its plan names), or its contract says nothing about this run's rows. A bundle
-    that cannot be read adds nothing here: the legs that read it say so. When the ranges are left
-    out for the whole run (its artifacts do not reproduce, or the bundle is not the run's) and the
+    that cannot be read is *refused*, which fails the run: none of its ranges was checked. When the
+    ranges are left out for the whole run (its artifacts do not reproduce, or the bundle is not the run's) and the
     bundle declares one, that is said once; a key column ``--scale`` widened is said by name.
     """
     from decimal import Decimal
@@ -2169,8 +2215,9 @@ def _plan_range_checks(
             and isinstance(emitted, Mapping)
             and emit.expose_id in emitted
         ]
-    except FluxError:
-        return _RangeChecks({}, ())
+    except FluxError as error:
+        unread = f"not checked: the bundle cannot be read ({error.code.code})"
+        return _RangeChecks({}, (unread,), refused=error)
     if why is not None:
         return _RangeChecks({}, (f"not checked: {why}",) if any(r for _, r in declared) else ())
     return _checked_ranges(declared, scale)
@@ -3801,6 +3848,17 @@ class _Legs:
     remembered: Tuple[Any, ...] = ()
     #: Whose word each emit checked against a state document rests on, printed under its line.
     document_notes: Mapping[str, str] = field(default_factory=dict)
+    #: What could not be read of the run's own bundle (:func:`_unread_detail`), and the refusal's code.
+    bundle_detail: str = ""
+    bundle_code: Optional[str] = None
+
+    def about_the_run(self) -> List[str]:
+        """What is said before any leg's own failures."""
+        return [detail for detail in (self.artifact_detail, self.bundle_detail) if detail]
+
+    def refused(self) -> Optional[str]:
+        """The code of a refusal: of the run's own bundle, else the first of the fidelity leg's."""
+        return self.bundle_code or self.refusal_code
 
 
 def _run_legs(
@@ -3867,6 +3925,15 @@ def _run_legs(
     range_problems = emits.range_problems()
     row_findings = row_problems or range_problems
     module = _finish_module_checks(module_plan, emits.modules(), layout)
+    unread = [
+        _Unread(what, refused)
+        for what, refused in (
+            ("its rules", module.refused),
+            ("its relationships", module.refused),
+            ("its contract's ranges", range_checks.refused),
+        )
+        if refused is not None
+    ]
 
     vectors = vectors_path or default_vectors_path()
     vector_failures, vector_messages = run_conformance_vectors(vectors)
@@ -3889,14 +3956,7 @@ def _run_legs(
     )
     against = replace(against, module=module, confidentiality=_confidentiality_of(paired))
     if scored is not None and against.pinned is not None:
-        shaped = shaped_columns(bundle_directory, receipt, loaded.recorded_plan)
-        against = replace(
-            against,
-            calendar=_gated(against.calendar, shaped),
-            exposure=run_exposure_checks(
-                bundle_directory, layout, receipt, loaded.recorded_plan, scored
-            ),
-        )
+        against = _with_bundle_lines(against, bundle_directory, loaded, scored, unread)
     against = against.settled()
     remembered: List[Any] = []
     document_notes: Dict[str, str] = {}
@@ -3939,6 +3999,7 @@ def _run_legs(
         and vector_failures == 0
         and not fidelity_failed
         and not scorecard_failures
+        and not unread
     )
     return _Legs(
         artifact_mismatches=tuple(artifact_mismatches),
@@ -3960,6 +4021,8 @@ def _run_legs(
         legs_ok=legs_ok,
         remembered=tuple(remembered),
         document_notes=document_notes,
+        bundle_detail=_unread_detail(unread, receipt),
+        bundle_code=unread[0].error.code.code if unread else None,
         error_code=RunArtifactsMoved(components=()).code.code if artifact_mismatches else None,
         min_children_code=(
             FLX_2124.code
@@ -3977,6 +4040,30 @@ def _run_legs(
             else (queries.error_code if queries is not None and queries.failure else None)
         ),
     )
+
+
+def _with_bundle_lines(
+    against: ProfileLegs,
+    bundle_directory: Union[str, Path],
+    loaded: _Loaded,
+    paired: "PinnedProfile",
+    unread: List[_Unread],
+) -> ProfileLegs:
+    """*against* with the calendar lines the bundle gates and its exposure lines, or its refusals in *unread*."""
+    receipt, plan_document = loaded.receipt, loaded.recorded_plan
+    shaped = _read_or_refused(
+        "its seasonal rates",
+        lambda: shaped_columns(bundle_directory, receipt, plan_document),
+        unread,
+    )
+    exposure = _read_or_refused(
+        "its exposure lines",
+        lambda: run_exposure_checks(
+            bundle_directory, loaded.layout, receipt, plan_document, paired
+        ),
+        unread,
+    )
+    return replace(against, calendar=_gated(against.calendar, shaped), exposure=exposure)
 
 
 def run_calendar_checks(
@@ -4009,7 +4096,7 @@ def run_calendar_checks(
 def _gated(
     checks: Optional["CalendarChecks"], shaped: Optional[Mapping[str, FrozenSet[str]]]
 ) -> Optional["CalendarChecks"]:
-    """*checks* with each line gated by the columns *shaped* names; unchanged when the bundle could not be read."""
+    """*checks* with each line gated by the columns *shaped* names; unchanged when it names none to go by."""
     if checks is None or shaped is None:
         return checks
     return checks.gating(shaped)
@@ -4025,20 +4112,17 @@ def shaped_columns(
     A calendar line fails a run only for a column named here; for any other column no entry of the
     bundle can move its calendar, so the line is printed and does not gate. The bundle is read as
     the exposure lines read it: it must be the run's (the same ``inputDigest``). ``None`` leaves
-    every line gated.
+    every line gated. A bundle this engine refuses raises that refusal.
     """
     from flux_engine.seam.resolve import declared_rates, load_bundle
 
-    try:
-        loaded = load_bundle(Path(bundle_directory))
-        if _pipeline.input_digest_of(loaded, kernel=plan_kernel(plan_document)).ref.value != str(
-            receipt.get("inputDigest")
-        ):
-            return None
-        simulation_id = str(receipt.get("simulationId") or plan_document.get("simulationId"))
-        entries = declared_rates(loaded.simulation(simulation_id), where=simulation_id)
-    except FluxError:
+    loaded = load_bundle(Path(bundle_directory))
+    if _pipeline.input_digest_of(loaded, kernel=plan_kernel(plan_document)).ref.value != str(
+        receipt.get("inputDigest")
+    ):
         return None
+    simulation_id = str(receipt.get("simulationId") or plan_document.get("simulationId"))
+    entries = declared_rates(loaded.simulation(simulation_id), where=simulation_id)
     found: Dict[str, set[str]] = {}
     for entry in entries:
         found.setdefault(entry.emit, set()).add(entry.column)
@@ -4060,7 +4144,7 @@ def run_exposure_checks(
     for, so a run whose profile publishes none is read, and reported, exactly as it was and the
     bundle is not read again. Otherwise the bundle is read as the module checks read it: it must be
     the run's (the same ``inputDigest``), since the entries, the relationships and the facts'
-    tolerances are read from it.
+    tolerances are read from it. A bundle this engine refuses raises that refusal.
     """
     if not any(entry.exposure for entry in paired.profile.relationships):
         return None
@@ -4069,20 +4153,17 @@ def run_exposure_checks(
     from flux_engine.seam.resolve import declared_facts, load_bundle, resolve_all_emits
     from flux_stats.reading import parse_rfc3339_ms
 
-    try:
-        loaded = load_bundle(Path(bundle_directory))
-        if _pipeline.input_digest_of(loaded, kernel=plan_kernel(plan_document)).ref.value != str(
-            receipt.get("inputDigest")
-        ):
-            return None
-        simulation_id = str(receipt.get("simulationId") or plan_document.get("simulationId"))
-        simulation = loaded.simulation(simulation_id)
-        start, end = declared_time_bounds(simulation)
-        window = (parse_rfc3339_ms(start), parse_rfc3339_ms(end))
-        resolved = resolve_all_emits(loaded, simulation_id=simulation_id)
-        facts = declared_facts(simulation, where=simulation_id)
-    except FluxError:
+    loaded = load_bundle(Path(bundle_directory))
+    if _pipeline.input_digest_of(loaded, kernel=plan_kernel(plan_document)).ref.value != str(
+        receipt.get("inputDigest")
+    ):
         return None
+    simulation_id = str(receipt.get("simulationId") or plan_document.get("simulationId"))
+    simulation = loaded.simulation(simulation_id)
+    start, end = declared_time_bounds(simulation)
+    window = (parse_rfc3339_ms(start), parse_rfc3339_ms(end))
+    resolved = resolve_all_emits(loaded, simulation_id=simulation_id)
+    facts = declared_facts(simulation, where=simulation_id)
     sources = exposure_sources(resolved, facts)
     reader = RunRows(layout)
     types: Dict[str, Dict[str, str]] = {}
@@ -4185,7 +4266,7 @@ def _update_golden_baseline(loaded: _Loaded, legs: _Legs, *, reason: Optional[st
     scorecard_extra = legs.against.artifact()
     if not legs.legs_ok:
         problems = [
-            *([legs.artifact_detail] if legs.artifact_detail else []),
+            *legs.about_the_run(),
             *legs.row_problems,
             *legs.range_problems,
             *legs.vector_messages[:5],
@@ -4210,7 +4291,7 @@ def _update_golden_baseline(loaded: _Loaded, legs: _Legs, *, reason: Optional[st
             },
             stderr="refusing to update the golden baseline -- a leg failed: " + "; ".join(problems),
             error_code=_verdict_code(
-                legs.error_code, False, legs.refusal_code, legs.min_children_code
+                legs.error_code, False, legs.refused(), legs.min_children_code
             ),
         )
     golden = _golden(
@@ -4356,8 +4437,7 @@ def _verdict(
     headline = verdict.headline()
     stderr_parts: List[str] = []
     if not ok:
-        if legs.artifact_detail:
-            stderr_parts.append(legs.artifact_detail)
+        stderr_parts.extend(legs.about_the_run())
         stderr_parts.extend(legs.row_problems)
         stderr_parts.extend(range_problems)
         stderr_parts.extend(legs.vector_messages[:5])
@@ -4423,7 +4503,7 @@ def _verdict(
     error_code = _verdict_code(
         leg_error_code,
         reproducibility is Reproducibility.NOT_REPRODUCIBLE,
-        legs.refusal_code,
+        legs.refused(),
         legs.min_children_code,
     )
 

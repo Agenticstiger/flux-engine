@@ -1235,10 +1235,16 @@ def _module_checks(
     receipt: Mapping[str, Any],
     plan_document: Mapping[str, Any],
 ) -> "ModuleChecks":
-    """The rules and relationships checked on the run's rows, for the scorecard (imported when used)."""
+    """The rules and relationships checked on the run's rows, for the scorecard (imported when used).
+
+    Raises the refusal of a bundle this engine cannot read: nothing was checked, as ``verify`` says.
+    """
     from flux_engine.stages._module_checks import module_checks
 
-    return module_checks(bundle_directory, layout, receipt, plan_document, artifacts_ok=True)
+    found = module_checks(bundle_directory, layout, receipt, plan_document, artifacts_ok=True)
+    if found.refused is not None:
+        raise found.refused
+    return found
 
 
 def _queries_dimension(
