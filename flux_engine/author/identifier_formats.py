@@ -29,6 +29,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import (
+    AbstractSet,
     Any,
     Dict,
     FrozenSet,
@@ -37,6 +38,7 @@ from typing import (
     Mapping,
     Optional,
     Sequence,
+    Set,
     Tuple,
     Union,
 )
@@ -228,6 +230,10 @@ _REPEATED = (
     "every version of an entity repeats the column's value, and in a history a format is for the "
     "natural key and for a key of the versions"
 )
+_CONTINUED = (
+    "--clone goes on with this table past the rows of this run, and a format's values are dealt "
+    "over those rows, so a later row would have none"
+)
 _ELSEWHERE = "the column takes its values from another row, a rule or a several-column key"
 
 
@@ -258,14 +264,17 @@ class _Table:
     #: The columns that are a key of their own, the natural key of a history among them.
     alone: FrozenSet[str]
     elsewhere: Mapping[str, Any]
+    #: Whether a clone is to add rows to the table, for which no format has a value.
+    continued: bool
 
     def no_key(self, title: str, column: Mapping[str, Any]) -> Optional[str]:
         """Why *column* is no identifier a format can lay out, or ``None`` when it is one."""
-        if title in self.alone:
-            return None
-        if not _is_marked(column, (self.fidelity.get("columns") or {}).get(title) or {}):
-            return _NO_IDENTIFIER
-        return _REPEATED if self.versioned else None
+        if title not in self.alone:
+            if not _is_marked(column, (self.fidelity.get("columns") or {}).get(title) or {}):
+                return _NO_IDENTIFIER
+            if self.versioned:
+                return _REPEATED
+        return _CONTINUED if self.continued and title not in self.natural else None
 
     def listed(self, columns: Sequence[Mapping[str, Any]], code: ErrorCode) -> Dict[str, Any]:
         """The entry of each of *columns* to be listed; the report names the others that say a format."""
@@ -297,6 +306,17 @@ def _projected_rows(
     return max(published, (history.get("rows") or 0) + (entities or 0)) or None
 
 
+def _added_to(namespace: Mapping[str, Any], continued: AbstractSet[str]) -> Set[str]:
+    """The emits a clone of the *continued* histories adds rows to: those histories and their events.
+
+    An entity keeps the key it has, so a natural key may follow its format there. Every other
+    identifier may not, since each new row would need a new value.
+    """
+    histories = {nfc(emit) for emit in continued}
+    events = namespace.get(EVENTS_KEY) or ()
+    return histories | {nfc(str(e["emit"])) for e in events if nfc(str(e["of"])) in histories}
+
+
 def identifiers_block(
     contract: Mapping[str, Any],
     keys: Optional[ContractKeys],
@@ -304,6 +324,7 @@ def identifiers_block(
     authored: Sequence[Any],
     profile: Mapping[str, Any],
     *,
+    continued: AbstractSet[str] = frozenset(),
     code: ErrorCode,
 ) -> Dict[str, Any]:
     """The ``identifiers`` key of the *authored* exposes, or ``{}`` when no column is to be listed.
@@ -311,6 +332,7 @@ def identifiers_block(
     A column whose format is not generated is named with the reason among its expose's assumptions.
     An emit a history's projection makes has no ``rows`` of its own, and need not derive the count
     its table publishes, so its columns are given room for more (:func:`_projected_rows`).
+    *continued* names the histories a clone is to go on with (:func:`_added_to`).
     """
     columns = _columns_of(contract)
     formats = {
@@ -320,6 +342,7 @@ def identifiers_block(
     copied = _copied_from(namespace)
     histories = _histories(namespace)
     blocks = {nfc(str(expose_id)): block for expose_id, block in namespace["emits"].items()}
+    goes_on = _added_to(namespace, continued)
     found: Dict[str, Any] = {}
     for expose in authored:
         name = nfc(str(expose.expose_id))
@@ -343,6 +366,7 @@ def identifiers_block(
             natural=natural,
             alone=natural | (held.one_column_keys if held is not None else frozenset()),
             elsewhere=_elsewhere(expose, held, source, formats),
+            continued=name in goes_on,
         )
         listed = table.listed(columns.get(name, ()), code)
         if listed:

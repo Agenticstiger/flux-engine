@@ -16,4 +16,7 @@
   of as 32 hex digits. A contract without a format gives the bundle it gave before, and a format
   the engine cannot use leaves its column out rather than stopping `init`, and the report names
   the column and the reason. So does the format of a column that takes its values elsewhere, unless
-  the column it reads declares the same one.
+  the column it reads declares the same one. With `--clone`, an identifier of the continued
+  history's versions or of its events is left out too, and the report says so: a clone adds rows
+  past the run, and a format has values for the run's rows alone. The history's natural key and
+  every other table keep theirs.
