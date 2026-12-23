@@ -372,6 +372,20 @@ def test_one_flipped_byte_in_any_file_is_refused(clone: Any, folder: Path) -> No
     import_outcomes(folder, folder.parent / "whole", assert_head=clone.head)
 
 
+def test_a_value_no_leaf_binds_is_held_by_the_folders_own_digests(clone: Any, folder: Path) -> None:
+    """A tick length and a token budget pass every other check, so a digest alone tells that one changed."""
+    document = read_manifest(folder)
+    whole = (folder / MANIFEST).read_bytes()
+    write_manifest(folder, {**document, "tickMs": document["tickMs"] + 1}, digest=False)
+    _refused(folder, clone.head, f"{MANIFEST}: its digest is not the digest of its other members")
+    (folder / MANIFEST).write_bytes(whole)
+    index = folder / "outcomes.ndjson"
+    lines = index.read_bytes()
+    index.write_bytes(lines.replace(b'"requested":400', b'"requested":399', 1))
+    assert index.read_bytes() != lines
+    _refused(folder, clone.head, "outcomes.ndjson: its digest is not the one the manifest states")
+
+
 def test_a_missing_file_is_refused_by_name(clone: Any, folder: Path) -> None:
     for name, data in files_of(folder).items():
         (folder / name).unlink()
