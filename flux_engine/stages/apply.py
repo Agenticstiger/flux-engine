@@ -547,6 +547,7 @@ def _recorded_era(plan_document: Mapping[str, Any]) -> "_pipeline.PlanEra":
         projected_givens=plan_projected_givens(plan_document),
         override_givens=plan_override_givens(plan_document),
         projected_reads=plan_projected_reads(plan_document),
+        history_targets=True,
     )
 
 

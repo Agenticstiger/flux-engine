@@ -1776,6 +1776,7 @@ def plan_emit_rules(
     emits: Sequence[ResolvedEmit] = (),
     windowed: bool = True,
     time_bounds: Optional[Mapping[str, Any]] = None,
+    history_targets: bool = False,
 ) -> Optional[RulePlan]:
     """The contract's rules for *resolved*'s expose, planned as ``plan`` plans them.
 
@@ -1786,7 +1787,8 @@ def plan_emit_rules(
     (:func:`counted_relationships`), the ones a summary over children generates over. *emits* is
     every emit of the Simulation, which a ``within`` entry reads its parent's lifetime from,
     *windowed* says that the run declares ``spec.timeBounds``, and *time_bounds* is that pair, which
-    the plan's check of the declared ranges reads (:func:`within_levels_of`).
+    the plan's check of the declared ranges reads (:func:`within_levels_of`). *history_targets* is
+    a recorded plan's (:class:`PlanEra`).
     A projection key is refused here until its emits generate (ADR 0027).
     """
     refuse_projection(
@@ -1834,6 +1836,7 @@ def plan_emit_rules(
         history=history_entries_of(resolved.extension, resolved.expose_id),
         asof=asof_entries_of(resolved.extension, resolved.expose_id),
         history_emits=resolved.history_emits,
+        history_targets=history_targets,
     )
 
 
@@ -2075,6 +2078,8 @@ class PlanEra:
     *projected_reads* is false for a plan without ``projectedReads`` (the amendment of 2026-11-26):
     an emit that reads a projected emit through a link reads the rows the emit would draw without
     its projection, as it was made.
+    *history_targets* is true for every recorded plan: a rule in it may set a column its history
+    sets, which a new plan refuses (``FLX-6210``, EXPR-SPEC-2 section 8).
     """
 
     end_share: str = END_SHARE_OF_ENTITIES
@@ -2088,6 +2093,7 @@ class PlanEra:
     projected_givens: bool = True
     override_givens: bool = True
     projected_reads: bool = True
+    history_targets: bool = False
 
 
 def _run_bounds(era: PlanEra) -> RunBounds:
@@ -3680,6 +3686,7 @@ def _plan_emit(
     emits: Sequence[ResolvedEmit] = (),
     rows: Optional[int] = None,
     cut_ranges: bool = True,
+    history_targets: bool = False,
 ) -> _PlannedEmit:
     """Decide how one emit's columns will be produced, refusing what cannot be.
 
@@ -3707,6 +3714,7 @@ def _plan_emit(
         emits=emits,
         windowed=simulation.get("spec", {}).get("timeBounds") is not None,
         time_bounds=simulation.get("spec", {}).get("timeBounds"),
+        history_targets=history_targets,
     )
     # What a plugin's expose cannot combine with is refused before anything is planned from it.
     refuse_plugin_combinations(resolved, rules, plugins or {}, where=cast.simulation_id)
@@ -3943,6 +3951,7 @@ def _planned_with_projections(
             rows=rows,
             emits=resolved_emits,
             cut_ranges=era.cut_ranges,
+            history_targets=era.history_targets,
         )
 
     guesses = {index: _most_rows(resolved_emits, found) for index, found in projected.items()}

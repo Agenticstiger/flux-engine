@@ -957,7 +957,8 @@ def _clone_declared(bundle: Any, asked: _AuthorRequest) -> Any:
         ]
         if not left:
             lines.append(
-                "  the bundle declares no history; a profile with a table's history gives one"
+                "  the bundle declares no history; a profile with a table's history gives one, "
+                "unless a rule of the contract sets a column the history sets itself"
             )
         return StageResult(
             stage="init",

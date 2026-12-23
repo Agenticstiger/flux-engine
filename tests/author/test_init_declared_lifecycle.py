@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import pytest
+import yaml
 
 from flux_engine.core.kernels import KERNEL_V2
 from flux_engine.stages.plan import plan
@@ -130,6 +131,19 @@ def _entities(rows: List[List[Any]]) -> Dict[Any, List[List[Any]]]:
 
 def _says(result: Any, fragment: str) -> bool:
     return any(fragment in line for line in result.stdout.splitlines())
+
+
+def test_a_derive_with_a_when_on_the_activation_column_leaves_the_history_without_it(
+    tmp_path: Path,
+) -> None:
+    """The rule sets the column on some rows, so the history does not, and is written all the same."""
+    contract = yaml.safe_load(_lifecycle(activation="enrolled_on"))
+    (versions,) = [item for item in contract["exposes"] if item["exposeId"] == "tier_version"]
+    rule = {"id": "r", "derive": "enrolled_on", "expr": "valid_from", "when": "status = 'PAUSED'"}
+    versions["contract"]["invariants"] = [rule]
+    _init(tmp_path, _gym_profile(), yaml.safe_dump(contract, sort_keys=False))
+    entry = _entry(tmp_path)
+    assert entry is not None and "activation" not in entry
 
 
 def test_a_declared_activation_is_written_and_every_version_holds_the_first_start(

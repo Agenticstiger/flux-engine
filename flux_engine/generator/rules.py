@@ -214,7 +214,7 @@ from flux_engine.seam.declared import (
     REASON_SELF_LINK,
     NotGenerated,
 )
-from flux_engine.seam.history import HistoryEntry
+from flux_engine.seam.history import HistoryEntry, columns_set
 from flux_engine.seam.keys import (
     ContractKeys,
     ExposeKeys,
@@ -3125,6 +3125,7 @@ def plan_rules(
     history: Sequence[HistoryEntry] = (),
     asof: Sequence[AsOfEntry] = (),
     history_emits: Collection[str] = (),
+    history_targets: bool = False,
 ) -> Optional[RulePlan]:
     """Read the rules of one emitted expose and decide what they generate, or refuse.
 
@@ -3170,7 +3171,8 @@ def plan_rules(
     *asof* is the emit's as-of links (:mod:`flux_engine.seam.asof`, ADR 0017 section 8): kernel 0.1.0
     refuses them (``FLX-3105``), and a ``date`` that a rule reading through the same link sets is
     ``FLX-6208``. *history_emits* is the exposes the Simulation declares a history for, which a path
-    may cross: what it reads there is checked when the plans are related.
+    may cross: what it reads there is checked when the plans are related. *history_targets* lets a
+    rule set a column the emit's history sets, for a recorded plan that does.
     """
     prefix = f"{where}: " if where else ""
     target = nfc(expose_id)
@@ -3243,7 +3245,36 @@ def plan_rules(
     order, placed = _order(
         rules, list(model.exposes[target].columns), determined, planned_links, asof
     )
+    if entry is not None and not history_targets:  # after the refusals that say more of the rule
+        _refuse_history_columns(determining, history, entry, keys, f"{prefix}emit {target!r}")
     return RulePlan(contract_id, target, model, rules, order, placed, rates, asof, pick_copies)
+
+
+def _refuse_history_columns(
+    determining: Sequence[PlannedRule],
+    history: Sequence[HistoryEntry],
+    expose: Mapping[str, Any],
+    keys: Optional[ExposeKeys],
+    where: str,
+) -> None:
+    """``FLX-6210`` for a rule that sets a column the emit's history sets (EXPR-SPEC-2 section 8).
+
+    The rule would write over the history's own value: two entities would share a key, or a version
+    would end before it starts. A recorded plan that holds such a rule runs as it was made.
+    """
+    ends = window_ends(expose.get("semantics"))
+    natural = [e.column for e in keys.entities if e.kind == "natural"] if keys else []
+    for entry in history:
+        sets = columns_set(natural, ends.get("start"), ends.get("end"), entry.activation)
+        for rule in determining:
+            for column in rule.determines:
+                if column in sets:
+                    raise Expr2Error(
+                        FLX_6210,
+                        f"{where}: rule {rule.id!r} determines {column!r}, the {sets[column]} of "
+                        "the emit's history, which sets the column itself; let the rule read the "
+                        "column and determine one the history does not set",
+                    )
 
 
 def _held_by_layout(

@@ -23,19 +23,21 @@ import json
 from datetime import date
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import pytest
 import yaml
 
 from flux_engine.author.columns import ColumnPlan
 from flux_engine.author.history import CHAIN_HOLDS_AT_LEAST, HistorySource, write_history
+from flux_engine.author.relationship_settings import plan_relationship_settings
 from flux_engine.cli._init import run_init
 from flux_engine.seam.contract import compile_expose
 from flux_engine.seam.history import history_entries_of
 from flux_engine.seam.keys import compile_keys
 
 from ._written import bundle_digests, resolved_emits
+from .test_init_relationship_settings import DAY, _histogram
 
 pytestmark = pytest.mark.integration
 
@@ -187,7 +189,9 @@ def _profile(*, history: bool = True) -> Dict[str, Any]:
     }
 
 
-def _init(tmp_path: Path, profile: Dict[str, Any], contract: Optional[str] = None) -> Any:
+def _init(
+    tmp_path: Path, profile: Dict[str, Any], contract: Optional[str] = None, **options: Any
+) -> Any:
     (tmp_path / "plans.fluid.yml").write_text(
         CONTRACT.read_text(encoding="utf-8") if contract is None else contract, encoding="utf-8"
     )
@@ -196,6 +200,7 @@ def _init(tmp_path: Path, profile: Dict[str, Any], contract: Optional[str] = Non
         str(tmp_path / "bundle"),
         contract=str(tmp_path / "plans.fluid.yml"),
         profile=str(tmp_path / "plans.profile.json"),
+        **options,
     )
     assert result.exit_code == 0, result.stderr
     return result
@@ -507,6 +512,100 @@ def test_a_history_the_plan_refuses_is_not_written(tmp_path: Path) -> None:
     state = _states(result)[f"{HISTORY}/versionsPerEntity"]
     assert state["state"] == "unused"
     assert "refused, so none is written" in state["note"]
+
+
+@pytest.mark.parametrize("window", [None, ("2024-01-01", "2026-01-01")])
+@pytest.mark.parametrize("column", ["plan_id", "valid_from", "valid_to"])
+@pytest.mark.parametrize(
+    "form",
+    [
+        "dependency: { from: [signed_on], to: [COLUMN] }",
+        "derive: COLUMN, expr: signed_on, when: \"channel = 'app'\"",
+    ],
+    ids=["dependency", "derive-when"],
+)
+def test_a_rule_on_a_column_the_history_sets_leaves_that_expose_without_one(
+    tmp_path: Path, window: Optional[Tuple[str, str]], column: str, form: str
+) -> None:
+    """The plan refuses the two together, so init writes a bundle it accepts, and says why."""
+    text = CONTRACT.read_text(encoding="utf-8")
+    head, mark, tail = text.partition("  - exposeId: plan_version\n")
+    # The entity is an INT, so its derive reads one.
+    text = form.replace("expr: signed_on", "expr: account_id") if column == "plan_id" else form
+    rule = f"{{ id: ruled, {text.replace('COLUMN', column)} }}"
+    assert mark and "    semantics:\n" in tail
+    tail = tail.replace(
+        "    semantics:\n", f"      invariants:\n        - {rule}\n    semantics:\n", 1
+    )
+    result = _init(
+        tmp_path, _profile(), head + mark + tail, **({"window": window} if window else {})
+    )
+    assert _entries(tmp_path) == []
+    state = _states(result)[f"{HISTORY}/versionsPerEntity"]
+    assert state["state"] == "unused"
+    assert f"a rule of the contract determines {column!r}" in state["note"]
+
+
+def _with_opening_dates() -> str:
+    """The contract with a check that bounds a version's start by the day its account was opened."""
+    contract = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
+    account, versions = contract["exposes"]
+    account["contract"]["schema"].append({"name": "opened_on", "type": "DATE", "required": True})
+    rule = {"id": "after_opening", "check": "valid_from >= account.opened_on"}
+    versions["contract"]["invariants"] = [
+        {**rule, "mustBeLessOrEqualTo": 10, "unit": "percent"},
+    ]
+    return str(yaml.safe_dump(contract, sort_keys=False))
+
+
+def _with_a_joined_difference(profile: Dict[str, Any]) -> Dict[str, Any]:
+    """*profile* with the days between an account's opening and a version's start, over joined rows."""
+    found = copy.deepcopy(profile)
+    found["_schemaURL"] = found["_schemaURL"].replace("1-3-0", "1-8-0")
+    found["withoutNoise"] = ["joinedRows"]
+    found["tables"]["account"]["columns"]["opened_on"] = {
+        "domain": "timestamp",
+        "metrics": _metrics(_ms(2024, 1, 1), _ms(2024, 12, 1), 1000),
+    }
+    bins = [str(days * DAY) for days in (-30, 0, 90, 600)]
+    found["relationships"] = [
+        {
+            "parent": {"table": "account", "columns": ["account_id"]},
+            "child": {"table": "plan_version", "columns": ["account_id"]},
+            "name": "account",
+            "statistics": [],
+            "expressions": [_histogram("valid_from", "opened_on", bins, [50, 800, 1000])],
+        }
+    ]
+    return found
+
+
+@pytest.mark.parametrize("window", [None, ("2024-01-01", "2026-01-01")])
+def test_a_joined_statistic_never_draws_a_column_the_history_sets(
+    tmp_path: Path, window: Optional[Tuple[str, str]]
+) -> None:
+    """init names the column a check generates itself, so it leaves the history's own alone."""
+    options = {"window": window} if window else {}
+    profile = _with_a_joined_difference(_profile())
+    result = _init(tmp_path, profile, _with_opening_dates(), **options)
+    assert [entry["emit"] for entry in _entries(tmp_path)] == ["plan_version"]
+    assert "invariants" not in _namespace(tmp_path)["emits"]["plan_version"]
+    state = _states(result)["/relationships/0/expressions/0/statistics/0"]
+    assert state["state"] == "unused"
+    assert "sets column 'valid_from' itself, as its validity start" in state["note"]
+
+
+def test_the_same_statistic_draws_the_column_where_no_history_sets_it() -> None:
+    contract = yaml.safe_load(_with_opening_dates())
+    profile = _with_a_joined_difference(_profile())
+    written = frozenset({"account", "plan_version"})
+    given = (contract, profile, compile_keys(contract), written)
+    free = plan_relationship_settings(*given)
+    held = plan_relationship_settings(
+        *given, laid_out={"plan_version": {"valid_from": "validity start"}}
+    )
+    assert len(free.used) == 1 and free.unused == []
+    assert held.used == [] and len(held.unused) == 1
 
 
 def _overlaid(tmp_path: Path, rows: Dict[str, int]) -> Any:

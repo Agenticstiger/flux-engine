@@ -81,6 +81,7 @@ from flux_engine.core.canonical import nfc
 from flux_engine.core.clock import format_rfc3339_ms, parse_rfc3339_ms
 from flux_engine.core.errors import FluxError, get
 from flux_engine.seam.contract import LogicalKind
+from flux_engine.seam.history import columns_set
 from flux_engine.seam.keys import ExposeKeys, validity_window
 from flux_stats.definitions import LEVEL_HISTOGRAM, MARGINAL_HISTOGRAM, MEAN
 
@@ -145,6 +146,8 @@ class HistorySource:
     ``rows`` is the expose's versions. ``plans`` holds each column's plan, by name, and ``kinds``
     its type. ``set_by_rules`` is the columns a rule, a dependency or a copy sets, which a history
     never tracks, and ``dependents`` those of them a contract ``dependency`` alone sets.
+    ``partly_ruled`` is the columns a ``derive`` with a ``when`` or an ``aggregate`` sets, which are
+    in neither: a history may track one, and may not set one itself.
     ``window`` is ``timeBounds`` as RFC 3339 text.
     """
 
@@ -162,6 +165,7 @@ class HistorySource:
     rounding_base: int = 1
     set_by_rules: FrozenSet[str] = frozenset()
     dependents: FrozenSet[str] = frozenset()
+    partly_ruled: FrozenSet[str] = frozenset()
     parents: Tuple[ParentCandidate, ...] = ()
     #: Each foreign key of the emit into a reference expose, by column: the expose and the keys the
     #: profile publishes for it, or ``None`` when they are not all published.
@@ -2200,9 +2204,9 @@ def _read_lifecycle(
     """The members of the contract's lifecycle that the entry writes, and the reason for each it does not."""
     declared = declared_lifecycle(source.contract_expose, natural)
     lifecycle = _Lifecycle()
-    _activation(source, declared, kind, held, lifecycle)
+    _activation(source, declared, kind, held | source.partly_ruled, lifecycle)
     if "activation" not in declared:
-        _ordered_activation(source, kind, held, ends, lifecycle)
+        _ordered_activation(source, kind, held | source.partly_ruled, ends, lifecycle)
     _end_marker(source, declared, held, lifecycle)
     if "currentFlag" in declared:
         lifecycle.decline(
@@ -2244,7 +2248,8 @@ def declared_lifecycle_members(
     members: Dict[str, Any] = {}
     notes: List[Tuple[str, str]] = []
     if "activation" not in entry:
-        _activation(source, declared, kind, held | tracked, lifecycle)
+        barred = held | tracked | source.partly_ruled
+        _activation(source, declared, kind, barred, lifecycle)
         if lifecycle.activation is not None:
             members["activation"] = lifecycle.activation
             notes.append(
@@ -2468,6 +2473,12 @@ def _build(source: HistorySource, written: HistoryWritten) -> None:
     history = source.table["history"]
     base = ("tables", source.expose_id, "history")
     kind, natural, start, end = _validity(source)
+    for column, role in columns_set(natural, start, end, None).items():
+        if column in source.set_by_rules | source.partly_ruled:
+            # The plan refuses the pair (FLX-6210), so this expose alone goes without its history.
+            raise _Skip(
+                f"a rule of the contract determines {column!r}, the {role}, which a history sets"
+            )
     declared = declared_end(source.contract_expose, end)
     open_end = _open_end(source, end, declared)
     withheld = _withheld(history.get("versionLength"))
