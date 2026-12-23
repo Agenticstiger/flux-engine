@@ -16,7 +16,7 @@
   histogram and the joined-row histogram a rule draws that column from. The column's rows are then not allocated exactly.
 - `fluxsim init` takes a rule's `target` from the first relationship whose joined rows publish its share. When two
   relationships published one, the last silently replaced the first.
-- `fluxsim init` no longer refuses its own bundle (`FLX-6210`, `FLX-3402`) when a joined-row histogram would have a rule draw a
-  column that a grouped statistic ties to another one of its table or that a linked table's column is drawn given (`given`), that the table's copula
-  draws, or that a grouped statistic ties to a linked row while the rule's band allows violations. The column keeps that tie, and the ledger
-  names the histogram as unused with the reason.
+- `fluxsim init` no longer refuses its own bundle (`FLX-6210`, `FLX-3402`, `FLX-3403`) when a joined-row histogram would have a
+  rule draw a column that another statistic ties: a grouped statistic, to another column of its table, to a column of a linked
+  table, or to a linked row while the rule's band allows violations; the number of a row's children, which is drawn given the
+  column; or the table's copula. The column keeps that tie, and the ledger names the histogram as unused with the reason.

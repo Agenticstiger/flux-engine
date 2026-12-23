@@ -6500,13 +6500,17 @@ def _set_by_histories(
 
 
 def _tied_columns(
-    authored: Sequence[AuthoredExpose], keys: Optional[ContractKeys]
+    authored: Sequence[AuthoredExpose],
+    keys: Optional[ContractKeys],
+    counts: Sequence[Mapping[str, Any]] = (),
 ) -> Dict[str, Dict[str, Tie]]:
     """The columns of each expose that a ``given`` or a copula ties to another one, with how.
 
     A column given one of its own table's is tied, and so is the one it is given. A column given one of a
     linked row (``<relationship>.<column>``) is tied by a link, and that one is tied in its own table. Of two
-    ties of one column the link's gives way, since it alone leaves a rule the column's draw.
+    ties of one column the link's gives way, since it alone leaves a rule the column's draw. *counts* are
+    the entries that draw how many children a parent row has: a column one is ``given`` is tied in the
+    parent's table.
     """
     found: Dict[str, Dict[str, Tie]] = {expose.expose_id: {} for expose in authored}
 
@@ -6534,6 +6538,12 @@ def _tied_columns(
                     if name.startswith(f"{link.name}."):
                         column = name[len(link.name) + 1 :]
                         tie(link.target, column, f"{read} of {here!r} is drawn given")
+    for entry in counts:
+        child, over = str(entry["emit"]), entry["relationship"]
+        for link in keys.expose(child).relationships if keys is not None else ():
+            if link.name == over and "given" in entry:
+                how = f"is what the number of {child!r} rows of each row is drawn given"
+                tie(link.target, str(entry["given"]), how)
     return found
 
 
@@ -6575,7 +6585,7 @@ def _draft_documents(
         ),
         {name: block.get("invariants") for name, block in emits.items()},
         _set_by_histories(planned, namespace.get(HISTORY_KEY, ())),
-        _tied_columns(planned.authored, planned.keys),
+        _tied_columns(planned.authored, planned.keys, spread.entries),
     )
     children = (
         _spread_used(spread) + histories.used + dated.used + joined.used,

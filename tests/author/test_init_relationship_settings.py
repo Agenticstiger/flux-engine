@@ -424,6 +424,15 @@ def test_what_a_given_ties_and_how() -> None:
     read = {"kind": Tie("is what column 'e' of 'harvest' is drawn given", False)}
     keys = compile_keys(yaml.safe_load(_contract(WITHIN_YIELD)))
     assert _tied_columns(exposes, keys) == {"plot": read, "harvest": held}
+    counts = [{"emit": "harvest", "relationship": "plot", "given": "plot_id"}]
+    counted = Tie("is what the number of 'harvest' rows of each row is drawn given", False)
+    assert _tied_columns(exposes, keys, counts) == {
+        "plot": {**read, "plot_id": counted},
+        "harvest": held,
+    }
+    assert (
+        _tied_columns(exposes, keys, [{"emit": "harvest", "relationship": "plot"}])["plot"] == read
+    )
     # The order of the columns and of the exposes changes no tie, only the column a reason names.
     turned = [AuthoredExpose(each.expose_id, columns=each.columns[::-1]) for each in exposes[::-1]]
     kinds = {
